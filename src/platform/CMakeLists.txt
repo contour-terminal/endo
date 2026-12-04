@@ -56,7 +56,7 @@ endif()
 
 # Running a program and capturing its output: one implementation per platform family.
 if(NOT WIN32)
-    target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp)
+    target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp posix/EnvironmentAccess.hpp)
 endif()
 
 target_include_directories(endo-platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

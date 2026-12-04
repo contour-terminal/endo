@@ -2,6 +2,9 @@
 #include "Process.hpp"
 
 #include <platform/EnvironmentBlock.hpp>
+#if !defined(_WIN32)
+    #include <platform/posix/EnvironmentAccess.hpp>
+#endif
 
 #if !defined(_WIN32)
     #include <algorithm>
@@ -17,11 +20,6 @@
     #if defined(__linux__)
         #include <linux/close_range.h>
     #endif
-#endif
-
-#if !defined(_WIN32)
-// Not declared by <unistd.h> on every libc.
-extern char** environ;
 #endif
 
 namespace endo::platform
@@ -51,9 +49,9 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
     if (!config.environmentOverlay.empty())
     {
         std::vector<std::string> baseEnv;
-        auto const* entry = environ;
-        while (entry != nullptr && *entry != nullptr)
-            baseEnv.emplace_back(*entry++);
+        auto const* inherited = processEnvironmentBlock();
+        while (inherited != nullptr && *inherited != nullptr)
+            baseEnv.emplace_back(*inherited++);
         mergedEnv = mergeEnvironment(baseEnv, config.environmentOverlay, EnvNameCase::Sensitive);
         envp.reserve(mergedEnv.size() + 1);
         for (auto& entry: mergedEnv)
@@ -109,7 +107,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         }
 
         if (!envp.empty())
-            environ = envp.data();
+            setProcessEnvironmentBlock(envp.data());
         execvp(config.program.c_str(), const_cast<char* const*>(argv.data()));
         _exit(EXIT_FAILURE);
     }
