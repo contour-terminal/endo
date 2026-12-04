@@ -1853,6 +1853,7 @@ int Shell::execute(std::string const& lineBuffer,
         // An environment block never outlives its command; drop any left behind by a run that
         // was aborted between its env_overlay_add and env_overlay_clear.
         _childEnvironmentOverlay.clear();
+        _childEnvironmentOverlaySole = false;
 
         // Save current exit code before running - $? expansion will see this value
         int const savedExitCode = _exitCode;

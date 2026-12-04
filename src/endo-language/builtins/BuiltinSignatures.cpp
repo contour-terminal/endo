@@ -277,6 +277,11 @@ void registerInternalBuiltins(CoreVM::Runtime& rt, CallbackResolver const& resol
         .param<std::string>("value")
         .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_add", 2);
 
+    // internal.env_overlay_sole() -> void
+    // Marks the block as belonging to a single program call, which must not run inside the shell.
+    bindResolved(rt.registerFunction("internal.env_overlay_sole")
+        .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_sole", 0);
+
     // internal.env_overlay_clear() -> void
     bindResolved(rt.registerFunction("internal.env_overlay_clear")
         .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_clear", 0);

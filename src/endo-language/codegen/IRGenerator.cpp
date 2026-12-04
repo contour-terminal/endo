@@ -9549,6 +9549,9 @@ void IRGenerator::visit(ast::ShellCommandExpr const& node)
     _inTailPosition = savedTailPos;
     if (!overlay)
         return;
+    auto const* pipeline = dynamic_cast<ast::CallPipeline const*>(node.command.get());
+    overlay->soleProgramCall = dynamic_cast<ast::ProgramCall const*>(node.command.get())
+                               || (pipeline && pipeline->calls.size() == 1);
     auto savedOverlay = std::exchange(_envOverlay, std::move(*overlay));
     generateShellCommand(node);
     _envOverlay = std::move(savedOverlay);
@@ -9558,7 +9561,7 @@ std::optional<IRGenerator::EnvOverlayValues> IRGenerator::evaluateEnvironmentBlo
     std::vector<ast::EnvBinding> const& bindings)
 {
     auto overlay = EnvOverlayValues {};
-    overlay.reserve(bindings.size());
+    overlay.bindings.reserve(bindings.size());
     for (auto const& binding: bindings)
     {
         auto* value = codegen(binding.value.get());
@@ -9586,14 +9589,14 @@ std::optional<IRGenerator::EnvOverlayValues> IRGenerator::evaluateEnvironmentBlo
         // later blocks (`a && b`).
         auto* storage = createAllocaInEntryBlock(CoreVM::LiteralType::String, binding.name + ".env.storage");
         _builder.createStore(storage, text);
-        overlay.emplace_back(binding.name, storage);
+        overlay.bindings.emplace_back(binding.name, storage);
     }
     return overlay;
 }
 
 void IRGenerator::emitEnvOverlayAdd(EnvOverlayValues const& overlay)
 {
-    if (overlay.empty())
+    if (overlay.bindings.empty())
         return;
     auto* addCb = findCallback("internal.env_overlay_add(SS)V");
     if (!addCb)
@@ -9601,17 +9604,23 @@ void IRGenerator::emitEnvOverlayAdd(EnvOverlayValues const& overlay)
         reportTypeError("Internal error: internal.env_overlay_add builtin not found");
         return;
     }
-    for (auto const& [name, storage]: overlay)
+    for (auto const& [name, storage]: overlay.bindings)
     {
         auto* value = _builder.createLoad(storage, name + ".env.load");
         _builder.createCallFunction(
             _builder.getBuiltinFunction(*addCb), { _builder.get(name), value }, "env_overlay_add");
     }
+    if (!overlay.soleProgramCall)
+        return;
+    if (auto* soleCb = findCallback("internal.env_overlay_sole()V"))
+        _builder.createCallFunction(_builder.getBuiltinFunction(*soleCb), {}, "env_overlay_sole");
+    else
+        reportTypeError("Internal error: internal.env_overlay_sole builtin not found");
 }
 
 void IRGenerator::emitEnvOverlayClear(EnvOverlayValues const& overlay)
 {
-    if (overlay.empty())
+    if (overlay.bindings.empty())
         return;
     if (auto* clearCb = findCallback("internal.env_overlay_clear()V"))
         _builder.createCallFunction(_builder.getBuiltinFunction(*clearCb), {}, "env_overlay_clear");

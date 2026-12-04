@@ -355,9 +355,15 @@ class IRGenerator final: public ast::Visitor
     void buildCommandArgs(CoreVM::Value* programNameValue,
                           std::vector<std::unique_ptr<ast::Expr>> const& args);
 
-    /// Environment block of the `&` command being generated: each variable name with the
-    /// string-typed storage holding its evaluated value.
-    using EnvOverlayValues = std::vector<std::pair<std::string, CoreVM::Value*>>;
+    /// Environment block of the `&` command being generated.
+    struct EnvOverlayValues
+    {
+        /// Each variable name with the string-typed storage holding its evaluated value.
+        std::vector<std::pair<std::string, CoreVM::Value*>> bindings;
+        /// True when the `&` command is a single program call (no pipeline, no `&&`/`||`): the
+        /// runtime then rejects the block when that call turns out to run inside the shell.
+        bool soleProgramCall = false;
+    };
 
     /// Generates the body of a shell command expression (capture or passthrough).
     void generateShellCommand(ast::ShellCommandExpr const& node);
@@ -366,7 +372,8 @@ class IRGenerator final: public ast::Visitor
     /// @return The evaluated bindings, or std::nullopt after reporting an error.
     std::optional<EnvOverlayValues> evaluateEnvironmentBlock(std::vector<ast::EnvBinding> const& bindings);
 
-    /// Emits one `internal.env_overlay_add` per binding; emits nothing for an empty overlay.
+    /// Emits one `internal.env_overlay_add` per binding, then `internal.env_overlay_sole` for a
+    /// single program call; emits nothing for an empty overlay.
     /// Called immediately before the call that spawns a program.
     void emitEnvOverlayAdd(EnvOverlayValues const& overlay);
 

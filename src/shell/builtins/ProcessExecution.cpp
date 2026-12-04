@@ -62,7 +62,8 @@ int Shell::executeEndoScript(std::filesystem::path const& scriptPath)
 
     auto const savedSourceFile = _fsharpState.sourceFilePath;
     _fsharpState.sourceFilePath = _fs.weaklyCanonical(scriptPath);
-    auto const result = executeConfigScript(*content, core::platform::normalizePath(scriptPath));
+    auto const result = withoutChildEnvironment(
+        [&] { return executeConfigScript(*content, core::platform::normalizePath(scriptPath)); });
     _fsharpState.sourceFilePath = savedSourceFile;
     return result;
 }
@@ -100,6 +101,8 @@ std::optional<int> Shell::tryExecuteInlineBuiltin(std::string_view program,
     auto const* desc = findInlineBuiltin(program);
     if (!desc)
         return std::nullopt;
+    if (!desc->spawnsChild && rejectsEnvironmentBlockInProcess(program))
+        return EXIT_FAILURE;
     return desc->execute(*this, args, outputFd, inputFd);
 }
 
@@ -125,6 +128,11 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     // Check if this is a registered shell function
     if (_registeredFunctions.contains(program))
     {
+        if (rejectsEnvironmentBlockInProcess(program))
+        {
+            context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
+            return;
+        }
         CoreVM::Function* fn = _currentProgram->findFunction(program);
         if (!fn)
         {
@@ -145,7 +153,7 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
                                      &_globals,
                                      CoreVM::RuntimeConfig::defaultConfig(),
                                      std::bind(&Shell::trace, this, _1, _2, _3));
-        runner.run();
+        withoutChildEnvironment([&] { return runner.run(); });
 
         _positionalParameters = std::move(savedPositionalParams);
 
@@ -180,10 +188,8 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     if (programPath->extension() == ".endo")
     {
         // An environment block reaches only external programs; it cannot apply to this script.
-        if (!childEnvironmentOverlay().empty())
+        if (rejectsEnvironmentBlockInProcess(program))
         {
-            error("{}", environmentBlockInProcessMessage(program));
-            _exitCode = EXIT_FAILURE;
             context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
             return;
         }
@@ -246,7 +252,9 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
     if (auto const* desc = findInlineBuiltin(program))
     {
         auto const [stdinFd, stdoutFd] = _currentPipelineBuilder.requestShellPipe(lastInChain);
-        _exitCode = desc->execute(*this, args, stdoutFd, stdinFd);
+        _exitCode = !desc->spawnsChild && rejectsEnvironmentBlockInProcess(program)
+                        ? EXIT_FAILURE
+                        : desc->execute(*this, args, stdoutFd, stdinFd);
         finalizePipelineBuiltin(lastInChain, args, program, context);
         return;
     }
@@ -279,7 +287,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
     if (programPath->extension() == ".endo")
     {
         auto scriptArgs = std::vector<std::string>(args.begin() + 1, args.end());
-        _exitCode = executeEndoScript(*programPath, scriptArgs);
+        _exitCode = rejectsEnvironmentBlockInProcess(program) ? EXIT_FAILURE
+                                                              : executeEndoScript(*programPath, scriptArgs);
         context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
         _currentPipelineBuilder.closePipeFdsInParent();
         return;

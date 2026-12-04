@@ -4,6 +4,7 @@
 #include <shell/util/CommandResolver.hpp>
 
 #include <endo-language/LogCategories.hpp>
+#include <endo-language/builtins/BuiltinSignatures.hpp>
 
 #include <core/Utils.hpp>
 #include <core/platform/Types.hpp>
@@ -42,9 +43,24 @@ void Shell::builtinEnvOverlayAdd(CoreVM::Params& context)
     _childEnvironmentOverlay.emplace_back(context.getString(1), context.getString(2));
 }
 
+void Shell::builtinEnvOverlaySole(CoreVM::Params& /*context*/)
+{
+    _childEnvironmentOverlaySole = true;
+}
+
 void Shell::builtinEnvOverlayClear(CoreVM::Params& /*context*/)
 {
     _childEnvironmentOverlay.clear();
+    _childEnvironmentOverlaySole = false;
+}
+
+bool Shell::rejectsEnvironmentBlockInProcess(std::string_view program)
+{
+    if (!_childEnvironmentOverlaySole || _childEnvironmentOverlay.empty())
+        return false;
+    error("{}", environmentBlockInProcessMessage(program));
+    _exitCode = EXIT_FAILURE;
+    return true;
 }
 
 void Shell::applyChildEnvironment(SpawnConfig& config) const

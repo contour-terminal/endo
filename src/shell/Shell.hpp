@@ -574,7 +574,30 @@ class Shell final: public core::platform::SignalCallback
 
     // --- Environment block builtins (builtins/CommandBuilder.cpp) ---
     void builtinEnvOverlayAdd(CoreVM::Params& context);
+    void builtinEnvOverlaySole(CoreVM::Params& context);
     void builtinEnvOverlayClear(CoreVM::Params& context);
+
+    /// Refuses an environment block on a single program call that runs inside the shell (an
+    /// inline builtin, a shell function, a `.endo` script): reports the error and sets the exit
+    /// code. Pipeline stages and `&&`/`||` branches are never refused; they just do not see it.
+    /// @param program The command as written.
+    /// @return True when the call must not run.
+    [[nodiscard]] bool rejectsEnvironmentBlockInProcess(std::string_view program);
+
+    /// Runs @p body, an in-process command, with no environment block installed, so that the
+    /// programs it spawns do not see a block meant for the enclosing `&` command.
+    /// @return What @p body returns.
+    template <typename Body>
+    auto withoutChildEnvironment(Body&& body) -> decltype(body())
+    {
+        auto savedOverlay = std::exchange(_childEnvironmentOverlay, {});
+        auto const savedSole = std::exchange(_childEnvironmentOverlaySole, false);
+        auto result = std::forward<Body>(body)();
+        _childEnvironmentOverlay = std::move(savedOverlay);
+        _childEnvironmentOverlaySole = savedSole;
+        return result;
+    }
+
     [[nodiscard]] std::expected<std::filesystem::path, ShellError> resolveProgram(
         std::string const& program) const;
 
@@ -906,6 +929,8 @@ class Shell final: public core::platform::SignalCallback
 
     /// Environment block of the program call being spawned (see @ref childEnvironmentOverlay).
     endo::platform::EnvironmentOverlay _childEnvironmentOverlay;
+    /// Whether @ref _childEnvironmentOverlay belongs to a `&` command that is a single program call.
+    bool _childEnvironmentOverlaySole = false;
 
     struct SubstitutionCapture
     {

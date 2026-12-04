@@ -233,6 +233,10 @@ void Shell::registerIOBuiltins()
         .returnType(CoreVM::LiteralType::Void)
         .bind(&Shell::builtinEnvOverlayAdd, this);
 
+    _runtime.registerFunction("internal.env_overlay_sole")
+        .returnType(CoreVM::LiteralType::Void)
+        .bind(&Shell::builtinEnvOverlaySole, this);
+
     _runtime.registerFunction("internal.env_overlay_clear")
         .returnType(CoreVM::LiteralType::Void)
         .bind(&Shell::builtinEnvOverlayClear, this);
