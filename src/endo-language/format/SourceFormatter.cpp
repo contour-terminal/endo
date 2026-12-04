@@ -2289,8 +2289,10 @@ void SourceFormatter::visit(ast::ShellCommandExpr const& node)
 
 void SourceFormatter::emitEnvironmentBlock(ast::ShellCommandExpr const& node)
 {
-    // Not emitWrappedWith: its wrapped form bin-packs and cannot place a comment between a
-    // binding's `;` and the line break, and a comment inside the block must survive formatting.
+    // Not emitWrappedWith, even without comments: with forceOnePerLine its wrapped form emits its
+    // `open`/`close` verbatim, giving `{ ` with a trailing space and ` }` indented by one space
+    // (as wrapped record literals do today) instead of `{` and `}`. It also emits the separator
+    // itself, leaving no place for a binding's trailing comment between its `;` and the line break.
     auto const& bindings = node.environment;
     auto const& blockEnd = node.environmentLocation.end;
     auto const emitBinding = [&](ast::EnvBinding const& binding) {
@@ -2328,7 +2330,8 @@ void SourceFormatter::emitEnvironmentBlock(ast::ShellCommandExpr const& node)
 
     // One binding per line, like a wrapped record literal.
     emit("{");
-    emitTrailingCommentOnLine(node.environmentLocation.begin.line);
+    if (commentPending()) // a one-line block's `{` line also holds the comment after its `}`
+        emitTrailingCommentOnLine(node.environmentLocation.begin.line);
     emitNewline();
     indent();
     for (auto const& [index, binding]: std::views::enumerate(bindings))

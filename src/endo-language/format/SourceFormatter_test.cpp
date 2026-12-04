@@ -1792,3 +1792,20 @@ TEST_CASE("SourceFormatter.env_block_preserves_comments", "[format]")
              "echo done\n");
     CHECK(SourceFormatter::format(first) == first);
 }
+
+TEST_CASE("SourceFormatter.env_block_wrapped_keeps_trailing_comment_after_command", "[format]")
+{
+    // A one-line block that must wrap: the comment after the command stays after the command.
+    auto config = FormatConfig {};
+    config.maxLineWidth = 40;
+    const auto* const source =
+        R"(& { JAMES = "James Webb"; LANG = "C.UTF-8"; DEBUG = 1 } claude --resume # after)";
+    auto const first = SourceFormatter::format(source, config);
+    CHECK(first
+          == "& {\n"
+             "    JAMES = \"James Webb\";\n"
+             "    LANG = \"C.UTF-8\";\n"
+             "    DEBUG = 1\n"
+             "} claude --resume # after\n");
+    CHECK(SourceFormatter::format(first, config) == first);
+}
