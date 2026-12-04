@@ -3,7 +3,6 @@
 #include <endo-language/builtins/PropertyDescriptors.hpp>
 #include <endo-language/builtins/StdlibDescriptors.hpp>
 
-#include <algorithm>
 #include <array>
 #include <format>
 #include <string>
@@ -847,13 +846,6 @@ std::vector<BuiltinInfo> userFacingBuiltins()
 void registerInlineBuiltins(std::vector<BuiltinInfo> builtins)
 {
     registeredInlineBuiltins() = std::move(builtins);
-}
-
-bool isInProcessBuiltin(std::string_view name)
-{
-    return std::ranges::any_of(registeredInlineBuiltins(), [name](BuiltinInfo const& info) {
-        return info.runsInProcess && info.name == name;
-    });
 }
 
 std::string environmentBlockInProcessMessage(std::string_view program)

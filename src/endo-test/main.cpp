@@ -4,7 +4,7 @@
 #include <shell/builtins/InlineCommandDescriptor.hpp>
 #include <shell/util/GlobMatcher.hpp>
 
-#include <endo-language/builtins/BuiltinSignatures.hpp>
+#include <endo-language/TestHelper.hpp>
 
 #include <core/testing/SuppressWindowsDialogs.hpp>
 
@@ -198,10 +198,10 @@ int main(int argc, char* argv[])
     // .endo test's CRT assert once held a ctest run for 58 minutes.
     core::testing::suppressWindowsDialogs();
 
-    // The compiler classifies commands by the inline builtins the shell registers at startup. Register
-    // them once up front, as the endo binary does, so every test mode compiles against the same set
-    // regardless of whether a shell-mode test happened to construct a Shell first.
-    endo::registerInlineBuiltins(endo::inlineBuiltinInfos(endo::Shell::inlineCommandDescriptors()));
+    // The parser rejects an environment block on a command made only of in-process builtins. Hand the
+    // non-shell test modes the same set the shell gives its parser.
+    endo::test::TestRuntime::instance().inProcessCommands =
+        endo::inProcessInlineBuiltinNames(endo::Shell::inlineCommandDescriptors());
 
     auto opts = parseArgs(argc, argv);
     if (!opts.has_value())

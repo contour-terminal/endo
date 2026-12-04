@@ -1759,6 +1759,8 @@ int Shell::execute(std::string const& lineBuffer,
             parser.setKnownFSharpFunctions(std::move(names));
             parser.setKnownVariadicFunctions(std::move(variadicNames));
             parser.setKnownUnitFunctions(_fsharpState.unitFunctions);
+            static auto const inProcessCommands = inProcessInlineBuiltinNames(inlineCommandDescriptors());
+            parser.setInProcessCommands(inProcessCommands);
         }
         parser.setAutoDisplay(_interactive && _configScriptDepth == 0);
         auto rootNode = parser.parse();

@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace endo
@@ -105,6 +106,11 @@ struct InlineCommandDescriptor
 
 /// @brief Generates BuiltinInfo entries for LSP/completion from inline command descriptors.
 [[nodiscard]] std::vector<BuiltinInfo> inlineBuiltinInfos(
+    std::span<InlineCommandDescriptor const> descriptors);
+
+/// @brief Names of the inline builtins that run inside the shell and never spawn a program
+/// (`spawnsChild` unset), for the parser's environment block check (Parser::setInProcessCommands).
+[[nodiscard]] std::unordered_set<std::string> inProcessInlineBuiltinNames(
     std::span<InlineCommandDescriptor const> descriptors);
 
 } // namespace endo

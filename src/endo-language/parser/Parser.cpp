@@ -65,6 +65,11 @@ void Parser::setSourceText(std::string_view source)
     _sourceText = source;
 }
 
+void Parser::setInProcessCommands(std::unordered_set<std::string> names)
+{
+    _inProcessCommands = std::move(names);
+}
+
 void Parser::setKnownFSharpFunctions(std::unordered_set<std::string> names)
 {
     _knownFSharpFunctions = std::move(names);
@@ -5272,34 +5277,23 @@ std::unique_ptr<ast::LambdaExpr> Parser::parseLambda()
 
 namespace
 {
-    /// Name of @p stmt when it is a directive builtin of type @p Stmt (`cd`, `export`, …).
-    template <typename Stmt>
-    [[nodiscard]] std::optional<std::string> directiveBuiltinName(ast::Statement const& stmt)
-    {
-        if (auto const* directive = dynamic_cast<Stmt const*>(&stmt))
-            return directive->callback.get().name();
-        return std::nullopt;
-    }
-
-    /// Name of @p stmt when it is any of the directive builtin statements @p Stmts.
-    template <typename... Stmts>
-    [[nodiscard]] std::optional<std::string> anyDirectiveBuiltinName(ast::Statement const& stmt)
-    {
-        auto name = std::optional<std::string> {};
-        (void) ((name = directiveBuiltinName<Stmts>(stmt)).has_value() || ...);
-        return name;
-    }
-
     /// Returns the first command of the shell command @p stmt when every command in it runs inside
     /// the shell, so that none of them can see an environment block. Returns std::nullopt as soon as
     /// one command may spawn an external program, including any program named only at runtime.
-    [[nodiscard]] std::optional<std::string> inProcessOnlyCommand(ast::Statement const& stmt)
+    /// @param stmt The command after the environment block.
+    /// @param inProcessCommands Names of the inline builtins that never spawn a program.
+    /// @param leadingWord The command's first word, naming a leading command that is not a program
+    ///                    call: a directive builtin (`cd`, `export`, ...) or `true`/`false`.
+    [[nodiscard]] std::optional<std::string> inProcessOnlyCommand(
+        ast::Statement const& stmt,
+        std::unordered_set<std::string> const& inProcessCommands,
+        std::string_view leadingWord)
     {
-        auto const firstOfAll = [](auto const& commands) -> std::optional<std::string> {
+        auto const firstOfAll = [&](auto const& commands) -> std::optional<std::string> {
             auto first = std::optional<std::string> {};
             for (auto const* command: commands)
             {
-                auto name = inProcessOnlyCommand(*command);
+                auto name = inProcessOnlyCommand(*command, inProcessCommands, leadingWord);
                 if (!name)
                     return std::nullopt;
                 if (!first)
@@ -5322,28 +5316,13 @@ namespace
             auto const literalName =
                 !call->program.empty()
                 && (!call->programExpr || dynamic_cast<ast::LiteralExpr const*>(call->programExpr.get()));
-            if (literalName && isInProcessBuiltin(call->program))
+            if (literalName && inProcessCommands.contains(call->program))
                 return call->program;
             return std::nullopt;
         }
-        if (auto const* exprStmt = dynamic_cast<ast::ExprStmt const*>(&stmt))
-        {
-            if (auto const* boolean = dynamic_cast<ast::BoolLiteralExpr const*>(exprStmt->expr.get()))
-                return std::string(boolean->value ? "true" : "false");
-            return std::nullopt;
-        }
-        return anyDirectiveBuiltinName<ast::BuiltinExitStmt,
-                                       ast::BuiltinExportStmt,
-                                       ast::BuiltinReadStmt,
-                                       ast::BuiltinSetStmt,
-                                       ast::BuiltinChDirStmt,
-                                       ast::BuiltinUnsetStmt,
-                                       ast::BuiltinJobsStmt,
-                                       ast::BuiltinFgStmt,
-                                       ast::BuiltinBgStmt,
-                                       ast::BuiltinWaitStmt,
-                                       ast::BuiltinBindStmt,
-                                       ast::BuiltinWhichStmt>(stmt);
+        // Anything else the shell grammar yields (directive builtins, `true`/`false`) runs inside
+        // the shell. Only the leading command can be reported first, so the leading word names it.
+        return std::string(leadingWord);
     }
 } // namespace
 
@@ -5376,6 +5355,10 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
     if (!environment.empty())
         _lexer.nextToken(); // consume the block's '}' so the program is lexed as a shell word
 
+    // The first word, before parsing consumes it: it names a leading in-process command that is
+    // not a program call (`cd`) in the environment block diagnostic below.
+    auto const leadingWord = std::string(_lexer.currentLiteral());
+
     // Parse the shell command as a logical expression (same as command substitution)
     // This handles pipes, &&, ||, etc.
     auto command = parseLogicalExpr();
@@ -5394,7 +5377,7 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
 
     if (!environment.empty())
     {
-        if (auto const program = inProcessOnlyCommand(*command))
+        if (auto const program = inProcessOnlyCommand(*command, _inProcessCommands, leadingWord))
         {
             _report.syntaxErrorWithSuggestions(ampersandLocation,
                                                { "Remove the environment block, or run an external program" },

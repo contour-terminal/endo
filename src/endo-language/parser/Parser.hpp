@@ -29,6 +29,11 @@ class Parser
     /// Sets the source text for context snippets in error messages.
     void setSourceText(std::string_view source);
 
+    /// Sets the names of the inline builtins that run inside the shell and never spawn a program
+    /// (`rm`, `echo`; not `timeout`). An environment block (`& { NAME = value } cmd`) on a command
+    /// made only of these is a syntax error. Without it, only directive builtins are recognised.
+    void setInProcessCommands(std::unordered_set<std::string> names);
+
     /// Sets the known F# function names for bare top-level call dispatch.
     void setKnownFSharpFunctions(std::unordered_set<std::string> names);
 
@@ -309,6 +314,8 @@ class Parser
         _knownVariadicFunctions; ///< Variadic function names for shell-mode argument parsing
     std::unordered_set<std::string>
         _knownUnitFunctions; ///< Unit function names for implicit calling at statement level
+    std::unordered_set<std::string>
+        _inProcessCommands; ///< Inline builtins that never spawn a program (see setInProcessCommands)
 
     /// Known record type names → field names (populated by parseTypeDefinition).
     std::unordered_map<std::string, std::vector<std::string>> _knownRecordTypes;

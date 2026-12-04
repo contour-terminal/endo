@@ -1381,6 +1381,24 @@ TEST_CASE("Parser.FSharp.shell_command_env_block_invalid_name_is_error")
     CHECK(generatesIRWithError("& { my-var = \"1\" } x", "environment variable name"));
 }
 
+TEST_CASE("Parser.FSharp.shell_command_env_block_in_process_commands_are_injected")
+{
+    auto& testRuntime = TestRuntime::instance();
+    auto const saved = std::exchange(testRuntime.inProcessCommands, {});
+
+    // Without injected names only the shell grammar's own in-process commands are known.
+    CHECK(generatesIRSuccessfully("& { A = \"1\" } mytool x"));
+    CHECK(generatesIRWithError("& { A = \"1\" } cd /", "'cd' runs inside the shell"));
+    CHECK(generatesIRWithError("& { A = \"1\" } true", "'true' runs inside the shell"));
+
+    testRuntime.inProcessCommands = { "mytool" };
+    CHECK(generatesIRWithError("& { A = \"1\" } mytool x", "'mytool' runs inside the shell"));
+    CHECK(generatesIRWithError("& { A = \"1\" } cd / && mytool x", "'cd' runs inside the shell"));
+    CHECK(generatesIRSuccessfully("& { A = \"1\" } mytool x | other"));
+
+    testRuntime.inProcessCommands = saved;
+}
+
 // ============================================================================
 // Option/Result Expression Tests
 // ============================================================================

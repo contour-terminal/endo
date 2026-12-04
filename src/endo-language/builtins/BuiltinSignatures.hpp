@@ -61,9 +61,6 @@ struct BuiltinInfo
     std::string description; ///< Short description for completion display
     bool isProperty = false; ///< True for properties (shell_prompt_*, agent_*), false for commands
     std::string detail;      ///< Detailed documentation (markdown) for detail panel
-    /// True for a registered inline builtin that runs entirely inside the shell, spawning no
-    /// program (`rm`, `head`; not `timeout`). An environment block cannot reach such a command.
-    bool runsInProcess = false;
 };
 
 /// Returns the list of user-facing builtins with descriptions.
@@ -76,14 +73,6 @@ struct BuiltinInfo
 /// Called once at shell startup so that completions, diagnostics, and LSP hover
 /// automatically include every inline builtin without maintaining a separate list.
 void registerInlineBuiltins(std::vector<BuiltinInfo> builtins);
-
-/// Whether @p name is a registered inline builtin that runs inside the shell instead of spawning
-/// a program (@ref BuiltinInfo::runsInProcess), so an environment block
-/// (`& { NAME = value } cmd`) cannot reach it. Directive builtins (`cd`, …) are not covered here:
-/// the parser turns them into their own statements.
-/// @param name Command name as written.
-/// @return True when the command never spawns an external process.
-[[nodiscard]] bool isInProcessBuiltin(std::string_view name);
 
 /// Diagnostic for an environment block whose command cannot reach any external program.
 /// @param program The in-process command as written (e.g. `rm`, `./tool.endo`).
