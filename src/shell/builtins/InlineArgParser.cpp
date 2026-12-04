@@ -334,4 +334,14 @@ std::vector<BuiltinInfo> inlineBuiltinInfos(std::span<InlineCommandDescriptor co
     return infos;
 }
 
+std::unordered_set<std::string> inProcessInlineBuiltinNames(
+    std::span<InlineCommandDescriptor const> descriptors)
+{
+    auto names = std::unordered_set<std::string> {};
+    for (auto const& desc: descriptors)
+        if (!desc.spawnsChild)
+            names.emplace(desc.name);
+    return names;
+}
+
 } // namespace endo

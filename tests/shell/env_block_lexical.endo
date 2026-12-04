@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Command substitutions in the arguments of an environment-block command do not see the block
+# mode: shell
+# expect: 1
+# expect: <unset>
+
+& { A = "1" } "$ENDO_TEST_PRINTENV" A $("$ENDO_TEST_PRINTENV" A)

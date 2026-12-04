@@ -1354,6 +1354,51 @@ TEST_CASE("Parser.FSharp.shell_command_quoted_program_interpolated")
     CHECK(parseAndPrintAST("let r = & \"$dir/tool.exe\" --help") == "let r = & \"$dir/tool.exe\" --help");
 }
 
+TEST_CASE("Parser.FSharp.shell_command_env_block")
+{
+    CHECK(parseAndPrintAST("let r = & { A = \"1\"; B = 2 } printenv A B")
+          == "let r = & { A = \"1\"; B = 2 } printenv A B");
+}
+
+TEST_CASE("Parser.FSharp.shell_command_env_block_newline_separated")
+{
+    CHECK(parseAndPrintAST("let r = & {\n    A = \"1\"\n    B = x\n} printenv A")
+          == "let r = & { A = \"1\"; B = x } printenv A");
+}
+
+TEST_CASE("Parser.FSharp.shell_command_env_block_empty_is_error")
+{
+    CHECK(generatesIRWithError("& { } x", "environment block"));
+}
+
+TEST_CASE("Parser.FSharp.shell_command_env_block_duplicate_is_error")
+{
+    CHECK(generatesIRWithError("& { A = \"1\"; A = \"2\" } x", "'A'"));
+}
+
+TEST_CASE("Parser.FSharp.shell_command_env_block_invalid_name_is_error")
+{
+    CHECK(generatesIRWithError("& { my-var = \"1\" } x", "environment variable name"));
+}
+
+TEST_CASE("Parser.FSharp.shell_command_env_block_in_process_commands_are_injected")
+{
+    auto& testRuntime = TestRuntime::instance();
+    auto const saved = std::exchange(testRuntime.inProcessCommands, {});
+
+    // Without injected names only the shell grammar's own in-process commands are known.
+    CHECK(generatesIRSuccessfully("& { A = \"1\" } mytool x"));
+    CHECK(generatesIRWithError("& { A = \"1\" } cd /", "'cd' runs inside the shell"));
+    CHECK(generatesIRWithError("& { A = \"1\" } true", "'true' runs inside the shell"));
+
+    testRuntime.inProcessCommands = { "mytool" };
+    CHECK(generatesIRWithError("& { A = \"1\" } mytool x", "'mytool' runs inside the shell"));
+    CHECK(generatesIRWithError("& { A = \"1\" } cd / && mytool x", "'cd' runs inside the shell"));
+    CHECK(generatesIRSuccessfully("& { A = \"1\" } mytool x | other"));
+
+    testRuntime.inProcessCommands = saved;
+}
+
 // ============================================================================
 // Option/Result Expression Tests
 // ============================================================================

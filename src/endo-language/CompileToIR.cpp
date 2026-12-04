@@ -32,9 +32,11 @@ std::unique_ptr<CoreVM::IRProgram> compileToIR(std::string source,
                                                CoreVM::Runtime& runtime,
                                                CoreVM::diagnostics::Report& report,
                                                std::string_view sourceName,
-                                               bool unusedValueDetection)
+                                               bool unusedValueDetection,
+                                               std::unordered_set<std::string> inProcessCommands)
 {
     Parser parser(runtime, report, std::make_unique<StringSource>(std::move(source), sourceName));
+    parser.setInProcessCommands(std::move(inProcessCommands));
     auto rootNode = parser.parse();
     if (!rootNode || report.containsFailures())
         return nullptr;

@@ -132,6 +132,7 @@ if(ENDO_TESTING)
         TestHelper.hpp
         TestHelper.cpp
         lexer/Lexer_test.cpp
+        lexer/ContextAwareTokenizer_test.cpp
         ast/Pattern_test.cpp
         parser/Parser_test.cpp
         parser/Diagnostics_test.cpp

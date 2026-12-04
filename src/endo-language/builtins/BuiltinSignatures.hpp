@@ -74,4 +74,9 @@ struct BuiltinInfo
 /// automatically include every inline builtin without maintaining a separate list.
 void registerInlineBuiltins(std::vector<BuiltinInfo> builtins);
 
+/// Diagnostic for an environment block whose command cannot reach any external program.
+/// @param program The in-process command as written (e.g. `rm`, `./tool.endo`).
+/// @return The error message.
+[[nodiscard]] std::string environmentBlockInProcessMessage(std::string_view program);
+
 } // namespace endo

@@ -460,6 +460,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     config.closeExtraFds = true;
     config.keepOpenFds = _procSubstExposedFds;
 
+    applyChildEnvironment(config);
     applyRedirects(config);
 
     auto const spawnResult = _processManager.spawn(config);
@@ -549,6 +550,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     config.markBackgroundGroup(); // New process group, shielded from the console's Ctrl+C (Windows)
     config.closeExtraFds = true;
 
+    applyChildEnvironment(config);
     applyRedirects(config);
 
     auto const spawnResult = _processManager.spawn(config);

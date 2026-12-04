@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The environment block is dropped even when its program cannot be started
+# mode: shell
+# expect: endo-surely-missing-program-xyz: program not found
+# expect: <unset>
+
+& { A = "1" } endo-surely-missing-program-xyz
+
+let v = & "$ENDO_TEST_PRINTENV" A
+
+println v

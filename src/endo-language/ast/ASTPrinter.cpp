@@ -996,6 +996,21 @@ void ASTPrinter::printComprehensionGenerator(ListComprehensionExpr const& node)
 void ASTPrinter::visit(ShellCommandExpr const& node)
 {
     _result += "& ";
+    if (!node.environment.empty())
+    {
+        _result += "{ ";
+        auto separator = std::string_view {};
+        for (auto const& binding: node.environment)
+        {
+            _result += separator;
+            separator = "; ";
+            _result += binding.name;
+            _result += " = ";
+            if (binding.value)
+                binding.value->accept(*this);
+        }
+        _result += " } ";
+    }
     if (node.command)
         node.command->accept(*this);
 }

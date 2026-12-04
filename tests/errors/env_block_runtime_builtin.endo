@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block on a program named at runtime that turns out to be an inline builtin is rejected and the builtin does not run
+# mode: shell
+# expect: environment block applies only to external programs; 'echo' runs inside the shell
+# expect: after
+# expect-exit: 1
+
+let export CMD = "echo"
+
+& { A = "1" } "$CMD" hi
+println "after"

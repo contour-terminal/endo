@@ -193,11 +193,20 @@ class SourceFormatter: public ast::Visitor, public pattern::PatternVisitor
     void emitLeadingComments(ast::Node const& node);
     void emitCommentsBeforeLine(int line);
     void emitTrailingComment(ast::Node const& node);
+
+    /// Emits the next pending comment if it is a trailing comment on @p line.
+    /// @param line 0-based source line the comment must start on.
+    void emitTrailingCommentOnLine(int line);
     void emitRemainingComments();
 
     /// Emits inline comments that appear on the given line before the given column.
     /// Used for mid-line block comments like `let x = (* inline *) 42`.
     void emitInlineComments(int line, int beforeColumn);
+
+    /// Emits a shell command's environment block, `{ A = x; B = y }`, on one line when it fits
+    /// and has no comments inside, otherwise one binding per line with its comments kept.
+    /// @param node The shell command expression; its environment must be non-empty.
+    void emitEnvironmentBlock(ast::ShellCommandExpr const& node);
 
     /// Emits non-trailing comments that fall between the last body statement
     /// and a block's closing keyword (e.g., `end`).

@@ -6,6 +6,11 @@
 # It must NOT include any Catch2 headers.
 
 if(ENDO_TESTING)
+    # A real program the shell-mode tests spawn to see which environment variables a child process
+    # received: `& "$ENDO_TEST_PRINTENV" NAME` prints NAME's value, or `<unset>`.
+    add_executable(endo-test-printenv printenv/main.cpp)
+    target_compile_features(endo-test-printenv PRIVATE cxx_std_23)
+
     add_executable(endo-test
         main.cpp
         TestFileParser.hpp TestFileParser.cpp
@@ -27,7 +32,9 @@ if(ENDO_TESTING)
         ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
         ENDO_STDLIB_DIR="${CMAKE_SOURCE_DIR}/data/stdlib"
         ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        ENDO_TEST_PRINTENV_PATH="$<TARGET_FILE:endo-test-printenv>"
     )
+    add_dependencies(endo-test endo-test-printenv)
     add_test(NAME endo-test COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests")
     add_test(NAME endo-examples COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/examples")
     add_test(NAME check-endo-formatting COMMAND $<TARGET_FILE:endo-bin> format --check --recursive "${CMAKE_SOURCE_DIR}/tests")

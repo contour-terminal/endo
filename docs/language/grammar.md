@@ -130,6 +130,7 @@ primary         = literal
                 | seq_expression
                 | command_substitution
                 | variable_expansion
+                | shell_command_expr
                 ;
 
 lazy_expression = "lazy" primary ;
@@ -194,6 +195,14 @@ field_pattern   = identifier [ "=" pattern ] ;
 
 (* ---------- Commands and Pipelines ---------- *)
 
+shell_command_expr = "&" [ env_block ] command_chain ;
+command_chain   = pipeline { ( "&&" | "||" ) [ NEWLINE ] pipeline } ;
+env_block       = "{" { NEWLINE } env_binding { ( ";" | NEWLINE ) { NEWLINE } env_binding }
+                  [ ";" ] { NEWLINE } "}" ;
+env_binding     = identifier "=" expression ;
+                  (* spaces around "=" are required; a value that is itself a
+                     shell_command_expr must be parenthesised: { H = (& cmd) } *)
+
 pipeline        = command { "|" [ NEWLINE ] command } [ "&" ] ;
 command         = simple_command { redirect } ;
 simple_command  = word { word } ;
@@ -225,7 +234,7 @@ heredoc_delimiter = identifier | "'" identifier "'" ;
 (* ---------- Lexical Elements ---------- *)
 
 identifier      = ( letter | "_" ) { letter | digit | "_" } ;
-bare_word       = ( letter | digit | "_" | "-" | "." | "/" | "~" )+ ;
+bare_word       = ( letter | digit | "_" | "-" | "." | "/" | "~" | "=" )+ ;
 glob_pattern    = { glob_char | "[" char_class "]" } ;
 glob_char       = "*" | "?" | any_char ;
 char_class      = { char_range | single_char } ;

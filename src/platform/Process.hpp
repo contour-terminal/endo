@@ -10,12 +10,16 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <platform/WaitResult.hpp>
 
 namespace endo::platform
 {
+
+/// Environment variables set for one spawned process on top of the inherited environment, in order.
+using EnvironmentOverlay = std::vector<std::pair<std::string, std::string>>;
 
 /// Configuration for spawning a new process.
 struct SpawnConfig
@@ -34,6 +38,10 @@ struct SpawnConfig
     std::optional<core::platform::ProcessId> processGroup = std::nullopt;
     bool closeExtraFds = true;                             ///< Close file descriptors > 2 after fork
     std::vector<core::platform::NativeHandle> keepOpenFds; ///< Fds to keep open even with closeExtraFds
+
+    /// Variables overriding or extending the inherited environment for this child only.
+    /// Empty (the default) inherits the environment unchanged.
+    EnvironmentOverlay environmentOverlay;
 
     /// On Windows, create the child in a new console process group
     /// (CREATE_NEW_PROCESS_GROUP), shielding it from the console's Ctrl+C. Set this

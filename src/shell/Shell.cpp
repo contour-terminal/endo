@@ -1759,6 +1759,8 @@ int Shell::execute(std::string const& lineBuffer,
             parser.setKnownFSharpFunctions(std::move(names));
             parser.setKnownVariadicFunctions(std::move(variadicNames));
             parser.setKnownUnitFunctions(_fsharpState.unitFunctions);
+            static auto const inProcessCommands = inProcessInlineBuiltinNames(inlineCommandDescriptors());
+            parser.setInProcessCommands(inProcessCommands);
         }
         parser.setAutoDisplay(_interactive && _configScriptDepth == 0);
         auto rootNode = parser.parse();
@@ -1849,6 +1851,11 @@ int Shell::execute(std::string const& lineBuffer,
                                      CoreVM::RuntimeConfig::defaultConfig(),
                                      std::bind(&Shell::trace, this, _1, _2, _3));
         _runner = &runner;
+
+        // An environment block never outlives its command; drop any left behind by a run that
+        // was aborted between its env_overlay_add and env_overlay_clear.
+        _childEnvironmentOverlay.clear();
+        _childEnvironmentOverlaySole = false;
 
         // Save current exit code before running - $? expansion will see this value
         int const savedExitCode = _exitCode;

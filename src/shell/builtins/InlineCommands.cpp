@@ -2825,6 +2825,7 @@ int Shell::executeInlineTimeout(CoreVM::CoreStringArray const& args, core::platf
     for (auto const i: std::views::iota(1uz, opts.command.size()))
         config.arguments.push_back(opts.command[i]);
     config.stdoutFd = outputFd;
+    applyChildEnvironment(config);
     if (!opts.foreground)
         config.markBackgroundGroup(); // New process group, shielded from the console's Ctrl+C (Windows)
 

@@ -29,6 +29,11 @@ class Parser
     /// Sets the source text for context snippets in error messages.
     void setSourceText(std::string_view source);
 
+    /// Sets the names of the inline builtins that run inside the shell and never spawn a program
+    /// (`rm`, `echo`; not `timeout`). An environment block (`& { NAME = value } cmd`) on a command
+    /// made only of these is a syntax error. Without it, only directive builtins are recognised.
+    void setInProcessCommands(std::unordered_set<std::string> names);
+
     /// Sets the known F# function names for bare top-level call dispatch.
     void setKnownFSharpFunctions(std::unordered_set<std::string> names);
 
@@ -161,7 +166,13 @@ class Parser
     std::unique_ptr<ast::Expr> parseFSharpExprSequence(
         size_t referenceColumn, std::optional<std::string_view> terminatorKeyword = std::nullopt);
     std::unique_ptr<ast::Expr> parseShellCommandExpr(); // & git status (shell command in F# context)
-    std::unique_ptr<ast::Expr> parseExecPipeline();     // exec prog args | exec prog args
+
+    /// Parses the environment block of a shell command expression: `{ NAME = expr; ... }`.
+    /// Expects the current token to be `{` and leaves the closing `}` as the current token, for the
+    /// caller to consume once it has left F# mode, so that the program after it is lexed as a shell word.
+    /// @return The bindings in source order, or std::nullopt after reporting a syntax error.
+    std::optional<std::vector<ast::EnvBinding>> parseEnvBlock();
+    std::unique_ptr<ast::Expr> parseExecPipeline(); // exec prog args | exec prog args
     std::unique_ptr<ast::Expr> parseTrailingPipeline(std::unique_ptr<ast::Expr> expr); // optional |> chain
     std::unique_ptr<ast::Expr> parseTryWith(); // try expr with ... | try expr finally ...
 
@@ -303,6 +314,8 @@ class Parser
         _knownVariadicFunctions; ///< Variadic function names for shell-mode argument parsing
     std::unordered_set<std::string>
         _knownUnitFunctions; ///< Unit function names for implicit calling at statement level
+    std::unordered_set<std::string>
+        _inProcessCommands; ///< Inline builtins that never spawn a program (see setInProcessCommands)
 
     /// Known record type names → field names (populated by parseTypeDefinition).
     std::unordered_map<std::string, std::vector<std::string>> _knownRecordTypes;

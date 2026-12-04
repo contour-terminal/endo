@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Environment block values are F# expressions converted to strings like let export
+# mode: shell
+# expect: 42
+# expect: true
+# expect: x2
+# expect: from-var
+# expect: a=b c ü
+
+let someVar = "from-var"
+let v = & { N = 42; B = true; S = $"x{1 + 1}"; V = someVar } "$ENDO_TEST_PRINTENV" N B S V
+
+println v
+
+let w = & { X = "a=b c ü" } "$ENDO_TEST_PRINTENV" X
+
+println w
