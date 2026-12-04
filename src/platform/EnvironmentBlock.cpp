@@ -52,7 +52,7 @@ std::vector<std::string> mergeEnvironment(std::span<std::string const> base,
     }
 
     for (auto const& [name, value]: overlay)
-        result.push_back(name + '=' + value);
+        result.push_back(std::string { name }.append(1, '=').append(value));
 
     if (nameCase == EnvNameCase::Insensitive)
         std::ranges::stable_sort(result, [](std::string const& a, std::string const& b) {

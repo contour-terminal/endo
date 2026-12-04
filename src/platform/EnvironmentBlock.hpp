@@ -3,6 +3,7 @@
 
 #include <core/Environment.hpp>
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,7 +16,7 @@ namespace endo::platform
 {
 
 /// Whether environment variable names compare case-sensitively (POSIX) or not (Windows).
-enum class EnvNameCase
+enum class EnvNameCase : std::uint8_t
 {
     Sensitive,
     Insensitive,
