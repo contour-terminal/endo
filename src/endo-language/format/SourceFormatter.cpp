@@ -2324,11 +2324,11 @@ void SourceFormatter::emitEnvironmentBlock(ast::ShellCommandExpr const& node)
     if (!hasComments && inlineWidth <= _config.maxLineWidth)
     {
         emit("{ ");
-        for (auto const& [index, binding]: std::views::enumerate(bindings))
+        for (auto const index: std::views::iota(0uz, bindings.size()))
         {
             if (index > 0)
                 emit("; ");
-            emitBinding(binding);
+            emitBinding(bindings[index]);
         }
         emit(" }");
         return;
@@ -2340,11 +2340,12 @@ void SourceFormatter::emitEnvironmentBlock(ast::ShellCommandExpr const& node)
         emitTrailingCommentOnLine(node.environmentLocation.begin.line);
     emitNewline();
     indent();
-    for (auto const& [index, binding]: std::views::enumerate(bindings))
+    for (auto const index: std::views::iota(0uz, bindings.size()))
     {
+        auto const& binding = bindings[index];
         emitCommentsBeforeLine(binding.location.begin.line);
         emitBinding(binding);
-        if (std::cmp_less(index + 1, bindings.size()))
+        if (index + 1 < bindings.size())
             emit(";");
         if (commentPending()) // a value's range may reach the `}` line, whose comment is not ours
             emitTrailingCommentOnLine(findLastLine(*binding.value).value_or(binding.location.begin.line));
