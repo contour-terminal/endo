@@ -3431,10 +3431,9 @@ std::optional<std::string_view> IRGenerator::compoundEnvironmentValueHint(ast::E
     auto const typeId = getObjectTypeId(value);
     if (!typeId)
         return std::nullopt;
-    if (auto const known = std::ranges::find(
-            CompoundEnvironmentValueTypes, *typeId, &std::pair<uint16_t, std::string_view>::first);
-        known != CompoundEnvironmentValueTypes.end())
-        return known->second;
+    for (auto const& [compoundTypeId, hint]: CompoundEnvironmentValueTypes)
+        if (compoundTypeId == *typeId)
+            return hint;
     // User-defined records and unions.
     if (*typeId > CoreVM::BuiltinTypeId::LastBuiltin)
         return GenericCompoundHint;
