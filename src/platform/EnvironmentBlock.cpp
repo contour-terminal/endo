@@ -9,16 +9,25 @@
 namespace endo::platform
 {
 
+bool environmentNamesEqual(std::string_view a, std::string_view b, EnvNameCase nameCase) noexcept
+{
+    if (nameCase == EnvNameCase::Sensitive)
+        return a == b;
+    return std::ranges::equal(
+        a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+}
+
+std::optional<std::string> OverlayEnvironment::get(std::string_view name) const
+{
+    auto const binding = std::ranges::find_if(
+        _overlay, [&](auto const& entry) { return environmentNamesEqual(entry.first, name, _nameCase); });
+    if (binding != _overlay.end())
+        return binding->second;
+    return _base.get(name);
+}
+
 namespace
 {
-    [[nodiscard]] bool namesEqual(std::string_view a, std::string_view b, EnvNameCase nameCase) noexcept
-    {
-        if (nameCase == EnvNameCase::Sensitive)
-            return a == b;
-        return std::ranges::equal(
-            a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
-    }
-
     [[nodiscard]] std::string_view entryName(std::string_view entry) noexcept
     {
         return entry.substr(0, entry.find('='));
@@ -36,7 +45,7 @@ std::vector<std::string> mergeEnvironment(std::span<std::string const> base,
     {
         auto const overridden =
             !entry.starts_with('=') && std::ranges::any_of(overlay, [&](auto const& binding) {
-                return namesEqual(entryName(entry), binding.first, nameCase);
+                return environmentNamesEqual(entryName(entry), binding.first, nameCase);
             });
         if (!overridden)
             result.push_back(entry);

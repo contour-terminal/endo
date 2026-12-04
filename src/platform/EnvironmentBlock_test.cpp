@@ -62,3 +62,43 @@ TEST_CASE("mergeEnvironment value verbatim")
     REQUIRE(result.size() == 1);
     CHECK(result[0] == "X=a=b c \xC3\xBC");
 }
+
+namespace
+{
+/// A fixed environment for the OverlayEnvironment tests.
+class FixedEnvironment final: public core::Environment
+{
+  public:
+    explicit FixedEnvironment(std::vector<std::pair<std::string, std::string>> entries):
+        _entries { std::move(entries) }
+    {
+    }
+
+    [[nodiscard]] std::optional<std::string> get(std::string_view name) const override
+    {
+        auto const it = std::ranges::find_if(_entries, [&](auto const& e) { return e.first == name; });
+        return it != _entries.end() ? std::optional { it->second } : std::nullopt;
+    }
+
+  private:
+    std::vector<std::pair<std::string, std::string>> _entries;
+};
+} // namespace
+
+TEST_CASE("OverlayEnvironment prefers the overlay and falls back to the base")
+{
+    auto const base = FixedEnvironment { { { "PATH", "/usr/bin" }, { "HOME", "/home/u" } } };
+    auto const overlay = EnvironmentOverlay { { "PATH", "/opt/bin" } };
+    auto const view = OverlayEnvironment { base, overlay, EnvNameCase::Sensitive };
+    CHECK(view.get("PATH") == "/opt/bin");
+    CHECK(view.get("HOME") == "/home/u");
+    CHECK_FALSE(view.get("NOPE").has_value());
+}
+
+TEST_CASE("OverlayEnvironment matches names by the given case rule")
+{
+    auto const base = FixedEnvironment { { { "PATH", "base" } } };
+    auto const overlay = EnvironmentOverlay { { "Path", "overlay" } };
+    CHECK(OverlayEnvironment { base, overlay, EnvNameCase::Insensitive }.get("PATH") == "overlay");
+    CHECK(OverlayEnvironment { base, overlay, EnvNameCase::Sensitive }.get("PATH") == "base");
+}
