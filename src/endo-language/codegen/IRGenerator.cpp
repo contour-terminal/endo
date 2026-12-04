@@ -1848,7 +1848,12 @@ void IRGenerator::visit(ast::CommandFileSubst const& node)
 
     // Child block: execute command, then exit
     _builder.setInsertPoint(childBlock);
-    codegen(node.command.get());
+    {
+        // An enclosing environment block never reaches the substituted command.
+        auto savedOverlay = std::exchange(_envOverlay, {});
+        codegen(node.command.get());
+        _envOverlay = std::move(savedOverlay);
+    }
 
     // Child exits after running command
     auto* exitCb = findCallback("internal.procsubst_exit()V");
@@ -2952,8 +2957,10 @@ void IRGenerator::visit(ast::SubstitutionExpr const& node)
     }
     _builder.createCallFunction(_builder.getBuiltinFunction(*startCb), {}, "subst_start");
 
-    // 2. Execute the command pipeline
+    // 2. Execute the command pipeline. An enclosing environment block never reaches it.
+    auto savedOverlay = std::exchange(_envOverlay, {});
     codegen(node.pipeline.get());
+    _envOverlay = std::move(savedOverlay);
 
     // 3. End capture - reads captured output and returns as string
     auto* endCb = findCallback("internal.subst_end()S");
