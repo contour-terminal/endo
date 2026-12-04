@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cctype>
+#include <ranges>
+#include <string_view>
+
+#include <platform/EnvironmentBlock.hpp>
+
+namespace endo::platform
+{
+
+namespace
+{
+    [[nodiscard]] bool namesEqual(std::string_view a, std::string_view b, EnvNameCase nameCase) noexcept
+    {
+        if (nameCase == EnvNameCase::Sensitive)
+            return a == b;
+        return std::ranges::equal(
+            a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+    }
+
+    [[nodiscard]] std::string_view entryName(std::string_view entry) noexcept
+    {
+        return entry.substr(0, entry.find('='));
+    }
+} // namespace
+
+std::vector<std::string> mergeEnvironment(std::span<std::string const> base,
+                                          EnvironmentOverlay const& overlay,
+                                          EnvNameCase nameCase)
+{
+    auto result = std::vector<std::string> {};
+    result.reserve(base.size() + overlay.size());
+
+    for (auto const& entry: base)
+    {
+        auto const overridden =
+            !entry.starts_with('=') && std::ranges::any_of(overlay, [&](auto const& binding) {
+                return namesEqual(entryName(entry), binding.first, nameCase);
+            });
+        if (!overridden)
+            result.push_back(entry);
+    }
+
+    for (auto const& [name, value]: overlay)
+        result.push_back(name + '=' + value);
+
+    if (nameCase == EnvNameCase::Insensitive)
+        std::ranges::stable_sort(result, [](std::string const& a, std::string const& b) {
+            return std::ranges::lexicographical_compare(
+                entryName(a), entryName(b), [](unsigned char x, unsigned char y) {
+                    return std::tolower(x) < std::tolower(y);
+                });
+        });
+
+    return result;
+}
+
+} // namespace endo::platform

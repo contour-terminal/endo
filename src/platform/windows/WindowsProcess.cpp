@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 
+#include <platform/EnvironmentBlock.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/windows/CommandLine.hpp>
@@ -14,6 +18,56 @@
 
 namespace endo::platform
 {
+
+namespace
+{
+    [[nodiscard]] std::string wideToUtf8(std::wstring_view w)
+    {
+        if (w.empty())
+            return {};
+        auto const size = WideCharToMultiByte(
+            CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+        auto out = std::string(static_cast<size_t>(size), '\0');
+        WideCharToMultiByte(
+            CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), size, nullptr, nullptr);
+        return out;
+    }
+
+    [[nodiscard]] std::wstring utf8ToWide(std::string_view s)
+    {
+        if (s.empty())
+            return {};
+        auto const size = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        auto out = std::wstring(static_cast<size_t>(size), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), size);
+        return out;
+    }
+
+    /// Builds the UTF-16 environment block (`entry\0...\0\0`) of this process merged with the overlay.
+    [[nodiscard]] std::wstring buildEnvironmentBlock(EnvironmentOverlay const& overlay)
+    {
+        auto baseEnv = std::vector<std::string> {};
+        if (auto* const strings = GetEnvironmentStringsW(); strings != nullptr)
+        {
+            for (auto const* p = strings; *p != L'\0';)
+            {
+                auto const entry = std::wstring_view { p };
+                baseEnv.push_back(wideToUtf8(entry));
+                p += entry.size() + 1;
+            }
+            FreeEnvironmentStringsW(strings);
+        }
+
+        auto block = std::wstring {};
+        for (auto const& entry: mergeEnvironment(baseEnv, overlay, EnvNameCase::Insensitive))
+        {
+            block += utf8ToWide(entry);
+            block += L'\0';
+        }
+        block += L'\0';
+        return block;
+    }
+} // namespace
 
 WindowsProcessManager& WindowsProcessManager::instance()
 {
@@ -44,11 +98,16 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
     if (config.newConsoleProcessGroup)
         flags |= CREATE_NEW_PROCESS_GROUP;
 
+    auto envBlock = std::wstring {};
+    if (!config.environmentOverlay.empty())
+        envBlock = buildEnvironmentBlock(config.environmentOverlay);
+    void* const envPtr = envBlock.empty() ? nullptr : envBlock.data();
+
     PROCESS_INFORMATION pi {};
     // A child inheriting handles must not start while another one's are briefly inheritable.
     auto const err = [&]() -> DWORD {
         auto const lock = std::scoped_lock { handleInheritanceMutex() };
-        if (CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, TRUE, flags, nullptr, nullptr, &si, &pi)
+        if (CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, TRUE, flags, envPtr, nullptr, &si, &pi)
             != 0)
             return ERROR_SUCCESS;
         return GetLastError();
