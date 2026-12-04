@@ -20,6 +20,8 @@ concurrency:
 env:
   RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
   LLVM_VERSION: "22"
+  # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
+  LLVM_WINDOWS_VERSION: "22.1.8"
 
 jobs:
   create-release:
@@ -185,8 +187,19 @@ jobs:
         with:
           vcpkgGitCommitId: '1e199d32ad53aab1defda61ce41c380302e3f95c'
 
+      # The runner image's LLVM lags its MSVC STL, which rejects older Clang releases (STL1000).
+      - name: Install LLVM
+        run: choco install llvm --version=${{ env.LLVM_WINDOWS_VERSION }} --allow-downgrade --force -y --no-progress
+
       - name: Setup MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Verify clang-cl version
+        shell: pwsh
+        run: |
+          $version = (clang-cl --version | Select-Object -First 1)
+          Write-Host "$((Get-Command clang-cl).Source): $version"
+          if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
       - name: Configure
         run: cmake --preset clangcl-release -DENDO_ENABLE_AGENT=ON
