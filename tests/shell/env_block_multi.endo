@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Environment block bindings may be separated by newlines or semicolons
+# description: Environment block bindings may span several lines or be separated by semicolons
 # mode: shell
 # expect: 1
 # expect: 2
@@ -8,7 +8,8 @@
 # expect: 4
 
 let v = & {
-    A = "1"
+    # a comment keeps the formatter from joining the block into one line
+    A = "1";
     B = "2"
 } "$ENDO_TEST_PRINTENV" A B
 

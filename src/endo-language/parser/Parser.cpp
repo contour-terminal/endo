@@ -5360,12 +5360,15 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
 
     // Optional environment block `& { NAME = expr; ... } cmd`, parsed while still in F# mode.
     auto environment = std::vector<ast::EnvBinding> {};
+    auto environmentLocation = SourceLocationRange {};
     if (_lexer.currentToken() == Token::BraceOpen)
     {
+        environmentLocation = _lexer.currentRange();
         auto block = parseEnvBlock();
         if (!block)
             return nullptr;
         environment = std::move(*block);
+        environmentLocation.end = _lexer.currentRange().end; // the block's '}'
     }
 
     // Leave F# mode to parse the shell command with shell tokenization rules
@@ -5404,6 +5407,7 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
 
     auto node = std::make_unique<ast::ShellCommandExpr>(std::move(command));
     node->environment = std::move(environment);
+    node->environmentLocation = environmentLocation;
     return node;
 }
 

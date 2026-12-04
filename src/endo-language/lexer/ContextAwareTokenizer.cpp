@@ -19,6 +19,9 @@ std::vector<ClassifiedToken> tokenizeWithContext(std::string_view source)
     auto atStatementStart = true;
     auto inFSharpStatement = false;
     auto bracketDepth = 0; // Track [...] nesting so `;` inside lists isn't a statement boundary.
+    // Track {...} nesting inside F# statements (records, `& { NAME = value } cmd` environment
+    // blocks), whose `;` and newlines separate fields rather than statements.
+    auto braceDepth = 0;
 
     while (lexer.currentToken() != Token::EndOfInput)
     {
@@ -30,9 +33,14 @@ std::vector<ClassifiedToken> tokenizeWithContext(std::string_view source)
             ++bracketDepth;
         else if (token == Token::BracketClose && bracketDepth > 0)
             --bracketDepth;
+        else if (token == Token::BraceOpen && inFSharpStatement)
+            ++braceDepth;
+        else if (token == Token::BraceClose && braceDepth > 0)
+            --braceDepth;
 
-        // Statement boundary: newline or semicolon (outside brackets) resets to statement start.
-        if (token == Token::LineFeed || (token == Token::Semicolon && bracketDepth == 0))
+        // Statement boundary: newline or semicolon (outside brackets and F# braces) resets to
+        // statement start.
+        if (braceDepth == 0 && (token == Token::LineFeed || (token == Token::Semicolon && bracketDepth == 0)))
         {
             atStatementStart = true;
             // Leave F# mode at statement boundary so the next statement starts in shell mode.

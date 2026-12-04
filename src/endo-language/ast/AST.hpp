@@ -1550,6 +1550,10 @@ struct ShellCommandExpr final: public Expr
     /// external processes this command spawns, in source order. Empty when there is no block.
     std::vector<EnvBinding> environment;
 
+    /// Source range of the environment block, from its `{` to its `}`. Meaningful only when
+    /// #environment is non-empty; the formatter uses it to keep comments inside the block.
+    SourceLocationRange environmentLocation;
+
     explicit ShellCommandExpr(std::unique_ptr<Statement> cmd): command(std::move(cmd)) {}
 
     void accept(Visitor& visitor) const override { visitor.visit(*this); }

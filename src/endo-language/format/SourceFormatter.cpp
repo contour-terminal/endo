@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <format>
 #include <ranges>
+#include <utility>
 
 namespace endo::format
 {
@@ -294,9 +295,11 @@ std::optional<int> SourceFormatter::findFirstLine(ast::Node const& node)
                 return line;
     }
 
-    // ShellCommandExpr: check wrapped command
+    // ShellCommandExpr: the environment block's `{` comes first, else the wrapped command
     if (auto const* sc = dynamic_cast<ast::ShellCommandExpr const*>(&node))
     {
+        if (!sc->environment.empty())
+            return sc->environmentLocation.begin.line;
         if (sc->command)
             if (auto line = findFirstLine(*sc->command))
                 return line;
@@ -482,6 +485,14 @@ std::optional<int> SourceFormatter::findLastLine(ast::Node const& node)
                 return line;
     }
 
+    // ShellCommandExpr: the wrapped command ends it
+    if (auto const* sc = dynamic_cast<ast::ShellCommandExpr const*>(&node))
+    {
+        if (sc->command)
+            if (auto line = findLastLine(*sc->command))
+                return line;
+    }
+
     return std::nullopt;
 }
 
@@ -503,16 +514,16 @@ void SourceFormatter::emitInlineComments(int line, int beforeColumn)
 
 void SourceFormatter::emitTrailingComment(ast::Node const& node)
 {
-    auto const lineOpt = findLastLine(node);
-    if (!lineOpt)
-        return;
+    if (auto const line = findLastLine(node))
+        emitTrailingCommentOnLine(*line);
+}
 
-    auto const nodeLine = *lineOpt;
-
+void SourceFormatter::emitTrailingCommentOnLine(int line)
+{
     if (_nextCommentIndex < _comments.size())
     {
         auto const& comment = _comments[_nextCommentIndex];
-        if (comment.isTrailing && comment.location.begin.line == nodeLine)
+        if (comment.isTrailing && comment.location.begin.line == line)
         {
             emit(" ");
             emit(comment.text);
@@ -2267,8 +2278,72 @@ void SourceFormatter::visit(ast::ShellCommandExpr const& node)
 {
     emitLeadingComments(node);
     emit("& ");
+    if (!node.environment.empty())
+    {
+        emitEnvironmentBlock(node);
+        emit(" ");
+    }
     if (node.command)
         node.command->accept(*this);
+}
+
+void SourceFormatter::emitEnvironmentBlock(ast::ShellCommandExpr const& node)
+{
+    // Not emitWrappedWith: its wrapped form bin-packs and cannot place a comment between a
+    // binding's `;` and the line break, and a comment inside the block must survive formatting.
+    auto const& bindings = node.environment;
+    auto const& blockEnd = node.environmentLocation.end;
+    auto const emitBinding = [&](ast::EnvBinding const& binding) {
+        emit(binding.name);
+        emit(" = ");
+        binding.value->accept(*this);
+    };
+
+    // Whether the next pending comment starts before the block's `}`.
+    auto const commentPending = [&] {
+        if (_nextCommentIndex >= _comments.size())
+            return false;
+        auto const& begin = _comments[_nextCommentIndex].location.begin;
+        return std::pair { begin.line, begin.column } < std::pair { blockEnd.line, blockEnd.column };
+    };
+    auto const hasComments = commentPending();
+
+    // "{ " + bindings joined by "; " + " }"
+    auto inlineWidth = currentColumn() + 4 + (2 * (bindings.size() - 1));
+    for (auto const& binding: bindings)
+        inlineWidth += binding.name.size() + 3 /* " = " */ + estimateWidth(*binding.value);
+
+    if (!hasComments && inlineWidth <= _config.maxLineWidth)
+    {
+        emit("{ ");
+        for (auto const& [index, binding]: std::views::enumerate(bindings))
+        {
+            if (index > 0)
+                emit("; ");
+            emitBinding(binding);
+        }
+        emit(" }");
+        return;
+    }
+
+    // One binding per line, like a wrapped record literal.
+    emit("{");
+    emitTrailingCommentOnLine(node.environmentLocation.begin.line);
+    emitNewline();
+    indent();
+    for (auto const& [index, binding]: std::views::enumerate(bindings))
+    {
+        emitCommentsBeforeLine(binding.location.begin.line);
+        emitBinding(binding);
+        if (std::cmp_less(index + 1, bindings.size()))
+            emit(";");
+        if (commentPending()) // a value's range may reach the `}` line, whose comment is not ours
+            emitTrailingCommentOnLine(findLastLine(*binding.value).value_or(binding.location.begin.line));
+        emitNewline();
+    }
+    emitCommentsBeforeLine(blockEnd.line);
+    dedent();
+    emit("}");
 }
 
 void SourceFormatter::visit(ast::SplatExpr const& node)
