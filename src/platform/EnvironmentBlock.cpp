@@ -19,10 +19,11 @@ bool environmentNamesEqual(std::string_view a, std::string_view b, EnvNameCase n
 
 std::optional<std::string> OverlayEnvironment::get(std::string_view name) const
 {
-    auto const binding = std::ranges::find_if(
+    // The last binding of a name wins, as it does in mergeEnvironment().
+    auto const bindings = std::ranges::find_last_if(
         _overlay, [&](auto const& entry) { return environmentNamesEqual(entry.first, name, _nameCase); });
-    if (binding != _overlay.end())
-        return binding->second;
+    if (!bindings.empty())
+        return bindings.front().second;
     return _base.get(name);
 }
 
@@ -51,8 +52,16 @@ std::vector<std::string> mergeEnvironment(std::span<std::string const> base,
             result.push_back(entry);
     }
 
-    for (auto const& [name, value]: overlay)
+    // A name bound more than once (`FOO` and `Foo` on Windows) keeps only its last binding.
+    for (auto const& [index, binding]: std::views::enumerate(overlay))
+    {
+        auto const& [name, value] = binding;
+        auto const later = overlay | std::views::drop(index + 1);
+        if (std::ranges::any_of(
+                later, [&](auto const& other) { return environmentNamesEqual(other.first, name, nameCase); }))
+            continue;
         result.push_back(std::string { name }.append(1, '=').append(value));
+    }
 
     if (nameCase == EnvNameCase::Insensitive)
         std::ranges::stable_sort(result, [](std::string const& a, std::string const& b) {

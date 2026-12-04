@@ -41,7 +41,8 @@ inline constexpr auto NativeEnvNameCase = EnvNameCase::Sensitive;
 
 /// A read-only view of an environment with an overlay applied on top.
 ///
-/// A name bound by the overlay reads the overlay's value; every other name reads @p base. Used to
+/// A name bound by the overlay reads the overlay's value (its last binding, when @p nameCase lets
+/// several bindings name it); every other name reads @p base. Used to
 /// look a program up with the `PATH` (and `PATHEXT`) its child will actually see. Neither the base
 /// environment nor the overlay is copied: both must outlive the view.
 class OverlayEnvironment final: public core::Environment
@@ -68,8 +69,9 @@ class OverlayEnvironment final: public core::Environment
 /// Merges an environment overlay into a base environment.
 ///
 /// Base entries whose name is overridden by the overlay are dropped; overlay entries are
-/// appended in overlay order with their values verbatim. Base entries starting with `=`
-/// (Windows per-drive working directories such as `=C:=C:\x`) are kept untouched. With
+/// appended in overlay order with their values verbatim, and of several overlay entries naming
+/// the same variable under @p nameCase (`FOO` and `Foo` on Windows) only the last is kept. Base entries
+/// starting with `=` (Windows per-drive working directories such as `=C:=C:\x`) are kept untouched. With
 /// @ref EnvNameCase::Insensitive the result is sorted case-insensitively by name, as a
 /// Windows environment block requires; otherwise the order is preserved.
 ///

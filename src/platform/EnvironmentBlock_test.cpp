@@ -102,3 +102,25 @@ TEST_CASE("OverlayEnvironment matches names by the given case rule")
     CHECK(OverlayEnvironment { base, overlay, EnvNameCase::Insensitive }.get("PATH") == "overlay");
     CHECK(OverlayEnvironment { base, overlay, EnvNameCase::Sensitive }.get("PATH") == "base");
 }
+
+TEST_CASE("mergeEnvironment keeps the last of overlay entries with the same name")
+{
+    auto const overlay = EnvironmentOverlay { { "FOO", "a" }, { "Foo", "b" } };
+
+    auto const insensitive = mergeEnvironment({}, overlay, EnvNameCase::Insensitive);
+    REQUIRE(insensitive.size() == 1);
+    CHECK(insensitive[0] == "Foo=b");
+
+    auto const sensitive = mergeEnvironment({}, overlay, EnvNameCase::Sensitive);
+    CHECK(sensitive.size() == 2);
+    CHECK(contains(sensitive, "FOO=a"));
+    CHECK(contains(sensitive, "Foo=b"));
+}
+
+TEST_CASE("OverlayEnvironment takes the last of overlay entries with the same name")
+{
+    auto const base = FixedEnvironment { { { "FOO", "base" } } };
+    auto const overlay = EnvironmentOverlay { { "FOO", "a" }, { "Foo", "b" } };
+    CHECK(OverlayEnvironment { base, overlay, EnvNameCase::Insensitive }.get("FOO") == "b");
+    CHECK(OverlayEnvironment { base, overlay, EnvNameCase::Sensitive }.get("FOO") == "a");
+}
