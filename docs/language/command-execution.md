@@ -98,7 +98,7 @@ environment, put an environment block between `&` and the command:
 
 <!-- endo-no-check -->
 ```endo
-& { LC_ALL = "C" } sort data.txt
+& { LC_ALL = "C" } git log | head -3
 
 let claude-james ...args = & { JAMES = "James Webb" } claude ...args
 
