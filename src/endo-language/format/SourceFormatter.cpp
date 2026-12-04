@@ -2298,7 +2298,13 @@ void SourceFormatter::emitEnvironmentBlock(ast::ShellCommandExpr const& node)
     auto const emitBinding = [&](ast::EnvBinding const& binding) {
         emit(binding.name);
         emit(" = ");
+        // A value is its own expression scope, like a parenthesised one: a `_` written there would
+        // not refer to an enclosing lambda's parameter, so placeholder simplification must not use it.
+        if (_placeholderParenDepth >= 0)
+            ++_placeholderParenDepth;
         binding.value->accept(*this);
+        if (_placeholderParenDepth > 0)
+            --_placeholderParenDepth;
     };
 
     // Whether the next pending comment starts before the block's `}`.

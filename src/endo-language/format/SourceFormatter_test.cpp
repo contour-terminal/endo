@@ -1742,6 +1742,13 @@ TEST_CASE("SourceFormatter.env_block_in_let_binding", "[format]")
     CHECK(result == "let out = & { A = \"1\" } printenv A\n");
 }
 
+TEST_CASE("SourceFormatter.env_block_value_keeps_enclosing_lambda", "[format]")
+{
+    // `_` inside an environment value would not refer to the lambda's parameter.
+    auto const result = SourceFormatter::format(R"(let g = fun n -> & { A = f n } printenv A)");
+    CHECK(result == "let g = fun n -> & { A = f n } printenv A\n");
+}
+
 TEST_CASE("SourceFormatter.env_block_wraps_one_binding_per_line", "[format]")
 {
     auto config = FormatConfig {};
