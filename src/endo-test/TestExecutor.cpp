@@ -882,6 +882,10 @@ TestResult TestExecutor::run(TestFile const& testFile)
                 seed.emplace("PATH", path);
             if (auto const* home = std::getenv("HOME"))
                 seed.emplace("HOME", home);
+            // The helper the environment tests spawn. It is a real file the real spawn runs, but
+            // program resolution consults the in-memory file system, so it is registered there too.
+            seed.emplace("ENDO_TEST_PRINTENV", ENDO_TEST_PRINTENV_PATH);
+            fs.addExecutable(ENDO_TEST_PRINTENV_PATH);
             core::platform::testing::TestProcessEnvironment env { std::move(seed) };
             core::platform::testing::TestWorkingDirectory workingDirectory { initialCwd };
 
