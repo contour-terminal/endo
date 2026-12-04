@@ -1716,6 +1716,10 @@ void IRGenerator::visit(ast::CallPipeline const& node)
     // C            | pipe 2 (read end) |   pipe 3 (write end)
     // D            | pipe 3 (read end) |   STDOUT
 
+    // Taken at entry so that commands run while evaluating redirects and arguments do not see it;
+    // every stage that spawns gets it immediately around its spawning call.
+    auto const overlay = std::exchange(_envOverlay, {});
+
     for (size_t i = 0; i < node.calls.size(); ++i)
     {
         std::unique_ptr<ast::ProgramCall> const& call = node.calls[i];
@@ -1751,6 +1755,7 @@ void IRGenerator::visit(ast::CallPipeline const& node)
             // Runtime-evaluated program name (tilde expansion)
             auto* expandedProgram = codegen(call->programExpr.get());
             buildCommandArgs(expandedProgram, call->parameters);
+            emitEnvOverlayAdd(overlay);
 
             if (lastInChain && node.background)
                 _result = execBuiltCommandPipedBackground(call->program, call->parameters);
@@ -1761,6 +1766,7 @@ void IRGenerator::visit(ast::CallPipeline const& node)
         {
             // Use dynamic argument building and execution
             buildCommandArgs(call->program, call->parameters);
+            emitEnvOverlayAdd(overlay);
 
             // Check if this is the last command in a background pipeline
             if (lastInChain && node.background)
@@ -1779,6 +1785,7 @@ void IRGenerator::visit(ast::CallPipeline const& node)
             {
                 // Build command args first for background execution
                 buildCommandArgs(call->program, call->parameters);
+                emitEnvOverlayAdd(overlay);
                 _result = execBuiltCommandPipedBackground(call->program, call->parameters);
             }
             else
@@ -1787,10 +1794,12 @@ void IRGenerator::visit(ast::CallPipeline const& node)
                 std::vector<CoreVM::Value*> callArguments {};
                 callArguments.push_back(_builder.get(lastInChain));
                 callArguments.push_back(_builder.get(createCallArgs(call->program, call->parameters)));
+                emitEnvOverlayAdd(overlay);
                 _result = _builder.createCallFunction(
                     _builder.getBuiltinFunction(call->callback.get()), callArguments, "callProcess");
             }
         }
+        emitEnvOverlayClear(overlay);
 
         // End redirect context
         if (hasRedirects)
@@ -1807,6 +1816,8 @@ void IRGenerator::visit(ast::CallPipeline const& node)
     auto* cleanupCb = findCallback("internal.procsubst_cleanup()V");
     if (cleanupCb)
         _builder.createCallFunction(_builder.getBuiltinFunction(*cleanupCb), {}, "procsubst_cleanup");
+
+    _envOverlay = overlay;
 }
 
 void IRGenerator::visit(ast::CommandFileSubst const& node)
@@ -2523,6 +2534,9 @@ void IRGenerator::visit(ast::ProgramCall const& node)
 {
     TRACE_SCOPE("ProgramCall");
 
+    // Taken at entry so that commands run while evaluating redirects and arguments do not see it.
+    auto const overlay = std::exchange(_envOverlay, {});
+
     bool const hasRedirects = !node.inputRedirects.empty() || !node.outputRedirects.empty()
                               || !node.hereDocuments.empty() || !node.hereStrings.empty();
 
@@ -2552,12 +2566,14 @@ void IRGenerator::visit(ast::ProgramCall const& node)
         // Runtime-evaluated program name (tilde expansion)
         auto* expandedProgram = codegen(node.programExpr.get());
         buildCommandArgs(expandedProgram, node.parameters);
+        emitEnvOverlayAdd(overlay);
         _result = execBuiltCommand();
     }
     else if (containsRuntimeExpr(node.parameters))
     {
         // Use dynamic argument building and execution
         buildCommandArgs(node.program, node.parameters);
+        emitEnvOverlayAdd(overlay);
         _result = execBuiltCommand();
     }
     else
@@ -2565,9 +2581,11 @@ void IRGenerator::visit(ast::ProgramCall const& node)
         // Use constant array (fast path)
         auto callArguments = std::vector<CoreVM::Value*> {};
         callArguments.push_back(_builder.get(createCallArgs(node.program, node.parameters)));
+        emitEnvOverlayAdd(overlay);
         _result = _builder.createCallFunction(
             _builder.getBuiltinFunction(node.callback.get()), callArguments, "callProcess");
     }
+    emitEnvOverlayClear(overlay);
 
     // End redirect context
     if (hasRedirects)
@@ -2583,6 +2601,8 @@ void IRGenerator::visit(ast::ProgramCall const& node)
     auto* cleanupCb = findCallback("internal.procsubst_cleanup()V");
     if (cleanupCb)
         _builder.createCallFunction(_builder.getBuiltinFunction(*cleanupCb), {}, "procsubst_cleanup");
+
+    _envOverlay = overlay;
 }
 
 namespace
@@ -9450,6 +9470,75 @@ void IRGenerator::emitComprehensionLevel(ast::ListComprehensionExpr const& node,
 }
 
 void IRGenerator::visit(ast::ShellCommandExpr const& node)
+{
+    // The block is evaluated once, before anything spawns, in the enclosing F# scope. It is
+    // installed for the program calls of this command only; nested `&` commands start without it.
+    auto overlay = evaluateEnvironmentBlock(node.environment);
+    if (!overlay)
+        return;
+    auto savedOverlay = std::exchange(_envOverlay, std::move(*overlay));
+    generateShellCommand(node);
+    _envOverlay = std::move(savedOverlay);
+}
+
+std::optional<IRGenerator::EnvOverlayValues> IRGenerator::evaluateEnvironmentBlock(
+    std::vector<ast::EnvBinding> const& bindings)
+{
+    auto overlay = EnvOverlayValues {};
+    overlay.reserve(bindings.size());
+    for (auto const& binding: bindings)
+    {
+        auto* value = codegen(binding.value.get());
+        if (!value)
+        {
+            reportTypeError("Failed to evaluate environment variable '{}'", std::string_view(binding.name));
+            return std::nullopt;
+        }
+        auto* text = convertToString(value, binding.name + ".env");
+        if (!text)
+        {
+            reportTypeError("Cannot convert the value of environment variable '{}' to a string",
+                            std::string_view(binding.name));
+            return std::nullopt;
+        }
+        // Kept in storage rather than as SSA values: the program calls that use them may sit in
+        // later blocks (`a && b`).
+        auto* storage = createAllocaInEntryBlock(CoreVM::LiteralType::String, binding.name + ".env.storage");
+        _builder.createStore(storage, text);
+        overlay.emplace_back(binding.name, storage);
+    }
+    return overlay;
+}
+
+void IRGenerator::emitEnvOverlayAdd(EnvOverlayValues const& overlay)
+{
+    if (overlay.empty())
+        return;
+    auto* addCb = findCallback("internal.env_overlay_add(SS)V");
+    if (!addCb)
+    {
+        reportTypeError("Internal error: internal.env_overlay_add builtin not found");
+        return;
+    }
+    for (auto const& [name, storage]: overlay)
+    {
+        auto* value = _builder.createLoad(storage, name + ".env.load");
+        _builder.createCallFunction(
+            _builder.getBuiltinFunction(*addCb), { _builder.get(name), value }, "env_overlay_add");
+    }
+}
+
+void IRGenerator::emitEnvOverlayClear(EnvOverlayValues const& overlay)
+{
+    if (overlay.empty())
+        return;
+    if (auto* clearCb = findCallback("internal.env_overlay_clear()V"))
+        _builder.createCallFunction(_builder.getBuiltinFunction(*clearCb), {}, "env_overlay_clear");
+    else
+        reportTypeError("Internal error: internal.env_overlay_clear builtin not found");
+}
+
+void IRGenerator::generateShellCommand(ast::ShellCommandExpr const& node)
 {
     if (!node.command)
     {

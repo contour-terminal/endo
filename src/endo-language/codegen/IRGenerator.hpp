@@ -19,6 +19,8 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace endo
 {
@@ -352,6 +354,25 @@ class IRGenerator final: public ast::Visitor
     /// Builds command arguments using a runtime-evaluated program name expression.
     void buildCommandArgs(CoreVM::Value* programNameValue,
                           std::vector<std::unique_ptr<ast::Expr>> const& args);
+
+    /// Environment block of the `&` command being generated: each variable name with the
+    /// string-typed storage holding its evaluated value.
+    using EnvOverlayValues = std::vector<std::pair<std::string, CoreVM::Value*>>;
+
+    /// Generates the body of a shell command expression (capture or passthrough).
+    void generateShellCommand(ast::ShellCommandExpr const& node);
+
+    /// Evaluates an environment block once, left to right, into string storage.
+    /// @return The evaluated bindings, or std::nullopt after reporting an error.
+    std::optional<EnvOverlayValues> evaluateEnvironmentBlock(std::vector<ast::EnvBinding> const& bindings);
+
+    /// Emits one `internal.env_overlay_add` per binding; emits nothing for an empty overlay.
+    /// Called immediately before the call that spawns a program.
+    void emitEnvOverlayAdd(EnvOverlayValues const& overlay);
+
+    /// Emits `internal.env_overlay_clear` when @p overlay is non-empty.
+    /// Called immediately after the call that spawns a program.
+    void emitEnvOverlayClear(EnvOverlayValues const& overlay);
 
     /// Executes the built command (non-piped version).
     CoreVM::Value* execBuiltCommand();
@@ -824,6 +845,10 @@ class IRGenerator final: public ast::Visitor
     CoreVM::Signature _processCallSignature;
 
     ast::ShellCaptureMode _shellCommandCaptureMode = ast::ShellCaptureMode::Capture;
+
+    /// Environment block of the enclosing `&` command. A program call takes it at entry, so
+    /// commands nested in its arguments (substitutions, nested `&`) never see it.
+    EnvOverlayValues _envOverlay;
 
     std::vector<LoopContext> _loopStack;
     int _functionDepth = 0;

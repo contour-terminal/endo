@@ -12,6 +12,7 @@
 #include <format>
 #include <print>
 
+#include <platform/EnvironmentBlock.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
@@ -35,6 +36,21 @@ auto& debugLog()
 
 namespace endo
 {
+
+void Shell::builtinEnvOverlayAdd(CoreVM::Params& context)
+{
+    _childEnvironmentOverlay.emplace_back(context.getString(1), context.getString(2));
+}
+
+void Shell::builtinEnvOverlayClear(CoreVM::Params& /*context*/)
+{
+    _childEnvironmentOverlay.clear();
+}
+
+void Shell::applyChildEnvironment(SpawnConfig& config) const
+{
+    config.environmentOverlay = _childEnvironmentOverlay;
+}
 
 void Shell::builtinCmdStart(CoreVM::Params& context)
 {
@@ -93,6 +109,7 @@ void Shell::builtinCmdExec(CoreVM::Params& context)
     config.stdoutFd = _currentPipelineBuilder.defaultStdoutFd;
     config.closeExtraFds = true;
     config.keepOpenFds = _procSubstExposedFds;
+    applyChildEnvironment(config);
 
     applyRedirects(config);
 
@@ -171,6 +188,7 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
                               : std::make_optional<core::platform::ProcessId>(0);
     config.closeExtraFds = true;
     config.keepOpenFds = _procSubstExposedFds;
+    applyChildEnvironment(config);
 
     applyRedirects(config);
 
@@ -521,11 +539,13 @@ std::expected<std::filesystem::path, ShellError> Shell::resolveProgram(std::stri
         return std::unexpected(ShellError::ProgramNotFound);
     }
 
-    // Bare command name: search PATH (with PATHEXT awareness on Windows).
-    if (!_env.get("PATH").has_value())
+    // Bare command name: search PATH (with PATHEXT awareness on Windows). An environment block
+    // binding PATH (or PATHEXT) decides the lookup, as it decides what the child sees.
+    auto const env = endo::platform::OverlayEnvironment(_env, _childEnvironmentOverlay);
+    if (!env.get("PATH").has_value())
         return std::unexpected(ShellError::VariableNotFound);
 
-    auto const resolver = CommandResolver(_env, _fs);
+    auto const resolver = CommandResolver(env, _fs);
     auto const found = resolver.findInPath(program);
     if (found.empty())
         return std::unexpected(ShellError::ProgramNotFound);

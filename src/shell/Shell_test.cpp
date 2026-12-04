@@ -5249,6 +5249,48 @@ TEST_CASE("shell.spawn.external_commands_go_through_the_injected_process_manager
     CHECK(shell.spawned()[0].arguments == std::vector<std::string> { "--flag", "value" });
 }
 
+TEST_CASE("shell.spawn.env_block_reaches_the_spawned_program_only")
+{
+    MockedProcessShell shell;
+    shell.fs.addExecutable("/test/tool");
+
+    shell("& { A = \"1\"; B = 2 } /test/tool x");
+    shell("/test/tool y");
+
+    REQUIRE(shell.spawned().size() == 2);
+    CHECK(shell.spawned()[0].environmentOverlay
+          == endo::platform::EnvironmentOverlay { { "A", "1" }, { "B", "2" } });
+    CHECK(shell.spawned()[1].environmentOverlay.empty());
+    CHECK_FALSE(shell.env.get("A").has_value());
+    CHECK(shell.shell.childEnvironmentOverlay().empty());
+}
+
+TEST_CASE("shell.spawn.env_block_reaches_background_jobs")
+{
+    MockedProcessShell shell;
+    shell.fs.addExecutable("/test/tool");
+
+    shell("& { A = \"1\" } /test/tool x &");
+    shell("/test/tool y");
+
+    REQUIRE(shell.spawned().size() == 2);
+    CHECK(shell.spawned()[0].environmentOverlay == endo::platform::EnvironmentOverlay { { "A", "1" } });
+    CHECK(shell.spawned()[1].environmentOverlay.empty());
+}
+
+TEST_CASE("shell.spawn.env_block_reaches_every_pipeline_stage")
+{
+    MockedProcessShell shell;
+    shell.fs.addExecutable("/test/tool");
+
+    shell("& { A = \"1\" } /test/tool x | /test/tool y");
+
+    REQUIRE(shell.spawned().size() == 2);
+    for (auto const& config: shell.spawned())
+        CHECK(config.environmentOverlay == endo::platform::EnvironmentOverlay { { "A", "1" } });
+    CHECK(shell.shell.childEnvironmentOverlay().empty());
+}
+
 TEST_CASE("shell.builtin.cat_non_markdown_is_unaffected")
 {
     InMemoryShell shell;

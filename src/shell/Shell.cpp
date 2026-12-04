@@ -1850,6 +1850,10 @@ int Shell::execute(std::string const& lineBuffer,
                                      std::bind(&Shell::trace, this, _1, _2, _3));
         _runner = &runner;
 
+        // An environment block never outlives its command; drop any left behind by a run that
+        // was aborted between its env_overlay_add and env_overlay_clear.
+        _childEnvironmentOverlay.clear();
+
         // Save current exit code before running - $? expansion will see this value
         int const savedExitCode = _exitCode;
 

@@ -161,7 +161,13 @@ class Parser
     std::unique_ptr<ast::Expr> parseFSharpExprSequence(
         size_t referenceColumn, std::optional<std::string_view> terminatorKeyword = std::nullopt);
     std::unique_ptr<ast::Expr> parseShellCommandExpr(); // & git status (shell command in F# context)
-    std::unique_ptr<ast::Expr> parseExecPipeline();     // exec prog args | exec prog args
+
+    /// Parses the environment block of a shell command expression: `{ NAME = expr; ... }`.
+    /// Expects the current token to be `{` and leaves the closing `}` as the current token, for the
+    /// caller to consume once it has left F# mode, so that the program after it is lexed as a shell word.
+    /// @return The bindings in source order, or std::nullopt after reporting a syntax error.
+    std::optional<std::vector<ast::EnvBinding>> parseEnvBlock();
+    std::unique_ptr<ast::Expr> parseExecPipeline(); // exec prog args | exec prog args
     std::unique_ptr<ast::Expr> parseTrailingPipeline(std::unique_ptr<ast::Expr> expr); // optional |> chain
     std::unique_ptr<ast::Expr> parseTryWith(); // try expr with ... | try expr finally ...
 

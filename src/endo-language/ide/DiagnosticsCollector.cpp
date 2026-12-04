@@ -157,6 +157,9 @@ namespace
         {
             if (auto const* shellCmd = dynamic_cast<ast::ShellCommandExpr const*>(&expr))
             {
+                for (auto const& binding: shellCmd->environment)
+                    if (binding.value)
+                        walkExpr(*binding.value);
                 if (shellCmd->command)
                     walkNode(*shellCmd->command);
             }

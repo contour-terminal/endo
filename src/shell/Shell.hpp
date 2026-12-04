@@ -138,6 +138,16 @@ class Shell final: public core::platform::SignalCallback
     [[nodiscard]] core::platform::ProcessEnvironment const& environment() const noexcept;
     [[nodiscard]] core::platform::WorkingDirectory& workingDirectory() noexcept;
 
+    /// @brief The environment block of the `&` command currently spawning, if any.
+    ///
+    /// Non-empty only between the `internal.env_overlay_add` calls emitted for a program call and
+    /// the `internal.env_overlay_clear` that follows it. It is never part of the shell's own
+    /// environment; it only reaches the children spawned in that window.
+    [[nodiscard]] endo::platform::EnvironmentOverlay const& childEnvironmentOverlay() const noexcept
+    {
+        return _childEnvironmentOverlay;
+    }
+
     /// @brief The languages this shell highlights: core::tui's built-in ones and endo's own.
     [[nodiscard]] core::tui::SyntaxHighlighterRegistry const& syntaxHighlighters() const noexcept
     {
@@ -557,6 +567,14 @@ class Shell final: public core::platform::SignalCallback
     std::vector<std::string>& cmdBuilderArgs();
     void cleanupProcSubst();
     void applyRedirects(SpawnConfig& config);
+
+    /// Copies the current environment block (@ref childEnvironmentOverlay) into @p config.
+    /// Called at every spawn site; outside a block's window it copies nothing.
+    void applyChildEnvironment(SpawnConfig& config) const;
+
+    // --- Environment block builtins (builtins/CommandBuilder.cpp) ---
+    void builtinEnvOverlayAdd(CoreVM::Params& context);
+    void builtinEnvOverlayClear(CoreVM::Params& context);
     [[nodiscard]] std::expected<std::filesystem::path, ShellError> resolveProgram(
         std::string const& program) const;
 
@@ -885,6 +903,9 @@ class Shell final: public core::platform::SignalCallback
     };
 
     RedirectState _redirectState;
+
+    /// Environment block of the program call being spawned (see @ref childEnvironmentOverlay).
+    endo::platform::EnvironmentOverlay _childEnvironmentOverlay;
 
     struct SubstitutionCapture
     {

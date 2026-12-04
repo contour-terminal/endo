@@ -227,6 +227,16 @@ void Shell::registerIOBuiltins()
         .returnType(CoreVM::LiteralType::Void)
         .bind(&Shell::builtinRedirectEnd, this);
 
+    _runtime.registerFunction("internal.env_overlay_add")
+        .param<std::string>("name")
+        .param<std::string>("value")
+        .returnType(CoreVM::LiteralType::Void)
+        .bind(&Shell::builtinEnvOverlayAdd, this);
+
+    _runtime.registerFunction("internal.env_overlay_clear")
+        .returnType(CoreVM::LiteralType::Void)
+        .bind(&Shell::builtinEnvOverlayClear, this);
+
     _runtime.registerFunction("internal.subst_start")
         .returnType(CoreVM::LiteralType::Void)
         .bind(&Shell::builtinSubstStart, this);
@@ -694,6 +704,7 @@ void Shell::registerStructuredBuiltins()
                     config.stdinFd = _tty.inputFd();
                     config.stdoutFd = pipe->writer();
                     config.stderrFd = core::platform::standardError();
+                    applyChildEnvironment(config);
 
                     auto pidResult = _processManager.spawn(config);
                     pipe->closeWriter();
@@ -817,6 +828,7 @@ void Shell::registerStructuredBuiltins()
                     config.stdinFd = _tty.inputFd();
                     config.stdoutFd = pipe->writer();
                     config.stderrFd = core::platform::standardError();
+                    applyChildEnvironment(config);
 
                     auto pidResult = _processManager.spawn(config);
                     pipe->closeWriter();
@@ -871,6 +883,7 @@ void Shell::registerStructuredBuiltins()
                     config.stdinFd = _tty.inputFd();
                     config.stdoutFd = pipe->writer();
                     config.stderrFd = core::platform::standardError();
+                    applyChildEnvironment(config);
 
                     auto pidResult = _processManager.spawn(config);
                     pipe->closeWriter();

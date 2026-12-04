@@ -267,6 +267,18 @@ void registerInternalBuiltins(CoreVM::Runtime& rt, CallbackResolver const& resol
     bindResolved(rt.registerFunction("internal.redirect_end")
         .returnType(CoreVM::LiteralType::Void), resolve, "internal.redirect_end", 0);
 
+    // --- Per-command environment block (`& { NAME = value } cmd`) ---
+
+    // internal.env_overlay_add(name: string, value: string) -> void
+    bindResolved(rt.registerFunction("internal.env_overlay_add")
+        .param<std::string>("name")
+        .param<std::string>("value")
+        .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_add", 2);
+
+    // internal.env_overlay_clear() -> void
+    bindResolved(rt.registerFunction("internal.env_overlay_clear")
+        .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_clear", 0);
+
     // --- Command substitution ---
 
     // internal.subst_start() -> void

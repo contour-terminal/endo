@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: timeout forwards the environment block to the program it launches
+# mode: shell
+# expect: 1
+
+let v = & { A = "1" } timeout 5 "$ENDO_TEST_PRINTENV" A
+
+println v

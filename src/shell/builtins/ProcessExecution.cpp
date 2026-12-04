@@ -192,6 +192,7 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     config.closeExtraFds = true;
     config.keepOpenFds = _procSubstExposedFds;
 
+    applyChildEnvironment(config);
     applyRedirects(config);
 
     // Build command string for job table
@@ -288,6 +289,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
     config.closeExtraFds = true;
     config.keepOpenFds = _procSubstExposedFds;
 
+    applyChildEnvironment(config);
     applyRedirects(config);
 
     auto const spawnResult = _processManager.spawn(config);

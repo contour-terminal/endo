@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block overrides an exported variable for the child only
+# mode: shell
+# expect: inner
+# expect: outer
+
+let export FOO = "outer"
+let v = & { FOO = "inner" } "$ENDO_TEST_PRINTENV" FOO
+
+println v
+println ((env "FOO") |> Option.defaultValue "<none>")
