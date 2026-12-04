@@ -394,6 +394,14 @@ class IRGenerator final: public ast::Visitor
     /// @return String-typed value, or nullptr on unsupported types.
     CoreVM::Value* convertToString(CoreVM::Value* value, std::string_view label);
 
+    /// Whether @p value, generated from @p expr, is a compound value (list, option, tuple, record,
+    /// ...) that has no single string form and so cannot become an environment variable. Shared by
+    /// `let export` and environment blocks (`& { NAME = value } cmd`); decided by the expression's
+    /// shape and by the value's inferred type.
+    /// @return A hint on how to make the value a scalar, or std::nullopt when it is one.
+    [[nodiscard]] std::optional<std::string_view> compoundEnvironmentValueHint(ast::Expr const& expr,
+                                                                               CoreVM::Value* value) const;
+
     /// Ensures a value is String-typed for use in exec commands.
     ///
     /// For values that are already String-typed, returns them directly.

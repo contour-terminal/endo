@@ -3377,6 +3377,63 @@ CoreVM::Value* IRGenerator::execBuiltCommandPipedBackground(
                                        "cmd_exec_piped_background");
 }
 
+namespace
+{
+    constexpr auto JoinListHint = std::string_view { "Use '|> join \":\"' to convert lists to strings." };
+    constexpr auto UnwrapHint =
+        std::string_view { "Unwrap it first, e.g. with '?| \"\"' for a default or '?' to propagate None." };
+    constexpr auto GenericCompoundHint = std::string_view { "Convert it to a string first." };
+
+    /// Built-in compound types that have no single string form, with the hint for each.
+    constexpr auto CompoundEnvironmentValueTypes = std::array {
+        std::pair { CoreVM::BuiltinTypeId::List, JoinListHint },
+        std::pair { CoreVM::BuiltinTypeId::Seq, JoinListHint },
+        std::pair { CoreVM::BuiltinTypeId::Option, UnwrapHint },
+        std::pair { CoreVM::BuiltinTypeId::Result, UnwrapHint },
+        std::pair { CoreVM::BuiltinTypeId::Tuple2, GenericCompoundHint },
+        std::pair { CoreVM::BuiltinTypeId::Tuple3, GenericCompoundHint },
+        std::pair { CoreVM::BuiltinTypeId::Lazy, GenericCompoundHint },
+        std::pair { CoreVM::BuiltinTypeId::Ref, GenericCompoundHint },
+    };
+
+    /// Hint for an expression whose shape alone makes it a compound value.
+    [[nodiscard]] std::optional<std::string_view> compoundExpressionHint(ast::Expr const& expr)
+    {
+        if (dynamic_cast<ast::ListExpr const*>(&expr) || dynamic_cast<ast::ListRangeExpr const*>(&expr)
+            || dynamic_cast<ast::ConsExpr const*>(&expr) || dynamic_cast<ast::ConcatListExpr const*>(&expr)
+            || dynamic_cast<ast::ListComprehensionExpr const*>(&expr))
+            return JoinListHint;
+        if (dynamic_cast<ast::OptionExpr const*>(&expr) || dynamic_cast<ast::ResultExpr const*>(&expr))
+            return UnwrapHint;
+        if (dynamic_cast<ast::TupleExpr const*>(&expr) || dynamic_cast<ast::RecordExpr const*>(&expr)
+            || dynamic_cast<ast::RecordUpdateExpr const*>(&expr)
+            || dynamic_cast<ast::UnionConstructorExpr const*>(&expr)
+            || dynamic_cast<ast::SizeLiteralExpr const*>(&expr)
+            || dynamic_cast<ast::TimeSpanLiteralExpr const*>(&expr)
+            || dynamic_cast<ast::RefExpr const*>(&expr))
+            return GenericCompoundHint;
+        return std::nullopt;
+    }
+} // namespace
+
+std::optional<std::string_view> IRGenerator::compoundEnvironmentValueHint(ast::Expr const& expr,
+                                                                          CoreVM::Value* value) const
+{
+    if (auto const hint = compoundExpressionHint(expr))
+        return hint;
+    auto const typeId = getObjectTypeId(value);
+    if (!typeId)
+        return std::nullopt;
+    if (auto const known = std::ranges::find(
+            CompoundEnvironmentValueTypes, *typeId, &std::pair<uint16_t, std::string_view>::first);
+        known != CompoundEnvironmentValueTypes.end())
+        return known->second;
+    // User-defined records and unions.
+    if (*typeId > CoreVM::BuiltinTypeId::LastBuiltin)
+        return GenericCompoundHint;
+    return std::nullopt;
+}
+
 CoreVM::Value* IRGenerator::convertToString(CoreVM::Value* value, std::string_view label)
 {
     if (value->type() == CoreVM::LiteralType::Number)
@@ -5471,21 +5528,24 @@ void IRGenerator::visit(ast::LetBindingStmt const& node)
                         || dynamic_cast<ast::TimeSpanLiteralExpr const*>(node.value.get()) != nullptr
                         || dynamic_cast<ast::RefExpr const*>(node.value.get()) != nullptr;
 
-    // Reject compound types for export — only scalars (string, number, float, bool) are allowed.
-    // Users should compose with |> join ":" to convert lists before exporting.
-    if (node.visibility == ast::Visibility::Exported && isObjectExpr)
-    {
-        reportTypeError("'let export' requires a scalar type (string, number, float, bool), "
-                        "not a compound type. Use '|> join \":\"' to convert lists to strings.");
-        return;
-    }
-
     // Codegen the value expression
     CoreVM::Value* value = codegen(node.value.get());
     if (!value)
     {
         reportTypeError("Failed to generate code for let binding value");
         return;
+    }
+
+    // Reject compound types for export — only scalars (string, number, float, bool) are allowed.
+    if (node.visibility == ast::Visibility::Exported)
+    {
+        if (auto const hint = compoundEnvironmentValueHint(*node.value, value))
+        {
+            reportTypeError("'let export' requires a scalar type (string, number, float, bool), "
+                            "not a compound type. {}",
+                            *hint);
+            return;
+        }
     }
 
     // Validate type annotation on simple binding (returnType serves as binding type)
@@ -9498,6 +9558,14 @@ std::optional<IRGenerator::EnvOverlayValues> IRGenerator::evaluateEnvironmentBlo
         if (!value)
         {
             reportTypeError("Failed to evaluate environment variable '{}'", std::string_view(binding.name));
+            return std::nullopt;
+        }
+        if (auto const hint = compoundEnvironmentValueHint(*binding.value, value))
+        {
+            reportTypeError("Environment variable '{}' requires a scalar type (string, number, float, bool), "
+                            "not a compound type. {}",
+                            std::string_view(binding.name),
+                            *hint);
             return std::nullopt;
         }
         auto* text = convertToString(value, binding.name + ".env");
