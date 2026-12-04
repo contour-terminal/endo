@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <mutex>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,12 +51,15 @@ namespace
         auto baseEnv = std::vector<std::string> {};
         if (auto* const strings = GetEnvironmentStringsW(); strings != nullptr)
         {
-            for (auto const* p = strings; *p != L'\0';)
-            {
-                auto const entry = std::wstring_view { p };
-                baseEnv.push_back(wideToUtf8(entry));
-                p += entry.size() + 1;
-            }
+            // The block is `entry\0entry\0\0`, or a lone `\0` when empty: it ends at the first NUL
+            // that starts it or follows another NUL. Splitting what precedes that NUL by NUL
+            // yields the entries.
+            auto const blockEnd = *std::ranges::find_if(std::views::iota(0uz), [strings](size_t i) {
+                return strings[i] == L'\0' && (i == 0 || strings[i - 1] == L'\0');
+            });
+            auto const entries = std::wstring_view { strings, blockEnd == 0 ? 0 : blockEnd - 1 };
+            for (auto const entry: entries | std::views::split(L'\0'))
+                baseEnv.push_back(wideToUtf8(std::wstring_view { entry }));
             FreeEnvironmentStringsW(strings);
         }
 

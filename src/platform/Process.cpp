@@ -10,6 +10,7 @@
     #include <algorithm>
     #include <cerrno>
     #include <csignal>
+    #include <ranges>
     #include <string>
 
     #include <sys/wait.h>
@@ -49,9 +50,14 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
     if (!config.environmentOverlay.empty())
     {
         std::vector<std::string> baseEnv;
-        auto const* inherited = processEnvironmentBlock();
-        while (inherited != nullptr && *inherited != nullptr)
-            baseEnv.emplace_back(*inherited++);
+        if (auto const* const inherited = processEnvironmentBlock(); inherited != nullptr)
+        {
+            auto const entries = std::views::iota(0uz)
+                                 | std::views::transform([inherited](size_t i) { return inherited[i]; })
+                                 | std::views::take_while([](char const* entry) { return entry != nullptr; });
+            for (char const* entry: entries)
+                baseEnv.emplace_back(entry);
+        }
         mergedEnv = mergeEnvironment(baseEnv, config.environmentOverlay, EnvNameCase::Sensitive);
         envp.reserve(mergedEnv.size() + 1);
         for (auto& entry: mergedEnv)
