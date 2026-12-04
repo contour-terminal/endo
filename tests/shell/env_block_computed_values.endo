@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Environment values computed by function calls work in tail position of functions and lambdas
+# mode: shell
+# expect: a!
+# expect: b!
+# expect: c!
+# expect: 6
+# expect: 0
+# expect: 24
+
+let f x = x + "!"
+let run n = & { A = f n } "$ENDO_TEST_PRINTENV" A
+let runParen n = & { A = (f n) } "$ENDO_TEST_PRINTENV" A
+let g = fun n -> & { A = f n } "$ENDO_TEST_PRINTENV" A
+
+println (run "a")
+println (runParen "b")
+println (g "c")
+
+let rec fact n =
+    if n <= 1 then 1
+    else n * fact (n - 1)
+
+let runFact n =
+    & { N = (if n > 1 then fact n
+    else 0) } "$ENDO_TEST_PRINTENV" N
+
+println (runFact 3)
+println (runFact 1)
+
+let rec countdown n =
+    if n == 0 then ""
+    else & { N = fact n } "$ENDO_TEST_PRINTENV" N
+
+println (countdown 4)

@@ -9473,7 +9473,13 @@ void IRGenerator::visit(ast::ShellCommandExpr const& node)
 {
     // The block is evaluated once, before anything spawns, in the enclosing F# scope. It is
     // installed for the program calls of this command only; nested `&` commands start without it.
+    // The values are expression contexts like function arguments: never in tail position, and a
+    // nested `&` command captures its output even when this command runs at statement level.
+    auto const savedTailPos = std::exchange(_inTailPosition, false);
+    auto const savedCaptureMode = std::exchange(_shellCommandCaptureMode, ast::ShellCaptureMode::Capture);
     auto overlay = evaluateEnvironmentBlock(node.environment);
+    _shellCommandCaptureMode = savedCaptureMode;
+    _inTailPosition = savedTailPos;
     if (!overlay)
         return;
     auto savedOverlay = std::exchange(_envOverlay, std::move(*overlay));
