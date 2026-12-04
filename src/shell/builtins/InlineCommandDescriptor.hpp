@@ -74,6 +74,10 @@ struct InlineCommandDescriptor
     InlinePositionalQuery positionalQuery = {}; ///< Dynamic-query completion for positional args
     NoStdinFn noStdinFn = nullptr;              ///< Implementation (no stdin)
     WithStdinFn withStdinFn = nullptr;          ///< Implementation (with stdin)
+    /// Whether the builtin runs a program in a child process (e.g. `timeout`). Such a builtin
+    /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
+    /// entirely inside the shell, where the block cannot reach.
+    bool spawnsChild = false;
 
     /// @brief Calls the appropriate function variant.
     [[nodiscard]] int execute(Shell& shell,

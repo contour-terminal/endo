@@ -328,6 +328,7 @@ std::vector<BuiltinInfo> inlineBuiltinInfos(std::span<InlineCommandDescriptor co
             .description = "builtin",
             .isProperty = false,
             .detail = std::move(detail),
+            .runsInProcess = !desc.spawnsChild,
         });
     }
 

@@ -844,18 +844,10 @@ void registerInlineBuiltins(std::vector<BuiltinInfo> builtins)
     registeredInlineBuiltins() = std::move(builtins);
 }
 
-namespace
-{
-    /// Builtins that run the program they are given, passing it the environment block.
-    constexpr std::array<std::string_view, 1> ProgramLaunchingBuiltins = { "timeout" };
-} // namespace
-
 bool isInProcessBuiltin(std::string_view name)
 {
-    if (std::ranges::find(ProgramLaunchingBuiltins, name) != ProgramLaunchingBuiltins.end())
-        return false;
-    return std::ranges::any_of(userFacingBuiltins(), [name](BuiltinInfo const& info) {
-        return !info.isProperty && info.name == name;
+    return std::ranges::any_of(registeredInlineBuiltins(), [name](BuiltinInfo const& info) {
+        return info.runsInProcess && info.name == name;
     });
 }
 

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#include <shell/Shell.hpp>
+#include <shell/builtins/InlineCommandDescriptor.hpp>
 #include <shell/util/GlobMatcher.hpp>
+
+#include <endo-language/builtins/BuiltinSignatures.hpp>
 
 #include <core/testing/SuppressWindowsDialogs.hpp>
 
@@ -193,6 +197,11 @@ int main(int argc, char* argv[])
     // in every executable, so omitting it is no longer a hang -- but this main() omitting it is how a
     // .endo test's CRT assert once held a ctest run for 58 minutes.
     core::testing::suppressWindowsDialogs();
+
+    // The compiler classifies commands by the inline builtins the shell registers at startup. Register
+    // them once up front, as the endo binary does, so every test mode compiles against the same set
+    // regardless of whether a shell-mode test happened to construct a Shell first.
+    endo::registerInlineBuiltins(endo::inlineBuiltinInfos(endo::Shell::inlineCommandDescriptors()));
 
     auto opts = parseArgs(argc, argv);
     if (!opts.has_value())
