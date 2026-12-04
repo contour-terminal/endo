@@ -74,4 +74,18 @@ struct BuiltinInfo
 /// automatically include every inline builtin without maintaining a separate list.
 void registerInlineBuiltins(std::vector<BuiltinInfo> builtins);
 
+/// Whether @p name is a user-facing builtin command that runs inside the shell instead of
+/// spawning a program, so an environment block (`& { NAME = value } cmd`) cannot reach it.
+///
+/// Builtins that launch the program they are given (`timeout`) are not in-process: they forward
+/// the environment block to that program.
+/// @param name Command name as written.
+/// @return True when the command never spawns an external process.
+[[nodiscard]] bool isInProcessBuiltin(std::string_view name);
+
+/// Diagnostic for an environment block whose command cannot reach any external program.
+/// @param program The in-process command as written (e.g. `rm`, `./tool.endo`).
+/// @return The error message.
+[[nodiscard]] std::string environmentBlockInProcessMessage(std::string_view program);
+
 } // namespace endo

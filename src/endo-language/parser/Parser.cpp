@@ -4,6 +4,7 @@
 #include <endo-language/ScopedLogger.hpp>
 #include <endo-language/ast/AST.hpp>
 #include <endo-language/ast/ASTPrinter.hpp>
+#include <endo-language/builtins/BuiltinSignatures.hpp>
 #include <endo-language/builtins/CompilerBuiltinRegistry.hpp>
 #include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/DiagnosticsAdapter.hpp>
@@ -5269,6 +5270,83 @@ std::unique_ptr<ast::LambdaExpr> Parser::parseLambda()
     return node;
 }
 
+namespace
+{
+    /// Name of @p stmt when it is a directive builtin of type @p Stmt (`cd`, `export`, …).
+    template <typename Stmt>
+    [[nodiscard]] std::optional<std::string> directiveBuiltinName(ast::Statement const& stmt)
+    {
+        if (auto const* directive = dynamic_cast<Stmt const*>(&stmt))
+            return directive->callback.get().name();
+        return std::nullopt;
+    }
+
+    /// Name of @p stmt when it is any of the directive builtin statements @p Stmts.
+    template <typename... Stmts>
+    [[nodiscard]] std::optional<std::string> anyDirectiveBuiltinName(ast::Statement const& stmt)
+    {
+        auto name = std::optional<std::string> {};
+        (void) ((name = directiveBuiltinName<Stmts>(stmt)).has_value() || ...);
+        return name;
+    }
+
+    /// Returns the first command of the shell command @p stmt when every command in it runs inside
+    /// the shell, so that none of them can see an environment block. Returns std::nullopt as soon as
+    /// one command may spawn an external program, including any program named only at runtime.
+    [[nodiscard]] std::optional<std::string> inProcessOnlyCommand(ast::Statement const& stmt)
+    {
+        auto const firstOfAll = [](auto const& commands) -> std::optional<std::string> {
+            auto first = std::optional<std::string> {};
+            for (auto const* command: commands)
+            {
+                auto name = inProcessOnlyCommand(*command);
+                if (!name)
+                    return std::nullopt;
+                if (!first)
+                    first = std::move(name);
+            }
+            return first;
+        };
+
+        if (auto const* both = dynamic_cast<ast::LogicalAndStmt const*>(&stmt))
+            return firstOfAll(std::array<ast::Statement const*, 2> { both->left.get(), both->right.get() });
+        if (auto const* either = dynamic_cast<ast::LogicalOrStmt const*>(&stmt))
+            return firstOfAll(
+                std::array<ast::Statement const*, 2> { either->left.get(), either->right.get() });
+        if (auto const* pipeline = dynamic_cast<ast::CallPipeline const*>(&stmt))
+            return firstOfAll(pipeline->calls
+                              | std::views::transform(
+                                  [](auto const& call) -> ast::Statement const* { return call.get(); }));
+        if (auto const* call = dynamic_cast<ast::ProgramCall const*>(&stmt))
+        {
+            auto const literalName =
+                !call->program.empty()
+                && (!call->programExpr || dynamic_cast<ast::LiteralExpr const*>(call->programExpr.get()));
+            if (literalName && isInProcessBuiltin(call->program))
+                return call->program;
+            return std::nullopt;
+        }
+        if (auto const* exprStmt = dynamic_cast<ast::ExprStmt const*>(&stmt))
+        {
+            if (auto const* boolean = dynamic_cast<ast::BoolLiteralExpr const*>(exprStmt->expr.get()))
+                return std::string(boolean->value ? "true" : "false");
+            return std::nullopt;
+        }
+        return anyDirectiveBuiltinName<ast::BuiltinExitStmt,
+                                       ast::BuiltinExportStmt,
+                                       ast::BuiltinReadStmt,
+                                       ast::BuiltinSetStmt,
+                                       ast::BuiltinChDirStmt,
+                                       ast::BuiltinUnsetStmt,
+                                       ast::BuiltinJobsStmt,
+                                       ast::BuiltinFgStmt,
+                                       ast::BuiltinBgStmt,
+                                       ast::BuiltinWaitStmt,
+                                       ast::BuiltinBindStmt,
+                                       ast::BuiltinWhichStmt>(stmt);
+    }
+} // namespace
+
 std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
 {
     TRACE_SCOPE("parseShellCommandExpr");
@@ -5277,6 +5355,7 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
     // Parses a shell command in F# expression context.
     // The output is captured as a string.
 
+    auto const ampersandLocation = currentLocation();
     _lexer.nextToken(); // consume '&'
 
     // Optional environment block `& { NAME = expr; ... } cmd`, parsed while still in F# mode.
@@ -5308,6 +5387,19 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
                                            currentContextSnippet(),
                                            "Expected shell command after '&'");
         return nullptr;
+    }
+
+    if (!environment.empty())
+    {
+        if (auto const program = inProcessOnlyCommand(*command))
+        {
+            _report.syntaxErrorWithSuggestions(ampersandLocation,
+                                               { "Remove the environment block, or run an external program" },
+                                               currentContextSnippet(),
+                                               "{}",
+                                               environmentBlockInProcessMessage(*program));
+            return nullptr;
+        }
     }
 
     auto node = std::make_unique<ast::ShellCommandExpr>(std::move(command));

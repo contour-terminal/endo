@@ -6,6 +6,7 @@
 #include <shell/util/Suggestions.hpp>
 
 #include <endo-language/LogCategories.hpp>
+#include <endo-language/builtins/BuiltinSignatures.hpp>
 
 #include <CoreVM/CoreVM.hpp>
 
@@ -178,6 +179,14 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     // .endo files are executed in-process rather than spawned as external commands.
     if (programPath->extension() == ".endo")
     {
+        // An environment block reaches only external programs; it cannot apply to this script.
+        if (!childEnvironmentOverlay().empty())
+        {
+            error("{}", environmentBlockInProcessMessage(program));
+            _exitCode = EXIT_FAILURE;
+            context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
+            return;
+        }
         auto scriptArgs = std::vector<std::string>(args.begin() + 1, args.end());
         _exitCode = executeEndoScript(*programPath, scriptArgs);
         context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));

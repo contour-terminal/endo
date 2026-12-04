@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block on a directive builtin is rejected at compile time
+# expect-error: environment block applies only to external programs; 'cd' runs inside the shell
+
+& { A = "1" } cd /

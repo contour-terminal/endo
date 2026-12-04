@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block on a command made only of in-process builtins names the first one
+# expect-error: environment block applies only to external programs; 'echo' runs inside the shell
+
+& { A = "1" } echo hi | head -n 1 && rm -f nothing

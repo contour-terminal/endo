@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block on an in-process .endo script is rejected at runtime and the script does not run
+# mode: shell
+# expect: environment block applies only to external programs; './tool.endo' runs inside the shell
+# expect-exit: 1
+# aux-file: tool.endo
+echo "tool ran"
+# main-file:
+& { A = "1" } ./tool.endo

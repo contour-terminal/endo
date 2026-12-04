@@ -3,7 +3,9 @@
 #include <endo-language/builtins/PropertyDescriptors.hpp>
 #include <endo-language/builtins/StdlibDescriptors.hpp>
 
+#include <algorithm>
 #include <array>
+#include <format>
 #include <string>
 
 namespace endo
@@ -840,6 +842,27 @@ std::vector<BuiltinInfo> userFacingBuiltins()
 void registerInlineBuiltins(std::vector<BuiltinInfo> builtins)
 {
     registeredInlineBuiltins() = std::move(builtins);
+}
+
+namespace
+{
+    /// Builtins that run the program they are given, passing it the environment block.
+    constexpr std::array<std::string_view, 1> ProgramLaunchingBuiltins = { "timeout" };
+} // namespace
+
+bool isInProcessBuiltin(std::string_view name)
+{
+    if (std::ranges::find(ProgramLaunchingBuiltins, name) != ProgramLaunchingBuiltins.end())
+        return false;
+    return std::ranges::any_of(userFacingBuiltins(), [name](BuiltinInfo const& info) {
+        return !info.isProperty && info.name == name;
+    });
+}
+
+std::string environmentBlockInProcessMessage(std::string_view program)
+{
+    return std::format("environment block applies only to external programs; '{}' runs inside the shell",
+                       program);
 }
 
 } // namespace endo
