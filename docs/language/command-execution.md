@@ -91,6 +91,50 @@ known at runtime from an F# expression (a variable, `which`, or a pattern match)
 > **Tip:** interactive TAB-completion inserts these quotes for you — completing a path
 > that contains a space or other special character produces an already-quoted token.
 
+### Per-Command Environment
+
+To run a command with extra environment variables without changing the shell's own
+environment, put an environment block between `&` and the command:
+
+<!-- endo-no-check -->
+```endo
+& { LC_ALL = "C" } sort data.txt
+
+let claude-james ...args = & { JAMES = "James Webb" } claude ...args
+
+# Several bindings, separated by `;` or newlines; values are ordinary expressions
+let mode = "fast"
+& { MODE = mode; DIR = $"{mode}/out"; RETRIES = 3 } build.sh
+```
+
+Each binding is `NAME = expression`. Names must match `[A-Za-z_][A-Za-z0-9_]*`; an empty
+block or a repeated name is a syntax error. Values are converted to strings the same way
+as in `let export` (`42` becomes `"42"`, `true` becomes `"true"`). They are evaluated once,
+left to right, before anything starts. The spaces around `=` are required: `{X=1}` does not
+parse, because the lexer reads `X=` as a single word (the same restriction record literals
+have).
+
+**Scope.** The variables are added to (or override) the inherited environment of every
+external process the `&` command starts: all pipeline stages, both sides of `&&` and `||`,
+background jobs (`& { A = "1" } server &`), and the program that `timeout` launches.
+In-process builtin stages such as `head` or `grep` do not receive them, but mixing them
+with external programs is allowed. The extent is lexical: a `$(...)` in the arguments does
+not see the variables. The shell's own environment never changes, not even temporarily.
+
+If the block binds `PATH`, program lookup for that command uses it as well. On Windows,
+names match case-insensitively, so `{ Path = ... }` replaces `PATH`.
+
+If the command starts no external program at all (only inline builtins, directive builtins
+such as `cd`, or a single `.endo` script as the target), the block cannot apply and is
+reported as an error rather than ignored:
+
+```text
+environment block applies only to external programs; 'cd' runs inside the shell
+```
+
+**Not supported:** unsetting a variable for the child, names that are not identifiers
+(for example `ProgramFiles(x86)`), and a block on [`exec`](#107-dynamic-command-execution-exec).
+
 ### 10.3 String Interpolation
 
 ```endo

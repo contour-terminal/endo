@@ -194,6 +194,10 @@ field_pattern   = identifier [ "=" pattern ] ;
 
 (* ---------- Commands and Pipelines ---------- *)
 
+shell_command_expr = "&" [ env_block ] logical_command ;
+env_block       = "{" env_binding { ( ";" | NEWLINE ) env_binding } [ ";" ] "}" ;
+env_binding     = identifier "=" expr ;   (* spaces around "=" are required *)
+
 pipeline        = command { "|" [ NEWLINE ] command } [ "&" ] ;
 command         = simple_command { redirect } ;
 simple_command  = word { word } ;
@@ -225,7 +229,7 @@ heredoc_delimiter = identifier | "'" identifier "'" ;
 (* ---------- Lexical Elements ---------- *)
 
 identifier      = ( letter | "_" ) { letter | digit | "_" } ;
-bare_word       = ( letter | digit | "_" | "-" | "." | "/" | "~" )+ ;
+bare_word       = ( letter | digit | "_" | "-" | "." | "/" | "~" | "=" )+ ;
 glob_pattern    = { glob_char | "[" char_class "]" } ;
 glob_char       = "*" | "?" | any_char ;
 char_class      = { char_range | single_char } ;
