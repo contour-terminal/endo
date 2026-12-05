@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Environment blocks work inside hyphenated variadic functions and see the function's parameters
+# mode: shell
+# expect: James Webb
+# expect: a
+# expect: b
+
+let claude-james ...args =
+    & { JAMES = "James Webb" } "$ENDO_TEST_PRINTENV" ...args
+
+let v = claude-james "JAMES"
+
+println v
+
+let f x = & { V = x } "$ENDO_TEST_PRINTENV" V
+
+println (f "a")
+println (f "b")

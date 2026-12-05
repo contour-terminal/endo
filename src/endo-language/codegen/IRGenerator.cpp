@@ -1716,6 +1716,10 @@ void IRGenerator::visit(ast::CallPipeline const& node)
     // C            | pipe 2 (read end) |   pipe 3 (write end)
     // D            | pipe 3 (read end) |   STDOUT
 
+    // Taken at entry so that commands run while evaluating redirects and arguments do not see it;
+    // every stage that spawns gets it immediately around its spawning call.
+    auto const overlay = std::exchange(_envOverlay, {});
+
     for (size_t i = 0; i < node.calls.size(); ++i)
     {
         std::unique_ptr<ast::ProgramCall> const& call = node.calls[i];
@@ -1751,6 +1755,7 @@ void IRGenerator::visit(ast::CallPipeline const& node)
             // Runtime-evaluated program name (tilde expansion)
             auto* expandedProgram = codegen(call->programExpr.get());
             buildCommandArgs(expandedProgram, call->parameters);
+            emitEnvOverlayAdd(overlay);
 
             if (lastInChain && node.background)
                 _result = execBuiltCommandPipedBackground(call->program, call->parameters);
@@ -1761,6 +1766,7 @@ void IRGenerator::visit(ast::CallPipeline const& node)
         {
             // Use dynamic argument building and execution
             buildCommandArgs(call->program, call->parameters);
+            emitEnvOverlayAdd(overlay);
 
             // Check if this is the last command in a background pipeline
             if (lastInChain && node.background)
@@ -1779,6 +1785,7 @@ void IRGenerator::visit(ast::CallPipeline const& node)
             {
                 // Build command args first for background execution
                 buildCommandArgs(call->program, call->parameters);
+                emitEnvOverlayAdd(overlay);
                 _result = execBuiltCommandPipedBackground(call->program, call->parameters);
             }
             else
@@ -1787,10 +1794,12 @@ void IRGenerator::visit(ast::CallPipeline const& node)
                 std::vector<CoreVM::Value*> callArguments {};
                 callArguments.push_back(_builder.get(lastInChain));
                 callArguments.push_back(_builder.get(createCallArgs(call->program, call->parameters)));
+                emitEnvOverlayAdd(overlay);
                 _result = _builder.createCallFunction(
                     _builder.getBuiltinFunction(call->callback.get()), callArguments, "callProcess");
             }
         }
+        emitEnvOverlayClear(overlay);
 
         // End redirect context
         if (hasRedirects)
@@ -1807,6 +1816,8 @@ void IRGenerator::visit(ast::CallPipeline const& node)
     auto* cleanupCb = findCallback("internal.procsubst_cleanup()V");
     if (cleanupCb)
         _builder.createCallFunction(_builder.getBuiltinFunction(*cleanupCb), {}, "procsubst_cleanup");
+
+    _envOverlay = overlay;
 }
 
 void IRGenerator::visit(ast::CommandFileSubst const& node)
@@ -1837,7 +1848,12 @@ void IRGenerator::visit(ast::CommandFileSubst const& node)
 
     // Child block: execute command, then exit
     _builder.setInsertPoint(childBlock);
-    codegen(node.command.get());
+    {
+        // An enclosing environment block never reaches the substituted command.
+        auto savedOverlay = std::exchange(_envOverlay, {});
+        codegen(node.command.get());
+        _envOverlay = std::move(savedOverlay);
+    }
 
     // Child exits after running command
     auto* exitCb = findCallback("internal.procsubst_exit()V");
@@ -2523,6 +2539,9 @@ void IRGenerator::visit(ast::ProgramCall const& node)
 {
     TRACE_SCOPE("ProgramCall");
 
+    // Taken at entry so that commands run while evaluating redirects and arguments do not see it.
+    auto const overlay = std::exchange(_envOverlay, {});
+
     bool const hasRedirects = !node.inputRedirects.empty() || !node.outputRedirects.empty()
                               || !node.hereDocuments.empty() || !node.hereStrings.empty();
 
@@ -2552,12 +2571,14 @@ void IRGenerator::visit(ast::ProgramCall const& node)
         // Runtime-evaluated program name (tilde expansion)
         auto* expandedProgram = codegen(node.programExpr.get());
         buildCommandArgs(expandedProgram, node.parameters);
+        emitEnvOverlayAdd(overlay);
         _result = execBuiltCommand();
     }
     else if (containsRuntimeExpr(node.parameters))
     {
         // Use dynamic argument building and execution
         buildCommandArgs(node.program, node.parameters);
+        emitEnvOverlayAdd(overlay);
         _result = execBuiltCommand();
     }
     else
@@ -2565,9 +2586,11 @@ void IRGenerator::visit(ast::ProgramCall const& node)
         // Use constant array (fast path)
         auto callArguments = std::vector<CoreVM::Value*> {};
         callArguments.push_back(_builder.get(createCallArgs(node.program, node.parameters)));
+        emitEnvOverlayAdd(overlay);
         _result = _builder.createCallFunction(
             _builder.getBuiltinFunction(node.callback.get()), callArguments, "callProcess");
     }
+    emitEnvOverlayClear(overlay);
 
     // End redirect context
     if (hasRedirects)
@@ -2583,6 +2606,8 @@ void IRGenerator::visit(ast::ProgramCall const& node)
     auto* cleanupCb = findCallback("internal.procsubst_cleanup()V");
     if (cleanupCb)
         _builder.createCallFunction(_builder.getBuiltinFunction(*cleanupCb), {}, "procsubst_cleanup");
+
+    _envOverlay = overlay;
 }
 
 namespace
@@ -2932,8 +2957,10 @@ void IRGenerator::visit(ast::SubstitutionExpr const& node)
     }
     _builder.createCallFunction(_builder.getBuiltinFunction(*startCb), {}, "subst_start");
 
-    // 2. Execute the command pipeline
+    // 2. Execute the command pipeline. An enclosing environment block never reaches it.
+    auto savedOverlay = std::exchange(_envOverlay, {});
     codegen(node.pipeline.get());
+    _envOverlay = std::move(savedOverlay);
 
     // 3. End capture - reads captured output and returns as string
     auto* endCb = findCallback("internal.subst_end()S");
@@ -3355,6 +3382,62 @@ CoreVM::Value* IRGenerator::execBuiltCommandPipedBackground(
     return _builder.createCallFunction(_builder.getBuiltinFunction(*cmdExecCallback),
                                        { _builder.get(command) },
                                        "cmd_exec_piped_background");
+}
+
+namespace
+{
+    constexpr auto JoinListHint = std::string_view { "Use '|> join \":\"' to convert lists to strings." };
+    constexpr auto UnwrapHint =
+        std::string_view { "Unwrap it first, e.g. with '?| \"\"' for a default or '?' to propagate None." };
+    constexpr auto GenericCompoundHint = std::string_view { "Convert it to a string first." };
+
+    /// Built-in compound types that have no single string form, with the hint for each.
+    constexpr auto CompoundEnvironmentValueTypes = std::array {
+        std::pair { CoreVM::BuiltinTypeId::List, JoinListHint },
+        std::pair { CoreVM::BuiltinTypeId::Seq, JoinListHint },
+        std::pair { CoreVM::BuiltinTypeId::Option, UnwrapHint },
+        std::pair { CoreVM::BuiltinTypeId::Result, UnwrapHint },
+        std::pair { CoreVM::BuiltinTypeId::Tuple2, GenericCompoundHint },
+        std::pair { CoreVM::BuiltinTypeId::Tuple3, GenericCompoundHint },
+        std::pair { CoreVM::BuiltinTypeId::Lazy, GenericCompoundHint },
+        std::pair { CoreVM::BuiltinTypeId::Ref, GenericCompoundHint },
+    };
+
+    /// Hint for an expression whose shape alone makes it a compound value.
+    [[nodiscard]] std::optional<std::string_view> compoundExpressionHint(ast::Expr const& expr)
+    {
+        if (dynamic_cast<ast::ListExpr const*>(&expr) || dynamic_cast<ast::ListRangeExpr const*>(&expr)
+            || dynamic_cast<ast::ConsExpr const*>(&expr) || dynamic_cast<ast::ConcatListExpr const*>(&expr)
+            || dynamic_cast<ast::ListComprehensionExpr const*>(&expr))
+            return JoinListHint;
+        if (dynamic_cast<ast::OptionExpr const*>(&expr) || dynamic_cast<ast::ResultExpr const*>(&expr))
+            return UnwrapHint;
+        if (dynamic_cast<ast::TupleExpr const*>(&expr) || dynamic_cast<ast::RecordExpr const*>(&expr)
+            || dynamic_cast<ast::RecordUpdateExpr const*>(&expr)
+            || dynamic_cast<ast::UnionConstructorExpr const*>(&expr)
+            || dynamic_cast<ast::SizeLiteralExpr const*>(&expr)
+            || dynamic_cast<ast::TimeSpanLiteralExpr const*>(&expr)
+            || dynamic_cast<ast::RefExpr const*>(&expr))
+            return GenericCompoundHint;
+        return std::nullopt;
+    }
+} // namespace
+
+std::optional<std::string_view> IRGenerator::compoundEnvironmentValueHint(ast::Expr const& expr,
+                                                                          CoreVM::Value* value) const
+{
+    if (auto const hint = compoundExpressionHint(expr))
+        return hint;
+    auto const typeId = getObjectTypeId(value);
+    if (!typeId)
+        return std::nullopt;
+    for (auto const& [compoundTypeId, hint]: CompoundEnvironmentValueTypes)
+        if (compoundTypeId == *typeId)
+            return hint;
+    // User-defined records and unions.
+    if (*typeId > CoreVM::BuiltinTypeId::LastBuiltin)
+        return GenericCompoundHint;
+    return std::nullopt;
 }
 
 CoreVM::Value* IRGenerator::convertToString(CoreVM::Value* value, std::string_view label)
@@ -5451,21 +5534,24 @@ void IRGenerator::visit(ast::LetBindingStmt const& node)
                         || dynamic_cast<ast::TimeSpanLiteralExpr const*>(node.value.get()) != nullptr
                         || dynamic_cast<ast::RefExpr const*>(node.value.get()) != nullptr;
 
-    // Reject compound types for export — only scalars (string, number, float, bool) are allowed.
-    // Users should compose with |> join ":" to convert lists before exporting.
-    if (node.visibility == ast::Visibility::Exported && isObjectExpr)
-    {
-        reportTypeError("'let export' requires a scalar type (string, number, float, bool), "
-                        "not a compound type. Use '|> join \":\"' to convert lists to strings.");
-        return;
-    }
-
     // Codegen the value expression
     CoreVM::Value* value = codegen(node.value.get());
     if (!value)
     {
         reportTypeError("Failed to generate code for let binding value");
         return;
+    }
+
+    // Reject compound types for export — only scalars (string, number, float, bool) are allowed.
+    if (node.visibility == ast::Visibility::Exported)
+    {
+        if (auto const hint = compoundEnvironmentValueHint(*node.value, value))
+        {
+            reportTypeError("'let export' requires a scalar type (string, number, float, bool), "
+                            "not a compound type. {}",
+                            *hint);
+            return;
+        }
     }
 
     // Validate type annotation on simple binding (returnType serves as binding type)
@@ -9450,6 +9536,98 @@ void IRGenerator::emitComprehensionLevel(ast::ListComprehensionExpr const& node,
 }
 
 void IRGenerator::visit(ast::ShellCommandExpr const& node)
+{
+    // The block is evaluated once, before anything spawns, in the enclosing F# scope. It is
+    // installed for the program calls of this command only; nested `&` commands start without it.
+    // The values are expression contexts like function arguments: never in tail position, and a
+    // nested `&` command captures its output even when this command runs at statement level.
+    auto const savedTailPos = std::exchange(_inTailPosition, false);
+    auto const savedCaptureMode = std::exchange(_shellCommandCaptureMode, ast::ShellCaptureMode::Capture);
+    auto overlay = evaluateEnvironmentBlock(node.environment);
+    _shellCommandCaptureMode = savedCaptureMode;
+    _inTailPosition = savedTailPos;
+    if (!overlay)
+        return;
+    auto const* pipeline = dynamic_cast<ast::CallPipeline const*>(node.command.get());
+    overlay->soleProgramCall = dynamic_cast<ast::ProgramCall const*>(node.command.get())
+                               || (pipeline && pipeline->calls.size() == 1);
+    auto savedOverlay = std::exchange(_envOverlay, std::move(*overlay));
+    generateShellCommand(node);
+    _envOverlay = std::move(savedOverlay);
+}
+
+std::optional<IRGenerator::EnvOverlayValues> IRGenerator::evaluateEnvironmentBlock(
+    std::vector<ast::EnvBinding> const& bindings)
+{
+    auto overlay = EnvOverlayValues {};
+    overlay.bindings.reserve(bindings.size());
+    for (auto const& binding: bindings)
+    {
+        auto* value = codegen(binding.value.get());
+        if (!value)
+        {
+            reportTypeError("Failed to evaluate environment variable '{}'", std::string_view(binding.name));
+            return std::nullopt;
+        }
+        if (auto const hint = compoundEnvironmentValueHint(*binding.value, value))
+        {
+            reportTypeError("Environment variable '{}' requires a scalar type (string, number, float, bool), "
+                            "not a compound type. {}",
+                            std::string_view(binding.name),
+                            *hint);
+            return std::nullopt;
+        }
+        auto* text = convertToString(value, binding.name + ".env");
+        if (!text)
+        {
+            reportTypeError("Cannot convert the value of environment variable '{}' to a string",
+                            std::string_view(binding.name));
+            return std::nullopt;
+        }
+        // Kept in storage rather than as SSA values: the program calls that use them may sit in
+        // later blocks (`a && b`).
+        auto* storage = createAllocaInEntryBlock(CoreVM::LiteralType::String, binding.name + ".env.storage");
+        _builder.createStore(storage, text);
+        overlay.bindings.emplace_back(binding.name, storage);
+    }
+    return overlay;
+}
+
+void IRGenerator::emitEnvOverlayAdd(EnvOverlayValues const& overlay)
+{
+    if (overlay.bindings.empty())
+        return;
+    auto* addCb = findCallback("internal.env_overlay_add(SS)V");
+    if (!addCb)
+    {
+        reportTypeError("Internal error: internal.env_overlay_add builtin not found");
+        return;
+    }
+    for (auto const& [name, storage]: overlay.bindings)
+    {
+        auto* value = _builder.createLoad(storage, name + ".env.load");
+        _builder.createCallFunction(
+            _builder.getBuiltinFunction(*addCb), { _builder.get(name), value }, "env_overlay_add");
+    }
+    if (!overlay.soleProgramCall)
+        return;
+    if (auto* soleCb = findCallback("internal.env_overlay_sole()V"))
+        _builder.createCallFunction(_builder.getBuiltinFunction(*soleCb), {}, "env_overlay_sole");
+    else
+        reportTypeError("Internal error: internal.env_overlay_sole builtin not found");
+}
+
+void IRGenerator::emitEnvOverlayClear(EnvOverlayValues const& overlay)
+{
+    if (overlay.bindings.empty())
+        return;
+    if (auto* clearCb = findCallback("internal.env_overlay_clear()V"))
+        _builder.createCallFunction(_builder.getBuiltinFunction(*clearCb), {}, "env_overlay_clear");
+    else
+        reportTypeError("Internal error: internal.env_overlay_clear builtin not found");
+}
+
+void IRGenerator::generateShellCommand(ast::ShellCommandExpr const& node)
 {
     if (!node.command)
     {

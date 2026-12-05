@@ -804,11 +804,21 @@ TypeInferencer::InferResult TypeInferencer::inferExpr(ast::Expr const& expr,
     }
 
     // --- Shell expressions: passthrough returns exit code (int), capture returns string ---
-    if (dynamic_cast<ast::ShellCommandExpr const*>(&expr))
+    if (auto const* shellCmd = dynamic_cast<ast::ShellCommandExpr const*>(&expr))
     {
+        // Environment block values may be of any type `let export` accepts; infer them so that
+        // type errors inside them are reported and their substitutions flow on.
+        auto currentSubst = std::move(subst);
+        for (auto const& binding: shellCmd->environment)
+        {
+            auto valResult = inferExpr(*binding.value, env, currentSubst);
+            if (!valResult)
+                return valResult;
+            currentSubst = std::move(valResult->second);
+        }
         auto const shellType =
             _captureMode == ast::ShellCaptureMode::Passthrough ? types::intType() : types::strType();
-        return std::pair { shellType, subst };
+        return std::pair { shellType, currentSubst };
     }
 
     if (dynamic_cast<ast::VariableExpr const*>(&expr))

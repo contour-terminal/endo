@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace endo::ast
 {
@@ -74,6 +75,8 @@ struct TestRuntime
     std::vector<std::string> mockCmdArgs; ///< Arguments for the current shell command
     bool mockSubstActive = false;         ///< True when in subst_start/subst_end capture mode
     std::string mockSubstBuffer;          ///< Buffer for captured output during subst mode
+    /// Inline builtins that never spawn a program, handed to every parser (Parser::setInProcessCommands).
+    std::unordered_set<std::string> inProcessCommands;
 
     TestRuntime();
 

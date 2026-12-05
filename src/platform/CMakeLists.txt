@@ -8,6 +8,8 @@ add_library(endo-platform STATIC
     WaitResult.hpp
     Process.hpp
     Process.cpp
+    EnvironmentBlock.hpp
+    EnvironmentBlock.cpp
     Pipe.hpp
     Pipe.cpp
     ProcessProvider.hpp
@@ -54,7 +56,7 @@ endif()
 
 # Running a program and capturing its output: one implementation per platform family.
 if(NOT WIN32)
-    target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp)
+    target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp posix/EnvironmentAccess.hpp)
 endif()
 
 target_include_directories(endo-platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -73,6 +75,7 @@ if(ENDO_TESTING)
         test_main.cpp
         InterruptThrottle_test.cpp
         CaptureOutput_test.cpp
+        EnvironmentBlock_test.cpp
         Process_test.cpp
         Pipe_test.cpp
         ProjectFileTree_test.cpp

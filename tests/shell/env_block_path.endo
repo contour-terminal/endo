@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A PATH binding in the environment block drives the lookup of a bare program name
+# mode: shell
+# expect: 1
+
+let helper = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue ""
+let helperDir = Path.dirname helper
+let export HELPER_NAME = Path.basename helper
+let v = & { PATH = helperDir; A = "1" } "$HELPER_NAME" A
+
+println v

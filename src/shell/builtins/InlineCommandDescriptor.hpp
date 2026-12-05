@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace endo
@@ -74,6 +75,10 @@ struct InlineCommandDescriptor
     InlinePositionalQuery positionalQuery = {}; ///< Dynamic-query completion for positional args
     NoStdinFn noStdinFn = nullptr;              ///< Implementation (no stdin)
     WithStdinFn withStdinFn = nullptr;          ///< Implementation (with stdin)
+    /// Whether the builtin runs a program in a child process (e.g. `timeout`). Such a builtin
+    /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
+    /// entirely inside the shell, where the block cannot reach.
+    bool spawnsChild = false;
 
     /// @brief Calls the appropriate function variant.
     [[nodiscard]] int execute(Shell& shell,
@@ -101,6 +106,11 @@ struct InlineCommandDescriptor
 
 /// @brief Generates BuiltinInfo entries for LSP/completion from inline command descriptors.
 [[nodiscard]] std::vector<BuiltinInfo> inlineBuiltinInfos(
+    std::span<InlineCommandDescriptor const> descriptors);
+
+/// @brief Names of the inline builtins that run inside the shell and never spawn a program
+/// (`spawnsChild` unset), for the parser's environment block check (Parser::setInProcessCommands).
+[[nodiscard]] std::unordered_set<std::string> inProcessInlineBuiltinNames(
     std::span<InlineCommandDescriptor const> descriptors);
 
 } // namespace endo

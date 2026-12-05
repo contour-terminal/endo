@@ -1718,3 +1718,101 @@ TEST_CASE("SourceFormatter.format_on_without_off_is_inert", "[format]")
     INFO("Result: [" << result << "]");
     CHECK(result.find("let a = 1") != std::string::npos);
 }
+
+// ============================================================================
+// Shell command environment blocks (`& { NAME = value } cmd`)
+// ============================================================================
+
+TEST_CASE("SourceFormatter.env_block_inline", "[format]")
+{
+    // `NAME=` without a space lexes as one word in F# mode (records too), so `=` is spaced here.
+    auto const result = SourceFormatter::format(R"(&{JAMES = "James Webb";X = 1}  claude  --resume)");
+    CHECK(result == "& { JAMES = \"James Webb\"; X = 1 } claude --resume\n");
+}
+
+TEST_CASE("SourceFormatter.env_block_newline_separated_joins_to_one_line", "[format]")
+{
+    auto const result = SourceFormatter::format("& {\n    A = \"1\"\n    B = 2\n} env\n");
+    CHECK(result == "& { A = \"1\"; B = 2 } env\n");
+}
+
+TEST_CASE("SourceFormatter.env_block_in_let_binding", "[format]")
+{
+    auto const result = SourceFormatter::format(R"(let out = & { A = "1" } printenv A)");
+    CHECK(result == "let out = & { A = \"1\" } printenv A\n");
+}
+
+TEST_CASE("SourceFormatter.env_block_value_keeps_enclosing_lambda", "[format]")
+{
+    // `_` inside an environment value would not refer to the lambda's parameter.
+    auto const result = SourceFormatter::format(R"(let g = fun n -> & { A = f n } printenv A)");
+    CHECK(result == "let g = fun n -> & { A = f n } printenv A\n");
+}
+
+TEST_CASE("SourceFormatter.env_block_wraps_one_binding_per_line", "[format]")
+{
+    auto config = FormatConfig {};
+    config.maxLineWidth = 40;
+    auto const result = SourceFormatter::format(
+        R"(& { JAMES = "James Webb"; LANG = "C.UTF-8"; DEBUG = 1 } claude --resume)", config);
+    CHECK(result
+          == "& {\n"
+             "    JAMES = \"James Webb\";\n"
+             "    LANG = \"C.UTF-8\";\n"
+             "    DEBUG = 1\n"
+             "} claude --resume\n");
+}
+
+TEST_CASE("SourceFormatter.env_block_idempotency", "[format]")
+{
+    auto config = FormatConfig {};
+    config.maxLineWidth = 40;
+    for (auto const* const source:
+         { R"(&{JAMES = "James Webb";X = 1}  claude  --resume)",
+           R"(& { JAMES = "James Webb"; LANG = "C.UTF-8"; DEBUG = 1 } claude --resume)" })
+    {
+        auto const first = SourceFormatter::format(source, config);
+        auto const second = SourceFormatter::format(first, config);
+        INFO("First: [" << first << "]");
+        CHECK(first == second);
+    }
+}
+
+TEST_CASE("SourceFormatter.env_block_preserves_comments", "[format]")
+{
+    const auto* const source = "& { # settings\n"
+                               "    # the name\n"
+                               "    JAMES = \"James Webb\" # trailing\n"
+                               "    X = 1\n"
+                               "    # before close\n"
+                               "} claude # after\n"
+                               "echo done\n";
+    auto const first = SourceFormatter::format(source);
+    INFO("First: [" << first << "]");
+    CHECK(first
+          == "& { # settings\n"
+             "    # the name\n"
+             "    JAMES = \"James Webb\"; # trailing\n"
+             "    X = 1\n"
+             "    # before close\n"
+             "} claude # after\n"
+             "echo done\n");
+    CHECK(SourceFormatter::format(first) == first);
+}
+
+TEST_CASE("SourceFormatter.env_block_wrapped_keeps_trailing_comment_after_command", "[format]")
+{
+    // A one-line block that must wrap: the comment after the command stays after the command.
+    auto config = FormatConfig {};
+    config.maxLineWidth = 40;
+    const auto* const source =
+        R"(& { JAMES = "James Webb"; LANG = "C.UTF-8"; DEBUG = 1 } claude --resume # after)";
+    auto const first = SourceFormatter::format(source, config);
+    CHECK(first
+          == "& {\n"
+             "    JAMES = \"James Webb\";\n"
+             "    LANG = \"C.UTF-8\";\n"
+             "    DEBUG = 1\n"
+             "} claude --resume # after\n");
+    CHECK(SourceFormatter::format(first, config) == first);
+}

@@ -4,6 +4,7 @@
 #include <endo-language/builtins/StdlibDescriptors.hpp>
 
 #include <array>
+#include <format>
 #include <string>
 
 namespace endo
@@ -266,6 +267,23 @@ void registerInternalBuiltins(CoreVM::Runtime& rt, CallbackResolver const& resol
     // internal.redirect_end() -> void
     bindResolved(rt.registerFunction("internal.redirect_end")
         .returnType(CoreVM::LiteralType::Void), resolve, "internal.redirect_end", 0);
+
+    // --- Per-command environment block (`& { NAME = value } cmd`) ---
+
+    // internal.env_overlay_add(name: string, value: string) -> void
+    bindResolved(rt.registerFunction("internal.env_overlay_add")
+        .param<std::string>("name")
+        .param<std::string>("value")
+        .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_add", 2);
+
+    // internal.env_overlay_sole() -> void
+    // Marks the block as belonging to a single program call, which must not run inside the shell.
+    bindResolved(rt.registerFunction("internal.env_overlay_sole")
+        .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_sole", 0);
+
+    // internal.env_overlay_clear() -> void
+    bindResolved(rt.registerFunction("internal.env_overlay_clear")
+        .returnType(CoreVM::LiteralType::Void), resolve, "internal.env_overlay_clear", 0);
 
     // --- Command substitution ---
 
@@ -828,6 +846,12 @@ std::vector<BuiltinInfo> userFacingBuiltins()
 void registerInlineBuiltins(std::vector<BuiltinInfo> builtins)
 {
     registeredInlineBuiltins() = std::move(builtins);
+}
+
+std::string environmentBlockInProcessMessage(std::string_view program)
+{
+    return std::format("environment block applies only to external programs; '{}' runs inside the shell",
+                       program);
 }
 
 } // namespace endo

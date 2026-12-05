@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <platform/CaptureOutput.hpp>
 #include <platform/Pipe.hpp>
+#include <platform/posix/EnvironmentAccess.hpp>
 
 #if !defined(_WIN32)
     #include <array>
@@ -18,10 +19,6 @@
     #include <fcntl.h>
     #include <spawn.h>
     #include <unistd.h>
-
-    #if defined(__APPLE__)
-        #include <crt_externs.h>
-    #endif
 
 namespace endo::platform
 {
@@ -79,17 +76,6 @@ namespace
         return -1;
     }
 
-    /// @return This process's environment, for the child to inherit.
-    [[nodiscard]] char** processEnvironment() noexcept
-    {
-    #if defined(__APPLE__)
-        // macOS's headers declare no `environ`; this is the documented way to reach it.
-        return *_NSGetEnviron();
-    #else
-        return environ; // <unistd.h>
-    #endif
-    }
-
     /// Finds the executable a bare name stands for in the absolute directories PATH lists.
     ///
     /// Not `posix_spawnp`, which treats an empty PATH entry -- a leading, trailing or doubled `:` --
@@ -98,7 +84,8 @@ namespace
     /// @param name The program's name.
     /// @param environment Where PATH is read from.
     /// @return Its path, or nothing when no such directory holds an executable file of that name.
-    [[nodiscard]] std::optional<std::string> findOnPath(std::string_view name, core::Environment const& environment)
+    [[nodiscard]] std::optional<std::string> findOnPath(std::string_view name,
+                                                        core::Environment const& environment)
     {
         auto const path = environment.get("PATH");
         if (!path)
@@ -167,7 +154,7 @@ auto captureOutput(std::string_view program,
 
     auto pid = pid_t { -1 };
     auto const spawned = posix_spawn(
-        &pid, executable->c_str(), actions.get(), attributes.get(), argv.data(), processEnvironment());
+        &pid, executable->c_str(), actions.get(), attributes.get(), argv.data(), processEnvironmentBlock());
     // The child holds its own copy; this one would keep the read below from ever reaching the end.
     (*pipe)->closeWriter();
     if (spawned != 0)

@@ -371,8 +371,16 @@ std::unordered_set<std::string> collectFreeVariableNames(ast::Expr const* body,
                 return;
             }
 
+            // The values of a shell command's environment block are F# expressions.
+            if (auto const* shellCmd = dynamic_cast<ast::ShellCommandExpr const*>(expr))
+            {
+                for (auto const& binding: shellCmd->environment)
+                    walk(binding.value.get(), bound);
+                return;
+            }
+
             // Literal types (IntLiteralExpr, FloatLiteralExpr, BoolLiteralExpr) have no free variables.
-            // ShellCommandExpr has no F# free variables.
+            // The shell command itself has no F# free variables.
         };
 
     walk(body, boundNames);

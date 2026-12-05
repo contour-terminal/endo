@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block applies to every branch of && and || in its command
+# mode: shell
+# expect: 1
+# expect: 1
+# expect: endo-surely-missing-program-xyz: program not found
+# expect: 2
+
+& { A = "1" } "$ENDO_TEST_PRINTENV" A && "$ENDO_TEST_PRINTENV" A
+& { A = "2" } endo-surely-missing-program-xyz || "$ENDO_TEST_PRINTENV" A

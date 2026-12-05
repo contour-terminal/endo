@@ -445,6 +445,7 @@ int Shell::executeInlineSourceEnv(CoreVM::CoreStringArray const& args,
     config.stdinFd = _tty.inputFd();
     config.stdoutFd = pipe->writer();
     config.stderrFd = core::platform::standardError();
+    applyChildEnvironment(config);
 
     auto pidResult = _processManager.spawn(config);
     pipe->closeWriter();

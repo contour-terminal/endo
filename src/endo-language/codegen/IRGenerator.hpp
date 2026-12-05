@@ -19,6 +19,8 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace endo
 {
@@ -353,6 +355,32 @@ class IRGenerator final: public ast::Visitor
     void buildCommandArgs(CoreVM::Value* programNameValue,
                           std::vector<std::unique_ptr<ast::Expr>> const& args);
 
+    /// Environment block of the `&` command being generated.
+    struct EnvOverlayValues
+    {
+        /// Each variable name with the string-typed storage holding its evaluated value.
+        std::vector<std::pair<std::string, CoreVM::Value*>> bindings;
+        /// True when the `&` command is a single program call (no pipeline, no `&&`/`||`): the
+        /// runtime then rejects the block when that call turns out to run inside the shell.
+        bool soleProgramCall = false;
+    };
+
+    /// Generates the body of a shell command expression (capture or passthrough).
+    void generateShellCommand(ast::ShellCommandExpr const& node);
+
+    /// Evaluates an environment block once, left to right, into string storage.
+    /// @return The evaluated bindings, or std::nullopt after reporting an error.
+    std::optional<EnvOverlayValues> evaluateEnvironmentBlock(std::vector<ast::EnvBinding> const& bindings);
+
+    /// Emits one `internal.env_overlay_add` per binding, then `internal.env_overlay_sole` for a
+    /// single program call; emits nothing for an empty overlay.
+    /// Called immediately before the call that spawns a program.
+    void emitEnvOverlayAdd(EnvOverlayValues const& overlay);
+
+    /// Emits `internal.env_overlay_clear` when @p overlay is non-empty.
+    /// Called immediately after the call that spawns a program.
+    void emitEnvOverlayClear(EnvOverlayValues const& overlay);
+
     /// Executes the built command (non-piped version).
     CoreVM::Value* execBuiltCommand();
 
@@ -372,6 +400,14 @@ class IRGenerator final: public ast::Visitor
     /// Handles Number, Float, Boolean, Void/Object, and String types.
     /// @return String-typed value, or nullptr on unsupported types.
     CoreVM::Value* convertToString(CoreVM::Value* value, std::string_view label);
+
+    /// Whether @p value, generated from @p expr, is a compound value (list, option, tuple, record,
+    /// ...) that has no single string form and so cannot become an environment variable. Shared by
+    /// `let export` and environment blocks (`& { NAME = value } cmd`); decided by the expression's
+    /// shape and by the value's inferred type.
+    /// @return A hint on how to make the value a scalar, or std::nullopt when it is one.
+    [[nodiscard]] std::optional<std::string_view> compoundEnvironmentValueHint(ast::Expr const& expr,
+                                                                               CoreVM::Value* value) const;
 
     /// Ensures a value is String-typed for use in exec commands.
     ///
@@ -824,6 +860,10 @@ class IRGenerator final: public ast::Visitor
     CoreVM::Signature _processCallSignature;
 
     ast::ShellCaptureMode _shellCommandCaptureMode = ast::ShellCaptureMode::Capture;
+
+    /// Environment block of the enclosing `&` command. A program call takes it at entry, so
+    /// commands nested in its arguments (substitutions, nested `&`) never see it.
+    EnvOverlayValues _envOverlay;
 
     std::vector<LoopContext> _loopStack;
     int _functionDepth = 0;

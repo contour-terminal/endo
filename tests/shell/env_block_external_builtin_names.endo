@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Names that are not in-process builtins (printf, test) compile with an environment block
+# mode: shell
+# expect: compiled
+
+# Never called: only the absence of a compile-time error matters here.
+let usePrintf () = & { A = "1" } printf "x" || true
+let useTest () = & { A = "1" } test -n x || true
+
+println "compiled"

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Process.hpp"
 
+#include <platform/EnvironmentBlock.hpp>
+#if !defined(_WIN32)
+    #include <platform/posix/EnvironmentAccess.hpp>
+#endif
+
 #if !defined(_WIN32)
     #include <algorithm>
     #include <cerrno>
     #include <csignal>
+    #include <ranges>
+    #include <string>
 
     #include <sys/wait.h>
 
@@ -36,6 +43,27 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
     for (auto const& arg: config.arguments)
         argv.push_back(arg.c_str());
     argv.push_back(nullptr);
+
+    // The merged environment is built before fork() so the child allocates nothing.
+    std::vector<std::string> mergedEnv;
+    std::vector<char*> envp;
+    if (!config.environmentOverlay.empty())
+    {
+        std::vector<std::string> baseEnv;
+        if (auto const* const inherited = processEnvironmentBlock(); inherited != nullptr)
+        {
+            auto const entries = std::views::iota(0uz)
+                                 | std::views::transform([inherited](size_t i) { return inherited[i]; })
+                                 | std::views::take_while([](char const* entry) { return entry != nullptr; });
+            for (char const* entry: entries)
+                baseEnv.emplace_back(entry);
+        }
+        mergedEnv = mergeEnvironment(baseEnv, config.environmentOverlay, EnvNameCase::Sensitive);
+        envp.reserve(mergedEnv.size() + 1);
+        for (auto& entry: mergedEnv)
+            envp.push_back(entry.data());
+        envp.push_back(nullptr);
+    }
 
     core::platform::ProcessId const pid = fork();
     if (pid == -1)
@@ -84,6 +112,8 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
                 closeExtraHandlesExcept(config.keepOpenFds);
         }
 
+        if (!envp.empty())
+            setProcessEnvironmentBlock(envp.data());
         execvp(config.program.c_str(), const_cast<char* const*>(argv.data()));
         _exit(EXIT_FAILURE);
     }

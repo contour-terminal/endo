@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A command substitution in a directive builtin's arguments does not see the environment block
+# mode: shell
+# expect: 1
+# expect: X=<unset>
+
+& { A = "1" } set X $("$ENDO_TEST_PRINTENV" A) && "$ENDO_TEST_PRINTENV" A
+echo "X=$X"

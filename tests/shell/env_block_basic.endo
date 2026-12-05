@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block passes a variable to the spawned program only, not to the shell
+# mode: shell
+# expect: James Webb
+# expect: <none>
+
+let v = & { JAMES = "James Webb" } "$ENDO_TEST_PRINTENV" JAMES
+
+println v
+println ((env "JAMES") |> Option.defaultValue "<none>")

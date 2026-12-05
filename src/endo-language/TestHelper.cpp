@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "TestHelper.hpp"
 
+#include <endo-language/CompileToIR.hpp>
 #include <endo-language/ast/AST.hpp>
 #include <endo-language/ast/ASTPrinter.hpp>
 #include <endo-language/builtins/BuiltinImpls.hpp>
 #include <endo-language/builtins/BuiltinSignatures.hpp>
-#include <endo-language/CompileToIR.hpp>
 #include <endo-language/builtins/TypeFormatters.hpp>
 #include <endo-language/codegen/IRGenerator.hpp>
 #include <endo-language/lexer/Lexer.hpp>
@@ -15,12 +15,12 @@
 #include <CoreVM/types/TypeDescriptor.hpp>
 #include <CoreVM/types/TypedObject.hpp>
 
+#include <core/platform/GlobMatch.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+
 #include <bit>
 #include <filesystem>
 #include <ranges>
-
-#include <core/platform/GlobMatch.hpp>
-#include <core/platform/NativeFileSystem.hpp>
 
 namespace endo::test
 {
@@ -754,6 +754,7 @@ std::unique_ptr<ast::Statement> parse(std::string const& source)
     testRuntime.clearErrors();
 
     Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+    parser.setInProcessCommands(testRuntime.inProcessCommands);
     auto result = parser.parse();
 
     if (testRuntime.hasErrors())
@@ -769,7 +770,12 @@ std::unique_ptr<CoreVM::IRProgram> generateIR(std::string const& source, bool un
     auto& testRuntime = TestRuntime::instance();
     testRuntime.clearErrors();
 
-    auto ir = compileToIR(source, testRuntime.runtime, testRuntime.report, {}, unusedValueDetection);
+    auto ir = compileToIR(source,
+                          testRuntime.runtime,
+                          testRuntime.report,
+                          {},
+                          unusedValueDetection,
+                          testRuntime.inProcessCommands);
 
     if (!ir || testRuntime.hasErrors())
     {
@@ -812,13 +818,14 @@ bool generatesIRWithError(std::string const& source,
 
     // Create persistent state with module loader
     FSharpPersistentState fsharpState;
-    fsharpState.moduleLoader =
-        std::make_shared<ModuleLoader>(testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
+    fsharpState.moduleLoader = std::make_shared<ModuleLoader>(
+        testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
     for (auto const& path: modulePaths)
         fsharpState.moduleLoader->addSearchPath(path);
 
     // Parse
     Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+    parser.setInProcessCommands(testRuntime.inProcessCommands);
     auto ast = parser.parse();
     if (!ast)
     {
@@ -914,13 +921,14 @@ ExecutionResult executeSource(std::string const& source,
 
     // Create persistent state with module loader
     FSharpPersistentState fsharpState;
-    fsharpState.moduleLoader =
-        std::make_shared<ModuleLoader>(testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
+    fsharpState.moduleLoader = std::make_shared<ModuleLoader>(
+        testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
     for (auto const& path: modulePaths)
         fsharpState.moduleLoader->addSearchPath(path);
 
     // Parse
     Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+    parser.setInProcessCommands(testRuntime.inProcessCommands);
     auto ast = parser.parse();
     if (!ast || testRuntime.hasErrors())
         return std::unexpected(TestError::ParseFailed);
@@ -992,6 +1000,7 @@ ExecutionResult executeInteractive(std::string const& source)
 
     // Parse with auto-display enabled (simulates interactive shell)
     Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+    parser.setInProcessCommands(testRuntime.inProcessCommands);
     parser.setAutoDisplay(true);
     auto ast = parser.parse();
     if (!ast || testRuntime.hasErrors())
@@ -1033,8 +1042,8 @@ ExecutionResult executeSession(std::vector<std::string> const& prompts)
 {
     auto& testRuntime = TestRuntime::instance();
     FSharpPersistentState fsharpState;
-    fsharpState.moduleLoader =
-        std::make_shared<ModuleLoader>(testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
+    fsharpState.moduleLoader = std::make_shared<ModuleLoader>(
+        testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
 
     ExecutionResult lastResult = std::unexpected(TestError::ExecutionFailed);
 
@@ -1045,6 +1054,7 @@ ExecutionResult executeSession(std::vector<std::string> const& prompts)
 
         // Parse
         Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+        parser.setInProcessCommands(testRuntime.inProcessCommands);
         if (!fsharpState.functions.empty() || !fsharpState.valueBindings.empty())
         {
             std::unordered_set<std::string> names;
@@ -1109,8 +1119,8 @@ ExecutionResult executeSession(std::vector<std::string> const& prompts,
 {
     auto& testRuntime = TestRuntime::instance();
     FSharpPersistentState fsharpState;
-    fsharpState.moduleLoader =
-        std::make_shared<ModuleLoader>(testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
+    fsharpState.moduleLoader = std::make_shared<ModuleLoader>(
+        testRuntime.runtime, testRuntime.report, core::platform::NativeFileSystem::instance());
     for (auto const& path: modulePaths)
         fsharpState.moduleLoader->addSearchPath(path);
 
@@ -1123,6 +1133,7 @@ ExecutionResult executeSession(std::vector<std::string> const& prompts,
 
         // Parse
         Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+        parser.setInProcessCommands(testRuntime.inProcessCommands);
         if (!fsharpState.functions.empty() || !fsharpState.valueBindings.empty())
         {
             std::unordered_set<std::string> names;
@@ -1334,6 +1345,7 @@ ExecutionResult executeSourceWithStructuredState(std::string const& source)
     auto state = createMockStructuredState();
 
     Parser parser(testRuntime.runtime, testRuntime.report, std::make_unique<StringSource>(source));
+    parser.setInProcessCommands(testRuntime.inProcessCommands);
     auto ast = parser.parse();
     if (!ast || testRuntime.hasErrors())
         return std::unexpected(TestError::ParseFailed);

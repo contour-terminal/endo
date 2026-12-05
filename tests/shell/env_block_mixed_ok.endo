@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Commands mixing an external program with in-process builtins accept an environment block
+# mode: shell
+# expect: 1
+# expect: 1
+
+& { A = "1" } "$ENDO_TEST_PRINTENV" A | head -n 1
+& { A = "1" } rm -f nothing && "$ENDO_TEST_PRINTENV" A

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The endo-test-printenv helper is spawned as a real program and reports an unset variable
+# mode: shell
+# expect: <unset>
+
+let v = & "$ENDO_TEST_PRINTENV" ENDO_SURELY_UNSET_VAR
+
+println v

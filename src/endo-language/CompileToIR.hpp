@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 namespace endo
 {
@@ -29,12 +30,15 @@ namespace endo
 /// @param report               receives parse and IR-generation diagnostics
 /// @param sourceName           name used in diagnostics (e.g. the file path)
 /// @param unusedValueDetection enable unused-value analysis
+/// @param inProcessCommands    inline builtins that never spawn a program (Parser::setInProcessCommands)
 /// @return the IR program, or nullptr if parsing or IR generation failed
 ///         (details in @p report)
-[[nodiscard]] std::unique_ptr<CoreVM::IRProgram> compileToIR(std::string source,
-                                                             CoreVM::Runtime& runtime,
-                                                             CoreVM::diagnostics::Report& report,
-                                                             std::string_view sourceName = {},
-                                                             bool unusedValueDetection = false);
+[[nodiscard]] std::unique_ptr<CoreVM::IRProgram> compileToIR(
+    std::string source,
+    CoreVM::Runtime& runtime,
+    CoreVM::diagnostics::Report& report,
+    std::string_view sourceName = {},
+    bool unusedValueDetection = false,
+    std::unordered_set<std::string> inProcessCommands = {});
 
 } // namespace endo

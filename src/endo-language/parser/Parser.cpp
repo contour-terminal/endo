@@ -4,6 +4,7 @@
 #include <endo-language/ScopedLogger.hpp>
 #include <endo-language/ast/AST.hpp>
 #include <endo-language/ast/ASTPrinter.hpp>
+#include <endo-language/builtins/BuiltinSignatures.hpp>
 #include <endo-language/builtins/CompilerBuiltinRegistry.hpp>
 #include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/DiagnosticsAdapter.hpp>
@@ -62,6 +63,11 @@ std::unique_ptr<ast::Statement> Parser::parse()
 void Parser::setSourceText(std::string_view source)
 {
     _sourceText = source;
+}
+
+void Parser::setInProcessCommands(std::unordered_set<std::string> names)
+{
+    _inProcessCommands = std::move(names);
 }
 
 void Parser::setKnownFSharpFunctions(std::unordered_set<std::string> names)
@@ -5269,6 +5275,57 @@ std::unique_ptr<ast::LambdaExpr> Parser::parseLambda()
     return node;
 }
 
+namespace
+{
+    /// Returns the first command of the shell command @p stmt when every command in it runs inside
+    /// the shell, so that none of them can see an environment block. Returns std::nullopt as soon as
+    /// one command may spawn an external program, including any program named only at runtime.
+    /// @param stmt The command after the environment block.
+    /// @param inProcessCommands Names of the inline builtins that never spawn a program.
+    /// @param leadingWord The command's first word, naming a leading command that is not a program
+    ///                    call: a directive builtin (`cd`, `export`, ...) or `true`/`false`.
+    [[nodiscard]] std::optional<std::string> inProcessOnlyCommand(
+        ast::Statement const& stmt,
+        std::unordered_set<std::string> const& inProcessCommands,
+        std::string_view leadingWord)
+    {
+        auto const firstOfAll = [&](auto const& commands) -> std::optional<std::string> {
+            auto first = std::optional<std::string> {};
+            for (auto const* command: commands)
+            {
+                auto name = inProcessOnlyCommand(*command, inProcessCommands, leadingWord);
+                if (!name)
+                    return std::nullopt;
+                if (!first)
+                    first = std::move(name);
+            }
+            return first;
+        };
+
+        if (auto const* both = dynamic_cast<ast::LogicalAndStmt const*>(&stmt))
+            return firstOfAll(std::array<ast::Statement const*, 2> { both->left.get(), both->right.get() });
+        if (auto const* either = dynamic_cast<ast::LogicalOrStmt const*>(&stmt))
+            return firstOfAll(
+                std::array<ast::Statement const*, 2> { either->left.get(), either->right.get() });
+        if (auto const* pipeline = dynamic_cast<ast::CallPipeline const*>(&stmt))
+            return firstOfAll(pipeline->calls
+                              | std::views::transform(
+                                  [](auto const& call) -> ast::Statement const* { return call.get(); }));
+        if (auto const* call = dynamic_cast<ast::ProgramCall const*>(&stmt))
+        {
+            auto const literalName =
+                !call->program.empty()
+                && (!call->programExpr || dynamic_cast<ast::LiteralExpr const*>(call->programExpr.get()));
+            if (literalName && inProcessCommands.contains(call->program))
+                return call->program;
+            return std::nullopt;
+        }
+        // Anything else the shell grammar yields (directive builtins, `true`/`false`) runs inside
+        // the shell. Only the leading command can be reported first, so the leading word names it.
+        return std::string(leadingWord);
+    }
+} // namespace
+
 std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
 {
     TRACE_SCOPE("parseShellCommandExpr");
@@ -5277,10 +5334,30 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
     // Parses a shell command in F# expression context.
     // The output is captured as a string.
 
+    auto const ampersandLocation = currentLocation();
     _lexer.nextToken(); // consume '&'
+
+    // Optional environment block `& { NAME = expr; ... } cmd`, parsed while still in F# mode.
+    auto environment = std::vector<ast::EnvBinding> {};
+    auto environmentLocation = SourceLocationRange {};
+    if (_lexer.currentToken() == Token::BraceOpen)
+    {
+        environmentLocation = _lexer.currentRange();
+        auto block = parseEnvBlock();
+        if (!block)
+            return nullptr;
+        environment = std::move(*block);
+        environmentLocation.end = _lexer.currentRange().end; // the block's '}'
+    }
 
     // Leave F# mode to parse the shell command with shell tokenization rules
     _lexer.leaveFSharpExpr();
+    if (!environment.empty())
+        _lexer.nextToken(); // consume the block's '}' so the program is lexed as a shell word
+
+    // The first word, before parsing consumes it: it names a leading in-process command that is
+    // not a program call (`cd`) in the environment block diagnostic below.
+    auto const leadingWord = std::string(_lexer.currentLiteral());
 
     // Parse the shell command as a logical expression (same as command substitution)
     // This handles pipes, &&, ||, etc.
@@ -5298,7 +5375,127 @@ std::unique_ptr<ast::Expr> Parser::parseShellCommandExpr()
         return nullptr;
     }
 
-    return std::make_unique<ast::ShellCommandExpr>(std::move(command));
+    if (!environment.empty())
+    {
+        if (auto const program = inProcessOnlyCommand(*command, _inProcessCommands, leadingWord))
+        {
+            _report.syntaxErrorWithSuggestions(ampersandLocation,
+                                               { "Remove the environment block, or run an external program" },
+                                               currentContextSnippet(),
+                                               "{}",
+                                               environmentBlockInProcessMessage(*program));
+            return nullptr;
+        }
+    }
+
+    auto node = std::make_unique<ast::ShellCommandExpr>(std::move(command));
+    node->environment = std::move(environment);
+    node->environmentLocation = environmentLocation;
+    return node;
+}
+
+namespace
+{
+    /// Whether @p name is a portable environment variable name: `[A-Za-z_][A-Za-z0-9_]*`.
+    [[nodiscard]] bool isEnvironmentVariableName(std::string_view name) noexcept
+    {
+        auto const isStart = [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+        };
+        auto const isRest = [&](char c) {
+            return isStart(c) || (c >= '0' && c <= '9');
+        };
+        return !name.empty() && isStart(name.front()) && std::ranges::all_of(name.substr(1), isRest);
+    }
+} // namespace
+
+std::optional<std::vector<ast::EnvBinding>> Parser::parseEnvBlock()
+{
+    TRACE_SCOPE("parseEnvBlock");
+
+    _lexer.nextToken(); // consume '{'
+    consumeNewlines();
+
+    auto bindings = std::vector<ast::EnvBinding> {};
+    while (_lexer.currentToken() != Token::BraceClose && _lexer.currentToken() != Token::EndOfInput)
+    {
+        if (_lexer.currentToken() != Token::Identifier)
+        {
+            _report.syntaxErrorWithSuggestions(
+                currentLocation(),
+                { "Write the binding as NAME = value" },
+                currentContextSnippet(),
+                "Expected environment variable name in environment block, got '{}'",
+                _lexer.currentTokenText());
+            return std::nullopt;
+        }
+
+        auto name = _lexer.currentLiteral();
+        auto const nameRange = _lexer.currentRange();
+        if (!isEnvironmentVariableName(name))
+        {
+            _report.syntaxErrorWithSuggestions(
+                currentLocation(),
+                { "Use only letters, digits and '_', not starting with a digit" },
+                currentContextSnippet(),
+                "Invalid environment variable name '{}' in environment block",
+                name);
+            return std::nullopt;
+        }
+        if (std::ranges::any_of(bindings, [&](ast::EnvBinding const& b) { return b.name == name; }))
+        {
+            _report.syntaxErrorWithSuggestions(currentLocation(),
+                                               { "Remove one of the bindings" },
+                                               currentContextSnippet(),
+                                               "Duplicate environment variable '{}' in environment block",
+                                               name);
+            return std::nullopt;
+        }
+        _lexer.nextToken(); // consume name
+
+        if (_lexer.currentToken() != Token::Equal)
+        {
+            _report.syntaxErrorWithSuggestions(currentLocation(),
+                                               { "Add '=' after the variable name" },
+                                               currentContextSnippet(),
+                                               "Expected '=' after '{}' in environment block, got '{}'",
+                                               name,
+                                               _lexer.currentTokenText());
+            return std::nullopt;
+        }
+        _lexer.nextToken(); // consume '='
+
+        auto value = parseFSharpExpr();
+        if (!value)
+            return std::nullopt;
+
+        bindings.push_back(
+            ast::EnvBinding { .name = std::move(name), .value = std::move(value), .location = nameRange });
+
+        if (_lexer.currentToken() == Token::Semicolon)
+            _lexer.nextToken();
+        consumeNewlines();
+    }
+
+    if (_lexer.currentToken() != Token::BraceClose)
+    {
+        _report.syntaxErrorWithSuggestions(currentLocation(),
+                                           { "Add a closing '}'" },
+                                           currentContextSnippet(),
+                                           "Expected '}}' at end of environment block, got '{}'",
+                                           _lexer.currentTokenText());
+        return std::nullopt;
+    }
+    if (bindings.empty())
+    {
+        _report.syntaxErrorWithSuggestions(
+            currentLocation(),
+            { "Add a binding such as { NAME = \"value\" } or remove the block" },
+            currentContextSnippet(),
+            "Empty environment block after '&'");
+        return std::nullopt;
+    }
+    return bindings; // '}' is consumed by the caller, once it has left F# mode
 }
 
 std::unique_ptr<ast::Expr> Parser::parseTrailingPipeline(std::unique_ptr<ast::Expr> expr)

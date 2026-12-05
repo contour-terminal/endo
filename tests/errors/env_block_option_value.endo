@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An environment block rejects an option value and suggests unwrapping it
+# expect-error: Environment variable 'T' requires a scalar type
+# expect-error: Unwrap it first
+
+let v = & { T = env "ENDO_SURELY_UNSET_VAR" } printenv T
