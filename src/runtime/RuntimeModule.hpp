@@ -30,8 +30,9 @@ enum class EndingKind : int32_t
 enum class InterruptPhase : int32_t
 {
     Running = 0, ///< No cleanup is running.
-    /// The first cleanup since the program was stopped starts now. A press seen here is older than the
-    /// cleanup and belongs to what stopped the program, so the host forgets it and answers GoOn.
+    /// An exception ends the program's normal run, and the first cleanup after it starts now. A press seen
+    /// here is older than the cleanup and belongs to what stopped the program, so the host forgets it and
+    /// answers GoOn.
     UnwindingStart = 1,
     Cleanup = 2, ///< A cleanup is running.
 };

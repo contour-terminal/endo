@@ -12,8 +12,10 @@ function(endo_embed_wat target wat)
     if(CMAKE_CROSSCOMPILING)
         set(ENDO_HOST_TOOLS_DIR "" CACHE PATH "Folder with endo-assemble-wat, built for this machine")
         if(ENDO_HOST_TOOLS_DIR)
+            # A multi-config generator puts the tool into a folder per configuration.
             find_program(ENDO_ASSEMBLE_WAT endo-assemble-wat
-                PATHS "${ENDO_HOST_TOOLS_DIR}" NO_CACHE NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+                PATHS "${ENDO_HOST_TOOLS_DIR}" PATH_SUFFIXES Release RelWithDebInfo MinSizeRel Debug
+                NO_CACHE NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
         endif()
         if(NOT ENDO_ASSEMBLE_WAT)
             message(FATAL_ERROR
@@ -52,15 +54,24 @@ if(ENDO_TESTING)
         enable_clang_tidy(endo-assemble-wat)
         enable_static_linking(endo-assemble-wat)
 
-        # The regular expression replaces the check of the exit code, so that has a test of its own.
-        set(misspelled
-            endo-assemble-wat "${CMAKE_CURRENT_SOURCE_DIR}/module/misspelled.wat"
-            "${CMAKE_CURRENT_BINARY_DIR}/misspelled.wat.cpp")
-        add_test(NAME endo-assemble-wat-says-where COMMAND ${misspelled})
-        set_tests_properties(endo-assemble-wat-says-where PROPERTIES
-            PASS_REGULAR_EXPRESSION "misspelled.wat:4:6: error: unknown operator i32.cosnt")
-        add_test(NAME endo-assemble-wat-fails COMMAND ${misspelled})
-        set_tests_properties(endo-assemble-wat-fails PROPERTIES WILL_FAIL ON)
+        # What the tool says about inputs it has to refuse: "<test>|<input>|<message>". The regular expression
+        # replaces the check of the exit code, so that has a test of its own.
+        set(refused
+            "says-where|misspelled.wat|misspelled.wat:4:6: error: unknown operator i32.cosnt"
+            "refuses-empty|empty.wat|empty.wat: error: the file is empty"
+            "refuses-unreadable|.|error: cannot read the file")
+        foreach(row IN LISTS refused)
+            string(REPLACE "|" ";" row "${row}")
+            list(GET row 0 name)
+            list(GET row 1 input)
+            list(GET row 2 message)
+            set(command endo-assemble-wat "${CMAKE_CURRENT_SOURCE_DIR}/module/${input}"
+                "${CMAKE_CURRENT_BINARY_DIR}/refused.cpp")
+            add_test(NAME endo-assemble-wat-${name} COMMAND ${command})
+            set_tests_properties(endo-assemble-wat-${name} PROPERTIES PASS_REGULAR_EXPRESSION "${message}")
+            add_test(NAME endo-assemble-wat-${name}-fails COMMAND ${command})
+            set_tests_properties(endo-assemble-wat-${name}-fails PROPERTIES WILL_FAIL ON)
+        endforeach()
     endif()
 
     add_library(endo-runtime STATIC RuntimeModule.hpp)

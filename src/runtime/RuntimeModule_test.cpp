@@ -58,8 +58,8 @@ constexpr auto GuestModule = std::string_view { R"(
   (import "runtime" "enter" (func $enter (param (ref $program)) (result i32 i32 i32)))
   (tag $foreign)
   (elem declare func $returns $fails $spins $guarded_spins $returns_slowly_cleaned
-    $quiet_cleanup $slow_cleanup $error_cleanup $failing_cleanup $entering_cleanup $failing_program_cleanup
-    $fails_quietly_cleaned)
+    $quiet_cleanup $slow_cleanup $error_cleanup $failing_cleanup $entering_cleanup $late_failing_cleanup
+    $nested_failing_cleanup $returns_cleanup_fails_late $returns_nested_cleanup_fails)
 
   ;; Runs $body, then $cleanup, which returns an error value, or 0 for none. Prints 100 for a cleanup that
   ;; threw while another exception was under way.
@@ -113,8 +113,12 @@ constexpr auto GuestModule = std::string_view { R"(
     (drop (call $slow_cleanup))
     (call $enter (ref.func $returns)) (drop) (drop) (call $print)
     (i32.const 0))
-  ;; Enters a program that fails and has cleanup itself.
-  (func $failing_program_cleanup (result i32) (call $enter_failing) (i32.const 0))
+  ;; Asks twice before it fails.
+  (func $late_failing_cleanup (result i32)
+    (drop (call $slow_cleanup)) (call $failing_cleanup))
+  ;; Fails after a body of its own ended normally and was cleaned up.
+  (func $nested_failing_cleanup (result i32)
+    (call $guarded (ref.func $returns) (ref.func $quiet_cleanup)) (call $failing_cleanup))
 
   ;; ---- Programs
   (func $returns (export "returns"))
@@ -147,15 +151,17 @@ constexpr auto GuestModule = std::string_view { R"(
   (func (export "spins_cleanup_fails")
     (call $guarded (ref.func $spins) (ref.func $failing_cleanup)))
 
-  ;; As a host function does that calls back and goes on although the program failed.
-  (func $enter_failing (call $enter (ref.func $fails_quietly_cleaned)) (drop) (drop) (drop))
-  (func $fails_quietly_cleaned (call $guarded (ref.func $fails) (ref.func $quiet_cleanup)))
-  (func (export "enters_failing_then_spins")
-    (call $enter_failing)
-    (call $guarded (ref.func $spins) (ref.func $quiet_cleanup)))
-  (func (export "enters_failing_in_cleanup_then_fails")
-    (call $guarded (ref.func $returns) (ref.func $failing_program_cleanup))
-    (call $fails_quietly_cleaned))
+  (func (export "returns_cleaned_then_fails")
+    (call $guarded (ref.func $returns) (ref.func $quiet_cleanup))
+    (call $guarded (ref.func $fails) (ref.func $quiet_cleanup)))
+  (func $returns_cleanup_fails_late
+    (call $guarded (ref.func $returns) (ref.func $late_failing_cleanup)))
+  (func (export "returns_cleanup_fails_late_cleaned")
+    (call $guarded (ref.func $returns_cleanup_fails_late) (ref.func $quiet_cleanup)))
+  (func $returns_nested_cleanup_fails
+    (call $guarded (ref.func $returns) (ref.func $nested_failing_cleanup)))
+  (func (export "returns_nested_cleanup_fails_cleaned")
+    (call $guarded (ref.func $returns_nested_cleanup_fails) (ref.func $quiet_cleanup)))
 )
 )" };
 
@@ -418,15 +424,10 @@ TEST_CASE("RuntimeModule.the_first_unwinding_cleanup_asks_at_its_start")
         CHECK(guest.run("fails_slowly_cleaned") == Failed);
         CHECK(guest.host.phases == Phases { UnwindingStart, Cleanup, Cleanup });
     }
-    SECTION("after Ctrl-C, although a program entered before had cleanup")
+    SECTION("also when a body before it ended normally and was cleaned up")
     {
-        CHECK(guest.run("enters_failing_then_spins", { GoOn, Cancel }) == Cancelled);
-        CHECK(guest.host.phases == Phases { UnwindingStart, Running, UnwindingStart });
-    }
-    SECTION("after a failure, although a program entered during an earlier cleanup had cleanup")
-    {
-        CHECK(guest.run("enters_failing_in_cleanup_then_fails") == Failed);
-        CHECK(guest.host.phases == Phases { Cleanup, UnwindingStart });
+        CHECK(guest.run("returns_cleaned_then_fails") == Failed);
+        CHECK(guest.host.phases == Phases { UnwindingStart });
     }
 }
 
@@ -445,6 +446,14 @@ TEST_CASE("RuntimeModule.a_press_during_cleanup")
         CHECK(guest.run("returns_slowly_cleaned_twice", { StopAfterCleanup }) == Cancelled);
         CHECK(guest.host.phases == Phases { Cleanup, Cleanup, Cleanup, Cleanup, Cleanup });
         CHECK(guest.host.printed == Printed { 1, 2, 1, 2 });
+    }
+    SECTION("is not forgotten by the next cleanup if this one fails after a normal end")
+    {
+        auto const cleanupFailed = Ending { .kind = EndingKind::Failure, .first = 8, .second = 9 };
+        CHECK(guest.run("returns_cleanup_fails_late_cleaned", { StopAfterCleanup }) == cleanupFailed);
+        CHECK(guest.host.phases == Phases { Cleanup, Cleanup, Cleanup });
+        CHECK(guest.run("returns_nested_cleanup_fails_cleaned") == cleanupFailed);
+        CHECK(guest.host.phases == Phases { Cleanup });
     }
     SECTION("does not replace a failure, and does not stop the next program")
     {

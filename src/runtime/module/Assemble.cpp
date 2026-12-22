@@ -14,12 +14,13 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <iostream>
-#include <iterator>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <isoline/text/TextLimits.hpp>
@@ -33,14 +34,21 @@ constexpr auto BytesPerLine = std::size_t { 8 };
 
 /// Reads the whole file @p path.
 /// @param path The file.
-/// @return Its content; or a message saying why not.
+/// @return Its content, never empty; or a message saying why not.
 std::expected<std::string, std::string> readFile(std::filesystem::path const& path)
 {
+    auto failure = std::error_code {};
+    auto const size = std::filesystem::file_size(path, failure);
+    if (failure)
+        return std::unexpected { std::format(
+            "{}: error: cannot read the file: {}", path.string(), failure.message()) };
+    if (size == 0)
+        return std::unexpected { std::format("{}: error: the file is empty", path.string()) };
+
     auto file = std::ifstream { path, std::ios::binary };
-    if (!file)
-        return std::unexpected { std::format("{}: error: cannot open the file", path.string()) };
-    auto content = std::string { std::istreambuf_iterator<char> { file }, {} };
-    if (file.bad())
+    auto content = std::string(static_cast<std::size_t>(size), '\0');
+    // Sets the stream's state to failed unless it reads all of them.
+    if (!file.read(content.data(), static_cast<std::streamsize>(content.size())))
         return std::unexpected { std::format("{}: error: cannot read the file", path.string()) };
     return content;
 }

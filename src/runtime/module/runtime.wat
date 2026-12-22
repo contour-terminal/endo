@@ -5,7 +5,8 @@
 ;;
 ;; ---- For generated code
 ;;
-;; Asking for Ctrl-C. Every loop iteration decreases `countdown` and calls `check` when it reaches zero.
+;; Asking for Ctrl-C. Three things decrease `countdown` and call `check` when it reaches zero: every loop
+;; iteration, the entry of every recursive function, and every call of a function value.
 ;; A loop may keep the countdown in a local. It then writes it back before each call, each `throw` and each
 ;; way out of the loop, and loads it again after each call, also in a handler inside the loop that catches
 ;; a callee's exception. Every function exported here may change the countdown, so this holds for them too.
@@ -41,8 +42,8 @@
   (global $cleaning (mut i32) (i32.const 0))
   ;; 1 if Ctrl-C was pressed during cleanup, so that the program stops after it.
   (global $stop_later (mut i32) (i32.const 0))
-  ;; 1 once a cleanup has started since the program was stopped. From then on a press is no longer one that
-  ;; came before all cleanup.
+  ;; 1 while a cleanup is running, and after it for as long as an exception is under way: a press is then no
+  ;; longer one that came before all cleanup. 0 while the program runs normally.
   (global $cleanup_started (mut i32) (i32.const 0))
 
   ;; Asks the host in the phase $phase and does what it answers. Throws `cancelled` only while Running.
@@ -53,9 +54,7 @@
     (if (i32.eqz (local.get $answer)) (then (return)))
     ;; Cancel, while Running
     (if (i32.and (i32.eq (local.get $answer) (i32.const 1)) (i32.eq (local.get $phase) (i32.const 0)))
-      (then
-        (global.set $cleanup_started (i32.const 0))
-        (throw $cancelled)))
+      (then (throw $cancelled)))
     ;; StopAfterCleanup, during Cleanup
     (if (i32.and (i32.eq (local.get $answer) (i32.const 3)) (i32.eq (local.get $phase) (i32.const 2)))
       (then
@@ -70,20 +69,17 @@
     (call $ask (select (i32.const 2) (i32.const 0) (global.get $cleaning))))
 
   ;; Starts the cleanup of a body that ended normally.
-  (func (export "begin_cleanup")
+  (func $begin_cleanup (export "begin_cleanup")
+    (global.set $cleanup_started (i32.const 1))
     (global.set $cleaning (i32.add (global.get $cleaning) (i32.const 1))))
 
   ;; Starts the cleanup of a body that an exception left. Asks for Ctrl-C at once: if this is the first
-  ;; cleanup since the program was stopped, a press seen now is older than the cleanup and must not count
+  ;; cleanup since the program ran normally, a press seen now is older than the cleanup and must not count
   ;; as one made during it. Later cleanups ask as well, but there a press does count.
   (func (export "begin_unwinding_cleanup") (local $phase i32)
-    (local.set $phase (i32.const 2)) ;; Cleanup
-    (if (i32.eqz (global.get $cleaning))
-      (then
-        (if (i32.eqz (global.get $cleanup_started))
-          (then (local.set $phase (i32.const 1)))) ;; UnwindingStart
-        (global.set $cleanup_started (i32.const 1))))
-    (global.set $cleaning (i32.add (global.get $cleaning) (i32.const 1)))
+    ;; Cleanup or UnwindingStart
+    (local.set $phase (select (i32.const 2) (i32.const 1) (global.get $cleanup_started)))
+    (call $begin_cleanup)
     (call $ask (local.get $phase)))
 
   ;; Ends a cleanup, however it ended.
@@ -93,12 +89,14 @@
   ;; Called after the cleanup of a body that ended normally: throws `cancelled` if Ctrl-C was pressed
   ;; meanwhile, once no cleanup is running any more.
   (func (export "cleaned")
-    (if (i32.and (global.get $stop_later) (i32.eqz (global.get $cleaning)))
+    (if (global.get $cleaning) (then (return)))
+    (if (global.get $stop_later)
       (then
         (global.set $stop_later (i32.const 0))
-        ;; The user was told that cleanup is running, so a press from now on is meant for cleanup.
-        (global.set $cleanup_started (i32.const 1))
-        (throw $cancelled))))
+        ;; $cleanup_started stays 1: the user was told that cleanup is running, so a press from now on is
+        ;; meant for cleanup.
+        (throw $cancelled)))
+    (global.set $cleanup_started (i32.const 0)))
 
   ;; ---- For the host
 
@@ -112,6 +110,10 @@
   ;;   4 Foreign     0               0             an exception this module does not define
   ;;
   ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
+  ;;
+  ;; Requirement: a host function that enters a program passes on every ending but Returned, traps included,
+  ;; to the program that called it. It must not go on as if nothing had happened: this module would still
+  ;; hold state of the program that was stopped.
   (func (export "enter") (param $program (ref $program)) (result i32 i32 i32)
     (local $first i32) (local $second i32)
     ;; What an earlier program left behind. During a cleanup, the host is calling back, and the program
