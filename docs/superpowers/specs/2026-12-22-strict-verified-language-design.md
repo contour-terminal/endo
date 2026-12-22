@@ -113,8 +113,8 @@ too heavy for everyday programs.
 **What an unannotated whole number is:** `i64` (picked) or an unlimited integer. `i64` is fast and
 maps directly to WebAssembly, at the price of sometimes having to deal with overflow.
 
-**What shell commands files keep:** `&` for external programs only, with built-ins as typed
-functions (picked), or everything `&` accepts today. The second is less work, but hides what a
+**What shell commands files keep:** `&` for programs and pipelines, with built-ins counted by their
+own effects and also available as typed functions (picked), or everything `&` accepts today. The second is less work, but hides what a
 file really touches.
 
 ## The language
@@ -135,20 +135,38 @@ defines. Completers share code through modules: `_ssh_hosts.endo` becomes `SshHo
 `ssh`, `scp` and `ssh-copy-id` start with `import SshHosts`. It reads `~/.ssh/config` through the
 `File` functions instead of running `grep`, so it needs only `uses fs.read`.
 
-**External programs.**
+**Commands and pipelines.**
 
-- `&` starts external programs only, with pipes and redirects between them. The enclosing function
-  or file declares `uses process`.
+- `&` runs a command or a pipeline. Each stage is an external program, a built-in, or a function
+  expression, and **each stage counts only for its own effects**. Only an external program needs
+  `uses process`; built-ins and functions run inside Endo and do not count as processes.
+
+  ```endo
+  & git log --oneline | head -n 5        # process (git); head adds nothing
+  & git log --oneline | lines            # process (git); lines is a pure function
+  & cat notes.txt | grep TODO            # fs.read only; both are built-ins
+  ```
+
+- The compiler decides what a stage is, never the running program: a built-in or a function in
+  scope wins, anything else is external. A path or a quoted name, such as `/usr/bin/grep` or
+  `"grep"`, always means the external program. **(call)**
+- A built-in that starts programs itself, such as `timeout`, has the effect `process`. **(call)**
+- A function stage takes the text of the previous stage. If it returns `str`, another `|` may
+  follow; if it returns anything else, it must be the last stage. **(call)**
+- Redirects count too: `> file` needs `fs.write` and `< file` needs `fs.read`. **(call)**
 - Arguments are bare words, quoted strings, `$"…{expr}…"` and `...list`. `$VAR`, `${…}`, `$(…)`
   and backticks are errors whose message names the replacement, such as `env "HOME"`. **(call)**
-- `& cmd` in expression position captures output: `result<str, Error>`.
+- `& cmd` in expression position captures output: `result<str, Error>`. If the last stage is a
+  function returning `T`, it is `result<T, Error>`, so
+  `(& git log --oneline | lines)? |> take 5` works. **(call: the function case)**
 - `& cmd` as a statement prints to the terminal. If it fails, the failure propagates as with `?`:
   a function must return a `result`, and a script stops with the command's exit code. `try … with`
   handles it instead. **(call)**
 - `&&`, `||` and background jobs are prompt-only. **(call)**
 
-**Built-ins.** `cd`, `rm`, `cp`, `ls`, `ps` and the rest are typed functions in files, with their
-own effects: deleting a file needs `uses fs.write`, not `uses process`. The structured output
+**Built-ins.** `cd`, `rm`, `cp`, `ls`, `ps` and the rest are also available as typed functions in
+files. Either way they have their own effects: deleting a file needs `uses fs.write`, not
+`uses process`. The structured output
 recognition of commands such as `docker ps` is prompt-only until typed functions replace it.
 `exit n` is allowed only in a script's top-level code. **(call: the last two sentences)**
 
