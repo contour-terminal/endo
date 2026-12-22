@@ -144,11 +144,12 @@ defines. Completers share code through modules: `_ssh_hosts.endo` becomes `SshHo
   ```endo
   & git log --oneline | head -n 5        # process (git); head adds nothing
   & git log --oneline | lines            # process (git); lines is a pure function
-  & cat notes.txt | grep TODO            # fs.read only; both are built-ins
+  & cat notes.txt | grep TODO            # fs.read and console; both are built-ins
   ```
 
-- The compiler decides what a stage is, never the running program: a built-in or a function in
-  scope wins, anything else is external. A path or a quoted name, such as `/usr/bin/grep` or
+- The compiler decides what a stage is, never the running program. It looks for a built-in command
+  first, then a function in scope; anything else is external. So `| head -n 5` is the command, not
+  the list function `head`. A path or a quoted name, such as `/usr/bin/grep` or
   `"grep"`, always means the external program. **(call)**
 - A built-in that starts programs itself, such as `timeout`, has the effect `process`. **(call)**
 - A function stage takes the text of the previous stage. If it returns `str`, another `|` may
@@ -159,7 +160,8 @@ defines. Completers share code through modules: `_ssh_hosts.endo` becomes `SshHo
 - `& cmd` in expression position captures output: `result<str, Error>`. If the last stage is a
   function returning `T`, it is `result<T, Error>`, so
   `(& git log --oneline | lines)? |> take 5` works. **(call: the function case)**
-- `& cmd` as a statement prints to the terminal. If it fails, the failure propagates as with `?`:
+- `& cmd` as a statement prints to the terminal, which needs `console` (`process` includes it). If
+  it fails, the failure propagates as with `?`:
   a function must return a `result`, and a script stops with the command's exit code. `try … with`
   handles it instead. **(call)**
 - `&&`, `||` and background jobs are prompt-only. **(call)**
