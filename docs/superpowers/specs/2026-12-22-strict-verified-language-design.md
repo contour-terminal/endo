@@ -214,6 +214,9 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
 | `return` | removed; no `.endo` file in the repository uses it |
 | `shape.radius` on a union | only if every case has that field; otherwise `match` |
 | `"=" * 40` | replaced by the function `repeat` |
+| A bare value such as `42` as a statement | prompt-only; in files an unused value is an error |
+| `let f x = x?`, which wraps its result by itself | write the wrapping: `Ok (x?)` or `Some (x?)` |
+| `string` as a type name | `str` |
 | Size and time literals | stay; their arithmetic follows the `i64` rules |
 | `let passthrough` | removed, see above |
 | `"Hello, $name"` | an error; use `$"Hello, {name}"`, or `\$` for a dollar sign. Single quotes stay literal |
@@ -258,7 +261,12 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
 - Any type error is a compile error.
 - `match` must be exhaustive. Patterns in `let`, parameters and lambdas must always fit; others
   belong in a `match`. **(call: the second sentence)**
-- `==` on a type that contains a function, `ref`, `lazy` or `seq` is an error. **(call)**
+- `==` on a type that contains a function, `ref`, `lazy` or `seq` is an error. `<` and the like work on
+  numbers, on `str` by its bytes, and on `Size`, `TimeSpan` and `DateTime`. Where a generic function
+  compares its arguments, or puts them into a `ref`, its type variable carries that restriction and it is
+  checked at each call. **(call)**
+- If a field is read from a value of unknown type, and exactly one visible record type has that field, that
+  type is taken. Otherwise an annotation is needed. **(call)**
 - `unreachable` is an expression of any type for places that cannot be reached, such as the `None`
   arm when a condition rules out `None`. That it cannot be reached must be proven. **(call)**
 - Only functions and literals become generic by inference. `let r = ref []` has one element type, so
@@ -564,7 +572,8 @@ starting point, including what that session asked for: **(call)**
 - **Cleanup:** each scope lists what `let use` closes; `finally` is a node.
 - **Top-level bindings** say whether they are mutable and whether they outlive a prompt command.
 - **One tree per file**, referring to imports by module and name.
-- **Contracts, effects, invariants and measures** as written or inferred.
+- **Contracts, effects, invariants and measures** as written or inferred. Until they are checked, each
+  function lists the clauses that are missing from the tree, and the port refuses to compile it.
 - **Source locations** throughout.
 - **Meaning**, not only shape: evaluation order, and how values are printed.
 - **Commands** (from 1.2) and prompt-only constructs (stage 4) are added as new nodes.
