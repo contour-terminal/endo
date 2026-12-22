@@ -1,0 +1,46 @@
+# The typed tree: the interface between the strict front end and its consumers.
+# docs/internals/typed-tree.md describes it. It must not depend on CoreVM.
+
+add_library(endo-typedtree STATIC
+    Types.hpp
+    Types.cpp
+    Tree.hpp
+    Tree.cpp
+    Validator.hpp
+    Validator.cpp
+    Marks.cpp
+
+    # The parts of the validator
+    ValidatorFacts.hpp
+    ValidatorFacts.cpp
+    ValidatorParts.hpp
+    ValidatorDeclarations.cpp
+    ValidatorFlow.cpp
+    ValidatorNodes.cpp
+    ValidatorPatterns.cpp
+    ValidatorRoles.hpp
+    ValidatorRoles.cpp
+    ValidatorStructure.cpp
+)
+
+target_link_libraries(endo-typedtree PUBLIC core::base)
+target_include_directories(endo-typedtree PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+
+if(ENDO_TESTING)
+    add_executable(test-endo-typedtree
+        test_main.cpp
+        TestTree.hpp
+        Types_test.cpp
+        Validator_test.cpp
+        ValidatorDeclarations_test.cpp
+        ValidatorFlow_test.cpp
+        ValidatorPatterns_test.cpp
+    )
+    target_link_libraries(test-endo-typedtree endo-typedtree core::testing Catch2::Catch2)
+    add_test(NAME test-endo-typedtree COMMAND test-endo-typedtree)
+
+    enable_sanitizers(endo-typedtree)
+    enable_clang_tidy(endo-typedtree)
+    enable_sanitizers(test-endo-typedtree)
+    enable_clang_tidy(test-endo-typedtree)
+endif()
