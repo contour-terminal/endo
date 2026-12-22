@@ -35,6 +35,15 @@ TEST_CASE("Validator.type_declarations")
         t.inFunction(t.add(ListExpr {}, t.list(t.named("geo", "Ghost"))));
         expect({ "type 'geo.Ghost' is not listed in uses" });
     }
+    SECTION("a type that is not listed, in a field")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition = RecordDecl { { { .name = "x", .type = t.named("geo", "Ghost") } } },
+        });
+        expect({ "type 'geo.Ghost' is not listed in uses" });
+    }
     SECTION("a type with too few arguments")
     {
         t.tree.addTypeDecl({ .module = "", .name = "Box", .parameters = 1, .definition = OpaqueDecl {} });
@@ -100,6 +109,23 @@ TEST_CASE("Validator.type_declarations")
         });
         expect({ "type 'A' has two cases named 'C'" });
     }
+    SECTION("a record field without a name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition =
+                RecordDecl {
+                    { { .name = "x", .type = t.i64 }, { .name = "", .type = t.str } },
+                },
+        });
+        expect({ "type 'A' has a field without a name" });
+    }
+    SECTION("a type in uses without a module")
+    {
+        t.tree.useType({ .module = "", .name = "A", .definition = OpaqueDecl {} });
+        expect({ "type 'A' is listed in uses without a module" });
+    }
 }
 
 TEST_CASE("Validator.a_module_names_its_types_after_its_file")
@@ -141,6 +167,30 @@ TEST_CASE("Validator.closing_functions")
     {
         expect(t.fun({ type }, t.result(t.unit, t.str)), {}, wrong);
     }
+    SECTION("returning a result with a value")
+    {
+        expect(t.fun({ type }, t.result(t.str, t.error())), {}, wrong);
+    }
+    SECTION("returning a result with an Error of another module")
+    {
+        t.tree.useType({ .module = "m", .name = "Error", .definition = OpaqueDecl {} });
+        expect(t.fun({ type }, t.result(t.unit, t.named("m", "Error"))), {}, wrong);
+    }
+    SECTION("returning a result with another built-in type")
+    {
+        t.tree.useType({ .module = "builtin", .name = "Size", .definition = OpaqueDecl {} });
+        expect(t.fun({ type }, t.result(t.unit, t.named("builtin", "Size"))), {}, wrong);
+    }
+    SECTION("a value that is a function")
+    {
+        auto const close = t.builtin("close", t.fun({ type }, t.unit), 0);
+        t.tree.addTypeDecl({ .module = "", .name = "File", .closedBy = close, .definition = OpaqueDecl {} });
+        CHECK(t.messages() == wrong);
+    }
+    SECTION("taking nothing")
+    {
+        expect(t.unit, {}, { wrong.front(), "'close' has type unit, which does not take 1 argument" });
+    }
     SECTION("taking something else")
     {
         expect(t.fun({ t.i64 }, t.unit), {}, wrong);
@@ -158,6 +208,22 @@ TEST_CASE("Validator.closing_functions")
             .definition = OpaqueDecl {},
         });
         CHECK(t.messages() == Messages { "'close' is not listed in uses" });
+    }
+    SECTION("with marks")
+    {
+        auto const close = t.builtin("close", t.fun({ type }, t.unit), 1, {}, { MarkKind::Overflow });
+        t.tree.addTypeDecl({ .module = "", .name = "File", .closedBy = close, .definition = OpaqueDecl {} });
+        CHECK(t.messages() == Messages { "the closing function of 'File' has marks" });
+    }
+    SECTION("of the file that does not exist")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "File",
+            .closedBy = TopLevelRef { BindingId { 7 } },
+            .definition = OpaqueDecl {},
+        });
+        CHECK(t.messages() == Messages { "unknown binding 7" });
     }
     SECTION("of a type with parameters")
     {
@@ -181,6 +247,48 @@ TEST_CASE("Validator.closing_functions")
             .definition = OpaqueDecl {},
         });
         CHECK(t.messages() == Messages { "type 'm.Lock' is closed by a function of this file" });
+    }
+}
+
+TEST_CASE("Validator.closing_functions_of_other_modules")
+{
+    auto t = TestTree {};
+    auto const type = t.named("m", "Lock");
+    auto const close = ImportRef { .module = "m", .name = "unlock" };
+    auto const open = t.builtin("open", t.fun({ t.unit }, type), 1);
+    auto const listClose = [&](TypeId result) {
+        t.tree.useFunction({ .target = close, .type = t.fun({ type }, result), .arity = 1 });
+    };
+    t.tree.useType({ .module = "m", .name = "Lock", .closedBy = close, .definition = OpaqueDecl {} });
+
+    SECTION("not listed, for a value that is only passed around")
+    {
+        t.function("same", { TestTree::param(0, type) }, t.local(0, type));
+        CHECK(t.messages() == Messages {});
+    }
+    SECTION("not listed, but named by the cleanup of a block")
+    {
+        t.inFunction(t.block({ t.let(1, t.call(open, type, { t.nothing() })), t.integer() },
+                             { { .local = LocalId { 1 }, .close = close } }));
+        CHECK(t.messages() == Messages { "'m.unlock' is not listed in uses" });
+    }
+    SECTION("not listed, but named by the cleanup of main")
+    {
+        auto const a = t.value("a", type);
+        t.main({ t.init(a, t.call(open, type, { t.nothing() })) }, { { .binding = a, .close = close } });
+        CHECK(t.messages() == Messages { "'m.unlock' is not listed in uses" });
+    }
+    SECTION("listed")
+    {
+        listClose(t.unit);
+        CHECK(t.messages() == Messages {});
+    }
+    SECTION("listed with a type that cannot close it")
+    {
+        listClose(t.i64);
+        CHECK(t.messages()
+              == Messages { "the closing function of 'm.Lock' must take a Lock and return unit or "
+                            "(result unit Error)" });
     }
 }
 
@@ -212,6 +320,11 @@ TEST_CASE("Validator.used_functions")
     {
         expect({ .target = BuiltinRef { "b" }, .type = t.variable(0) },
                { "'b' uses type variable 0, but has 0 type parameters" });
+    }
+    SECTION("a type variable with the highest number")
+    {
+        expect({ .target = BuiltinRef { "b" }, .type = t.list(t.variable(4294967295)) },
+               { "'b' uses type variable 4294967295, but has 0 type parameters" });
     }
     SECTION("restrictions in another order")
     {
@@ -343,6 +456,16 @@ TEST_CASE("Validator.functions")
     }
 }
 
+TEST_CASE("Validator.restrictions_of_a_function_are_in_order")
+{
+    auto t = TestTree {};
+    t.function("f",
+               { TestTree::param(0, t.variable(0)) },
+               t.integer(),
+               { { Constraint::Ordered, Constraint::Comparable } });
+    CHECK(t.messages() == Messages { "the restrictions of generic 0 of 'f' are not in order" });
+}
+
 TEST_CASE("Validator.a_session_can_keep_a_value")
 {
     auto t = TestTree { FileKind::Session };
@@ -424,6 +547,16 @@ TEST_CASE("Validator.main")
         auto const f = t.inFunction(t.integer());
         t.main({ t.init(f, t.integer()) });
         CHECK(t.messages() == Messages { "'f' is a function and cannot be initialised" });
+    }
+    SECTION("initialising a function twice")
+    {
+        auto const f = t.inFunction(t.integer());
+        auto const g = [&] {
+            return t.init(f, t.integer());
+        };
+        t.main({ g(), g() });
+        const auto* const message = "'f' is a function and cannot be initialised";
+        CHECK(t.messages() == Messages { message, message });
     }
     SECTION("initialising a binding that does not exist")
     {

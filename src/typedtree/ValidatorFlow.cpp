@@ -75,7 +75,8 @@ namespace
         std::size_t frame = 0;             ///< Index into the frames.
         std::size_t barrier = 0;           ///< Index into the barriers: the innermost.
         TailPosition tail = TailPosition::Never;
-        bool isInLoop = false;
+        bool isInLoop = false;          ///< Whether `break` and `continue` have a loop to refer to.
+        bool isRepeated = false;        ///< Whether it can be evaluated several times.
         bool hasCleanup = false;        ///< Whether leaving the function runs cleanup.
         std::optional<ExprId> block;    ///< The parent, if it is a block.
         std::optional<TypeId> sequence; ///< The type of the `seq` whose body this is in.
@@ -208,6 +209,8 @@ namespace
             inner.tail = tailOf(rule.tail, visit.context);
             if (rule.loop != LoopRule::Keep)
                 inner.isInLoop = rule.loop == LoopRule::Enter;
+            if (slot.role == Role::LoopBody || std::holds_alternative<WhileExpr>(expr.kind))
+                inner.isRepeated = true;
             if (rule.unwind != UnwindRule::Keep)
                 inner.hasCleanup = rule.unwind == UnwindRule::Cleanup;
             if (!rule.barrier.empty())
@@ -381,6 +384,8 @@ namespace
                 report(id, "initTopLevel stands outside main");
                 return;
             }
+            if (context.isRepeated)
+                report(id, "initTopLevel stands in a loop");
             if (_tree.contains(node.binding) && isValue(node.binding)
                 && !_initialisedAnywhere.insert(node.binding).second)
                 report(id, std::format("'{}' is initialised twice", _tree.binding(node.binding).name));

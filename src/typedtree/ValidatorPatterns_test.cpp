@@ -119,6 +119,34 @@ TEST_CASE("Validator.pattern_types")
             .message = "pattern literal has type str, expected f32 or f64",
         },
         {
+            .rule = "bool literal for a number",
+            .matched = i64Of,
+            .build = [](TestTree& t) { return literal(t, BoolExpr { true }, t.i64); },
+            .message = "pattern literal has type i64, expected bool",
+        },
+        {
+            .rule = "unit literal for a number",
+            .matched = i64Of,
+            .build = [](TestTree& t) { return literal(t, UnitExpr {}, t.i64); },
+            .message = "pattern literal has type i64, expected unit",
+        },
+        {
+            .rule = "cons for a number",
+            .matched = i64Of,
+            .build =
+                [](TestTree& t) { return t.pattern(ConsPattern {}, t.i64, { t.any(t.i64), t.any(t.i64) }); },
+            .message = "pattern cons has type i64, expected a list",
+        },
+        {
+            .rule = "case with a field of another type",
+            .matched = [](TestTree& t) { return t.option(t.i64); },
+            .build =
+                [](TestTree& t) {
+                    return t.pattern(CasePattern { "Some" }, t.option(t.i64), { t.any(t.str) });
+                },
+            .message = "pattern wildcard has type str, expected i64",
+        },
+        {
             .rule = "tuple",
             .matched = pairOf,
             .build =
@@ -346,6 +374,27 @@ TEST_CASE("Validator.or_patterns_bind_the_same_locals")
             .message = "alternative 2 of or does not bind the same locals as the first",
         },
         {
+            .rule = "a local with different types",
+            .matched = pairOf,
+            .build =
+                [](TestTree& t) {
+                    return t.pattern(OrPattern {},
+                                     pairOf(t),
+                                     { pair(t, t.bind(1, t.i64), t.any(t.i64)), t.bind(1, pairOf(t)) });
+                },
+            .message = "alternative 2 of or does not bind the same locals as the first",
+        },
+        {
+            .rule = "a local bound by as and below it",
+            .matched = i64Of,
+            .build =
+                [](TestTree& t) {
+                    return t.pattern(
+                        AsPattern { .local = LocalId { 1 }, .name = "p" }, t.i64, { t.bind(1, t.i64) });
+                },
+            .message = "local 1 is bound twice",
+        },
+        {
             .rule = "a local bound twice in one alternative",
             .matched = pairOf,
             .build = [](TestTree& t) { return pair(t, t.bind(1, t.i64), t.bind(1, t.i64)); },
@@ -392,5 +441,74 @@ TEST_CASE("Validator.pattern_locals")
                 { .pattern = t.any(t.option(t.i64)), .body = t.local(1, t.i64) },
             },
             { "unknown local 1" });
+    }
+}
+
+TEST_CASE("Validator.the_types_of_patterns_are_declared")
+{
+    auto t = TestTree {};
+    auto const expect = [&](TypeId type, std::vector<Generic> generics, Messages const& messages) {
+        // The wildcard has another type than the value, so that nothing else mentions the type.
+        t.function("f",
+                   { TestTree::param(0, t.i64) },
+                   t.matchOf(t.local(0, t.i64), { { .pattern = t.any(type), .body = t.integer() } }, t.i64),
+                   std::move(generics));
+        CHECK(t.messages() == messages);
+    };
+    SECTION("a type variable without a generic")
+    {
+        expect(t.variable(0),
+               {},
+               {
+                   "pattern wildcard uses type variable 0, but there are 0 here",
+                   "pattern wildcard has type (var 0), expected i64",
+               });
+    }
+    SECTION("a type variable with a generic")
+    {
+        expect(t.variable(0), { {} }, { "pattern wildcard has type (var 0), expected i64" });
+    }
+    SECTION("a type that is not listed")
+    {
+        expect(t.named("geo", "Ghost"),
+               {},
+               {
+                   "type 'geo.Ghost' is not listed in uses",
+                   "pattern wildcard has type geo.Ghost, expected i64",
+               });
+    }
+}
+
+TEST_CASE("Validator.as_binds_the_whole_value")
+{
+    auto t = TestTree {};
+    auto const whole = t.pattern(AsPattern { .local = LocalId { 1 }, .name = "p" }, t.i64, { t.any(t.i64) });
+    t.inFunction(t.matchOf(t.integer(), { { .pattern = whole, .body = t.local(1, t.i64) } }, t.i64));
+    CHECK(t.messages() == Messages {});
+}
+
+TEST_CASE("Validator.locals_of_a_pattern_are_closed_in_the_order_of_the_text")
+{
+    // The locals are numbered against their order.
+    auto t = TestTree {};
+    auto const file = t.file();
+    auto const pair = t.tuple({ file, file });
+    auto const closing = [](uint32_t local) {
+        return LocalCleanup { .local = LocalId { local }, .close = BuiltinRef { "close" } };
+    };
+    auto const expect = [&](std::vector<LocalCleanup> cleanup, Messages const& messages) {
+        auto const both = t.pattern(TuplePattern {}, pair, { t.bind(2, file), t.bind(1, file) });
+        auto const value = t.add(TupleExpr {}, pair, { t.open(), t.open() });
+        auto const body = t.block({ t.integer() }, std::move(cleanup));
+        t.inFunction(t.matchOf(value, { { .pattern = both, .body = body } }, t.i64));
+        CHECK(t.messages() == messages);
+    };
+    SECTION("in order")
+    {
+        expect({ closing(2), closing(1) }, {});
+    }
+    SECTION("in the order of their numbers")
+    {
+        expect({ closing(1), closing(2) }, { "the cleanup of block is not in the order of binding" });
     }
 }

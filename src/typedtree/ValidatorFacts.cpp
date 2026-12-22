@@ -155,6 +155,15 @@ namespace
         { .type = Primitive::BigInt, .contains = [](std::string_view) { return true; } },
     });
 
+    /// @return The entry for a type, or null if it is no integer type.
+    IntegerRange const* integerRangeOf(std::optional<Primitive> type)
+    {
+        for (auto const& range: IntegerRanges)
+            if (range.type == type)
+                return &range;
+        return nullptr;
+    }
+
     bool fitsF32(double value)
     {
         if (!std::isfinite(value))
@@ -177,7 +186,7 @@ Facts::Facts(Tree const& tree): _tree { tree }, _namesChecked(tree.types().size(
         // Parts come before wholes, so their numbers are known.
         auto const& type = types[TypeId { index }];
         auto const* const variable = std::get_if<TypeVariable>(&type);
-        auto needed = variable ? variable->index + 1 : 0;
+        auto needed = variable ? uint64_t { variable->index } + 1 : 0;
         for (auto const part: partsOf(type))
             needed = std::max(needed, _genericsNeeded[indexOf(part)]);
         _genericsNeeded.push_back(needed);
@@ -293,7 +302,7 @@ std::string Facts::describe(Target const& target) const
     return std::get<BuiltinRef>(target).name;
 }
 
-uint32_t Facts::genericsNeeded(TypeId id) const
+uint64_t Facts::genericsNeeded(TypeId id) const
 {
     return _genericsNeeded[indexOf(id)];
 }
@@ -602,11 +611,8 @@ void Facts::checkLiteral(IntExpr const& literal,
         report(where, std::format("'{}' is not a written integer", text));
         return;
     }
-    const auto* const range =
-        std::ranges::find(IntegerRanges, primitive(type), [](IntegerRange const& candidate) {
-            return std::optional { candidate.type };
-        });
-    if (range == IntegerRanges.end())
+    auto const* const range = integerRangeOf(primitive(type));
+    if (!range)
         reportKind(type, "an integer type", name, where);
     else if (!range->contains(text))
         report(where, std::format("{} is not a value of {}", text, describe(type)));

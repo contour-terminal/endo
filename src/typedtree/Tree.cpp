@@ -106,6 +106,11 @@ BindingId Tree::addBinding(Binding binding)
     return append<BindingId>(_bindings, std::move(binding));
 }
 
+BindingId Tree::nextBindingId() const noexcept
+{
+    return BindingId { static_cast<uint32_t>(_bindings.size()) };
+}
+
 TypeDeclId Tree::addTypeDecl(TypeDecl decl)
 {
     _typeIndex.try_emplace({ decl.module, decl.name }, DeclOrigin::Declared, _typeDecls.size());

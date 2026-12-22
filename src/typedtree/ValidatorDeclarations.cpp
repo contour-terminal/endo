@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <ranges>
@@ -63,6 +64,13 @@ namespace
         return std::format("'{}{}{}'", module, module.empty() ? "" : ".", decl.name);
     }
 
+    /// Where a type declaration stands.
+    enum class Origin : uint8_t
+    {
+        ThisFile,
+        Uses,
+    };
+
     class DeclarationChecker
     {
       public:
@@ -77,13 +85,15 @@ namespace
                                        quoted(decl),
                                        decl.module,
                                        ownModule(_tree)));
-                checkTypeDecl(decl);
+                checkTypeDecl(decl, Origin::ThisFile);
             }
             for (auto const& decl: _tree.usedTypes())
             {
+                if (decl.module.empty())
+                    report(std::format("type {} is listed in uses without a module", quoted(decl)));
                 if (decl.closedBy && std::holds_alternative<TopLevelRef>(*decl.closedBy))
                     report(std::format("type {} is closed by a function of this file", quoted(decl)));
-                checkTypeDecl(decl);
+                checkTypeDecl(decl, Origin::Uses);
             }
             for (auto const& used: _tree.usedFunctions())
                 checkUsedFunction(used);
@@ -103,12 +113,14 @@ namespace
                 _facts.checkDeclaredType(field.type, std::format("type {}", quoted(decl)), decl.parameters);
         }
 
-        void checkTypeDecl(TypeDecl const& decl)
+        void checkTypeDecl(TypeDecl const& decl, Origin origin)
         {
             if (_tree.findTypeDecl(decl.module, decl.name) != &decl)
                 report(std::format("type {} is declared twice", quoted(decl)));
             if (auto const* record = std::get_if<RecordDecl>(&decl.definition))
             {
+                if (std::ranges::any_of(record->fields, &std::string::empty, &Field::name))
+                    report(std::format("type {} has a field without a name", quoted(decl)));
                 checkFields(decl, record->fields);
             }
             else if (auto const* alternatives = std::get_if<UnionDecl>(&decl.definition))
@@ -118,7 +130,9 @@ namespace
                 for (auto const& alternative: alternatives->cases)
                     checkFields(decl, alternative.fields);
             }
-            if (decl.closedBy)
+            // A file that never closes values of a type from elsewhere does not use the function, so it need
+            // not list it. Where a cleanup names it, that is checked there.
+            if (decl.closedBy && (origin == Origin::ThisFile || _tree.findUsedFunction(*decl.closedBy)))
                 checkClosing(decl, *decl.closedBy);
         }
 
@@ -137,6 +151,9 @@ namespace
                 report(std::format("the closing function of {} has generics", quoted(decl)));
                 return;
             }
+            // Cleanup is no `callDirect`, the only place where a built-in with marks can occur.
+            if (!definition->callMarks.empty())
+                report(std::format("the closing function of {} has marks", quoted(decl)));
             auto const signature = _facts.signatureOf(definition->type, 1);
             if (definition->arity != 1 || !signature
                 || _facts.declarationOf(signature->parameters[0]) != &decl

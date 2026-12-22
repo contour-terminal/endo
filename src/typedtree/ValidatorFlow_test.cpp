@@ -137,6 +137,20 @@ TEST_CASE("Validator.scopes")
             .message = "local 1 has type str, but is used as i64",
         },
         {
+            .rule = "the variable of a range",
+            .build =
+                [](TestTree& t) {
+                    auto const small = [&] {
+                        return t.add(IntExpr { "1" }, t.u8);
+                    };
+                    return t.add(
+                        ForRangeExpr { .local = LocalId { 1 }, .name = "i" },
+                        t.unit,
+                        { small(), small(), small(), t.block({ t.let(2, t.local(1, t.i64)), t.nothing() }) });
+                },
+            .message = "local 1 has type u8, but is used as i64",
+        },
+        {
             .rule = "a number bound twice",
             .build =
                 [](TestTree& t) {
@@ -314,6 +328,36 @@ TEST_CASE("Validator.captures")
             .message = "local 0 is captured but not used",
         },
         {
+            .rule = "a local after its block",
+            .build =
+                [](TestTree& t) {
+                    return t.block({
+                        t.block({ t.let(1, t.integer()), t.nothing() }),
+                        t.let(2, lazyOf(t, t.integer(), { LocalId { 1 } })),
+                        t.integer(),
+                    });
+                },
+            .message = "unknown local 1",
+        },
+        {
+            .rule = "a mutable local in a seq",
+            .build =
+                [](TestTree& t) {
+                    auto const body = t.block({ t.let(2, t.local(1, t.i64)), t.nothing() });
+                    return t.block({ letMutable(t, 1, t.integer()), seqOf(t, body, { LocalId { 1 } }) });
+                },
+            .message = "local 1 is mutable and cannot be captured",
+        },
+        {
+            .rule = "a mutable local in a lazy",
+            .build =
+                [](TestTree& t) {
+                    return t.block(
+                        { letMutable(t, 1, t.integer()), lazyOf(t, t.local(1, t.i64), { LocalId { 1 } }) });
+                },
+            .message = "local 1 is mutable and cannot be captured",
+        },
+        {
             .rule = "listed twice",
             .build =
                 [](TestTree& t) {
@@ -429,6 +473,17 @@ TEST_CASE("Validator.cleanup_of_blocks")
         auto const inner = t.block({ t.integer() }, { { .local = first, .close = close } });
         auto const arm = Arm { .pattern = t.bind(1, file), .body = t.block({ t.nothing(), inner }) };
         expect(t.matchOf(t.open(), { arm }, t.i64), { "block closes local 1, which it does not bind" });
+    }
+    SECTION("the same local twice")
+    {
+        t.inFunction(t.block({ t.let(1, t.open()), t.integer() },
+                             { { .local = first, .close = close }, { .local = first, .close = close } }));
+        CHECK(t.messages() == Messages { "the cleanup of block is not in the order of binding" });
+    }
+    SECTION("a local that does not exist")
+    {
+        t.inFunction(t.block({ t.integer() }, { { .local = LocalId { 9 }, .close = close } }));
+        CHECK(t.messages() == Messages { "block closes local 9, which it does not bind" });
     }
     SECTION("another function than the type names")
     {
@@ -565,6 +620,15 @@ TEST_CASE("Validator.exitWith")
                     return t.add(ExitWithExpr {}, t.option(t.i64), { value });
                 },
             .message = "exitWith leaves with a 'Some'",
+        },
+        {
+            .rule = "with an Ok",
+            .build =
+                [](TestTree& t) {
+                    auto const type = t.result(t.i64, t.str);
+                    return t.add(ExitWithExpr {}, type, { t.add(CaseExpr { "Ok" }, type, { t.integer() }) });
+                },
+            .message = "exitWith leaves with a 'Ok'",
         },
         {
             .rule = "with a number",
@@ -765,6 +829,26 @@ TEST_CASE("Validator.tail_calls")
         { .rule = "the body", .build = [](TestTree& t) { return tail(t); }, .message = "" },
         { .rule = "the body, not marked", .build = [](TestTree& t) { return inner(t); }, .message = must },
         {
+            .rule = "an indirect call as the body, not marked",
+            .build =
+                [](TestTree& t) {
+                    auto const same = t.lambda({ TestTree::param(1, t.i64) }, t.local(1, t.i64));
+                    return t.add(CallIndirectExpr {}, t.i64, { same, t.integer() });
+                },
+            .message = "an indirect call is a tail call but not marked as one",
+        },
+        {
+            .rule = "an indirect call as a value of a let",
+            .build =
+                [](TestTree& t) {
+                    auto const same = t.lambda({ TestTree::param(1, t.i64) }, t.local(1, t.i64));
+                    auto const call =
+                        t.add(CallIndirectExpr { CallPosition::Tail }, t.i64, { same, t.integer() });
+                    return t.block({ t.let(2, call), t.integer() });
+                },
+            .message = "an indirect call cannot be a tail call here",
+        },
+        {
             .rule = "an argument",
             .build = [](TestTree& t) { return t.tailCall(self, t.i64, { tail(t) }); },
             .message = cannot,
@@ -818,15 +902,15 @@ TEST_CASE("Validator.tail_calls")
             .message = "",
         },
         {
-            .rule = "the right side of and",
+            .rule = "the right side of an and that is not the result",
             .build =
                 [](TestTree& t) {
-                    auto const right =
-                        t.add(CompareExpr { CompareOp::Eq }, t.boolean, { tail(t), t.integer() });
+                    auto const isEven = t.builtin("isEven", t.fun({ t.i64 }, t.boolean), 1);
+                    auto const right = t.tailCall(isEven, t.boolean, { t.integer() });
                     return t.block(
                         { t.let(1, t.add(AndExpr {}, t.boolean, { t.flag(), right })), t.integer() });
                 },
-            .message = cannot,
+            .message = "a call of 'isEven' cannot be a tail call here",
         },
         {
             .rule = "the end of a lazy",
@@ -883,6 +967,56 @@ TEST_CASE("Validator.tail_calls_and_cleanup")
     }
 }
 
+TEST_CASE("Validator.a_tail_call_as_the_value_of_exitWith")
+{
+    auto t = TestTree {};
+    t.file();
+    auto const maybe = t.option(t.i64);
+    auto const find = t.builtin("find", t.fun({ t.i64 }, maybe), 1);
+    auto const leaveWithCall = [&](TypeId type) {
+        return t.add(ExitWithExpr {}, type, { t.tailCall(find, maybe, { t.integer() }) });
+    };
+    auto const cannot = Messages { "a call of 'find' cannot be a tail call here" };
+    SECTION("without cleanup")
+    {
+        t.inFunction(leaveWithCall(maybe));
+        CHECK(t.messages() == Messages {});
+    }
+    SECTION("where a call that stays could not be one")
+    {
+        t.inFunction(t.block({ t.let(1, leaveWithCall(maybe)), t.add(CaseExpr { "None" }, maybe) }));
+        CHECK(t.messages() == Messages {});
+    }
+    SECTION("under cleanup of a block")
+    {
+        t.inFunction(t.block({ t.let(1, t.open()), leaveWithCall(maybe) },
+                             { { .local = LocalId { 1 }, .close = BuiltinRef { "close" } } }));
+        CHECK(t.messages() == cannot);
+    }
+    SECTION("in the body of a tryFinally")
+    {
+        t.inFunction(finallyOf(t, leaveWithCall(maybe), t.nothing()));
+        CHECK(t.messages() == cannot);
+    }
+    SECTION("in the body of a tryWith")
+    {
+        t.inFunction(attempt(t, leaveWithCall(maybe), t.add(CaseExpr { "None" }, maybe)));
+        CHECK(t.messages() == cannot);
+    }
+    SECTION("in a lambda under cleanup, which is a function of its own")
+    {
+        auto const lambda = t.lambda({ TestTree::param(2, t.i64) }, leaveWithCall(maybe));
+        t.inFunction(t.block({ t.let(1, t.open()), t.let(3, lambda), t.integer() },
+                             { { .local = LocalId { 1 }, .close = BuiltinRef { "close" } } }));
+        CHECK(t.messages() == Messages {});
+    }
+    SECTION("in main")
+    {
+        t.main({ leaveWithCall(t.unit) });
+        CHECK(t.messages() == cannot);
+    }
+}
+
 TEST_CASE("Validator.tail_calls_in_main_and_seq")
 {
     auto t = TestTree {};
@@ -936,6 +1070,44 @@ TEST_CASE("Validator.functions_refer_to_earlier_bindings")
         define(0, BindingId { 0 });
         CHECK(t.messages() == Messages {});
     }
+    SECTION("a later one of another group")
+    {
+        define(3, BindingId { 0 });
+        define(0, BindingId { 0 });
+        define(0, BindingId { 2 });
+        define(0, BindingId { 2 });
+        CHECK(t.messages() == Messages { "'f' is used before its definition" });
+    }
+    SECTION("a later one, called partially")
+    {
+        auto const later = BindingId { 1 };
+        t.function("g",
+                   { TestTree::param(0, t.i64) },
+                   t.add(PartialExpr { .target = TopLevelRef { later }, .typeArguments = {} },
+                         t.fun({ t.i64 }, t.i64),
+                         { t.integer() }));
+        t.function("h", { TestTree::param(0, t.i64), TestTree::param(1, t.i64) }, t.integer());
+        CHECK(t.messages() == Messages { "'h' is used before its definition" });
+    }
+    SECTION("an assignment to a later value")
+    {
+        auto const later = BindingId { 1 };
+        t.function("g",
+                   { TestTree::param(0, t.i64) },
+                   t.add(AssignExpr { TopLevelRef { later } }, t.unit, { t.integer() }));
+        t.tree.addBinding({ .name = "a", .type = t.i64, .isMutable = true, .definition = Value {} });
+        t.main({ t.init(later, t.integer()) });
+        CHECK(t.messages() == Messages { "'a' is used before its definition" });
+    }
+    SECTION("a later value, from a group")
+    {
+        auto const a = BindingId { 2 };
+        t.function("g", { TestTree::param(0, t.i64) }, t.topLevel(a, t.i64), {}, BindingId { 0 });
+        define(0, BindingId { 0 });
+        t.value("a", t.i64);
+        t.main({ t.init(a, t.integer()) });
+        CHECK(t.messages() == Messages { "'a' is used before its definition" });
+    }
     SECTION("a later value")
     {
         auto const a = BindingId { 1 };
@@ -986,6 +1158,7 @@ TEST_CASE("Validator.main_initialises_values_before_their_use")
         return t.add(IfExpr {}, t.unit, { t.flag(), first, second });
     };
     auto const notYet = Messages { "'print' is used before 'a' is initialised" };
+    auto const repeated = Messages { "initTopLevel stands in a loop" };
 
     SECTION("in order")
     {
@@ -1028,7 +1201,112 @@ TEST_CASE("Validator.main_initialises_values_before_their_use")
     }
     SECTION("initialised in a loop")
     {
-        expect({ loop(t, initA()), printOf(t.integer()), initB() }, notYet);
+        expect({ loop(t, initA()), initB() }, repeated);
+    }
+    SECTION("initialised in a loop over a list")
+    {
+        auto const list = t.add(ListExpr {}, t.list(t.i64));
+        expect(
+            {
+                t.add(ForListExpr { .local = LocalId { 1 }, .name = "x" }, t.unit, { list, initA() }),
+                initB(),
+            },
+            repeated);
+    }
+    SECTION("initialised in a guard")
+    {
+        auto const guard = t.block({ initA(), t.flag() });
+        expect(
+            {
+                t.matchOf(t.integer(),
+                          {
+                              { .pattern = t.any(t.i64), .guard = guard, .body = t.nothing() },
+                              { .pattern = t.any(t.i64), .body = t.nothing() },
+                          },
+                          t.unit),
+                printOf(t.integer()),
+                initB(),
+            },
+            notYet);
+    }
+    SECTION("initialised on the right side of and")
+    {
+        auto const right = t.block({ initA(), t.flag() });
+        auto const both = t.add(AndExpr {}, t.boolean, { t.flag(), right });
+        expect({ t.block({ t.let(1, both), t.nothing() }), printOf(t.integer()), initB() }, notYet);
+    }
+    SECTION("initialised on the left side of and")
+    {
+        auto const left = t.block({ initA(), t.flag() });
+        auto const both = t.add(AndExpr {}, t.boolean, { left, t.flag() });
+        expect({ t.block({ t.let(1, both), t.nothing() }), printOf(t.integer()), initB() }, {});
+    }
+    SECTION("initialised in one branch of a branch")
+    {
+        expect({ choose(choose(initA(), t.nothing()), leaveMain()), printOf(t.integer()), initB() }, notYet);
+    }
+    SECTION("initialised in one branch, while the other has branches that go on")
+    {
+        expect({ choose(choose(t.nothing(), t.nothing()), initA()), printOf(t.integer()), initB() }, notYet);
+    }
+    SECTION("initialised in one branch, while a loop in the other may not run")
+    {
+        expect({ choose(loop(t, leaveMain()), initA()), printOf(t.integer()), initB() }, notYet);
+    }
+    SECTION("initialised in one branch, while all arms of the other leave after a guard")
+    {
+        auto const arms = std::vector<Arm> {
+            { .pattern = t.any(t.i64), .guard = t.flag(), .body = leaveMain() },
+            { .pattern = t.any(t.i64), .body = leaveMain() },
+        };
+        expect({ choose(t.matchOf(t.integer(), arms, t.unit), initA()), printOf(t.integer()), initB() }, {});
+    }
+    SECTION("initialised in one branch, while the other leaves at its start")
+    {
+        expect({ choose(t.block({ leaveMain(), t.nothing() }), initA()), printOf(t.integer()), initB() }, {});
+    }
+    SECTION("initialised in one branch, while both branches of the other leave")
+    {
+        expect({ choose(choose(leaveMain(), leaveMain()), initA()), printOf(t.integer()), initB() }, {});
+    }
+    SECTION("a later value that is initialised first")
+    {
+        expect({ initB(), t.block({ t.let(1, t.topLevel(b, t.i64)), t.nothing() }), initA() }, {});
+    }
+    SECTION("called partially before it can be")
+    {
+        auto const both =
+            t.function("both", { TestTree::param(0, t.i64), TestTree::param(1, t.i64) }, t.nothing());
+        auto const partial = t.add(PartialExpr { .target = TopLevelRef { both }, .typeArguments = {} },
+                                   t.fun({ t.i64 }, t.unit),
+                                   { t.integer() });
+        expect({ initA(), t.block({ t.let(1, partial), t.nothing() }), initB() },
+               { "'both' is used before 'b' is initialised" });
+    }
+    SECTION("initialised in a branch in a loop")
+    {
+        expect({ loop(t, choose(initA(), t.nothing())), initB() }, repeated);
+    }
+    SECTION("initialised in a finally in a loop")
+    {
+        expect({ loop(t, finallyOf(t, t.nothing(), initA())), initB() }, repeated);
+    }
+    SECTION("initialised in the condition of a loop")
+    {
+        auto const condition = t.block({ initA(), t.flag() });
+        expect({ t.add(WhileExpr {}, t.unit, { condition, t.nothing() }), initB() }, repeated);
+    }
+    SECTION("initialised in the list that a loop goes over")
+    {
+        auto const list = t.block({ initA(), t.add(ListExpr {}, t.list(t.i64)) });
+        auto const over =
+            t.add(ForListExpr { .local = LocalId { 1 }, .name = "x" }, t.unit, { list, t.nothing() });
+        expect({ over, printOf(t.integer()), initB() }, {});
+    }
+    SECTION("initialised in an arm of a match")
+    {
+        auto const arm = Arm { .pattern = t.bind(1, t.i64), .body = t.init(a, t.local(1, t.i64)) };
+        expect({ t.matchOf(t.integer(), { arm }, t.unit), printOf(t.integer()), initB() }, {});
     }
     SECTION("initialised in a tryWith whose handler goes on")
     {
@@ -1050,6 +1328,16 @@ TEST_CASE("Validator.main_initialises_values_before_their_use")
     {
         auto const lambda = t.lambda({ TestTree::param(1, t.i64) }, initA());
         expect({ t.block({ t.let(2, lambda), t.nothing() }), initB() },
+               { "initTopLevel stands outside main", "'a' is never initialised" });
+    }
+    SECTION("initialised in a lazy")
+    {
+        expect({ t.block({ t.let(2, lazyOf(t, initA())), t.nothing() }), initB() },
+               { "initTopLevel stands outside main", "'a' is never initialised" });
+    }
+    SECTION("initialised in a seq")
+    {
+        expect({ t.block({ t.let(2, seqOf(t, initA())), t.nothing() }), initB() },
                { "initTopLevel stands outside main", "'a' is never initialised" });
     }
 }
