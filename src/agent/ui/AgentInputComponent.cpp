@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Clock.hpp>
 #include <core/tui/Canvas.hpp>
 #include <core/tui/GhostTextHelper.hpp>
 #include <core/tui/ImageLoader.hpp>
@@ -677,14 +678,14 @@ void AgentInputComponent::flushDeferredUpdates()
 
 int AgentInputComponent::ghostTextTimeoutMs() const
 {
-    return core::tui::remainingMs(_ghostTextPendingSince, GhostTextDebounceMs);
+    return core::tui::remainingMs(core::defaultSteadyClock(), _ghostTextPendingSince, GhostTextDebounceMs);
 }
 
 int AgentInputComponent::escapeHintTimeoutMs() const
 {
     if (!_escapeHintVisible)
         return -1;
-    return core::tui::remainingMs(_lastEscapeTime, EscapeHintTimeout);
+    return core::tui::remainingMs(core::defaultSteadyClock(), _lastEscapeTime, EscapeHintTimeout);
 }
 
 void AgentInputComponent::restoreFromEscapeHint()

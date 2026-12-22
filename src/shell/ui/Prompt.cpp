@@ -107,7 +107,7 @@ void Prompt::initialize()
         .viewport = core::tui::Viewport::Inline,
         .fixedArea = {},
         .inlineMaxHeight = _terminal.rows() / 2, // Max 50% of terminal height
-        .inhibitReflow = true,
+        .reflow = core::tui::DiffReflow::Inhibit,
     };
     _screen = std::make_unique<core::tui::Screen>(_terminal, screenConfig);
 

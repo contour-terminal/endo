@@ -11,6 +11,7 @@
 
 #include <endo-language/ide/HoverProvider.hpp>
 
+#include <core/Clock.hpp>
 #include <core/platform/PathUtils.hpp>
 #include <core/tui/Canvas.hpp>
 #include <core/tui/GhostTextHelper.hpp>
@@ -1869,19 +1870,21 @@ void PromptComponent::updateDiagnostics()
 
 int PromptComponent::diagnosticsTimeoutMs() const
 {
-    return core::tui::remainingMs(_diagnosticsPendingSince, DiagnosticsDebounceMs);
+    return core::tui::remainingMs(
+        core::defaultSteadyClock(), _diagnosticsPendingSince, DiagnosticsDebounceMs);
 }
 
 int PromptComponent::ghostTextTimeoutMs() const
 {
-    return core::tui::remainingMs(_ghostTextPendingSince, GhostTextDebounceMs);
+    return core::tui::remainingMs(core::defaultSteadyClock(), _ghostTextPendingSince, GhostTextDebounceMs);
 }
 
 int PromptComponent::exitHintTimeoutMs() const
 {
     if (!_exitHintVisible)
         return -1;
-    return core::tui::remainingMs(_lastCtrlDTime, std::chrono::milliseconds(_config.exitConfirmTimeoutMs));
+    return core::tui::remainingMs(
+        core::defaultSteadyClock(), _lastCtrlDTime, std::chrono::milliseconds(_config.exitConfirmTimeoutMs));
 }
 
 std::optional<endo::DiagnosticMessage> PromptComponent::diagnosticAt(int line, int character) const
