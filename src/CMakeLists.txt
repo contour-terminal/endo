@@ -11,6 +11,7 @@ foreach(_stale IN ITEMS crispy coro net vtparser tui)
 endforeach()
 
 add_subdirectory(CoreVM)
+add_subdirectory(typedtree)
 add_subdirectory(endo-language)
 add_subdirectory(endo-test)
 
