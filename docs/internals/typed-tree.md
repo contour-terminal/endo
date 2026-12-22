@@ -51,6 +51,16 @@ each set of type arguments it is used with. In a type declaration,
 `(generics ())` one without restrictions, `(generics (comparable) ())` two. Each use of a generic
 function or value lists its type arguments, and the consumer decides whether to specialise.
 
+| Restriction | The type |
+|---|---|
+| `comparable` | contains no function, `ref`, `lazy`, `seq` or opaque type, also not inside another type |
+| `ordered` | is itself a number type, `str`, `Size`, `TimeSpan` or `DateTime`; a container of them is not ordered |
+| `functionFree` | contains no function |
+
+For these restrictions `Size`, `TimeSpan` and `DateTime` do not count as opaque types, so every ordered type
+is also comparable and free of functions. A type variable meets a restriction if its generic lists it, or
+lists `ordered`.
+
 **Named types** are identified by module and name. Built-in ones such as `Error` have the module
 `builtin`. A type declared by a module has as its module the file name without directories and
 `.endo`. A type declared by a script or session file has the module `""`.
@@ -65,7 +75,7 @@ A type declaration is one of these. `parameters` is the number of type parameter
 
 Fields and cases are in declaration order. A case has any number of fields; an unnamed field has the
 name `""`. A disposable type has the clause `(closedBy target)` after `parameters`, naming the function
-that closes it.
+that closes it. A closing function has no generics, so a disposable type has no type parameters.
 
 ## Names
 
@@ -81,11 +91,11 @@ Every name is resolved to one of these.
 Parameters are locals. Local numbers are unique within a top-level function, or within `main`,
 including all lambdas inside it, so a lambda refers to a captured local by the number it has outside.
 
-A top-level binding is a function or a value. It is a function if its definition has parameters,
-including those of a `fun` that is the whole right side; otherwise it is a value. It is immutable or
-mutable; only values can be mutable. A binding marked `private` is not exported. A binding also has
-`outlivesCommand`, which is false in every file and used by the prompt later. A binding of an inline
-module is a top-level binding named `Module.name`.
+A top-level binding is a function or a value. It is a function if its definition has parameters, or if it has
+none and its whole right side is a `fun`, whose parameters then count; otherwise it is a value. It is immutable
+or mutable; only values can be mutable. A binding marked `private` is not exported. A binding also has
+`outlivesCommand`, which is false in every file and used by the prompt later. A binding of an inline module is a
+top-level binding named `Module.name`.
 
 ### Declarations
 
@@ -114,12 +124,20 @@ other file.
 `module` entry for each `import` line of the file, in the order of those lines, whether or not anything
 from it is used.
 
+On an expression the clause is written `(marks (number kind)…)`, giving each mark's number; in `uses` it is
+`(marks kind…)`, without numbers.
+
 The built-in catalogue may allow a generic of a built-in to be any integer type only. The tree does not
 list that restriction; each use names the type in its type arguments.
 
 ### Order of execution
 
-`main` holds the top-level statements and has its own [`notChecked`](#unchecked-clauses) list.
+`main` holds the top-level statements, which all have type `unit`. It has its own
+[`notChecked`](#unchecked-clauses) list and a clause `(cleanup (n target)…)`, always written after it, with `n`
+a binding number and `target` the closing function: the top-level bindings that `let use` closes, in binding
+order. They are closed in reverse when the script ends, by any way in which cleanup runs; a binding that never
+got its value is not closed. Modules have none.
+
 `(initTopLevel …)` stands where a value gets its value, in modules
 too; there is exactly one for each value, and none for a function. Imported modules initialise once,
 dependencies first, otherwise in the order of the import lines.
@@ -127,7 +145,8 @@ dependencies first, otherwise in the order of the import lines.
 ## Functions and calls
 
 A function or lambda has its parameter count as written, and lists its captured locals.
-`let h x = fun y -> …` has one parameter.
+In `let h x = fun y -> …` the function has one parameter, `x`; only in `let h = fun x -> …`, which has none
+of its own, do the lambda's parameters count.
 
 | Node | Text form before the children | Children | Meaning |
 |---|---|---|---|
@@ -178,13 +197,13 @@ a node of this kind can have; see [Marks](#marks). Calls are in the table above.
 | `letRec` | `(letRec t` | one or more `(rec n "name"`, each with one child, a `lambda` | | `unit`; a statement in a `block` |
 | `arith` | `(arith op t` | left, right | by operator and type | `op` is `add`, `sub`, `mul`, `div`, `mod` or `pow`; both operands and the result have one number type |
 | `negate` | `(negate t` | operand | `overflow` | a number type |
-| `compare` | `(compare op t` | left, right | | `bool`; `op` is `eq`, `ne`, `lt`, `le`, `gt` or `ge`; both operands have one type |
+| `compare` | `(compare op t` | left, right | | `bool`; `op` is `eq`, `ne`, `lt`, `le`, `gt` or `ge`; both operands have one type, which is `comparable` for `eq` and `ne` and `ordered` for the others |
 | `and` | `(and t` | left, right | | `bool` |
 | `or` | `(or t` | left, right | | `bool` |
 | `not` | `(not t` | operand | | `bool` |
 | `convert` | `(convert t` | operand | `narrowing` | the number type converted to |
 | `index` | `(index t` | list, index | `index` | the element type; the index is an `i64` counting from 0 |
-| `block` | `(block t (cleanup (n target)…)` | one or more; the last is the block's value | | the type of the last child |
+| `block` | `(block t (cleanup (n target)…)` | one or more; the last is the block's value | | the type of the last child; all others have type `unit` |
 | `let` | `(let n "name" [mutable] t` | the value | | `unit`; a statement in a `block` |
 | `initTopLevel` | `(initTopLevel n t` | the value | | `unit` |
 | `assign` | `(assign target t` | the new value | | `unit`; `target` is `(local n)` or `(topLevel n)` of a mutable one |
@@ -209,7 +228,7 @@ a node of this kind can have; see [Marks](#marks). Calls are in the table above.
 | `seq` | `(seq t (captures n…)` | body, of type `unit` | | a `seq` |
 | `yield` | `(yield t` | the element | | `unit` |
 | `yieldAll` | `(yieldAll t` | a `seq` or `list` of elements | | `unit` |
-| `tryWith` | `(tryWith k t` | body, then one or more arms | | the type of the body and all arm bodies; `k` numbers the `tryWith` |
+| `tryWith` | `(tryWith k t (catches type)` | body, then one or more arms | | the type of the body and all arm bodies; `k` numbers the `tryWith`; `type` is the `option` or `result` type it catches |
 | `tryFinally` | `(tryFinally t` | body, finally | | the body's type; `finally` is `unit` |
 | `exitWith` | `(exitWith where t` | the `Error` or `None` value | | `where` is `(try k)` or `function` |
 | `unreachable` | `(unreachable t` | none | `unreachable` | any type |
@@ -230,14 +249,18 @@ guard, then the body.
 - A lambda lists every local it uses from outside, also one that only a lambda inside it uses. `lazy` and
   `seq` list the same for their body, which runs later.
 - A `lazy` or `seq` body is left only at its end: no `break`, `continue` or `exitWith` crosses it.
+- `break` and `continue` run the cleanup and `finally` parts they pass, like `exitWith`.
+- No `break`, `continue` or `exitWith` leaves a `finally` part; in one they may only have targets inside it.
 
-**Early exit.** Each `tryWith` has a number unique in its function. `exitWith` leaves with an `Error` or
-`None` to a named target: `(try n)` or `function`, through all cleanup in between. With `function`, the
-value has the function's result type and becomes its result; in `main` it ends the script. With
-`(try n)`, the value is matched against the arms of that `tryWith`. The arms cover every `Error` or
-`None` that can arrive; an `Ok` or `Some` never does. A lambda is a function of its own: no exit crosses
-it. A handler's own exits go past its `tryWith`. A handler never sees errors from inside called
-functions.
+**Early exit.** Each `tryWith` has a number unique in its function. `exitWith` leaves with an `Error` or `None`
+to a named target: `(try n)` or `function`, through all cleanup in between. With `function`, the value has the
+function's result type and becomes its result. In `main` the value may have any `option` or `result` type; the
+program prints an `Error`'s content to standard error and ends with exit code 1, after cleanup. With `(try n)`,
+the value has exactly the type in the `catches` clause of that `tryWith`, and the arms' patterns match that
+type. So options and results cannot be mixed in one body; where only the `Ok` type of a value differs, the
+checker rebuilds it. The arms cover every `Error` or `None` that can arrive; an `Ok` or `Some` never does. A
+lambda is a function of its own: no exit crosses it. A handler's own exits go past its `tryWith`. A handler
+never sees errors from inside called functions.
 
 **Sequences.** `yield` may stand anywhere in a `seq` body, also in loops and `match`, but not in a lambda
 inside it. The body is pure, so whether a second traversal runs it again is open.
@@ -247,7 +270,7 @@ inside it. The body is pure, so whether a second traversal runs it again is open
 | Source | In the tree |
 |---|---|
 | `+` on `str` | a call of the built-in `concat` |
-| `$"…"` | a call of the built-in `format` |
+| `$"…"` | calls of the built-ins `concat` and `toText`, see below |
 | `@` | a call of `append` |
 | `[a..b]` | a call of `range` |
 | `5MB`, `1.5h` | calls of `Size.fromBytes` and `TimeSpan.fromMilliseconds` with the computed whole number |
@@ -256,6 +279,11 @@ inside it. The body is pure, so whether a second traversal runs it again is open
 | a binding in an inline module | a top-level binding named `Module.name` |
 | `force` | a call of the built-in `force` |
 | `args` | the built-in value `args`, of type `list<str>` |
+
+`$"…"` becomes nested calls of `concat`, which takes two arguments, nested to the left over its text parts
+and `toText` of each hole. A hole of type `str` is used directly, empty text parts are left out, and a single
+part stands alone; with no part at all it is the empty string. With `n: i64` and `s: str`, `$"{n} {s}"` is
+`concat (concat (toText n) " ") s`.
 
 ## Patterns
 
@@ -275,8 +303,9 @@ Every pattern is written as `(kind payload type @range children…)`. In the tab
 | `or` | `(or t` | two or more alternatives | any alternative |
 | `as` | `(as n "name" t` | one | what the child matches, and binds local `n` to the whole value |
 
-All alternatives of `or` bind the same locals. An arm has a pattern, an optional guard and a body. Matches
-in a tree are always exhaustive.
+All alternatives of `or` bind the same locals. They are tried left to right, and the first that matches binds.
+If the arm's guard then fails, the next arm is tried, not the next alternative. An arm has a pattern, an
+optional guard and a body. Matches in a tree are always exhaustive.
 
 ## Marks
 
@@ -287,7 +316,7 @@ A mark stands on a place that needs a proof. It has a number unique in its file 
 | `overflow` | `arith` `add`, `sub`, `mul`, `pow` on fixed-size integers; `div` on signed fixed-size integers; `negate` on fixed-size integers; calls of built-ins that declare it | the exact result does not fit the type |
 | `divisionByZero` | `arith` `div` and `mod` on integers and `bigint`; calls of built-ins that declare it | the divisor is zero |
 | `index` | `index` | the index is below 0 or not below the length |
-| `narrowing` | `convert` to a type that cannot hold every value of the source type | the value does not fit |
+| `narrowing` | `convert` to a type that cannot hold every value of the source type | the value does not fit; a float is checked after its fraction is dropped, and `nan` and infinities fail |
 | `shiftAmount` | calls of built-ins that declare it, such as `shiftLeft` | the amount is below 0 or not below the type's width |
 | `negativeExponent` | `arith` `pow` on integers and `bigint`; calls of built-ins that declare it | the exponent is negative |
 | `unreachable` | `unreachable` | it is reached |
@@ -322,8 +351,8 @@ and `or` stop early. `match` tries arms in order.
 sign of the left operand. Floating point follows IEEE 754. Converting a whole number to `f32` or `f64`
 rounds; converting a float to an integer drops the fraction.
 
-**Comparison.** `compare` on `str` goes by UTF-8 bytes. `eq` and `ne` compare the contents of values.
-`nan` equals nothing, also inside lists.
+**Comparison.** `compare` on `str` goes by UTF-8 bytes. Sizes order by bytes, time spans by milliseconds, dates
+by instant. `eq` and `ne` compare the contents of values. `nan` equals nothing, also inside lists.
 
 **Loops.** `forRange` includes both ends, never overflows and has no mark; step 0 gives no iterations. A
 negative step counts down.
@@ -333,18 +362,18 @@ runs as its elements are asked for.
 
 **Building values.** Calls that build a list or string are never dropped, also when the result is unused.
 
-**Stopping.** A failed check ends the running script or prompt command, never the shell. `tryWith` cannot
-catch it. Cleanup of `block` and the `finally` of `tryFinally` run after a failed check, after `exit` and
-after Ctrl-C. They do not run when memory or stack runs out or the process is killed. An error during
-cleanup never replaces the failed check, `exit` or Ctrl-C that is under way; it is printed. Ctrl-C during
-cleanup prints a warning, and the next one abandons cleanup.
+**Stopping.** A failed check ends the running script or prompt command, never the shell. `tryWith` cannot catch
+it. Cleanup of `block` and `main` and the `finally` of `tryFinally` run after a failed check, after `exit` and
+after Ctrl-C. They do not run when memory or stack runs out or the process is killed. An error during cleanup
+never replaces the failed check, `exit` or Ctrl-C that is under way; it is printed. Ctrl-C during cleanup prints
+a warning, and the next one abandons cleanup.
 
 **Printing.**
 
 | Value | Printed as |
 |---|---|
 | integer | decimal |
-| float | the shortest form that reads back equal, always with a `.` or exponent; `nan`, `inf`, `-inf` |
+| float | see below; `nan`, `inf`, `-inf` |
 | `bool` | `true`, `false` |
 | `unit` | `()` |
 | string | unquoted at the top, quoted and escaped inside other values |
@@ -357,6 +386,12 @@ cleanup prints a warning, and the next one abandons cleanup.
 | `seq` | `<seq>`, without running it |
 | opaque value | `<Name>`, the name of its type |
 | `ref` | `ref ` followed by its content, printed as inside another value |
+
+A float is printed with the fewest significant digits that read back equal, an `f32` as `f32`. Write the
+value as d.ddd × 10^e. If -4 <= e < 16, it is printed in plain notation with at least one digit after the
+point: `100.0`, `0.0001`. Otherwise it is printed as d.ddd without a trailing `.0`, then `e`, then the
+exponent, with `-` if negative, no `+` and no leading zeros: `1e16`, `1.5e-7`. Zero is `0.0`, negative zero
+`-0.0`.
 
 A quoted string uses the escapes `\" \\ \n \t \r`, and `\u{…}` for other control characters, as in the
 [text form](#text-form). A `ref` that is already being printed further out prints as `ref …`, so cycles end.
@@ -371,24 +406,26 @@ The text form holds a whole tree. It can be written by hand and is validated whe
   (uses entry…)
   type declarations…
   functions and values…
-  (main (notChecked "kind"…) statements…))
+  (main (notChecked "kind"…) (cleanup (n target)…) statements…))
 ```
 
-The version of this document is 1. `kind` is `script`, `module` or `session`. `types`, `uses` and `main`
-are always written, also when empty, and so is the `notChecked` list of `main`. Everywhere else in a tree, a type is its id.
+The version of this document is 1. `kind` is `script`, `module` or `session`. `types`, `uses` and `main` are
+always written, also when empty, and so are the `notChecked` and `cleanup` clauses of `main`. Everywhere else in
+a tree, a type is its id.
 
-**Tokens** are `(`, `)`, words, numbers, strings and ranges, separated by spaces or line breaks. Strings
-use the escapes `\n \t \r \" \\ \u{…}`; `;` outside a string starts a comment that runs to the end of the
-line. A range is `@line:column-line:column`. Lines and columns start at 1, columns count Unicode
-characters, and the end column is one past the last character. A float is written as it is printed.
+**Tokens** are `(`, `)`, words, numbers, strings and ranges, separated by spaces or line breaks. Strings use the
+escapes `\n \t \r \" \\ \u{…}`; control characters are U+0000 to U+001F and U+007F to U+009F; `;` outside a
+string starts a comment that runs to the end of the line. A range is `@line:column-line:column`. Lines and
+columns start at 1, columns count Unicode characters, and the end column is one past the last character. A float
+is written as it is printed.
 
 **Layout**, so that a tree has one written form:
 
 - The tree and each of its sections, type entries, `uses` entries, declarations, fields and cases of a
   declaration, expressions, patterns, `arm`, `guard` and `rec` start a new line, indented two spaces more
   than the form they belong to.
-- Everything else stays on the line of its form: payload, type, range, `tail`, clauses (also the
-  `notChecked` list of `main`), targets, and the fields of a union case.
+- Everything else stays on the line of its form: payload, type, range, `tail`, clauses (also those
+  of `main`), targets, and the fields of a union case.
 - Closing parentheses follow the last token directly. Single spaces separate tokens. Lines end with a line
   feed, also the last one. No comments are written.
 - In strings, only `"`, `\` and control characters are escaped, the latter as `\n`, `\t`, `\r` or
@@ -431,7 +468,7 @@ Its tree:
     (arith add 0 @1:13-1:18 (marks (0 overflow))
       (local 0 0 @1:13-1:14)
       (int 1 0 @1:17-1:18)))
-  (main (notChecked)
+  (main (notChecked) (cleanup)
     (callDirect (builtin "println") 2 @2:1-2:17 (typeArgs 0)
       (callDirect (topLevel 0) 0 @2:10-2:16 (typeArgs)
         (int 41 0 @2:14-2:16)))))

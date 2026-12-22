@@ -11,7 +11,7 @@
     (arith add 0 @1:13-1:18 (marks (0 overflow))
       (local 0 0 @1:13-1:14)
       (int 1 0 @1:17-1:18)))
-  (main (notChecked)
+  (main (notChecked) (cleanup)
     (callDirect (builtin "println") 2 @2:1-2:17 (typeArgs 0)
       (callDirect (topLevel 0) 0 @2:10-2:16 (typeArgs)
         (int 41 0 @2:14-2:16)))))
