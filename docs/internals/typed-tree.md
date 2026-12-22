@@ -58,8 +58,8 @@ function or value lists its type arguments, and the consumer decides whether to 
 | `functionFree` | contains no function |
 
 For these restrictions `Size`, `TimeSpan` and `DateTime` do not count as opaque types, so every ordered type
-is also comparable and free of functions. A type variable meets a restriction if its generic lists it, or
-lists `ordered`.
+is also comparable and free of functions. A type variable meets a restriction if its generic lists it or one
+that implies it: `ordered` implies both others, and `comparable` implies `functionFree`.
 
 **Named types** are identified by module and name. Built-in ones such as `Error` have the module
 `builtin`. A type declared by a module has as its module the file name without directories and
@@ -255,7 +255,8 @@ guard, then the body.
 **Early exit.** Each `tryWith` has a number unique in its function. `exitWith` leaves with an `Error` or `None`
 to a named target: `(try n)` or `function`, through all cleanup in between. With `function`, the value has the
 function's result type and becomes its result. In `main` the value may have any `option` or `result` type; the
-program prints an `Error`'s content to standard error and ends with exit code 1, after cleanup. With `(try n)`,
+program prints an `Error`'s content to standard error and ends with exit code 1, after cleanup; on `None` it prints
+nothing and also ends with exit code 1. With `(try n)`,
 the value has exactly the type in the `catches` clause of that `tryWith`, and the arms' patterns match that
 type. So options and results cannot be mixed in one body; where only the `Ok` type of a value differs, the
 checker rebuilds it. The arms cover every `Error` or `None` that can arrive; an `Ok` or `Some` never does. A
@@ -316,14 +317,14 @@ A mark stands on a place that needs a proof. It has a number unique in its file 
 | `overflow` | `arith` `add`, `sub`, `mul`, `pow` on fixed-size integers; `div` on signed fixed-size integers; `negate` on fixed-size integers; calls of built-ins that declare it | the exact result does not fit the type |
 | `divisionByZero` | `arith` `div` and `mod` on integers and `bigint`; calls of built-ins that declare it | the divisor is zero |
 | `index` | `index` | the index is below 0 or not below the length |
-| `narrowing` | `convert` to a type that cannot hold every value of the source type | the value does not fit; a float is checked after its fraction is dropped, and `nan` and infinities fail |
+| `narrowing` | `convert` to an integer type or `bigint` that cannot hold every value of the source type | the value does not fit; a float is checked after its fraction is dropped, and `nan` and infinities fail, which is the only way a conversion to `bigint` fails |
 | `shiftAmount` | calls of built-ins that declare it, such as `shiftLeft` | the amount is below 0 or not below the type's width |
 | `negativeExponent` | `arith` `pow` on integers and `bigint`; calls of built-ins that declare it | the exponent is negative |
 | `unreachable` | `unreachable` | it is reached |
 
 Integer `/` has the marks `divisionByZero` and, for signed types, `overflow`; `%` has only
-`divisionByZero`. `convert` has a mark only if it narrows; converting to `f32`, `f64` or `bigint` never
-does. A call of a built-in has the marks its catalogue entry declares. Floating point arithmetic has no
+`divisionByZero`. `convert` has a mark only if it narrows; converting to `f32` or `f64` never has one,
+nor does converting an integer to `bigint`. Converting `f32` or `f64` to `bigint` has `narrowing`. A call of a built-in has the marks its catalogue entry declares. Floating point arithmetic has no
 marks. A node with two marks lists them in the order of the table.
 
 Marks are numbered from 0 in the order of a depth-first walk that visits a node before its children. The
@@ -384,7 +385,8 @@ a warning, and the next one abandons cleanup.
 | function | `<function>` |
 | `lazy` | `<lazy>`, without running it |
 | `seq` | `<seq>`, without running it |
-| opaque value | `<Name>`, the name of its type |
+| `Size`, `TimeSpan`, `DateTime` | see below |
+| other opaque value | `<Name>`, the name of its type |
 | `ref` | `ref ` followed by its content, printed as inside another value |
 
 A float is printed with the fewest significant digits that read back equal, an `f32` as `f32`. Write the
@@ -392,6 +394,20 @@ value as d.ddd × 10^e. If -4 <= e < 16, it is printed in plain notation with at
 point: `100.0`, `0.0001`. Otherwise it is printed as d.ddd without a trailing `.0`, then `e`, then the
 exponent, with `-` if negative, no `+` and no leading zeros: `1e16`, `1.5e-7`. Zero is `0.0`, negative zero
 `-0.0`.
+
+`Size`, `TimeSpan` and `DateTime` print the same at the top and inside other values, without quotes. None of
+them depends on the locale, the time zone or a setting.
+
+- A `Size` of less than 1024 bytes, which includes every negative one, is the number of bytes and ` B`.
+  Otherwise it is printed in the largest of `KB`, `MB`, `GB` and `TB` (powers of 1024) that it reaches, with
+  one digit after the point, cut off and not rounded, and left out with the point if it is 0.
+  Examples: `0 B`, `-2048 B`, `1 KB` (1075 bytes), `1.5 KB`, `1023.9 KB` (1048575 bytes), `2048 TB`.
+- A `TimeSpan` of zero is `0ms`. Otherwise it is split into days, hours, minutes, seconds and milliseconds
+  (`d`, `h`, `m`, `s`, `ms`), and the parts that are not 0 are written in this order, separated by one space.
+  A negative one has one `-` in front of the whole. Examples: `1h 30m`, `1d 1h 1m 1s 1ms`, `-1m 30s`.
+- A `DateTime` is printed in UTC, to the second, as `YYYY-MM-DD HH:MM:SS` with no zone marker.
+  Examples: `1970-01-01 00:00:00` (the epoch), `1969-12-31 23:59:59` (one second before it),
+  `2023-11-14 22:13:20`.
 
 A quoted string uses the escapes `\" \\ \n \t \r`, and `\u{…}` for other control characters, as in the
 [text form](#text-form). A `ref` that is already being printed further out prints as `ref …`, so cycles end.
