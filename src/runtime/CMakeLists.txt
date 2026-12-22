@@ -1,14 +1,81 @@
 # Endo's future runtime on Isoline, which will replace CoreVM.
 #
-# So far only a test that Isoline works in every configuration endo is built in. endo itself does not
-# link Isoline yet, which is why cmake/EndoThirdParties.cmake adds Isoline only with ENDO_TESTING.
+# So far the runtime module, which every compiled program is linked against, and tests. endo itself does not
+# link any of it yet, which is why cmake/EndoThirdParties.cmake adds Isoline only with ENDO_TESTING.
+
+## Assembles the WebAssembly text file @p wat with endo-assemble-wat and adds the resulting C++ source, which
+## stays in the build folder, to @p target.
+##
+## The tool runs while endo is built. When cross-compiling it cannot be built along with the rest, so it is
+## taken from the folder ENDO_HOST_TOOLS_DIR.
+function(endo_embed_wat target wat)
+    if(CMAKE_CROSSCOMPILING)
+        set(ENDO_HOST_TOOLS_DIR "" CACHE PATH "Folder with endo-assemble-wat, built for this machine")
+        if(ENDO_HOST_TOOLS_DIR)
+            find_program(ENDO_ASSEMBLE_WAT endo-assemble-wat
+                PATHS "${ENDO_HOST_TOOLS_DIR}" NO_CACHE NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        endif()
+        if(NOT ENDO_ASSEMBLE_WAT)
+            message(FATAL_ERROR
+                "Cross-compiling endo needs the build tool endo-assemble-wat, built for this machine, but "
+                "ENDO_HOST_TOOLS_DIR (\"${ENDO_HOST_TOOLS_DIR}\") does not name a folder that holds it. "
+                "Build it first, without the toolchain file:\n"
+                "  cmake -S \"${CMAKE_SOURCE_DIR}\" -B <host-build> -DENDO_TESTING=ON\n"
+                "  cmake --build <host-build> --target endo-assemble-wat\n"
+                "Then configure again with -DENDO_HOST_TOOLS_DIR=<host-build>/src/runtime")
+        endif()
+        set(tool "${ENDO_ASSEMBLE_WAT}")
+    else()
+        set(tool endo-assemble-wat)
+    endif()
+
+    cmake_path(ABSOLUTE_PATH wat)
+    cmake_path(GET wat STEM name)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/${name}.wat.cpp")
+    # A target named in COMMAND or DEPENDS stands for its executable, so a changed tool runs again.
+    add_custom_command(
+        OUTPUT "${source}"
+        COMMAND "${tool}" "${wat}" "${source}"
+        DEPENDS "${wat}" "${tool}"
+        COMMENT "Assembling ${name}.wat"
+        VERBATIM
+    )
+    set_source_files_properties("${source}" PROPERTIES SKIP_LINTING ON)
+    target_sources(${target} PRIVATE "${source}")
+endfunction()
 
 if(ENDO_TESTING)
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_executable(endo-assemble-wat module/Assemble.cpp)
+        target_link_libraries(endo-assemble-wat PRIVATE isoline::text)
+        enable_sanitizers(endo-assemble-wat)
+        enable_clang_tidy(endo-assemble-wat)
+        enable_static_linking(endo-assemble-wat)
+
+        # The regular expression replaces the check of the exit code, so that has a test of its own.
+        set(misspelled
+            endo-assemble-wat "${CMAKE_CURRENT_SOURCE_DIR}/module/misspelled.wat"
+            "${CMAKE_CURRENT_BINARY_DIR}/misspelled.wat.cpp")
+        add_test(NAME endo-assemble-wat-says-where COMMAND ${misspelled})
+        set_tests_properties(endo-assemble-wat-says-where PROPERTIES
+            PASS_REGULAR_EXPRESSION "misspelled.wat:4:6: error: unknown operator i32.cosnt")
+        add_test(NAME endo-assemble-wat-fails COMMAND ${misspelled})
+        set_tests_properties(endo-assemble-wat-fails PROPERTIES WILL_FAIL ON)
+    endif()
+
+    add_library(endo-runtime STATIC RuntimeModule.hpp)
+    target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
+    endo_embed_wat(endo-runtime module/runtime.wat)
+    enable_sanitizers(endo-runtime)
+    enable_clang_tidy(endo-runtime)
+
     add_executable(test-endo-runtime
         test_main.cpp
         Isoline_test.cpp
+        RuntimeModule_test.cpp
+        TestEngine.hpp
     )
-    target_link_libraries(test-endo-runtime isoline::text core::testing Catch2::Catch2)
+    target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)
     add_test(NAME test-endo-runtime COMMAND test-endo-runtime)
     enable_sanitizers(test-endo-runtime)
     enable_clang_tidy(test-endo-runtime)

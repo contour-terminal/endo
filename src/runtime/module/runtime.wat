@@ -1,0 +1,147 @@
+;; SPDX-License-Identifier: Apache-2.0
+;;
+;; The runtime module: what every program compiled from Endo shares. endo-assemble-wat turns it into bytes
+;; when endo is built; ../RuntimeModule.hpp gives them to C++, with enumerations for the numbers used here.
+;;
+;; ---- For generated code
+;;
+;; Asking for Ctrl-C. Every loop iteration decreases `countdown` and calls `check` when it reaches zero.
+;; A loop may keep the countdown in a local. It then writes it back before each call, each `throw` and each
+;; way out of the loop, and loads it again after each call, also in a handler inside the loop that catches
+;; a callee's exception. Every function exported here may change the countdown, so this holds for them too.
+;;
+;; Cleanup. Code that has to run however a body ends, except by a trap, also when compiled inline:
+;;
+;;   The body ended normally:      `begin_cleanup`, the cleanup, `end_cleanup`, `cleaned`.
+;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
+;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
+;;                                 exception is thrown on.
+;;     If the cleanup throws:      its exception is printed and dropped; then the same.
+;;
+;; An error value the cleanup returns is printed and dropped in every case.
+(module
+  ;; What `enter` runs: a program takes nothing and returns nothing.
+  (type $program (func))
+
+  ;; Asks the host whether Ctrl-C was pressed. Parameter: InterruptPhase; result: InterruptAnswer.
+  (import "host" "poll" (func $poll (param $phase i32) (result i32)))
+
+  ;; A failed check: the number of the module it is in, and the number of its mark there.
+  (tag $failure (export "failure") (param i32 i32))
+  ;; The program ends itself: its exit code.
+  (tag $exit (export "exit") (param i32))
+  ;; The program was stopped by Ctrl-C. Only this module throws it.
+  (tag $cancelled (export "cancelled"))
+
+  ;; The number of loop iterations from one question for Ctrl-C to the next.
+  (global $interval i32 (i32.const 1024))
+  ;; The loop iterations left until the next question.
+  (global $countdown (export "countdown") (mut i32) (i32.const 1024))
+  ;; How many cleanups are running, one within the other.
+  (global $cleaning (mut i32) (i32.const 0))
+  ;; 1 if Ctrl-C was pressed during cleanup, so that the program stops after it.
+  (global $stop_later (mut i32) (i32.const 0))
+  ;; 1 once a cleanup has started since the program was stopped. From then on a press is no longer one that
+  ;; came before all cleanup.
+  (global $cleanup_started (mut i32) (i32.const 0))
+
+  ;; Asks the host in the phase $phase and does what it answers. Throws `cancelled` only while Running.
+  (func $ask (param $phase i32) (local $answer i32)
+    (global.set $countdown (global.get $interval))
+    (local.set $answer (call $poll (local.get $phase)))
+    ;; GoOn
+    (if (i32.eqz (local.get $answer)) (then (return)))
+    ;; Cancel, while Running
+    (if (i32.and (i32.eq (local.get $answer) (i32.const 1)) (i32.eq (local.get $phase) (i32.const 0)))
+      (then
+        (global.set $cleanup_started (i32.const 0))
+        (throw $cancelled)))
+    ;; StopAfterCleanup, during Cleanup
+    (if (i32.and (i32.eq (local.get $answer) (i32.const 3)) (i32.eq (local.get $phase) (i32.const 2)))
+      (then
+        (global.set $stop_later (i32.const 1))
+        (return)))
+    ;; Abandon, or an answer the phase does not allow
+    (unreachable))
+
+  ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back.
+  (func (export "check")
+    ;; Cleanup or Running
+    (call $ask (select (i32.const 2) (i32.const 0) (global.get $cleaning))))
+
+  ;; Starts the cleanup of a body that ended normally.
+  (func (export "begin_cleanup")
+    (global.set $cleaning (i32.add (global.get $cleaning) (i32.const 1))))
+
+  ;; Starts the cleanup of a body that an exception left. Asks for Ctrl-C at once: if this is the first
+  ;; cleanup since the program was stopped, a press seen now is older than the cleanup and must not count
+  ;; as one made during it. Later cleanups ask as well, but there a press does count.
+  (func (export "begin_unwinding_cleanup") (local $phase i32)
+    (local.set $phase (i32.const 2)) ;; Cleanup
+    (if (i32.eqz (global.get $cleaning))
+      (then
+        (if (i32.eqz (global.get $cleanup_started))
+          (then (local.set $phase (i32.const 1)))) ;; UnwindingStart
+        (global.set $cleanup_started (i32.const 1))))
+    (global.set $cleaning (i32.add (global.get $cleaning) (i32.const 1)))
+    (call $ask (local.get $phase)))
+
+  ;; Ends a cleanup, however it ended.
+  (func (export "end_cleanup")
+    (global.set $cleaning (i32.sub (global.get $cleaning) (i32.const 1))))
+
+  ;; Called after the cleanup of a body that ended normally: throws `cancelled` if Ctrl-C was pressed
+  ;; meanwhile, once no cleanup is running any more.
+  (func (export "cleaned")
+    (if (i32.and (global.get $stop_later) (i32.eqz (global.get $cleaning)))
+      (then
+        (global.set $stop_later (i32.const 0))
+        ;; The user was told that cleanup is running, so a press from now on is meant for cleanup.
+        (global.set $cleanup_started (i32.const 1))
+        (throw $cancelled))))
+
+  ;; ---- For the host
+
+  ;; Runs a program and catches every exception. The first result says how the program ended, the other two
+  ;; depend on it:
+  ;;
+  ;;   0 Returned    0               0
+  ;;   1 Failure     module number   mark number
+  ;;   2 Exit        exit code       0
+  ;;   3 Cancelled   0               0
+  ;;   4 Foreign     0               0             an exception this module does not define
+  ;;
+  ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
+  (func (export "enter") (param $program (ref $program)) (result i32 i32 i32)
+    (local $first i32) (local $second i32)
+    ;; What an earlier program left behind. During a cleanup, the host is calling back, and the program
+    ;; that is cleaning up still needs both.
+    (if (i32.eqz (global.get $cleaning))
+      (then
+        (global.set $stop_later (i32.const 0))
+        (global.set $cleanup_started (i32.const 0))))
+    (block $on_foreign
+      (block $on_cancelled
+        (block $on_exit (result i32)
+          (block $on_failure (result i32 i32)
+            (try_table
+              (catch $failure $on_failure) (catch $exit $on_exit) (catch $cancelled $on_cancelled)
+              (catch_all $on_foreign)
+              (call_ref $program (local.get $program)))
+            (return (i32.const 0) (i32.const 0) (i32.const 0)))
+          (local.set $second)
+          (local.set $first)
+          (return (i32.const 1) (local.get $first) (local.get $second)))
+        (local.set $first)
+        (return (i32.const 2) (local.get $first) (i32.const 0)))
+      (return (i32.const 3) (i32.const 0) (i32.const 0)))
+    (i32.const 4) (i32.const 0) (i32.const 0))
+
+  ;; Makes this module's state right again after a trap, which skips the code that does so otherwise. To be
+  ;; called once no program is running any more.
+  (func (export "recover")
+    (global.set $countdown (global.get $interval))
+    (global.set $cleaning (i32.const 0))
+    (global.set $stop_later (i32.const 0))
+    (global.set $cleanup_started (i32.const 0)))
+)
