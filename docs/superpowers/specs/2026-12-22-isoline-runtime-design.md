@@ -4,7 +4,8 @@ Status: approved · 2026-12-22
 
 Items marked **(call)** were filled in by the author of this document rather than decided by the
 project owner. Statements about Isoline come from its documentation and headers at `da31254e`; nothing
-has been measured yet unless it says so.
+has been measured yet unless it says so. The trial of step 3 has since been done: see
+[its results](2026-12-22-isoline-trial-results.md).
 
 Companion of [the strict language design](2026-12-22-strict-verified-language-design.md) ("the language
 design"), which defines the language, the typed tree and the stages. This document is its stage 2 and
@@ -117,8 +118,8 @@ result is embedded, so that starting a shell compiles nothing. **(call, agreed w
   Tests run on both. On macOS a signed build needs the `allow-jit` entitlement.
 - **Interpreter only.** Simpler to ship, slower for real programs.
 
-The trial compares both for short prompt commands, where compiling may cost more than it saves.
-**(call: the whole choice)**
+The trial compared both for short prompt commands: a compiled one starts in about 0.16 ms, so the prompt uses compiled code
+too. **(call: the whole choice)**
 
 ## Architecture
 
@@ -160,9 +161,8 @@ without an implementation, or the reverse, fails a test.
 - **Descriptors.** Every struct starts with a reference to a descriptor: type name, case name, field
   names. Formatting, `==` and error messages use it. The descriptor also keeps apart types that look the
   same to WebAssembly, which compares types by structure. **(call)**
-- **Boxes** are one struct type per number type, declared in one fixed group so that they stay distinct.
-  If the trial shows boxing to be costly, small numbers may use WebAssembly's unboxed 31-bit references
-  where the type is known on both sides. **(call)**
+- **Boxes** are one struct type per number type, declared in one fixed group so that they stay distinct. The trial
+  found them cheap enough to do without a second form for small numbers.
 - **Strings are immutable** and hold valid UTF-8. A substring is a copy. **(call)**
 - **Refinements are erased.** A `Port` is an `i64`. Value parameters do not exist at run time.
 - **Shared types.** Every module declares the same fixed group of runtime types; Isoline makes equal
@@ -185,8 +185,8 @@ without an implementation, or the reverse, fails a test.
   calling it creates the `ref` right away, once. **(call)**
 - Tail calls named by the tree become WebAssembly tail calls. WebAssembly requires caller and callee to have
   the same result type, which a call through a function value breaks if the result is an unboxed number. A
-  function that makes such a tail call returns its result boxed, as does every function that tail-calls it; this
-  is part of a function's exported signature. **(call)**
+  function that makes such a tail call returns its result boxed, as does every function that tail-calls it. An exported
+  function can be called in both forms. **(call)**
 - Partial application allocates a function object holding the arguments so far.
 
 ## When a program stops
@@ -206,16 +206,18 @@ without an implementation, or the reverse, fails a test.
 - An error raised *by* cleanup never replaces a `failure`, `exit` or `cancelled` that is under way; it is
   printed instead. Otherwise `try … with` could swallow a failed check. **(call)**
 - **Ctrl-C.** Signals reach Endo only when it asks for them (`InterruptThrottle`). Generated code therefore counts
-  down at every loop iteration and at the entry of recursive functions, and at zero calls a cheap host function
-  that asks. Loops in the runtime library do the same. A host function that waits, for example for a process, also
+  down at every loop iteration, at the entry of recursive functions and whenever a function value is called, and at zero calls
+  a cheap host function that asks. The countdown is a global that loops cache in a local. The exact rules are in the
+  [trial's results](2026-12-22-isoline-trial-results.md). Loops in the runtime library do the same. A host function that waits, for example for a process, also
   ends early. Isoline's own interrupt is not used, because it is final for a store. **(call: the mechanism)**
 - **Ctrl-C during cleanup** first prints that cleanup is running and that another Ctrl-C will abandon it. That next
   one ends the program with a trap. The session and its definitions survive in every case. A quick double press
-  before cleanup has started counts once. **(call)**
+  before cleanup has started counts once. If the body had ended normally, the program ends as cancelled after its cleanup.
+  **(call)**
 - Each call from the host goes through an entry that catches everything and returns an outcome, so the host has one
   way of learning how a call ended. When a host function calls back into a program, it passes such an outcome on.
 - After a trap, files and processes the program still held are closed by the runtime, which keeps a list of
-  them. The session stays usable.
+  them, and the state of the runtime module is reset. The session stays usable.
 
 ## Prompt sessions
 
@@ -227,9 +229,8 @@ without an implementation, or the reverse, fails a test.
 - Scripts run in a store of their own, so that they cannot leave anything behind in the session.
   **(call)**
 - **Modules are never unloaded.** Isoline keeps every instance until its store ends, and allows 10,000 by
-  default. A shell that stays open for weeks would reach that. The limit is raised, and the trial
-  measures what one command costs. If that is too much, unloading unused instances becomes a feature request
-  for Isoline, to be solved before the switch.
+  default. A shell that stays open for weeks would reach that, so the limit is raised. A compiled command costs about 27 KB on
+  a system with pages of 16 KiB; contour-terminal/isoline#477 asks for less, to be solved before the switch.
 - **Threads.** One store is used by one thread at a time. Callbacks, such as the handler of an HTTP
   server, run on the thread that owns the store. Isoline allows 100 nested calls between host and program by
   default; `map`, `filter` and the like are Endo code and do not nest.
