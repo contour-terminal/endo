@@ -22,8 +22,6 @@
     #include <sys/wait.h>
 #endif
 
-using namespace std::placeholders;
-
 namespace
 {
 
@@ -148,11 +146,8 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
         for (auto const i: std::views::iota(1uz, args.size()))
             _positionalParameters.push_back(args.at(i));
 
-        auto runner = CoreVM::Runner(fn,
-                                     nullptr,
-                                     &_globals,
-                                     CoreVM::RuntimeConfig::defaultConfig(),
-                                     std::bind(&Shell::trace, this, _1, _2, _3));
+        auto runner = CoreVM::Runner(
+            fn, nullptr, &_globals, CoreVM::RuntimeConfig::defaultConfig(), instructionLogger());
         withoutChildEnvironment([&] { return runner.run(); });
 
         _positionalParameters = std::move(savedPositionalParams);

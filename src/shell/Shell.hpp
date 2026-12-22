@@ -164,6 +164,13 @@ class Shell final: public core::platform::SignalCallback
     /// they are supposed to mirror.
     [[nodiscard]] CoreVM::Runtime const& runtime() const noexcept { return _runtime; }
 
+    /// @brief The logger that writes every VM instruction to the VM trace log.
+    ///
+    /// Formatting an instruction costs far more than running it, so there is no logger while the log
+    /// is disabled.
+    /// @return The logger; empty while the VM trace log is disabled.
+    [[nodiscard]] CoreVM::Runner::TraceLogger instructionLogger();
+
     void setOptimize(bool optimize);
 
     /// Set check-only mode (compile without executing).
@@ -724,8 +731,6 @@ class Shell final: public core::platform::SignalCallback
     void builtinHttpServe(CoreVM::Params& context);
 
     // --- Core shell methods ---
-    void trace(CoreVM::Instruction instr, size_t ip, size_t sp);
-
     /// @brief Returns the working directory reported to the terminal: `$PWD`, or the actual one.
     [[nodiscard]] std::string terminalWorkingDirectory() const;
 
