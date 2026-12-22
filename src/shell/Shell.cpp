@@ -397,10 +397,6 @@ auto shellExecImpl(std::string const& command, std::chrono::milliseconds timeout
 namespace endo
 {
 
-using std::placeholders::_1;
-using std::placeholders::_2;
-using std::placeholders::_3;
-
 std::string readLine(TTY& tty, std::string_view prompt)
 {
     // Most super-native implementation, yet to be replaced by a proper line editor.
@@ -1845,11 +1841,8 @@ int Shell::execute(std::string const& lineBuffer,
 
         CoreVM::Function* main = _currentProgram->findFunction("@main");
         assert(main != nullptr);
-        auto runner = CoreVM::Runner(main,
-                                     nullptr,
-                                     &_globals,
-                                     CoreVM::RuntimeConfig::defaultConfig(),
-                                     std::bind(&Shell::trace, this, _1, _2, _3));
+        auto runner = CoreVM::Runner(
+            main, nullptr, &_globals, CoreVM::RuntimeConfig::defaultConfig(), instructionLogger());
         _runner = &runner;
 
         // An environment block never outlives its command; drop any left behind by a run that
@@ -2008,9 +2001,14 @@ void Shell::reportJobStatus()
 // VM trace
 // ========================================================================
 
-void Shell::trace(CoreVM::Instruction instr, size_t ip, size_t sp)
+CoreVM::Runner::TraceLogger Shell::instructionLogger()
 {
-    traceLog()()("{}\n", CoreVM::disassemble(instr, ip, sp, &_currentProgram->constants()));
+    if (!traceLog().isEnabled())
+        return {};
+
+    return [this](CoreVM::Instruction instr, size_t ip, size_t sp) {
+        traceLog()()("{}\n", CoreVM::disassemble(instr, ip, sp, &_currentProgram->constants()));
+    };
 }
 
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT

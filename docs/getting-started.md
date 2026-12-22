@@ -12,14 +12,17 @@ your first commands.
 
 Before building, ensure you have:
 
-- A **C++23-compatible compiler** (Clang 17+ recommended, GCC 14+ also works)
+- A **C++23-compatible compiler**: Clang 22+ (recommended) or GCC 14+
 - **CMake 3.26** or newer
 - **Git** for cloning the repository
 - A Linux or macOS system (Windows support is in progress)
 
 !!! note "Compiler Support"
     Endo uses modern C++23 features including `std::expected`, `std::format`, and `constexpr`
-    extensively. Clang 17+ with libc++ provides the best support.
+    extensively. CI builds it with Clang 22 on Linux and with Homebrew's current LLVM on macOS.
+
+    A build with tests, the default, also compiles [Isoline](https://github.com/contour-terminal/isoline),
+    which needs Clang 19 or newer. With an older compiler, configure with `-DENDO_TESTING=OFF`.
 
 ## Build from Source
 

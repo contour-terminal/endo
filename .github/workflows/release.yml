@@ -60,7 +60,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ccache-release-linux-static
-          max-size: 256M
+          max-size: 1G
 
       - name: Install CMake
         uses: ssrobins/install-cmake@v1
@@ -137,7 +137,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ccache-release-macos-arm64
-          max-size: 256M
+          max-size: 1G
 
       - name: Install CMake
         uses: ssrobins/install-cmake@v1

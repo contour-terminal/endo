@@ -60,7 +60,7 @@ jobs:
       uses: hendrikmuhs/ccache-action@v1.2
       with:
         key: ccache-${{ matrix.os }}
-        max-size: 256M
+        max-size: 1G
 
     - name: Install CMake
       uses: ssrobins/install-cmake@v1
@@ -139,7 +139,7 @@ jobs:
       uses: hendrikmuhs/ccache-action@v1.2
       with:
         key: ccache-linux-no-agent
-        max-size: 256M
+        max-size: 1G
 
     - name: Install CMake
       uses: ssrobins/install-cmake@v1
@@ -187,6 +187,12 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y libc6-dev ninja-build
+
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ccache-linux-static
+        max-size: 1G
 
     - name: Install CMake
       uses: ssrobins/install-cmake@v1
@@ -239,6 +245,12 @@ jobs:
     - uses: actions/checkout@v4
       with:
         fetch-depth: 0  # full history + tags so the MSI version is unique per build
+
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ccache-windows-clangcl
+        max-size: 1G
 
     - name: Install CMake
       uses: ssrobins/install-cmake@v1
