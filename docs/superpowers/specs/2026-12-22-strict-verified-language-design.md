@@ -1,10 +1,9 @@
 # Endo as a strict, dependently typed, verifiable language
 
-Status: design, awaiting approval · 2026-12-22
+Status: approved · 2026-12-22
 
 Items marked **(call)** were filled in by the author of this document rather than decided by
-the project owner. Items marked **(open)** follow the author's recommendation but wait for the
-owner's answer; they are collected under Open questions. Everything else was agreed in conversation.
+the project owner. Everything else was agreed in conversation.
 
 ## Intent
 
@@ -128,7 +127,7 @@ prompt checks its `requires` at run time. **(call: what lenient means)**
 
 What decides strictness is being run as a program, not the file suffix: a script without `.endo` in
 its name and a program read from standard input are strict too. `endo -c "…"` and the playground
-count as prompt input. **(open 2)**
+count as prompt input.
 
 **Kinds of files. (call)**
 
@@ -291,7 +290,7 @@ let zipSame (xs: Vec<'a, n>) (ys: Vec<'b, n>): Vec<('a, 'b), n> = …
 - **Named types** with `where`, such as `Port`, are types of their own. `Port x` constructs with a
   proof and `tryPort x` returns an `option`. Going back needs nothing: a `Port` can be used as an
   `i64` and a `Vec` as a `list`, because that never loses a guarantee. The result of `p + 1` is an
-  `i64`. **(open 5: using it as its base type without a conversion)**
+  `i64`.
 - **Containers:** a list of a conditioned type can be used as a list of the base type. A `ref`
   cannot, because someone could then write a value that breaks the condition. **(call)**
 - **Function types** may carry conditions and effects: `(i: i64 where i >= 0) -> str uses net`.
@@ -495,7 +494,7 @@ class Solver
 - A project pins solver and version, and limits are counted in solver steps rather than seconds, so
   that the same code passes or fails on every machine as far as possible. The version Endo ships is
   the default for the pin. **(call)**
-- **Checking and running are separate. (open 1)** `endo check` runs the solver and fails on anything
+- **Checking and running are separate.** `endo check` runs the solver and fails on anything
   unproven. Running a file never starts the solver: it uses saved results, and keeps a runtime check
   for everything else. Type, effect and exhaustiveness errors always prevent running.
 - Results are saved, keyed by obligation, solver identity and limits. Someone who can edit them can
@@ -518,7 +517,7 @@ error: this division may divide by zero
 
 Separate projects, each with its own plan.
 
-0. **Solver trial. (open 3)** A few days of throwaway work: hand-translate the examples here and some
+0. **Solver trial.** A few days of throwaway work: hand-translate the examples here and some
    real scripts for Z3, and see what it can and cannot prove. The syntax is fixed after that.
 1. **Strict front end (this project)**, as three plans:
    1. The typed tree with its text form, merged first and on its own; then parser, plain types, number
@@ -528,7 +527,7 @@ Separate projects, each with its own plan.
 2. **Isoline port (parallel session, own design).** Generates code from the typed tree, implements the
    catalogue, and emits a runtime check for each unproven place.
 3. **Verification.** The verifier, the solver interface and Z3. It needs only stage 1.
-4. **The switch. (open 4)** Needs stages 2 and 3. A front end that turns prompt input into the typed
+4. **The switch.** Needs stages 2 and 3. A front end that turns prompt input into the typed
    tree; the converter; conversion of tests, completers and examples; LSP support. Then the old
    pipeline goes away. This belongs to this project, not to the port.
 
@@ -554,16 +553,6 @@ The full promise, "cannot crash", holds for a file that `endo check` accepts onc
   that folder until the formatter knows the new syntax. **(call)**
 - New documentation pages are marked as not yet runnable and excluded from `check-doc-snippets`. They
   replace the current pages at the switch. **(call)**
-
-## Open questions
-
-1. **Running unproven code:** may a file with unproven places run, with runtime checks, or must it be
-   refused? Written here: it may run.
-2. **What counts as the prompt:** is a program from standard input strict, and `-c` lenient? Written
-   here: yes to both.
-3. **Order:** a short solver trial first, and verification before the switch? Written here: yes.
-4. **Who builds the prompt's new front end and converts the tests?** Written here: this project.
-5. **Named types:** may a `Port` be used as an `i64` without writing a conversion? Written here: yes.
 
 ## Left to the builder
 
