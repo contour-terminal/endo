@@ -75,7 +75,8 @@ A type declaration is one of these. `parameters` is the number of type parameter
 
 Fields and cases are in declaration order. A case has any number of fields; an unnamed field has the
 name `""`. A disposable type has the clause `(closedBy target)` after `parameters`, naming the function
-that closes it. A closing function has no generics, so a disposable type has no type parameters.
+that closes it. A closing function takes the resource and returns `unit` or `result<unit, Error>`. It has no
+generics, so a disposable type has no type parameters.
 
 ## Names
 
@@ -88,7 +89,7 @@ Every name is resolved to one of these.
 | import | `(import "module" "name")` | module and name |
 | built-in | `(builtin "name")` | its name in the built-in catalogue |
 
-Parameters are locals. Local numbers are unique within a top-level function, or within `main`,
+Parameters are locals. A local that the checker invents, such as one from `?`, has the name `""`. Local numbers are unique within a top-level function, or within `main`,
 including all lambdas inside it, so a lambda refers to a captured local by the number it has outside.
 
 A top-level binding is a function or a value. It is a function if its definition has parameters, or if it has
@@ -101,11 +102,19 @@ top-level binding named `Module.name`.
 
 | Declaration | Text form | Child |
 |---|---|---|
-| function | `(function n "name" [private] [outlivesCommand] (type t) (arity a) (generics …) (params (local "name" type)…) (captures) (notChecked "kind"…)` | body |
+| function | `(function n "name" [private] [outlivesCommand] (type t) (arity a) (generics …) (params (local "name" type)…) (captures) [(group k)] (notChecked "kind"…)` | body |
 | value | `(value n "name" [mutable] [private] [outlivesCommand] (type t) (generics …))` | none |
 
 Words in brackets are written only if they apply. `(type t)` of a function is its curried type.
 `(arity a)` is the number of parameters. A top-level function captures nothing.
+
+**Reference order.** Functions and values share one numbering in declaration order. A function refers only to
+bindings with a lower number, to itself, and to functions of its own recursive group (`let rec … and …`). In
+`main`, a function is used only after every value with a lower number is initialised. So no function can read a
+value before its `initTopLevel` has run.
+
+The functions of one group have consecutive numbers. A function of a group of two or more has `(group k)`,
+where `k` is the number of the group's first function; other functions do not have it.
 
 ### Imports and built-ins
 
@@ -247,7 +256,8 @@ guard, then the body.
   are closed in reverse, and a local that an early exit skipped is not closed. A listed local is bound by
   a `let` in that block, or by the pattern of the arm whose body the block is.
 - A lambda lists every local it uses from outside, also one that only a lambda inside it uses. `lazy` and
-  `seq` list the same for their body, which runs later.
+  `seq` list the same for their body, which runs later. A captured local is never `mutable`. In a `letRec`, the
+  captures of a lambda include the lambda itself and the others of its group, if it uses them.
 - A `lazy` or `seq` body is left only at its end: no `break`, `continue` or `exitWith` crosses it.
 - `break` and `continue` run the cleanup and `finally` parts they pass, like `exitWith`.
 - No `break`, `continue` or `exitWith` leaves a `finally` part; in one they may only have targets inside it.
@@ -361,13 +371,21 @@ negative step counts down.
 **Deferred evaluation.** A `lazy` body runs when the value is first forced, and only once. A `seq` body
 runs as its elements are asked for.
 
-**Building values.** Calls that build a list or string are never dropped, also when the result is unused.
+**Building values.** Calls that build a list or string are never dropped, also when the result is unused. The one
+exception: calls of `concat`, or of `append`, that are direct arguments of each other may be merged into one
+step, without building the intermediate strings or lists, as long as the whole result is built. An
+intermediate result bound by `let` is still built.
 
 **Stopping.** A failed check ends the running script or prompt command, never the shell. `tryWith` cannot catch
 it. Cleanup of `block` and `main` and the `finally` of `tryFinally` run after a failed check, after `exit` and
-after Ctrl-C. They do not run when memory or stack runs out or the process is killed. An error during cleanup
-never replaces the failed check, `exit` or Ctrl-C that is under way; it is printed. Ctrl-C during cleanup prints
+after Ctrl-C. They do not run when memory or stack runs out or the process is killed. Ctrl-C during cleanup prints
 a warning, and the next one abandons cleanup.
+
+**Errors during cleanup.** An error during cleanup never replaces the failed check, `exit` or Ctrl-C that is
+under way; it is printed. An `Error` returned by a closing function while nothing else is under way is printed
+to standard error and the program goes on, the same as during an `exit`. After a failed check during cleanup,
+the remaining cleanup still runs. If nothing was under way, that failed check becomes the reason the program
+stops. If something was (a failed check, `exit` or Ctrl-C), it is printed and the first reason stays.
 
 **Printing.**
 
@@ -493,4 +511,5 @@ Its tree:
 ## Changing this document
 
 A change is a pull request of its own, agreed by both sessions (the one that builds the checker and the one
-that builds the Isoline port), that raises the version number in the text form.
+that builds the Isoline port), that raises the version number in the text form. Version 1 was agreed by both
+sessions on 2026-12-22.
