@@ -513,12 +513,33 @@ error: this division may divide by zero
   fix: add `requires xs != []`, or handle the empty list
 ```
 
+### Solver trial
+
+On 2026-12-22, 26 hand-translated questions were put to Z3 5.4.1: the examples in this document, small
+functions in the style of `examples/`, and deliberately wrong versions. Findings:
+
+- **How list functions are described to Z3 matters most.** Given as general rules ("for all lists …"),
+  valid code was proven, but all wrong code tried came back "unknown", without a failing input. Given as
+  recursive definitions, plus basic facts about each list in the question (its length is in range, and
+  is 0 only if it is empty), all 15 valid questions were proven and all 10 wrong ones got a failing
+  input. The adapter uses the second form.
+- Simple questions took about 10 to 30 ms, including starting Z3. A product of three sums took 2 s.
+- **Z3's own step limit is not enough.** One question ran past it until it was killed. The adapter also
+  needs a hard time limit, which counts as `Unknown`.
+- **Contradictory conditions prove anything.** `requires n > 5 && n < 3` made every claim in the
+  function hold. `endo check` therefore reports a `requires`, type condition or `assume` that can never
+  be true as an error. **(call)**
+- Plain accumulators, as in `factorial` and `fib` in `examples/recursion.endo`, do need a bound or a
+  `checked…` operation, as expected.
+
+Not tried: strings, floats, unions, generic lists, function arguments with conditions, and questions as
+large as real functions produce.
+
 ## Stages
 
 Separate projects, each with its own plan.
 
-0. **Solver trial.** A few days of throwaway work: hand-translate the examples here and some
-   real scripts for Z3, and see what it can and cannot prove. The syntax is fixed after that.
+0. **Solver trial.** Done; see Solver trial below.
 1. **Strict front end (this project)**, as three plans:
    1. The typed tree with its text form, merged first and on its own; then parser, plain types, number
       sizes, exhaustiveness, visibility, `endo check`, and a checker-only mode in endo-test.
