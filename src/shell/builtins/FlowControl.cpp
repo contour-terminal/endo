@@ -10,10 +10,6 @@
 namespace endo
 {
 
-using std::placeholders::_1;
-using std::placeholders::_2;
-using std::placeholders::_3;
-
 void Shell::builtinForInit(CoreVM::Params& context)
 {
     auto const& varName = context.getString(1);
@@ -105,11 +101,8 @@ void Shell::builtinFunctionCall(CoreVM::Params& context)
         return;
     }
 
-    auto runner = CoreVM::Runner(fn,
-                                 nullptr,
-                                 &_globals,
-                                 CoreVM::RuntimeConfig::defaultConfig(),
-                                 std::bind(&Shell::trace, this, _1, _2, _3));
+    auto runner =
+        CoreVM::Runner(fn, nullptr, &_globals, CoreVM::RuntimeConfig::defaultConfig(), instructionLogger());
     runner.run();
     context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
 }
