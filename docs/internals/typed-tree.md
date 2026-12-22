@@ -12,7 +12,7 @@ everything a consumer needs: what the tree contains, what it means when run, and
   do not occur. `match`, loops, `lazy` and `seq` remain.
 - Every expression and pattern has a type and a source range.
 - It contains no contracts, conditions, value parameters on types or commands. They come in later versions. Each function says
-  which clauses are [left out](#unchecked-clauses).
+  which clauses are [left out](#unchecked-clauses), and `main` does the same.
 
 Words used below: a *function* is a top-level function or a lambda. `main` is the list of the file's
 top-level statements. A tree has the kind `script`, `module` or `session`.
@@ -42,7 +42,8 @@ Types are interned: two types are equal exactly if their ids are.
 
 **Type variables** are numbered per function: `(var n)` stands for the function's `n`-th generic,
 counting from 0. A lambda has no generics of its own; variables in it are those of the top-level
-function or value it stands in. A local has one type wherever it is used. In a type declaration,
+function or value it stands in. A local has one type wherever it is used. A generic local function appears once for
+each set of type arguments it is used with. In a type declaration,
 `(var n)` is the declaration's `n`-th type parameter.
 
 **Generics** stay generic in the tree. Each generic of a function lists its restrictions:
@@ -118,7 +119,8 @@ list that restriction; each use names the type in its type arguments.
 
 ### Order of execution
 
-`main` holds the top-level statements. `(initTopLevel …)` stands where a value gets its value, in modules
+`main` holds the top-level statements and has its own [`notChecked`](#unchecked-clauses) list.
+`(initTopLevel …)` stands where a value gets its value, in modules
 too; there is exactly one for each value, and none for a function. Imported modules initialise once,
 dependencies first, otherwise in the order of the import lines.
 
@@ -305,8 +307,10 @@ location.
 
 ### Unchecked clauses
 
-Each function has a list `notChecked` of the kinds of clauses the tree leaves out (`uses`, `requires`,
-`where`, …). The Isoline port refuses to compile a function whose list is not empty.
+Each function, and `main`, has a list `notChecked` of the kinds of clauses whose runtime checks are missing
+from the tree: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. `uses` is not
+listed: effects that are not checked do not change what the code does. The Isoline port refuses to compile
+a function whose list is not empty, and refuses to compile the file if the list of `main` is not empty.
 
 ## Meaning
 
@@ -343,11 +347,19 @@ cleanup prints a warning, and the next one abandons cleanup.
 | float | the shortest form that reads back equal, always with a `.` or exponent; `nan`, `inf`, `-inf` |
 | `bool` | `true`, `false` |
 | `unit` | `()` |
-| string | unquoted at the top, quoted inside other values |
+| string | unquoted at the top, quoted and escaped inside other values |
 | list | `[1; 2]` |
 | tuple | `(1, 2)` |
 | record | `{ name = "a"; age = 1 }`, fields in declaration order |
 | union case, `option`, `result` | `Some 1`, `Circle 5.0`, `None`; several fields as `Rect (10, 20)`; no parentheses are added around a single field |
+| function | `<function>` |
+| `lazy` | `<lazy>`, without running it |
+| `seq` | `<seq>`, without running it |
+| opaque value | `<Name>`, the name of its type |
+| `ref` | `ref ` followed by its content, printed as inside another value |
+
+A quoted string uses the escapes `\" \\ \n \t \r`, and `\u{…}` for other control characters, as in the
+[text form](#text-form). A `ref` that is already being printed further out prints as `ref …`, so cycles end.
 
 ## Text form
 
@@ -359,11 +371,11 @@ The text form holds a whole tree. It can be written by hand and is validated whe
   (uses entry…)
   type declarations…
   functions and values…
-  (main statements…))
+  (main (notChecked "kind"…) statements…))
 ```
 
 The version of this document is 1. `kind` is `script`, `module` or `session`. `types`, `uses` and `main`
-are always written, also when empty. Everywhere else in a tree, a type is its id.
+are always written, also when empty, and so is the `notChecked` list of `main`. Everywhere else in a tree, a type is its id.
 
 **Tokens** are `(`, `)`, words, numbers, strings and ranges, separated by spaces or line breaks. Strings
 use the escapes `\n \t \r \" \\ \u{…}`; `;` outside a string starts a comment that runs to the end of the
@@ -375,8 +387,8 @@ characters, and the end column is one past the last character. A float is writte
 - The tree and each of its sections, type entries, `uses` entries, declarations, fields and cases of a
   declaration, expressions, patterns, `arm`, `guard` and `rec` start a new line, indented two spaces more
   than the form they belong to.
-- Everything else stays on the line of its form: payload, type, range, `tail`, clauses, targets, and the
-  fields of a union case.
+- Everything else stays on the line of its form: payload, type, range, `tail`, clauses (also the
+  `notChecked` list of `main`), targets, and the fields of a union case.
 - Closing parentheses follow the last token directly. Single spaces separate tokens. Lines end with a line
   feed, also the last one. No comments are written.
 - In strings, only `"`, `\` and control characters are escaped, the latter as `\n`, `\t`, `\r` or
@@ -419,7 +431,7 @@ Its tree:
     (arith add 0 @1:13-1:18 (marks (0 overflow))
       (local 0 0 @1:13-1:14)
       (int 1 0 @1:17-1:18)))
-  (main
+  (main (notChecked)
     (callDirect (builtin "println") 2 @2:1-2:17 (typeArgs 0)
       (callDirect (topLevel 0) 0 @2:10-2:16 (typeArgs)
         (int 41 0 @2:14-2:16)))))
