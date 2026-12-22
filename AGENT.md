@@ -23,6 +23,7 @@ Source → Lexer → Parser → AST → Semantic Analysis → Code Generation �
 | `src/dap/` | Debug Adapter Protocol |
 | `src/editor-protocol/` | Editor communication abstractions (`DocumentStore`, JSON transport) |
 | `src/http/` | HTTP client abstraction (for `fetch` builtin) |
+| `src/runtime/` | Endo's future runtime on Isoline; so far only a test that Isoline works in every build |
 | `src/endo-test/` | E2E test runner for `.endo` test files |
 | `src/testing/` | The Windows dialog suppression linked into every executable (`cmake/WindowsDialogs.cmake`) |
 | `tests/` | E2E test files organized by category (37+ subdirectories) |
@@ -154,6 +155,20 @@ that path changes
 endo's own language highlighting is not core-cpp's: `Shell` owns a
 `core::tui::SyntaxHighlighterRegistry`, registers the endo language in it (`.endo` files,
 ```` ```endo ```` fences), and hands it to every renderer that highlights.
+
+---
+
+## Isoline
+
+[Isoline](https://github.com/contour-terminal/isoline), the WebAssembly runtime of the Contour Terminal
+projects, will replace CoreVM together with the switch to the strict language. For now only
+`test-endo-runtime` links it, so it is fetched only with `ENDO_TESTING`.
+
+- It is pinned to a commit in `cmake/EndoThirdParties.cmake`; it has no release yet. To move the pin, change the
+  commit and the archive's SHA-256 together, in a commit of its own.
+- **Never work around Isoline from here**, as with core-cpp.
+- It uses Endo's core-cpp and libunicode. Neither may be older than what Isoline's `vendor/core-cpp` needs.
+- To build against a local checkout: `-DCPM_isoline_SOURCE=/path/to/isoline -DUSE_COMPILER_CACHE=OFF`.
 
 ---
 

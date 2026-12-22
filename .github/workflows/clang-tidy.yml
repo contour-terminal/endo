@@ -25,7 +25,7 @@ jobs:
       uses: hendrikmuhs/ccache-action@v1.2
       with:
         key: ccache-clang-tidy
-        max-size: 256M
+        max-size: 1G
 
     - name: Install CMake
       uses: ssrobins/install-cmake@v1
