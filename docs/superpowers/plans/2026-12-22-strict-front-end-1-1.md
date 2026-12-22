@@ -31,8 +31,7 @@ its step 1.1. Plans 1.2 (effects, commands) and 1.3 (contracts, dependent types)
 - Error texts name the replacement where the spec names one.
 
 **Setup.** Work in a new worktree on branch `feature/strict-front-end`, created from
-`docs/strict-verified-language-design`; the main checkout holds stale `src/{crispy,coro,net}` folders that
-stop CMake. Rebase onto `master` once the core-cpp update (endo#205) is merged. On this Mac:
+`docs/strict-verified-language-design`. Rebase onto `master` once the core-cpp update (endo#205) is merged. On this Mac:
 
 ```bash
 export PATH=/opt/homebrew/opt/llvm@23/bin:$PATH
