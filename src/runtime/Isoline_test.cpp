@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <string>
@@ -86,14 +87,13 @@ class SumGuest
     }
 
     /// Calls the exported function @p name with @p args.
-    /// @return Its result, or nothing if the call failed.
+    /// @return Its result, or why the call failed.
     template <typename... Args>
-    [[nodiscard]] std::optional<int64_t> call(std::string_view name, Args... args)
+    [[nodiscard]] std::expected<int64_t, api::CallError> call(std::string_view name, Args... args)
     {
         auto const function = _instance->typed<int64_t(Args...)>(name);
         REQUIRE(function.has_value());
-        auto const result = function->call(*_store, args...);
-        return result ? std::optional { *result } : std::nullopt;
+        return function->call(*_store, args...);
     }
 
   private:
@@ -108,7 +108,7 @@ class SumGuest
 TEST_CASE("Isoline.interpreter_runs_gc_objects")
 {
     auto guest = SumGuest { api::ExecutionEngine::Interpreter };
-    CHECK(guest.call("sum", int64_t { 100'000 }) == 5'000'050'000);
+    CHECK(guest.call("sum", int64_t { 100'000 }).value() == 5'000'050'000);
 }
 
 TEST_CASE("Isoline.compiled_code_runs_gc_objects")
@@ -116,12 +116,18 @@ TEST_CASE("Isoline.compiled_code_runs_gc_objects")
     if (auto const best = api::bestExecutionEngine(); best.compiledUnavailable)
         SKIP(std::string { api::engineUnavailableRow(*best.compiledUnavailable).text });
     auto guest = SumGuest { api::ExecutionEngine::Compiled };
-    CHECK(guest.call("sum", int64_t { 100'000 }) == 5'000'050'000);
+    CHECK(guest.call("sum", int64_t { 100'000 }).value() == 5'000'050'000);
 }
 
 TEST_CASE("Isoline.a_trap_is_a_value")
 {
     auto guest = SumGuest { api::ExecutionEngine::Interpreter };
-    CHECK(guest.call("trap") == std::nullopt);
-    CHECK(guest.call("sum", int64_t { 3 }) == 6);
+
+    auto const failed = guest.call("trap");
+    REQUIRE(!failed.has_value());
+    auto const* const trap = std::get_if<api::Trap>(&failed.error().detail);
+    REQUIRE(trap != nullptr);
+    CHECK(trap->code == api::TrapCode::Unreachable);
+
+    CHECK(guest.call("sum", int64_t { 3 }).value() == 6);
 }

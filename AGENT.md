@@ -168,6 +168,7 @@ projects, will replace CoreVM together with the switch to the strict language. F
   commit and the archive's SHA-256 together, in a commit of its own.
 - **Never work around Isoline from here**, as with core-cpp.
 - It uses Endo's core-cpp and libunicode. Neither may be older than what Isoline's `vendor/core-cpp` needs.
+- It needs Clang 19 or newer, or GCC 14 or newer. `-DENDO_TESTING=OFF` builds endo without it.
 - To build against a local checkout: `-DCPM_isoline_SOURCE=/path/to/isoline -DUSE_COMPILER_CACHE=OFF`.
 
 ---
