@@ -1,0 +1,212 @@
+# Isoline in the Build, and the Trial: Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build Isoline as part of Endo on every platform CI covers, then measure whether its garbage-collected objects are fast enough for Endo's values.
+
+**Architecture:** Task 1 adds Isoline as a pinned CPM dependency with one small test, and is merged to master. Tasks 2 to 5 are the trial: one benchmark program with hand-written WebAssembly text, on a branch that is never merged. Task 6 writes down the results and decides whether the design stands.
+
+**Tech Stack:** C++23, CMake with CPM, Catch2, Isoline (`isoline::core`, `isoline::text`), WebAssembly 3.0 text format.
+
+**Spec:** `docs/superpowers/specs/2026-12-22-isoline-runtime-design.md`, steps 2 and 3.
+
+## Global Constraints
+
+- Isoline is pinned to commit `16bb7f7cf020a1ef69390a2f5303b68d36752a7f`, never to a branch name.
+- Isoline links Endo's core-cpp (0.27.0) and libunicode (0.10.0). Needs endo#208 merged.
+- Do not change `src/CoreVM/`, today's code generator, or how the shell runs programs. `endo` itself does not link Isoline yet.
+- No workarounds for Isoline in Endo. A defect found here becomes an Isoline issue.
+- **Short test cycles** (owner): build and run only the target a task touches. CI runs the rest.
+- `AGENT.md` applies: `std::expected`, no C-style loops, Doxygen on public declarations, `CamelCase` constants, no `NOLINT`, `clang-format`.
+- Commits end with `Signed-off-by: Christian Parpart <christian@parpart.family>`.
+- On this Mac: `export PATH=/opt/homebrew/opt/llvm@23/bin:$PATH`, and configure with `-DENABLE_CLANG_TIDY=OFF`.
+
+## Review Focus
+
+1. **Offline or slow network at configure time:** Isoline is one more download. A second configure must not download again. Task 1.
+2. **Static Linux build:** it has no other user of Isoline's signal and memory code. The test must run there, not only link. Task 1.
+3. **A machine where the compiled engine cannot run:** the test must pass on the interpreter and say so. Task 1.
+4. **Sanitizer builds:** AddressSanitizer needs all C++ code instrumented alike; mixed code gives false container-overflow reports. Task 1.
+5. **Measurements that measure nothing:** the compiler or Isoline may remove work whose result is unused. Every benchmark checks its result. Tasks 2 to 5.
+
+## Files
+
+| Path | Responsibility |
+|---|---|
+| `cmake/EndoThirdParties.cmake` | Isoline's pin and options |
+| `src/runtime/CMakeLists.txt`, `src/runtime/test_main.cpp`, `src/runtime/Isoline_test.cpp` | The first test, in the folder the runtime will live in |
+| `trial/CMakeLists.txt`, `trial/Harness.hpp`, `trial/main.cpp` | Trial only: timing, engine setup, command line |
+| `trial/{Strings,Values,Stopping,Sessions}.cpp` | Trial only: one group of measurements each |
+| `docs/superpowers/specs/2026-12-22-isoline-trial-results.md` | Results and decision |
+
+---
+
+### Task 1: Isoline in the build
+
+Branch `build/isoline` from master, its own pull request.
+
+**Files:**
+- Modify: `cmake/EndoThirdParties.cmake` (core-cpp's options; a new block after core-cpp), `CMakeLists.txt` (sanitizers), `src/CMakeLists.txt`, `AGENT.md` (component map and a short section next to core-cpp's)
+- Create: `src/runtime/{CMakeLists.txt,test_main.cpp,Isoline_test.cpp}`
+
+**Interfaces:**
+- Produces: the targets `isoline::core` and `isoline::text` in every native build, and the test `test-endo-runtime`.
+
+- [ ] **Step 1: Write the failing test** `Isoline_test.cpp`. It builds this module with `isoline::text::compileText(source, isoline::text::TextLimits {})`:
+
+  ```wat
+  (module
+    (type $cell (struct (field i64) (field (ref null $cell))))
+    (func (export "sum") (param $n i64) (result i64)
+      (local $list (ref null $cell)) (local $total i64)
+      (loop $build
+        (local.set $list (struct.new $cell (local.get $n) (local.get $list)))
+        (local.set $n (i64.sub (local.get $n) (i64.const 1)))
+        (br_if $build (i64.gt_s (local.get $n) (i64.const 0))))
+      (loop $add
+        (local.set $total (i64.add (local.get $total) (struct.get $cell 0 (local.get $list))))
+        (local.set $list (struct.get $cell 1 (local.get $list)))
+        (br_if $add (i32.eqz (ref.is_null (local.get $list)))))
+      (local.get $total)))
+  ```
+
+  | Test | Assertion |
+  |---|---|
+  | `Isoline.interpreter_runs_gc_objects` | `sum(100000) == 5000050000` with `ExecutionEngine::Interpreter` |
+  | `Isoline.compiled_code_runs_gc_objects` | the same with `ExecutionEngine::Compiled` and the CPU's own features; where `api::bestExecutionEngine()` names a reason against it, `SKIP` with that reason |
+  | `Isoline.a_trap_is_a_value` | a function with `unreachable` returns an error, and a second call to `sum` on the same store still works |
+
+  Pass `n` large enough that a collection happens: 100,000 cells exceed the 1 MiB trigger.
+
+- [ ] **Step 2: Add the dependency.** In the core-cpp block add `"CORE_CPP_WITH_TEXT ${_endo_core_cpp_native}"`: Isoline's configure needs `core::text` even though Endo links nothing that uses it. After core-cpp, natively only:
+
+  ```cmake
+  CPMAddPackage(
+      NAME isoline
+      GITHUB_REPOSITORY contour-terminal/isoline
+      GIT_TAG 16bb7f7cf020a1ef69390a2f5303b68d36752a7f
+      EXCLUDE_FROM_ALL YES
+      SYSTEM YES
+      OPTIONS
+          "ISOLINE_TESTING OFF"
+          "ISOLINE_INSTALL OFF"
+          "ISOLINE_C_API OFF"
+          "ISOLINE_BUILD_EXAMPLES OFF"
+          "ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP ON"
+  )
+  ```
+
+  The last option is needed because core-cpp fetched from its repository has no `MANIFEST`, which Isoline would hash into the identity of cached compiled code. Say so in the comment, and that Endo must not enable Isoline's code cache on disk while it is on. Add a row to the third-party summary.
+
+- [ ] **Step 3: Sanitizers.** Next to the loop that calls `enable_sanitizers()` on core-cpp's targets, do the same for `isoline_core`, `isoline_identity`, `isoline_cache` and `isoline_text`, and any further static library they link (list them with `get_target_property(... LINK_LIBRARIES)`).
+
+- [ ] **Step 4: Add `src/runtime`** natively, before `shell`, following `src/http/CMakeLists.txt`: only `test-endo-runtime` for now, linking `isoline::core`, `isoline::text`, `core::testing` and Catch2.
+
+- [ ] **Step 5: Run only this test.**
+  `cmake --preset clang-debug -DENABLE_CLANG_TIDY=OFF && cmake --build --preset clang-debug --target test-endo-runtime && ctest --preset clang-debug -R '^test-endo-runtime$'`
+  Expected: PASS, no sanitizer report. Run `cmake --preset clang-debug -DENABLE_CLANG_TIDY=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON` once more: configures without downloading.
+
+- [ ] **Step 6: Record the cost** in the pull request: seconds to build `isoline_core` and `isoline_text` from nothing in Release, and the size of `test-endo-runtime` in Release after `strip`.
+
+- [ ] **Step 7: Commit** `build: add Isoline, pinned to a commit`, open the pull request, wait for CI on all platforms. A failure inside Isoline is fixed there; the pin moves in a commit of its own.
+
+### Task 2: Trial harness, and strings
+
+Branch `trial/isoline-values`, from `build/isoline`. Tasks 2 to 5 stay on it. **Never merged.**
+
+**Files:** Create `trial/{CMakeLists.txt,Harness.hpp,main.cpp,Strings.cpp}`; modify `CMakeLists.txt` (`add_subdirectory(trial)`).
+
+**Interfaces:**
+- Produces, in namespace `trial`:
+
+  ```cpp
+  struct Result { std::string name; std::string engine; double nanosecondsPerItem; std::string note; };
+  /// Median of 7 runs; each run repeats @p body until it has taken at least 20 ms. @p body returns a checksum,
+  /// and measuring fails unless it equals @p expected.
+  std::expected<Result, std::string> measure(std::string name, std::string engine, uint64_t items,
+                                             uint64_t expected, std::function<uint64_t()> const& body);
+  struct Guest;   // engine, store and instance of one text module, built by:
+  std::expected<std::unique_ptr<Guest>, std::string> load(std::string_view wat, isoline::api::ExecutionEngine engine,
+                                                          isoline::api::Imports const& imports);
+  void strings(std::vector<Result>&); void values(std::vector<Result>&);
+  void stopping(std::vector<Result>&); void sessions(std::vector<Result>&);
+  ```
+
+  `trial [group…]` runs the groups named, all by default, for both engines, and prints a Markdown table. Built in Release. The whole program takes at most one minute.
+
+- [ ] **Step 1: Harness**, with one self-check: a wrong `expected` makes `trial` exit with 1.
+- [ ] **Step 2: Measure strings** of 16 bytes, 1 KiB and 1 MiB, as `(array (mut i8))`, in nanoseconds per byte:
+
+  | Name | What |
+  |---|---|
+  | `host-read-element` | host reads each byte with `Store::arrayGet()` |
+  | `guest-copy-out` | guest loop copies the array into linear memory, host reads that memory |
+  | `guest-copy-in` | host writes linear memory, guest loop fills a new array |
+  | `concat` | guest joins two arrays with `array.copy` |
+  | `memcpy` | the same bytes copied in C++, as the floor a bulk call in Isoline could reach |
+
+- [ ] **Step 3: Run** `trial strings`, keep the table for Task 6, commit.
+
+### Task 3: Values
+
+**Files:** Create `trial/Values.cpp`.
+
+- [ ] **Step 1: Measure** over 1,000,000 numbers, in nanoseconds per element:
+
+  | Name | What |
+  |---|---|
+  | `sum-unboxed` | list cells that hold an `i64` directly |
+  | `sum-boxed` | generic cells holding a reference to a box `(struct (field i64))` |
+  | `sum-i31` | generic cells holding `i31ref`, for small numbers |
+  | `map-direct` | builds a new list, calling a known function |
+  | `map-closure` | the same through a function object: compares the argument count, then `call_ref` with boxed argument and result |
+  | `record-field` | reads one field of a record that starts with a descriptor |
+  | `corevm-sum`, `corevm-map` | `[1..1000000] \|> fold (fun a b -> a + b) 0` and `[1..1000000] \|> map (fun x -> x + 1) \|> length`, run by a Release build of today's `endo -c`; the time of `[1..1000000] \|> length` is subtracted |
+
+- [ ] **Step 2: Measure collection:** time of one full collection with 100,000 live boxed cells, through `Store::collect()`.
+- [ ] **Step 3: Run** `trial values`, keep the table, commit.
+
+### Task 4: Stopping
+
+**Files:** Create `trial/Stopping.cpp`.
+
+- [ ] **Step 1: Check behaviour.** These are pass or fail, and `trial` exits with 1 if one fails:
+
+  | Check | Expected |
+  |---|---|
+  | `failure` thrown inside nested cleanup | cleanup blocks run inside out, the entry reports `failure` with its mark number |
+  | an error raised by cleanup during `failure` | the entry still reports `failure` |
+  | flag set during an endless loop | loop ends, cleanup runs, the entry reports `cancelled` |
+  | flag set twice more during cleanup | trap; the next call on the same store works |
+  | `failure` crossing a host function that called back into the guest | cleanup on both sides of the host function runs |
+
+- [ ] **Step 2: Measure** an empty counted loop of 100,000,000 iterations (10,000,000 on the interpreter), in nanoseconds per iteration: without a check, and with a counter in a global that calls a typed host function every 1,024 iterations.
+- [ ] **Step 3: Run** `trial stopping`, keep the table, commit.
+
+### Task 5: Prompt sessions
+
+**Files:** Create `trial/Sessions.cpp`.
+
+- [ ] **Step 1: Measure time to run** one prompt command, with one store that stays open: from the bytes of a small module (one function, imports from two earlier modules, about 200 bytes) through load, instantiate and first call. Report the median and the 99th percentile of 1,000 commands per engine.
+- [ ] **Step 2: Measure memory:** resident memory after 1,000 and after 10,000 such commands in one store, with `StoreLimits::maxInstances` raised to 100,000. Report bytes per command, from the difference of the two. Each module keeps a different constant, so that none can be shared.
+- [ ] **Step 3: Measure start-up:** creating engine and store, and loading a module of 500 small functions, the size a library could have; for the compiled engine also through `precompile` and `loadPrecompiled`.
+- [ ] **Step 4: Run** `trial sessions`, keep the table, commit.
+
+### Task 6: Results and decision
+
+**Files:** Create `docs/superpowers/specs/2026-12-22-isoline-trial-results.md` on `feature/isoline-runtime`; modify the design where results change it.
+
+- [ ] **Step 1: Write the results:** machine, commit, the four tables, and what each means for Endo. Say what was not measured (x86-64, Windows, real programs).
+- [ ] **Step 2: Answer these questions**, each with its number:
+
+  | Question | The design stands if |
+  |---|---|
+  | Are generic lists fast enough? | `sum-boxed` and `map-closure` are no slower than CoreVM |
+  | Is the Ctrl-C check cheap? | it adds at most 1 ns per iteration in compiled code |
+  | Is a prompt command quick? | the 99th percentile is below 5 ms, a quarter of the 20 ms budget |
+  | Can a shell stay open? | 10,000 commands add less than 256 MB |
+  | How should strings cross? | shows how much bulk access gains over `guest-copy-out`; decides the form of the change in Isoline |
+  | Which engine at the prompt? | the one with the shorter median; the other stays for scripts |
+
+- [ ] **Step 3: If a line fails,** propose a change to the design and bring it to the owner before anything is built on it. Update the calls the results settle: boxes or `i31ref`, engine, memory limit.
+- [ ] **Step 4: Commit** `docs: record the Isoline trial`, tell the `endo-fv` session the outcome, and push `trial/isoline-values` only if the owner wants to keep it.
