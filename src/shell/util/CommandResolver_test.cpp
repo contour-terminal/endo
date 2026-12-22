@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace endo;
 
@@ -69,6 +70,23 @@ TEST_CASE("CommandResolver.findInPath.not_found")
     auto const resolver = CommandResolver(env, dir.fs);
     auto const result = resolver.findInPath("nonexistent");
     CHECK(result.empty());
+}
+
+TEST_CASE("CommandResolver.pathDirectories.drops_empty_entries")
+{
+    // An empty $PATH entry conventionally means the working directory, which must never be searched
+    // implicitly: leading, doubled and trailing separators all have to disappear.
+#if defined(_WIN32)
+    auto const sep = std::string(";");
+#else
+    auto const sep = std::string(":");
+#endif
+
+    core::platform::testing::TestProcessEnvironment env;
+    REQUIRE(env.set("PATH", sep + "/first" + sep + sep + "/second" + sep));
+
+    CHECK(CommandResolver::pathDirectories(env)
+          == std::vector<std::filesystem::path> { "/first", "/second" });
 }
 
 TEST_CASE("CommandResolver.findInPath.missing_PATH")

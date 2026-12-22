@@ -3209,7 +3209,7 @@ core::async::Task<void> Shell::runAgentModeFlow(core::tui::runtime::TuiRuntime* 
     // Create inline Screen with AgentInputComponent
     auto screenConfig = core::tui::ScreenConfig {
         .viewport = core::tui::Viewport::Inline,
-        .inhibitReflow = true,
+        .reflow = core::tui::DiffReflow::Inhibit,
     };
     auto screen = core::tui::Screen(terminal, screenConfig);
     auto inputComponent = agent::AgentInputComponent {};

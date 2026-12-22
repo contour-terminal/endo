@@ -586,9 +586,11 @@ TEST_CASE("PromptComponent.gradient_path_registers_a_single_hyperlink_region", "
 
     // Prove the gradient split really happened, so the single region is not an artifact of the
     // path having been rendered as one solid segment.
-    auto const& first = buffer.at(links[0].cellArea.y, links[0].cellArea.x);
-    auto const& last = buffer.at(links[0].cellArea.y, links[0].cellArea.right() - 1);
-    CHECK(first.style.fg != last.style.fg);
+    auto const* const first = buffer.cellAt({ .x = links[0].cellArea.x, .y = links[0].cellArea.y });
+    auto const* const last = buffer.cellAt({ .x = links[0].cellArea.right() - 1, .y = links[0].cellArea.y });
+    REQUIRE(first != nullptr);
+    REQUIRE(last != nullptr);
+    CHECK(first->style.fg != last->style.fg);
 }
 
 TEST_CASE("PromptComponent.path_hyperlink_omitted_when_disabled", "[prompt]")
