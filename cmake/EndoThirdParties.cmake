@@ -149,8 +149,9 @@ endif()
 # the non-ASCII half alone, joining the cluster the ASCII half left open without widening it — so
 # the reported end lags state.next and those bytes are never emitted. Endo is downstream of that
 # scanner through its own grapheme handling and through core::tui, which resolves libunicode from
-# this target. Keep this at or above the version core-cpp's dependency table asks for (0.9.3).
-set(LIBUNICODE_REQUIRED_VERSION "0.9.3")
+# this target. Keep this at or above the version core-cpp's dependency table asks for: 0.10.0 with
+# core::text, which Isoline links.
+set(LIBUNICODE_REQUIRED_VERSION "0.10.0")
 if(NOT ENABLE_STATIC_LINKING)
     find_package(libunicode ${LIBUNICODE_REQUIRED_VERSION} QUIET)
 endif()
