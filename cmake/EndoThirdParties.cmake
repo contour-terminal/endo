@@ -360,8 +360,8 @@ endif()
 CPMAddPackage(
     NAME core-cpp
     GITHUB_REPOSITORY contour-terminal/core-cpp
-    GIT_TAG v0.16.0
-    VERSION 0.16.0
+    GIT_TAG v0.27.0
+    VERSION 0.27.0
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS
@@ -370,4 +370,4 @@ CPMAddPackage(
         "CORE_CPP_WITH_SYSTEMD OFF"
         "CORE_CPP_WITH_TUI ${_endo_core_cpp_native}"
 )
-set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.16.0)")
+set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
