@@ -122,7 +122,8 @@ file really touches.
 ### Files and the prompt
 
 Every `.endo` file is strict. The prompt stays lenient, but in syntax only: it has the same types
-and number names as files, and needs no effects or contracts. Calling a strict function from the
+and number names as files, and nobody has to write effects or contracts. Effects are still inferred,
+and checked where the prompt calls strict code. Calling a strict function from the
 prompt checks its `requires` at run time. **(call: what lenient means)**
 
 What decides strictness is being run as a program, not the file suffix: a script without `.endo` in
@@ -139,6 +140,8 @@ count as prompt input.
 
 - Session files and scripts have a `uses` line for their top-level code; a module has none, so
   importing it can never do anything.
+- In the completers folder, a PascalCase file is a module and every other file a completer. The command
+  name comes from `Completion.register`, not from the file name.
 - `source file` is prompt-only and lets the file's definitions reach the prompt. Files use `import`
   instead of `source` and `run_script`.
 
@@ -171,7 +174,7 @@ so its function needs `uses fs.read, env` (`env` for `HOME`).
   follow; if it returns anything else, it must be the last stage. **(call)**
 - **Arguments** are bare words, quoted strings, `$"…{expr}…"`, `...list`, and `(expr)` for one
   value, as in `& wc -l (file)`. A value is always passed as exactly one argument. Globs, `~` and
-  brace expansion work in bare words; a glob needs `fs.read`. `$VAR`, `${…}`, `$(…)` and backticks
+  brace expansion work in bare words; a glob needs `fs.read` and `~` needs `env`. `$VAR`, `${…}`, `$(…)` and backticks
   are errors whose message names the replacement, such as `env "HOME"`. **(call)**
 - **Printing or capturing.** `& cmd` as a statement, or as the last line of a function, prints to
   the terminal and yields `result<unit, Error>`. This keeps aliases such as
@@ -196,8 +199,8 @@ files. Either way they have their own effects: deleting a file needs `uses fs.wr
 typed functions replace it. `exit n` is allowed only in a script's top-level code. **(call: the last
 two sentences)**
 
-**Which of today's features files keep. (call)** Anything in `docs/language/` that is not listed stays
-as it is.
+**Which of today's features files keep. (call)** Whatever today's tests cover and this table does not list
+stays as it is. `docs/language/` alone is no guide, since it also describes things that were never built.
 
 | Today | In files |
 |---|---|
@@ -213,13 +216,16 @@ as it is.
 | `"=" * 40` | replaced by the function `repeat` |
 | Size and time literals | stay; their arithmetic follows the `i64` rules |
 | `let passthrough` | removed, see above |
+| `"Hello, $name"` | an error; use `$"Hello, {name}"`, or `\$` for a dollar sign. Single quotes stay literal |
+| `exec path args` | stays, as a function with `uses process` that returns a `result` |
 
 ### Number types
 
 - Fixed size: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`.
 - Unlimited: `bigint`.
 - `int` and `float` are removed. The error message suggests `i64` and `f64`.
-- A literal takes the type expected at that spot, such as an annotation or a parameter. If there is
+- A literal takes the type expected at that spot: an annotation, a parameter, or the other operand, as in
+  `x + 5` with `x: u8`. One that does not fit its type is a compile error. If there is
   none, a whole number is `i64` and a fractional one `f64`. Later uses do not count: after
   `let x = 5`, `x` is an `i64`, and passing it to a `u8` parameter is an error. **(call: the last
   sentence)**
@@ -228,10 +234,12 @@ as it is.
 - Conversions between number types are always explicit. Widening always succeeds; converting a whole
   number to `f32` or `f64` rounds. Narrowing needs a proof, or uses the
   `option`-returning form: `u8 x` and `tryU8 x`. **(call: the names)**
-- `length` returns `i64` and guarantees `result >= 0`. Every list or string that exists at run time
-  is also shorter than `2^62`, so `length xs + 1` needs no extra bound; growing larger counts as
-  running out of memory. The bound is not assumed for lists that only appear inside clauses, since
-  that would be a contradiction. **(call: the upper bound)**
+- `length` returns `i64` and guarantees `result >= 0`. Lists and strings are also shorter than `2^62`, so
+  `length xs + 1` needs no extra bound; growing larger counts as running out of memory. **(call: the
+  upper bound)** This is known for every value the running program has built. For one that appears only
+  in a clause or as the argument of a lemma, it must be proven before it can be passed to a function,
+  since such a list may be longer than any real one. For the same reason the port may not drop calls
+  that build a list or string, even if the result is unused.
 - Division rounds toward zero and `%` takes the sign of the left operand, as today and as in
   WebAssembly.
 - `+ - * / %`, negation and `**` must be proven to stay in range; `/` and `%` also need a non-zero
@@ -250,6 +258,7 @@ as it is.
 - Any type error is a compile error.
 - `match` must be exhaustive. Patterns in `let`, parameters and lambdas must always fit; others
   belong in a `match`. **(call: the second sentence)**
+- `==` on a type that contains a function, `ref`, `lazy` or `seq` is an error. **(call)**
 - `unreachable` is an expression of any type for places that cannot be reached, such as the `None`
   arm when a condition rules out `None`. That it cannot be reached must be proven. **(call)**
 - Only functions and literals become generic by inference. `let r = ref []` has one element type, so
@@ -288,10 +297,13 @@ let average (xs: list<i64>): option<i64>
 - Integers inside clauses are exact and unlimited, whatever their type outside, and different
   integer types may be mixed. A clause checked at run time computes with `bigint` too. Passing such a value to a function that takes a fixed-size type
   must be proven in range. **(call: the last sentence)**
-- "For all" and "there is" are today's list functions `forall` and `exists`, over lists and ranges.
-  There is no other quantifier and no new syntax. **(call)**
-- `forall xs p` and an element type with the condition `p` say the same thing, and the checker turns
-  the first into the second. **(call)**
+- "For all" and "there is" are today's list functions `forall` and `exists`, over lists and ranges. There
+  is no other quantifier and no new syntax. They are defined by recursion like any other function, so the
+  solver may need a lemma for them. **(call)**
+- `forall p xs` and an element type with the condition `p` say the same thing, and the checker turns
+  the first into the second where a list is passed or returned. **(call)**
+- A call in the body to a pure function that ends means the same value as that call in a clause. So after
+  `let n = length xs`, the checker knows that `n` is the length. **(call)**
 - A clause must make sense by itself, where `a && b` lets `b` rely on `a`: `requires 10 / x > 2` is an error unless an earlier clause
   rules out `x == 0`. **(call)**
 - `requires` is proven at each call; the body may rely on it. `ensures` is proven for the body;
@@ -320,8 +332,9 @@ let zipSame (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = …
 - **Value parameters:** types may take values, as `'n: bigint` does above. **(call: the details)**
   - They are written with a tick, like type variables, so a misspelt name cannot silently become a new
     parameter.
-  - The type's condition must fix each one with an equation such as `length self == 'n`, so its value
-    can be computed where a runtime check needs it. Otherwise it does not exist at run time.
+  - In each signature, one parameter must fix it through an equation such as `length self == 'n`, so
+    that its value can be computed where a runtime check needs it. Other types may then use it, as in
+    `type Index<'n: bigint> = i64 where self >= 0 && self < 'n`. It does not exist at run time otherwise.
   - A mismatch in a value is a duty to prove, not a type error. Plain types alone decide whether a
     program is well-typed.
   - Anything but a name or a number is put in parentheses: `Vec<'a, ('n + 'm)>`.
@@ -340,8 +353,9 @@ let zipSame (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = …
 - **Function types** may carry conditions and effects: `(i: i64 where i >= 0) -> str uses net`.
   Passing a function with a stricter condition than expected needs a proof. **(call)**
 - **Lambdas over lists:** facts about elements live in the element type. `filter p` returns a list
-  whose element type has the condition `p`, and `map`, `fold` and the like give the lambda's argument
-  the element type. So `xs |> filter (_ != 0) |> map (fun x -> 100 / x)` is accepted. **(call)**
+  whose element type has the condition `p` (if `p` is pure), and `map`, `fold` and the like give the lambda's argument
+  the element type. So `xs |> filter (_ != 0) |> map (fun x -> 100 / x)` is accepted. Functions that
+  compute new values, such as `sum`, do not pass the condition on. **(call)**
 - **Recursive types** may not contain themselves in the argument position of a function, directly or
   through other types. `type Knot = | Knot of (Knot -> i64)` is an error: with it, a program can
   loop forever without any visible recursion, and so prove anything. **(call)**
@@ -366,8 +380,10 @@ let rec lengthAppend (xs: list<'a>) (ys: list<'a>): unit
 - Its body is checked like any other. Recursion works as proof by induction, so it must be shown
   to end; `uses diverge` is not allowed on a lemma, and neither is passing it a function that has
   any effect.
-- Calls to a lemma are removed from the running program only if the lemma and everything it calls
-  are fully proven and contain no `assume`. Otherwise the call stays, with its runtime checks.
+- Arguments of a lemma follow the rules for clauses: pure, and shown to end.
+- Calls to a lemma are removed from the running program, arguments included, only if the lemma and
+  everything it calls are fully proven and contain no `assume`. A `requires` of the lemma that is not
+  proven at the call stays as a runtime check. Otherwise the whole call stays.
 - A pure function that returns `unit` without an `ensures` does nothing, and is a warning.
   **(call)**
 
@@ -402,17 +418,26 @@ let loadConfig (path: str): result<Config, Error>
 - `process` implies every other effect, including `diverge`, because a program can do anything
   and may never finish.
 - `state` covers reading or writing a `ref` the function did not create itself, any top-level
-  `let mut`, and shell properties such as the prompt preset. **(call)**
+  `let mut`, and shell properties such as the prompt preset. A `ref` that never leaves the function that
+  created it is local, also when a lambda inside uses it. So is a script's top-level `let mut` that only
+  its top-level code uses. **(call)**
 - **Functions as arguments. (call)** A parameter such as `f: 'a -> 'b` without `uses` accepts any
   function. The effects of the function passed in are added at the call, without extra syntax; `map`
   works this way. In return, `f` may only be called, or passed on in the same way, also from a lambda
   that is itself only passed on. To store, return or keep `f`, its type must state its effects:
   `(f: unit -> unit uses net)`, or `uses none`. So the signature always shows which case applies.
-- In a function type, `uses` belongs to the complete call, after the last result type. Everywhere
-  except parameters, no `uses` means pure. **(call)**
+- Everywhere except parameters, a function type without `uses` means pure. **(call)**
+- **Partial application. (call)** `a -> b -> c` and `a -> (b -> c)` are the same type, and a function value
+  remembers how many arguments its definition takes. So:
+  - Giving a known function fewer arguments than its definition has runs nothing. The resulting
+    function's type carries its effects and those of any functions already supplied: `map f` prints if
+    `f` does.
+  - Calling a function value counts all effects in its type, even with fewer arguments, because it may be
+    a function that runs after the first one and returns another.
 - **Callbacks:** registering one, as `Completion.register` does, requires the registering code to
   declare the callback's effects. **(call)**
-- **`lazy` and `seq`** bodies must be pure. A `lazy` body must end. A `seq` may be endless, so
+- **`lazy` and `seq`** bodies must be pure. A `lazy` body must end. A `seq` may be endless, and a
+  recursive call inside its body needs no measure, so
   anything that runs one (`for`, `take`, `toList`, `each`) has the effect `diverge`. **(call)**
 - Isoline can enforce part of this at run time, for a whole program and not per function. It always
   grants clocks and random numbers.
@@ -441,8 +466,9 @@ let gcd (a: i64) (b: i64): i64
 - `for` over a list or range always ends and needs no `decreases`.
 - Recursive functions carry `decreases` in the signature. The compiler finds it by itself for
   structural recursion on lists and unions and for a parameter counting down to a bound.
-- A measure is an integer expression that must be proven to be at least 0 and to shrink, or a list or
-  union value of which only a part is passed on. **(call)**
+- A measure is an integer expression that must be proven to be at least 0 and to shrink, a list or union
+  value of which only a part is passed on, or a tuple of these where the first that changes must shrink.
+  **(call)**
 - Mutual recursion needs a `decreases` on each function, over the same measure. **(call)**
 - Inside its own body, a recursive function used as a value counts as a function that may only be given
   arguments with a smaller measure. In `items |> map depth`, the elements are parts of `items`, so
@@ -486,6 +512,15 @@ run when memory or stack runs out or the process is killed; open files are then 
 or the system. The Isoline port implements the first group with WebAssembly exceptions, since a trap
 skips cleanup; for Ctrl-C, the running program checks a flag and throws. **(call)**
 
+- A `finally` block may run at any point of its `try`. It is therefore checked knowing only what held
+  before the `try`, and nothing about any `let mut` or `ref` written inside it.
+- An error during cleanup never replaces the failed check, `exit` or Ctrl-C that is under way; it is
+  printed. Ctrl-C during cleanup prints a warning, and the next one abandons cleanup.
+- Defining a name again at the prompt affects later commands only. Functions already defined keep the old
+  definition, against which they were checked.
+
+**(call: all three)**
+
 ### New syntax
 
 New: `uses`, `requires`, `ensures`, `decreases`, `invariant`, `assert`, `assume … because`, `where`
@@ -497,7 +532,8 @@ the number type names. The new words are reserved only in the positions describe
 
 A new command that checks files without running them, and replaces today's `endo --check` flag at the
 switch. It prints errors, then a report of every `assume`, `let manual`, float check, and
-declared or inferred `process` or `diverge`. `--forbid assume` turns the first into an error, for use in CI.
+declared or inferred `process` or `diverge`. `--forbid assume` turns the first into an error, for use in CI. The report includes imported files, `.endoi` files mark contracts that rest on an
+`assume`, and `--json` gives output for tools and agents.
 Until verification lands, it also counts the duties not yet proven, says that nothing was verified,
 and succeeds if there are no other errors. Afterwards it fails on anything unproven. A project file for such settings
 is designed with verification, which needs one to pin the solver. **(call: the details)**
@@ -517,31 +553,44 @@ starting point, including what that session asked for: **(call)**
 - **Names** are resolved to a local, parameter, top-level binding, import or built-in.
 - **Types:** one for every expression, with number sizes. Types can contain expressions, so level 2 can be
   added later.
-- **Functions** take all parameters at once; partial application is a node of its own. Direct calls,
-  calls through a function value and tail calls are told apart. Each lambda and nested function lists what
+- **Functions** state how many parameters their definition has. A direct call gives exactly that many;
+  partial application and applying a result to further arguments are nodes of their own. A call through a
+  function value lists its arguments, and generated code compares the counts. Tail calls are marked. Each lambda and nested function lists what
   it captures.
 - **Generics** stay generic. Each call lists its type arguments, and the port decides whether to
   specialise.
+- **Early exit:** `?` and failing command statements become a node that leaves the function, passing
+  through the cleanup of the scopes in between.
 - **Cleanup:** each scope lists what `let use` closes; `finally` is a node.
 - **Top-level bindings** say whether they are mutable and whether they outlive a prompt command.
 - **One tree per file**, referring to imports by module and name.
 - **Contracts, effects, invariants and measures** as written or inferred.
 - **Source locations** throughout.
+- **Meaning**, not only shape: evaluation order, and how values are printed.
 - **Commands** (from 1.2) and prompt-only constructs (stage 4) are added as new nodes.
 - **A text form** that can be written by hand and is validated when read, so the port can write tests
   before the checker exists.
 
-**Proof marks.** Each place that needs a proof has a mark with a stable number. Whether it is proven is
-kept in a separate table, because the checker does not know. The port emits a runtime check for each mark
-not listed as proven, and a failure names its mark and location. The closed list of kinds:
+**Proof marks.** Each place that needs a proof has a mark with a number that is unique in its file. Whether
+it is proven is kept in a separate table, because the checker does not know. A mark is *open*, *proven*,
+or *proven but keep the check*, for clauses that rest on something unproven. The port emits a runtime check
+for all but the second, and a failure names its file, mark and location. The closed list of kinds:
 
 | From | Marks |
 |---|---|
-| 1.1 | integer overflow, division by zero, index, narrowing, shift amount, `unreachable` |
+| 1.1 | integer overflow, division by zero, index, narrowing, shift amount, negative exponent, `unreachable` |
 | 1.3 | `requires` at a call, `ensures`, type condition, value parameter mismatch, stricter function argument, `invariant`, `assert`, measure, `assume` (never proven), clause that makes no sense by itself |
 
 **The built-in catalogue** lists every built-in the checker accepts, and the port implements exactly that:
-names and plain types in 1.1, commands and effects in 1.2, contracts in 1.3.
+names and plain types in 1.1, commands and effects in 1.2, contracts in 1.3. An entry can be marked as
+working for any integer type; each call then names the type it uses.
+
+**Library functions such as `map` and `length` are written in Endo**, and that source is their only
+definition: the catalogue entry, the contract and the solver's view come from it, and the contract is
+proven instead of trusted. The solver needs a simple recursive definition. Where a faster one is wanted, the
+library has both, and the fast one's `ensures` says that it equals the simple one. This project owns
+signatures, contracts and simple definitions; the port owns fast versions, WebAssembly text and functions
+that reach the system. Until verification exists, these contracts are not shown as proven. **(call)**
 
 Later changes to the tree or the catalogue go through pull requests of their own that both sessions agree
 to.
@@ -576,8 +625,8 @@ class Solver
 - **Checking and running are separate.** `endo check` runs the solver and fails on anything
   unproven. Running a file never starts the solver: it uses saved results, and keeps a runtime check
   for everything else. Type, effect and exhaustiveness errors always prevent running.
-- Results are saved, keyed by obligation, solver identity and limits. Someone who can edit them can
-  fake a proof, so CI runs `endo check --fresh`, which ignores them. **(call)**
+- Results are saved, keyed by obligation, solver identity and limits. They live in the
+  user's cache folder and are never read from a project. Someone who can edit them can fake a proof, so CI runs `endo check --fresh`, which ignores them. **(call)**
 - Endo ships one fixed Z3 version (MIT licence). The decision under Approaches justifies this new
   dependency.
 - Tests inject a scripted fake solver; a smaller set runs against the real one.
@@ -604,14 +653,17 @@ functions in the style of `examples/`, and deliberately wrong versions. Findings
   input. The adapter uses the second form.
 - Simple questions took about 10 to 30 ms, including starting Z3. A product of three sums took 2 s.
 - **Z3's own step limit is not enough.** One question ran past it until it was killed. The adapter also
-  needs a hard time limit, which counts as `Unknown`.
-- A quantified fact about all elements of a list worked for simple cases, but gave "unknown" for wrong
-  code in a later probe. This is why facts about elements live in the element type.
+  needs a hard time limit. Reaching it counts as `Unknown`, is reported as a time limit, and is not
+  saved, because it depends on the machine.
+- A quantified fact about all elements of a list worked for simple cases, but one later probe gave
+  "unknown" for wrong code. This is why facts about elements live in the element type.
 - **Contradictory conditions prove anything.** `requires n > 5 && n < 3` made every claim in the
   function hold. `endo check` therefore reports a `requires`, type condition or `assume` that can never
-  be true as an error. If the solver cannot tell, that is a warning. **(call)**
+  be true as an error, looking at all conditions of a function together. If the solver cannot tell, that is a warning. **(call)**
 - Plain accumulators, as in `factorial` and `fib` in `examples/recursion.endo`, do need a bound or a
   `checked…` operation, as expected.
+
+- A long list needed as a counterexample, such as one of 1,000 elements, also gives "unknown".
 
 Not tried: strings, floats, unions, generic lists, function arguments with conditions, and questions as
 large as real functions produce.
@@ -625,7 +677,10 @@ Separate projects, each with its own plan.
 1. **Strict front end (this project)**, as three plans:
    1. The tree's interface document, then the tree with its text form, merged first and on their own;
       then parser, plain types, number sizes and their proof marks, exhaustiveness, visibility,
-      `endo check`, a checker-only mode in endo-test, and the plain-type catalogue.
+      `endo check`, a checker-only mode in endo-test, and the plain-type catalogue. The parser reads the
+      whole strict grammar from the start. What 1.1 does not check yet (effects, commands, contracts,
+      `where`) is kept in the tree and reported as "not checked yet". Named types with `where` are a layer
+      over plain types, so 1.1 infers with plain types only.
    2. Effects, commands and pipelines, and the built-in catalogue.
    3. Contracts, dependent types, lemmas, measures and proof marks; the formatter; new documentation.
 2. **Isoline port (parallel session, own design).** Generates code from the typed tree, implements the
@@ -662,10 +717,9 @@ The full promise, "cannot crash", holds for a file that `endo check` accepts onc
 
 The strict parser and its syntax tree are new and free of CoreVM types. The existing ones hold CoreVM
 types, and new node kinds in the existing tree would force changes to the code generator, which is off
-limits. The lexer may be shared. **(call)** Beyond that:
+limits. The lexer may be shared. A CMake target of its own, which does not link CoreVM, enforces this. **(call)**
+Beyond that:
 
 - The data structures of the typed tree and the representation of effects.
 - The exhaustiveness algorithm and error wording.
-- Where the CoreVM-free descriptions of built-in functions live. Today's tables use CoreVM types;
-  avoid keeping two hand-written lists longer than necessary.
 - How stage 1 is split into reviewable pull requests. The main branch must stay green throughout.
