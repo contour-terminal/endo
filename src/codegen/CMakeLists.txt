@@ -1,0 +1,26 @@
+# The code generator, which turns checked files into WebAssembly modules for Isoline. So far the builders it
+# assembles modules with. endo itself does not link it yet, so it exists only with ENDO_TESTING, like Isoline.
+if(ENDO_TESTING)
+    add_library(endo-codegen STATIC
+        FunctionBuilder.cpp
+        FunctionBuilder.hpp
+        ModuleBuilder.cpp
+        ModuleBuilder.hpp
+        RuntimeTypes.cpp
+        RuntimeTypes.hpp
+    )
+    target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(endo-codegen PUBLIC isoline::core)
+    enable_sanitizers(endo-codegen)
+    enable_clang_tidy(endo-codegen)
+
+    add_executable(test-endo-codegen
+        ../runtime/test_main.cpp
+        Builder_test.cpp
+    )
+    target_link_libraries(test-endo-codegen endo-codegen endo-runtime core::testing Catch2::Catch2)
+    add_test(NAME test-endo-codegen COMMAND test-endo-codegen)
+    enable_sanitizers(test-endo-codegen)
+    enable_clang_tidy(test-endo-codegen)
+    enable_static_linking(test-endo-codegen)
+endif()
