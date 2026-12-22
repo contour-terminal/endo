@@ -243,9 +243,7 @@ Each is a pull request there, with tests, before Endo depends on it:
 1. Copy bytes between a host buffer and a byte array in one call, both ways, and create an array from a buffer.
 2. For the playground: a library with the module model and the encoder but without the engines, which builds with
    Emscripten. Today the encoder is part of the library that holds the engines.
-3. The byte offset the encoder gave each instruction, for the debugger. The encoder tracks this for branch hints
-   already, but does not return it.
-4. Only if measurements ask for it: unloading instances.
+3. Only if measurements ask for it: unloading instances.
 
 ## Building
 
@@ -266,8 +264,9 @@ Each is a pull request there, with tests, before Endo depends on it:
   - Endo keeps a debug adapter of its own, built on the debugging interface that isoline#17 is adding (`isoline::debug`).
     That covers breakpoints, stepping, pause, call stack, locals and calling functions while stopped.
   - A debug session runs on Isoline's fast interpreter, whatever engine Endo uses otherwise.
-  - The interface knows functions and byte offsets, not files or lines. The code generator therefore records source
-    positions and local names from the start, and maps them to byte offsets after encoding.
+  - The interface knows functions and byte offsets, not files or lines. The code generator therefore records the source
+    position of each instruction, by function and instruction index, and the names of locals from the start. Isoline
+    turns the index into an offset once the module is loaded.
   - If isoline#17 is not usable when this work starts, the code generator produces debug versions of programs
     instead, which call the debugger before each source line.
   - Like the playground, it should be ready at the switch but does not hold it up.
