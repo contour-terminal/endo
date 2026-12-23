@@ -107,7 +107,7 @@ struct PromptSession::State
         messages { host, colorsOf(parts.tty, services.environment) },
         frontEnd { frontend::Catalogue::builtIn(), services.files, parts.moduleFolders },
         trees { engine::treesOf(frontEnd) },
-        history { services.files },
+        history { services.files, parts.variables },
         shellCommands { {
             .history = history,
             .bindings = bindings,
@@ -141,6 +141,9 @@ struct PromptSession::State
         services.noteInterrupt = &engine::notePress;
         services.jobs = &jobs;
         services.promptCommands = &shellCommands;
+        // Now, since the file is written as a whole after a line: what is not known here would be lost.
+        if (use == Use::Typed)
+            history.load();
     }
 
     /// Runs something from which no exception may come out. It shows why there was one.
@@ -307,7 +310,6 @@ History const& PromptSession::history() const noexcept
 std::optional<int> PromptSession::start()
 {
     return _state->guarded(std::optional<int> {}, [this] {
-        _state->history.load();
         _state->history.autoImportIfEmpty();
         auto const exitCode = _state->sessionFiles->start(*_state->lines);
         std::ignore = _state->host.flush();
