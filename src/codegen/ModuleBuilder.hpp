@@ -2,10 +2,12 @@
 #pragma once
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,7 +38,16 @@ namespace endo::codegen
 /// writes bodies. So functions, globals and tags are named by references of this builder's own, in any order,
 /// and become indices in finish(). A reference is valid only for the builder that made it.
 ///
-/// Names must be valid UTF-8. Every mistake in using it throws BuilderMisuse.
+/// A mistake in using it throws BuilderMisuse, except for these:
+/// - A reference of another builder is noticed only if this one has not made as many. A Label or a Local of
+///   another function always is.
+/// - A type is checked where it has to be a function type (functions, imports, tags), but not where an
+///   instruction needs a struct or an array.
+/// - What the operand stack holds, which globals an initial value may read, and that a local without a
+/// default
+///   value is set before it is read.
+///
+/// All but the first are left to Isoline, which refuses to load such a module.
 class ModuleBuilder
 {
   public:
@@ -110,6 +121,11 @@ class ModuleBuilder
     /// @param type The function type whose parameters are the exception's payload.
     /// @return Its reference.
     [[nodiscard]] TagRef addTag(TypeRef type);
+
+    /// Adds a data segment, from which `array.new_data` makes arrays.
+    /// @param bytes Its content.
+    /// @return Its reference.
+    [[nodiscard]] DataRef addData(std::span<std::byte const> bytes);
 
     // ---- Exports
 
@@ -226,6 +242,7 @@ class ModuleBuilder
 
     wasm::Module _module; ///< The module so far. Until finish(), references stand where indices will.
     std::map<std::vector<wasm::SubType>, uint32_t> _groups; ///< The first type of each group, by its content.
+    std::set<std::string, std::less<>> _exportNames;        ///< The names exported so far.
     std::map<ImportKey, uint32_t> _imports;                 ///< The references of the imports.
     IndexSpace _functionSpace;                              ///< The functions.
     IndexSpace _globalSpace;                                ///< The globals.

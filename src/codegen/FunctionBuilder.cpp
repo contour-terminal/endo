@@ -6,6 +6,7 @@
 #include <ranges>
 
 #include <codegen/FunctionBuilder.hpp>
+#include <isoline/binary/ByteReader.hpp>
 
 namespace endo::codegen
 {
@@ -23,6 +24,14 @@ namespace
             throw BuilderMisuse { std::format("{} cannot be emitted with {}", info.text, given) };
     }
 
+    /// Checks that @p type, which @p opcode is to be emitted with, is a reference type.
+    void requireReference(wasm::Opcode opcode, wasm::ValueType const& type)
+    {
+        if (type.kind != wasm::ValueKind::Ref)
+            throw BuilderMisuse { std::format("{} cannot be emitted with a type that is no reference",
+                                              wasm::opcodeInfo(opcode).text) };
+    }
+
     /// The index a side table's next entry gets.
     template <typename Entry>
     uint32_t nextIndex(std::vector<Entry> const& entries)
@@ -31,9 +40,15 @@ namespace
     }
 } // namespace
 
+void detail::requireUtf8(std::string_view name)
+{
+    if (!wasm::isValidUtf8(std::as_bytes(std::span { name })))
+        throw BuilderMisuse { "a name is not valid UTF-8" };
+}
+
 // ---- RangeScope and Temporary
 
-RangeScope::RangeScope(ExpressionBuilder& builder, SourceRange range) noexcept:
+RangeScope::RangeScope(ExpressionBuilder& builder, typedtree::SourceRange range) noexcept:
     _builder { builder }, _previous { std::exchange(builder._range, range) }
 {
 }
@@ -46,7 +61,10 @@ RangeScope::~RangeScope()
 Temporary::~Temporary()
 {
     if (_function != nullptr)
-        _function->_freeLocals[_type].push_back(_local);
+    {
+        _function->_loans.erase(_local._index);
+        _function->_freeLocals[_type].push_back(_local._index);
+    }
 }
 
 // ---- ExpressionBuilder
@@ -113,11 +131,15 @@ void ExpressionBuilder::emit(wasm::Opcode opcode, TypeRef destination, TypeRef s
     append({ .opcode = opcode, .a = std::to_underlying(destination), .b = std::to_underlying(source) });
 }
 
+void ExpressionBuilder::emit(wasm::Opcode opcode, TypeRef type, DataRef data)
+{
+    requireImmediate(opcode, wasm::ImmediateKind::TypeData, "a type and a data segment");
+    append({ .opcode = opcode, .a = std::to_underlying(type), .b = std::to_underlying(data) });
+}
+
 void ExpressionBuilder::emit(wasm::Opcode opcode, wasm::ValueType type)
 {
-    if (type.kind != wasm::ValueKind::Ref)
-        throw BuilderMisuse { std::format("{} cannot be emitted with a type that is no reference",
-                                          wasm::opcodeInfo(opcode).text) };
+    requireReference(opcode, type);
     if (type.nullable == wasm::Nullable::No)
         requireImmediate(opcode, wasm::ImmediateKind::HeapTypeNonNull, "a reference type without null");
     else if (opcode != wasm::Opcode::RefNull)
@@ -157,6 +179,14 @@ FunctionBuilder::FunctionBuilder(FunctionRef self,
     _resultCount { signature.results.size() },
     _name { name }
 {
+    detail::requireUtf8(name);
+}
+
+void FunctionBuilder::leaveEmpty()
+{
+    if (_resultCount != 0)
+        throw BuilderMisuse { std::format("{} has results, so its body cannot be empty", described()) };
+    _emptiness = Emptiness::Intended;
 }
 
 Local FunctionBuilder::parameter(uint32_t index) const
@@ -181,14 +211,17 @@ Temporary FunctionBuilder::temporary(wasm::ValueType type)
 {
     auto& free = _freeLocals[type];
     if (free.empty())
-        return Temporary { *this, local(type), type };
-    auto const reused = free.back();
+        free.push_back(local(type)._index);
+    auto const index = free.back();
     free.pop_back();
-    return Temporary { *this, reused, type };
+    auto const loan = ++_loanCount;
+    _loans.emplace(index, loan);
+    return Temporary { *this, Local { *this, index, loan }, type };
 }
 
 void FunctionBuilder::setName(Local local, std::string_view name)
 {
+    detail::requireUtf8(name);
     auto const index = indexOf(local);
     if (name.empty())
         _localNames.erase(index);
@@ -219,6 +252,8 @@ void FunctionBuilder::emit(wasm::Opcode opcode, Label target)
 void FunctionBuilder::emit(wasm::Opcode opcode, Label target, wasm::ValueType from, wasm::ValueType to)
 {
     requireImmediate(opcode, wasm::ImmediateKind::CastBranch, "a label and two types");
+    requireReference(opcode, from);
+    requireReference(opcode, to);
     auto instruction = wasm::Instruction { .opcode = opcode, .a = depthOf(target), .type = to };
     instruction.packCastSource(from);
     append(instruction);
@@ -291,6 +326,12 @@ void FunctionBuilder::close()
         instructions()[*construct.elseIndex].endIndex = end;
 }
 
+void FunctionBuilder::closeFailed()
+{
+    _completeness = Completeness::Incomplete;
+    close();
+}
+
 uint32_t FunctionBuilder::depthOf(Label label) const
 {
     if (label._function != this)
@@ -313,14 +354,24 @@ void FunctionBuilder::requireComplete() const
     if (!_open.empty())
         throw BuilderMisuse { std::format("finish() was called while a construct of {} is still open",
                                           described()) };
-    if (_resultCount != 0 && ranges().empty())
-        throw BuilderMisuse { std::format("{} has no body", described()) };
+    if (_completeness == Completeness::Incomplete)
+        throw BuilderMisuse { std::format("a body of {} reported an error, so code is missing",
+                                          described()) };
+    if (_emptiness == Emptiness::Unintended && ranges().empty())
+        throw BuilderMisuse { std::format("{} has no body; leaveEmpty() is for one that needs none",
+                                          described()) };
+    if (_emptiness == Emptiness::Intended && !ranges().empty())
+        throw BuilderMisuse { std::format("{} was to stay empty but has a body", described()) };
 }
 
 uint32_t FunctionBuilder::indexOf(Local local) const
 {
     if (local._function != this)
         throw BuilderMisuse { std::format("{} was given a local of another function", described()) };
+    auto const loan = _loans.find(local._index);
+    if (local._loan != (loan != _loans.end() ? loan->second : Local::NotLent))
+        throw BuilderMisuse { std::format("{} was given a temporary local that was handed back",
+                                          described()) };
     return local._index;
 }
 

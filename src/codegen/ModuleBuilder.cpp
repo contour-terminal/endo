@@ -6,7 +6,6 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
-#include <set>
 
 #include <codegen/ModuleBuilder.hpp>
 #include <isoline/binary/NameSection.hpp>
@@ -126,6 +125,8 @@ TagRef ModuleBuilder::importTag(std::string_view module, std::string_view name, 
 uint32_t ModuleBuilder::import(IndexSpace& space, ImportKey key)
 {
     requireOpen();
+    detail::requireUtf8(key.module);
+    detail::requireUtf8(key.name);
     if (auto const known = _imports.find(key); known != _imports.end())
         return known->second;
 
@@ -180,6 +181,15 @@ TagRef ModuleBuilder::addTag(TypeRef type)
     return TagRef { _tagSpace.add(Origin::Defined) };
 }
 
+DataRef ModuleBuilder::addData(std::span<std::byte const> bytes)
+{
+    requireOpen();
+    auto segment = wasm::DataSegment {};
+    segment.bytes.assign(bytes.begin(), bytes.end());
+    _module.data.push_back(std::move(segment));
+    return DataRef { static_cast<uint32_t>(_module.data.size() - 1) };
+}
+
 // ---- Exports
 
 void ModuleBuilder::exportAs(std::string_view name, FunctionRef function)
@@ -200,6 +210,9 @@ void ModuleBuilder::exportAs(std::string_view name, TagRef tag)
 void ModuleBuilder::addExport(std::string_view name, wasm::ExternKind kind, uint32_t number)
 {
     requireOpen();
+    detail::requireUtf8(name);
+    if (!_exportNames.emplace(name).second)
+        throw BuilderMisuse { std::format("a module exports {} twice", name) };
     _module.exports.push_back(wasm::Export { .name = std::string { name }, .kind = kind, .index = number });
 }
 
@@ -232,6 +245,8 @@ wasm::Module ModuleBuilder::finish()
     for (auto& exported: _module.exports)
         exported.index = spaceOf(exported.kind).indexOf(exported.index);
     declareReferencedFunctions();
+    if (wasm::codeNamesDataSegment(_module))
+        _module.dataCount = static_cast<uint32_t>(_module.data.size());
     addNameSection();
     return std::move(_module);
 }
@@ -270,8 +285,13 @@ ModuleBuilder::IndexSpace const* ModuleBuilder::spaceNamedBy(wasm::ImmediateKind
 void ModuleBuilder::resolve(std::span<wasm::Instruction> instructions) const
 {
     for (auto& instruction: instructions)
-        if (auto const* const space = spaceNamedBy(wasm::opcodeInfo(instruction.opcode).immediate))
+    {
+        auto const immediate = wasm::opcodeInfo(instruction.opcode).immediate;
+        if (auto const* const space = spaceNamedBy(immediate))
             instruction.a = space->indexOf(instruction.a);
+        if (immediate == wasm::ImmediateKind::TypeData && instruction.b >= _module.data.size())
+            throw BuilderMisuse { "a module was given a data segment of another module" };
+    }
 }
 
 void ModuleBuilder::declareReferencedFunctions()

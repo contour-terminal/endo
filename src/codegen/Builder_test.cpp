@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -16,6 +17,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -35,6 +37,7 @@
 #include <isoline/binary/Types.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/TestEngine.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace api = isoline::api;
 
@@ -42,6 +45,7 @@ using namespace endo::codegen;
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::MessageMatches;
+using endo::typedtree::SourceRange;
 using wasm::I32;
 using wasm::I64;
 using wasm::Opcode;
@@ -148,11 +152,11 @@ std::array<wasm::SubType, 2> cellGroup()
     };
 }
 
-/// Exports `f`, which sums up the odd numbers from its parameter down to 1.
-void addOddSum(ModuleBuilder& module)
+/// Exports a function that sums up the odd numbers from its parameter down to 1.
+void addOddSum(ModuleBuilder& module, std::string_view name = "f")
 {
     auto& f = module.addFunction(module.internType(numbersToNumber(1)), "oddSum");
-    module.exportAs("f", f.ref());
+    module.exportAs(name, f.ref());
     auto const n = f.parameter(0);
     f.setName(n, "n");
     auto const sum = f.local(I32, "sum");
@@ -184,13 +188,13 @@ void addOddSum(ModuleBuilder& module)
     f.emit(Opcode::Unreachable);
 }
 
-/// Exports `f`, which throws its parameter if it is not 0 and catches it again. Returns 100 if nothing was
-/// thrown, by a branch out of the `try_table`; else the number thrown plus 1.
-void addThrowAndCatch(ModuleBuilder& module)
+/// Exports a function that throws its parameter if it is not 0 and catches it again. Returns 100 if nothing
+/// was thrown, by a branch out of the `try_table`; else the number thrown plus 1.
+void addThrowAndCatch(ModuleBuilder& module, std::string_view name = "f")
 {
     auto const tag = module.addTag(module.internType(wasm::FuncType { .params = { I32 }, .results = {} }));
     auto& f = module.addFunction(module.internType(numbersToNumber(1)));
-    module.exportAs("f", f.ref());
+    module.exportAs(name, f.ref());
     f.block(I32, [&](Label done) {
         f.block(I32, [&](Label caught) {
             f.tryTable({}, { catchTag(tag, caught) }, [&] {
@@ -209,12 +213,12 @@ void addThrowAndCatch(ModuleBuilder& module)
     });
 }
 
-/// Exports `f`: 10, 20 or 30 for the parameters 0, 1 and any other, with 1 added if it is above 1 or 2 if
-/// not.
-void addChoices(ModuleBuilder& module)
+/// Exports a function that returns 10, 20 or 30 for the parameters 0, 1 and any other, with 1 added if it is
+/// above 1 or 2 if not.
+void addChoices(ModuleBuilder& module, std::string_view name = "f")
 {
     auto& f = module.addFunction(module.internType(numbersToNumber(1)));
-    module.exportAs("f", f.ref());
+    module.exportAs(name, f.ref());
     auto const n = f.parameter(0);
     auto const result = f.local(I32);
     auto const set = [&](int32_t value) {
@@ -252,6 +256,19 @@ wasm::NameSection namesOf(wasm::Module const& module)
     auto names = wasm::decodeNameSection(section->bytes);
     REQUIRE(names.has_value());
     return *std::move(names);
+}
+
+/// Checks that @p action throws BuilderMisuse with a message that contains @p part.
+void throwsMisuse(auto const& action, std::string const& part)
+{
+    CHECK_THROWS_MATCHES(action(), BuilderMisuse, MessageMatches(ContainsSubstring(part)));
+}
+
+/// An array type with elements of @p storage that can be set.
+wasm::SubType arrayOf(wasm::StorageType storage)
+{
+    return wasm::SubType { .composite = wasm::ArrayType {
+                               .element = { .storage = storage, .mutability = wasm::Mutability::Var } } };
 }
 
 } // namespace
@@ -364,9 +381,9 @@ TEST_CASE("Builder.branches_on_references")
 TEST_CASE("Builder.side_data_is_what_the_decoder_finds")
 {
     auto module = ModuleBuilder {};
-    addOddSum(module);
-    addThrowAndCatch(module);
-    addChoices(module);
+    addOddSum(module, "oddSum");
+    addThrowAndCatch(module, "throwAndCatch");
+    addChoices(module, "choices");
     auto const built = module.finish();
     auto const decoded = wasm::decodeModule(wasm::encodeModule(built), isoline::FeatureSet::wasm3());
     REQUIRE(decoded.has_value());
@@ -411,9 +428,9 @@ TEST_CASE("Builder.interns_types")
 
 TEST_CASE("Builder.instructions_have_the_range_set_last")
 {
-    constexpr auto First = SourceRange { .startLine = 1, .startColumn = 2, .endLine = 3, .endColumn = 4 };
-    constexpr auto Second = SourceRange { .startLine = 5, .startColumn = 6, .endLine = 7, .endColumn = 8 };
-    constexpr auto Third = SourceRange { .startLine = 9, .startColumn = 1, .endLine = 9, .endColumn = 2 };
+    constexpr auto First = SourceRange { .line = 1, .column = 2, .endLine = 3, .endColumn = 4 };
+    constexpr auto Second = SourceRange { .line = 5, .column = 6, .endLine = 7, .endColumn = 8 };
+    constexpr auto Third = SourceRange { .line = 9, .column = 1, .endLine = 9, .endColumn = 2 };
 
     auto machine = Machine { eachEngine() };
     auto module = ModuleBuilder {};
@@ -648,26 +665,58 @@ TEST_CASE("Builder.bodies_can_fail")
     };
 
     auto module = ModuleBuilder {};
-    auto& f = module.addFunction(module.internType(wasm::FuncType {}));
-    CHECK(f.block({}, succeed).has_value());
-    CHECK(f.block({}, fail).error() == "no");
-    CHECK(f.loop({}, fail).error() == "no");
-    CHECK(f.tryTable({}, {}, fail).error() == "no");
-    CHECK(f.ifThen(fail).error() == "no");
-    CHECK(f.ifElse({}, succeed, succeed).has_value());
-    CHECK(f.ifElse({}, succeed, fail).error() == "no");
-    auto otherwiseWritten = 0;
-    CHECK(f.ifElse({},
-                   fail,
-                   [&] {
-                       ++otherwiseWritten;
-                       return Outcome {};
-                   })
-              .error()
-          == "no");
-    CHECK(otherwiseWritten == 0);
-    // Everything was closed: a construct left open would throw here.
-    CHECK_NOTHROW(static_cast<void>(module.finish()));
+    auto& f = module.addFunction(module.internType(wasm::FuncType {}), "f");
+
+    SECTION("success")
+    {
+        CHECK(f.block({}, succeed).has_value());
+        CHECK(f.loop({}, succeed).has_value());
+        CHECK(f.tryTable({}, {}, succeed).has_value());
+        f.constI32(1);
+        CHECK(f.ifThen(succeed).has_value());
+        f.constI32(1);
+        CHECK(f.ifElse({}, succeed, succeed).has_value());
+        CHECK_NOTHROW(static_cast<void>(module.finish()));
+    }
+    SECTION("an error comes back, and the module cannot be finished")
+    {
+        SECTION("block")
+        {
+            CHECK(f.block({}, fail).error() == "no");
+        }
+        SECTION("loop")
+        {
+            CHECK(f.loop({}, fail).error() == "no");
+        }
+        SECTION("tryTable")
+        {
+            CHECK(f.tryTable({}, {}, fail).error() == "no");
+        }
+        SECTION("ifThen")
+        {
+            CHECK(f.ifThen(fail).error() == "no");
+        }
+        SECTION("ifElse, first part")
+        {
+            auto otherwiseWritten = 0;
+            auto const otherwise = [&] {
+                ++otherwiseWritten;
+                return Outcome {};
+            };
+            CHECK(f.ifElse({}, fail, otherwise).error() == "no");
+            CHECK(otherwiseWritten == 0);
+        }
+        SECTION("ifElse, second part")
+        {
+            CHECK(f.ifElse({}, succeed, fail).error() == "no");
+        }
+        SECTION("dropped inside another body")
+        {
+            f.block({}, [&] { [[maybe_unused]] auto const dropped = f.block({}, fail); });
+        }
+        // Names the error, not a construct left open: everything was closed.
+        throwsMisuse([&] { static_cast<void>(module.finish()); }, "a body of f reported an error");
+    }
 }
 
 TEST_CASE("Builder.misuse")
@@ -676,10 +725,6 @@ TEST_CASE("Builder.misuse")
     auto const type = module.internType(numbersToNumber(1));
     auto& f = module.addFunction(type, "f");
     auto& g = module.addFunction(type, "g");
-    auto const throwsMisuse = [](auto const& action, std::string const& part) {
-        CHECK_THROWS_MATCHES(action(), BuilderMisuse, MessageMatches(ContainsSubstring(part)));
-    };
-
     SECTION("a label outside its construct")
     {
         auto escaped = std::optional<Label> {};
@@ -709,6 +754,65 @@ TEST_CASE("Builder.misuse")
     SECTION("a function without a body")
     {
         throwsMisuse([&] { static_cast<void>(module.finish()); }, "f has no body");
+    }
+    SECTION("a function without results and without a body")
+    {
+        f.constI32(1);
+        g.constI32(1);
+        static_cast<void>(module.addFunction(module.internType(wasm::FuncType {}), "h"));
+        throwsMisuse([&] { static_cast<void>(module.finish()); }, "h has no body");
+    }
+    SECTION("an empty body that is none")
+    {
+        throwsMisuse([&] { f.leaveEmpty(); }, "f has results");
+        f.constI32(1);
+        g.constI32(1);
+        auto& h = module.addFunction(module.internType(wasm::FuncType {}), "h");
+        h.leaveEmpty();
+        h.emit(Opcode::Nop);
+        throwsMisuse([&] { static_cast<void>(module.finish()); }, "h was to stay empty");
+    }
+    SECTION("a temporary local after it was handed back")
+    {
+        // Taking the local from a temporary that nobody keeps does not even compile.
+        STATIC_CHECK(std::is_convertible_v<Temporary const&, Local>);
+        STATIC_CHECK_FALSE(std::is_convertible_v<Temporary, Local>);
+        STATIC_CHECK_FALSE(std::is_convertible_v<Temporary const, Local>);
+
+        auto copy = std::optional<Local> {};
+        {
+            auto const lent = f.temporary(I32);
+            copy = lent;
+            CHECK_NOTHROW(f.emit(Opcode::LocalGet, *copy));
+        }
+        throwsMisuse([&] { f.emit(Opcode::LocalGet, *copy); }, "handed back");
+        auto const again = f.temporary(I32);
+        CHECK_NOTHROW(f.emit(Opcode::LocalGet, again));
+        throwsMisuse([&] { f.emit(Opcode::LocalGet, *copy); }, "handed back");
+    }
+    SECTION("names")
+    {
+        auto const* const broken = "\xff";
+        module.exportAs("f", f.ref());
+        throwsMisuse([&] { module.exportAs("f", g.ref()); }, "exports f twice");
+        throwsMisuse([&] { module.exportAs(broken, g.ref()); }, "UTF-8");
+        throwsMisuse([&] { static_cast<void>(module.importFunction(broken, "f", type)); }, "UTF-8");
+        throwsMisuse([&] { static_cast<void>(module.importGlobal("m", broken, { .type = I32 })); }, "UTF-8");
+        throwsMisuse([&] { static_cast<void>(module.addFunction(type, broken)); }, "UTF-8");
+        throwsMisuse([&] { static_cast<void>(f.local(I32, broken)); }, "UTF-8");
+    }
+    SECTION("a cast between types that are no references")
+    {
+        f.block({}, [&](Label label) {
+            throwsMisuse([&] { f.emit(Opcode::BrOnCast, label, I32, refTo(type)); }, "br_on_cast");
+            throwsMisuse([&] { f.emit(Opcode::BrOnCastFail, label, refTo(type), I32); }, "br_on_cast_fail");
+        });
+    }
+    SECTION("a data segment of another module")
+    {
+        f.emit(Opcode::ArrayNewData, type, DataRef { 0 });
+        g.constI32(1);
+        throwsMisuse([&] { static_cast<void>(module.finish()); }, "another module");
     }
     SECTION("an instruction with the wrong operands")
     {
@@ -846,4 +950,215 @@ TEST_CASE("RuntimeTypes.refuses_what_it_cannot_read")
     CHECK_THROWS_MATCHES(static_cast<void>(runtime->global(module, "enter")),
                          BuilderMisuse,
                          MessageMatches(ContainsSubstring("enter")));
+}
+
+TEST_CASE("Builder.empty_function")
+{
+    auto machine = Machine { eachEngine() };
+    auto module = ModuleBuilder {};
+    auto& nothing = module.addFunction(module.internType(wasm::FuncType {}));
+    nothing.leaveEmpty();
+    auto& f = module.addFunction(module.internType(numbersToNumber(0)));
+    module.exportAs("f", f.ref());
+    f.emit(Opcode::Call, nothing.ref());
+    f.constI32(3);
+    machine.load("m", module);
+    CHECK(machine.call("f") == 3);
+}
+
+TEST_CASE("Builder.exports_what_it_imports_and_defines")
+{
+    auto machine = Machine { eachEngine() };
+
+    auto library = ModuleBuilder {};
+    auto const payload = wasm::FuncType { .params = { I32 }, .results = {} };
+    library.exportAs("tag", library.addTag(library.internType(payload)));
+    library.exportAs("global",
+                     library.addGlobal({ .type = I32 }, [](ExpressionBuilder& e) { e.constI32(1000); }));
+    machine.load("library", library);
+
+    // The imports come last, so that the index of everything defined moves after it was used.
+    auto middle = ModuleBuilder {};
+    auto const tagType = middle.internType(payload);
+    auto const defined = middle.addTag(tagType);
+    auto const own = middle.addGlobal({ .type = I32 }, [](ExpressionBuilder& e) { e.constI32(2000); });
+    middle.exportAs("defined", defined);
+    middle.exportAs("own", own);
+    auto& caught = middle.addFunction(middle.internType(numbersToNumber(0)));
+    middle.exportAs("f", caught.ref());
+    caught.block(I32, [&](Label target) {
+        caught.tryTable({}, { catchTag(defined, target) }, [&] {
+            caught.emit(Opcode::GlobalGet, own);
+            caught.emit(Opcode::Throw, defined);
+        });
+        caught.emit(Opcode::Unreachable);
+    });
+    auto const imported = middle.importTag("library", "tag", tagType);
+    CHECK(middle.importTag("library", "tag", tagType) == imported);
+    auto& throwImported = middle.addFunction(tagType);
+    middle.exportAs("throwImported", throwImported.ref());
+    throwImported.emit(Opcode::LocalGet, throwImported.parameter(0));
+    throwImported.emit(Opcode::Throw, imported);
+    middle.exportAs("imported", imported);
+    middle.exportAs("theirs", middle.importGlobal("library", "global", { .type = I32 }));
+    machine.load("middle", middle);
+    CHECK(machine.call("f") == 2000);
+
+    // Throws 1 with the tag its parameter chooses and adds the global of the same origin to it.
+    auto user = ModuleBuilder {};
+    auto const type = user.internType(payload);
+    auto const definedTag = user.importTag("middle", "defined", type);
+    auto const importedTag = user.importTag("middle", "imported", type);
+    auto& f = user.addFunction(user.internType(numbersToNumber(1)));
+    user.exportAs("f", f.ref());
+    auto const addAndReturn = [&](std::string_view global) {
+        f.emit(Opcode::GlobalGet, user.importGlobal("middle", global, { .type = I32 }));
+        f.emit(Opcode::I32Add);
+        f.emit(Opcode::Return);
+    };
+    f.block(I32, [&](Label onImported) {
+        f.block(I32, [&](Label onDefined) {
+            f.tryTable({}, { catchTag(definedTag, onDefined), catchTag(importedTag, onImported) }, [&] {
+                f.constI32(1);
+                f.emit(Opcode::LocalGet, f.parameter(0));
+                f.ifElse(
+                    type,
+                    [&] { f.emit(Opcode::Throw, definedTag); },
+                    [&] { f.emit(Opcode::Call, user.importFunction("middle", "throwImported", type)); });
+            });
+            f.emit(Opcode::Unreachable);
+        });
+        addAndReturn("own");
+    });
+    addAndReturn("theirs");
+    machine.load("user", user);
+    CHECK(machine.call("f", int32_t { 1 }) == 2001);
+    CHECK(machine.call("f", int32_t { 0 }) == 1001);
+}
+
+TEST_CASE("Builder.arrays")
+{
+    auto machine = Machine { eachEngine() };
+    auto module = ModuleBuilder {};
+    auto const array = module.internType(arrayOf({ .value = I32 }));
+    // Copies {10, 20, 30} from index 1 to index 0 of an array of zeros: {20, 30, 0}.
+    auto& f = module.addFunction(module.internType(numbersToNumber(1)));
+    module.exportAs("f", f.ref());
+    auto const copy = f.local(refOrNullTo(array));
+    f.constI32(3);
+    f.emit(Opcode::ArrayNewDefault, array);
+    f.emit(Opcode::LocalTee, copy);
+    f.constI32(0);
+    f.constI32(10);
+    f.constI32(20);
+    f.constI32(30);
+    f.emit(Opcode::ArrayNewFixed, array, 3);
+    f.constI32(1);
+    f.constI32(2);
+    f.emit(Opcode::ArrayCopy, array, array);
+    f.emit(Opcode::LocalGet, copy);
+    f.emit(Opcode::LocalGet, f.parameter(0));
+    f.emit(Opcode::ArrayGet, array);
+    machine.load("m", module);
+    CHECK(machine.call("f", int32_t { 0 }) == 20);
+    CHECK(machine.call("f", int32_t { 1 }) == 30);
+    CHECK(machine.call("f", int32_t { 2 }) == 0);
+}
+
+TEST_CASE("Builder.array_copy_between_types")
+{
+    // Destination and source differ, so that they cannot be exchanged: only the first can be written to.
+    auto machine = Machine { eachEngine() };
+    auto module = ModuleBuilder {};
+    auto const writable = module.internType(arrayOf({ .value = I32 }));
+    auto const constant = module.internType(
+        wasm::SubType { .composite = wasm::ArrayType { .element = { .storage = { .value = I32 } } } });
+    auto& f = module.addFunction(module.internType(numbersToNumber(0)));
+    module.exportAs("f", f.ref());
+    auto const copy = f.local(refOrNullTo(writable));
+    f.constI32(1);
+    f.emit(Opcode::ArrayNewDefault, writable);
+    f.emit(Opcode::LocalTee, copy);
+    f.constI32(0);
+    f.constI32(8);
+    f.emit(Opcode::ArrayNewFixed, constant, 1);
+    f.constI32(0);
+    f.constI32(1);
+    f.emit(Opcode::ArrayCopy, writable, constant);
+    f.emit(Opcode::LocalGet, copy);
+    f.constI32(0);
+    f.emit(Opcode::ArrayGet, writable);
+    machine.load("m", module);
+    CHECK(machine.call("f") == 8);
+}
+
+TEST_CASE("Builder.floats")
+{
+    static constexpr auto SingleNan = uint32_t { 0x7FC0'0123 };
+    static constexpr auto DoubleNan = uint64_t { 0x7FF8'0000'0000'0456 };
+
+    auto machine = Machine { eachEngine() };
+    auto module = ModuleBuilder {};
+    auto const type = module.internType(numbersToNumber(0));
+    auto const define = [&](std::string_view name, auto const& body) {
+        auto& f = module.addFunction(type);
+        module.exportAs(name, f.ref());
+        body(f);
+    };
+    define("single", [](FunctionBuilder& f) {
+        f.constF32(-2.5F);
+        f.emit(Opcode::I32ReinterpretF32);
+    });
+    define("singleNan", [](FunctionBuilder& f) {
+        f.constF32(std::bit_cast<float>(SingleNan));
+        f.emit(Opcode::I32ReinterpretF32);
+    });
+    define("double", [](FunctionBuilder& f) {
+        f.constF64(-1234.5);
+        f.constF64(2.0);
+        f.emit(Opcode::F64Mul);
+        f.emit(Opcode::I32TruncF64S);
+    });
+    define("doubleNan", [](FunctionBuilder& f) {
+        f.constF64(std::bit_cast<double>(DoubleNan));
+        f.emit(Opcode::I64ReinterpretF64);
+        f.constI64(std::bit_cast<int64_t>(DoubleNan));
+        f.emit(Opcode::I64Eq);
+    });
+    machine.load("m", module);
+    CHECK(machine.call("single") == std::bit_cast<int32_t>(-2.5F));
+    CHECK(machine.call("singleNan") == std::bit_cast<int32_t>(SingleNan));
+    CHECK(machine.call("double") == -2469);
+    CHECK(machine.call("doubleNan") == 1);
+}
+
+TEST_CASE("Builder.string_constant_from_data")
+{
+    constexpr auto Length = 300;
+    auto text = std::string {};
+    for (auto const index: std::views::iota(0, Length))
+        text += static_cast<char>('0' + (index % 75));
+
+    auto machine = Machine { eachEngine() };
+    auto module = ModuleBuilder {};
+    auto const string = module.internType(arrayOf({ .packed = wasm::PackedType::I8 }));
+    auto const other = module.addData(std::as_bytes(std::span { std::string_view { "other" } }));
+    auto const constant = module.addData(std::as_bytes(std::span { text }));
+    CHECK(constant != other);
+
+    auto const type = module.internType(numbersToNumber(1));
+    // The byte of the constant at an index.
+    auto& byteAt = module.addFunction(type);
+    module.exportAs("byteAt", byteAt.ref());
+    byteAt.constI32(0);
+    byteAt.constI32(Length);
+    byteAt.emit(Opcode::ArrayNewData, string, constant);
+    byteAt.emit(Opcode::LocalGet, byteAt.parameter(0));
+    byteAt.emit(Opcode::ArrayGetU, string);
+
+    machine.load("m", module);
+    auto read = std::string {};
+    for (auto const index: std::views::iota(int32_t { 0 }, int32_t { Length }))
+        read += static_cast<char>(machine.call("byteAt", index));
+    CHECK(read == text);
 }

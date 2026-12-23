@@ -10,7 +10,7 @@ if(ENDO_TESTING)
         RuntimeTypes.hpp
     )
     target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-codegen PUBLIC isoline::core)
+    target_link_libraries(endo-codegen PUBLIC endo-typedtree isoline::core)
     enable_sanitizers(endo-codegen)
     enable_clang_tidy(endo-codegen)
 

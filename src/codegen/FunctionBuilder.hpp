@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -20,6 +21,7 @@
 #include <isoline/binary/NameSection.hpp>
 #include <isoline/binary/Opcode.hpp>
 #include <isoline/binary/Types.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::codegen
 {
@@ -49,6 +51,11 @@ enum class TagRef : uint32_t
 {
 };
 
+/// A data segment of a ModuleBuilder's module. Like TypeRef it is also the final index.
+enum class DataRef : uint32_t
+{
+};
+
 /// The type of references to @p type that are never null: `(ref $type)`.
 /// @param type The type referred to.
 /// @return The reference type.
@@ -65,17 +72,6 @@ enum class TagRef : uint32_t
     return wasm::concreteRef(std::to_underlying(type), wasm::Nullable::Yes);
 }
 
-/// Where in a source file something stands. To be replaced by the typed tree's.
-struct SourceRange
-{
-    uint32_t startLine = 0;   ///< The line it starts in.
-    uint32_t startColumn = 0; ///< The column it starts at.
-    uint32_t endLine = 0;     ///< The line it ends in.
-    uint32_t endColumn = 0;   ///< The column it ends at.
-
-    bool operator==(SourceRange const&) const = default;
-};
-
 /// A mistake in the code generator: a builder was used in a way that cannot give a correct module. Never the
 /// fault of the program being compiled. The builders are not usable afterwards.
 class BuilderMisuse: public std::logic_error
@@ -87,18 +83,26 @@ class BuilderMisuse: public std::logic_error
 class FunctionBuilder;
 
 /// A local of a function under construction, parameters included. Only the FunctionBuilder that made it
-/// accepts it.
+/// accepts it, and one taken from a Temporary only until that hands it back.
 class Local
 {
   private:
     friend class FunctionBuilder;
+    friend class Temporary;
 
-    Local(FunctionBuilder const& function, uint32_t index) noexcept: _function { &function }, _index { index }
+    /// The loan of a local that is not lent but belongs to the function's code for good.
+    static constexpr auto NotLent = uint32_t { 0 };
+    /// The loan of a Temporary that was moved from: over from the start.
+    static constexpr auto LoanOver = std::numeric_limits<uint32_t>::max();
+
+    Local(FunctionBuilder const& function, uint32_t index, uint32_t loan = NotLent) noexcept:
+        _function { &function }, _index { index }, _loan { loan }
     {
     }
 
     FunctionBuilder const* _function; ///< The function it belongs to.
     uint32_t _index;                  ///< Its index there, parameters first.
+    uint32_t _loan;                   ///< The number of the loan it was taken from; no number is used twice.
 };
 
 /// Where a branch goes: the end of a block, `if` or `try_table`, or the start of a loop. Valid only while the
@@ -201,7 +205,7 @@ class [[nodiscard]] RangeScope
     /// Sets the range of @p builder until this object is destroyed.
     /// @param builder The builder, which has to outlive this object.
     /// @param range The range.
-    RangeScope(ExpressionBuilder& builder, SourceRange range) noexcept;
+    RangeScope(ExpressionBuilder& builder, typedtree::SourceRange range) noexcept;
 
     RangeScope(RangeScope const&) = delete;
     RangeScope& operator=(RangeScope const&) = delete;
@@ -211,7 +215,7 @@ class [[nodiscard]] RangeScope
 
   private:
     ExpressionBuilder& _builder;
-    SourceRange _previous;
+    typedtree::SourceRange _previous;
 };
 
 /// Writes a sequence of instructions without locals and control flow: the initial value of a global, and the
@@ -231,17 +235,20 @@ class ExpressionBuilder
 
     /// Sets the source range of all following instructions. A construct does not restore it at its end.
     /// @param range The range.
-    void at(SourceRange range) noexcept { _range = range; }
+    void at(typedtree::SourceRange range) noexcept { _range = range; }
 
     /// Sets the source range of the following instructions until the result goes out of scope, which restores
     /// the old one.
     /// @param range The range.
     /// @return The object to keep for as long as the range is to hold.
-    [[nodiscard]] RangeScope within(SourceRange range) noexcept { return RangeScope { *this, range }; }
+    [[nodiscard]] RangeScope within(typedtree::SourceRange range) noexcept
+    {
+        return RangeScope { *this, range };
+    }
 
     /// The source range of every instruction so far, by the instruction's index.
     /// @return The ranges, valid until the next instruction.
-    [[nodiscard]] std::span<SourceRange const> ranges() const noexcept { return _ranges; }
+    [[nodiscard]] std::span<typedtree::SourceRange const> ranges() const noexcept { return _ranges; }
 
     /// Appends an instruction that needs nothing but its operands on the stack, such as `i32.add`.
     /// @param opcode The instruction.
@@ -279,6 +286,12 @@ class ExpressionBuilder
     /// @param destination The type of the array written to.
     /// @param source The type of the array read from.
     void emit(wasm::Opcode opcode, TypeRef destination, TypeRef source);
+
+    /// Appends `array.new_data` or `array.init_data`.
+    /// @param opcode The instruction.
+    /// @param type The type of the array.
+    /// @param data The segment the elements come from.
+    void emit(wasm::Opcode opcode, TypeRef type, DataRef data);
 
     /// Appends an instruction for a reference type: `ref.null`, `ref.test`, `ref.cast` and their forms that
     /// accept null. Whether @p type may be null has to agree with the instruction.
@@ -327,8 +340,8 @@ class ExpressionBuilder
     };
 
     std::vector<wasm::Instruction> _instructions; ///< The instructions; moved out at the end.
-    std::vector<SourceRange> _ranges;             ///< The range of each; stays.
-    SourceRange _range;                           ///< The range of the next one.
+    std::vector<typedtree::SourceRange> _ranges;  ///< The range of each; stays.
+    typedtree::SourceRange _range {};             ///< The range of the next one; all 0 until one is set.
     Stage _stage = Stage::Open;                   ///< Whether more may follow.
 };
 
@@ -345,17 +358,24 @@ class [[nodiscard]] Temporary
     Temporary(Temporary&& other) noexcept:
         _function { std::exchange(other._function, nullptr) }, _local { other._local }, _type { other._type }
     {
+        other._local._loan = Local::LoanOver;
     }
 
     Temporary& operator=(Temporary&&) = delete;
     ~Temporary();
 
-    /// The local. It must not be used once this object is gone: somebody else may have it then.
+    /// The local, for as long as this object holds it. The function refuses copies that outlive the loan.
     /// @return The local.
-    [[nodiscard]] Local local() const noexcept { return _local; }
+    [[nodiscard]] Local local() const& noexcept { return _local; }
+
+    /// Not of an object that nobody keeps: the local would be handed back at once.
+    [[nodiscard]] Local local() const&& = delete;
 
     /// The local, so that this object can stand wherever a local can.
-    operator Local() const noexcept { return _local; }
+    operator Local() const& noexcept { return _local; }
+
+    /// Not of an object that nobody keeps: the local would be handed back at once.
+    operator Local() const&& = delete;
 
   private:
     friend class FunctionBuilder;
@@ -372,6 +392,10 @@ class [[nodiscard]] Temporary
 
 namespace detail
 {
+    /// Checks that @p name is valid UTF-8, as WebAssembly demands of every name.
+    /// @param name The name.
+    void requireUtf8(std::string_view name);
+
     /// Whether a type is `std::expected<void, E>`.
     template <typename Type>
     inline constexpr auto IsFallible = false;
@@ -394,17 +418,21 @@ namespace detail
 } // namespace detail
 
 /// A callable that writes the body of a construct. It takes the construct's Label, or nothing if it does not
-/// need it. It returns nothing, or a `std::expected<void, E>`, which the construct then returns.
+/// need it, and returns nothing.
 template <typename Body>
-concept ConstructBody =
-    (std::invocable<Body const&, Label> || std::invocable<Body const&>)
-    && (std::is_void_v<detail::Outcome<Body>> || detail::IsFallible<detail::Outcome<Body>>);
+concept PlainBody = (std::invocable<Body const&, Label> || std::invocable<Body const&>)
+                    && std::is_void_v<detail::Outcome<Body>>;
+
+/// A PlainBody that can fail: it returns a `std::expected<void, E>`, which the construct returns in turn.
+template <typename Body>
+concept FallibleBody = (std::invocable<Body const&, Label> || std::invocable<Body const&>)
+                       && detail::IsFallible<detail::Outcome<Body>>;
 
 /// The body of a function under construction. Made by ModuleBuilder::addFunction().
 ///
 /// Blocks, loops, `if` and `try_table` take a callable that writes their body, so none can be left open, and
 /// hand it a Label for branches. A body that reports an error with `std::expected` is closed all the same,
-/// but the module is of no use then.
+/// but code is missing then: the module cannot be finished any more.
 class FunctionBuilder: public ExpressionBuilder
 {
   public:
@@ -422,6 +450,10 @@ class FunctionBuilder: public ExpressionBuilder
     /// The function's name for debugging.
     /// @return The name; empty if it has none.
     [[nodiscard]] std::string const& name() const noexcept { return _name; }
+
+    /// Says that this function does nothing, on purpose. Without it, finish() takes a body without
+    /// instructions for a forgotten one.
+    void leaveEmpty();
 
     // ---- Locals
 
@@ -494,9 +526,16 @@ class FunctionBuilder: public ExpressionBuilder
     /// Writes a block. Its label is its end.
     /// @param shape What it takes and leaves.
     /// @param body Writes its body.
+    template <PlainBody Body>
+    void block(BlockShape shape, Body const& body)
+    {
+        construct(open(wasm::Opcode::Block, shape), body);
+    }
+
+    /// As above, for a body that can fail.
     /// @return What @p body returned.
-    template <ConstructBody Body>
-    auto block(BlockShape shape, Body const& body)
+    template <FallibleBody Body>
+    [[nodiscard]] detail::Outcome<Body> block(BlockShape shape, Body const& body)
     {
         return construct(open(wasm::Opcode::Block, shape), body);
     }
@@ -504,9 +543,16 @@ class FunctionBuilder: public ExpressionBuilder
     /// Writes a loop. Its label is its start; without a branch there it runs once.
     /// @param shape What it takes and leaves.
     /// @param body Writes its body.
+    template <PlainBody Body>
+    void loop(BlockShape shape, Body const& body)
+    {
+        construct(open(wasm::Opcode::Loop, shape), body);
+    }
+
+    /// As above, for a body that can fail.
     /// @return What @p body returned.
-    template <ConstructBody Body>
-    auto loop(BlockShape shape, Body const& body)
+    template <FallibleBody Body>
+    [[nodiscard]] detail::Outcome<Body> loop(BlockShape shape, Body const& body)
     {
         return construct(open(wasm::Opcode::Loop, shape), body);
     }
@@ -514,9 +560,16 @@ class FunctionBuilder: public ExpressionBuilder
     /// Writes an `if` without `else`, which takes an `i32` from the stack and leaves nothing. Its label is
     /// its end.
     /// @param then Writes what happens if the number is not 0.
+    template <PlainBody Body>
+    void ifThen(Body const& then)
+    {
+        construct(open(wasm::Opcode::If, {}), then);
+    }
+
+    /// As above, for a body that can fail.
     /// @return What @p then returned.
-    template <ConstructBody Body>
-    auto ifThen(Body const& then)
+    template <FallibleBody Body>
+    [[nodiscard]] detail::Outcome<Body> ifThen(Body const& then)
     {
         return construct(open(wasm::Opcode::If, {}), then);
     }
@@ -525,38 +578,48 @@ class FunctionBuilder: public ExpressionBuilder
     /// end of the whole.
     /// @param shape What it takes besides the `i32`, and what it leaves.
     /// @param then Writes what happens if the number is not 0.
-    /// @param otherwise Writes what happens if it is 0. Not called if @p then returned an error.
-    /// @return The first error returned, if the parts can return one.
-    template <ConstructBody Then, ConstructBody Otherwise>
-        requires std::same_as<detail::Outcome<Then>, detail::Outcome<Otherwise>>
-    auto ifElse(BlockShape shape, Then const& then, Otherwise const& otherwise)
+    /// @param otherwise Writes what happens if it is 0.
+    template <PlainBody Then, PlainBody Otherwise>
+    void ifElse(BlockShape shape, Then const& then, Otherwise const& otherwise)
     {
         auto const label = open(wasm::Opcode::If, shape);
-        if constexpr (std::is_void_v<detail::Outcome<Then>>)
+        detail::writeBody(then, label);
+        startElse();
+        construct(label, otherwise);
+    }
+
+    /// As above, for parts that can fail. @p otherwise is not called if @p then failed.
+    /// @return The first error, if there is one.
+    template <FallibleBody Then, FallibleBody Otherwise>
+        requires std::same_as<detail::Outcome<Then>, detail::Outcome<Otherwise>>
+    [[nodiscard]] detail::Outcome<Then> ifElse(BlockShape shape, Then const& then, Otherwise const& otherwise)
+    {
+        auto const label = open(wasm::Opcode::If, shape);
+        if (auto outcome = detail::writeBody(then, label); !outcome)
         {
-            detail::writeBody(then, label);
-            startElse();
-            return construct(label, otherwise);
+            closeFailed();
+            return outcome;
         }
-        else
-        {
-            if (auto outcome = detail::writeBody(then, label); !outcome)
-            {
-                close();
-                return outcome;
-            }
-            startElse();
-            return construct(label, otherwise);
-        }
+        startElse();
+        return construct(label, otherwise);
     }
 
     /// Writes a `try_table`. Its label is its end; the handlers go to constructs around it.
     /// @param shape What it takes and leaves.
     /// @param handlers What it catches, in the order they are tried.
     /// @param body Writes its body.
+    template <PlainBody Body>
+    void tryTable(BlockShape shape, std::vector<Handler> const& handlers, Body const& body)
+    {
+        construct(openTryTable(shape, handlers), body);
+    }
+
+    /// As above, for a body that can fail.
     /// @return What @p body returned.
-    template <ConstructBody Body>
-    auto tryTable(BlockShape shape, std::vector<Handler> const& handlers, Body const& body)
+    template <FallibleBody Body>
+    [[nodiscard]] detail::Outcome<Body> tryTable(BlockShape shape,
+                                                 std::vector<Handler> const& handlers,
+                                                 Body const& body)
     {
         return construct(openTryTable(shape, handlers), body);
     }
@@ -583,6 +646,8 @@ class FunctionBuilder: public ExpressionBuilder
     void startElse();
     /// Ends the innermost construct.
     void close();
+    /// Ends the innermost construct, whose body reported an error, and remembers that code is missing.
+    void closeFailed();
 
     /// Writes the body of the innermost construct and ends it.
     template <typename Body>
@@ -596,10 +661,27 @@ class FunctionBuilder: public ExpressionBuilder
         else
         {
             auto outcome = detail::writeBody(body, label);
-            close();
+            if (outcome)
+                close();
+            else
+                closeFailed();
             return outcome;
         }
     }
+
+    /// Whether the body is meant to have no instructions.
+    enum class Emptiness : uint8_t
+    {
+        Unintended, ///< No: it was forgotten if it has none.
+        Intended,   ///< Yes, leaveEmpty() said so.
+    };
+
+    /// Whether all code is there.
+    enum class Completeness : uint8_t
+    {
+        Complete,   ///< Yes, as far as it was written.
+        Incomplete, ///< No: a body reported an error.
+    };
 
     /// How many constructs lie between the next instruction and that of @p label.
     [[nodiscard]] uint32_t depthOf(Label label) const;
@@ -607,7 +689,7 @@ class FunctionBuilder: public ExpressionBuilder
     [[nodiscard]] std::string described() const;
     /// Checks that the body can be ended.
     void requireComplete() const;
-    /// The index of @p local, after checking that it is one of this function's.
+    /// The index of @p local, after checking that it is one of this function's and not handed back.
     [[nodiscard]] uint32_t indexOf(Local local) const;
     /// Ends the body and hands it out.
     [[nodiscard]] wasm::Function finish();
@@ -621,10 +703,14 @@ class FunctionBuilder: public ExpressionBuilder
     uint32_t _constructCount = 0;      ///< How many constructs there were so far.
     std::vector<wasm::LocalRun> _runs; ///< The added locals.
     uint32_t _localCount = 0;          ///< How many locals were added.
-    std::map<uint32_t, std::string> _localNames;               ///< The names of locals, by index.
-    std::map<wasm::ValueType, std::vector<Local>> _freeLocals; ///< Temporaries given back, by type.
-    std::vector<uint32_t> _brTableLabels;                      ///< See wasm::Function::brTableLabels.
-    std::vector<wasm::ValueType> _selectTypes;                 ///< See wasm::Function::selectTypes.
+    std::map<uint32_t, std::string> _localNames;                  ///< The names of locals, by index.
+    std::map<wasm::ValueType, std::vector<uint32_t>> _freeLocals; ///< Temporaries given back, by type.
+    std::map<uint32_t, uint32_t> _loans;          ///< The loan of every local that is lent now, by index.
+    uint32_t _loanCount = 0;                      ///< How many loans there were so far.
+    Emptiness _emptiness = Emptiness::Unintended; ///< Whether to have no instructions.
+    Completeness _completeness = Completeness::Complete; ///< Whether all code is there.
+    std::vector<uint32_t> _brTableLabels;                ///< See wasm::Function::brTableLabels.
+    std::vector<wasm::ValueType> _selectTypes;           ///< See wasm::Function::selectTypes.
     std::vector<wasm::CatchClause>
         _catchClauses; ///< See wasm::Function::catchClauses; tags are no indices yet.
 };
