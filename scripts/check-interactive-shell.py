@@ -123,6 +123,23 @@ def check_lines(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_start(endo: str, home: str) -> None:
+    """A faulty init.endo is told and keeps nobody from the prompt; a SIGHUP ends a shell that waits there."""
+    folder = os.path.join(home, ".config", "endo")
+    os.makedirs(folder)
+    path = os.path.join(folder, "init.endo")
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("let = 1\n")
+    shell = Shell(endo, home)
+    shown = shell.read_until(PROMPT)
+    os.remove(path)
+    if b"init.endo:1:" not in shown:
+        raise AssertionError(f"no mistake of init.endo in {shown!r}")
+    os.kill(shell.pid, signal.SIGHUP)
+    expect("SIGHUP at the prompt", shell.has_ended(), f"signal {int(signal.SIGHUP)}")
+    shell.hang_up()
+
+
 def check_hang_up(endo: str, home: str, ignored: tuple[int, ...], ending: str) -> None:
     shell = Shell(endo, home, ignored)
     shell.read_until(PROMPT)
@@ -137,6 +154,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as home:
         try:
             check_lines(endo, home)
+            check_start(endo, home)
             check_hang_up(endo, home, (), f"signal {int(signal.SIGHUP)}")
             check_hang_up(endo, home, (signal.SIGHUP,), "exit 0")
         except AssertionError as failure:

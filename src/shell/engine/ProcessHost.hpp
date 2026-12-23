@@ -3,6 +3,7 @@
 
 #include <core/platform/SignalClaim.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -51,6 +52,33 @@ class InterruptCatcher
     std::optional<core::platform::SignalClaim> _claim;
     void (*_before)(int); ///< What handled the signal before.
 };
+
+/// How long what is open may take to close once the terminal is gone.
+constexpr auto ClosingPatience = std::chrono::seconds { 2 };
+
+/// Notes SIGHUP, which comes when the terminal goes away, as long as it exists. It counts as Ctrl-C for the
+/// program that runs, and after ClosingPatience as another one with each question, so that nothing goes on
+/// for ever. Does nothing if whoever started this process wants it to ignore the signal, as `nohup` does, and
+/// on Windows, where there is none. There can only be one.
+class HangUpCatcher
+{
+  public:
+    HangUpCatcher();
+    HangUpCatcher(HangUpCatcher const&) = delete;
+    HangUpCatcher(HangUpCatcher&&) = delete;
+    HangUpCatcher& operator=(HangUpCatcher const&) = delete;
+    HangUpCatcher& operator=(HangUpCatcher&&) = delete;
+    ~HangUpCatcher();
+};
+
+/// @return Whether SIGHUP has come.
+[[nodiscard]] bool hasHungUp() noexcept;
+
+/// Lets ClosingPatience begin anew, after a program that would not end.
+void renewClosingPatience() noexcept;
+
+/// Ends this process as SIGHUP does, so that whoever started it learns why. Returns if there is none.
+void endByHangUp() noexcept;
 
 /// Lets a program use the standard streams of this process. Output for anything but a terminal is collected
 /// and written in large pieces, but always before errors that come after it.

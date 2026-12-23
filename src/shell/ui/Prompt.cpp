@@ -197,8 +197,8 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         // resume on non-input activity (focus change, a finished background job),
         // which arrives as a std::nullopt wake; nextEvent() cannot represent "no
         // event", so use nextEventFor with a long sentinel for the blocking case.
-        constexpr auto IdleSentinel = std::chrono::milliseconds { 60'000 };
-        auto const waitFor = (timeout < 0) ? IdleSentinel : std::chrono::milliseconds { timeout };
+        auto const waitFor =
+            (timeout < 0) ? _longestWait : std::min(_longestWait, std::chrono::milliseconds { timeout });
         auto event = std::optional<core::tui::InputEvent> {};
         try
         {
@@ -230,6 +230,13 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         {
             if (_onIdle)
                 _onIdle();
+            if (_hasHungUp && _hasHungUp())
+            {
+                _aborted = true;
+                _terminalGone = true;
+                _lastAction = PromptComponent::Action::Eof;
+                co_return {};
+            }
             if (_newsSource)
                 if (auto const news = _newsSource(); !news.empty())
                 {

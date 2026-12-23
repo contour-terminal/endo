@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <shell/engine/SessionFiles.hpp>
 #include <shell/interactive/ShellSession.hpp>
 
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 /// @file PromptSession.hpp
 /// Runs what is entered at the prompt on Isoline.
@@ -21,7 +24,8 @@ class TTY;
 namespace endo::interactive
 {
 
-/// A session on Isoline with its commands and jobs, for a user who types. Needs an engine::InterruptCatcher.
+/// A session on Isoline with its commands and jobs, for a user who types. Needs an engine::InterruptCatcher
+/// and an engine::HangUpCatcher.
 class PromptSession final: public ShellSession
 {
   public:
@@ -31,6 +35,9 @@ class PromptSession final: public ShellSession
         TTY& tty;                                           ///< Where programs read and write.
         core::platform::ProcessEnvironment& variables;      ///< The environment variables.
         core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
+        engine::SessionPlaces places;                       ///< Where init.endo and the others are.
+        std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
+        std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.
     };
 
     /// @param parts What it works with.

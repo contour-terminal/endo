@@ -265,6 +265,7 @@ if(ENDO_ISOLINE_SHELL)
         interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
         interactive/InterruptKey.hpp
         interactive/PromptSession.hpp interactive/PromptSession.cpp
+        interactive/ShellVariables.hpp interactive/ShellVariables.cpp
         interactive/TerminalInputLine.hpp interactive/TerminalInputLine.cpp)
     if(WIN32)
         target_sources(endo-shell PRIVATE platform/WindowsInterruptKey.cpp)

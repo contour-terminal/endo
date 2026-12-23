@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ShellIntegration.hpp>
+#include <shell/engine/ProcessHost.hpp>
 #include <shell/interactive/InterruptKey.hpp>
+#include <shell/interactive/ShellVariables.hpp>
 #include <shell/interactive/TerminalInputLine.hpp>
 #include <shell/ui/PromptPresets.hpp>
 
@@ -9,6 +11,7 @@
 #include <core/platform/UserPaths.hpp>
 #include <core/tui/Theme.hpp>
 
+#include <chrono>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -42,6 +45,9 @@ TerminalInputLine::TerminalInputLine(Parts const& parts): _parts { parts }, _sig
         return found != _look.texts.end() ? std::optional { found->second } : std::nullopt;
     });
     _prompt.setOnIdle([] { SignalHandler::processPendingSignals(); });
+    // macOS wakes nobody when a job has ended, and no system does for SIGHUP.
+    _prompt.setLongestWait(std::chrono::seconds { 1 });
+    _prompt.setHangUpQuestion(&engine::hasHungUp);
     _prompt.setNewsSource(
         [this] { return _listener != nullptr ? _listener->takeNews() : std::vector<std::string> {}; });
     _prompt.terminal().onColorSchemeChanged(
@@ -108,6 +114,7 @@ void TerminalInputLine::draw(PromptLook const& look)
     context.isSSH = _parts.environment.get("SSH_CONNECTION").has_value();
     context.hostname = core::platform::cachedHostName();
     context.username = core::platform::userName(_parts.environment).value_or("");
+    context.shellLevel = shellLevelOf(_parts.environment);
     context.theme = &core::tui::currentTheme();
     context.cellPixelWidth = _prompt.terminal().cellPixelWidth();
     context.cellPixelHeight = _prompt.terminal().cellPixelHeight();
