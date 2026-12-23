@@ -247,6 +247,28 @@ struct TestTree
         return named("builtin", "Error");
     }
 
+    /// Lists a built-in record type.
+    /// @return The type.
+    TypeId builtinRecord(std::string name, std::vector<Field> fields)
+    {
+        auto const type = named("builtin", name);
+        tree.useType(
+            { .module = "builtin", .name = std::move(name), .definition = RecordDecl { std::move(fields) } });
+        return type;
+    }
+
+    /// Lists the built-in type `Size` and returns it.
+    TypeId size() { return builtinRecord("Size", { { .name = "bytes", .type = i64 } }); }
+
+    /// Lists the built-in type `DateTime` and returns it.
+    TypeId dateTime()
+    {
+        auto fields = std::vector<Field> {};
+        for (auto const* const name: { "year", "month", "day", "hour", "minute", "second", "epoch" })
+            fields.push_back({ .name = name, .type = i64 });
+        return builtinRecord("DateTime", std::move(fields));
+    }
+
     /// Declares a disposable type `File` and its closing function, the built-in `close`.
     /// @return The type.
     TypeId file()

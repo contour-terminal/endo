@@ -64,6 +64,16 @@ namespace
         return std::format("'{}{}{}'", module, module.empty() ? "" : ".", decl.name);
     }
 
+    /// @return A built-in record as a message shows it, such as `{ bytes: i64 }`.
+    std::string describe(BuiltinRecord const& record)
+    {
+        auto text = std::string { "{" };
+        for (auto const& field: record.fields)
+            text += std::format(
+                "{} {}: {}", text.size() == 1 ? "" : ";", field.name, primitiveInfo(field.type).name);
+        return text + " }";
+    }
+
     /// Where a type declaration stands.
     enum class Origin : uint8_t
     {
@@ -113,10 +123,27 @@ namespace
                 _facts.checkDeclaredType(field.type, std::format("type {}", quoted(decl)), decl.parameters);
         }
 
+        /// @return Whether a type is declared as the built-in record that has its name.
+        [[nodiscard]] bool isDeclaredAs(TypeDecl const& decl, BuiltinRecord const& expected) const
+        {
+            auto const* const record = std::get_if<RecordDecl>(&decl.definition);
+            return record && decl.parameters == 0 && !decl.closedBy
+                   && std::ranges::equal(
+                       record->fields, expected.fields, [&](Field const& field, BuiltinField const& known) {
+                           return field.name == known.name && _facts.primitive(field.type) == known.type;
+                       });
+        }
+
         void checkTypeDecl(TypeDecl const& decl, Origin origin)
         {
             if (_tree.findTypeDecl(decl.module, decl.name) != &decl)
                 report(std::format("type {} is declared twice", quoted(decl)));
+            if (auto const* const known = findBuiltinRecord(decl.module, decl.name);
+                known && !isDeclaredAs(decl, *known))
+            {
+                report(std::format("type {} must be the record {}", quoted(decl), describe(*known)));
+                return;
+            }
             if (auto const* record = std::get_if<RecordDecl>(&decl.definition))
             {
                 if (std::ranges::any_of(record->fields, &std::string::empty, &Field::name))

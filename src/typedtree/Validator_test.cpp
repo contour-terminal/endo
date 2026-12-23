@@ -1227,6 +1227,53 @@ TEST_CASE("Validator.records_and_unions")
     }
 }
 
+TEST_CASE("Validator.only_built_ins_make_a_DateTime")
+{
+    auto t = TestTree {};
+    auto const time = t.dateTime();
+    auto const now = t.builtin("now", t.fun({ t.unit }, time), 1);
+    auto const messagesOf = [&](ExprId value) {
+        t.main({ ignore(t, value) });
+        return t.messages();
+    };
+
+    SECTION("a record")
+    {
+        auto const fields =
+            std::vector<std::string> { "year", "month", "day", "hour", "minute", "second", "epoch" };
+        auto values = std::vector<ExprId> {};
+        for ([[maybe_unused]] auto const& field: fields)
+            values.push_back(t.integer());
+        CHECK(messagesOf(t.add(RecordExpr { fields }, time, values))
+              == Messages { "record makes a DateTime, which only built-ins can do" });
+    }
+    SECTION("an updated record")
+    {
+        auto const old = t.call(now, time, { t.nothing() });
+        CHECK(messagesOf(t.add(UpdateRecordExpr { { "year" } }, time, { old, t.integer() }))
+              == Messages { "updateRecord makes a DateTime, which only built-ins can do" });
+    }
+    SECTION("a field can be read")
+    {
+        auto const old = t.call(now, time, { t.nothing() });
+        CHECK(messagesOf(t.add(FieldExpr { "year" }, t.i64, { old })).empty());
+    }
+    SECTION("a Size can be made")
+    {
+        CHECK(messagesOf(t.add(RecordExpr { { "bytes" } }, t.size(), { t.integer() })).empty());
+    }
+    SECTION("a type of the file with the same name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "DateTime",
+            .definition = RecordDecl { { { .name = "year", .type = t.i64 } } },
+        });
+        auto const own = t.named("", "DateTime");
+        CHECK(messagesOf(t.add(RecordExpr { { "year" } }, own, { t.integer() })).empty());
+    }
+}
+
 TEST_CASE("Validator.statements_and_choices")
 {
     checkAll({
@@ -1792,8 +1839,17 @@ TEST_CASE("Validator.named_types_that_cannot_be_compared")
     }
     SECTION("only the built-in Size is ordered")
     {
-        t.tree.addTypeDecl({ .module = "", .name = "Size", .definition = OpaqueDecl {} });
-        CHECK(compare(CompareOp::Eq, t.named("", "Size")) == Messages { "Size is not comparable" });
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "Size",
+            .definition = RecordDecl { { { .name = "bytes", .type = t.i64 } } },
+        });
+        CHECK(compare(CompareOp::Lt, t.named("", "Size")) == Messages { "Size is not ordered" });
+    }
+    SECTION("the built-in FileMode has no order")
+    {
+        auto const mode = t.builtinRecord("FileMode", { { .name = "bits", .type = t.i64 } });
+        CHECK(compare(CompareOp::Lt, mode) == Messages { "FileMode is not ordered" });
     }
     SECTION("a union with a function in a case")
     {
@@ -1950,9 +2006,8 @@ TEST_CASE("Validator.calls")
 TEST_CASE("Validator.restrictions")
 {
     auto t = TestTree {};
-    t.tree.useType({ .module = "builtin", .name = "Size", .definition = OpaqueDecl {} });
     t.tree.useType({ .module = "builtin", .name = "Socket", .definition = OpaqueDecl {} });
-    auto const size = t.named("builtin", "Size");
+    auto const size = t.size();
     auto const socket = t.named("builtin", "Socket");
     // A recursive type that has a function two declarations away.
     auto const outer = t.named("", "Outer");
@@ -2002,7 +2057,7 @@ TEST_CASE("Validator.restrictions")
         {
             CHECK(check(t.i64, Constraint::Comparable).empty());
         }
-        SECTION("Size is not opaque")
+        SECTION("Size")
         {
             CHECK(check(size, Constraint::Comparable).empty());
         }

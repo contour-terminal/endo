@@ -54,12 +54,12 @@ function or value lists its type arguments, and the consumer decides whether to 
 | Restriction | The type |
 |---|---|
 | `comparable` | contains no function, `ref`, `lazy`, `seq` or opaque type, also not inside another type |
-| `ordered` | is itself a number type, `str`, `Size`, `TimeSpan` or `DateTime`; a container of them is not ordered |
+| `ordered` | is itself a number type, `str`, or one of the built-in records `Size`, `TimeSpan` and `DateTime`; no other type is, also not one that contains them. For type variables see below |
 | `functionFree` | contains no function |
 
-For these restrictions `Size`, `TimeSpan` and `DateTime` do not count as opaque types, so every ordered type
-is also comparable and free of functions. A type variable meets a restriction if its generic lists it or one
-that implies it: `ordered` implies both others, and `comparable` implies `functionFree`.
+Every ordered type is also comparable and free of functions. A type variable meets a restriction if its
+generic lists it or one that implies it: `ordered` implies both others, and `comparable` implies
+`functionFree`.
 
 **Named types** are identified by module and name. Built-in ones such as `Error` have the module
 `builtin`. A type declared by a module has as its module the file name without directories and
@@ -74,9 +74,30 @@ A type declaration is one of these. `parameters` is the number of type parameter
 | type with no visible parts | `(opaque "module" "Name" parameters)` |
 
 Fields and cases are in declaration order. A case has any number of fields; an unnamed field has the
-name `""`. A disposable type has the clause `(closedBy target)` after `parameters`, naming the function
-that closes it. A closing function takes the resource and returns `unit` or `result<unit, Error>`. It has no
-generics, so a disposable type has no type parameters.
+name `""`. The only opaque type of the module `builtin` is `FileHandle`. A disposable type has the clause
+`(closedBy target)` after `parameters`, naming the function that closes it. A closing function takes the
+resource and returns `unit` or `result<unit, Error>`. It has no generics, so a disposable type has no type
+parameters.
+
+**Built-in records with rules of their own.** These five types of the module `builtin` are records. If a tree
+uses one, `uses` lists it as a `record` with 0 type parameters, exactly these fields in this order, and no
+`closedBy`. A type of the same name in another module is an ordinary type.
+
+| Type | Fields | Ordered by |
+|---|---|---|
+| `Size` | `bytes: i64` | `bytes` |
+| `TimeSpan` | `milliseconds: i64` | `milliseconds` |
+| `DateTime` | `year: i64`, `month: i64`, `day: i64`, `hour: i64`, `minute: i64`, `second: i64`, `epoch: i64` | `epoch` |
+| `FileMode` | `bits: i64` | not ordered |
+| `Markdown` | `content: str` | not ordered |
+
+They differ from other records in three ways only:
+
+- The first three are `ordered`. No other record is.
+- All five are printed in a way of their own; see [Printing](#meaning).
+- Only built-in functions make a `DateTime`. A tree has no `record` and no `updateRecord` of this type. So the
+  other fields always agree with `epoch`, which is the number of seconds since 1970-01-01 00:00:00 UTC, without
+  leap seconds. Reading its fields and matching on them is allowed.
 
 ## Names
 
@@ -87,7 +108,7 @@ Every name is resolved to one of these.
 | local | `(local n)` | a number unique in its function |
 | top-level binding | `(topLevel n)` | a number unique in the file |
 | import | `(import "module" "name")` | module and name |
-| built-in | `(builtin "name")` | its name in the built-in catalogue |
+| built-in | `(builtin "name")` | its name in the built-in catalogue, or `force` or `args` |
 
 Parameters are locals. A local that the checker invents, such as one from `?`, has the name `""`. Local numbers are unique within a top-level function, or within `main`,
 including all lambdas inside it, so a lambda refers to a captured local by the number it has outside.
@@ -140,8 +161,23 @@ A closing function must be listed if a `cleanup` in the file names it, or if it 
 closes a type declared in this file. For other types under `uses` it need not be listed. A closing function has
 no marks.
 
-The built-in catalogue may allow a generic of a built-in to be any integer type only. The tree does not
-list that restriction; each use names the type in its type arguments.
+`force` and `args` belong to the language and are not in the built-in catalogue. A consumer knows them without
+it. `force` is a function of type `lazy<'a> -> 'a` with arity 1 and one generic without restrictions. `args` is
+a value of type `list<str>` with arity 0 and no generics. Neither has marks. A tree that uses them lists them
+under `uses` like any other built-in.
+
+The built-in catalogue may limit a generic of a built-in to `integer` or to `number`. The tree does not carry
+that limit: the generic is listed under `uses` without it. The type argument for such a generic is always a
+concrete type, never a type variable, wherever type arguments stand: in `callDirect`, in `partial` and in
+`builtin` as a value.
+
+| Limit | The type argument is one of |
+|---|---|
+| `integer` | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` |
+| `number` | these, `f32`, `f64` and `bigint` |
+
+The producer of the tree guarantees this. Validating a tree does not check it, because the limit is not in the
+tree.
 
 ### Order of execution
 
@@ -292,7 +328,9 @@ The body is pure, so whether a second traversal runs it again is open.
 | `+` on `str` | a call of the built-in `concat` |
 | `$"…"` | calls of the built-ins `concat` and `toText`, see below |
 | `@` | a call of `append` |
-| `[a..b]` | a call of `range` |
+| `[a..b]` | a call of `range`, `range a b` |
+| `[a..s..b]` | a call of `rangeStep` with first, distance and last, `rangeStep a s b` |
+| `['a'..'e']` | a call of `charRange` with two arguments of type `str`, `charRange "a" "e"` |
 | `5MB`, `1.5h` | calls of `Size.fromBytes` and `TimeSpan.fromMilliseconds` with the computed whole number |
 | `let export X = e` | a binding followed by a call of `Env.set` |
 | a property | one or two functions |
@@ -371,8 +409,9 @@ and `or` stop early. `match` tries arms in order.
 sign of the left operand. Floating point follows IEEE 754. Converting a whole number to `f32` or `f64`
 rounds; converting a float to an integer drops the fraction.
 
-**Comparison.** `compare` on `str` goes by UTF-8 bytes. Sizes order by bytes, time spans by milliseconds, dates
-by instant. `eq` and `ne` compare the contents of values. `nan` equals nothing, also inside lists.
+**Comparison.** `compare` on `str` goes by UTF-8 bytes. `lt`, `le`, `gt` and `ge` compare two `Size` by `bytes`,
+two `TimeSpan` by `milliseconds` and two `DateTime` by `epoch`. `eq` and `ne` compare the contents of values, for
+a record all its fields; two `DateTime` are equal exactly if their `epoch` is. `nan` equals nothing, also inside lists.
 
 **Loops.** `forRange` includes both ends, never overflows and has no mark; step 0 gives no iterations. A
 negative step counts down.
@@ -407,13 +446,13 @@ stops. If something was (a failed check, `exit` or Ctrl-C), it is printed and th
 | string | unquoted at the top, quoted and escaped inside other values |
 | list | `[1; 2]` |
 | tuple | `(1, 2)` |
-| record | `{ name = "a"; age = 1 }`, fields in declaration order |
+| record, except the five below | `{ name = "a"; age = 1 }`, fields in declaration order |
 | union case, `option`, `result` | `Some 1`, `Circle 5.0`, `None`; several fields as `Rect (10, 20)`; no parentheses are added around a single field |
 | function | `<function>` |
 | `lazy` | `<lazy>`, without running it |
 | `seq` | `<seq>`, without running it |
-| `Size`, `TimeSpan`, `DateTime` | see below |
-| other opaque value | `<Name>`, the name of its type |
+| `Size`, `TimeSpan`, `DateTime`, `FileMode`, `Markdown` of the module `builtin` | see below |
+| opaque value | `<Name>`, the name of its type |
 | `ref` | `ref ` followed by its content, printed as inside another value |
 
 A float is printed with the fewest significant digits that read back equal, an `f32` as `f32`. Write the
@@ -422,8 +461,8 @@ point: `100.0`, `0.0001`. Otherwise it is printed as d.ddd without a trailing `.
 exponent, with `-` if negative, no `+` and no leading zeros: `1e16`, `1.5e-7`. Zero is `0.0`, negative zero
 `-0.0`.
 
-`Size`, `TimeSpan` and `DateTime` print the same at the top and inside other values, without quotes. None of
-them depends on the locale, the time zone or a setting.
+`Size`, `TimeSpan`, `DateTime`, `FileMode` and `Markdown` print the same at the top and inside other values,
+without quotes. None of them depends on the locale, the time zone or a setting.
 
 - A `Size` of less than 1024 bytes, which includes every negative one, is the number of bytes and ` B`.
   Otherwise it is printed in the largest of `KB`, `MB`, `GB` and `TB` (powers of 1024) that it reaches, with
@@ -432,9 +471,26 @@ them depends on the locale, the time zone or a setting.
 - A `TimeSpan` of zero is `0ms`. Otherwise it is split into days, hours, minutes, seconds and milliseconds
   (`d`, `h`, `m`, `s`, `ms`), and the parts that are not 0 are written in this order, separated by one space.
   A negative one has one `-` in front of the whole. Examples: `1h 30m`, `1d 1h 1m 1s 1ms`, `-1m 30s`.
-- A `DateTime` is printed in UTC, to the second, as `YYYY-MM-DD HH:MM:SS` with no zone marker.
-  Examples: `1970-01-01 00:00:00` (the epoch), `1969-12-31 23:59:59` (one second before it),
-  `2023-11-14 22:13:20`.
+- A `DateTime` is printed as the time that its `epoch` stands for, in UTC, to the second, as
+  `YYYY-MM-DD HH:MM:SS` with no zone marker. The calendar is the Gregorian one for all years. The year before 1
+  is 0, and the one before that is -1. The year has at least four digits, with zeros in front if needed, and
+  more if it is above 9999 or below -9999. If it is below 0, a `-` stands in front of the digits and does not
+  count as one. The other parts always have two digits. Examples, by `epoch`:
+
+  | `epoch` | Printed as |
+  |---|---|
+  | 0 | `1970-01-01 00:00:00` |
+  | -1 | `1969-12-31 23:59:59` |
+  | 1700000000 | `2023-11-14 22:13:20` |
+  | 253402300800 | `10000-01-01 00:00:00` |
+  | -62167219200 | `0000-01-01 00:00:00` |
+  | -62167219201 | `-0001-12-31 23:59:59` |
+
+- A `FileMode` is printed as the text that the built-in `formatMode` returns for it: nine characters for the
+  lowest nine bits of `bits`, the highest of them first. They stand for read, write and execute of the owner,
+  then of the group, then of others: `r`, `w` or `x` if the bit is 1, `-` if it is 0. All other bits are ignored.
+  Examples: `rwxr-xr-x` (`bits` is 493), `rw-r--r--` (420), `---------` (0).
+- A `Markdown` is printed as its `content`, unchanged: nothing is escaped, also inside other values.
 
 A quoted string uses the escapes `\" \\ \n \t \r`, and `\u{…}` for other control characters, as in the
 [text form](#text-form). A `ref` that is already being printed further out prints as `ref …`, so cycles end.
@@ -452,9 +508,9 @@ The text form holds a whole tree. It can be written by hand and is validated whe
   (main (notChecked "kind"…) (cleanup (n target)…) statements…))
 ```
 
-The version of this document is 1. `kind` is `script`, `module` or `session`. `types`, `uses` and `main` are
-always written, also when empty, and so are the `notChecked` and `cleanup` clauses of `main`. Everywhere else in
-a tree, a type is its id.
+The version of this document is 2. A reader rejects a tree with any other version. `kind` is `script`,
+`module` or `session`. `types`, `uses` and `main` are always written, also when empty, and so are the
+`notChecked` and `cleanup` clauses of `main`. Everywhere else in a tree, a type is its id.
 
 **Orders.** Three lists have one written order, whatever order the tree has them in:
 
@@ -513,7 +569,7 @@ println (inc 41)
 Its tree:
 
 ```
-(tree 1 "inc.endo" script
+(tree 2 "inc.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))
@@ -536,4 +592,4 @@ Its tree:
 
 A change is a pull request of its own, agreed by both sessions (the one that builds the checker and the one
 that builds the Isoline port), that raises the version number in the text form. Version 1 was agreed by both
-sessions on 2026-12-22.
+sessions on 2026-12-22, version 2 on 2026-12-23.

@@ -1,0 +1,12 @@
+let isLarge (size: Size): bool = size > 5MB
+
+let isOlder (a: DateTime) (b: DateTime): bool = a < b
+
+let yearOf (time: DateTime): i64 = time.year
+
+let start = DateTime.fromEpoch 0
+println (isOlder start (DateTime.fromEpoch 1))
+println { bits = 420 }
+println [1..2..9]
+println ['a'..'e']
+println (force (lazy (yearOf start)))
