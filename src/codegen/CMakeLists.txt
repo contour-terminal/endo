@@ -2,6 +2,7 @@
 # assembles modules with. endo itself does not link it yet, so it exists only with ENDO_TESTING, like Isoline.
 if(ENDO_TESTING)
     add_library(endo-codegen STATIC
+        CompiledModule.hpp
         FunctionBuilder.cpp
         FunctionBuilder.hpp
         ModuleBuilder.cpp

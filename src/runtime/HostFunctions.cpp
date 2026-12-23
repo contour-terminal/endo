@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <utility>
+#include <variant>
+
+#include <isoline/api/Roots.hpp>
+#include <isoline/binary/Types.hpp>
+#include <runtime/HostFunctions.hpp>
+#include <runtime/RuntimeModule.hpp>
+
+namespace endo::runtime
+{
+
+namespace api = isoline::api;
+
+namespace
+{
+
+    constexpr auto I32 = api::ValueType { .kind = api::ValueKind::I32 };
+
+    /// `(ref array)`, which every array type fits: the type of a host function cannot name one of a module.
+    constexpr auto AnyArray = api::ValueType {
+        .kind = api::ValueKind::Ref,
+        .nullable = isoline::binary::Nullable::No,
+        .heap = { .kind = isoline::binary::AbstractHeapType::Array },
+    };
+
+    /// Reads the array @p array of i8.
+    /// @return Its bytes; nothing if it is another kind of array.
+    std::optional<std::string> readText(api::Store& store, api::Ref const& array)
+    {
+        auto const length = store.arrayLength(array);
+        if (!length)
+            return std::nullopt;
+        auto text = std::string {};
+        text.reserve(*length);
+        for (auto const index: std::views::iota(uint32_t { 0 }, *length))
+        {
+            auto const element = store.arrayGet(array, index);
+            auto const* const byte = element ? std::get_if<api::I32>(&*element) : nullptr;
+            if (byte == nullptr || !std::in_range<uint8_t>(byte->bits))
+                return std::nullopt;
+            text.push_back(static_cast<char>(byte->bits));
+        }
+        return text;
+    }
+
+    /// The host function `poll`.
+    std::shared_ptr<api::IHostFunction> makePoll(HostServices services)
+    {
+        return api::makeTypedHostFunction<int32_t(int32_t)>([services](int32_t phase) noexcept {
+            return int32_t { std::to_underlying(
+                services.interrupts.answer(static_cast<InterruptPhase>(phase))) };
+        });
+    }
+
+    /// The host function `write`.
+    std::shared_ptr<api::IHostFunction> makeWrite(HostServices services)
+    {
+        return api::makeHostFunction(
+            [services](api::HostContext& /*context*/,
+                       std::span<api::Value const> args,
+                       std::span<api::Value> /*results*/) noexcept -> std::expected<void, api::Abrupt> {
+                auto const stream = std::get<api::I32>(args[0]).bits;
+                if (stream > std::to_underlying(Stream::Error))
+                    return hostFailure(services, "write", std::format("there is no stream {}", stream));
+                auto const text = readText(services.store, std::get<api::Ref>(args[1]));
+                if (!text)
+                    return hostFailure(services, "write", "the text is not an array of bytes");
+                services.host.write(static_cast<Stream>(stream), *text);
+                return {};
+            });
+    }
+
+    /// See makeCollecting().
+    class CollectingHostFunction final: public api::IHostFunction
+    {
+      public:
+        /// @param function What to call.
+        /// @param services The session's services.
+        CollectingHostFunction(HostFunction const& function, HostServices services):
+            _name { function.name },
+            _returnsReference { std::ranges::contains(
+                function.type.results, api::ValueKind::Ref, &api::ValueType::kind) },
+            _services { services },
+            _function { function.make(services) }
+        {
+        }
+
+        [[nodiscard]] std::expected<void, api::Abrupt> call(api::HostContext& context,
+                                                            std::span<api::Value const> args,
+                                                            std::span<api::Value> results) noexcept override
+        {
+            if (!_services.store.collect())
+                return hostFailure(_services, _name, "collecting garbage failed");
+            // A returned reference is a handle that has to outlive this call, so there is no telling it from
+            // one left behind.
+            if (_returnsReference)
+                return _function->call(context, args, results);
+
+            auto const& handles = context.store().hostRoots();
+            auto const before = handles.used();
+            auto outcome = [&] {
+                // Releases the handles the function took and did not keep, as the end of the call would.
+                auto const scope = api::RootScope { _services.store };
+                return _function->call(context, args, results);
+            }();
+            if (auto const after = handles.used(); after > before)
+                return hostFailure(_services, _name, std::format("handles left behind: {}", after - before));
+            return outcome;
+        }
+
+      private:
+        std::string _name;
+        bool _returnsReference;
+        HostServices _services;
+        std::shared_ptr<api::IHostFunction> _function;
+    };
+
+} // namespace
+
+std::vector<HostFunction> hostFunctions()
+{
+    return {
+        HostFunction {
+            .name = "poll",
+            .type = api::FuncType { .params = { I32 }, .results = { I32 } },
+            .make = makePoll,
+        },
+        HostFunction {
+            .name = "write",
+            .type = api::FuncType { .params = { I32, AnyArray }, .results = {} },
+            .make = makeWrite,
+        },
+    };
+}
+
+std::unexpected<api::Abrupt> hostFailure(HostServices const& services,
+                                         std::string_view name,
+                                         std::string_view complaint)
+{
+    services.complaint = std::format("host function '{}': {}", name, complaint);
+    return std::unexpected { api::Abrupt { api::HostFailure { .kind = api::HostFailureKind::Embedder } } };
+}
+
+std::expected<void, api::Abrupt> callBack(api::HostContext& context,
+                                          api::Ref const& function,
+                                          std::span<api::Value const> args,
+                                          std::span<api::Value> results) noexcept
+{
+    if (function.kind != api::RefKind::Func)
+        return std::unexpected { api::Abrupt { api::Trap { api::TrapCode::NullFunctionReference } } };
+    return context.invoke(static_cast<api::FuncAddr>(function.address), args, results);
+}
+
+std::shared_ptr<api::IHostFunction> makeCollecting(HostFunction const& function, HostServices services)
+{
+    return std::make_shared<CollectingHostFunction>(function, services);
+}
+
+} // namespace endo::runtime

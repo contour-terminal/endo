@@ -1,7 +1,8 @@
 # Endo's future runtime on Isoline, which will replace CoreVM.
 #
-# So far the runtime module, which every compiled program is linked against, and tests. endo itself does not
-# link any of it yet, which is why cmake/EndoThirdParties.cmake adds Isoline only with ENDO_TESTING.
+# The runtime module, which every compiled program is linked against, and sessions, which link and run such
+# programs. endo itself does not link any of it yet, which is why cmake/EndoThirdParties.cmake adds Isoline
+# only with ENDO_TESTING.
 
 ## Assembles the WebAssembly text file @p wat with endo-assemble-wat and adds the resulting C++ source, which
 ## stays in the build folder, to @p target.
@@ -74,16 +75,29 @@ if(ENDO_TESTING)
         endforeach()
     endif()
 
-    add_library(endo-runtime STATIC RuntimeModule.hpp)
+    add_library(endo-runtime STATIC
+        EngineConfig.hpp
+        Host.hpp
+        HostFunctions.cpp
+        HostFunctions.hpp
+        Interrupts.cpp
+        Interrupts.hpp
+        RuntimeModule.hpp
+        Session.cpp
+        Session.hpp
+    )
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(endo-runtime PUBLIC endo-typedtree isoline::core)
     endo_embed_wat(endo-runtime module/runtime.wat)
     enable_sanitizers(endo-runtime)
     enable_clang_tidy(endo-runtime)
 
     add_executable(test-endo-runtime
         test_main.cpp
+        Interrupts_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
+        Session_test.cpp
         TestEngine.hpp
     )
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)
