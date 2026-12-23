@@ -638,13 +638,11 @@ namespace
             if (context.stop())
                 return std::unexpected(ReadError::Stopped);
             auto const entryTarget = target / entry.path.lexically_relative(from);
-            // A link to a directory stays a link. A link to a file becomes a copy of the file.
-            auto const isDirectoryLink = entry.isDirectory && entry.isSymlink;
             auto const isDirectory = entry.isDirectory && !entry.isSymlink;
             if (!isDirectory && options.noClobber && isTaken(context.files, entryTarget))
                 continue;
             auto const copied =
-                isDirectoryLink
+                entry.isSymlink
                     ? copyLink(entry.path, entryTarget).transform_error([&](std::string const& reason) {
                           return CopyFailure { .action = "copy", .path = entry.path, .reason = reason };
                       })
@@ -678,7 +676,9 @@ namespace
                                                              CpOptions const& options)
     {
         auto const from = std::filesystem::path(source);
-        if (!context.files.exists(from))
+        // With -r, links stay links. But `link/` stands for the directory behind the link.
+        auto const isLink = options.recursive && from.has_filename() && context.files.isSymlink(from);
+        if (!isLink && !context.files.exists(from))
         {
             context.error(std::format("cp: cannot stat '{}': No such file or directory", source));
             return false;
@@ -690,14 +690,12 @@ namespace
             return false;
         }
 
-        // `link/` stands for the directory behind the link.
-        auto const isDirectoryLink = isDirectory && from.has_filename() && context.files.isSymlink(from);
-        if (isDirectory && !isDirectoryLink)
+        if (isDirectory && !isLink)
             return copyTree(context, source, target, options);
         if (options.noClobber && isTaken(context.files, target))
             return true;
-        if (auto const copied = isDirectoryLink ? copyLink(from, target)
-                                                : context.files.copyFile(from, target, options.policy());
+        if (auto const copied =
+                isLink ? copyLink(from, target) : context.files.copyFile(from, target, options.policy());
             !copied)
         {
             context.error(std::format(

@@ -178,9 +178,14 @@ TEST_CASE("cp -r with relative paths and links", "[commands]")
     std::filesystem::create_directory_symlink("sub", "from/link", error);
     if (error)
         SKIP("cannot create links here");
+    std::filesystem::create_symlink("sub/file", "from/fileLink", error);
     CHECK(runWith(services, { "cp", "-r", "from", "to" }) == Outcome {});
     CHECK(files.isSymlink("to/link"));
     CHECK(files.readFile("to/link/file") == "text");
+    CHECK(files.isSymlink("to/fileLink"));
+    // Without -r, a link that is named is followed.
+    CHECK(runWith(services, { "cp", "from/fileLink", "copy" }) == Outcome {});
+    CHECK_FALSE(files.isSymlink("copy"));
 }
 
 TEST_CASE("mv to another file system keeps links", "[commands]")
