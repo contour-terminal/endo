@@ -386,7 +386,7 @@ void Parser::checkProgramName()
         return;
     auto const text = std::string_view { token.text };
     auto const variable = text.substr(0, std::min(text.find('='), text.size()));
-    if (failForeignCommand())
+    if (failForeignCommand() || (_layout.closer == ')' && failShellCommand(token)))
         return;
     // `& !ok` is as wrong as `& ! ok`.
     auto const program = _dialect == Dialect::Prompt && text.starts_with('!') ? text.substr(0, 1) : text;
@@ -550,6 +550,7 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
     }
     argument.range = spanFrom(start);
     guardPath(argument);
+    checkAddress(argument.range);
     checkComma(argument);
     return argument;
 }

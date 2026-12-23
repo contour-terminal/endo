@@ -389,15 +389,58 @@ void Parser::placeInBackground(Item& item, Joiner joiner)
         return std::holds_alternative<FunctionStage>(stage);
     };
     if (command == nullptr || std::ranges::any_of(command->stages, isFunction))
-        fail(peek().range,
-             "only programs and built-in commands can run in the background, not functions or values",
-             "leave the '&' out; '&&' runs the next command if this one succeeds");
+        failBackgroundValue();
     else if (joiner != Joiner::Always)
         fail(peek().range,
              "'&' cannot start several commands in the background",
              "write a command with '&' on its own, or let a shell run them: sh -c '… && …' &");
     else
         command->placement = JobPlacement::Background;
+}
+
+/// Fails because the current token, a `&`, stands behind a function or value.
+void Parser::failBackgroundValue()
+{
+    fail(peek().range,
+         "only programs and built-in commands can run in the background, not functions or values",
+         "leave the '&' out; '&&' runs the next command if this one succeeds, and (& command)? is what a "
+         "command prints, as an argument");
+}
+
+/// @return Whether the current token is a `&` behind a function or value of a typed line that is not in
+///         brackets or in a function. In a shell it ends the command. As the start of an argument it would
+///         run the next command in the foreground, and nobody would see what that prints.
+bool Parser::isBehindValueOfPart() const noexcept
+{
+    return _dialect == Dialect::Prompt && at(Token::Ampersand) && !startsMarkedCommand()
+           && _layout.surrounding == Surrounding::Statement && _layout.division != Division::Never;
+}
+
+/// Fails if a `&` touches an address without quotes, as in `curl http://x/?a=1&b=2`. It would shorten the
+/// address, and run the rest of it as a command.
+/// @param word The word in front of the current token.
+void Parser::checkAddress(SourceRange const& word)
+{
+    constexpr auto Scheme = std::string_view { "://" };
+    constexpr auto Quotes = std::string_view { "\"'" };
+    if (_failed || _dialect == Dialect::File || !at(Token::Ampersand) || peek().hasSpaceBefore
+        || isBoundary(peek()) || word.line != peek().range.line || startsRedirect())
+        return;
+    auto const line = _cursor.restOfLine(word);
+    auto const behind = _cursor.restOfLine(peek().range);
+    auto const address = line.substr(0, line.size() - behind.size());
+    if (!address.contains(Scheme) || Quotes.contains(address.back()))
+        return;
+    auto const whole = line.substr(0, address.size() + std::min(behind.find_first_of(Blanks), behind.size()));
+    // Its quotes or a `$(…)` can reach further than the next blank.
+    auto const isPlain = whole.find_first_of("\"'`\\()") == std::string_view::npos;
+    auto const quoted = isPlain ? std::format("write \"{}\"", shownCode(whole))
+                                : std::string { "put the whole address in quotes" };
+    fail(peek().range,
+         "the address ends in front of this '&', and what follows would be another command",
+         whole.size() == address.size() + 1
+             ? std::format("{}, or a blank in front of the '&' to run the command in the background", quoted)
+             : quoted);
 }
 
 /// Fails if a comment such as `//b` touches a word behind an expression. In a shell it would be an argument,

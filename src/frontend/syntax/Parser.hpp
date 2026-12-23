@@ -650,6 +650,9 @@ class Parser
     void checkPathInComment();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     void placeInBackground(Item& item, Joiner joiner);
+    void failBackgroundValue();
+    [[nodiscard]] bool isBehindValueOfPart() const noexcept;
+    void checkAddress(SourceRange const& word);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
     [[nodiscard]] Item finishCommand(SourceRange const& start, CommandExpr read);
@@ -712,6 +715,7 @@ class Parser
 
     void checkSubstitutionEnd();
     void checkSubstitutedFunction();
+    [[nodiscard]] bool failShellCommand(SyntaxToken const& program);
     void checkVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeBuiltinCall(std::string_view function,

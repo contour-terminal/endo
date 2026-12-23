@@ -75,6 +75,8 @@ The numbers are used in the code and in messages about it. Reasons stand in pare
 - `&&` and `||` have the same rank and go from left to right, as in shells. A part that is skipped leaves the state for the next `&&` or `||` as it was.
 - A line break divides like `;`: the next part runs also after a failure, as in a shell. A line that begins with `|`, `|>`, `&&` or `||` continues the part above it. A line that begins further right continues only a construct of row 4 or 5 in D2, such as `let f x =` or `if x then`, and so do `else`, `elif` and `with`. An indented line below a command or a value is a part of its own: `echo one` and an indented `echo two` are two commands, as in a shell.
 - `cmd & cmd2` starts the first in the background and goes on (as in every shell). `a && b &` is an error.
+- Behind a value or a call, `&` is an error: `log "x" & make` would otherwise give the output of `make` to `log`, in the foreground. The same holds in the value of a definition; in parentheses, `& make` is an argument as in files.
+- A `&` that touches an unquoted word with `://`, as in `curl http://x/?a=1&b=2`, is an error that shows the address in quotes. (it would shorten the address and run the rest)
 - **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. `ls` and `ps` of row 12a in D2 count as commands there. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. A function of the user that is called without `()`, or one with `...rest`, counts as a command there, so `x > 3 && check` calls `check`. But it does not divide the value of a `let` or of `<-`: `let ok = x > 3 && check` is one value, and so a type error that shows `check ()`, since `ok` would be only `x > 3` otherwise. (both habits work, and the text decides, not the types)
 - **A `result` or `unit` in front of `&&`.** Here the types decide: in `a && b`, `a || b` and longer chains, a first operand of type `result` or `unit` ends like a command, so it is a part of its own, and so is each operand behind it: `f () && println "done"` and `g () || println "failed"` work, from left to right. (as an operator, it could only be an error) If the first operand is a `bool`, it stays one value, so `ok && f ()` is an error with the hint `if ok then (f ())?`. In parentheses, in the value of a `let` and in a condition nothing is divided.
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. (a value whose truth would have to be guessed is a trap)
@@ -141,7 +143,7 @@ These rules hold in every command of a typed line, also behind `&`.
 |---|---|
 | `$NAME`, `${NAME}` | the variable of the environment; empty text if it is not set, as in shells and today |
 | `$?` | the exit code of the last part that ran, as text. In an expression it is an `i64` |
-| `$(command)` | its output. In it stands a pipeline without `&`; `&&`, `\|\|` and `;` in it are errors |
+| `$(command)` | its output. In it stands a pipeline without `&`; `&&`, `\|\|` and `;` in it are errors, and so are the commands that act on the shell itself, such as `cd`, `unset` and `export` (in other shells they change only a copy of the shell): `$(realpath DIR)`, `$(sh -c '…')` |
 | the same as a part of a word or in `"…"` | the text at this place, never divided |
 | `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains) |
 | `$(command)` as a whole word | one argument for each word of the output, as in bash and zsh |
@@ -169,7 +171,7 @@ These rules hold in every command of a typed line, also behind `&`.
 | Written | Becomes |
 |---|---|
 | `A=1 B=2 cmd` | the variables of the command. In front of a built-in command it is an error, as in files; the hint quotes the name: `LC_ALL=C "sort" f` |
-| `export X=y Z=w` | `Env.set` for each. The value is one word: not divided, no patterns, `~` at its start and behind `:` |
+| `export X=y Z=w` | `Env.set` for each, after all values are computed: if one fails, none is set. The value is one word: not divided, no patterns, `~` at its start and behind `:` |
 | `export X`, `export` | errors that name `export X=value` and `env` |
 | `exit`, `exit 3`, `exit $?` | the built-in `exit`; without a number with `$?` (as in shells) |
 | `agent_x <- …` | a warning: the AI features are not available yet, and the line has no effect. It is no mistake of the file |

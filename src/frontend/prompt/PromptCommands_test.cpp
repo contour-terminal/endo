@@ -44,13 +44,18 @@ TEST_CASE("PromptCommands: export", "[frontend][prompt][commands]")
     CHECK_THAT(one, ContainsSubstring(R"((builtin "Env.set"))"));
     CHECK_THAT(one, ContainsSubstring(R"((string "A") (string "1"))"));
     auto const two = shapeOfLine("export A=1 B=$HOME");
-    CHECK_THAT(two, ContainsSubstring(R"((string "A") (string "1"))"));
+    CHECK_THAT(two, ContainsSubstring(R"((tuple (string "1"))"));
+    CHECK_THAT(two, ContainsSubstring(R"((string "A"))"));
     CHECK_THAT(two, ContainsSubstring(R"((string "B"))"));
     CHECK_THAT(two, ContainsSubstring(R"((string "HOME"))"));
     CHECK_THAT(shapeOfLine("export A=*.c"), ContainsSubstring(R"((string "A") (string "*.c"))"));
     CHECK_THAT(shapeOfLine("export A="), ContainsSubstring(R"((string "A") (string ""))"));
     CHECK_THAT(shapeOfLine("export A=\"x y\""), ContainsSubstring(R"((string "A") (string "x y"))"));
     CHECK_THAT(shapeOfLine("export A=b=c"), ContainsSubstring(R"((string "A") (string "b=c"))"));
+
+    // All values are computed before the first variable is set.
+    auto const values = shapeOfLine("export A=1 B=$(printenv A)");
+    CHECK(values.find("printenv") < values.find(R"((builtin "Env.set"))"));
 
     // `~` counts at the start and behind each `:`, but not in quotes.
     auto const countHomes = [](std::string const& text) {
@@ -149,7 +154,14 @@ TEST_CASE("PromptCommands: a command in the background", "[frontend][prompt][com
              { "a && b &", "several commands" },
              { "a || b & c", "several commands" },
              { "a | (println) &", "not functions" },
-             { "1 + 2 &", "expected a command" },
+             { "1 + 2 &", "not functions or values" },
+             { "1 & make", "not functions or values" },
+             { "println \"a\" &", "not functions or values" },
+             { "println \"a\" & make", "not functions or values" },
+             { "println \"a\" & make", "(& command)?" },
+             { "\"a\" |> println & make", "not functions or values" },
+             { "exit 3 & echo no", "not functions or values" },
+             { "let x = println \"a\" & make", "not functions or values" },
              { "cd / &", "cannot run in the background" },
              { "jobs &", "cannot run in the background" },
              { "a & && b", "expected a command" },
@@ -165,6 +177,74 @@ TEST_CASE("PromptCommands: a command in the background", "[frontend][prompt][com
     auto prompt = PromptRunner {};
     prompt.define("let now2 () = 3");
     CHECK_THAT(prompt.run("now2 &"), ContainsSubstring("not functions"));
+    CHECK_THAT(prompt.run("now2 & make"), ContainsSubstring("not functions"));
+    prompt.define("let log2 (a: str) (b: str) = 1");
+    CHECK_THAT(prompt.run("log2 \"x\" & make"), ContainsSubstring("not functions"));
+    CHECK_THAT(prompt.run("log2 \"x\" (& make)"), !ContainsSubstring("not functions"));
+}
+
+TEST_CASE("PromptCommands: an address in front of '&'", "[frontend][prompt][commands]")
+{
+    for (auto const& [line, contains]: std::to_array<Mistake>({
+             { "curl http://x/?a=1&b", R"("http://x/?a=1&b")" },
+             { "curl http://x/?a=1&b=2 -o f", R"("http://x/?a=1&b=2")" },
+             { "& curl http://x/?a=1&b", R"("http://x/?a=1&b")" },
+             { "curl http://$SERVER&b", R"("http://$SERVER&b")" },
+             { "curl \"http://x\"/?a=1&b", "the whole address in quotes" },
+             { "curl http://x/?a=$(date)&b", "the address ends" },
+             { "curl http://x/&", "a blank in front of the '&'" },
+             { "export U=http://x/?a=1&b", R"("http://x/?a=1&b")" },
+             { "U=http://x/?a=1&b make", R"("http://x/?a=1&b")" },
+             { "http://x/?a=1&b", R"("http://x/?a=1&b")" },
+             { "echo $(curl http://x/?a=1&b)", "the address ends" },
+         }))
+    {
+        CAPTURE(line);
+        CHECK_THAT(shapeOfLine(line), ContainsSubstring(std::string { contains }));
+        CHECK(isMistake(shapeOfLine(line)));
+    }
+    for (auto const* const line: { "a&b",
+                                   "curl http://x/ & b",
+                                   "curl http://x/ &",
+                                   "curl \"http://x/?a=1&b\"",
+                                   "curl \"http://x/\"& b",
+                                   "curl 'http://x/?a=1&b'& b",
+                                   "curl http://x/&>f",
+                                   "curl http://x/&&b" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(isMistake(shapeOfLine(line)));
+    }
+}
+
+TEST_CASE("PromptCommands: what changes the shell does not run in '$(…)'", "[frontend][prompt][commands]")
+{
+    for (auto const& [line, contains]: std::to_array<Mistake>({
+             { "echo $(cd /)", "'cd' in '$(…)' would act on the shell itself" },
+             { "echo $(cd \"$DIR\" && pwd)", "$(realpath DIR)" },
+             { "echo \"$(cd /)\"", "would act on the shell itself" },
+             { "let x = $(cd / && pwd)", "would act on the shell itself" },
+             { "echo $(& cd /)", "would act on the shell itself" },
+             { "echo $(& { A = \"1\" } cd /)", "would act on the shell itself" },
+             { "echo $(unset V)", "'unset' in" },
+             { "echo $(export A=1)", "'export' in" },
+             { "echo $(exit 1)", "'exit' in" },
+             { "echo $(source a.endo)", "'source' in" },
+             { "echo $(pwd; cd /)", "'cd' in" },
+             { "echo $(true && export A=1)", "'export' in" },
+             { "echo $(echo $(cd /))", "'cd' in" },
+         }))
+    {
+        CAPTURE(line);
+        CHECK_THAT(shapeOfLine(line), ContainsSubstring(std::string { contains }));
+        CHECK(isMistake(shapeOfLine(line)));
+    }
+    for (auto const* const line:
+         { "echo $(jobs)", "echo $(echo cd)", "echo $(\"cd\" /)", "echo $(realpath .)" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(isMistake(shapeOfLine(line)));
+    }
 }
 
 TEST_CASE("PromptCommands: the commands that only the prompt has", "[frontend][prompt][commands]")
@@ -222,6 +302,14 @@ TEST_CASE("PromptCommands: 'source' and 'dirconfig' only stand in top-level code
         CAPTURE(line);
         CHECK_THAT(shapeOfLine(line), ContainsSubstring("cannot run in a function"));
     }
+    for (auto const* const line:
+         { "module M =\n    let x = & source \"a.endo\"", "module M =\n    let x = (& dirconfig allow)" })
+    {
+        CAPTURE(line);
+        CHECK_THAT(shapeOfLine(line), ContainsSubstring("cannot run in a module"));
+    }
+    CHECK_THAT(shapeOfLine("module M =\n    let f () = & source \"a.endo\""),
+               ContainsSubstring("cannot run in a function"));
 }
 
 TEST_CASE("PromptCommands: variables of a command", "[frontend][prompt][commands]")
