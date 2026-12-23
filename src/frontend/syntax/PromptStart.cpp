@@ -303,9 +303,15 @@ namespace
         return isUserValue(start) && isPipe(withoutBlanks(behindName(start)));
     }
 
+    [[nodiscard]] bool isVariadicCall(Start const& start)
+    {
+        return isUserFunction(start) && start.meaning.kind == WordKind::VariadicFunction;
+    }
+
+    /// One with `...rest` can have words in front of the `|`, so the parser reports it.
     [[nodiscard]] bool isPipedFunction(Start const& start)
     {
-        return isUserFunction(start) && isPipe(withoutBlanks(behindName(start)));
+        return isUserFunction(start) && !isVariadicCall(start) && isPipe(withoutBlanks(behindName(start)));
     }
 
     /// `x = 3`
@@ -321,11 +327,6 @@ namespace
         return isUserFunction(start) && start.meaning.kind == WordKind::UnitFunction
                && (endsPart(next) || startsLineComment(next) || next.starts_with("|>")
                    || next.starts_with('&'));
-    }
-
-    [[nodiscard]] bool isVariadicCall(Start const& start)
-    {
-        return isUserFunction(start) && start.meaning.kind == WordKind::VariadicFunction;
     }
 
     /// @param text What follows a value and blanks.

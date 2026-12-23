@@ -634,6 +634,9 @@ class Parser
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
     [[nodiscard]] Item parseUnitCall();
+    [[nodiscard]] Item parseVariadicCall();
+    void failProgramNeeded(SourceRange const& start, std::string const& name);
+    [[nodiscard]] ExprPtr makeFixedArgument(CommandArgument argument, std::string const& name);
     [[nodiscard]] Item parseStructuredList();
     [[nodiscard]] CommandExpr readBareCommand();
     [[nodiscard]] ExprPtr makeResultValue(SourceRange const& range, ExprPtr expr);
@@ -705,6 +708,7 @@ class Parser
     void checkComment();
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
+    void parseWords(ProgramStage& stage);
     void checkProgramName();
     void checkProgramParts(CommandArgument const& program);
     void checkComma(CommandArgument const& word);

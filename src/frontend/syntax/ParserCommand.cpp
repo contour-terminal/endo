@@ -319,6 +319,15 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     checkProgramParts(stage.program);
     noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
+    parseWords(stage);
+    stage.range = spanFrom(start);
+    return stage;
+}
+
+/// Reads the arguments and redirects of a program.
+/// @param stage Receives them.
+void Parser::parseWords(ProgramStage& stage)
+{
     while (!_failed && !isBoundary(peek()))
     {
         checkComment();
@@ -329,8 +338,6 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         else
             break;
     }
-    stage.range = spanFrom(start);
-    return stage;
 }
 
 /// Fails if the current token is the name of a program that means something else in other shells.

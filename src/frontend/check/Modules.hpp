@@ -49,6 +49,8 @@ struct ModuleValue
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
+    /// Of a function that only runs a command with the words that it gets: see WordScope::commandOf().
+    std::string command;
 };
 
 /// What a type is.

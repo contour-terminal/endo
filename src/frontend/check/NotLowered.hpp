@@ -26,6 +26,7 @@ struct NotLoweredNode
 /// Lowerer.
 inline constexpr auto NotLoweredNodes = std::tuple {
     NotLoweredNode<syntax::CommandExpr> { "commands" },
+    NotLoweredNode<syntax::WordList> { "words as arguments" },
 };
 
 /// What else is not handled yet: one use of something that is handled otherwise.
