@@ -208,8 +208,13 @@ Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
     auto layout = _layout;
     auto const& token = peek();
     layout.place = Place::Anywhere;
+    if (layout.operatorRule != OperatorRule::Column)
+    {
+        layout.operators = operatorsInBrackets(role);
+        return layout;
+    }
     layout.operators.line = token.lineSerial;
-    if (role == BodyRole::Part)
+    if (role != BodyRole::Value && role != BodyRole::Scope)
     {
         // A line further right than this one belongs to the first body on this line, as if that stood on
         // a line of its own. To belong to another body, it has to be as far right as that.
@@ -220,14 +225,48 @@ Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
     return layout;
 }
 
+/// @return Which lines that begin with an operator belong to a body in brackets. Such a line applies to the
+///         whole content of the innermost brackets, or to the whole condition in them, at any indentation.
+/// @param role What the body is.
+Parser::OperatorLines Parser::operatorsInBrackets(BodyRole role) const noexcept
+{
+    switch (role)
+    {
+        case BodyRole::Part:
+        case BodyRole::Loop: return { .leastColumn = NoColumn };
+        case BodyRole::Function:
+            return { .leastColumn = _layout.operatorRule == OperatorRule::Brackets ? 0 : NoColumn };
+        case BodyRole::Value:
+        case BodyRole::Try: return {};
+        case BodyRole::Scope: return _layout.operators;
+    }
+    return {};
+}
+
+/// @return The layout inside of a statement that has no value, such as `assert`. So in brackets, a line that
+///         begins with an operator belongs to it.
+Parser::Layout Parser::statementLayout() const noexcept
+{
+    auto layout = _layout;
+    if (layout.operatorRule != OperatorRule::Column)
+        layout.operators = {};
+    return layout;
+}
+
 /// @return The layout inside of a condition. It is not complete, so every line that can continue it does. A
 ///         line that begins with an operator applies to all of it, as if it were the value of a definition.
 Parser::Layout Parser::headLayout(Place place) const noexcept
 {
     auto layout = _layout;
-    layout.operators = { .leastColumn = std::min(_layout.column, _layout.operators.leastColumn),
-                         .line = peek().lineSerial };
     layout.place = place;
+    if (layout.operatorRule == OperatorRule::Column)
+    {
+        layout.operators = { .leastColumn = std::min(_layout.column, _layout.operators.leastColumn),
+                             .line = peek().lineSerial };
+        return layout;
+    }
+    layout.operators = {};
+    layout.operatorRule = OperatorRule::Condition;
     return layout;
 }
 
@@ -240,7 +279,8 @@ Parser::Layout Parser::bracketLayout(Semicolon semicolon) const noexcept
              .anchor = peek().serial,
              .semicolon = semicolon,
              .firstArms = static_cast<uint32_t>(_armColumns.size()),
-             .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None };
+             .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None,
+             .operatorRule = OperatorRule::Brackets };
 }
 
 /// @return The layout inside of braces: lines in the column of the current token or further left start
@@ -253,9 +293,9 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
              .exprColumn = token.layoutColumn,
              .anchor = token.serial,
              .semicolon = semicolon,
-             .operators = { .leastColumn = token.layoutColumn },
              .firstArms = static_cast<uint32_t>(_armColumns.size()),
-             .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None };
+             .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None,
+             .operatorRule = OperatorRule::Brackets };
 }
 
 Parser::TickScope::~TickScope()

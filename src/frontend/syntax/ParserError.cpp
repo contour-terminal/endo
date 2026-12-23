@@ -277,6 +277,7 @@ void Parser::failMissingExpr()
 {
     if (!canClauseFollow() && failMisplacedClause())
         return;
+    failReservedAs();
     // What stands on the line above belongs to another statement, unless it lacks this expression.
     auto const isAtLineStart = peek().isFirstOnLine && !isBoundary(peek());
     if (isAtLineStart || _cursor.previousText().empty())
@@ -300,17 +301,30 @@ void Parser::failMissingBody(std::string_view opener, Opening const& opening)
          "write it on the same line, or on the lines below and further right");
 }
 
-/// Fails because a line with an operator applies to a whole `if`, whose next branch stands behind it.
-/// @param token The `else` or `elif`.
+/// Fails because a line with an operator applies to a whole construct, whose next part stands behind it.
+/// @param construct The first word of the construct. The current token starts its next branch or arm.
 /// @param operatorRange The operator.
-void Parser::failSplitIf(SyntaxToken const& token, SourceRange const& operatorRange)
+void Parser::failSplit(std::string_view construct, SourceRange const& operatorRange)
 {
+    auto const& token = peek();
     fail(operatorRange,
-         std::format("this line belongs to the whole 'if', but the {} at {}:{} still belongs to it",
+         std::format("this line belongs to the whole '{}', but the {} at {}:{} still belongs to it",
+                     construct,
                      describe(token),
                      token.range.line,
                      token.range.column),
-         "to continue the body, put the body on lines of its own, and start this line in the same column");
+         std::string { continueBodyHint() });
+}
+
+/// @return How a line that begins with an operator is made to belong to the body above it.
+std::string_view Parser::continueBodyHint() const noexcept
+{
+    return _layout.operatorRule != OperatorRule::Column
+               ? "in brackets, such a line applies to all that stands in them; put parentheses around the "
+                 "body "
+                 "to continue only that"
+               : "to continue the body, put the body on lines of its own, and start this line in the same "
+                 "column";
 }
 
 /// Fails if the current token is an operator that would apply to a loop, which has no value.
@@ -318,12 +332,13 @@ void Parser::failSplitIf(SyntaxToken const& token, SourceRange const& operatorRa
 void Parser::failOperatorBehindLoop(Opening const& opening)
 {
     auto const& token = peek();
-    if (isOperatorOnNewLine(token) && !isBoundary(token) && token.layoutColumn > _layout.column)
-        fail(
-            token.range,
-            std::format(
-                "this line belongs to the whole '{}', but a '{}' has no value", opening.text, opening.text),
-            "to continue the body, put the body on lines of its own, and start this line in the same column");
+    auto const isForLoop =
+        _layout.operatorRule != OperatorRule::Column || token.layoutColumn > _layout.column;
+    if (isOperatorOnNewLine(token) && !isBoundary(token) && isForLoop)
+        fail(token.range,
+             std::format(
+                 "this line belongs to the whole '{}', but a '{}' has no value", opening.text, opening.text),
+             std::string { continueBodyHint() });
 }
 
 void Parser::failNotSupported(std::string_view what)
@@ -353,6 +368,13 @@ void Parser::failUnclosedString(SourceRange const& start, std::string_view hint)
         return;
     _unclosedLine = start.line;
     fail(start, "the string that starts here is not closed", std::string { hint });
+}
+
+/// Fails if the current token is `as`, where a name or value has to stand, so it is not about reading data.
+void Parser::failReservedAs()
+{
+    if (peek().word == Word::As && !isBoundary(peek()))
+        fail(peek().range, "'as' is a reserved word", "choose another name");
 }
 
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -24,6 +25,8 @@ struct Form
 {
     std::string_view source;
     std::string_view printed;
+    std::optional<std::string_view> printedInBrackets =
+        std::nullopt; ///< The same directly in brackets, if that differs.
 };
 
 /// Where an expression stands: what is around it in the source and in what is printed.
@@ -34,6 +37,29 @@ struct Context
     std::string_view printedBefore;
     std::string_view printedAfter;
 };
+
+/// Expressions to which a line that begins with an operator, and goes on with `z`, applies as a whole. Only
+/// behind `in` the line can use the name, so there it is a part of the body.
+constexpr auto Forms = std::to_array<Form>({
+    { .source = "f a", .printed = "(OP (call f a) z)" },
+    { .source = "a > 0", .printed = "(OP (> a 0) z)" },
+    { .source = "a ?| b", .printed = "(OP (?| a b) z)" },
+    { .source = "if a then b", .printed = "(OP (if a b) z)" },
+    { .source = "if a then b else c", .printed = "(OP (if a b c) z)" },
+    { .source = "if a then b else fun x -> x",
+      .printed = "(OP (if a b (lambda x x)) z)",
+      .printedInBrackets = "(if a b (lambda x (OP x z)))" },
+    { .source = "if a then b else\n      c", .printed = "(OP (if a b c) z)" },
+    { .source = "if a then b > 0 else c == 0", .printed = "(OP (if a (> b 0) (== c 0)) z)" },
+    { .source = "if a then b elif c then d else e", .printed = "(OP (if a b (if c d e)) z)" },
+    { .source = "match a with | _ -> c", .printed = "(OP (match a (arm _ c)) z)" },
+    { .source = "try a with | _ -> c", .printed = "(OP (try a with (arm _ c)) z)" },
+    { .source = "try a finally c", .printed = "(OP (try a finally c) z)" },
+    { .source = "fun x -> x", .printed = "(OP (lambda x x) z)", .printedInBrackets = "(lambda x (OP x z))" },
+    { .source = "lazy a", .printed = "(OP (lazy a) z)" },
+    { .source = "g (fun x -> x)", .printed = "(OP (call g (lambda x x)) z)" },
+    { .source = "let x = a in b", .printed = "(in (let x a) (OP b z))" },
+});
 
 /// Checks that a source has no errors and prints as expected.
 void checkSample(Sample const& sample)
@@ -654,22 +680,6 @@ TEST_CASE("A line that begins with an operator applies to a whole condition", "[
 {
     // Behind the operator stands `z`. Each form is one value, to which the whole line applies; only behind
     // `in` the line can use the name, so there it is a part of the body, also at every indentation.
-    constexpr auto Forms = std::to_array<Form>({
-        { .source = "f a", .printed = "(OP (call f a) z)" },
-        { .source = "a > 0", .printed = "(OP (> a 0) z)" },
-        { .source = "a ?| b", .printed = "(OP (?| a b) z)" },
-        { .source = "if a then b", .printed = "(OP (if a b) z)" },
-        { .source = "if a then b else c", .printed = "(OP (if a b c) z)" },
-        { .source = "if a then b > 0 else c == 0", .printed = "(OP (if a (> b 0) (== c 0)) z)" },
-        { .source = "if a then b elif c then d else e", .printed = "(OP (if a b (if c d e)) z)" },
-        { .source = "match a with | _ -> c", .printed = "(OP (match a (arm _ c)) z)" },
-        { .source = "try a with | _ -> c", .printed = "(OP (try a with (arm _ c)) z)" },
-        { .source = "try a finally c", .printed = "(OP (try a finally c) z)" },
-        { .source = "fun x -> x", .printed = "(OP (lambda x x) z)" },
-        { .source = "lazy a", .printed = "(OP (lazy a) z)" },
-        { .source = "g (fun x -> x)", .printed = "(OP (call g (lambda x x)) z)" },
-        { .source = "let x = a in b", .printed = "(in (let x a) (OP b z))" },
-    });
     constexpr auto Contexts = std::to_array<Context>({
         { .before = "", .after = "", .printedBefore = "", .printedAfter = "" },
         { .before = "let r = ", .after = "", .printedBefore = "(let r ", .printedAfter = ")" },
@@ -760,6 +770,112 @@ TEST_CASE("A line that begins with an operator applies to a whole condition", "[
             CHECK(outcome(source)
                   == std::format("{}{}{}", context.printedBefore, printed, context.printedAfter));
         }
+}
+
+TEST_CASE("A line that begins with an operator applies to all that stands in brackets", "[frontend][parser]")
+{
+    constexpr auto Brackets = std::to_array<Context>({
+        { .before = "(", .after = ")", .printedBefore = "", .printedAfter = "" },
+        { .before = "f (", .after = ")", .printedBefore = "(call f ", .printedAfter = ")" },
+        { .before = "f q (", .after = ") q", .printedBefore = "(call f q ", .printedAfter = " q)" },
+        { .before = "[", .after = "]", .printedBefore = "(list ", .printedAfter = ")" },
+        { .before = "[p; ", .after = "; q]", .printedBefore = "(list p ", .printedAfter = " q)" },
+        { .before = "(", .after = ", q)", .printedBefore = "(tuple ", .printedAfter = " q)" },
+        { .before = "(p, ", .after = ")", .printedBefore = "(tuple p ", .printedAfter = ")" },
+        { .before = "{ v = ", .after = " }", .printedBefore = "(record (v ", .printedAfter = "))" },
+        { .before = "{ v = ",
+          .after = "\n w = q }",
+          .printedBefore = "(record (v ",
+          .printedAfter = ") (w q))" },
+        { .before = "{ p with v = ", .after = " }", .printedBefore = "(update p (v ", .printedAfter = "))" },
+        { .before = "xs[", .after = "]", .printedBefore = "(index xs ", .printedAfter = ")" },
+        { .before = "(fun y -> ", .after = ")", .printedBefore = "(lambda y ", .printedAfter = ")" },
+        { .before = "(fun y ->\n    ", .after = ")", .printedBefore = "(lambda y ", .printedAfter = ")" },
+        { .before = "f (fun v -> if q then p else fun y -> ",
+          .after = ")",
+          .printedBefore = "(call f (lambda v (if q p (lambda y ",
+          .printedAfter = "))))" },
+        { .before = "(if ", .after = " then p)", .printedBefore = "(if ", .printedAfter = " p)" },
+    });
+    constexpr auto Places = std::to_array<Context>({
+        { .before = "", .after = "", .printedBefore = "", .printedAfter = "" },
+        { .before = "let r = ", .after = "", .printedBefore = "(let r ", .printedAfter = ")" },
+        { .before = "assert ", .after = "", .printedBefore = "(assert ", .printedAfter = ")" },
+        { .before = "let h y\n  requires ",
+          .after = "\n  ensures p\n  = 1",
+          .printedBefore = "(let h (y) (requires ",
+          .printedAfter = ") (ensures p) 1)" },
+        { .before = "let h y\n  ensures ",
+          .after = "\n  = 1",
+          .printedBefore = "(let h (y) (ensures ",
+          .printedAfter = ") 1)" },
+        { .before = "let h y\n  decreases ",
+          .after = "\n  = 1",
+          .printedBefore = "(let h (y) (decreases ",
+          .printedAfter = ") 1)" },
+        { .before = "while q do\n  invariant ",
+          .after = "\n  p",
+          .printedBefore = "(while q (invariant ",
+          .printedAfter = ") p)" },
+        { .before = "type T = i64 where ",
+          .after = "",
+          .printedBefore = "(type T i64 where ",
+          .printedAfter = ")" },
+    });
+    auto const op = GENERATE(std::string_view { "|>" }, "&&", "||");
+    // Further left than everything, further right than the start, and further right than everything.
+    auto const indentation = GENERATE(as<std::size_t> {}, 0, 5, 70);
+
+    for (auto const& place: Places)
+        for (auto const& bracket: Brackets)
+            for (auto const& form: Forms)
+            {
+                auto const source = std::format("{}{}{}\n{}{} z{}{}",
+                                                place.before,
+                                                bracket.before,
+                                                form.source,
+                                                std::string(indentation, ' '),
+                                                op,
+                                                bracket.after,
+                                                place.after);
+                // Of a condition in brackets, a `fun` is a part like others.
+                auto const isWhole = !form.printedInBrackets || bracket.before.ends_with("if ");
+                auto printed = std::string { isWhole ? form.printed : *form.printedInBrackets };
+                printed.replace(printed.find("OP"), 2, op);
+                auto const expected = std::format("{}{}{}{}{}",
+                                                  place.printedBefore,
+                                                  bracket.printedBefore,
+                                                  printed,
+                                                  bracket.printedAfter,
+                                                  place.printedAfter);
+                if (outcome(source) != expected)
+                {
+                    CAPTURE(source);
+                    CHECK(outcome(source) == expected);
+                }
+            }
+    SUCCEED();
+}
+
+TEST_CASE("A line that begins with an operator belongs to what is not complete in brackets",
+          "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        // A `try` waits for its `with`, a definition has no value of its own, and neither has `assert`.
+        { "(try\n   a\n |> f\n with | _ -> b)", "(try (|> a f) with (arm _ b))" },
+        { "(let x = if a then b else c\n && d in x)", "(in (let x (&& (if a b c) d)) x)" },
+        { "(fun x ->\n   let r = x\n     |> f\n   r)", "(lambda x (block (let r (|> x f)) r))" },
+        { "(fun x ->\n   assert if a then b else c\n     && d\n   x)",
+          "(lambda x (block (assert (&& (if a b c) d)) x))" },
+        { "(if p then\n   assert a\n     && b\n   c\n else d)", "(if p (block (assert (&& a b)) c) d)" },
+        { "(fun x ->\n   for y in x do\n     y\n     |> f\n   x)",
+          "(lambda x (block (for y x (|> y f)) x))" },
+        { "seq { if p then\n        yield a\n          |> f }",
+          "(seq (block (if p (block (yield (|> a f))))))" },
+        // In the last branch it still applies to everything.
+        { "(match a with\n | A -> b\n | B ->\n     c\n     |> f)", "(|> (match a (arm A b) (arm B c)) f)" },
+        { "(if a then b else (c\n   && d))", "(if a b (&& c d))" },
+    })));
 }
 
 TEST_CASE("Lines that begin with an operator in brackets", "[frontend][parser]")

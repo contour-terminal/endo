@@ -234,7 +234,7 @@ ExprPtr Parser::parseTry()
 {
     auto const opening = Opening { .text = "try", .range = peek().range };
     take();
-    auto body = parseBody("try", opening);
+    auto body = parseBody("try", opening, BodyRole::Try);
     if (atWord(Word::Finally))
     {
         take();
@@ -257,13 +257,16 @@ ExprPtr Parser::parseLambda()
     take();
     auto parameters = parseParameters();
     if (parameters.empty())
+    {
+        failReservedAs();
         failExpected("a parameter", "behind", opening, "write: fun x -> value, or fun () -> value");
+    }
     auto type = at(Token::Colon) ? parseTypeAnnotation(ArrowMeaning::EndsType) : TypePtr {};
     expect(Token::Arrow,
            "after the parameters of",
            opening,
            at(Token::Equal) ? "write '->', not '=' or '=>'" : "write: fun x -> value");
-    auto body = parseBody("->", opening);
+    auto body = parseBody("->", opening, BodyRole::Function);
     return make<Expr>(
         spanFrom(opening.range),
         Lambda { .parameters = std::move(parameters), .type = std::move(type), .body = std::move(body) });

@@ -150,6 +150,7 @@ PatternPtr Parser::parsePatternPrimary()
             return parseLiteralPattern();
         if (token.isName())
             return isCapitalized(token.text) ? parseConstructorPattern() : parseNamePattern();
+        failReservedAs();
         if (token.word != Word::None)
             failExpected("a name",
                          std::format("{} is a word of the language; choose another name", describe(token)));

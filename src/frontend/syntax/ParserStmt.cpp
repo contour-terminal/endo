@@ -159,6 +159,8 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyR
         auto layout = blockLayout();
         if (role == BodyRole::Scope)
             layout.operators = _layout.operators;
+        else if (layout.operatorRule != OperatorRule::Column && role != BodyRole::Loop)
+            layout.operators = operatorsInBrackets(role);
         auto const scope = LayoutScope { *this, layout };
         return parseBlock(BlockStyle::Layout, parseItem());
     }
@@ -234,6 +236,7 @@ Parser::Item Parser::parseYield()
     auto const isSequence = at(Token::Not) && !peek().hasSpaceBefore;
     if (isSequence)
         take();
+    auto const scope = LayoutScope { *this, statementLayout() };
     auto value = parseExpr();
     return itemOf(make<Stmt>(
         spanFrom(start),
@@ -251,7 +254,7 @@ ExprPtr Parser::parseLoopBody(Opening const& opening, Clauses& clauses)
         failClause(ClausePlace::OnSameLine);
     if (!startsLoopClause())
     {
-        auto body = parseBody("do", opening);
+        auto body = parseBody("do", opening, BodyRole::Loop);
         auto const isBehind = startsClause(peek()) && peek().layoutColumn > _layout.column
                               && findClauseRule(peek(), ClauseOwner::Loop) != nullptr;
         if (isBehind)

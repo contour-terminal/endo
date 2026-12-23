@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -172,6 +173,164 @@ let export HOME = 'x'
 )",
 });
 
+/// Programs without strings and comments of several lines, into which clauses are put.
+constexpr auto ClausePrograms = std::to_array<std::string_view>({
+    R"(let f x
+    requires x > 0
+    ensures (if x > 1 then result > 0 else result == 0
+        && result < 100)
+  = xs |>
+    map (fun y ->
+        let z = y +
+            1
+        z)
+    |> sum)",
+    R"(module M =
+    type T = { a: i64 where a > 0
+               b: list<i64> }
+    module N =
+        let g (x: i64 where x > 0): i64 -> i64
+            uses net
+            requires p x &&
+                q x
+            decreases x
+          = fun y ->
+            let h z
+                ensures result ==
+                    z
+              = z
+            h (x,
+               y)
+    let c = [1;
+             2])",
+    R"(let outer a =
+    let inner b
+        requires a > b
+      = match a with
+        | 0 when b >
+            1 -> { v = b
+                   w = a }
+        | _ -> { r with
+            v = 1 }
+    while a > 0 &&
+        b do
+        invariant a >= 0
+        decreases a
+        if a == b then
+            a <- a - 1
+        else
+            a <- inner (a -
+                2)
+    for x in [for y in ys -> y] do
+        assert x ?|
+            true
+    inner a)",
+    R"(let X with
+    get () = x
+    and set (v) =
+        x <- v
+let rec even n
+    decreases n
+  = n == 0 || odd (n - 1)
+and odd n
+    decreases n
+  = try even (n - 1) with
+    | Error e -> lazy e
+assume even 2 because "a"
+if even 2 then
+    seq { yield 1
+          yield 2 }
+else xs[0])",
+});
+
+/// Ends of lines behind which an expression, or something else, is missing.
+constexpr auto LineEndings = std::to_array<std::string_view>({
+    "|>",
+    "&&",
+    "||",
+    "==",
+    "!=",
+    "<",
+    "<=",
+    ">",
+    ">=",
+    ">>",
+    "<<",
+    "::",
+    "@",
+    "..",
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "**",
+    "<-",
+    "?|",
+    ",",
+    ";",
+    "=",
+    "->",
+    ":",
+    "(",
+    "[",
+    "{",
+    "xs[",
+    "$\"{",
+    "f (a,",
+    "{ a =",
+    ".",
+    "?.",
+    "!",
+    "|",
+    "if",
+    "if a then",
+    "a then",
+    "else",
+    "match a with",
+    "with",
+    "try",
+    "fun",
+    "fun x ->",
+    "lazy",
+    "let y =",
+    "let y = 1 in",
+    "in",
+    "do",
+    "when",
+    "where",
+    "assert",
+    "not",
+    "and",
+    "as",
+    "because",
+    "a b",
+});
+
+/// @param source A program into which a clause has been put, on a line of its own.
+/// @param clause The clause: its word and the operand `qq`.
+/// @return Whether the program has no mistake, although the clause is not in the tree. An operand can go on
+///         in the next line.
+[[nodiscard]] bool losesClause(std::string_view source, std::string_view clause)
+{
+    auto const result = parsed(source);
+    if (!result.diagnostics.empty())
+        return false;
+    auto const text = print(result.file);
+    auto const start = std::format("({} ", clause.substr(0, clause.find(' ')));
+    auto position = text.find(start);
+    while (position != std::string::npos)
+    {
+        auto operand = std::string_view { text }.substr(position + start.size());
+        while (operand.starts_with('(') && operand.contains(' '))
+            operand.remove_prefix(operand.find(' ') + 1);
+        if (operand.starts_with("qq"))
+            return false;
+        position = text.find(start, position + 1);
+    }
+    return true;
+}
+
 } // namespace
 
 TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
@@ -204,6 +363,14 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
         { "let mutable x: i64 = 1", 1, 5, "'mutable'", "write 'let mut'" },
         { "let export mutable X = 1", 1, 12, "'mutable'", "write 'let mut'" },
         { "let private mutable x = 1", 1, 13, "'mutable'", "write 'let mut'" },
+        { "let mutable (a, b) = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let mutable [a; b] = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let mutable { a = b } = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let as = 1", 1, 5, "'as' is a reserved word", "choose another name" },
+        { "let f (as: i64) = 1", 1, 8, "'as' is a reserved word", "choose another name" },
+        { "fun as -> 1", 1, 5, "'as' is a reserved word", "choose another name" },
+        { "type as = i64", 1, 6, "'as' is a reserved word", "choose another name" },
+        { "x + as", 1, 5, "'as' is a reserved word", "choose another name" },
         { "let mut use x = 1", 1, 9, "'use' cannot follow", "" },
         { "xs.[0]", 1, 4, "expected the name of a field, but found '['", "xs[i]" },
         { "x ^ 2", 1, 3, "but found '^'", "'**'" },
@@ -431,6 +598,18 @@ TEST_CASE("Indented lines with an operator behind a body on the line", "[fronten
           7,
           "this line belongs to the whole 'if', but the 'elif' at 4:5 still belongs to it",
           "lines of its own" },
+        // In brackets, the line applies to everything in them.
+        { "(if a then b\n    && c\n else d)", 2, 5, "whole 'if', but the 'else' at 3:2", "put parentheses" },
+        { "(if a then\n    b\n    && c\n elif d then e)", 3, 5, "whole 'if', but the 'elif'", "" },
+        { "(match a with\n | A -> b\n        && c\n | B -> d)",
+          3,
+          9,
+          "this line belongs to the whole 'match', but the '|' at 4:2 still belongs to it",
+          "in brackets, such a line applies to all that stands in them" },
+        { "(try a with\n | A -> b\n        && c\n | B -> d)", 3, 9, "belongs to the whole 'try'", "" },
+        { "(fun x -> while a do b\n   |> c)", 2, 4, "a 'while' has no value", "put parentheses" },
+        { "(fun x ->\n   while a do b\n   |> c)", 3, 4, "a 'while' has no value", "" },
+        { "(fun x ->\n   for y in x do\n       b\n     |> c)", 4, 6, "a 'for' has no value", "" },
     })));
 }
 
@@ -632,6 +811,7 @@ TEST_CASE("A clause where none may stand is an error", "[frontend][parser]")
     constexpr auto InLoop = std::string_view { "'invariant' comes first in the body of the loop" };
     constexpr auto BeforeEqual = std::string_view { "'ensures' stands before '='" };
     constexpr auto BetweenHead = std::string_view { "'requires' stands between the head of a function" };
+    constexpr auto StartsLine = std::string_view { "'ensures' starts a line of its own" };
     constexpr auto OwnLine = std::string_view { "'decreases' needs a line of its own" };
     checkMistake(GENERATE_COPY(values<Mistake>({
         // Behind the condition of a loop.
@@ -742,6 +922,27 @@ TEST_CASE("A clause where none may stand is an error", "[frontend][parser]")
           "expected an expression after '>'",
           "" },
         { "let f x:\n    requires y\n  = 1", 1, 9, "expected a type, but found the end of the line", "" },
+        { "let f x\n    requires xs |>\n    ensures p\n  = 1",
+          2,
+          19,
+          "expected an expression after '|>'",
+          "" },
+        { "while a do\n    invariant xs |>\n    decreases x\n    b",
+          2,
+          20,
+          "expected an expression after '|>'",
+          "" },
+        { "let f x = xs |>\n  ensures x", 2, 3, "'ensures' stands between", "" },
+        // Behind an operator in a condition.
+        { "let f x\n    requires x > 0 && ensures y\n  = 1", 2, 23, StartsLine, "finish the condition" },
+        { "let f x\n    requires x > 0 && !ensures y\n  = 1", 2, 24, StartsLine, "" },
+        { "let f x\n    requires xs |> ensures y\n  = 1", 2, 20, StartsLine, "" },
+        { "let f x\n    requires ensures y\n  = 1", 2, 14, StartsLine, "" },
+        { "while p && invariant q do\n    b", 1, 12, "'invariant' starts a line of its own", "" },
+        { "for x in xs @ invariant q do\n    b", 1, 15, "'invariant' starts a line of its own", "" },
+        { "while a do\n    invariant p && decreases y\n    b", 2, 20, "'decreases' starts a line", "" },
+        { "type T = i64 where a && ensures b", 1, 25, StartsLine, "" },
+        { "let f (x: i64 where a || ensures b) = 1", 1, 26, StartsLine, "" },
         // Two conditions.
         { "type T = i64 where a > 0 where b",
           1,
@@ -784,6 +985,70 @@ TEST_CASE("A clause on a line of its own never gets lost", "[frontend][parser]")
     SUCCEED();
 }
 
+TEST_CASE("A clause below an open expression never gets lost", "[frontend][parser]")
+{
+    // Something is missing at the end of the line above, and the clause must not take its place.
+    auto const ending = GENERATE(from_range(LineEndings));
+    auto const& [before, clause, after] = GENERATE(values<std::array<std::string_view, 3>>({
+        { "let f x\n    requires xs", "\n    ensures qq", "\n  = 1" },
+        { "let f x\n    requires (xs", "\n    ensures qq", ")\n  = 1" },
+        { "while a do\n    invariant xs", "\n    decreases qq", "\n    b" },
+        { "while xs", "\n    invariant qq", "\n  do\n    b" },
+        { "let f x = xs", "\n    ensures qq", "" },
+        { "let f x =\n    xs", "\n    ensures qq", "\n    y" },
+        { "type T = i64 where xs", "\n    requires qq", "" },
+    }));
+    auto const source = std::format("{} {}{}{}", before, ending, clause, after);
+    CAPTURE(source);
+    CHECK(!losesClause(source, clause.substr(clause.find_first_not_of("\n "))));
+}
+
+TEST_CASE("A clause put into a changed program never gets lost", "[frontend][parser]")
+{
+    constexpr auto Rounds = 3000;
+    constexpr auto Words =
+        std::to_array<std::string_view>({ "uses", "requires", "ensures", "invariant", "decreases" });
+    auto random = Random { .state = 20'261'223 };
+    auto const below = [&](std::size_t bound) {
+        return random.next() % bound;
+    };
+
+    for ([[maybe_unused]] auto const round: std::views::iota(0, Rounds))
+    {
+        auto lines = std::vector<std::string> {};
+        for (auto const line: std::views::split(ClausePrograms[below(ClausePrograms.size())], '\n'))
+            lines.emplace_back(line.begin(), line.end());
+        // Lines end with an operator or open bracket, or change their indentation.
+        for ([[maybe_unused]] auto const change: std::views::iota(std::size_t { 0 }, below(3)))
+        {
+            auto& line = lines[below(lines.size())];
+            if (below(3) == 0)
+                line.insert(0, below(6), ' ');
+            else
+                line.append(" ").append(LineEndings[below(LineEndings.size())]);
+        }
+        auto const word = Words[below(Words.size())];
+        auto const position = below(lines.size() + 1);
+        auto const clause = std::format("{} qq", word);
+        // Half of the clauses stand in the column of the line below.
+        auto const isAligned = position < lines.size() && below(2) == 0;
+        auto const column =
+            isAligned ? std::min(lines[position].find_first_not_of(' '), lines[position].size()) : below(17);
+        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(position),
+                     std::string(column, ' ') + clause);
+
+        auto source = std::string {};
+        for (auto const& line: lines)
+            source.append(line).append("\n");
+        if (losesClause(source, clause))
+        {
+            CAPTURE(source);
+            FAIL_CHECK("the clause got lost");
+        }
+    }
+    SUCCEED();
+}
+
 TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
@@ -813,6 +1078,9 @@ TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][
         { "f x |> g as Row |> h", 1, 10, "only available at the prompt", "" },
         { "x | from-json as Row", 1, 3, "only available at the prompt", "'|>'" },
         { "f (open-csv \"f\" as Row)", 1, 17, "only available at the prompt", "" },
+        { "import M as N", 1, 10, "'as' is not available in 'import'", "open M with (…)" },
+        { "import A.B as N", 1, 12, "'as' is not available in 'import'", "the full name" },
+        { "open M as N", 1, 8, "'as' is not available in 'open'", "open M with (…)" },
         { "assert x = 1", 1, 10, "expected the end of the statement, but found '='", "" },
     })));
 }

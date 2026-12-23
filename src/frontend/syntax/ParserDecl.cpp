@@ -90,7 +90,7 @@ Parser::Item Parser::parseImport()
 {
     auto const start = peek().range;
     take();
-    auto module = parseModuleName();
+    auto module = parseModuleName("import");
     return itemOf(make<Stmt>(spanFrom(start), ImportStmt { .module = std::move(module) }));
 }
 
@@ -99,7 +99,7 @@ Parser::Item Parser::parseOpen()
 {
     auto const start = peek().range;
     take();
-    auto statement = OpenStmt { .module = parseModuleName(), .names = {} };
+    auto statement = OpenStmt { .module = parseModuleName("open"), .names = {} };
     if (peek().word == Word::With && !isBoundary(peek()))
     {
         take();
@@ -202,6 +202,7 @@ Parser::Item Parser::parseAssert()
 {
     auto const start = peek().range;
     take();
+    auto const scope = LayoutScope { *this, statementLayout() };
     auto condition = parseOperators(Precedence::Pipe);
     return itemOf(make<Stmt>(spanFrom(start), Assert { .condition = std::move(condition) }));
 }
@@ -214,7 +215,7 @@ Parser::Item Parser::parseAssume()
     take();
     auto condition = ExprPtr {};
     {
-        auto layout = _layout;
+        auto layout = statementLayout();
         layout.terminator = Terminator::Because;
         auto const scope = LayoutScope { *this, layout };
         condition = parseOperators(Precedence::Pipe);
@@ -227,11 +228,16 @@ Parser::Item Parser::parseAssume()
                              Assume { .condition = std::move(condition), .reason = std::move(reason) }));
 }
 
-/// Reads the name of a module, which can have several parts.
-Identifier Parser::parseModuleName()
+/// Reads the name of a module, which can have several parts. It cannot get another one.
+/// @param statement The word in front of it.
+Identifier Parser::parseModuleName(std::string_view statement)
 {
     auto const start = peek().range;
     auto name = parseDottedName();
+    if (peek().word == Word::As && !isBoundary(peek()))
+        fail(peek().range,
+             std::format("'as' is not available in '{}'", statement),
+             "write 'open M with (…)' for some of the names, or use the full name of the module");
     return { .range = spanFrom(start), .name = std::move(name) };
 }
 
@@ -239,6 +245,7 @@ Identifier Parser::parseModuleName()
 /// @param what What is expected, such as `the name of the type`.
 Identifier Parser::parseIdentifier(std::string_view what)
 {
+    failReservedAs();
     if (!peek().isName() || isBoundary(peek()))
         failExpected(what);
     auto identifier = Identifier { .range = peek().range, .name = peek().text };

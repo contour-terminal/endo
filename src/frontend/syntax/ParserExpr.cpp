@@ -268,16 +268,27 @@ ExprPtr Parser::parseOperators(Precedence loosest)
 }
 
 /// @param expr What stands in front of the operator that has been read last.
-/// @return Whether an `else` or `elif` follows that belongs to an `if` at the start of the expression.
-bool Parser::isElseBehind(Expr const& expr) const noexcept
+/// @return The first word of the construct at the start of the expression if a further branch or arm of it
+///         follows; otherwise nothing.
+std::string_view Parser::splitConstruct(Expr const& expr) const noexcept
 {
     auto const* first = &expr;
     while (auto const* const binary = std::get_if<Binary>(&first->node))
         first = binary->left.get();
-    auto const* const conditional = std::get_if<If>(&first->node);
-    return conditional != nullptr && !conditional->otherwise
-           && (startsBranch(Word::Else, first->range.column)
-               || startsBranch(Word::Elif, first->range.column));
+    if (auto const* const conditional = std::get_if<If>(&first->node))
+    {
+        auto const column = first->range.column;
+        auto const isSplit =
+            !conditional->otherwise && (startsBranch(Word::Else, column) || startsBranch(Word::Elif, column));
+        return isSplit ? "if" : "";
+    }
+    // Outside of brackets, the column of an arm tells what is wrong; see startsArm().
+    if (_layout.operatorRule == OperatorRule::Column || !at(Token::Pipe)
+        || _armColumns.size() > _layout.firstArms)
+        return {};
+    if (std::holds_alternative<Match>(first->node))
+        return "match";
+    return std::holds_alternative<TryWith>(first->node) ? "try" : "";
 }
 
 /// Reads an operator and its right operand.
@@ -300,7 +311,8 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     auto const isOnNewLine = isOperatorOnNewLine(peek());
     take();
     // The function behind a `|>` at the end of a line may stand in the column of the block.
-    if (info.op == BinaryOp::Pipe && continuesConstruct(peek()) && !startsDefinition(peek()))
+    if (info.op == BinaryOp::Pipe && continuesConstruct(peek()) && !startsDefinition(peek())
+        && !startsClause(peek()))
         _layout.anchor = peek().serial;
     if (!info.op)
         return parseRange(start, std::move(left));
@@ -310,8 +322,8 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     auto right = parseOperators(loosest);
     if (info.op == BinaryOp::Pipe)
         _placeholders.stage = PlaceholderBinder::Parentheses;
-    if (isOnNewLine && isElseBehind(*left))
-        failSplitIf(peek(), operatorRange);
+    if (auto const construct = isOnNewLine ? splitConstruct(*left) : ""; !construct.empty())
+        failSplit(construct, operatorRange);
     return make<Expr>(spanFrom(start),
                       Binary { .op = *info.op, .left = std::move(left), .right = std::move(right) });
 }
@@ -584,6 +596,11 @@ ExprPtr Parser::parsePrimary()
 {
     if (_failed)
         return errorExpr();
+    // In a condition, a clause is no operand either, although its word can be a name.
+    auto const isClause =
+        isClauseWord(peek()) && !isBoundary(peek()) && canEndCondition(peek()) && hasOperandBehind();
+    if (isClause)
+        failClause(ClausePlace::InCondition);
     auto const* const rule = isBoundary(peek()) ? nullptr : findPrimaryRule(peek());
     if (rule != nullptr)
         return (this->*rule->parse)();

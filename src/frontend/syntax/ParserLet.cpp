@@ -212,7 +212,12 @@ void Parser::parseLetModifiers(Let& let)
     if (let.visibility == Visibility::Exported && let.recursion == Recursion::Recursive)
         failExportedFunction(peek().range);
     auto const* const removed = findRow(RemovedModifiers, peek().word, &RemovedModifier::word);
-    if (removed != nullptr && (!peek().isName() || _cursor.next().kind == Token::Identifier))
+    // They can also be names, but a pattern behind them would silently become a parameter.
+    auto const isInFront = [this] {
+        auto const next = _cursor.next().kind;
+        return next == Token::Identifier || std::ranges::contains(ParameterStarts, next);
+    };
+    if (removed != nullptr && (!peek().isName() || isInFront()))
         fail(peek().range, std::string { removed->message }, std::string { removed->hint });
 }
 
@@ -376,6 +381,9 @@ void Parser::failClause(ClausePlace place)
                         .hint =
                             "write: a -> b uses net where condition; the effects of a definition stand on "
                             "a line of their own" },
+        ClauseMistake { .place = ClausePlace::InCondition,
+                        .message = "starts a line of its own",
+                        .hint = "finish the condition in front of it first" },
     };
 
     auto const rules = clauseRules();
