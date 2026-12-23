@@ -78,6 +78,7 @@ namespace
             .tty = tty,
             .variables = *variables,
             .workingDirectory = *directory,
+            .integration = integration,
             .places = { .initFile = config.transform(
                             [](auto const& folder) { return folder / "endo" / "init.endo"; }),
                         .completerFolders = {},

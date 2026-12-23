@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <shell/ui/PromptConfig.hpp>
+
+#include <core/tui/KeyBindings.hpp>
 #include <core/tui/Terminal.hpp>
 
 #include <chrono>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -24,6 +28,9 @@ struct PromptLook
     std::chrono::milliseconds lastDuration { 0 }; ///< How long the last line took.
     /// What the functions of the prompt gave, by the names of their properties, such as `Prompt.indicator`.
     std::map<std::string, std::string, std::less<>> texts = {};
+    std::optional<PromptConfig> config = std::nullopt; ///< How the prompt looks, if that has changed.
+    core::tui::KeyBindings bindings = {};              ///< What the keys do.
+    bool hyperlinks = true;                            ///< Whether paths can be clicked.
 };
 
 /// The user has entered a line.
@@ -67,7 +74,8 @@ class InputListener
 
     /// Called if the terminal has become dark or light.
     /// @param scheme What it is now.
-    virtual void colorSchemeChanged(core::tui::ColorScheme scheme) = 0;
+    /// @return How the prompt looks from now on.
+    [[nodiscard]] virtual PromptConfig colorSchemeChanged(core::tui::ColorScheme scheme) = 0;
 
     /// Asked now and then while the user types.
     /// @return Lines to show above the prompt, without their ends.

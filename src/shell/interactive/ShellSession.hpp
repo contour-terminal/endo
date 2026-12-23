@@ -67,7 +67,8 @@ class ShellSession
     [[nodiscard]] virtual LineResult run(std::string const& line) = 0;
 
     /// @param scheme Whether the terminal is dark or light now.
-    virtual void setColorScheme(core::tui::ColorScheme scheme) = 0;
+    /// @return How the prompt looks from now on.
+    virtual PromptConfig setColorScheme(core::tui::ColorScheme scheme) = 0;
 
     /// @return Whether the terminal went away while something ran here. Then nothing else should run.
     [[nodiscard]] virtual TerminalState terminal() const = 0;

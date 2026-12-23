@@ -4,7 +4,6 @@
 #include <shell/interactive/InterruptKey.hpp>
 #include <shell/interactive/ShellVariables.hpp>
 #include <shell/interactive/TerminalInputLine.hpp>
-#include <shell/ui/PromptPresets.hpp>
 
 #include <core/platform/PathUtils.hpp>
 #include <core/platform/SystemInfo.hpp>
@@ -109,6 +108,9 @@ void TerminalInputLine::draw(PromptLook const& look)
 {
     SignalHandler::processPendingSignals();
     _look = look;
+    if (look.config)
+        _prompt.setPromptConfig(*look.config);
+    _prompt.keyBindings() = look.bindings;
     auto context = PromptContext {};
     // The case of the path as it is on the disk, also for the home, since the two are compared.
     context.cwd = core::platform::canonicalCasePath(look.directory);
@@ -121,6 +123,7 @@ void TerminalInputLine::draw(PromptLook const& look)
     context.hostname = core::platform::cachedHostName();
     context.username = core::platform::userName(_parts.environment).value_or("");
     context.shellLevel = shellLevelOf(_parts.environment);
+    context.hyperlinks = look.hyperlinks;
     context.theme = &core::tui::currentTheme();
     context.cellPixelWidth = _prompt.terminal().cellPixelWidth();
     context.cellPixelHeight = _prompt.terminal().cellPixelHeight();
@@ -165,15 +168,8 @@ void TerminalInputLine::setColorScheme(core::tui::ColorScheme scheme)
     themes.setCurrent(scheme == core::tui::ColorScheme::Light ? core::tui::lightTheme()
                                                               : core::tui::darkTheme());
     _prompt.setTheme(themes.current());
-    // Only the colors that the preset chooses change, not those of the user.
-    if (auto const& before = _prompt.promptConfig(); !before.name.empty())
-    {
-        auto config = promptPreset(before.name, scheme);
-        config.colorOverrides = before.colorOverrides;
-        _prompt.setPromptConfig(std::move(config));
-    }
     if (_listener != nullptr)
-        _listener->colorSchemeChanged(scheme);
+        _prompt.setPromptConfig(_listener->colorSchemeChanged(scheme));
 }
 
 } // namespace endo::interactive

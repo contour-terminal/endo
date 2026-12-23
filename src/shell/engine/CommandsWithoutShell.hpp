@@ -23,7 +23,9 @@ class CommandsWithoutShell final: public commands::PromptCommands
     explicit CommandsWithoutShell(SourceRequests& requests) noexcept: _requests { &requests } {}
 
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
-        commands::PromptRequest request, std::span<std::string const> arguments) override
+        commands::PromptRequest request,
+        std::span<std::string const> arguments,
+        commands::OutputPlace /*place*/) override
     {
         if (request == commands::PromptRequest::Source)
             return _requests->add(arguments.front());

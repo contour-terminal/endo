@@ -132,7 +132,7 @@ class PreparedInput final: public InputLine
     [[nodiscard]] Input read(InputListener& listener) override
     {
         if (newScheme)
-            listener.colorSchemeChanged(*newScheme);
+            CHECK(listener.colorSchemeChanged(*newScheme).name == "light");
         for (auto const& news: listener.takeNews())
             _events->push_back("above the prompt: " + news);
         auto const index = looks.size() - 1;
@@ -191,7 +191,13 @@ class PreparedSession final: public ShellSession
         return result;
     }
 
-    void setColorScheme(core::tui::ColorScheme scheme) override { newScheme = scheme; }
+    PromptConfig setColorScheme(core::tui::ColorScheme scheme) override
+    {
+        newScheme = scheme;
+        auto config = PromptConfig {};
+        config.name = "light";
+        return config;
+    }
 
     std::optional<core::tui::ColorScheme> newScheme; ///< What it was told.
 

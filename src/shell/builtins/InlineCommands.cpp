@@ -2,6 +2,7 @@
 #include <shell/Shell.hpp>
 #include <shell/builtins/InlineCommandDescriptor.hpp>
 #include <shell/history/RequiredPaths.hpp>
+#include <shell/ui/PromptCommandHelp.hpp>
 
 #include <core/platform/SignalHandler.hpp>
 #include <core/platform/Types.hpp>
@@ -164,26 +165,7 @@ int Shell::executeInlineHistory(CoreVM::CoreStringArray const& args, core::platf
     {
         std::string_view const subcmd = args.at(1);
         if (subcmd == "-h" || subcmd == "--help")
-            return renderMarkdownHelp(outputFd,
-                                      "# history\n"
-                                      "\n"
-                                      "Display or manage command history.\n"
-                                      "\n"
-                                      "## Usage\n"
-                                      "\n"
-                                      "`history [N | search PATTERN | clear]`\n"
-                                      "\n"
-                                      "## Subcommands\n"
-                                      "\n"
-                                      "| Subcommand | Description |\n"
-                                      "|------------|-------------|\n"
-                                      "| *(none)* | List all history entries, numbered |\n"
-                                      "| `N` | List the last N entries |\n"
-                                      "| `search [--cwd] [--no-validate] PATTERN` | Search entries; `--cwd` "
-                                      "restricts to the current directory or its ancestors, `--no-validate` "
-                                      "skips the required-paths existence filter |\n"
-                                      "| `clear` | Clear all history |\n"
-                                      "| `-h`, `--help` | Display this help |\n");
+            return renderMarkdownHelp(outputFd, PromptHistoryHelp);
 
         if (subcmd == "clear")
         {

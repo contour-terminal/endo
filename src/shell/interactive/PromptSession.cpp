@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <shell/ShellIntegration.hpp>
 #include <shell/SixelCapability.hpp>
 #include <shell/TTY.hpp>
-#include <shell/engine/CommandsWithoutShell.hpp>
 #include <shell/engine/ConfigTrust.hpp>
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/ProcessHost.hpp>
+#include <shell/engine/PromptCommandsOfShell.hpp>
 #include <shell/engine/PromptLineReader.hpp>
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/SettingsOfShell.hpp>
 #include <shell/engine/ShellCommandWords.hpp>
 #include <shell/engine/SourceRequests.hpp>
 #include <shell/engine/StrictLineLanguage.hpp>
@@ -23,6 +25,8 @@
 
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/PathUtils.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
+#include <core/tui/KeyBindings.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +34,7 @@
 #include <exception>
 #include <format>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -70,34 +75,6 @@ namespace
             return each.name == name && each.layer == frontend::Layer::Prompt && each.type.contains("->");
         });
     }
-
-    /// The commands that need more than an engine, as far as there is something behind them.
-    class SessionCommands final: public commands::PromptCommands
-    {
-      public:
-        using Answer = std::expected<std::string, commands::CommandError>;
-        using Dirconfig = std::function<Answer(std::span<std::string const>)>;
-
-        /// @param requests Notes the files of `source`; must outlive this object.
-        /// @param dirconfig Does the work of `dirconfig`.
-        SessionCommands(engine::SourceRequests& requests, Dirconfig dirconfig):
-            _others { requests }, _dirconfig { std::move(dirconfig) }
-        {
-        }
-
-        [[nodiscard]] Answer run(commands::PromptRequest request,
-                                 std::span<std::string const> arguments) override
-        {
-            return request == commands::PromptRequest::DirectoryConfig ? _dirconfig(arguments)
-                                                                       : _others.run(request, arguments);
-        }
-
-        void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override {}
-
-      private:
-        engine::CommandsWithoutShell _others;
-        Dirconfig _dirconfig;
-    };
 } // namespace
 
 /// Each member refers to some before it.
@@ -107,6 +84,7 @@ struct PromptSession::State
         tty { &parts.tty },
         variables { &parts.variables },
         directory { &parts.workingDirectory },
+        integration { &parts.integration },
         sixel { parts.tty, parts.variables },
         system { engine::surroundingsOf(parts.tty, sixel, parts.variables, parts.workingDirectory, {}) },
         services { system.services() },
@@ -114,16 +92,35 @@ struct PromptSession::State
         jobTerminal { commands::nativeJobTerminal(services.standard.input) },
         jobs { services.processes, jobTerminal.get() },
         requests { services.files, services.workingDirectory },
-        shellCommands { requests,
-                        [this](std::span<std::string const> arguments) {
-                            return sessionFiles->runDirconfig(arguments);
-                        } },
         trust { services.files, parts.trustFolder },
-        display { parts.tty, services.highlighters, [] { return ListingSettings {}; } },
+        display { parts.tty,
+                  services.highlighters,
+                  [this] {
+                      auto const& now = settings.settings();
+                      return ListingSettings { .icons = now.lsIcons,
+                                               .directorySlash = now.lsDirectorySlash,
+                                               .hyperlinks = now.hyperlinks };
+                  } },
         messages { host, colorsOf(parts.tty, services.environment) },
         frontEnd { frontend::Catalogue::builtIn(), services.files, parts.moduleFolders },
         trees { engine::treesOf(frontEnd) },
         history { services.files },
+        shellCommands { {
+            .history = history,
+            .bindings = bindings,
+            .integration = parts.integration,
+            .sources = requests,
+            .files = services.files,
+            .workingDirectory = parts.workingDirectory,
+            .environment = parts.variables,
+            .highlighters = services.highlighters,
+            .language = core::tui::detectLanguageFromPath("line.endo", &services.highlighters),
+            .display = &display,
+            .directoryConfig =
+                [this](std::span<std::string const> arguments) {
+                    return sessionFiles->runDirconfig(arguments);
+                },
+        } },
         reader { frontEnd,
                  frontend::Catalogue::builtIn(),
                  services.files,
@@ -141,7 +138,6 @@ struct PromptSession::State
         services.noteInterrupt = &engine::notePress;
         services.jobs = &jobs;
         services.promptCommands = &shellCommands;
-        history.load();
     }
 
     /// Runs something from which no exception may come out. It shows why there was one.
@@ -170,6 +166,19 @@ struct PromptSession::State
         engine->forgetInterrupt();
         return engine->complete(command, arguments, prefix, CompletionLimit)
             .transform_error([](engine::Outcome const& outcome) { return outcome.message; });
+    }
+
+    /// Runs the functions that the user has set for the prompt.
+    /// @return What they gave, by the names of the properties.
+    std::map<std::string, std::string, std::less<>> textsOfFunctions()
+    {
+        auto texts = std::map<std::string, std::string, std::less<>> {};
+        functions->startPrompt();
+        for (auto const& property: engine::describeProperties())
+            if (property.use == engine::PropertyUse::Function)
+                if (auto text = functions->value(std::string { property.name }))
+                    texts.emplace(property.name, *std::move(text));
+        return texts;
     }
 
     /// Runs a line and sets shellExit.
@@ -207,6 +216,10 @@ struct PromptSession::State
     TTY const* tty;                                    ///< Never null.
     core::platform::ProcessEnvironment* variables;     ///< Never null.
     core::platform::WorkingDirectory const* directory; ///< Never null.
+    ShellIntegration* integration;                     ///< Never null.
+    /// Dark until the terminal says something else, see setColorScheme().
+    engine::SettingsOfShell settings { core::tui::ColorScheme::Dark, true };
+    core::tui::KeyBindings bindings = core::tui::KeyBindings::defaults();
     TerminalSixelCapability sixel;
     program::System system;
     commands::Services services;
@@ -214,19 +227,20 @@ struct PromptSession::State
     std::unique_ptr<commands::JobTerminal> jobTerminal; ///< Null if jobs cannot be stopped here.
     commands::Jobs jobs;
     engine::SourceRequests requests;
-    SessionCommands shellCommands;
     engine::TrustFolder trust;
     engine::TerminalDisplay display;
     engine::TerminalMessages messages;
     frontend::PromptFrontEnd frontEnd;
     std::unique_ptr<engine::PromptTrees> trees;
     PersistentHistory history;
+    engine::PromptCommandsOfShell shellCommands;
     engine::PromptLineReader reader;
     engine::ShellCommandWords words;
     engine::StrictLineLanguage language;
-    std::optional<engine::Engine> engine;             ///< Set by create().
-    std::optional<engine::SessionFiles> sessionFiles; ///< Set by create().
-    std::optional<engine::PromptLines> lines;         ///< Set by create().
+    std::optional<engine::Engine> engine;               ///< Set by create().
+    std::optional<engine::PropertyFunctions> functions; ///< Set by create().
+    std::optional<engine::SessionFiles> sessionFiles;   ///< Set by create().
+    std::optional<engine::PromptLines> lines;           ///< Set by create().
     int lastExitCode = 0;
     std::optional<int> shellExit; ///< See LineResult::shellExit.
     std::string folder;           ///< The working directory when it was last known.
@@ -238,10 +252,12 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
     auto engine = engine::Engine::create({ .host = state->host,
                                            .library = state->system.library(),
                                            .services = state->services,
+                                           .properties = &state->settings,
                                            .display = &state->display });
     if (!engine)
         return std::unexpected { std::move(engine.error()) };
     state->engine.emplace(*std::move(engine));
+    state->functions.emplace(*state->engine, state->messages);
     state->sessionFiles.emplace(
         engine::SessionFiles::Parts {
             .engine = *state->engine,
@@ -287,6 +303,8 @@ History const& PromptSession::history() const noexcept
 std::optional<int> PromptSession::start()
 {
     return _state->guarded(std::optional<int> {}, [this] {
+        _state->history.load();
+        _state->history.autoImportIfEmpty();
         auto const exitCode = _state->sessionFiles->start(*_state->lines);
         std::ignore = _state->host.flush();
         return exitCode;
@@ -304,12 +322,24 @@ PromptLook PromptSession::look()
             terminal.rows = size->rows;
             terminal.widthInPixels = size->xpixel;
             terminal.heightInPixels = size->ypixel;
-            _state->engine->setTerminal(terminal);
         }
+        auto const& settings = _state->settings.settings();
+        _state->services.terminal.hyperlinks = settings.hyperlinks;
+        _state->engine->setTerminal(_state->services.terminal);
         // One that somebody has deleted is still what the user knows.
         if (auto const folder = commands::currentDirectory(*_state->directory))
             _state->folder = core::platform::normalizePath(*folder);
-        return PromptLook { .directory = _state->folder, .lastExitCode = _state->lastExitCode };
+        auto look = PromptLook { .directory = _state->folder,
+                                 .lastExitCode = _state->lastExitCode,
+                                 .texts = _state->textsOfFunctions(),
+                                 .bindings = _state->bindings,
+                                 .hyperlinks = settings.hyperlinks };
+        if (_state->settings.takeChange())
+        {
+            look.config = settings.prompt;
+            _state->integration->setEnabled(settings.integration);
+        }
+        return look;
     });
 }
 
@@ -325,8 +355,12 @@ std::vector<std::string> PromptSession::takeNews()
 
 LineResult PromptSession::run(std::string const& line)
 {
-    auto const memory = line.starts_with(' ') ? LineMemory::Forgotten : LineMemory::Kept;
+    auto const isKept = _state->guarded(false, [&] {
+        return engine::keepLine(_state->history, line, *_state->directory, *_state->variables);
+    });
     _state->lastExitCode = _state->guarded(EXIT_FAILURE, [&] { return _state->run(line); });
+    if (isKept)
+        _state->history.markLastResult(_state->lastExitCode);
     auto outcome =
         shellintegration::CommandOutcome { .status = _state->lastExitCode, .signal = std::nullopt };
     // Only if the line has ended with it: something else can have run behind that program.
@@ -335,12 +369,15 @@ LineResult PromptSession::run(std::string const& line)
         outcome.signal = end->signal;
         outcome.stopped = end->isStopped;
     }
-    return { .outcome = outcome, .shellExit = _state->shellExit, .memory = memory };
+    return { .outcome = outcome,
+             .shellExit = _state->shellExit,
+             .memory = isKept ? LineMemory::Kept : LineMemory::Forgotten };
 }
 
-void PromptSession::setColorScheme(core::tui::ColorScheme /*scheme*/)
+PromptConfig PromptSession::setColorScheme(core::tui::ColorScheme scheme)
 {
-    // Nothing here has colors that depend on it yet; the properties of the prompt will.
+    _state->settings.setColorScheme(scheme);
+    return _state->settings.settings().prompt;
 }
 
 TerminalState PromptSession::terminal() const

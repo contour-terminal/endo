@@ -20,6 +20,7 @@ namespace endo
 {
 class History;
 class LineLanguage;
+class ShellIntegration;
 class TTY;
 } // namespace endo
 
@@ -37,6 +38,7 @@ class PromptSession final: public ShellSession
         TTY& tty;                                           ///< Where programs read and write.
         core::platform::ProcessEnvironment& variables;      ///< The environment variables.
         core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
+        ShellIntegration& integration;                      ///< What tells the terminal variables.
         engine::SessionPlaces places;                       ///< Where init.endo and the others are.
         std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
         std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.
@@ -63,7 +65,7 @@ class PromptSession final: public ShellSession
     [[nodiscard]] PromptLook look() override;
     [[nodiscard]] std::vector<std::string> takeNews() override;
     [[nodiscard]] LineResult run(std::string const& line) override;
-    void setColorScheme(core::tui::ColorScheme scheme) override;
+    PromptConfig setColorScheme(core::tui::ColorScheme scheme) override;
     [[nodiscard]] TerminalState terminal() const override;
     void end(TerminalState terminal) override;
 
