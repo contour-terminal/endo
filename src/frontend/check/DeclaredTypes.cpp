@@ -92,6 +92,20 @@ bool DeclaredTypes::isHidden(TypeName const& name) const
            && !_shown->contains(name);
 }
 
+std::string DeclaredTypes::textOf(TypeName const& name) const
+{
+    if (_shown == nullptr)
+        return toString(name);
+    // What tells two modules of one name apart is nothing that anybody can write.
+    auto const written = [](TypeName const& type) {
+        auto text = toString(type);
+        return text.substr(std::min(text.find_first_not_of("./"), text.size()));
+    };
+    auto text = written(name);
+    return isHidden(name) && std::ranges::contains(*_shown, text, written) ? text + " (defined earlier)"
+                                                                           : text;
+}
+
 std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::string_view const> fields,
                                                               FieldMatch match,
                                                               TypeOrigin origin) const

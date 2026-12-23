@@ -347,3 +347,65 @@ TEST_CASE("PromptTypes: looking at a line reads no module", "[frontend][prompt][
     CHECK(test.run("import Text") == "1-12");
     CHECK(test.notices.size() == 1);
 }
+
+TEST_CASE("PromptTypes: a type goes on to the next lines", "[frontend][prompt][types]")
+{
+    auto test = TestFrontEnd {};
+    CHECK(test.run("type P = { a: i64 }") == "1-20");
+    for (auto const* const line: { "let p = { a = 1 }", "p.a", "let f (q: P) = q.a", "f p" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(test.run(line).starts_with("line: "));
+        CHECK_THAT(endo::typedtree::toText(*test.lastTree), ContainsSubstring("(named \"session:1\" \"P\")"));
+    }
+
+    CHECK(test.run("type P = { a: i64 }") == "1-20");
+    CHECK(test.run("let q: P = p") == "line: expected P, got P (defined earlier)");
+    CHECK(test.run("f { a = 1 }") == "1-12");
+    CHECK(test.run("let r = { a = 1 }; f r") == "line: expected P (defined earlier), got P");
+    CHECK(test.run("let ps: list<P> = [p]") == "line: expected P, got P (defined earlier)");
+    CHECK(test.run("p.a") == "1-4");
+}
+
+TEST_CASE("PromptTypes: a union goes on to the next lines", "[frontend][prompt][types]")
+{
+    auto test = TestFrontEnd {};
+    CHECK(test.run("type Shape = | Circle of f64 | Dot") == "1-35");
+    CHECK(test.run("let s = Circle 2.5") == "1-19");
+    CHECK(test.run("match s with | Circle r -> r | Dot -> 0.0") == "1-42");
+    auto const missing = test.run("match s with | Circle r -> r");
+    CHECK_THAT(missing, ContainsSubstring("Dot") && !ContainsSubstring("session:"));
+    CHECK(test.run("Dot") == "1-4");
+
+    CHECK(test.run("type Side = Left | Right of i64; Right 3") == "1-32, 34-41");
+    // It is no command that somebody forgot to mark.
+    CHECK(test.run("let c = Cicle 2.5") == "line: unknown name 'Cicle'");
+}
+
+TEST_CASE("PromptTypes: what else goes on to the next lines", "[frontend][prompt][types]")
+{
+    auto test = TestFrontEnd {};
+    SECTION("the limits of a generic function")
+    {
+        CHECK(test.run("let larger a b = if a > b then a else b") == "1-40");
+        CHECK(test.run("larger 1 2; larger \"a\" \"b\"") == "1-11, 13-27");
+        CHECK_THAT(test.run("larger true false"), ContainsSubstring("cannot be compared"));
+    }
+    SECTION("a resource")
+    {
+        CHECK(test.run("let use f = (File.open \"a\" \"r\")?") == "1-33");
+        auto const text = endo::typedtree::toText(*test.lastTree);
+        CHECK_THAT(text, ContainsSubstring("\"f\" outlivesCommand") && ContainsSubstring("(cleanup (0 "));
+        CHECK(test.run("let g = f") != "");
+        CHECK(test.run("let f = 1") == "1-10");
+        // The older one is closed when the shell ends.
+        CHECK(test.released.empty());
+    }
+    SECTION("a property")
+    {
+        CHECK(test.run("let mut stored = 1") == "1-19");
+        CHECK(test.run("let level with get () = stored and set v = stored <- v") == "1-55");
+        CHECK(test.run("level; level <- 5; level + 1") == "1-6, 8-18, 20-29");
+        CHECK(test.typeOf("level") == "i64");
+    }
+}

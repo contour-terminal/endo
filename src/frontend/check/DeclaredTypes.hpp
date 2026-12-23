@@ -98,6 +98,10 @@ class DeclaredTypes
     ///              hidden.
     explicit DeclaredTypes(std::set<TypeName> const* shown = nullptr): _shown { shown } {}
 
+    /// @return The name of a type for a message. If one in scope is written the same, an older one is called
+    ///         `P (defined earlier)`.
+    [[nodiscard]] std::string textOf(TypeName const& name) const;
+
     /// Adds the name of a type, so that others can mention it. A second call replaces the parameters.
     /// @param parameters Its type parameters.
     void addName(TypeName const& name, TypeParameters parameters);

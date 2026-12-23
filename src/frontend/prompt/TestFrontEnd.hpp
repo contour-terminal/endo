@@ -22,7 +22,6 @@
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/prompt/Prompt.hpp>
 #include <typedtree/Tree.hpp>
-#include <typedtree/Validator.hpp>
 
 namespace endo::frontend::testing
 {
@@ -76,7 +75,7 @@ struct TestFrontEnd
         auto const add = [&](std::string const& each) {
             text += std::format("{}{}", text.empty() ? "" : ", ", each);
         };
-        if (input.status() != InputStatus::Ready)
+        if (input.status() != InputStatus::Ready && input.status() != InputStatus::Open)
         {
             for (auto const& diagnostic: input.diagnostics())
                 add("line: " + diagnostic.message);
@@ -104,8 +103,7 @@ struct TestFrontEnd
             sessions.push_back((*part)->session);
             for (auto const& module: (*part)->modules)
             {
-                // The text form does not have the name of a module in the whole program.
-                CHECK(typedtree::validate(module).empty());
+                CHECK(mistakesOf(module).empty());
                 modules.emplace_back(module.moduleName());
             }
             note((*part)->notices);

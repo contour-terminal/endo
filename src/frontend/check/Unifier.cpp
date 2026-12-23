@@ -92,7 +92,8 @@ namespace
     };
 } // namespace
 
-Unifier::Unifier(NamedTypeRule rule): _rule { std::move(rule) }
+Unifier::Unifier(NamedTypeRule rule, TypeNaming naming):
+    _rule { std::move(rule) }, _naming { std::move(naming) }
 {
     for (auto const value: std::views::iota(0, std::to_underlying(Primitive::Unit) + 1))
         _primitives.push_back(
@@ -698,7 +699,7 @@ std::string TermWriter::write(TermId id, uint32_t depth)
         default: break;
     }
     auto const* const info = syntax::findRow(TypeConstructorInfos, kind, &TypeConstructorInfo::kind);
-    auto const name = info == nullptr ? toString(_unifier.nameOf(id)) : std::string { info->name };
+    auto const name = info == nullptr ? _unifier.textOf(_unifier.nameOf(id)) : std::string { info->name };
     auto const arguments = _unifier.parts(id);
     return arguments.empty() ? name : std::format("{}<{}>", name, writeAll(arguments, depth));
 }
