@@ -4,8 +4,11 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>

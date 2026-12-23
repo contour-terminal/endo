@@ -3,8 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>

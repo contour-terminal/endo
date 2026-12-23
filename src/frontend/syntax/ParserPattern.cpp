@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -18,6 +20,19 @@ namespace
 
     /// The tokens besides words that a literal starts with.
     constexpr auto LiteralStarts = std::array { Token::Number, Token::String, Token::DblQuoteStart };
+
+    /// A token that people write in a list pattern but that has no meaning there.
+    struct ListMistake
+    {
+        Token kind;            ///< The token.
+        std::string_view hint; ///< What to write instead.
+    };
+
+    constexpr auto ListMistakes = std::array {
+        ListMistake { .kind = Token::Comma, .hint = "the elements of a list pattern are separated by ';'" },
+        ListMistake { .kind = Token::Ellipsis,
+                      .hint = "write 'first :: rest' to name the elements that are left" },
+    };
 
     /// @return Whether a token is a literal that a pattern can be.
     [[nodiscard]] bool startsLiteral(SyntaxToken const& token) noexcept
@@ -234,12 +249,9 @@ PatternPtr Parser::parseListPattern()
             break;
         take();
     }
-    expect(Token::BracketClose,
-           "to close",
-           opening,
-           at(Token::Comma)      ? "the elements of a list pattern are separated by ';'"
-           : at(Token::Ellipsis) ? "write 'first :: rest' to name the elements that are left"
-                                 : "");
+    auto const* const mistake = findRow(ListMistakes, peek().kind, &ListMistake::kind);
+    expect(
+        Token::BracketClose, "to close", opening, mistake != nullptr ? mistake->hint : std::string_view {});
     return make<Pattern>(spanFrom(opening.range), ListPattern { .elements = std::move(elements) });
 }
 
