@@ -565,7 +565,7 @@ std::vector<std::string> Parser::recover(uint32_t statement)
     _placeholders = {};
     do
     {
-        _cursor.restartBelow(line, _memberColumns);
+        _cursor.restartBelow(line, _memberColumns, line);
         line = _cursor.current().range.line;
     } while (!at(Token::EndOfInput)
              && (!peek().startsStatement() || !std::ranges::contains(_memberColumns, peek().layoutColumn)));
@@ -603,9 +603,9 @@ std::optional<std::vector<std::string>> Parser::recoverInBlock(uint32_t statemen
     if (!_failed || _layout.surrounding != Surrounding::Statement)
         return std::nullopt;
     auto const column = _layout.column;
-    auto line = lineToSkipFrom(statement, std::span { &column, 1 });
+    auto const firstSkipped = lineToSkipFrom(statement, std::span { &column, 1 });
     // An inner block has seen the lines in front of this one, and they are all further right.
-    line = std::max(line, _searchedLine);
+    auto line = std::max(firstSkipped, _searchedLine);
     do
         line = _cursor.nextLineInBlock(line, column);
     while (_cursor.columnOfLine(line) == column && !_cursor.textBehindIndentation(line).empty()
@@ -617,7 +617,7 @@ std::optional<std::vector<std::string>> Parser::recoverInBlock(uint32_t statemen
     }
 
     auto const skipped = _cursor.current().range;
-    _cursor.restartBelow(line - 1, std::span { &column, 1 });
+    _cursor.restartBelow(line - 1, std::span { &column, 1 }, firstSkipped);
     auto names = namesDefinedIn(_cursor.textUpTo(skipped, line));
     _failed = false;
     _isQuiet = true;

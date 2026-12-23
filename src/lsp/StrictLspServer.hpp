@@ -128,8 +128,4 @@ class StrictLspServer
     bool _canWatchFiles = false; ///< Whether the editor can tell which files have changed.
 };
 
-/// @param uri A URI.
-/// @return The path of the file; empty if it names no file, as `untitled:Untitled-1`.
-[[nodiscard]] std::filesystem::path pathFromUri(std::string_view uri);
-
 } // namespace endo::lsp

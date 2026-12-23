@@ -393,6 +393,19 @@ TEST_CASE("Analysis: a mistake in a function leaves the rest of it", "[frontend]
     CHECK(analysis.diagnostics().size() == 1);
 }
 
+TEST_CASE("Analysis: one mistake in a function is one error", "[frontend][analysis]")
+{
+    for (auto const* const line: { "xs |> length ) |> println", "n = 5", "xs )", "length xs = 2" })
+    {
+        auto const source = std::format(
+            "let f (xs: list<i64>) =\n    let mut n = 1\n    n <- 2\n    {}\n    println n\n", line);
+        CAPTURE(source);
+        auto const analysis = analysed(source);
+        CHECK(testing::messages({ std::from_range, analysis.diagnostics() }).starts_with("4:"));
+        CHECK(analysis.diagnostics().size() == 1);
+    }
+}
+
 TEST_CASE("Analysis: each name covers exactly its text", "[frontend][analysis]")
 {
     auto const check = [](std::string const& name, std::string const& source, Analysis const& analysis) {

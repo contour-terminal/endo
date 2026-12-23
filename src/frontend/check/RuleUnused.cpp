@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cstddef>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <variant>
 
@@ -34,8 +36,15 @@ namespace
 
         void checkAll(std::span<syntax::StmtPtr const> statements)
         {
-            for (auto const& statement: statements)
-                check(*statement);
+            for (auto const index: std::views::iota(std::size_t { 0 }, statements.size()))
+            {
+                // The rest of the line could not be read, and may use the value.
+                auto const isCutOff =
+                    index + 1 < statements.size()
+                    && std::holds_alternative<syntax::ErrorStmt>(statements[index + 1]->node);
+                if (!isCutOff)
+                    check(*statements[index]);
+            }
         }
 
       private:

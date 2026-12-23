@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <editor-protocol/TestHelpers.hpp>
 
+#include <lsp/FileUri.hpp>
 #include <lsp/StrictLspServer.hpp>
 
 #include <core/platform/testing/InMemoryFileSystem.hpp>
@@ -59,20 +60,26 @@ struct Session
     }
 };
 
-/// Runs a server over messages as they are.
-[[nodiscard]] Session runRaw(std::vector<Json> const& messages, std::vector<FileEntry> const& files = {})
+/// Runs a server over what an editor writes.
+[[nodiscard]] Session runText(std::string const& text, std::vector<FileEntry> const& files = {})
 {
     auto fs = InMemoryFileSystem {};
     for (auto const& file: files)
         std::ignore = fs.writeFile(file.path, file.content);
-    auto text = std::string {};
-    for (auto const& message: messages)
-        text += makeRpcMessage(message);
     auto input = std::istringstream { text };
     auto output = std::ostringstream {};
     auto const exitCode = StrictLspServer { input, output, fs, { "/lib" } }.run();
     auto written = std::istringstream { output.str() };
     return { .answers = readAllMessages(written), .exitCode = exitCode };
+}
+
+/// Runs a server over messages as they are.
+[[nodiscard]] Session runRaw(std::vector<Json> const& messages, std::vector<FileEntry> const& files = {})
+{
+    auto text = std::string {};
+    for (auto const& message: messages)
+        text += makeRpcMessage(message);
+    return runText(text, files);
 }
 
 /// Runs a server over messages between the usual first and last ones.
@@ -198,6 +205,57 @@ TEST_CASE("Server: requests that it cannot answer", "[lsp][lifecycle]")
     CHECK(codeOf(5) == 0);
     CHECK(session.resultOf(5).is_null());
     CHECK(session.exitCode == 0);
+}
+
+TEST_CASE("Server: messages that cannot be read", "[lsp][lifecycle]")
+{
+    auto const front = makeRpcMessage(sendRequest("initialize", Json::object(), 1));
+    auto const back = makeRpcMessage(sendRequest("shutdown", Json::object(), 9))
+                      + makeRpcMessage(sendNotification("exit", Json::object()));
+    auto const session =
+        runText(front + "Content-Length: 5\r\n\r\n{\"a\":" + makeRpcMessage(Json::array({ 1 })) + back);
+    REQUIRE(session.answers.size() == 4);
+    CHECK(session.answers[1]["error"]["code"] == -32700);
+    CHECK(session.answers[1]["id"].is_null());
+    CHECK(session.answers[2]["error"]["code"] == -32600);
+    CHECK(session.exitCode == 0);
+}
+
+TEST_CASE("Server: what comes at the wrong time", "[lsp][lifecycle]")
+{
+    auto const twice = run({ sendRequest("initialize", Json::object(), 2) });
+    CHECK(twice.answers[1]["error"]["code"] == -32600);
+    // After the shutdown, only the end counts.
+    auto const late = runRaw({ sendRequest("initialize", Json::object(), 1),
+                               sendRequest("shutdown", Json::object(), 2),
+                               opened("let = 1"),
+                               sendNotification("exit", Json::object()) });
+    CHECK(late.answers.size() == 2);
+    CHECK(late.exitCode == 0);
+    // A change of a document that is not open does not open it.
+    auto const closed = run({ changed("let = 1"), asked("hover", 0, 0) });
+    CHECK(closed.diagnosticsOf(Uri).is_null());
+    CHECK(closed.resultOf(2).is_null());
+}
+
+TEST_CASE("Server: text that is not UTF-8 does not end it", "[lsp][lifecycle]")
+{
+    auto const files = std::vector<FileEntry> { { .path = "/p/Tools.endo",
+                                                  .content = "/// Gr\xF6\xDF"
+                                                             "e.\nlet twice n = n * 2\n" } };
+    auto const session = run({ opened("import Tools\nlet a = Tools.twice 1"),
+                               asked("hover", 1, 16, 2),
+                               asked("definition", 1, 16, 3),
+                               asked("completion", 1, 14, 4),
+                               asked("hover", 1, 0, 5) },
+                             files);
+    CHECK(session.exitCode == 0);
+    CHECK(session.resultOf(5).contains("contents"));
+
+    auto output = std::ostringstream {};
+    writeMessage(output, Json { { "text", "Gr\xF6\xDF" } });
+    auto written = std::istringstream { output.str() };
+    CHECK(readMessage(written).value()["text"] == "Gr\uFFFD\uFFFD");
 }
 
 TEST_CASE("Server: it asks to be told about files if the editor can do that", "[lsp][lifecycle]")
@@ -396,6 +454,8 @@ TEST_CASE("Server: paths in URIs", "[lsp][uri]")
     CHECK(pathFromUri("file:///p/%C3%A4.endo").generic_u8string() == u8"/p/\u00E4.endo");
     CHECK(pathFromUri("file:///C:/x.endo").generic_string() == "C:/x.endo");
     CHECK(pathFromUri("file:///c%3A/x.endo").generic_string() == "c:/x.endo");
+    CHECK(pathFromUri("file://localhost/p/x.endo") == "/p/x.endo");
+    CHECK(pathFromUri("file://localhost/C:/x.endo").generic_string() == "C:/x.endo");
     CHECK(pathFromUri("file://host/x.endo").generic_string() == "//host/x.endo");
     CHECK(pathFromUri("file:///p/100%.endo") == "/p/100%.endo");
     CHECK(pathFromUri("untitled:Untitled-1").empty());

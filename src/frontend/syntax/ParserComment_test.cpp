@@ -86,6 +86,9 @@ TEST_CASE("Comments: they are also found in what the parser skips", "[frontend][
     CHECK(commentsIn("let x = \"open\n# a\nlet y = 1 # b\n") == "2:1-2:4 own # a\n3:11-3:14 behind # b\n");
     CHECK(commentsIn("let x = (* open\n  text\nlet y = 1 # b\n")
           == "1:9-3:14 behind (* open\n  text\nlet y = 1 # b\n");
+    // The same in a block, where the string goes on to the end of the file.
+    CHECK(commentsIn("let f x =\n    let a = \"open\n    # a\n    // b\n    let y = 1 # c\n")
+          == "3:5-3:8 own # a\n4:5-4:9 own // b\n5:15-5:18 behind # c\n");
     CHECK(commentsIn("let x = 1 (* open") == "1:11-1:18 behind (* open\n");
 }
 

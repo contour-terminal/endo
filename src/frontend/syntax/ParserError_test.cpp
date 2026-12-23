@@ -645,3 +645,25 @@ TEST_CASE("The parser goes on in the innermost block with another line", "[front
     auto const& loop = std::get<For>(body.statements.front()->node);
     CHECK(std::get<Block>(loop.body->node).statements.size() >= 3);
 }
+
+TEST_CASE("A '=' that is meant to assign does not end the block", "[frontend][parser]")
+{
+    auto const* const source = "let f x =\n    let mut n = x\n    n = 5\n    let after = n\n    after\n";
+    auto const result = parsed(source);
+    CAPTURE(shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK_THAT(print(result.file), ContainsSubstring("(let after n) after"));
+}
+
+TEST_CASE("The parser does not go on inside of a comment", "[frontend][parser]")
+{
+    auto const* const comment = GENERATE("    (* old\n    let b = 1 + \"s\"\n    *)\n",
+                                         "      (* old (* inner\n    let b = 1\n *)\n    let b = 2\n    *)\n",
+                                         "    (* one *) (* old\n    let b = 1\n    *)\n");
+    auto const source = std::format("let f x =\n    let a = )\n{}    let after = 2\n    after\n", comment);
+    auto const result = parsed(source);
+    CAPTURE(source, shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK_THAT(print(result.file), ContainsSubstring("(let after 2) after"));
+    CHECK_THAT(print(result.file), !ContainsSubstring("(let b"));
+}

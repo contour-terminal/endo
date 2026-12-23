@@ -77,6 +77,8 @@ enable_clang_tidy(endo-lsp)
 # The language server for the strict language, which takes the place of the one above with
 # ENDO_ISOLINE_SHELL. It is always built, so that its tests run in every configuration.
 add_library(endo-lsp-strict STATIC
+    FileUri.hpp
+    FileUri.cpp
     LspTypes.hpp
     StrictLspServer.hpp
     StrictLspServer.cpp

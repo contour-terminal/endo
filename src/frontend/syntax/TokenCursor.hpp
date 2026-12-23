@@ -225,14 +225,17 @@ class TokenCursor
     /// whatever state the lexer is in.
     /// @param line A line, counted from 1.
     /// @param columns The columns, as in SyntaxToken::layoutColumn.
-    void restartBelow(uint32_t line, std::span<uint32_t const> columns);
+    /// @param lastRead The line up to which the source has been read, at most `line`. The lines behind it are
+    ///                 skipped, and only their comments are kept.
+    void restartBelow(uint32_t line, std::span<uint32_t const> columns, uint32_t lastRead);
 
     /// Looks for the next line of a block, from its text only.
     /// @param line A line of the block, counted from 1.
     /// @param column The column of the block, as in SyntaxToken::layoutColumn.
     /// @return The next line below that starts in the column, or else one further left, which ends the block;
-    ///         behind the last line if there is neither. Empty lines and comments do not count.
-    [[nodiscard]] uint32_t nextLineInBlock(uint32_t line, uint32_t column) const noexcept;
+    ///         behind the last line if there is neither. Empty lines and comments do not count, also not what
+    ///         stands behind a comment on the last of its lines.
+    [[nodiscard]] uint32_t nextLineInBlock(uint32_t line, uint32_t column);
 
     /// @param line A line, counted from 1.
     /// @return Its text without the indentation; empty behind the last line.
@@ -312,6 +315,7 @@ class TokenCursor
 
     [[nodiscard]] static std::string normalized(std::string source);
     [[nodiscard]] static std::vector<Line> linesOf(std::string_view text);
+    [[nodiscard]] std::vector<uint32_t> commentEnds() const;
     [[nodiscard]] Lexer lexerAt(std::size_t line) const;
     [[nodiscard]] static Predecessor predecessorOf(SyntaxToken const& token) noexcept;
     void readBehind(Predecessor const& token, ReadMode mode);
@@ -348,6 +352,7 @@ class TokenCursor
     bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.
     CommentChain _comments;                    ///< The last comments that were read.
     std::vector<Comment> _found;               ///< All comments so far; place and text come at the end.
+    std::vector<uint32_t> _commentEnds;        ///< See commentEnds(); empty until it is needed.
     std::optional<SourceRange> _pathInComment; ///< See pathInComment().
     std::size_t _inspectedLines = 0;           ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;                    ///< Whether the lexer still has its first token.

@@ -425,7 +425,7 @@ bool TokenCursor::isAtLineStart() const noexcept
     return _current.isFirstOnLine && indentation == _current.range.column - std::size_t { 1 };
 }
 
-void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns)
+void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns, uint32_t lastRead)
 {
     // Lines count from 1 outside and from 0 here, so `line` is the index of the line below.
     auto const startsStatement = [&](std::size_t index) {
@@ -438,7 +438,7 @@ void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns)
     auto const below = std::views::iota(std::min<std::size_t>(line, _lines.size()), _lines.size());
     auto const found = std::ranges::find_if(below, startsStatement);
     auto const start = found != below.end() ? *found : _lines.size();
-    findSkippedComments(std::min<std::size_t>(line, start), start);
+    findSkippedComments(std::min<std::size_t>(lastRead, start), start);
     _lexer = lexerAt(start);
     _comments = {};
     _isAtStart = true;
@@ -449,16 +449,49 @@ void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns)
     _current = read();
 }
 
-uint32_t TokenCursor::nextLineInBlock(uint32_t line, uint32_t column) const noexcept
+/// Pairs each `(*` with its `*)` from the text only, also in strings, since where the parser gave up it is
+/// not known what is one.
+/// @return For each line, the last line of a comment that starts there; the line itself if there is none. The
+///         first element is for line 1.
+std::vector<uint32_t> TokenCursor::commentEnds() const
 {
-    auto const isNext = [&](uint32_t each) {
+    auto ends = std::views::iota(uint32_t { 1 }, static_cast<uint32_t>(_lines.size()) + 1)
+                | std::ranges::to<std::vector>();
+    auto open = std::vector<uint32_t> {}; // the line of each
+    for (auto const line: std::views::iota(uint32_t { 1 }, static_cast<uint32_t>(_lines.size()) + 1))
+    {
+        auto text = textOf(line - 1);
+        while (text.size() > 1)
+        {
+            auto const isOpening = text.starts_with("(*");
+            auto const isClosing = text.starts_with("*)");
+            if (isOpening)
+                open.push_back(line);
+            if (isClosing && !open.empty())
+            {
+                ends[open.back() - 1] = line;
+                open.pop_back();
+            }
+            text.remove_prefix(isOpening || isClosing ? 2 : 1);
+        }
+    }
+    return ends;
+}
+
+uint32_t TokenCursor::nextLineInBlock(uint32_t line, uint32_t column)
+{
+    if (_commentEnds.empty())
+        _commentEnds = commentEnds();
+    auto const count = static_cast<uint32_t>(_lines.size());
+    auto const isStart = [&](uint32_t each) {
         auto const text = textBehindIndentation(each);
         return !text.empty() && !text.starts_with('#') && !text.starts_with("//") && !text.starts_with("(*")
                && columnOfLine(each) <= column;
     };
-    auto const below = std::views::iota(line + 1, std::max(line, static_cast<uint32_t>(_lines.size())) + 1);
-    auto const found = std::ranges::find_if(below, isNext);
-    return found == below.end() ? static_cast<uint32_t>(_lines.size()) + 1 : *found;
+    do
+        line = (line == 0 || line > count ? line : _commentEnds[line - 1]) + 1;
+    while (line <= count && !isStart(line));
+    return std::min(line, count + 1);
 }
 
 std::string_view TokenCursor::textBehindIndentation(uint32_t line) const noexcept

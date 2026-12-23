@@ -297,6 +297,7 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "let f = (\n",
                                "let f x =\n    g (\n    g )\n",
                                "    g (\n    g )\n",
+                               "let f x =\n    g )\n    (* a\n",
                                "aaaaaaaaaa ",
                                "(* a *) x ",
                                "(* a\n *) x ",

@@ -128,9 +128,10 @@ ExprPtr Parser::parseBlock(BlockStyle style, Item first)
             return true;
         if (style != BlockStyle::Layout)
             return false;
-        // Nothing around the block has opened these, so fail while the block can still go on.
-        constexpr auto Closers = std::array { Token::RndClose, Token::BracketClose, Token::BraceClose };
-        if (_layout.surrounding == Surrounding::Statement && std::ranges::contains(Closers, peek().kind))
+        // Nothing around the block goes on with one of these, so fail while the block still can.
+        constexpr auto Misplaced =
+            std::array { Token::RndClose, Token::BracketClose, Token::BraceClose, Token::Equal };
+        if (_layout.surrounding == Surrounding::Statement && std::ranges::contains(Misplaced, peek().kind))
             failExpected("the end of the statement");
         auto const range = _cursor.current().range;
         lostNames = recoverInBlock(_layout.anchor);

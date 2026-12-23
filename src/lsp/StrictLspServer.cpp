@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <editor-protocol/JsonTransport.hpp>
 
+#include <lsp/FileUri.hpp>
 #include <lsp/LspTypes.hpp>
 #include <lsp/StrictLspServer.hpp>
 
@@ -10,14 +11,12 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstddef>
 #include <exception>
 #include <format>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <system_error>
 #include <utility>
 
 #include <ide/Completion.hpp>
@@ -33,7 +32,7 @@ using editor_protocol::ErrorCode;
 using editor_protocol::makeErrorResponse;
 using editor_protocol::makeNotification;
 using editor_protocol::makeResponse;
-using editor_protocol::readMessage;
+using editor_protocol::readMessageBody;
 using editor_protocol::writeMessage;
 
 // {{{ Modules that are open
@@ -169,36 +168,6 @@ namespace
     // }}}
 } // namespace
 
-std::filesystem::path pathFromUri(std::string_view uri)
-{
-    constexpr auto Scheme = std::string_view { "file://" };
-    if (!uri.starts_with(Scheme))
-        return {};
-    uri.remove_prefix(Scheme.size());
-    uri = uri.substr(0, uri.find_first_of("?#"));
-    auto text = std::string {};
-    while (!uri.empty())
-    {
-        auto length = std::size_t { 1 };
-        auto character = uri.front();
-        if (auto byte = unsigned { 0 }; character == '%' && uri.size() > 2)
-            if (auto const [end, error] = std::from_chars(uri.data() + 1, uri.data() + 3, byte, 16);
-                error == std::errc {} && end == uri.data() + 3)
-            {
-                character = static_cast<char>(byte);
-                length = 3;
-            }
-        text += character;
-        uri.remove_prefix(length);
-    }
-    // `file:///C:/x` is `C:/x`, and `file://host/x` is `//host/x`.
-    if (text.size() > 2 && text[0] == '/' && text[2] == ':')
-        text.erase(0, 1);
-    else if (!text.starts_with('/'))
-        text.insert(0, "//");
-    return core::pathFromUtf8(text).value_or(std::filesystem::path {});
-}
-
 StrictLspServer::StrictLspServer(std::istream& input,
                                  std::ostream& output,
                                  core::platform::FileSystem const& files,
@@ -217,10 +186,18 @@ int StrictLspServer::run()
     auto isShutDown = false;
     while (_stage != Stage::Ended)
     {
-        auto const message = readMessage(_input);
-        if (!message)
+        auto const text = readMessageBody(_input);
+        if (!text)
             break;
-        dispatch(*message);
+        // The length is known also if the text makes no sense, so the next message can be read.
+        auto const message = Json::parse(*text, nullptr, false);
+        if (message.is_discarded())
+            writeMessage(_output, makeErrorResponse(nullptr, ErrorCode::ParseError, "This is no JSON"));
+        else if (!message.is_object())
+            writeMessage(_output,
+                         makeErrorResponse(nullptr, ErrorCode::InvalidRequest, "A message is an object"));
+        else
+            dispatch(message);
         isShutDown = isShutDown || _stage == Stage::ShuttingDown;
     }
     return isShutDown ? 0 : 1;
@@ -254,6 +231,8 @@ Json StrictLspServer::answer(Json const& id, std::string const& method, Json con
         return makeErrorResponse(id, ErrorCode::ServerNotInitialized, "Server not yet initialized");
     if (_stage == Stage::ShuttingDown)
         return makeErrorResponse(id, ErrorCode::InvalidRequest, "The server is shutting down");
+    if (_stage != Stage::Connected && method == "initialize")
+        return makeErrorResponse(id, ErrorCode::InvalidRequest, "The server is initialized already");
     auto const* const rule = std::ranges::find(Rules, method, &RequestRule::method);
     if (rule == Rules.end())
         return makeErrorResponse(id, ErrorCode::MethodNotFound, "Method not found: " + method);
@@ -284,7 +263,7 @@ void StrictLspServer::dispatch(Json const& message)
         { .method = "workspace/didChangeWatchedFiles", .handle = &StrictLspServer::didChangeWatchedFiles },
     });
     // What has no method is the answer to a request of the server, which needs none of them.
-    if (!message.is_object() || !message.contains("method") || !message["method"].is_string())
+    if (!message.contains("method") || !message["method"].is_string())
         return;
     auto const method = message["method"].get<std::string>();
     auto const params = message.value("params", Json::object());
@@ -294,13 +273,13 @@ void StrictLspServer::dispatch(Json const& message)
         return;
     }
     auto const* const rule = std::ranges::find(Rules, method, &NotificationRule::method);
-    if (rule == Rules.end() || (_stage == Stage::Connected && method != "exit"))
+    if (rule == Rules.end() || (_stage != Stage::Initialized && method != "exit"))
         return;
     try
     {
         (this->*rule->handle)(params);
     }
-    catch (Json::exception const&)
+    catch (std::exception const&)
     {
         // There is no answer to a notification that could tell this.
         return;
@@ -418,6 +397,8 @@ void StrictLspServer::didOpen(Json const& params)
 
 void StrictLspServer::didChange(Json const& params)
 {
+    if (documentOf(params) == nullptr)
+        return;
     auto const& changes = params.at("contentChanges");
     // Each one has the whole text, so only the last one counts.
     if (!changes.empty())
