@@ -11,9 +11,10 @@ namespace endo::frontend
 
 namespace
 {
+    /// Of several errors at one place, the first one stays; so the rule that says more stands first.
     constexpr auto Rules = std::array {
-        &checkUnusedValues,   &checkCapturedVariables, &checkPlaces, &checkYields, &checkClosedValues,
-        &checkRecursiveTypes, &checkExportedFunctions,
+        &checkClosedValues, &checkUnusedValues, &checkLostResults,    &checkCapturedVariables,
+        &checkPlaces,       &checkYields,       &checkRecursiveTypes, &checkExportedFunctions,
     };
 } // namespace
 

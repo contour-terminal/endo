@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -14,12 +15,13 @@ namespace endo::frontend
 /// What a part of a program is inside of, as far as a rule depends on it.
 enum class Surrounding : uint8_t
 {
-    Function,  ///< A function with parameters, a lambda, or the `get` or `set` of a property.
-    Lazy,      ///< The body of a `lazy`.
-    Seq,       ///< The body of a `seq`.
-    Loop,      ///< The body of a loop.
-    Finally,   ///< What stands behind `finally`.
-    Condition, ///< A clause, `where`, `assert` or `assume`.
+    Function,      ///< A function with parameters, a lambda, or the `get` or `set` of a property.
+    Comprehension, ///< Everything in a comprehension but its first source: it runs for each element.
+    Lazy,          ///< The body of a `lazy`.
+    Seq,           ///< The body of a `seq`.
+    Loop,          ///< The body of a loop.
+    Finally,       ///< What stands behind `finally`.
+    Condition,     ///< A clause, `where`, `assert` or `assume`.
 };
 
 /// Goes through a file from the outside to the inside, and knows what is around each part.
@@ -86,6 +88,24 @@ class RuleWalk
     void visitParts(this Self& self, syntax::PlaceholderLambda const& node)
     {
         self.visitInside(Surrounding::Function, node);
+    }
+
+    /// It turns into calls of `map` and `filter`, whose arguments are functions.
+    template <typename Self>
+    void visitParts(this Self& self, syntax::Comprehension const& node)
+    {
+        auto const generators = std::span { node.generators };
+        self.visit(*generators.front().source);
+        self._around.push_back(Surrounding::Comprehension);
+        for (auto const& generator: generators)
+        {
+            if (&generator != &generators.front())
+                self.visit(*generator.source);
+            self.visit(*generator.pattern);
+            self.visitChildren(generator.guard);
+        }
+        self.visit(*node.body);
+        self._around.pop_back();
     }
 
     template <typename Self>

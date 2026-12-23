@@ -403,6 +403,41 @@ TEST_CASE("Exhaustiveness: unions of other modules")
     CHECK(!more.contains(std::format("missing: {} -> ", sample.missing)));
 }
 
+TEST_CASE("Exhaustiveness: a missing case that several types have")
+{
+    auto const imported = exportsOf({
+        { .name = "Geo", .source = "type S =\n    | X\n    | Y\ntype T =\n    | Y\n    | Z\n" },
+    });
+
+    /// A file with a `match` that lacks an arm, and what is missing.
+    struct Shared
+    {
+        std::string_view source;
+        std::string_view missing;
+    };
+
+    auto const sample = GENERATE(values<Shared>({
+        { "type U = | A | C\ntype V = | B | C\nlet f (u: U) =\n    match u with\n    | A -> 1", "U.C" },
+        { "type U = | A | C\ntype V = | B | C\nlet f (u: U) =\n    match u with\n    | U.A -> 1", "U.C" },
+        { "type U = | A | None\nlet f (o: option<i64>) =\n    match o with\n    | Some _ -> 1", "None" },
+        { "type U = | A | None\nlet f (u: U) =\n    match u with\n    | A -> 1", "None" },
+        { "import Geo\nlet f (s: Geo.S) =\n    match s with\n    | Geo.X -> 1", "Geo.S.Y" },
+        { "module M =\n    type S = | X | Y\n    type T = | Y | Z\nlet f (s: M.S) =\n    match s with\n"
+          "    | M.X -> 1",
+          "M.S.Y" },
+    }));
+    CAPTURE(sample.source);
+    auto const found = coverageIn(sample.source, imported);
+    CAPTURE(found);
+    CHECK(found.contains(std::format("missing: {} -> ", sample.missing)));
+    // Nothing can name the `None` of an option if a type of the program has one.
+    auto const isHidden = sample.source.contains("option<");
+    CHECK(found.contains("| _ -> …") == isHidden);
+    auto const arm = isHidden ? std::string_view { "_" } : sample.missing;
+    auto const more = coverageIn(std::format("{}\n    | {} -> 9", sample.source, arm), imported);
+    CHECK(more.empty());
+}
+
 TEST_CASE("Exhaustiveness: a union of a module that is not imported")
 {
     // Its cases have no name here, but a name or `_` takes them all.

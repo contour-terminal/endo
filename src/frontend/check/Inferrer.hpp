@@ -656,6 +656,7 @@ class Inferrer
     std::vector<Branches> _sequences; ///< The type of the elements of each `seq`, as they were found.
     /// The `yield`s that stand where they can, with the index of their `seq`.
     std::unordered_map<syntax::Yield const*, std::size_t> _yields;
+    std::unordered_set<syntax::Yield const*> _yieldsInTry; ///< Those that only a `try` keeps from adding.
     uint32_t _conditions = 0;          ///< How many value arguments of types are around the current place.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.

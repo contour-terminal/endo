@@ -44,7 +44,8 @@ namespace
     auto text = messages(all);
     for (auto const& diagnostic: all)
         for (auto const& code: syntax::testing::codeIn(diagnostic.hint))
-            if (auto const mistake = syntax::testing::mistakeInCode(code); !mistake.empty())
+            if (auto const mistake = code == "(…)" ? std::string {} : syntax::testing::mistakeInCode(code);
+                !mistake.empty())
                 text += std::format("the hint does not parse: {}", mistake);
     return text;
 }
@@ -140,8 +141,7 @@ constexpr auto Samples = std::to_array<Sample>({
       .right = "let f () =\n    match File.open \"a\" \"r\" with\n    | Ok fd -> 1\n    | Error _ -> 2" },
     { .wrong = "let f () =\n    let (fd, n) = ((File.open \"a\" \"r\")?, 1)\n    Ok n",
       .message = "2:10 this value must be closed",
-      .right = "let f () =\n    let opened = File.open \"a\" \"r\"\n    match opened with\n"
-               "    | Ok fd -> 1\n    | Error _ -> 2" },
+      .right = "let f () =\n    match File.open \"a\" \"r\" with\n    | Ok fd -> 1\n    | Error _ -> 2" },
     // exit
     { .wrong = "let f () =\n    println 1\n    exit 1\nf ()",
       .message = "3:5 'exit' is only allowed at the top level of a script -> ",
@@ -251,6 +251,199 @@ constexpr auto Samples = std::to_array<Sample>({
                "    n <- n - 1",
       .message = "a command cannot run in a condition",
       .right = "let mut n = 3\nwhile n > 0 && (& ls).isOk do\n    decreases n\n    n <- n - 1" },
+    // `exit` behind a dot
+    { .wrong = "let f (code: i64): i64 = code.exit",
+      .message = "1:26 'exit' is only allowed at the top level of a script",
+      .right = "let code = 1\ncode.exit" },
+    { .wrong = "let f (code: i64): i64 = code.exit",
+      .message = "only allowed at the top level of a script",
+      .right = "let f (code: i64): i64 = code",
+      .kind = FileKind::Module },
+    { .wrong = "let x = 1\nx.exit",
+      .message = "only allowed at the top level of a script",
+      .right = "let x = 1",
+      .kind = FileKind::Session },
+    { .wrong = "[1] |> each (_.exit)",
+      .message = "only allowed at the top level of a script",
+      .right = "[1] |> each (fun x -> println x)" },
+    { .wrong = "let s: seq<i64> = seq { yield (exit 1) }",
+      .message = "only allowed at the top level of a script",
+      .right = "let s: seq<i64> = seq { yield 1 }" },
+    { .wrong = "let P with\n    get (): i64 = exit 1",
+      .message = "only allowed at the top level of a script",
+      .right = "let P with\n    get (): i64 = 1" },
+    { .wrong = "let f () = println $\"{exit 1}\"",
+      .message = "1:23 ",
+      .right = "let f () = println $\"{1}\"" },
+    // Comprehensions
+    { .wrong = "let f p ys =\n    let mut x = p\n    x <- x + 1\n    [for y in ys -> x + y]",
+      .message = "4:21 a comprehension cannot use the 'let mut' 'x' -> read it into a 'let' before",
+      .right = "let f p ys =\n    let mut x = p\n    x <- x + 1\n    let last = x\n    [for y in ys -> last "
+               "+ y]" },
+    { .wrong = "let f ys =\n    let mut n = 0\n    [for y in ys -> { println n; n <- n + 1; y }]",
+      .message = "a comprehension cannot use the 'let mut' 'n' -> use a 'ref'",
+      .right = "let f ys =\n    let n = ref 0\n    [for y in ys -> { println n.value; n.value <- n.value + "
+               "1; y }]" },
+    { .wrong = "let f ys =\n    let mut n = 0\n    [for y in ys when y > n -> y]",
+      .message = "a comprehension cannot use the 'let mut' 'n'",
+      .right = "let f () =\n    let mut n = [1]\n    n <- [2]\n    [for y in n -> y]" },
+    { .wrong = "let f ys =\n    let mut n = [1]\n    [for y in ys -> for z in n -> y + z]",
+      .message = "a comprehension cannot use the 'let mut' 'n'",
+      .right = "let f ys =\n    [for y in ys -> for z in [y] -> y + z]" },
+    { .wrong = "for x in [1] do println [for y in [x] -> { if y > 1 then break; y }]",
+      .message = "'break' cannot leave a comprehension -> use a 'for' loop in place of it",
+      .right = "for x in [1] do println [for y in [x] -> { for z in [y] do break; y }]" },
+    { .wrong = "println [for y in [1] -> { if y > 1 then break; y }]",
+      .message = "'break' stands outside of a loop",
+      .right = "println [for y in [1] -> y]" },
+    { .wrong = "let xs: list<i64> = [for x in [1] -> exit x]",
+      .message = "'exit' is only allowed at the top level of a script",
+      .right = "let xs: list<i64> = [for x in [1] -> x]" },
+    // Results that are lost through a `let`
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet _ = f 1",
+      .message = "2:5 this result is not used -> handle its 'Error' with 'match' or '?', or write ignore (…)",
+      .right = "let f (x: i64): result<i64, str> = Ok x\nignore (f 1)" },
+    { .wrong = "let _ = & make", .message = "1:5 this result is not used", .right = "& make" },
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet (_, n) = (f 1, 2)\nprintln n",
+      .message = "2:6 this result is not used",
+      .right = "let f (x: i64): option<i64> = Some x\nlet (_, n) = (f 1, 2)\nprintln n" },
+    { .wrong = "let x = & make",
+      .message = "1:5 'x' holds a result that is never looked at -> handle its 'Error' with 'match' or '?', "
+                 "or write ignore (…)",
+      .right = "let x = & make\nprintln x.isOk" },
+    { .wrong = "let f () =\n    let _made = & make\n    1",
+      .message = "2:9 '_made' holds a result that is never looked at",
+      .right = "let f () =\n    let made = & make\n    fun () -> made" },
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet g () =\n    let all = map f [1]\n    1",
+      .message = "3:9 'all' holds a result that is never looked at",
+      .right =
+          "let f (x: i64): result<i64, str> = Ok x\nlet g () =\n    let all = map (fun x -> f) [1]\n    1" },
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet g () =\n    let mut last = f 1\n    last <- f 2",
+      .message = "3:13 'last' holds a result that is never looked at",
+      .right = "let f (x: i64): result<i64, str> = Ok x\nlet g () =\n    let mut last = f 1\n    last <- f "
+               "2\n    last" },
+    { .wrong = "type R = { r: result<i64, str> }\nlet x = { r = Ok 1 }",
+      .message = "2:5 'x' holds a result that is never looked at",
+      .right = "type R = { r: i64 -> result<i64, str> }\nlet x = { r = fun y -> Ok y }" },
+    { .wrong = "module M =\n    let x: result<i64, str> = Ok 1",
+      .message = "'x' holds a result",
+      .right = "module M =\n    let x: result<i64, str> = Ok 1\nprintln M.x.isOk" },
+    { .wrong = "let private x: result<i64, str> = Ok 1",
+      .message = "'x' holds a result",
+      .right = "let x: result<i64, str> = Ok 1",
+      .kind = FileKind::Module },
+    { .wrong = "let private x: result<i64, str> = Ok 1",
+      .message = "'x' holds a result",
+      .right = "let x: result<i64, str> = Ok 1",
+      .kind = FileKind::Session },
+    // Two functions number their names in the same way.
+    { .wrong = "let f (x: i64) =\n    let r: result<i64, str> = Ok x\n    x\nlet g (y: i64) =\n"
+               "    let s: result<i64, str> = Ok y\n    s",
+      .message = "2:9 'r' holds a result",
+      .right = "let f () =\n    let mut n = 1\n    n <- 2\n    n\nlet g () =\n    let k = 1\n    map (fun x "
+               "-> x + k) [1]" },
+    // Open files inside of other values
+    { .wrong = "let f () =\n    let all = ((File.open \"a\" \"r\")?, 1)\n    Ok 1",
+      .message =
+          "2:9 this value holds one that must be closed -> take it apart with 'match', and bind that part "
+          "with 'let use'",
+      .right = "let f () =\n    let use fd = (File.open \"a\" \"r\")?\n    Ok 1" },
+    { .wrong = "let f () =\n    let all = [(File.open \"a\" \"r\")?]\n    Ok 1",
+      .message = "holds one that must be closed",
+      .right = "let f () =\n    let all = [fun () -> File.open \"a\" \"r\"]\n    Ok 1" },
+    { .wrong = "let f () =\n    let opened = File.open \"a\" \"r\"\n    opened.isOk",
+      .message = "2:9 this value holds one that must be closed",
+      .right =
+          "let f () =\n    match File.open \"a\" \"r\" with\n    | Ok fd -> true\n    | Error _ -> false" },
+    { .wrong = "type C<'a> = { inner: 'a }\ntype L =\n    | L of C<FileHandle>\n    | More of L\n"
+               "let f (fd: FileHandle) =\n    let l = L { inner = fd }\n    1",
+      .message = "6:9 this value holds one that must be closed",
+      .right = "type C<'a> = { inner: 'a }\ntype L =\n    | L of C<(FileHandle -> i64)>\n    | More of L\n"
+               "let f (fd: FileHandle) =\n    let l = L { inner = fun x -> 1 }\n    1" },
+    { .wrong = "let f (fd: FileHandle) =\n    let r = ref fd\n    1",
+      .message = "2:13 a 'ref' cannot hold a value that must be closed",
+      .right = "let f (fd: FileHandle) =\n    let r = ref 1\n    1" },
+    { .wrong = "let f (fd: FileHandle) =\n    let r = Some fd |> ref\n    1",
+      .message = "a 'ref' cannot hold a value that must be closed",
+      .right = "let f (fd: FileHandle) =\n    let r = Some 1 |> ref\n    1" },
+    { .wrong = "let f () = File.open \"a\" \"r\"\nlet fd = f ()",
+      .message = "2:5 this value holds one that must be closed",
+      .right = "type FileHandle = { a: i64 }\nlet fd = { a = 1 }" },
+    // One mistake, one error
+    { .wrong = "let rec f () =\n    seq {\n        let use fd = open1 ()\n        yield 1\n        yield 2\n"
+               "        if true then yield 3\n    }\nand open1 (): FileHandle = unreachable",
+      .message = "4:9 'yield' cannot stand in a block with 'let use'",
+      .right = "let f () =\n    seq {\n        yield 1\n        yield 2\n    }" },
+    { .wrong = "type Vec<'a, 'n: i64> = { items: list<'a> }\nlet f (v: Vec<i64, (1 + (& ls))>) = 1",
+      .message = "a command cannot run in",
+      .right = "type Vec<'a, 'n: i64> = { items: list<'a> }\nlet f (v: Vec<i64, (1 + 2)>) = 1" },
+    // yield in try
+    { .wrong = "let s = seq { try yield 1 finally println 2 }",
+      .message = "not inside a lambda -> collect the elements in a list and yield them behind the 'try'",
+      .right = "let s = seq { yield (try 1 finally println 2) }" },
+    { .wrong = "let s = seq {\n    try { if true then yield 1 } with | _ -> println 2\n}",
+      .message = "collect the elements in a list and yield them behind the 'try'",
+      .right = "let s = seq { yield 1 }" },
+    // yield below other parts
+    { .wrong = "let s (fd: FileHandle) = seq { (let use f = fd in yield 1) }",
+      .message = "'yield' cannot stand in a block with 'let use'",
+      .right = "let s (fd: FileHandle) = seq { (let f = 1 in yield f) }" },
+    { .wrong =
+          "let s (fd: FileHandle) =\n    seq {\n        let use f = fd\n        if true then yield 1\n    }",
+      .message = "4:22 'yield' cannot stand",
+      .right = "let s () = seq { if true then yield 1 }" },
+    { .wrong = "let s (fd: FileHandle) =\n    seq {\n        let use f = fd\n        if true then println 1 "
+               "else yield 1\n    }",
+      .message = "4:37 'yield' cannot stand",
+      .right = "let s () = seq { if true then println 1 else yield 1 }" },
+    { .wrong = "let s (fd: FileHandle) =\n    seq {\n        let use f = fd\n        for x in [1] do yield "
+               "x\n    }",
+      .message = "4:25 'yield' cannot stand",
+      .right = "let s () = seq { for x in [1] do yield x }" },
+    { .wrong =
+          "let s (fd: FileHandle) =\n    seq {\n        let use f = fd\n        while true do yield 1\n    }",
+      .message = "4:23 'yield' cannot stand",
+      .right = "let s () = seq { while true do yield 1 }" },
+    // Other places
+    { .wrong = "1",
+      .message = "1:1 this value is not used",
+      .right = "println 1",
+      .kind = FileKind::Session },
+    { .wrong = "for x in [1] do\n    invariant (& ls).isOk\n    println x",
+      .message = "a command cannot run in a condition",
+      .right = "for x in [1] do\n    invariant x > 0\n    println x" },
+    { .wrong = "let v = ref 0\nlet P with\n    get (): option<i64> = Some v.value\n    and set (Some x) = "
+               "v.value <- x",
+      .message = "this pattern does not fit every value, missing: None -> use 'match'",
+      .right = "let v = ref 0\nlet P with\n    get (): i64 = v.value\n    and set (x) = v.value <- x" },
+    { .wrong = "let f (r: result<result<i64, str>, result<i64, str>>) = try r with | Error (Error _) -> Ok 1",
+      .message = "missing: Error (Ok _)",
+      .right = "let f (r: result<result<i64, str>, result<i64, str>>) = try r with | Error _ -> Ok 1" },
+    { .wrong = "let f (r: result<i64, str>) = try r with | (Ok v as w) -> v | Error _ -> 1",
+      .message = "'try' has no arm for 'Ok'",
+      .right = "let f (r: result<i64, str>) = try r with | (Error v as w) -> 1" },
+    // Exports
+    { .wrong = "let v = ref 0\nlet P with\n    get (): i64 = v.value\n    and set (x) = v.value <- x",
+      .message = "spell out the types of the exported function 'set' -> write set (value: i64)",
+      .right = "let v = ref 0\nlet P with\n    get (): i64 = v.value\n    and set (x: i64) = v.value <- x",
+      .kind = FileKind::Module },
+    { .wrong = "let half = fun (x: f64) -> x / 2.0",
+      .message = "spell out the types",
+      .right = "let half = fun (x: f64): f64 -> x / 2.0",
+      .kind = FileKind::Module },
+    { .wrong = "let count ...rest: i64 = length (\"a\" :: rest)",
+      .message = "spell out the types of the exported function 'count' -> its type is list<str> -> i64",
+      .right = "let count ...(rest: list<str>): i64 = length (\"a\" :: rest)",
+      .kind = FileKind::Module },
+    { .wrong = "let (f, g) = (fun x -> x + 1, fun y -> y + 2)",
+      .message = "1:6 spell out the types of the exported function 'f' -> write a 'let' of its own for it: "
+                 "'let f: i64 -> i64'",
+      .right = "let (a, b) = (1, 2)",
+      .kind = FileKind::Module },
+    // Types that refer to themselves
+    { .wrong = "type K =\n    | A of (K -> i64)\n    | B of (K -> str)",
+      .message = "2:13 the type 'K' refers to itself",
+      .right = "type K =\n    | A of (i64 -> K)\n    | B of (str -> K)" },
     // Reported by other checks
     { .wrong = "let f (o: option<i64>) =\n    let (Some x) = o\n    x",
       .message = "use 'match'",

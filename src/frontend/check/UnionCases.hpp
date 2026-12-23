@@ -2,10 +2,13 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/check/Modules.hpp>
@@ -28,6 +31,11 @@ struct UnionCase
 {
     std::string name;       ///< Its name.
     CaseContent content {}; ///< Whether it holds something.
+    /// The name with as much in front as it takes to mean this case, however little is opened: `Geo.Dot`, or
+    /// `Shape.Dot` if several types have a `Dot`. Empty if there is no such name.
+    std::string clearName;
+    /// Whether another type in its file has a case of this name.
+    bool isShared = false;
 };
 
 /// Calls a function with each type declaration in a file, also those in its inline modules.
@@ -62,21 +70,16 @@ class UnionCases
     /// @return Its cases in the order of their declaration; none if it is not known.
     [[nodiscard]] std::span<UnionCase const> find(TypeRef const& type) const;
 
-    /// @param type A union, as a pattern refers to it.
-    /// @return What to write in front of its cases so that they are found, however little is opened: `Geo.`
-    /// or
-    ///         `Inner.`. Empty if nothing is needed.
-    [[nodiscard]] std::string_view pathOf(TypeRef const& type) const;
-
   private:
-    /// A union.
-    struct Union
-    {
-        std::vector<UnionCase> cases; ///< Its cases.
-        std::string path;             ///< See pathOf().
-    };
+    /// The unions of one file, in the order of their declaration.
+    using Unions = std::vector<std::pair<TypeRef, std::vector<UnionCase>>>;
 
-    std::map<TypeRef, Union> _unions;
+    /// Finds the clear names of the cases in one file.
+    /// @param path What stands in front of every name of the file.
+    void add(Unions unions, std::string_view path);
+
+    std::map<TypeRef, std::vector<UnionCase>> _unions;
+    std::set<std::string, std::less<>> _names; ///< The names of all cases in the program.
 };
 
 } // namespace endo::frontend

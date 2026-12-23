@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <type_traits>
+#include <variant>
 
+#include <frontend/check/HeldTypes.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 
@@ -13,7 +16,16 @@ namespace
     class ClosedValues: public RuleWalk
     {
       public:
-        ClosedValues(RuleInput const& input, Reports& reports): _input { input }, _reports { reports } {}
+        ClosedValues(RuleInput const& input, Reports& reports):
+            _input { input },
+            _held { input.file,
+                    input.imported,
+                    [&catalogue = input.catalogue](typedtree::Type const& type) {
+                        return mustBeClosed(catalogue, type);
+                    } },
+            _reports { reports }
+        {
+        }
 
         void found(syntax::Stmt const& /*statement*/, syntax::Let const& let)
         {
@@ -24,7 +36,35 @@ namespace
                     check(*binding.target);
         }
 
+        void found(syntax::Expr const& expr, syntax::Name const& /*node*/)
+        {
+            auto const target = _input.file.resolved.targets.find(expr.id);
+            if (target != _input.file.resolved.targets.end())
+                checkRef(expr, target->second);
+        }
+
+        void found(syntax::Expr const& expr, syntax::Field const& /*node*/)
+        {
+            if (auto const member = _input.file.members.find(expr.id); member != _input.file.members.end())
+                checkRef(expr, member->second.function);
+        }
+
       private:
+        /// Checks what a use of the function `ref` is given.
+        void checkRef(syntax::Expr const& expr, Target const& function)
+        {
+            auto const* const builtin = std::get_if<BuiltinRef>(&function);
+            if (builtin == nullptr || builtin->name != "ref")
+                return;
+            auto const arguments = _input.file.typeArguments.find(expr.id);
+            if (arguments != _input.file.typeArguments.end()
+                && std::ranges::any_of(arguments->second,
+                                       [&](typedtree::TypeId type) { return _held.holds(type); }))
+                _reports.error(expr.range,
+                               "a 'ref' cannot hold a value that must be closed",
+                               "bind the value with 'let use', and keep in the 'ref' what you read from it");
+        }
+
         /// Checks the names in a pattern, and `_`, which loses the value.
         void check(syntax::Pattern const& pattern)
         {
@@ -36,13 +76,31 @@ namespace
                                "write 'let use', or 'let manual' if something else closes it");
                 return;
             }
+            if (namesWhole(pattern))
+            {
+                auto const whole = _input.file.typeOf.find(pattern.id);
+                if (whole != _input.file.typeOf.end() && _held.holds(whole->second))
+                    _reports.error(pattern.range,
+                                   "this value holds one that must be closed",
+                                   "take it apart with 'match', and bind that part with 'let use'");
+                return;
+            }
             syntax::forEachChild(pattern, [&](auto const& child) {
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
                     check(child);
             });
         }
 
+        /// @return Whether a pattern does not take a value apart, or gives it a name before that.
+        [[nodiscard]] static bool namesWhole(syntax::Pattern const& pattern)
+        {
+            return std::holds_alternative<syntax::NamePattern>(pattern.node)
+                   || std::holds_alternative<syntax::WildcardPattern>(pattern.node)
+                   || std::holds_alternative<syntax::AsPattern>(pattern.node);
+        }
+
         RuleInput const& _input;
+        HeldTypes _held;
         Reports& _reports;
     };
 } // namespace

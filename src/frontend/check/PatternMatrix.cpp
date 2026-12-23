@@ -67,6 +67,8 @@ namespace
         std::vector<std::string> parts; ///< The names of its parts, which are empty except for fields.
         /// Whether it is a case that no arm names, and holds something.
         CaseContent unnamed = CaseContent::Nothing;
+        /// Whether a type of the program has a case of the same name, so that a pattern cannot name this one.
+        bool isHidden = false;
         uint32_t previous = Nothing; ///< The fact that was found before.
     };
 
@@ -100,7 +102,14 @@ namespace
     class PatternWriter
     {
       public:
-        PatternWriter(std::vector<Fact> const& facts, uint32_t last)
+        /// What the pattern is for.
+        enum class Purpose : uint8_t
+        {
+            Message, ///< To name what is missing.
+            Arm,     ///< To be written into the program.
+        };
+
+        PatternWriter(std::vector<Fact> const& facts, uint32_t last, Purpose purpose): _purpose { purpose }
         {
             for (auto index = last; index != Nothing; index = facts[index].previous)
                 _facts.emplace(facts[index].place, &facts[index]);
@@ -135,7 +144,7 @@ namespace
             auto const& fact = *found->second;
             if (fact.family == ShapeFamily::Single)
                 return writeSingle(fact, position, depth);
-            if (fact.text.empty())
+            if (fact.text.empty() || (fact.isHidden && _purpose == Purpose::Arm))
                 return "_";
             if (fact.text == "::")
             {
@@ -181,6 +190,7 @@ namespace
         }
 
         std::unordered_map<Place, Fact const*> _facts;
+        Purpose _purpose;
     };
 
     // }}}
@@ -256,7 +266,10 @@ namespace
                     return;
             }
             if (!_missing)
-                _missing = PatternWriter { _facts, part.fact }.write();
+                _missing = MissingPattern {
+                    .text = PatternWriter { _facts, part.fact, PatternWriter::Purpose::Message }.write(),
+                    .arm = PatternWriter { _facts, part.fact, PatternWriter::Purpose::Arm }.write(),
+                };
         }
 
         void markReached(Row const& row)
@@ -281,7 +294,7 @@ namespace
             std::vector<Row> others;                            ///< The rows for every other shape.
             ShapeFamily family {};                              ///< What the shapes are.
             std::span<UnionCase const> cases;                   ///< See PatternShape.
-            std::string otherPrefix;                            ///< See PatternShape.
+            std::string prefix;                                 ///< See PatternShape.
             std::optional<std::size_t> values;                  ///< See PatternShape.
         };
 
@@ -409,7 +422,7 @@ namespace
         {
             split.family = shape.family;
             split.cases = shape.cases;
-            split.otherPrefix = shape.otherPrefix;
+            split.prefix = shape.prefix;
             split.values = shape.values;
             auto fact = Fact { .place = split.place,
                                .family = shape.family,
@@ -467,7 +480,13 @@ namespace
                     });
                     if (unnamed == split.cases.end())
                         return;
-                    fact.text = split.otherPrefix + unnamed->name;
+                    auto const isClear = !split.prefix.empty() && !unnamed->isShared;
+                    fact.text = isClear ? split.prefix + unnamed->name : unnamed->clearName;
+                    if (fact.text.empty())
+                    {
+                        fact.text = unnamed->name;
+                        fact.isHidden = true;
+                    }
                     fact.unnamed = unnamed->content;
                     order = static_cast<std::size_t>(unnamed - split.cases.begin());
                 }
@@ -524,7 +543,7 @@ namespace
         std::vector<Choice> _choices;
         std::vector<Fact> _facts;
         std::vector<Part> _todo; ///< The last one is looked at next.
-        std::optional<std::string> _missing;
+        std::optional<MissingPattern> _missing;
         Place _nextPlace = 1;
         std::size_t _steps = 0;
     };

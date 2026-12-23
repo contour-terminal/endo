@@ -29,19 +29,26 @@ namespace
     constexpr auto EmptyList = std::string_view { "[]" };
     constexpr auto Cons = std::string_view { "::" };
 
+    /// @return A shape that is written in the same way everywhere.
+    [[nodiscard]] UnionCase fixedCase(std::string_view name, CaseContent content)
+    {
+        return { .name = std::string { name },
+                 .content = content,
+                 .clearName = std::string { name },
+                 .isShared = false };
+    }
+
     [[nodiscard]] std::span<UnionCase const> listCases()
     {
         static auto const cases =
-            std::array { UnionCase { .name = std::string { EmptyList }, .content = CaseContent::Nothing },
-                         UnionCase { .name = std::string { Cons }, .content = CaseContent::Value } };
+            std::array { fixedCase(EmptyList, CaseContent::Nothing), fixedCase(Cons, CaseContent::Value) };
         return cases;
     }
 
     [[nodiscard]] std::span<UnionCase const> boolCases()
     {
         static auto const cases =
-            std::array { UnionCase { .name = "true", .content = CaseContent::Nothing },
-                         UnionCase { .name = "false", .content = CaseContent::Nothing } };
+            std::array { fixedCase("true", CaseContent::Nothing), fixedCase("false", CaseContent::Nothing) };
         return cases;
     }
 
@@ -65,7 +72,7 @@ namespace
         auto shape = PatternShape { .family = ShapeFamily::Literal,
                                     .key = {},
                                     .prefix = {},
-                                    .otherPrefix = {},
+
                                     .cases = {},
                                     .values = {},
                                     .parts = {} };
@@ -139,12 +146,9 @@ namespace
             if (node.argument)
                 parts.push_back({ .name = {}, .cell = { .pattern = node.argument.get(), .element = 0 } });
             auto const prefix = std::string { node.name.substr(0, node.name.rfind('.') + 1) };
-            // A case that is written without its module can be opened on its own, without the others.
-            auto const otherPrefix = prefix.empty() ? std::string { unions.pathOf(ref->type) } : prefix;
             return PatternShape { .family = ShapeFamily::Cases,
                                   .key = ref->name,
                                   .prefix = prefix,
-                                  .otherPrefix = otherPrefix,
                                   .cases = unions.find(ref->type),
                                   .values = {},
                                   .parts = std::move(parts) };
@@ -178,7 +182,7 @@ namespace
             return { .family = ShapeFamily::Single,
                      .key = {},
                      .prefix = {},
-                     .otherPrefix = {},
+
                      .cases = {},
                      .values = {},
                      .parts = std::move(parts) };
@@ -192,7 +196,7 @@ namespace
             return { .family = ShapeFamily::Cases,
                      .key = std::string { key },
                      .prefix = {},
-                     .otherPrefix = {},
+
                      .cases = listCases(),
                      .values = {},
                      .parts = std::move(parts) };

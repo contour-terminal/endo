@@ -134,9 +134,10 @@ namespace
             auto const found = cover(range, patterns, excluded);
             if (!found || !found->missing)
                 return;
-            _reports.error(range,
-                           std::format("not every value has an arm, missing: {}", shown(*found->missing)),
-                           std::format("write an arm for it: | {} -> …", *found->missing));
+            _reports.error(
+                range,
+                std::format("not every value has an arm, missing: {}", shown(found->missing->text)),
+                std::format("write an arm for it: | {} -> …", found->missing->arm));
         }
 
         void checkAlwaysFits(syntax::Pattern const& pattern)
@@ -146,10 +147,10 @@ namespace
             auto const arm = std::array { ArmPattern { .pattern = &pattern, .guard = ArmGuard::None } };
             auto const found = cover(pattern.range, arm, {});
             if (found && found->missing)
-                _reports.error(
-                    pattern.range,
-                    std::format("this pattern does not fit every value, missing: {}", shown(*found->missing)),
-                    "use 'match'");
+                _reports.error(pattern.range,
+                               std::format("this pattern does not fit every value, missing: {}",
+                                           shown(found->missing->text)),
+                               "use 'match'");
         }
 
         [[nodiscard]] static std::string_view shown(std::string_view missing)

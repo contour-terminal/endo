@@ -8,7 +8,6 @@
 #include <map>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <string>
 #include <tuple>
@@ -16,6 +15,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/HeldTypes.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/UnionCases.hpp>
 
@@ -177,23 +177,7 @@ namespace
 
         void addImported()
         {
-            // The types in a module can mention those of modules that it imports itself.
-            auto modules = std::set<ModuleInterface const*> {};
-            auto todo = std::vector<ModuleInterface const*> {};
-            auto const add = [&](ModuleInterface const& module) {
-                if (modules.insert(&module).second)
-                    todo.push_back(&module);
-            };
-            for (auto const& module: _imported | std::views::values)
-                add(*module);
-            while (!todo.empty())
-            {
-                auto const* const next = todo.back();
-                todo.pop_back();
-                for (auto const& module: next->imports)
-                    add(*module);
-            }
-
+            auto const modules = reachableModules(_imported);
             for (auto const* const module: modules)
                 for (auto const& [name, type]: module->types)
                     if (addType({ .module = module->name, .name = name }, type.parameters.size()))

@@ -29,6 +29,9 @@ struct RuleInput
 /// Reports values that a statement gives and nobody uses.
 void checkUnusedValues(RuleInput const& input, Reports& reports);
 
+/// Reports results that a `let` takes and nobody looks at.
+void checkLostResults(RuleInput const& input, Reports& reports);
+
 /// Reports a `let mut` that a function inside of its block uses.
 void checkCapturedVariables(RuleInput const& input, Reports& reports);
 
@@ -39,7 +42,8 @@ void checkPlaces(RuleInput const& input, Reports& reports);
 /// is an error of inference.
 void checkYields(RuleInput const& input, Reports& reports);
 
-/// Reports values that must be closed and are bound by a plain `let`.
+/// Reports values that must be closed and are bound by a plain `let`, alone or inside of another value, or
+/// are in a `ref`.
 void checkClosedValues(RuleInput const& input, Reports& reports);
 
 /// Reports types that contain themselves in the argument of a function. With such a type, a program could

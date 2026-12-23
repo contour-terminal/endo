@@ -142,5 +142,10 @@ TEST_CASE("A 'yield' only stands where the sequence itself runs")
     auto const& sample = GENERATE(from_range(PlaceSamples));
     CAPTURE(sample.source);
     CHECK(typeErrorsIn(std::string { Types }.append(sample.source))
-          == std::format("{} {}\n", sample.expected, YieldPlace));
+          == std::format("{} {}{}\n",
+                         sample.expected,
+                         YieldPlace,
+                         sample.source.contains("try\n")
+                             ? " -> collect the elements in a list and yield them behind the 'try'"
+                             : ""));
 }

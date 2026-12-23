@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <tuple>
@@ -18,6 +20,13 @@ namespace
 {
     using typedtree::Primitive;
 
+    /// The `yield` statements of a sequence.
+    struct SequenceYields
+    {
+        std::vector<syntax::Yield const*> adding; ///< Those that add to it.
+        std::vector<syntax::Yield const*> inTry;  ///< Those that would if they were in no `try`.
+    };
+
     /// Finds the `yield` statements that add to a sequence: those where nothing but blocks, branches and
     /// loops is between them and its braces.
     class YieldFinder
@@ -25,20 +34,47 @@ namespace
       public:
         /// @param body The block of the sequence.
         /// @return The nodes of the statements.
-        [[nodiscard]] static std::vector<syntax::Yield const*> in(syntax::Expr const& body)
+        [[nodiscard]] static SequenceYields in(syntax::Expr const& body)
         {
             auto finder = YieldFinder {};
             finder._todo.push_back(&body);
-            while (!finder._todo.empty())
+            auto adding = finder.findAll();
+            // What is found from here on is in one of the `try` that were found on the way.
+            while (!finder._tries.empty())
             {
-                auto const* const next = finder._todo.back();
-                finder._todo.pop_back();
-                std::visit([&](auto const& node) { finder.look(node); }, next->node);
+                finder._todo.push_back(finder._tries.back());
+                finder._tries.pop_back();
+                std::ranges::copy(finder.findAll(), std::back_inserter(finder._inTry));
             }
-            return std::move(finder._found);
+            return { .adding = std::move(adding), .inTry = std::move(finder._inTry) };
         }
 
       private:
+        /// Looks at everything in `_todo`.
+        [[nodiscard]] std::vector<syntax::Yield const*> findAll()
+        {
+            while (!_todo.empty())
+            {
+                auto const* const next = _todo.back();
+                _todo.pop_back();
+                std::visit([&](auto const& node) { look(node); }, next->node);
+            }
+            return std::exchange(_found, {});
+        }
+
+        void look(syntax::TryFinally const& node)
+        {
+            _tries.push_back(node.body.get());
+            _tries.push_back(node.cleanup.get());
+        }
+
+        void look(syntax::TryWith const& node)
+        {
+            _tries.push_back(node.body.get());
+            for (auto const& arm: node.arms)
+                _tries.push_back(arm.body.get());
+        }
+
         void look(syntax::Paren const& node) { _todo.push_back(node.inner.get()); }
 
         void look(syntax::LetIn const& node) { _todo.push_back(node.body.get()); }
@@ -78,7 +114,9 @@ namespace
         }
 
         std::vector<syntax::Expr const*> _todo;
+        std::vector<syntax::Expr const*> _tries; ///< The parts of a `try` that are still to be looked at.
         std::vector<syntax::Yield const*> _found;
+        std::vector<syntax::Yield const*> _inTry;
     };
 } // namespace
 
@@ -94,8 +132,10 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Seq const& node, TermId e
     auto const errorsBefore = _errors.count();
     auto const sequence = _sequences.size();
     _sequences.push_back(branchesOf(elementOf(expected, TermKind::Seq)));
-    for (auto const* const yield: YieldFinder::in(*node.body))
+    auto const yields = YieldFinder::in(*node.body);
+    for (auto const* const yield: yields.adding)
         _yields.emplace(yield, sequence);
+    _yieldsInTry.insert(yields.inTry.begin(), yields.inTry.end());
 
     within({ .kind = ExitKind::Nothing, .name = "a 'seq'" }, [&] {
         auto const type = infer(*node.body);
@@ -120,7 +160,9 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
         _errors.report(
             statement.range,
             "'yield' must be a line of its own in a 'seq', or in an 'if', 'match' or loop there, and "
-            "not inside a lambda");
+            "not inside a lambda",
+            _yieldsInTry.contains(&node) ? "collect the elements in a list and yield them behind the 'try'"
+                                         : "");
         deeper([&] { std::ignore = infer(*node.value); });
         return;
     }
