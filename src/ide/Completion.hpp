@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <frontend/Analysis.hpp>
+#include <ide/CompletionSpot.hpp>
 
 namespace endo::ide
 {
@@ -38,37 +39,31 @@ struct Candidate
     uint8_t rank = 0;    ///< The lower, the more likely it is meant.
 };
 
-/// What part of a command is written at a place.
-enum class CommandPart : uint8_t
-{
-    Program,  ///< The name of the program.
-    Argument, ///< An argument.
-    File,     ///< The file of a redirect, as behind `>`.
-};
-
-/// Where in a command a place is.
-struct CommandPlace
-{
-    CommandPart part {};      ///< What is written there.
-    std::string program;      ///< The name of the program as written; empty while this itself is written.
-    std::size_t argument = 0; ///< The number of the argument, counted from 1; 0 for the other parts.
-    /// The whole part around the place, which a completed one replaces. It is empty if a new one starts here.
-    frontend::SourceRange range;
-    std::string text; ///< What of it stands in front of the place, exactly as written: with quotes and `~`.
-};
-
 /// What could stand at a place.
 struct Completions
 {
-    /// The word around the place, which a candidate replaces. It is empty at a place without a word.
-    frontend::SourceRange word;
+    CompletionSpot spot; ///< What the place is, and which word a candidate replaces.
     /// All that could stand there, whatever the word is so far, by rank and then by text. The caller chooses
-    /// those that fit the word in the way that its user expects.
+    /// those that fit the word in the way that its user expects. In a command, the names of programs, files
+    /// and options are for the caller to add: they do not come from the source.
     std::vector<Candidate> candidates;
-    /// Set in a command; then its range counts and not `word`, since a path is more than one word. The names
-    /// of programs, files and options are for the caller to add: they do not come from the source.
-    std::optional<CommandPlace> command;
 };
+
+/// Lists the modules in a folder: gets the folder as in an `import`, such as `Tools`, or nothing for the top.
+using ModuleLister = std::function<std::vector<std::string>(std::string_view folder)>;
+
+/// Finds what could stand at a place that is known already.
+/// @param spot What the place is.
+/// @param analysis The analysis that the spot was found in.
+/// @param catalogue The built-in functions, the same as those of the analysis.
+/// @param position The place.
+/// @param modulesIn Lists what can be imported.
+/// @return See Completions::candidates.
+[[nodiscard]] std::vector<Candidate> candidatesAt(CompletionSpot const& spot,
+                                                  frontend::Analysis const& analysis,
+                                                  frontend::Catalogue const& catalogue,
+                                                  frontend::SourcePosition position,
+                                                  ModuleLister const& modulesIn);
 
 /// Finds what could stand at a place in a source, which can be incomplete anywhere.
 ///

@@ -2,7 +2,6 @@
 
 #include <shell/Shell.hpp>
 #include <shell/builtins/InlineCommandDescriptor.hpp>
-#include <shell/util/GlobMatcher.hpp>
 
 #include <endo-language/TestHelper.hpp>
 
@@ -22,6 +21,7 @@
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
 #include "TestReporter.hpp"
+#include <commands/GlobText.hpp>
 
 namespace fs = std::filesystem;
 
@@ -221,8 +221,9 @@ struct CliOptions
 {
     if (filters.empty())
         return true;
-    return std::ranges::any_of(
-        filters, [relativePath](auto const& pattern) { return endo::globMatch(relativePath, pattern); });
+    return std::ranges::any_of(filters, [relativePath](auto const& pattern) {
+        return endo::commands::globMatch(relativePath, pattern);
+    });
 }
 
 } // namespace

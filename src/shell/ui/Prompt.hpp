@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
 
 namespace endo
@@ -57,11 +58,13 @@ namespace detail
     /// @param out The terminal output to write to; the cursor must be at column 1 of the first row.
     /// @param mode The transient mode (`Arrow` prefixes the first row with an arrow).
     /// @param inputText The submitted command text.
+    /// @param colours The colours of its grapheme clusters, see LineLanguage::coloursOf().
     /// @param columns The terminal width in columns.
     /// @return The number of command lines written (0 for empty input).
     [[nodiscard]] int writeTransientLines(core::tui::TerminalOutput& out,
                                           TransientMode mode,
                                           std::string_view inputText,
+                                          std::span<core::tui::HighlightCategory const> colours,
                                           int columns);
 
     /// @brief Clears the rows of the prompt region below the transient content.
@@ -79,7 +82,6 @@ namespace detail
 } // namespace detail
 
 // Forward declarations
-class Completer;
 class CommandResolver;
 class History;
 
@@ -91,7 +93,8 @@ class History;
 class Prompt
 {
   public:
-    Prompt();
+    /// @param language Knows the language of the lines; must outlive this object.
+    explicit Prompt(LineLanguage& language);
     ~Prompt();
 
     /// @brief Ensures terminal initialization has been performed.
@@ -199,14 +202,8 @@ class Prompt
     /// ready(), and nothing more can be written to or read from the terminal.
     [[nodiscard]] bool terminalGone() const noexcept { return _terminalGone; }
 
-    /// @brief Sets externally known F# names for diagnostics suppression.
-    ///
-    /// @param names The set of known F# names (persisted from prior REPL prompts).
-    void setKnownFSharpNames(std::set<std::string> names);
-
-    /// @brief Sets the completer to use for autocompletion.
-    /// @param completer The completer (ownership not transferred).
-    void setCompleter(Completer* completer);
+    /// @brief Says that the language has other names or another completer now.
+    void languageChanged();
 
     /// @brief Sets the history source for inline history cycling.
     /// @param history The history object (ownership not transferred).
@@ -275,7 +272,7 @@ class Prompt
     std::unique_ptr<core::tui::Screen> _screen;
     std::unique_ptr<PromptComponent> _promptComponent;
     std::unique_ptr<CommandResolver> _commandResolver;
-    Completer* _completer = nullptr;
+    LineLanguage& _language; ///< Knows the language of the lines.
     History const* _history = nullptr;
     core::platform::ProcessEnvironment const* _envProvider = nullptr;
     core::platform::WorkingDirectory const* _workingDirectory = nullptr;

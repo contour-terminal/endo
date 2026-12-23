@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/Shell.hpp>
-#include <shell/builtins/WhichDescriptor.hpp>
 #include <shell/commands/BindCommand.hpp>
 #include <shell/output/CoreVMTable.hpp>
 #include <shell/util/CommandResolver.hpp>
@@ -14,6 +13,7 @@
 #include <ranges>
 
 #include <commands/InlineArgParser.hpp>
+#include <commands/Table.hpp>
 
 #if !defined(_WIN32)
     #include <unistd.h>
@@ -215,7 +215,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
             args.push_back(i);
     }
 
-    // Parse against whichDescriptor()'s option table through the shared parser, so `which`
+    // Parse against its option table in src/commands through the shared parser, so `which`
     // accepts the same forms as every other descriptor-driven builtin -- bundled shorts
     // (-ai), --flag=value and a `--` end-of-options marker -- from one declaration that also
     // drives the help text below and the completion spec.
@@ -224,7 +224,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
     argv.emplace_back("which"); // parseInlineArgs() skips argv[0] as the command name
     argv.insert(argv.end(), args.begin(), args.end());
 
-    auto const parsed = commands::parseInlineArgs(argv, whichDescriptor().options);
+    auto const parsed = commands::parseInlineArgs(argv, commands::findCommand("which")->options);
     auto const& programs = parsed.positionalArgs;
     bool const showAll = parsed.hasFlag("-a");
     bool const readAlias = parsed.hasFlag("-i");
@@ -258,7 +258,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
         // Title, usage and the options table come from the descriptor; generateInlineHelp()
         // has no notion of exit status, so that section is appended here.
         (void) renderMarkdownHelp(outputFd,
-                                  generateInlineHelp(whichDescriptor())
+                                  commands::generateInlineHelp(*commands::findCommand("which"))
                                       + "\n## Exit Status\n"
                                         "\n"
                                         "| Code | Meaning |\n"

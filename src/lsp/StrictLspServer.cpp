@@ -552,7 +552,7 @@ Json StrictLspServer::completion(Json const& params)
     if (isUnwanted(params, lines, position))
         return Json::array();
     auto const found = ide::completionsAt(_analyzer, _catalogue, document->path, lines, position);
-    auto const range = Json(toProtocol(lines, found.word));
+    auto const range = Json(toProtocol(lines, found.spot.replaced));
     auto result = Json::array();
     for (auto const& candidate: found.candidates)
     {

@@ -30,6 +30,9 @@ add_library(endo-shell STATIC
     # UI (Prompt, Syntax Highlighting, Grapheme Handling)
     ui/Prompt.hpp
     ui/Prompt.cpp
+    ui/LineLanguage.hpp
+    ui/CoreVmLineLanguage.hpp
+    ui/CoreVmLineLanguage.cpp
     ui/PromptComponent.hpp
     ui/PromptComponent.cpp
     ui/PromptColorResolver.hpp
@@ -79,6 +82,8 @@ add_library(endo-shell STATIC
     # Completion
     completion/Completer.hpp
     completion/Completer.cpp
+    completion/CoreVmCompletion.hpp
+    completion/CoreVmCompletion.cpp
     completion/CompletionProvider.hpp
     completion/CompletionAdapter.hpp
     completion/CompletionAdapter.cpp
@@ -165,8 +170,6 @@ add_library(endo-shell STATIC
     # Builtins
     builtins/InlineCommandDescriptor.hpp
     builtins/InlineCommandDescriptors.cpp
-    builtins/WhichDescriptor.hpp
-    builtins/WhichDescriptor.cpp
     builtins/InlineCommands.cpp
     builtins/Registration.cpp
     builtins/ProcessExecution.cpp
@@ -260,9 +263,10 @@ if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
     target_sources(endo-shell PRIVATE
         engine/EngineCommand.hpp engine/EngineCommand.cpp
+        engine/ShellCommandWords.hpp engine/ShellCommandWords.cpp
+        engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
         engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
-    target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
-    target_link_libraries(endo-shell PUBLIC endo-format)
+    target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -330,6 +334,7 @@ if(ENDO_TESTING)
         ui/modules/PathModule_test.cpp
         ui/Gradient_test.cpp
         builtins/BuiltinCommands_test.cpp
+        completion/BuiltinSpecs_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
@@ -349,6 +354,14 @@ if(ENDO_TESTING)
         ui/RichConsoleReport_test.cpp
         ui/SyntaxHighlighter_test.cpp
     )
+
+    if(ENDO_ISOLINE_SHELL)
+        target_sources(test-endo-shell PRIVATE
+            engine/ShellCommandWords_test.cpp
+            engine/StrictLineLanguage_test.cpp
+        )
+        target_link_libraries(test-endo-shell endo-engine)
+    endif()
 
     if(NOT ENDO_BUILTIN_CRARHDUMP)
         target_sources(test-endo-shell PUBLIC

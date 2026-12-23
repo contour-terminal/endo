@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Shell.hpp"
 #include <shell/builtins/InlineCommandDescriptor.hpp>
+#include <shell/completion/CoreVmCompletion.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
 #include <shell/history/RequiredPaths.hpp>
 #include <shell/ui/Prompt.hpp>
@@ -1277,8 +1278,9 @@ void Shell::ensureInteractiveReady()
     history.autoImportIfEmpty();
 
     // Initialize completion system
-    completer = std::make_unique<Completer>(_env, _workingDirectory, history, _fsharpState, _fs);
-    prompt.setCompleter(completer.get());
+    completer = createCoreVmCompleter(_env, _workingDirectory, history, _fsharpState, _fs);
+    _promptLanguage.setCompleter(completer.get());
+    prompt.languageChanged();
     prompt.setHistory(&history);
     prompt.setEnvironmentProvider(&_env);
     prompt.setWorkingDirectory(&_workingDirectory);
@@ -1574,7 +1576,8 @@ int Shell::run()
                 names.insert(name);
             for (auto const& binding: _fsharpState.valueBindings)
                 names.insert(binding.name);
-            prompt.setKnownFSharpNames(std::move(names));
+            _promptLanguage.setKnownNames(std::move(names));
+            prompt.languageChanged();
 
     #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
             // Offer error recovery if command failed.
@@ -1671,7 +1674,8 @@ int Shell::run()
             names.insert(name);
         for (auto const& binding: _fsharpState.valueBindings)
             names.insert(binding.name);
-        prompt.setKnownFSharpNames(std::move(names));
+        _promptLanguage.setKnownNames(std::move(names));
+        prompt.languageChanged();
 
     #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
         // Offer error recovery if command failed.

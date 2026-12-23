@@ -13,6 +13,7 @@
 
 #include <commands/CommandError.hpp>
 #include <commands/Pipeline.hpp>
+#include <commands/Table.hpp>
 
 namespace endo::commands
 {
@@ -52,6 +53,10 @@ class PromptCommands
     /// @param value Its value.
     virtual void setUserVariable(std::string_view name, std::string_view value) = 0;
 };
+
+/// @return The commands that runPromptCommand() knows, sorted by name, for help and completion. None has a
+///         `run`.
+[[nodiscard]] std::span<CommandDescription const> promptCommandTable() noexcept;
 
 /// @param name The name of a built-in command.
 /// @return Whether runPromptCommand() knows it. Such a command is not in commandTable().

@@ -759,7 +759,8 @@ bool TokenCursor::startsComment(Position const& position, ReadMode mode) const n
 }
 
 /// @param position Where the last token ends.
-/// @param mode How the source is read there.
+/// @param mode How the source is read there. Comments are kept only in a command: in an expression this only
+///             looks ahead, and the lexer finds them.
 /// @return Where the next one starts, or a comment that is not closed.
 TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position, ReadMode mode)
 {
@@ -788,11 +789,14 @@ TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position, Read
             auto const end = behindComment(position);
             if (!end)
                 return position;
-            keepComment({ .line = position.line,
-                          .column = position.column,
-                          .endLine = end->line,
-                          .endColumn = end->column },
-                        CommentForm::Block);
+            auto const comment = SourceRange { .line = position.line,
+                                               .column = position.column,
+                                               .endLine = end->line,
+                                               .endColumn = end->column };
+            if (mode == ReadMode::Command)
+                keepComment(comment, CommentForm::Block);
+            else
+                noteComment(comment);
             position = *end;
         }
         else
@@ -805,7 +809,8 @@ TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position, Read
                                              .endLine = position.line,
                                              .endColumn = endColumn };
             notePath(range);
-            keepComment(range, CommentForm::Line);
+            if (mode == ReadMode::Command)
+                keepComment(range, CommentForm::Line);
             position.offset += length;
             position.column = endColumn;
         }
@@ -1139,14 +1144,12 @@ void TokenCursor::notePath(SourceRange const& range) noexcept
                        .layoutColumn = column };
 }
 
-/// Adds a comment to those of the file; those of the prompt are not kept. One in `(* … *)` also counts for
-/// the layout.
+/// Adds a comment to those of the file. One in `(* … *)` also counts for the layout.
 void TokenCursor::keepComment(SourceRange const& range, CommentForm form)
 {
     if (form == CommentForm::Block)
         noteComment(range);
-    if (_dialect == Dialect::File)
-        _found.push_back({ .range = range, .form = form, .place = {}, .text = {} });
+    _found.push_back({ .range = range, .form = form, .place = {}, .text = {} });
 }
 
 /// Does the same with one that the lexer has read.

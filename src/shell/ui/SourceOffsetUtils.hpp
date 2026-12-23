@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/ide/HoverInfo.hpp>
+#include <shell/ui/LineLanguage.hpp>
 
 #include <cstddef>
 #include <string_view>
@@ -24,13 +24,13 @@ namespace endo
                                              std::size_t lineStartByte,
                                              int column) noexcept;
 
-/// @brief Converts a 0-based SourcePosition to a byte offset within the source.
+/// @brief Converts a place to a byte offset within the source.
 /// @param source The full source text.
 /// @param lineStarts Precomputed line start byte offsets (from buildLineStartOffsets).
 /// @param pos The 0-based source position (line, character in codepoints).
 /// @return The byte offset corresponding to the given position.
 [[nodiscard]] std::size_t positionToByteOffset(std::string_view source,
                                                std::vector<std::size_t> const& lineStarts,
-                                               SourcePosition pos) noexcept;
+                                               TextPlace pos) noexcept;
 
 } // namespace endo

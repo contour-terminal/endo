@@ -3,28 +3,24 @@
 #include <shell/completion/CompletionAdapter.hpp>
 #include <shell/history/RequiredPaths.hpp>
 
-#include <endo-language/builtins/BuiltinSignatures.hpp>
-#include <endo-language/ide/CompletionCandidates.hpp>
-
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 
 namespace endo
 {
 
 CommandCompleter::CommandCompleter(PathCommandIndex const& pathCommands,
                                    core::platform::ProcessEnvironment const& env,
-                                   History const& history):
-    _pathCommands(pathCommands), _env(env), _history(history)
+                                   History const& history,
+                                   std::vector<CompletionCandidate> builtins):
+    _pathCommands(pathCommands), _env(env), _history(history), _builtins(std::move(builtins))
 {
 }
 
 std::vector<CompletionItem> CommandCompleter::complete(CompletionContext const& context)
 {
     auto const& prefix = context.prefix;
-
-    // Get builtin candidates from shared engine
-    auto builtins = builtinCandidates();
 
     // Build PATH command candidates with resolved path as description
     auto const& pathCommands = _pathCommands.entries();
@@ -40,7 +36,7 @@ std::vector<CompletionItem> CommandCompleter::complete(CompletionContext const& 
                                                        .kind = CompletionKind::Command });
 
     // Apply fuzzy scoring: builtins at higher base score
-    auto results = applyFuzzyScoring(builtins, prefix, 100);
+    auto results = applyFuzzyScoring(_builtins, prefix, 100);
 
     // Apply fuzzy scoring: PATH commands at lower base score, merge in
     auto pathResults = applyFuzzyScoring(pathCandidates, prefix, 50);
