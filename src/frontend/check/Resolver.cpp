@@ -805,6 +805,11 @@ namespace
                 return;
             }
             auto const isAssigned = binary.op == syntax::BinaryOp::Assign;
+            if (isAssigned && isWithoutEffect(*binary.left))
+            {
+                _result.withoutEffect.insert(expr.id);
+                return;
+            }
             if (isAssigned && std::holds_alternative<syntax::Name>(binary.left->node))
                 assignName(*binary.left, *binary.right);
             else if (isAssigned && std::holds_alternative<syntax::Field>(binary.left->node))
@@ -812,6 +817,18 @@ namespace
             else
                 walk(binary.left);
             walk(binary.right);
+        }
+
+        /// @param target What stands in front of a `<-`.
+        /// @return Whether the assignment does nothing, which is reported.
+        [[nodiscard]] bool isWithoutEffect(syntax::Expr const& target)
+        {
+            auto const* const name = std::get_if<syntax::Name>(&target.node);
+            if (name == nullptr || !isUnknown(name->name) || !_reporter.isAgentSetting(name->name))
+                return false;
+            _diagnostics.warning(
+                target.range, std::format("'{}' has no effect", name->name), std::string { NoAgent });
+            return true;
         }
 
         /// Visits the name in front of a `<-`.
@@ -1103,9 +1120,12 @@ ResolvedFile resolve(syntax::File file,
                      PropertyAccess access)
 {
     auto imports = importsOf(file, imported);
-    auto result = ResolvedFile {
-        .file = std::move(file), .kind = kind, .targets = {}, .imports = std::move(imports), .bindings = {}
-    };
+    auto result = ResolvedFile { .file = std::move(file),
+                                 .kind = kind,
+                                 .targets = {},
+                                 .withoutEffect = {},
+                                 .imports = std::move(imports),
+                                 .bindings = {} };
     auto others = Diagnostics { {} };
     reportRepeatedNames(result.file.statements, others);
 

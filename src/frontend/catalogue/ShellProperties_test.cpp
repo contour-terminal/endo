@@ -17,6 +17,7 @@
 #include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/NameTable.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/check/TestResolver.hpp>
@@ -43,11 +44,12 @@ namespace
         for (auto const& code: syntax::testing::codeIn(diagnostic.hint))
             if (auto const mistake = syntax::testing::mistakeInCode(code); !mistake.empty())
                 text += std::format("the hint does not parse: {}", mistake);
-    if (!text.empty())
+    if (std::ranges::contains(result.diagnostics, Severity::Error, &Diagnostic::severity))
         return text;
     auto diagnostics = Diagnostics { "init.endo" };
     checkExhaustiveness(result.file, Catalogue::builtIn(), diagnostics);
-    return messages(diagnostics.all() | std::ranges::to<std::vector>());
+    checkRules(result.file, Catalogue::builtIn(), diagnostics);
+    return text + messages(diagnostics.all() | std::ranges::to<std::vector>());
 }
 
 /// @return The names of the cases of a built-in union, in their order.
@@ -223,8 +225,8 @@ TEST_CASE("Shell properties: mistakes", "[frontend][prompt][properties]")
         { .source = "if shell_is_interactive then ()",
           .expected = "1:4 'shell_is_interactive' has another name now -> write Shell.isInteractive\n" },
         // The AI features
-        { .source = "agent_claude_model <- \"x\"",
-          .expected = "1:1 unknown name 'agent_claude_model' -> the AI features are not available yet\n" },
+        { .source = "let x = agent_claude_model",
+          .expected = "1:9 unknown name 'agent_claude_model' -> the AI features are not available yet\n" },
         { .source = "agent_mcp_server \"x\"",
           .expected = "1:1 unknown name 'agent_mcp_server' -> the AI features are not available yet\n" },
         // What programs cannot name
@@ -293,6 +295,48 @@ TEST_CASE("Shell properties: a completer can read them, but not set them", "[fro
           == "1:9 'shell_ls_icons' has another name now -> write Shell.lsIcons\n");
     CHECK(inCompleter("shell_ls_icons <- false")
           == "1:1 'shell_ls_icons' has another name now -> write in init.endo: Shell.lsIcons <- false\n");
+}
+
+TEST_CASE("Shell properties: settings of the AI features have no effect", "[frontend][prompt][properties]")
+{
+    // What stands behind the arrow does not matter, also if it would be a mistake.
+    auto const value = GENERATE(from_range(std::to_array<std::string_view>({
+        "\"x\"",
+        "true",
+        "[]",
+        "myPolicy \"a\" + 1",
+        "fun x -> match x with | Some y -> y",
+        "$\"{(& git status)?}\"",
+    })));
+    CAPTURE(value);
+    auto const line = std::format("agent_claude_model <- {}", value);
+    auto const access = GENERATE(PropertyAccess::Full, PropertyAccess::ReadOnly);
+    CHECK(reportedIn(line, FileKind::Session, access)
+          == "1:1 'agent_claude_model' has no effect -> the AI features are not available yet\n");
+
+    auto const alone = lowered(line, "init.endo", FileKind::Session);
+    REQUIRE(alone.diagnostics.size() == 1);
+    CHECK(alone.diagnostics.front().severity == Severity::Warning);
+    REQUIRE(alone.tree.has_value());
+    CHECK(mistakesOf(*alone.tree).empty());
+    CHECK(alone.tree->main().statements.empty());
+
+    auto const inBlock = lowered(
+        std::format("let f () =\n    {}\nif Shell.isInteractive then {}\nShell.lsIcons <- false", line, line),
+        "init.endo",
+        FileKind::Session);
+    CHECK(inBlock.diagnostics.size() == 2);
+    REQUIRE(inBlock.tree.has_value());
+    CHECK(mistakesOf(*inBlock.tree).empty());
+    CHECK(inBlock.tree->main().statements.size() == 2);
+}
+
+TEST_CASE("Shell properties: other files have no settings of the AI features",
+          "[frontend][prompt][properties]")
+{
+    CHECK(reportedIn("agent_claude_model <- \"x\"", FileKind::Script)
+          == "1:1 unknown name 'agent_claude_model' -> the AI features are not available yet\n");
+    CHECK(reportedIn("let mut agent_x = 1\nagent_x <- 2").empty());
 }
 
 TEST_CASE("Shell properties: calls in the tree", "[frontend][prompt][properties]")

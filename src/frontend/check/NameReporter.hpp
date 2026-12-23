@@ -50,6 +50,9 @@ enum class IsAssigned : uint8_t
     Yes,
 };
 
+/// The hint for names of the AI features.
+inline constexpr auto NoAgent = std::string_view { "the AI features are not available yet" };
+
 /// Explains what is wrong with names that refer to nothing.
 class NameReporter
 {
@@ -94,6 +97,11 @@ class NameReporter
                            std::span<std::string_view const> parts,
                            NameEntry const& type,
                            IsCalled isCalled);
+
+    /// @param name A name that is not known.
+    /// @return Whether it is a setting of the AI features, in a file that has properties of the shell. An
+    ///         assignment to it is no mistake.
+    [[nodiscard]] bool isAgentSetting(std::string_view name) const noexcept;
 
     /// Reports the former name of a property of the shell.
     /// @param range Its place.

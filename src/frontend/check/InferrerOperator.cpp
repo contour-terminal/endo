@@ -235,6 +235,11 @@ void Inferrer::assignProperty(syntax::Binary const& node, ShellProperty const& p
 void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
     auto const unit = primitive(Primitive::Unit);
+    if (_file.withoutEffect.contains(expr.id))
+    {
+        give(expr, expected, unit);
+        return;
+    }
     auto const* const target = targetOf(node.left->id);
     if (auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target))
         if (auto const* const known = _catalogue.findProperty(builtin->name))

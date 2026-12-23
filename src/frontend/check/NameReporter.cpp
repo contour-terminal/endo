@@ -304,6 +304,11 @@ bool NameReporter::reportOpen(SourceRange range, std::string_view name, std::spa
     return true;
 }
 
+bool NameReporter::isAgentSetting(std::string_view name) const noexcept
+{
+    return _access != PropertyAccess::None && name.starts_with(AgentPrefix);
+}
+
 bool NameReporter::reportFormerProperty(SourceRange range, std::string_view name, syntax::Expr const* value)
 {
     auto const* const property = syntax::findRow(ShellProperties, name, &ShellProperty::before);
@@ -348,8 +353,7 @@ bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
         return true;
     if (name.starts_with(AgentPrefix))
     {
-        _errors.add(
-            range, name, std::format("unknown name '{}'", name), "the AI features are not available yet");
+        _errors.add(range, name, std::format("unknown name '{}'", name), NoAgent);
         return true;
     }
     if (auto const* const removed = syntax::findRow(removedFunctions(), name, &RemovedFunction::name))

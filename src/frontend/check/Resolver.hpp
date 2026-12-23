@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -48,6 +49,9 @@ struct ResolvedFile
     /// name with modules in front, `M.x` in an expression, it is stored at the Field that names `x`. A
     /// pattern that defines a name has the target of that definition.
     std::unordered_map<syntax::NodeId, Target> targets;
+    /// The assignments that do nothing, by the nodes of the `<-`: those to settings that do not exist for
+    /// now. A warning has been reported. Nothing in them has a target or type, and they are not in the tree.
+    std::unordered_set<syntax::NodeId> withoutEffect;
     /// The modules that the file imports itself, by their names in the whole program, in the order in which
     /// they initialise. Each is there once.
     std::vector<std::string> imports;

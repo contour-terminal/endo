@@ -137,6 +137,8 @@ ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& nod
 
 ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
 {
+    if (_file.resolved.withoutEffect.contains(expr.id))
+        return unitAt(expr.range);
     auto const* const target = targetOf(node.left->id);
     if (auto const* const source = target == nullptr ? nullptr : std::get_if<LocalRef>(target))
         if (auto const known = _body.names.find(source->local);
