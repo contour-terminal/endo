@@ -6,12 +6,14 @@
 #include <fstream>
 #include <iterator>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include <format/StrictFormatter.hpp>
+#include <format/Verification.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
 
@@ -25,7 +27,10 @@ namespace
 [[nodiscard]] std::string formatted(std::string_view source)
 {
     auto result = formatStrict(source, "test.endo");
-    return result ? *result : "ERROR " + result.error();
+    if (!result)
+        return "ERROR " + result.error();
+    CHECK(result->faults == "");
+    return result->text;
 }
 
 /// A source and what it is formatted to.
@@ -240,6 +245,48 @@ TEST_CASE("StrictFormatter: what does not fit is broken", "[format]")
     });
 }
 
+TEST_CASE("StrictFormatter: an operator behind an if or a match", "[format]")
+{
+    check({
+        { "behind an if, for all of it",
+          "if a then\n    b\nelse\n    c\n|> f\n",
+          "if a then b\nelse c\n|> f\n" },
+        { "in the last branch", "if a then b\nelse c |> f\n", "if a then b\nelse c |> f\n" },
+        { "behind a match, for all of it",
+          "match x with\n| A -> 1\n| B -> 2\n|> f\n",
+          "match x with\n| A -> 1\n| B -> 2\n|> f\n" },
+        { "in the last arm",
+          "match x with\n| A -> 1\n| B -> 2 |> f\n",
+          "match x with\n| A -> 1\n| B -> 2 |> f\n" },
+        { "in a definition",
+          "let y =\n    match x with\n    | A -> 1\n    |> f\n",
+          "let y =\n    match x with\n    | A -> 1\n    |> f\n" },
+    });
+}
+
+TEST_CASE("StrictFormatter: a statement that would read differently stays and is reported", "[format]")
+{
+    auto const source = std::string { "let   a = 1\nlet   b = 2\nlet   c = 3\n" };
+    auto diagnostics = frontend::Diagnostics { "test.endo" };
+    auto const file = frontend::syntax::parse(source, "test.endo", diagnostics);
+    // A formatter that gets the second statement wrong.
+    auto const faulty = [](std::set<std::size_t> const& kept) {
+        return std::string { "let a = 1\n" } + (kept.contains(1) ? "let   b = 2\n" : "let b = 5\n")
+               + "let c = 3\n";
+    };
+    auto const result = endo::format::verified("test.endo", file, faulty);
+    REQUIRE(result.has_value());
+    CHECK(result->text == "let a = 1\nlet   b = 2\nlet c = 3\n");
+    CHECK(result->faults.starts_with("test.endo:2:"));
+    CHECK(std::ranges::count(result->faults, '\n') == 1);
+
+    // One that never gets it right leaves the file.
+    auto const hopeless = [](std::set<std::size_t> const& /*kept*/) {
+        return std::string { "let a = 1\n" };
+    };
+    CHECK(!endo::format::verified("test.endo", file, hopeless).has_value());
+}
+
 TEST_CASE("StrictFormatter: comments stay", "[format]")
 {
     check({
@@ -321,13 +368,15 @@ bool checkKept(std::string const& name, std::string const& source, endo::format:
         FAIL_CHECK(result.error());
         return true;
     }
+    // Not once may the formatter have to leave a statement as written.
+    CHECK(result->faults == "");
     auto again = frontend::Diagnostics { name };
-    auto const after = frontend::syntax::parse(*result, name, again);
+    auto const after = frontend::syntax::parse(result->text, name, again);
     CHECK(!again.hasErrors());
     CHECK(frontend::syntax::print(after) == frontend::syntax::print(before));
     CHECK(after.comments.size() == before.comments.size());
-    auto const second = formatStrict(*result, name, config);
-    CHECK((second ? *second : second.error()) == *result);
+    auto const second = formatStrict(result->text, name, config);
+    CHECK((second ? second->text : second.error()) == result->text);
     return true;
 }
 

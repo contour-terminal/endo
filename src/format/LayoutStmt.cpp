@@ -118,8 +118,9 @@ void Layouter::statements(std::span<StmtPtr const> list, bool isTopLevel)
     auto skipUntilLine = std::size_t { 0 };
     auto wasLong = false;
     auto isFirst = true;
-    for (auto const& each: list)
+    for (auto const index: std::views::iota(std::size_t { 0 }, list.size()))
     {
+        auto const& each = list[index];
         if (each->range.line <= skipUntilLine)
             continue;
         if (!isFirst && !_out.atLineStart())
@@ -135,7 +136,11 @@ void Layouter::statements(std::span<StmtPtr const> list, bool isTopLevel)
         if (line > 1 && _source.line(line - 1).find_first_not_of(" \t") == std::string_view::npos)
             _out.blankLine();
         auto const own = _out.lineCount();
-        statement(*each);
+        // A statement that the formatter got wrong is copied as it is.
+        if (isTopLevel && _kept.contains(index))
+            verbatim(each->range);
+        else
+            statement(*each);
         _out.commentsBehind(sourceBehind(endOffset(each->range)));
         // At the top level, a definition on several lines stands apart.
         auto const isLong =

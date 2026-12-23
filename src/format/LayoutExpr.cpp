@@ -39,6 +39,21 @@ namespace
         return Operators[static_cast<std::size_t>(op)];
     }
 
+    /// @return Whether an operator behind an expression, on the same line or indented, would belong to the
+    /// last
+    ///         part of it: the last branch or arm, or the body of a function.
+    [[nodiscard]] bool endsOpen(Expr const& expr) noexcept
+    {
+        if (auto const* const binary = std::get_if<Binary>(&expr.node))
+            return endsOpen(*binary->right);
+        if (auto const* const unary = std::get_if<Unary>(&expr.node))
+            return unary->op != UnaryOp::Propagate && endsOpen(*unary->operand);
+        return std::holds_alternative<If>(expr.node) || std::holds_alternative<Match>(expr.node)
+               || std::holds_alternative<TryWith>(expr.node) || std::holds_alternative<TryFinally>(expr.node)
+               || std::holds_alternative<LetIn>(expr.node) || std::holds_alternative<Lambda>(expr.node)
+               || std::holds_alternative<Lazy>(expr.node);
+    }
+
     /// @return Whether an expression cannot stand behind a `=`, `->` or the like on the same line.
     [[nodiscard]] bool needsOwnLine(Expr const& expr) noexcept
     {
@@ -415,20 +430,27 @@ void Layouter::layout(Binary const& node, Expr const& /*expr*/)
         expression(*node.right);
         return;
     }
-    if (style.chain != 0 && !_out.isTrying())
+    // An `if`, `match` or the like in front of an operator is only so if the operator starts a line in its
+    // column; on the same line or indented, it would belong to the last part.
+    auto const isBehindOpen = endsOpen(*node.left);
+    if (isBehindOpen && refuseFlat())
+        return;
+    if ((style.chain != 0 || isBehindOpen) && !_out.isTrying())
     {
         // The left operands of the same chain, the outermost first.
         auto links = std::vector<Binary const*> { &node };
         auto const* first = node.left.get();
         while (auto const* const inner = std::get_if<Binary>(&first->node))
         {
-            if (styleOf(inner->op).chain != style.chain)
+            if (style.chain == 0 || styleOf(inner->op).chain != style.chain)
                 break;
             links.push_back(inner);
             first = inner->left.get();
         }
         expression(*first);
-        _out.indent();
+        auto const isIndented = !endsOpen(*first);
+        if (isIndented)
+            _out.indent();
         for (auto const* const link: links | std::views::reverse)
         {
             _out.newline();
@@ -437,7 +459,8 @@ void Layouter::layout(Binary const& node, Expr const& /*expr*/)
             _out.write(" ");
             expression(*link->right);
         }
-        _out.dedent();
+        if (isIndented)
+            _out.dedent();
         return;
     }
     expression(*node.left);

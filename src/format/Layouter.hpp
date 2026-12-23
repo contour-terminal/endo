@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,10 +28,13 @@ class Layouter
     /// @param source The source of the file; must outlive the layouter.
     /// @param file Its tree, without errors; must outlive the layouter.
     /// @param config How to format; must outlive the layouter.
+    /// @param kept The indices of the statements of the top level to copy from the source; must outlive the
+    ///             layouter.
     Layouter(frontend::SourceLines const& source,
              frontend::syntax::File const& file,
-             FormatConfig const& config):
-        _source { source }, _file { file }, _out { source, file.comments, config }
+             FormatConfig const& config,
+             std::set<std::size_t> const& kept):
+        _source { source }, _file { file }, _kept { kept }, _out { source, file.comments, config }
     {
     }
 
@@ -179,6 +183,7 @@ class Layouter
 
     frontend::SourceLines const& _source;
     frontend::syntax::File const& _file;
+    std::set<std::size_t> const& _kept;
     LineWriter _out;
 };
 

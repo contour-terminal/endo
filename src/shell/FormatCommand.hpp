@@ -8,13 +8,14 @@
 #include <string_view>
 
 #include <format/FormatConfig.hpp>
+#include <format/Formatted.hpp>
 
 namespace endo::format
 {
 
-/// Formats the text of one file: the formatted text, or the message that says why there is none, which ends
-/// with a line feed. The second argument is the name of the file.
-using SourceFormat = std::function<std::expected<std::string, std::string>(
+/// Formats the text of one file: the result, or the message that says why there is none, which ends with a
+/// line feed. The second argument is the name of the file.
+using SourceFormat = std::function<std::expected<Formatted, std::string>(
     std::string_view, std::string_view, FormatConfig const&)>;
 
 /// Runs the `endo format` subcommand.

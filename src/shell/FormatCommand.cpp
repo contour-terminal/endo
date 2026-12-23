@@ -131,8 +131,9 @@ int runFormatCommand(std::span<char const* const> args, SourceFormat const& stri
             ? strict
             : SourceFormat { [](std::string_view source,
                                 std::string_view /*name*/,
-                                FormatConfig const& style) -> std::expected<std::string, std::string> {
-                  return SourceFormatter::format(std::string { source }, style);
+                                FormatConfig const& style) -> std::expected<Formatted, std::string> {
+                  return Formatted { .text = SourceFormatter::format(std::string { source }, style),
+                                     .faults = {} };
               } };
 
     // Load config
@@ -167,10 +168,13 @@ int runFormatCommand(std::span<char const* const> args, SourceFormat const& stri
             return EXIT_FAILURE;
         }
 
-        if (opts.check)
-            return (*formatted == source) ? EXIT_SUCCESS : EXIT_FAILURE;
+        // A mistake of the formatter is told, but the result is good.
+        std::print(stderr, "{}", formatted->faults);
 
-        std::print("{}", *formatted);
+        if (opts.check)
+            return (formatted->text == source) ? EXIT_SUCCESS : EXIT_FAILURE;
+
+        std::print("{}", formatted->text);
         return EXIT_SUCCESS;
     }
 
@@ -221,7 +225,9 @@ int runFormatCommand(std::span<char const* const> args, SourceFormat const& stri
             anyFailed = true;
             continue;
         }
-        auto const& formatted = *result;
+        // A mistake of the formatter is told, but the result is good.
+        std::print(stderr, "{}", result->faults);
+        auto const& formatted = result->text;
 
         if (opts.check)
         {

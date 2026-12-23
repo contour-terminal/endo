@@ -11,6 +11,7 @@ enable_clang_tidy(endo-format-config)
 
 # The formatter of the strict language.
 add_library(endo-format STATIC
+    Formatted.hpp
     LayoutCommand.cpp
     LayoutExpr.cpp
     Layouter.hpp
@@ -19,6 +20,8 @@ add_library(endo-format STATIC
     LineWriter.cpp
     StrictFormatter.hpp
     StrictFormatter.cpp
+    Verification.hpp
+    Verification.cpp
 )
 target_link_libraries(endo-format PUBLIC endo-format-config PRIVATE endo-frontend)
 enable_sanitizers(endo-format)
