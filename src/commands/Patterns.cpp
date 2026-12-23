@@ -10,6 +10,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -17,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <commands/CommandError.hpp>
@@ -303,21 +305,34 @@ namespace
     /// there, and those that end with a separator are directories. In the order of the bytes.
     using Places = std::map<std::string, std::filesystem::path>;
 
+    /// Why a search has no result.
+    using Failure = std::variant<CommandError, Stopped>;
+
+    using Entries = std::vector<core::platform::FileSystem::DirectoryEntry>;
+
+    /// How many entries of a directory, or paths, are looked at between two questions whether to stop.
+    constexpr auto EntriesPerQuestion = std::ptrdiff_t { 1024 };
+
     /// Finds the files of a pattern, one part after the other.
     class Search
     {
       public:
+        /// @param pattern The whole pattern, for messages.
         /// @param fileSystem Where to look; must outlive this object.
         /// @param style How the pattern is written.
-        Search(core::platform::FileSystem const& fileSystem, PathStyle style):
-            _fileSystem { fileSystem }, _style { style }
+        /// @param stop Whether to end; must outlive this object.
+        Search(std::string_view pattern,
+               core::platform::FileSystem const& fileSystem,
+               PathStyle style,
+               std::function<bool()> const& stop):
+            _pattern { pattern }, _fileSystem { fileSystem }, _style { style }, _stop { stop }
         {
         }
 
         /// @param places Directories.
         /// @param part The next part of the pattern.
-        /// @return What it matches in them, or why a directory cannot be read.
-        [[nodiscard]] std::expected<Places, std::string> follow(Places const& places, Part const& part) const
+        /// @return What it matches in them, or why there is no result.
+        [[nodiscard]] std::expected<Places, Failure> follow(Places const& places, Part const& part) const
         {
             if (part.isRecursive)
                 return followRecursive(places, part);
@@ -327,11 +342,31 @@ namespace
         }
 
       private:
-        [[nodiscard]] Places followText(Places const& places, Part const& part) const
+        /// Reads a directory, unless the search is to end.
+        [[nodiscard]] std::expected<Entries, Failure> read(std::filesystem::path const& directory) const
+        {
+            if (_stop())
+                return std::unexpected { Stopped {} };
+            return _fileSystem.listDirectory(directory).transform_error([this](std::string const& reason) {
+                return Failure { CommandError {
+                    .message = std::format("cannot expand '{}': {}", _pattern, reason) } };
+            });
+        }
+
+        /// Whether to end in front of the entry or path with this index.
+        [[nodiscard]] bool isStoppedAt(std::ptrdiff_t index) const
+        {
+            return index % EntriesPerQuestion == EntriesPerQuestion - 1 && _stop();
+        }
+
+        [[nodiscard]] std::expected<Places, Failure> followText(Places const& places, Part const& part) const
         {
             auto result = Places {};
-            for (auto const& [text, path]: places)
+            for (auto const& [index, place]: std::views::enumerate(places))
             {
+                if (isStoppedAt(index))
+                    return std::unexpected { Stopped {} };
+                auto const& [text, path] = place;
                 auto next = path / core::pathFromTrustedUtf8(part.text);
                 // A symbolic link that leads nowhere is there as well.
                 auto const isThere = part.separators.empty()
@@ -343,17 +378,19 @@ namespace
             return result;
         }
 
-        [[nodiscard]] std::expected<Places, std::string> followWildcards(Places const& places,
-                                                                         Part const& part) const
+        [[nodiscard]] std::expected<Places, Failure> followWildcards(Places const& places,
+                                                                     Part const& part) const
         {
             auto result = Places {};
             for (auto const& [text, path]: places)
             {
-                auto entries = _fileSystem.listDirectory(path);
+                auto const entries = read(path);
                 if (!entries)
-                    return std::unexpected { std::move(entries).error() };
-                for (auto const& entry: *entries)
+                    return std::unexpected { entries.error() };
+                for (auto const& [index, entry]: std::views::enumerate(*entries))
                 {
+                    if (isStoppedAt(index))
+                        return std::unexpected { Stopped {} };
                     auto const name = core::pathToUtf8(entry.path.filename());
                     if (matches(part, name) && (part.separators.empty() || entry.isDirectory))
                         result.emplace(text + name + part.separators, entry.path);
@@ -362,8 +399,8 @@ namespace
             return result;
         }
 
-        [[nodiscard]] std::expected<Places, std::string> followRecursive(Places const& places,
-                                                                         Part const& part) const
+        [[nodiscard]] std::expected<Places, Failure> followRecursive(Places const& places,
+                                                                     Part const& part) const
         {
             auto const isLast = part.separators.empty();
             auto const separators = isLast ? std::string(1, separatorOf(_style)) : part.separators;
@@ -374,11 +411,13 @@ namespace
             {
                 auto const [text, path] = std::move(unread.back());
                 unread.pop_back();
-                auto entries = _fileSystem.listDirectory(path);
+                auto const entries = read(path);
                 if (!entries)
-                    return std::unexpected { std::move(entries).error() };
-                for (auto const& entry: *entries)
+                    return std::unexpected { entries.error() };
+                for (auto const& [index, entry]: std::views::enumerate(*entries))
                 {
+                    if (isStoppedAt(index))
+                        return std::unexpected { Stopped {} };
                     auto const name = core::pathToUtf8(entry.path.filename());
                     if (name.starts_with('.'))
                         continue;
@@ -395,22 +434,41 @@ namespace
             return isLast ? contents : directories;
         }
 
+        std::string_view _pattern;
         core::platform::FileSystem const& _fileSystem;
         PathStyle _style = NativePathStyle;
+        std::function<bool()> const& _stop;
     };
+
+    /// What to say if nothing matches.
+    std::string noMatch(std::string_view pattern, Symbols symbols, PathStyle style)
+    {
+        auto const isOrdinaryWildcard = [](Symbol const& symbol) {
+            auto const number = symbol.character.number;
+            return !symbol.isSpecial && (number == '*' || number == '?' || number == '[');
+        };
+        // Somebody may have meant the `\` in `src\*.c` as a separator.
+        auto const* const hint =
+            style == PathStyle::Windows && std::ranges::any_of(symbols, isOrdinaryWildcard)
+                ? "; a '\\' in front of a wildcard makes it ordinary, use '/' between directories"
+                : "";
+        return std::format("no file matches '{}'{}", pattern, hint);
+    }
 } // namespace
 
-std::expected<std::vector<std::string>, CommandError> expand(std::string_view pattern,
-                                                             core::platform::FileSystem const& fileSystem,
-                                                             std::filesystem::path const& workingDirectory,
-                                                             PathStyle style)
+std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> expand(
+    std::string_view pattern,
+    core::platform::FileSystem const& fileSystem,
+    std::filesystem::path const& workingDirectory,
+    PathStyle style,
+    std::function<bool()> const& stop)
 {
     auto const allSymbols = readSymbols(pattern, style);
     auto symbols = Symbols { allSymbols };
     auto const root = textOf(symbols.first(rootSize(symbols, style)));
     symbols = symbols.subspan(rootSize(symbols, style));
 
-    auto const search = Search { fileSystem, style };
+    auto const search = Search { pattern, fileSystem, style, stop };
     auto places = Places {};
     // With an absolute path on the right, `/` returns only that.
     auto const start = workingDirectory / core::pathFromTrustedUtf8(root);
@@ -427,15 +485,14 @@ std::expected<std::vector<std::string>, CommandError> expand(std::string_view pa
 
         auto next = search.follow(places, part);
         if (!next)
-            return std::unexpected { CommandError {
-                .message = std::format("cannot expand '{}': {}", pattern, next.error()) } };
+            return std::unexpected { std::move(next).error() };
         places = *std::move(next);
     }
 
     // What an empty pattern leaves, and `**/` for the working directory itself.
     places.erase("");
     if (places.empty())
-        return std::unexpected { CommandError { .message = std::format("no file matches '{}'", pattern) } };
+        return std::unexpected { CommandError { .message = noMatch(pattern, allSymbols, style) } };
     return places | std::views::keys | std::views::transform([](std::string const& path) {
                // Otherwise the file would look like an option.
                return path.starts_with('-') ? std::format("./{}", path) : path;

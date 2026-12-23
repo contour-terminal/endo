@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <commands/CommandError.hpp>
@@ -39,15 +41,18 @@ inline constexpr auto NativePathStyle =
 /// @param fileSystem Where to look.
 /// @param workingDirectory Where a relative pattern starts; an absolute path.
 /// @param style How @p pattern is written.
+/// @param stop Whether to end the search; must not be empty. Asked before each directory is read, and now and
+///             then between the entries of a large one.
 /// @return The paths, at least one, written like the pattern and sorted by their bytes. One that starts with
 ///         `-` gets a `./` in front. A name that is not UTF-8 is returned as it is, so the path is not UTF-8
 ///         either. An error if nothing matches or a directory to search cannot be read; its message can have
-///         the name of the directory in it, which need not be UTF-8.
-[[nodiscard]] std::expected<std::vector<std::string>, CommandError> expand(
+///         the name of the directory in it, which need not be UTF-8. Stopped if @p stop said so.
+[[nodiscard]] std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> expand(
     std::string_view pattern,
     core::platform::FileSystem const& fileSystem,
     std::filesystem::path const& workingDirectory,
-    PathStyle style = NativePathStyle);
+    PathStyle style,
+    std::function<bool()> const& stop);
 
 /// Makes a text ordinary within a pattern.
 /// @param text The text.

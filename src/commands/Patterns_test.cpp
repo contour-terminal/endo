@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <variant>
 #include <vector>
 
 #include <commands/Patterns.hpp>
@@ -33,6 +34,12 @@ InMemoryFileSystem fileSystemWith(Paths const& files)
     for (auto const& file: files)
         fileSystem.addFile(std::filesystem::path { WorkingDirectory } / file, "");
     return fileSystem;
+}
+
+/// Lets a search go on.
+bool goOn()
+{
+    return false;
 }
 
 } // namespace
@@ -87,31 +94,54 @@ TEST_CASE("Patterns.expand")
          })
     {
         INFO(pattern);
-        auto const result = expand(pattern, fileSystemWith(files), WorkingDirectory, style);
+        auto const result = expand(pattern, fileSystemWith(files), WorkingDirectory, style, goOn);
         CHECK(result.value_or(Paths {}) == expected);
     }
 }
 
 TEST_CASE("Patterns.expand.no_match")
 {
-    auto const result = expand("*.tmp", fileSystemWith({ "a" }), WorkingDirectory);
+    auto const result = expand("*.tmp", fileSystemWith({ "a" }), WorkingDirectory, NativePathStyle, goOn);
     REQUIRE_FALSE(result);
-    CHECK(result.error().code == 1);
-    CHECK(result.error().message == "no file matches '*.tmp'");
+    CHECK(std::get<CommandError>(result.error()).code == 1);
+    CHECK(std::get<CommandError>(result.error()).message == "no file matches '*.tmp'");
+}
+
+TEST_CASE("Patterns.expand.no_match_on_windows")
+{
+    auto const result =
+        expand(R"(src\*.c)", fileSystemWith({ "src/a.c" }), WorkingDirectory, PathStyle::Windows, goOn);
+    REQUIRE_FALSE(result);
+    CHECK(std::get<CommandError>(result.error()).message.contains("use '/' between directories"));
+}
+
+TEST_CASE("Patterns.expand.stop")
+{
+    // The second question is the one before the directory `a`.
+    auto questions = 0;
+    auto const result = expand("**/x", fileSystemWith({ "a/b/x" }), WorkingDirectory, NativePathStyle, [&] {
+        ++questions;
+        return questions == 2;
+    });
+    REQUIRE_FALSE(result);
+    CHECK(std::holds_alternative<Stopped>(result.error()));
+    CHECK(questions == 2);
 }
 
 TEST_CASE("Patterns.expand.name_not_utf8")
 {
     if (NativePathStyle == PathStyle::Windows)
         SKIP("names are UTF-16 there");
-    CHECK(expand("a?", fileSystemWith({ "a\xFF" }), WorkingDirectory).value() == Paths { "a\xFF" });
+    CHECK(expand("a?", fileSystemWith({ "a\xFF" }), WorkingDirectory, NativePathStyle, goOn).value()
+          == Paths { "a\xFF" });
 }
 
 TEST_CASE("Patterns.expand.many_stars")
 {
     // Takes far longer than anybody waits if every `*` is tried with every length.
     auto const name = std::string(200, 'a');
-    CHECK_FALSE(expand("*a*a*a*a*a*a*a*a*a*a*b", fileSystemWith({ name }), WorkingDirectory));
+    CHECK_FALSE(
+        expand("*a*a*a*a*a*a*a*a*a*a*b", fileSystemWith({ name }), WorkingDirectory, NativePathStyle, goOn));
 }
 
 TEST_CASE("Patterns.expand.symbolic_links")
@@ -124,8 +154,9 @@ TEST_CASE("Patterns.expand.symbolic_links")
     if (error)
         SKIP("symbolic links are not allowed");
     auto const& fileSystem = NativeFileSystem::instance();
-    CHECK(expand("**/b", fileSystem, directory.path(), PathStyle::Posix).value() == Paths { "a/b" });
-    CHECK(expand("a/b/*/b", fileSystem, directory.path(), PathStyle::Posix).value() == Paths { "a/b/up/b" });
+    CHECK(expand("**/b", fileSystem, directory.path(), PathStyle::Posix, goOn).value() == Paths { "a/b" });
+    CHECK(expand("a/b/*/b", fileSystem, directory.path(), PathStyle::Posix, goOn).value()
+          == Paths { "a/b/up/b" });
 }
 
 TEST_CASE("Patterns.expand.unreadable_directory")
@@ -137,10 +168,10 @@ TEST_CASE("Patterns.expand.unreadable_directory")
     auto const& fileSystem = NativeFileSystem::instance();
     if (fileSystem.listDirectory(locked))
         SKIP("this user can read every directory");
-    auto const result = expand("locked/*", fileSystem, directory.path(), PathStyle::Posix);
+    auto const result = expand("locked/*", fileSystem, directory.path(), PathStyle::Posix, goOn);
     REQUIRE_FALSE(result);
-    CHECK(result.error().code == 1);
-    CHECK(result.error().message.starts_with("cannot expand 'locked/*': "));
+    CHECK(std::get<CommandError>(result.error()).code == 1);
+    CHECK(std::get<CommandError>(result.error()).message.starts_with("cannot expand 'locked/*': "));
 }
 
 TEST_CASE("Patterns.quote")
