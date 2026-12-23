@@ -6,8 +6,8 @@
 ///
 /// The rules are in the specification of the typed tree, under "Commands".
 
-#include <core/Environment.hpp>
 #include <core/platform/FileSystem.hpp>
+#include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 #include <core/tui/ClipboardWriter.hpp>
@@ -119,12 +119,12 @@ enum class Interrupt : std::uint8_t
 /// What running a pipeline needs. Everything it refers to is used by several threads at once.
 struct Services
 {
-    core::platform::FileSystem& files;                        ///< All files, but not those of redirects.
-    core::platform::WorkingDirectory& workingDirectory;       ///< What `cd` changes.
-    core::Environment const& environment;                     ///< The variables that programs inherit.
-    platform::ProcessManager& processes;                      ///< Starts programs and opens files for them.
-    platform::ProcessProvider const& processList;             ///< All processes of the system.
-    platform::SystemInformation const& system;                ///< Names, the user, the time.
+    core::platform::FileSystem& files;                  ///< All files, but not those of redirects.
+    core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
+    core::platform::ProcessEnvironment& environment;    ///< What programs inherit. Only `cd` changes it.
+    platform::ProcessManager& processes;                ///< Starts programs and opens files for them.
+    platform::ProcessProvider const& processList;       ///< All processes of the system.
+    platform::SystemInformation const& system;          ///< Names, the user, the time.
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
     /// Makes what copies to the clipboard. Each command gets its own, since it cannot be shared.
     std::function<core::tui::ClipboardWriter()> makeClipboard;

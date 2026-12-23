@@ -523,15 +523,35 @@ TEST_CASE("commands.Pipeline.namedPipeThatNobodyReads")
 
 TEST_CASE("commands.Pipeline.interrupt.namedPipeThatNobodyOpens")
 {
-    // The pipeline waits for a reader before anything starts.
+    // The pipeline waits for a reader or a writer before anything starts.
     auto fixture = Fixture {};
     auto const path = fixture.path("fifo");
     REQUIRE(mkfifo(path.c_str(), 0600) == 0);
-    fixture.takeInterrupt = pressAt(2);
-    CHECK(fixture.run({ command("tee", { fixture.path("ran") }, { { .target = path } }) }) == "stopped");
+    for (auto const kind: { RedirectKind::Output, RedirectKind::Input })
+    {
+        fixture.takeInterrupt = pressAt(2);
+        CHECK(fixture.run({ command("tee", { fixture.path("ran") }, { { .kind = kind, .target = path } }) })
+              == "stopped");
+        // Lets the thread that still waits come to its end.
+        close(open(path.c_str(), O_RDWR));
+    }
     CHECK(fixture.read("ran") == "(no file)");
-    // Lets the thread that still waits come to its end.
-    close(open(path.c_str(), O_RDONLY | O_NONBLOCK));
+}
+
+TEST_CASE("commands.Pipeline.interrupt.programUnderTimeout")
+{
+    // It gets each press, and ends with the second one as it wants.
+    auto fixture = Fixture {};
+    auto const ready = fixture.path("ready");
+    auto next = std::chrono::steady_clock::time_point {};
+    fixture.takeInterrupt = [&] {
+        auto const now = std::chrono::steady_clock::now();
+        if (now < next || !fixture.read("ready").contains('\n'))
+            return Interrupt::None;
+        next = now + std::chrono::milliseconds { 200 };
+        return Interrupt::Noted;
+    };
+    CHECK(fixture.run({ command("timeout", { "15", ENDO_TEST_PROGRAM, "interrupts", ready }) }) == "ok: two");
 }
 
 #endif

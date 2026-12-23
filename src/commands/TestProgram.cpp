@@ -7,9 +7,11 @@
 
 #include <core/Environment.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <span>
 #include <string>
@@ -23,6 +25,9 @@
 
 namespace
 {
+
+/// How often Ctrl-C was pressed.
+std::atomic<int> interrupts = 0;
 
 /// The number that a text starts with.
 int toNumber(std::string const& text)
@@ -55,6 +60,16 @@ int main(int argc, char const* argv[])
     {
         std::this_thread::sleep_for(std::chrono::milliseconds { toNumber(value) });
         std::cout << "done\n";
+        return 0;
+    }
+    if (action == "interrupts")
+    {
+        // Says that it is ready by making a file, and ends with the second Ctrl-C.
+        std::signal(SIGINT, [](int) { ++interrupts; });
+        std::ofstream { value } << "ready\n";
+        while (interrupts < 2)
+            std::this_thread::sleep_for(std::chrono::milliseconds { 5 });
+        std::cout << "two\n";
         return 0;
     }
     if (action == "copy")

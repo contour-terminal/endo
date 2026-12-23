@@ -549,7 +549,8 @@ namespace
         bool isTooLarge = false;        ///< Whether it was more than allowed.
 
         std::atomic<bool> stopCommands = false; ///< Asks the built-in commands to end.
-        std::atomic<bool> stopStreams = false;  ///< Asks those who feed the input and read the output to end.
+        std::atomic<std::size_t> presses = 0; ///< How often Ctrl-C was pressed, for commands that pass it on.
+        std::atomic<bool> stopStreams = false; ///< Asks those who feed the input and read the output to end.
 
         platform::ProcessManager* processes = nullptr;          ///< Never null. Outlives all threads.
         ClosedPipeRule closedPipeRule = ClosedPipeRule::Signal; ///< When a stage has not failed.
@@ -740,6 +741,7 @@ namespace
         std::vector<std::thread> _commandThreads; ///< Those of built-in commands.
         std::vector<std::thread> _streamThreads;  ///< Those that feed the input and read the output.
         std::vector<std::size_t> _commands;       ///< The stages that are built-in commands.
+        bool _hasPrograms = false; ///< Whether there is a program, also one that a command runs.
     };
 
     Run::Run(Pipeline const& pipeline, Services& services, Plan plan):
@@ -820,6 +822,7 @@ namespace
     {
         auto stage = std::exchange(_plan.stages[index], {});
         auto const name = stage.name;
+        _hasPrograms = _hasPrograms || stage.command == nullptr || stage.command->spawnsChild;
         try
         {
             if (stage.command == nullptr)
@@ -880,6 +883,16 @@ namespace
         // The commands expect their name first.
         auto arguments = stage.arguments;
         arguments.emplace(arguments.begin(), stage.name);
+        // A command that runs a program passes each press on to it. It tells two of them apart by a no in
+        // between.
+        auto const runsProgram = stage.command->spawnsChild;
+        auto const isPressedAgain =
+            std::function<bool()> { [this, seen = std::size_t { 0 }, wasPressed = false]() mutable {
+                wasPressed = !wasPressed && _state->presses > seen;
+                if (wasPressed)
+                    ++seen;
+                return wasPressed;
+            } };
         auto terminal = _services->terminal;
         terminal.inputIsTerminal =
             terminal.inputIsTerminal && stage.streams.input->handle() == _services->standard.input;
@@ -904,12 +917,13 @@ namespace
                                      .output = stage.streams.output->handle(),
                                      .errors = stage.streams.errors->handle(),
                                      .terminal = std::move(terminal),
-                                     .stop = _isStopping };
+                                     .stop = runsProgram ? isPressedAgain : _isStopping,
+                                     .variablesToChange = &_services->environment };
             auto const exitCode = commands::runCommand(*stage.command, context, arguments);
 
             // A command that was told to stop can end with any error, since its reading or writing was cut
             // short.
-            if (_isStopping()
+            if (!runsProgram && _isStopping()
                 && (exitCode != 0 || context.written != platform::WriteResult::Complete
                     || context.writtenErrors != platform::WriteResult::Complete))
             {
@@ -918,7 +932,7 @@ namespace
                 return ending;
             }
             auto ending = endingOfCommand(stage, context, exitCode);
-            ending.wasInterrupted = exitCode == StoppedExitCode;
+            ending.wasInterrupted = wasInterrupted(platform::WaitResult { .exitCode = exitCode });
             ending.hasReadInput = stage.isInputConnected && context.reader && context.reader->hasEnded();
             return ending;
         }
@@ -981,8 +995,7 @@ namespace
         }
         // Programs that went on have dealt with it themselves. Built-in commands never do: one that was
         // faster than Ctrl-C has not handled it.
-        auto const hasPrograms = !_programThreads.empty();
-        return press == Interrupt::Noted && !wasInterrupted && hasPrograms ? Interrupt::None : press;
+        return press == Interrupt::Noted && !wasInterrupted && _hasPrograms ? Interrupt::None : press;
     }
 
     Interrupt Run::takeInterrupt(Lock& lock)
@@ -990,6 +1003,8 @@ namespace
         lock.unlock();
         auto const result = _services->takeInterrupt();
         lock.lock();
+        if (result != Interrupt::None)
+            ++_state->presses;
         return result;
     }
 
@@ -1007,6 +1022,7 @@ namespace
                     std::ignore = _services->processes.sendSignal(*program, signal);
             for (auto& thread: _commandThreads)
                 wakeThread(thread);
+            ++_state->presses;
             _state->hasChanged.wait_for(lock, InterruptInterval);
         }
     }
@@ -1026,6 +1042,8 @@ namespace
             for (auto* const threads: { &_commandThreads, &_streamThreads })
                 for (auto& thread: *threads)
                     wakeThread(thread);
+            // Commands that run a program end only with that.
+            ++_state->presses;
             _state->hasChanged.wait_for(lock, InterruptInterval);
         }
     }
