@@ -428,6 +428,52 @@ template <typename Body>
 concept FallibleBody = (std::invocable<Body const&, Label> || std::invocable<Body const&>)
                        && detail::IsFallible<detail::Outcome<Body>>;
 
+namespace detail
+{
+    /// Whether a callable is a PlainBody or a FallibleBody.
+    template <typename Body>
+    concept AnyBody = PlainBody<Body> || FallibleBody<Body>;
+
+    /// What two bodies return of which at least one can fail: what that one returns. No type if both can and
+    /// their errors differ.
+    template <typename First, typename Second>
+    struct EitherOutcome
+    {
+    };
+
+    template <FallibleBody First, PlainBody Second>
+    struct EitherOutcome<First, Second>
+    {
+        using Type = Outcome<First>;
+    };
+
+    template <PlainBody First, FallibleBody Second>
+    struct EitherOutcome<First, Second>
+    {
+        using Type = Outcome<Second>;
+    };
+
+    template <FallibleBody First, FallibleBody Second>
+        requires std::same_as<Outcome<First>, Outcome<Second>>
+    struct EitherOutcome<First, Second>
+    {
+        using Type = Outcome<First>;
+    };
+
+    /// Writes a body of either kind; one that cannot fail succeeds.
+    template <typename Result, AnyBody Body>
+    Result writeFallibly(Body const& body, Label label)
+    {
+        if constexpr (PlainBody<Body>)
+        {
+            writeBody(body, label);
+            return {};
+        }
+        else
+            return writeBody(body, label);
+    }
+} // namespace detail
+
 /// The body of a function under construction. Made by ModuleBuilder::addFunction().
 ///
 /// Blocks, loops, `if` and `try_table` take a callable that writes their body, so none can be left open, and
@@ -475,7 +521,7 @@ class FunctionBuilder: public ExpressionBuilder
     [[nodiscard]] Temporary temporary(wasm::ValueType type);
 
     /// Gives a parameter or a local its name in the source, for debugging.
-    /// @param local The local.
+    /// @param local The local. Not one of a Temporary: the name would stay when others use the local.
     /// @param name Its name.
     void setName(Local local, std::string_view name);
 
@@ -588,20 +634,22 @@ class FunctionBuilder: public ExpressionBuilder
         construct(label, otherwise);
     }
 
-    /// As above, for parts that can fail. @p otherwise is not called if @p then failed.
+    /// As above, if one part or both can fail. @p otherwise is not called if @p then failed.
     /// @return The first error, if there is one.
-    template <FallibleBody Then, FallibleBody Otherwise>
-        requires std::same_as<detail::Outcome<Then>, detail::Outcome<Otherwise>>
-    [[nodiscard]] detail::Outcome<Then> ifElse(BlockShape shape, Then const& then, Otherwise const& otherwise)
+    template <detail::AnyBody Then, detail::AnyBody Otherwise>
+    [[nodiscard]] detail::EitherOutcome<Then, Otherwise>::Type ifElse(BlockShape shape,
+                                                                      Then const& then,
+                                                                      Otherwise const& otherwise)
     {
+        using Result = detail::EitherOutcome<Then, Otherwise>::Type;
         auto const label = open(wasm::Opcode::If, shape);
-        if (auto outcome = detail::writeBody(then, label); !outcome)
+        if (auto outcome = detail::writeFallibly<Result>(then, label); !outcome)
         {
             closeFailed();
             return outcome;
         }
         startElse();
-        return construct(label, otherwise);
+        return construct(label, [&] { return detail::writeFallibly<Result>(otherwise, label); });
     }
 
     /// Writes a `try_table`. Its label is its end; the handlers go to constructs around it.

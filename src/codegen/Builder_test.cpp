@@ -676,6 +676,10 @@ TEST_CASE("Builder.bodies_can_fail")
         CHECK(f.ifThen(succeed).has_value());
         f.constI32(1);
         CHECK(f.ifElse({}, succeed, succeed).has_value());
+        f.constI32(1);
+        CHECK(f.ifElse({}, succeed, [] {}).has_value());
+        f.constI32(1);
+        CHECK(f.ifElse({}, [](Label) {}, succeed).has_value());
         CHECK_NOTHROW(static_cast<void>(module.finish()));
     }
     SECTION("an error comes back, and the module cannot be finished")
@@ -710,6 +714,17 @@ TEST_CASE("Builder.bodies_can_fail")
         {
             CHECK(f.ifElse({}, succeed, fail).error() == "no");
         }
+        SECTION("ifElse with one part that can fail")
+        {
+            SECTION("the first")
+            {
+                CHECK(f.ifElse({}, fail, [] {}).error() == "no");
+            }
+            SECTION("the second")
+            {
+                CHECK(f.ifElse({}, [] {}, fail).error() == "no");
+            }
+        }
         SECTION("dropped inside another body")
         {
             f.block({}, [&] { [[maybe_unused]] auto const dropped = f.block({}, fail); });
@@ -717,6 +732,39 @@ TEST_CASE("Builder.bodies_can_fail")
         // Names the error, not a construct left open: everything was closed.
         throwsMisuse([&] { static_cast<void>(module.finish()); }, "a body of f reported an error");
     }
+}
+
+TEST_CASE("Builder.initial_values_can_fail")
+{
+    using Outcome = std::expected<void, std::string>;
+    constexpr auto Constant = wasm::GlobalType { .type = I32 };
+    auto machine = Machine { eachEngine() };
+    auto module = ModuleBuilder {};
+
+    auto const failed = module.addGlobal(
+        Constant, [](ExpressionBuilder&) { return Outcome { std::unexpected { std::string { "no" } } }; });
+    CHECK(failed.error() == "no");
+
+    // The failed one leaves nothing behind: the next is the only global.
+    auto const global = module.addGlobal(Constant, [](ExpressionBuilder& value) {
+        value.constI32(42);
+        return Outcome {};
+    });
+    REQUIRE(global.has_value());
+    auto& f = module.addFunction(module.internType(numbersToNumber(0)));
+    module.exportAs("f", f.ref());
+    f.emit(Opcode::GlobalGet, *global);
+    auto const built = module.finish();
+    CHECK(built.globals.size() == 1);
+    machine.load("m", wasm::encodeModule(built));
+    CHECK(machine.call("f") == 42);
+
+    // What else a callable returns would be lost, so it does not compile.
+    auto const returnsNumber = [](ExpressionBuilder&) {
+        return 1;
+    };
+    STATIC_CHECK_FALSE(PlainInitialValue<decltype(returnsNumber)>);
+    STATIC_CHECK_FALSE(FallibleInitialValue<decltype(returnsNumber)>);
 }
 
 TEST_CASE("Builder.misuse")
@@ -789,6 +837,20 @@ TEST_CASE("Builder.misuse")
         auto const again = f.temporary(I32);
         CHECK_NOTHROW(f.emit(Opcode::LocalGet, again));
         throwsMisuse([&] { f.emit(Opcode::LocalGet, *copy); }, "handed back");
+    }
+    SECTION("a temporary local that another object took over")
+    {
+        auto lent = f.temporary(I32);
+        auto const taken = std::move(lent);
+        auto const& movedFrom = lent;
+        CHECK_NOTHROW(f.emit(Opcode::LocalGet, taken));
+        throwsMisuse([&] { f.emit(Opcode::LocalGet, movedFrom); }, "handed back");
+    }
+    SECTION("a name for a temporary local, which the next user would inherit")
+    {
+        auto const lent = f.temporary(I32);
+        throwsMisuse([&] { f.setName(lent, "x"); }, "temporary");
+        CHECK(f.localNames().empty());
     }
     SECTION("names")
     {

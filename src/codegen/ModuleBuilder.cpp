@@ -163,12 +163,8 @@ FunctionBuilder& ModuleBuilder::addFunction(TypeRef type, std::string_view name)
     return _functions.emplace_back(self, type, signature, name);
 }
 
-GlobalRef ModuleBuilder::addGlobal(wasm::GlobalType const& type,
-                                   std::function<void(ExpressionBuilder&)> const& initialValue)
+GlobalRef ModuleBuilder::addGlobal(wasm::GlobalType const& type, ExpressionBuilder& expression)
 {
-    requireOpen();
-    auto expression = ExpressionBuilder {};
-    initialValue(expression);
     _module.globals.push_back(wasm::Global { .type = type, .init = expression.takeInstructions() });
     return GlobalRef { _globalSpace.add(Origin::Defined) };
 }

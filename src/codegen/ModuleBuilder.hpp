@@ -2,15 +2,18 @@
 #pragma once
 
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <functional>
 #include <map>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -32,6 +35,16 @@ namespace endo::codegen
     return TypeRef { wasm::intraGroupReference(position) };
 }
 
+/// A callable that writes the constant expression of a global's initial value and returns nothing.
+template <typename Value>
+concept PlainInitialValue = std::invocable<Value const&, ExpressionBuilder&>
+                            && std::is_void_v<std::invoke_result_t<Value const&, ExpressionBuilder&>>;
+
+/// A PlainInitialValue that can fail: it returns a `std::expected<void, E>`.
+template <typename Value>
+concept FallibleInitialValue = std::invocable<Value const&, ExpressionBuilder&>
+                               && detail::IsFallible<std::invoke_result_t<Value const&, ExpressionBuilder&>>;
+
 /// A WebAssembly module under construction.
 ///
 /// WebAssembly numbers imports before definitions, but the code generator finds out what to import while it
@@ -39,15 +52,17 @@ namespace endo::codegen
 /// and become indices in finish(). A reference is valid only for the builder that made it.
 ///
 /// A mistake in using it throws BuilderMisuse, except for these:
-/// - A reference of another builder is noticed only if this one has not made as many. A Label or a Local of
-///   another function always is.
-/// - A type is checked where it has to be a function type (functions, imports, tags), but not where an
-///   instruction needs a struct or an array.
+/// - A reference of another builder is noticed only if this one has not made as many; a TypeRef in an
+///   instruction, a block shape or a value type not even then. (A Label or a Local of another function always
+///   is.)
+/// - A type is checked where functions, imports and tags need a function type. It is not where `call_ref` or
+///   a block shape needs one, nor where an instruction needs a struct or an array, nor whether that has the
+///   field an instruction names.
 /// - What the operand stack holds, which globals an initial value may read, and that a local without a
-/// default
-///   value is set before it is read.
+///   default value is set before it is read.
 ///
-/// All but the first are left to Isoline, which refuses to load such a module.
+/// Isoline refuses to load a module with a mistake of the last two kinds. One of the first kind it can only
+/// notice if the number does not exist or stands for something that does not fit.
 class ModuleBuilder
 {
   public:
@@ -114,8 +129,26 @@ class ModuleBuilder
     /// @param type Its type.
     /// @param initialValue Writes the constant expression of its initial value.
     /// @return Its reference.
-    [[nodiscard]] GlobalRef addGlobal(wasm::GlobalType const& type,
-                                      std::function<void(ExpressionBuilder&)> const& initialValue);
+    template <PlainInitialValue Value>
+    [[nodiscard]] GlobalRef addGlobal(wasm::GlobalType const& type, Value const& initialValue)
+    {
+        requireOpen();
+        auto expression = ExpressionBuilder {};
+        initialValue(expression);
+        return addGlobal(type, expression);
+    }
+
+    /// As above, for an initial value that can fail. Then no global is added.
+    /// @return Its reference; or the error that @p initialValue returned.
+    template <FallibleInitialValue Value>
+    [[nodiscard]] auto addGlobal(wasm::GlobalType const& type, Value const& initialValue)
+        -> std::expected<GlobalRef,
+                         typename std::invoke_result_t<Value const&, ExpressionBuilder&>::error_type>
+    {
+        requireOpen();
+        auto expression = ExpressionBuilder {};
+        return initialValue(expression).transform([&] { return addGlobal(type, expression); });
+    }
 
     /// Adds an exception tag.
     /// @param type The function type whose parameters are the exception's payload.
@@ -220,6 +253,8 @@ class ModuleBuilder
 
     /// Checks that finish() was not called yet.
     void requireOpen() const;
+    /// Adds a global with the initial value @p expression, which is used up.
+    [[nodiscard]] GlobalRef addGlobal(wasm::GlobalType const& type, ExpressionBuilder& expression);
     /// The function type behind @p type, after checking that it is one.
     [[nodiscard]] wasm::FuncType const& signatureOf(TypeRef type) const;
     /// Imports what @p key says into @p space, unless it is there already.

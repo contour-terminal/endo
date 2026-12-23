@@ -223,6 +223,8 @@ void FunctionBuilder::setName(Local local, std::string_view name)
 {
     detail::requireUtf8(name);
     auto const index = indexOf(local);
+    if (local._loan != Local::NotLent)
+        throw BuilderMisuse { std::format("{} was to name a temporary local", described()) };
     if (name.empty())
         _localNames.erase(index);
     else
