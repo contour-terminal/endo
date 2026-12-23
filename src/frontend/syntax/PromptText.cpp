@@ -93,7 +93,7 @@ bool startsLineComment(std::string_view text) noexcept
 
 bool endsPart(std::string_view text) noexcept
 {
-    return text.empty() || text.starts_with(';') || startsLineComment(text) || text.starts_with("&&")
+    return text.empty() || text.starts_with(';') || text.starts_with('#') || text.starts_with("&&")
            || text.starts_with("||");
 }
 
@@ -116,7 +116,7 @@ std::string_view partOf(std::string_view text)
     auto const length = findOutside(text, [&](std::string_view rest) {
         auto const position = text.size() - rest.size();
         auto const isInWord = position > 0 && !Blanks.contains(text[position - 1]);
-        return endsPart(rest) && !(startsLineComment(rest) && isInWord);
+        return endsPart(rest) && !(rest.front() == '#' && isInWord);
     });
     auto const part = text.substr(0, length);
     return part.substr(0, part.find_last_not_of(Blanks) + 1);

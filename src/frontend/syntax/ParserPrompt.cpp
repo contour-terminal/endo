@@ -67,6 +67,16 @@ namespace
     /// The commands that can change which names are in scope.
     constexpr auto NameChangers = std::to_array<std::string_view>({ "cd", "source", ".", "dirconfig" });
 
+    /// @param line A line without blanks at its start.
+    /// @return Whether it consists of one `(* … *)`.
+    [[nodiscard]] bool isBlockComment(std::string_view line) noexcept
+    {
+        constexpr auto End = std::string_view { "*)" };
+        auto const text = line.substr(0, line.find_last_not_of(Blanks) + 1);
+        return text.starts_with("(*") && text.ends_with(End)
+               && text.find(End, End.size()) == text.size() - End.size();
+    }
+
     [[nodiscard]] bool isAssignment(Expr const& expr) noexcept
     {
         auto const* const binary = std::get_if<Binary>(&expr.node);
@@ -100,17 +110,15 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
     return rule != nullptr ? *rule : Rules.back();
 }
 
-ParsedLine Parser::parseLine()
+ParsedLine Parser::parseLine(Joiner joiner)
 {
     auto line = ParsedLine {};
-    auto joiner = Joiner::Always;
     readFirst();
     startPart();
     // Behind `&&` and `||`, a part has to follow.
     while (!at(Token::EndOfInput) || joiner != Joiner::Always)
     {
-        auto& part = line.parts.emplace_back(parsePart(joiner));
-        joiner = Joiner::Always;
+        auto& part = line.parts.emplace_back(parsePart(std::exchange(joiner, Joiner::Always)));
         if (_lastError)
             break;
         if (auto const* const separator = findRow(Separators, peek().kind, &Separator::kind))
@@ -165,6 +173,8 @@ LinePart Parser::parsePart(Joiner joiner)
         fail(first.range, std::format("'{}' is not supported yet at the prompt", shownCode(wordOf(text))));
 
     auto item = _failed ? itemOf(errorExpr()) : (this->*rule.parse)();
+    if (rule.parse == &Parser::parseBareValue)
+        checkPathInComment();
     auto const isStatement = item.stmt != nullptr || isAssignment(*item.expr);
     auto part = LinePart { .joiner = joiner,
                            .role = isStatement ? PartRole::Statement : rule.role,
@@ -175,6 +185,26 @@ LinePart Parser::parsePart(Joiner joiner)
     part.file.statements.push_back(toStatement(std::move(item)));
     part.file.nodeCount = _nodeCount;
     return part;
+}
+
+/// Fails if a comment such as `//b` touches a word behind an expression. In a shell it would be an argument,
+/// and it must not disappear without a message.
+void Parser::checkPathInComment()
+{
+    constexpr auto Slashes = std::string_view { "//" };
+    auto place = _cursor.previousRange();
+    place.line = place.endLine;
+    place.column = place.endColumn;
+    auto const rest = _cursor.restOfLine(place);
+    auto const comment = withoutBlanks(rest);
+    if (_failed || !comment.starts_with(Slashes) || startsLineComment(comment))
+        return;
+    place.column += static_cast<uint32_t>(rest.size() - comment.size());
+    place.endColumn = place.column + static_cast<uint32_t>(Slashes.size());
+    fail(place,
+         "'//' starts a comment",
+         "put a path that starts with it in quotes, or a space behind the '//'");
+    _isIncomplete = false;
 }
 
 /// Reads a part that is an expression.
@@ -207,12 +237,12 @@ std::string Parser::startingText(SourceRange const& place) const
         auto const number = static_cast<uint32_t>(line);
         auto const below = withoutBlanks(
             _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 }));
-        if (below.empty() || startsLineComment(below))
+        if (below.empty() || startsLineComment(below) || isBlockComment(below))
             continue;
         auto const part = syntax::partOf(text);
         auto const behind = withoutBlanks(std::string_view { text }.substr(part.size()));
-        auto const isContinued = below.starts_with('|') && !below.starts_with("||")
-                                 && (behind.empty() || startsLineComment(behind));
+        auto const isContinued =
+            below.starts_with('|') && !below.starts_with("||") && (behind.empty() || behind.starts_with('#'));
         if (!isContinued)
             break;
         text = std::format("{} {}", part, below);
@@ -227,6 +257,8 @@ bool Parser::dividesLine()
     if (_layout.division == Division::Never || (!at(Token::AmpAmp) && !at(Token::PipePipe)))
         return false;
     if (_layout.division == Division::Always)
+        return true;
+    if (_cursor.hasPathBehind())
         return true;
     auto const& next = _cursor.next();
     return next.kind != Token::EndOfInput

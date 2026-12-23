@@ -223,6 +223,11 @@ class TokenCursor
     /// the current token.
     void startPart();
 
+    /// @return Whether a path such as `//bin/ls` stands behind the current token of a line of the prompt, a
+    /// `&&`
+    ///         or `||`. The next token does not tell, since this would be a comment in an expression.
+    [[nodiscard]] bool hasPathBehind() noexcept;
+
     /// Sets what a `'` starts, for the tokens that have not been read yet; see Lexer::setTickMeaning().
     /// @param meaning The meaning from now on.
     void setTickMeaning(TickMeaning meaning) noexcept;
@@ -317,7 +322,9 @@ class TokenCursor
     void joinCodePoints(SyntaxToken& fragment);
     [[nodiscard]] SourceRange rangeOfRead() const noexcept;
     [[nodiscard]] std::optional<Position> behindComment(Position const& start) const noexcept;
-    [[nodiscard]] Position skipBlanksAndComments(Position position) noexcept;
+    [[nodiscard]] bool canStartPart(Position const& position) const noexcept;
+    [[nodiscard]] bool startsComment(Position const& position, ReadMode mode) const noexcept;
+    [[nodiscard]] Position skipBlanksAndComments(Position position, ReadMode mode) noexcept;
     [[nodiscard]] std::optional<SyntaxToken> readWord();
     void noteComment(SourceRange const& range) noexcept;
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;

@@ -9,12 +9,12 @@
 namespace endo::frontend::syntax
 {
 
-ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& diagnostics)
+ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& diagnostics, Joiner joiner)
 {
     // Of pasted text, the shell takes off the last line break, but not the first half of it.
     if (source.ends_with('\r'))
         source.pop_back();
-    return Parser { std::move(source), scope, diagnostics }.parseLine();
+    return Parser { std::move(source), scope, diagnostics }.parseLine(joiner);
 }
 
 std::string sourceFrom(std::string_view source, SourceRange const& place)

@@ -127,6 +127,19 @@ namespace
                || std::holds_alternative<StringLit>(word.node) || std::holds_alternative<BoolLit>(word.node);
     }
 
+    /// An operator between conditions, and how a construct starts that does the same with an assignment.
+    struct ConditionInfo
+    {
+        BinaryOp op;           ///< The operator.
+        std::string_view text; ///< The same as it is written.
+        std::string_view head; ///< The start of the construct.
+    };
+
+    constexpr auto Conditions = std::array {
+        ConditionInfo { .op = BinaryOp::And, .text = "&&", .head = "if …" },
+        ConditionInfo { .op = BinaryOp::Or, .text = "||", .head = "if not (…)" },
+    };
+
     /// The operators in front of an operand.
     struct PrefixInfo
     {
@@ -299,6 +312,15 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
                                ExprPtr left,
                                PlaceholderBinder stage)
 {
+    auto const* const condition = info.op == BinaryOp::Assign && _dialect == Dialect::Prompt
+                                      ? std::get_if<Binary>(&left->node)
+                                      : nullptr;
+    auto const* const joint =
+        condition == nullptr ? nullptr : findRow(Conditions, condition->op, &ConditionInfo::op);
+    if (auto const* const name = joint == nullptr ? nullptr : std::get_if<Name>(&condition->right->node))
+        fail(peek().range,
+             std::format("'<-' cannot stand behind the '{}' of a condition", joint->text),
+             std::format("write {} then {} <- …", joint->head, name->name));
     if (info.op == BinaryOp::Assign && !isAssignable(*left))
         fail(left->range,
              "the left side of '<-' cannot be changed",

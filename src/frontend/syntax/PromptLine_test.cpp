@@ -244,6 +244,47 @@ TEST_CASE("PromptLine: values behind '&&' and '||' from left to right", "[fronte
           == "; value " + make + "\n; value " + outcome("x > 3 && y > 4") + "\n");
 }
 
+/// Reads each part of a line on its own, as sourceFrom() tells, and compares it with the part of the whole
+/// line.
+/// @param text A line; its last part can have an error.
+void checkPartsAgain(std::string_view text, WordScope const& scope)
+{
+    auto diagnostics = Diagnostics { "" };
+    auto const line = parseLine(std::string { text }, scope, diagnostics);
+    for (auto const index: std::views::iota(std::size_t { 0 }, line.parts.size()))
+    {
+        auto const isWrong = diagnostics.hasErrors() && index + 1 == line.parts.size();
+        auto const& part = line.parts[index];
+        auto others = Diagnostics { "" };
+        auto const again = parseLine(sourceFrom(text, part.range), scope, others, part.joiner);
+        CAPTURE(text, index);
+        REQUIRE((isWrong || !again.parts.empty()));
+        if (isWrong)
+            continue;
+        auto const& first = again.parts.front();
+        CHECK(print(first.file) == print(part.file));
+        CHECK(first.range == part.range);
+        CHECK(first.joiner == part.joiner);
+        CHECK(first.role == part.role);
+        CHECK(first.deciding == part.deciding);
+        CHECK(first.nameChange == part.nameChange);
+    }
+}
+
+TEST_CASE("PromptLine: a part that is read again is the same", "[frontend][prompt][line][corpus]")
+{
+    for (auto const& line: endo::frontend::testing::readPromptLines(ENDO_PROMPT_LINES))
+        checkPartsAgain(line.text, TestWordScope { line.scope });
+    for (auto const* const text: { "make && x > 3 || greet x",
+                                   "make || x > 3 && y > 1 || y > 2",
+                                   "true && x > 3 || y > 1",
+                                   "x > 3 && y > 1 && make && x > 3 && y > 1",
+                                   "make && let a = x > 3 && y > 1",
+                                   "make; x > 3 && y > 1",
+                                   "x > 3 // a\n//bin/ls a; // b && x > 3 && y > 1" })
+        checkPartsAgain(text, TestWordScope { Definitions });
+}
+
 TEST_CASE("PromptLine: names that a definition brings", "[frontend][prompt][line]")
 {
     for (auto const* const text:
@@ -254,6 +295,13 @@ TEST_CASE("PromptLine: names that a definition brings", "[frontend][prompt][line
     }
     CHECK(readText("let rec f = true && echo a").line.parts.size() == 1);
     CHECK(readText("let f = x && echo a").line.parts.size() == 2);
+}
+
+TEST_CASE("PromptLine: an assignment behind a condition", "[frontend][prompt][line]")
+{
+    CHECK_THAT(readText("x > 3 && x <- 3").messages, ContainsSubstring("write if … then x <- …"));
+    CHECK_THAT(readText("x > 3 || x <- 3").messages, ContainsSubstring("write if not (…) then x <- …"));
+    CHECK(readText("make && x <- 3").messages.empty());
 }
 
 TEST_CASE("PromptLine: a carriage return at the end", "[frontend][prompt][line]")

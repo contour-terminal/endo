@@ -50,7 +50,7 @@ namespace
 
     [[nodiscard]] bool isNothing(Start const& start)
     {
-        return start.text.empty() || startsLineComment(start.text);
+        return start.text.empty() || start.text.starts_with('#');
     }
 
     [[nodiscard]] bool isMarkedCommand(Start const& start)

@@ -110,8 +110,9 @@ class Parser
     Parser(std::string source, WordScope const& scope, Diagnostics& diagnostics);
 
     /// Reads a line of the prompt. Can be called once, instead of parseFile().
+    /// @param joiner The joiner of the first part.
     /// @return Its parts.
-    [[nodiscard]] ParsedLine parseLine();
+    [[nodiscard]] ParsedLine parseLine(Joiner joiner);
 
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
@@ -620,6 +621,7 @@ class Parser
 
     [[nodiscard]] static PartRule const& partRuleOf(StartKind kind) noexcept;
     void startPart();
+    void checkPathInComment();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();

@@ -44,8 +44,10 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 /// @return The operator that a text starts with, if a blank or the end of the line follows it.
 [[nodiscard]] std::string_view operatorBeforeBlank(std::string_view text) noexcept;
 
-/// @param text A text that does not start in the middle of a word.
-/// @return Whether it starts with a comment up to the end of the line: `#`, or `//` with a blank behind it.
+/// @param text The text of a line.
+/// @return Whether the line is a comment: `#`, or `//` with a blank behind it. In the words of a command,
+/// `//` is
+///         an argument.
 [[nodiscard]] bool startsLineComment(std::string_view text) noexcept;
 
 /// @return Whether a part ends where a text starts. A single `&` is not looked at.

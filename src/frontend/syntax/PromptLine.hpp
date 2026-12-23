@@ -75,12 +75,18 @@ struct ParsedLine
 /// All parts are read with the same names, those from before the line. In `let f a = a; f 3`, the second part
 /// is thus read as a command, and there can even be an error in it that is none. To read a line for good, go
 /// part by part: read it, take the first part, add the names that it defines to the scope, and read the
-/// result of sourceFrom() for the place of the second part. Only an error in the first part counts.
+/// result of sourceFrom() for the place of the second part, with the joiner of that. Only an error in the
+/// first part counts.
 /// @param source The text, which can have several lines.
 /// @param scope The names in scope.
 /// @param diagnostics Receives the error.
+/// @param joiner The joiner of the first part. Behind `&&` and `||`, further ones divide values, too, so that
+/// `make && test () || undo ()` is read from left to right.
 /// @return The parts.
-[[nodiscard]] ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& diagnostics);
+[[nodiscard]] ParsedLine parseLine(std::string source,
+                                   WordScope const& scope,
+                                   Diagnostics& diagnostics,
+                                   Joiner joiner = Joiner::Always);
 
 /// @param source The text of a line.
 /// @param place Where a part of it stands.
