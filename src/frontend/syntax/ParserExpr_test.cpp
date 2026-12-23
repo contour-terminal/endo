@@ -215,12 +215,24 @@ TEST_CASE("A placeholder makes a function", "[frontend][parser]")
         { "filter (_.status |> contains 'M')",
           "(call filter (lambda _ (|> (. _ status) (call contains \"M\"))))" },
         { "_ + 1 >> _ * 2", "(>> (lambda _ (+ _ 1)) (lambda _ (* _ 2)))" },
-        // An argument that starts with a `_` is a function of its own, also in parentheses.
+        // In parentheses, an argument that starts with a `_` is a function of its own only in the stages of
+        // a pipe whose first value has no `_`.
         { "(xs |> map _.name)", "(|> xs (call map (lambda _ (. _ name))))" },
+        { "(xs |> filter (_.a > 1) |> map _.b)",
+          "(|> (|> xs (call filter (lambda _ (> (. _ a) 1)))) (call map (lambda _ (. _ b))))" },
         { "(xs |> map _.a.b |> f _[0])",
           "(|> (|> xs (call map (lambda _ (. (. _ a) b)))) (call f (lambda _ (index _ 0))))" },
-        { "(f _.a? _)", "(lambda _ (call f (lambda _ (? (. _ a))) _))" },
-        { "((map _.name) xs)", "(call (call map (lambda _ (. _ name))) xs)" },
+        { "(filter (_ > 1) xs |> map _.a >> g _.b)",
+          "(|> (call filter (lambda _ (> _ 1)) xs) (>> (call map (lambda _ (. _ a))) (call g (lambda _ (. _ "
+          "b)))))" },
+        { "each (print _.names)", "(call each (lambda _ (call print (. _ names))))" },
+        { "filter (abs _.x > 5)", "(call filter (lambda _ (> (call abs (. _ x)) 5)))" },
+        { "filter (_.name |> startsWith _.prefix)",
+          "(call filter (lambda _ (|> (. _ name) (call startsWith (. _ prefix)))))" },
+        { "(_.a |> f _.b |> g _.c)", "(lambda _ (|> (|> (. _ a) (call f (. _ b))) (call g (. _ c))))" },
+        { "(xs |> f (g _.a))", "(|> xs (call f (lambda _ (call g (. _ a)))))" },
+        { "(xs |> f [g _.a])", "(lambda _ (|> xs (call f (list (call g (. _ a))))))" },
+        { "xs |> map _.name", "(|> xs (call map (lambda _ (. _ name))))" },
         { "(add _ 1)", "(lambda _ (call add _ 1))" },
         { "(add (_.a) 1)", "(call add (lambda _ (. _ a)) 1)" },
         { "(add xs[_] 1)", "(lambda _ (call add (index xs _) 1))" },

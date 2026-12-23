@@ -170,15 +170,17 @@ class Parser
     /// What binds a `_`.
     enum class PlaceholderBinder : uint8_t
     {
-        Operand,     ///< The operand of the nearest `|>`, `>>`, `<<` or `<-`.
+        Operand,     ///< The operand of the nearest `|>`, `>>`, `<<` or `<-`, or the nearest argument.
         Parentheses, ///< The nearest parentheses.
     };
 
     /// The `_` that no function has been made for yet.
     struct Placeholders
     {
-        uint32_t count = 0;                                    ///< How many there are.
-        PlaceholderBinder binder = PlaceholderBinder::Operand; ///< What binds them.
+        uint32_t count = 0;                                       ///< How many there are.
+        PlaceholderBinder binder = PlaceholderBinder::Operand;    ///< What binds them.
+        PlaceholderBinder stage = PlaceholderBinder::Parentheses; ///< In parentheses, what binds the `_` of
+                                                                  ///< an argument such as `_.name`.
     };
 
     /// The kind of string that is being read.
@@ -397,14 +399,17 @@ class Parser
     [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;
     [[nodiscard]] OperatorInfo const* operatorHere() const noexcept;
     [[nodiscard]] bool isElseBehind(Expr const& expr) const noexcept;
-    [[nodiscard]] ExprPtr parseRightSide(OperatorInfo const& info, SourceRange const& start, ExprPtr left);
+    [[nodiscard]] ExprPtr parseRightSide(OperatorInfo const& info,
+                                         SourceRange const& start,
+                                         ExprPtr left,
+                                         PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseRange(SourceRange const& start, ExprPtr first);
     [[nodiscard]] ExprPtr parsePrefix();
     [[nodiscard]] ExprPtr parseApplication();
-    [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee);
+    [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument() const noexcept;
-    [[nodiscard]] ExprPtr parseArgument();
+    [[nodiscard]] ExprPtr parseArgument(PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parsePostfix();
     [[nodiscard]] ExprPtr parseField(SourceRange const& start, ExprPtr base);
     [[nodiscard]] ExprPtr parseIndex(SourceRange const& start, ExprPtr base);

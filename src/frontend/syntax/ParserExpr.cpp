@@ -164,6 +164,13 @@ namespace
         return unary != nullptr && unary->op == UnaryOp::Propagate ? unary->operand.get() : nullptr;
     }
 
+    /// @return Whether an expression is a `|>` with its operands, without parentheses.
+    [[nodiscard]] bool isPipe(Expr const& expr) noexcept
+    {
+        auto const* const binary = std::get_if<Binary>(&expr.node);
+        return binary != nullptr && binary->op == BinaryOp::Pipe;
+    }
+
     /// @return Whether an expression starts with a `_`, as `_.name` does.
     [[nodiscard]] bool startsWithPlaceholder(Expr const& expr) noexcept
     {
@@ -236,17 +243,21 @@ ExprPtr Parser::parseOperators(Precedence loosest)
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
     auto const placeholders = _placeholders.count;
+    auto stage = PlaceholderBinder::Parentheses;
 
     auto left = parsePrefix();
     auto const* info = operatorHere();
     while (info != nullptr && info->precedence >= loosest)
     {
+        // If the first value of a pipe has a `_`, those in the stages mean the same.
+        if (info->op == BinaryOp::Pipe && !isPipe(*left) && _placeholders.count == placeholders)
+            stage = PlaceholderBinder::Operand;
         if (info->precedence < LoosestInPlaceholder)
             left = bindPlaceholders(std::move(left), placeholders);
         // The condition goes on, so the word behind it cannot be missing on the lines above.
         if (_layout.place == Place::Head && peek().isFirstOnLine)
             _headLine.reset();
-        left = parseRightSide(*info, start, std::move(left));
+        left = parseRightSide(*info, start, std::move(left), stage);
         info = operatorHere();
     }
     return loosest <= LoosestInPlaceholder ? bindPlaceholders(std::move(left), placeholders)
@@ -267,7 +278,14 @@ bool Parser::isElseBehind(Expr const& expr) const noexcept
 }
 
 /// Reads an operator and its right operand.
-ExprPtr Parser::parseRightSide(OperatorInfo const& info, SourceRange const& start, ExprPtr left)
+/// @param info The operator.
+/// @param start Where the left operand starts.
+/// @param left The left operand.
+/// @param stage If it is a `|>` in parentheses, what binds the `_` of an argument such as `_.name`.
+ExprPtr Parser::parseRightSide(OperatorInfo const& info,
+                               SourceRange const& start,
+                               ExprPtr left,
+                               PlaceholderBinder stage)
 {
     if (info.op == BinaryOp::Assign && !isAssignable(*left))
         fail(left->range,
@@ -284,7 +302,11 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info, SourceRange const& star
     if (!info.op)
         return parseRange(start, std::move(left));
     auto const loosest = info.associativity == Right ? info.precedence : above(info.precedence);
+    if (info.op == BinaryOp::Pipe)
+        _placeholders.stage = stage;
     auto right = parseOperators(loosest);
+    if (info.op == BinaryOp::Pipe)
+        _placeholders.stage = PlaceholderBinder::Parentheses;
     if (isOnNewLine && isElseBehind(*left))
         failSplitIf(peek(), operatorRange);
     return make<Expr>(spanFrom(start),
@@ -322,16 +344,22 @@ ExprPtr Parser::parsePrefix()
 ExprPtr Parser::parseApplication()
 {
     auto const start = peek().range;
+    // It is about the arguments of this function, not about what stands in them.
+    auto const stage = std::exchange(_placeholders.stage, PlaceholderBinder::Parentheses);
     auto expr = parsePostfix();
     if (startsArgument())
-        expr = parseArguments(start, std::move(expr));
+        expr = parseArguments(start, std::move(expr), stage);
+    _placeholders.stage = stage;
     if (at(Token::QuestionPipe) && !isBoundary(peek()))
         expr = parseFallback(start, std::move(expr));
     return expr;
 }
 
 /// Reads the arguments of a function, at least one.
-ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee)
+/// @param start Where the function starts.
+/// @param callee The function.
+/// @param stage What binds the `_` of an argument such as `_.name` in parentheses.
+ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage)
 {
     auto arguments = std::vector<ExprPtr> {};
     while (startsArgument())
@@ -339,7 +367,7 @@ ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee)
         // If a word such as `then` is missing, this is probably the body.
         if (_layout.place == Place::Head && peek().isFirstOnLine && !_headLine)
             _headLine = _cursor.previousRange();
-        arguments.push_back(parseArgument());
+        arguments.push_back(parseArgument(stage));
     }
     return make<Expr>(spanFrom(start),
                       Call { .callee = std::move(callee), .arguments = std::move(arguments) });
@@ -363,15 +391,18 @@ bool Parser::startsArgument() const noexcept
            && findPrimaryRule(token) != nullptr;
 }
 
-/// Reads an argument. `_.name` is a function of its own there, as in `map _.name xs`, also in parentheses.
-ExprPtr Parser::parseArgument()
+/// Reads an argument. `_.name` is a function of its own there, as in `map _.name xs`.
+/// @param stage Whether it is that also in parentheses. There it is only in the stages of a pipe, as in
+///              `(xs |> map _.name)`, while `(print _.name)` is one function as a whole.
+ExprPtr Parser::parseArgument(PlaceholderBinder stage)
 {
     auto const placeholders = _placeholders.count;
     auto argument = parsePostfix();
     if (baseOf(*argument) == nullptr)
         return argument;
-    return startsWithPlaceholder(*argument) ? makePlaceholderLambda(std::move(argument), placeholders)
-                                            : bindPlaceholders(std::move(argument), placeholders);
+    auto const isFunction = stage == PlaceholderBinder::Operand && startsWithPlaceholder(*argument);
+    return isFunction ? makePlaceholderLambda(std::move(argument), placeholders)
+                      : bindPlaceholders(std::move(argument), placeholders);
 }
 
 /// Reads an operand and what follows it directly: `.name`, `?.name`, `?` and `[index]`.
@@ -528,7 +559,7 @@ ExprPtr Parser::parseName()
         auto const nesting = Nesting { *this };
         auto callee = make<Expr>(range, Name { .name = std::move(name) });
         auto arguments = std::vector<ExprPtr> {};
-        arguments.push_back(parseArgument());
+        arguments.push_back(parseArgument(PlaceholderBinder::Parentheses));
         return make<Expr>(spanFrom(range),
                           Call { .callee = std::move(callee), .arguments = std::move(arguments) });
     }
