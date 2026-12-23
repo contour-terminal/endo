@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Compose backward
+# expect: 11
+# mode: check
+
+uses console
+
+let double (x: bigint) = x * 2
+
+let inc (x: bigint) = x + 1
+
+let f = inc << double
+
+print (f 5)
