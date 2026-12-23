@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -312,6 +313,39 @@ TEST_CASE("commands.Jobs.waitRightAfterKill")
         terminal.expect("=> ok: ");
         terminal.expect("=> " + result);
         terminal.expect("$ ");
+    }
+}
+
+TEST_CASE("commands.Jobs.lookRightAfterKill")
+{
+    // A process that is about to end is not stopped any more, although it cannot be waited for yet.
+    using endo::platform::WaitFlag;
+    auto& manager = nativeProcesses();
+    auto config = endo::platform::SpawnConfig {};
+    config.program = ENDO_TEST_PROGRAM;
+    config.arguments = { "wait", "15000" };
+    for (auto const each: std::views::iota(0, 10))
+    {
+        INFO("round " << each);
+        auto const process = manager.spawn(config);
+        REQUIRE(process);
+        REQUIRE(manager.sendSignal(*process, SIGSTOP));
+        auto const stop = manager.wait(*process, WaitFlag::Untraced);
+        REQUIRE(stop);
+        REQUIRE(stop->stopped);
+        REQUIRE(manager.sendSignal(*process, SIGTERM));
+        REQUIRE(manager.sendSignal(*process, SIGCONT));
+
+        auto const flags = endo::platform::WaitFlags { WaitFlag::NoHang } | WaitFlag::Untraced;
+        auto const look = manager.wait(*process, flags | WaitFlag::Continued);
+        REQUIRE(look);
+        CHECK_FALSE(look->running);
+        CHECK_FALSE(look->stopped);
+        if (look->signaled)
+            continue;
+        auto const end = manager.wait(*process);
+        REQUIRE(end);
+        CHECK(end->signal == SIGTERM);
     }
 }
 

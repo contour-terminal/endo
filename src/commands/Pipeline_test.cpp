@@ -810,3 +810,59 @@ TEST_CASE("commands.Pipeline.interrupt.job")
         CHECK(noted == 1);
     }
 }
+
+TEST_CASE("commands.Pipeline.waitForJobAfterKill")
+{
+    // A look at the stopped process has begun before the kill, and what it finds comes only after `wait` has
+    // begun. That stop is out of date.
+    struct Script
+    {
+        std::mutex mutex;
+        std::condition_variable hasChanged;
+        int looks = 0;           ///< How many have begun.
+        bool isReleased = false; ///< Whether the first look may end.
+        bool wasStopped = false; ///< Whether the stop was reported.
+        endo::platform::testing::MockProcessManager manager;
+    };
+
+    // The thread that waits can end later than this test.
+    static auto script = Script {};
+    script.manager.onWait([](auto, auto flags) {
+        auto lock = std::unique_lock { script.mutex };
+        if (!std::exchange(script.wasStopped, true))
+            return endo::platform::WaitResult { .stopped = true, .signal = 20 };
+        if (!flags.test(endo::platform::WaitFlag::NoHang))
+            return endo::platform::WaitResult { .exitCode = 143, .signaled = true, .signal = 15 };
+        auto const isFirst = ++script.looks == 1;
+        script.hasChanged.notify_all();
+        if (!isFirst)
+            return endo::platform::WaitResult { .continued = true };
+        script.hasChanged.wait(lock, [] { return script.isReleased; });
+        return endo::platform::WaitResult { .running = true };
+    });
+    auto const release = [] {
+        auto const lock = std::scoped_lock { script.mutex };
+        script.isReleased = true;
+        script.hasChanged.notify_all();
+    };
+
+    auto fixture = Fixture {};
+    auto jobs = Jobs { script.manager, nullptr };
+    fixture.jobs = &jobs;
+    REQUIRE(fixture.run(Pipeline { .stages = { program({ "x" }) }, .placement = Placement::Background })
+            == "ok: ");
+    {
+        auto lock = std::unique_lock { script.mutex };
+        REQUIRE(
+            script.hasChanged.wait_for(lock, std::chrono::seconds { 10 }, [] { return script.looks == 1; }));
+    }
+    auto const watchdog = Watchdog {};
+    auto const interrupts = InterruptSource { .take =
+                                                  [&] {
+                                                      release();
+                                                      return Interrupt::None;
+                                                  },
+                                              .note = {} };
+    CHECK(describe(jobs.wait(1, interrupts)) == "143: 'P' was ended by signal 15");
+    release();
+}
