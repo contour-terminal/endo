@@ -15,7 +15,6 @@
 #include <filesystem>
 #include <format>
 #include <functional>
-#include <istream>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -30,6 +29,7 @@
 
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
+#include <commands/InputFile.hpp>
 #include <commands/Rendering.hpp>
 
 namespace endo::commands
@@ -110,9 +110,10 @@ namespace
     }
 
     /// Calls @p visit with each line of the files a command names, one file after another; `-` is the
-    /// standard input, and so is no file at all. If any file cannot be opened, nothing is read.
+    /// standard input, and so is no file at all.
     /// @param command The name of the command, for messages.
-    /// @return The exit code: 0 at the end or once @p visit wants no more.
+    /// @return The exit code: 1 if a file could not be read, which is reported. The others are read
+    /// nevertheless.
     [[nodiscard]] int visitLinesOfFiles(Context& context,
                                         std::string_view command,
                                         std::vector<std::string> files,
@@ -121,55 +122,28 @@ namespace
         if (files.empty())
             files.emplace_back("-");
 
-        // Open all once, to know about errors before there is any output. Regular files are closed again,
-        // since so many may be named that they cannot all be open. Others, such as pipes, can be opened only
-        // once.
-        auto streams = std::vector<std::unique_ptr<std::istream>>(files.size());
-        auto allOpened = true;
-        for (auto&& [file, stream]: std::views::zip(files, streams))
+        auto exitCode = 0;
+        for (auto const& file: files)
         {
-            if (file == "-")
-                continue;
-            auto const path = core::platform::resolveDevicePath(file);
-            auto opened = context.files.openRead(path);
-            if (!opened)
-            {
-                context.error(std::format("{}: {}: {}", command, file, opened.error()));
-                allOpened = false;
-            }
-            else if (!context.files.isRegularFile(path))
-            {
-                stream = std::move(*opened);
-            }
-        }
-        if (!allOpened)
-            return 1;
-
-        for (auto&& [file, stream]: std::views::zip(files, streams))
-        {
-            auto fileReader = std::optional<LineReader> {};
+            auto opened = std::unique_ptr<InputFile> {};
             if (file != "-")
             {
-                if (!stream)
+                auto result = InputFile::open(context, file);
+                if (!result)
                 {
-                    auto opened = context.files.openRead(core::platform::resolveDevicePath(file));
-                    if (!opened)
-                    {
-                        context.error(std::format("{}: {}: {}", command, file, opened.error()));
-                        return 1;
-                    }
-                    stream = std::move(*opened);
+                    context.error(std::format("{}: {}: {}", command, file, result.error()));
+                    exitCode = 1;
+                    continue;
                 }
-                fileReader.emplace(*stream, context.stop);
+                opened = std::move(*result);
             }
-            auto const visited = visitLines(fileReader ? *fileReader : context.lines(), visit);
+            auto const visited = visitLines(opened ? opened->lines() : context.lines(), visit);
             if (!visited)
                 return exitCodeOf(visited.error());
             if (*visited == Visit::Stop)
-                return 0;
-            stream.reset();
+                break;
         }
-        return 0;
+        return exitCode;
     }
 
     // -----------------------------------------------------------------------
@@ -622,17 +596,17 @@ namespace
     };
 
     /// `tail -f FILE`: outputs the last lines, then all that are added to the file.
-    [[nodiscard]] int followFile(Context& context, std::string_view file, std::size_t count)
+    [[nodiscard]] int followFile(Context& context, std::string const& file, std::size_t count)
     {
         // An injected file system hands out a snapshot, which never grows.
-        auto const stream = context.files.openRead(core::platform::resolveDevicePath(file));
-        if (!stream)
+        auto const opened = InputFile::open(context, file, ReadExtent::Growing);
+        if (!opened)
         {
-            context.error(std::format("tail: cannot open '{}': {}", file, stream.error()));
+            context.error(std::format("tail: cannot open '{}': {}", file, opened.error()));
             return 1;
         }
 
-        auto reader = LineReader { **stream, context.stop };
+        auto& reader = (*opened)->lines();
         auto last = LastLines { count };
         if (auto const visited = visitLines(reader, std::ref(last)); !visited)
             return exitCodeOf(visited.error());
@@ -971,7 +945,7 @@ int runUniq(Context& context, std::span<std::string const> arguments)
         }
         return visitAfter(showCount || count != wantedCount || writeLine(context, first));
     });
-    if (exitCode == 0)
+    if (exitCode != StoppedExitCode)
         std::ignore = writeCount();
     return exitCode;
 }

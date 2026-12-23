@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -14,7 +15,25 @@ namespace
 
     /// How often a reader that waits for input asks whether the command has to end.
     constexpr auto StopInterval = std::chrono::milliseconds { 100 };
+
+    /// @return How much to read of a file of this size. 0 may be wrong, and is harmless if it is not.
+    [[nodiscard]] std::optional<std::uintmax_t> limitFor(std::optional<std::uintmax_t> size) noexcept
+    {
+        return size == 0 ? std::nullopt : size;
+    }
 } // namespace
+
+LineReader::LineReader(core::platform::NativeHandle input, std::function<bool()> const& stop) noexcept:
+    _source { input }, _stop { &stop }, _left { limitFor(platform::remainingSize(input)) }
+{
+}
+
+LineReader::LineReader(std::istream& input,
+                       std::function<bool()> const& stop,
+                       std::optional<std::uintmax_t> size) noexcept:
+    _source { &input }, _stop { &stop }, _left { limitFor(size) }
+{
+}
 
 std::expected<std::optional<std::string_view>, ReadError> LineReader::block()
 {
@@ -89,7 +108,20 @@ std::expected<std::size_t, ReadError> LineReader::read(char* into, std::size_t s
 {
     if ((*_stop)())
         return std::unexpected(ReadError::Stopped);
+    if (!_left)
+        return readSource(into, size);
 
+    auto const allowed = static_cast<std::size_t>(std::min<std::uintmax_t>(size, *_left));
+    if (allowed == 0)
+        return 0;
+    auto const count = readSource(into, allowed);
+    if (count)
+        *_left -= *count;
+    return count;
+}
+
+std::expected<std::size_t, ReadError> LineReader::readSource(char* into, std::size_t size)
+{
     if (auto* const* const stream = std::get_if<std::istream*>(&_source))
     {
         // Reading up to the end set the flags for it, but the file may have grown.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/PathUtils.hpp>
-#include <core/platform/PlatformError.hpp>
 #include <core/platform/Types.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 #include <core/tui/ImageLoader.hpp>
@@ -9,11 +8,11 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -23,11 +22,10 @@
 #include <utility>
 #include <vector>
 
-#include <fcntl.h>
-
 #include <commands/CatRenderMode.hpp>
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
+#include <commands/InputFile.hpp>
 #include <commands/Rendering.hpp>
 
 namespace endo::commands
@@ -363,57 +361,56 @@ namespace
         [[nodiscard]] int print(LineReader& reader, core::tui::LanguageId language)
         {
             auto highlighting = core::tui::HighlightState::Normal;
-            auto number = 0; // within the file
-            while (true)
+            auto const last = _options->range ? _options->range->last : std::nullopt;
+            for (auto number = 1; !last || number <= *last; ++number)
             {
                 auto const line = reader.line();
                 if (!line)
                     return exitCodeOf(line.error());
-                if (!*line)
-                    return 0;
-
-                ++number;
-                auto const [text, end] = **line;
-                auto const isBlank = text.empty();
-                if (end == LineEnd::LineBreak)
-                {
-                    auto const wasBlank = std::exchange(_lastWasBlank, isBlank);
-                    if (_options->squeezeBlank && isBlank && wasBlank)
-                        continue;
-                }
-                if (auto const& range = _options->range)
-                {
-                    if (range->last && number > *range->last)
-                        return 0;
-                    if (range->first && number < *range->first)
-                        continue;
-                }
-
-                auto shown = std::string {};
-                if (language != core::tui::LanguageId::None && !isBlank)
-                {
-                    auto const [highlights, next] =
-                        _context->highlighters.highlightLine(text, language, highlighting);
-                    highlighting = next;
-                    shown =
-                        core::tui::renderHighlightedLineToString(text, highlights, core::tui::currentTheme());
-                }
-                else
-                {
-                    shown = text;
-                }
-                if (_options->showTabs)
-                    shown = withVisibleTabs(shown);
-                if (_options->numberLines || (_options->numberNonBlank && !isBlank))
-                    shown.insert(0, std::format("{:>6}\t", _options->range ? number : _nextNumber++));
-                if (end == LineEnd::LineBreak)
-                    shown += _options->showEnds ? "$\n" : "\n";
-                if (!_context->write(shown))
+                if (!*line || !printLine(**line, number, language, highlighting))
                     return 0;
             }
+            return 0;
         }
 
       private:
+        /// Outputs one line, or not if the options leave it out.
+        /// @param number Its number within the file.
+        /// @param highlighting What the lines before it lead to.
+        /// @return False if writing failed.
+        [[nodiscard]] bool printLine(InputLine const& line,
+                                     int number,
+                                     core::tui::LanguageId language,
+                                     core::tui::HighlightState& highlighting)
+        {
+            auto const isBlank = line.text.empty();
+            if (line.end == LineEnd::LineBreak)
+            {
+                auto const wasBlank = std::exchange(_lastWasBlank, isBlank);
+                if (_options->squeezeBlank && isBlank && wasBlank)
+                    return true;
+            }
+            if (_options->range && number < _options->range->first.value_or(1))
+                return true;
+
+            auto shown = std::string { line.text };
+            if (language != core::tui::LanguageId::None && !isBlank)
+            {
+                auto const [highlights, next] =
+                    _context->highlighters.highlightLine(line.text, language, highlighting);
+                highlighting = next;
+                shown = core::tui::renderHighlightedLineToString(
+                    line.text, highlights, core::tui::currentTheme());
+            }
+            if (_options->showTabs)
+                shown = withVisibleTabs(shown);
+            if (_options->numberLines || (_options->numberNonBlank && !isBlank))
+                shown.insert(0, std::format("{:>6}\t", _options->range ? number : _nextNumber++));
+            if (line.end == LineEnd::LineBreak)
+                shown += _options->showEnds ? "$\n" : "\n";
+            return _context->write(shown);
+        }
+
         Context* _context;
         CatOptions const* _options;
         int _nextNumber = 1;
@@ -491,46 +488,18 @@ namespace
         return {};
     }
 
-    /// Opens a file and hands it to @p show.
-    /// @param file The file as the user named it.
-    /// @param path The file to open.
-    /// @param show Gets the reader and returns an exit code.
-    /// @return What @p show returned, or why the file cannot be read.
-    [[nodiscard]] std::expected<int, std::string> withFile(Context& context,
-                                                           std::string const& file,
-                                                           std::filesystem::path const& path,
-                                                           std::invocable<LineReader&> auto const& show)
+    /// Opens a file that is not to be shown as a picture.
+    /// @return The open file, or why it cannot be read.
+    [[nodiscard]] std::expected<std::unique_ptr<InputFile>, std::string> openText(Context& context,
+                                                                                  std::string const& file)
     {
-        // A directory has to be rejected before the open, not after: opening one
-        // succeeds on some platforms and then reads as nothing at all.
+        // Ask first: opening a directory succeeds on some platforms, and then reads as nothing at all.
+        auto const path = core::platform::resolveDevicePath(file);
         if (context.files.isDirectory(path))
             return std::unexpected("Is a directory");
-
-        if (context.files.isRegularFile(path))
-        {
-            auto const stream = context.files.openRead(path);
-            if (!stream)
-                return std::unexpected(stream.error());
-            auto reader = LineReader { **stream, context.stop };
-            return show(reader);
-        }
-
-        // A path that resolveDevicePath() rewrote is a device by construction ("/dev/null" becomes "NUL" on
-        // Windows), which the file system abstraction does not model and cannot be asked about. Any other
-        // path must not be opened if the file system does not have it: that would read the host's disk
-        // instead.
         if (path == std::filesystem::path(file) && !context.files.exists(path))
             return std::unexpected("No such file or directory");
-
-        // A FIFO, a character device or a process substitution (`cat <(...)`) is not always ready. Only a
-        // handle can be waited for in a way that Ctrl-C interrupts.
-        auto const handle = context.processes.openFile(path, O_RDONLY);
-        if (!handle)
-            return std::unexpected(std::string { toString(handle.error()) });
-        auto reader = LineReader { *handle, context.stop };
-        auto const exitCode = show(reader);
-        context.processes.closeHandle(*handle);
-        return exitCode;
+        return InputFile::open(context, file);
     }
 } // namespace
 
@@ -581,13 +550,10 @@ int runCat(Context& context, std::span<std::string const> arguments)
               .forceImage = options.columns.has_value() || options.rows.has_value(),
               .language = language });
 
-        // Resolved once, and everything below asks about the same path: on Windows "/dev/null" resolves to
-        // "NUL", and the spelling of the user would describe a path that was never opened.
-        auto const path = core::platform::resolveDevicePath(file);
-
         if (mode == CatRenderMode::SixelImage)
         {
-            if (auto const shown = showPicture(context, options, path); !shown)
+            if (auto const shown = showPicture(context, options, core::platform::resolveDevicePath(file));
+                !shown)
                 fail(file, shown.error());
             continue;
         }
@@ -612,13 +578,16 @@ int runCat(Context& context, std::span<std::string const> arguments)
             return printer.print(lines, language);
         };
 
-        auto const exitCode = withFile(context, file, path, [&](LineReader& reader) {
-            return outputIsTerminal && !options.raw ? render(reader) : copy(reader);
-        });
-        if (!exitCode)
-            fail(file, exitCode.error());
-        else if (*exitCode != 0)
-            return *exitCode;
+        auto const opened = openText(context, file);
+        if (!opened)
+        {
+            fail(file, opened.error());
+            continue;
+        }
+        auto& reader = (*opened)->lines();
+        if (auto const exitCode = outputIsTerminal && !options.raw ? render(reader) : copy(reader);
+            exitCode != 0)
+            return exitCode;
     }
     return allShown ? 0 : 1;
 }

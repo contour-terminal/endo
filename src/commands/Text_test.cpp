@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/PathUtils.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -10,11 +14,28 @@
 #include <tuple>
 #include <utility>
 
+#include <fcntl.h>
+
 #include <commands/TestServices.hpp>
 
 using namespace endo::commands;
 using namespace endo::commands::testing;
 using endo::platform::WriteResult;
+
+namespace
+{
+
+/// The one of this system.
+endo::platform::ProcessManager& nativeProcesses()
+{
+#if defined(_WIN32)
+    return endo::platform::WindowsProcessManager::instance();
+#else
+    return endo::platform::PosixProcessManager::instance();
+#endif
+}
+
+} // namespace
 
 TEST_CASE("An endless command ends once head has its lines", "[commands]")
 {
@@ -167,10 +188,10 @@ TEST_CASE("The text commands", "[commands]")
     }
     CHECK(services.files.readFile("/copy") == "text+");
 
-    // Every missing file is reported, and there is no output.
+    // Missing files are reported, the others are read nevertheless.
     auto const missing = runWith(services, { "head", "/one", "/none", "/two", "/nor-this" });
     CHECK(missing.exitCode == 1);
-    CHECK(missing.output.empty());
+    CHECK(missing.output == "a\nb\nb\nc\n");
     CHECK(missing.errors.starts_with("head: /none: "));
     CHECK(missing.errors.contains("\nhead: /nor-this: "));
 
@@ -178,4 +199,74 @@ TEST_CASE("The text commands", "[commands]")
     CHECK(cat
           == Outcome {
               .exitCode = 1, .output = "b\nc\n", .errors = "cat: /none: No such file or directory\n" });
+}
+
+TEST_CASE("Commands read their own output file only once", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const path = directory.path() / "file";
+    auto const name = path.string();
+    auto& files = core::platform::NativeFileSystem::instance();
+    auto& processes = nativeProcesses();
+
+    for (auto const& arguments: std::initializer_list<Arguments> {
+             { "cat", name },
+             { "uniq", name },
+             { "grep", ".", name },
+             { "tr", "x", "y" },
+             { "cat", "-E" },
+         })
+    {
+        CAPTURE(arguments);
+        REQUIRE(files.writeFile(path, "a\nb\n").has_value());
+        auto const input = processes.openFile(path, O_RDONLY);
+        auto const output = processes.openFile(path, O_WRONLY | O_APPEND);
+        REQUIRE(input.has_value());
+        REQUIRE(output.has_value());
+
+        auto services = Services {};
+        services.fileSystem = &files;
+        // Without the limit, each round adds a few bytes and the command never ends.
+        auto rounds = 0;
+        services.stop = [&rounds] {
+            return ++rounds > 100;
+        };
+        CHECK(services.run(arguments, *input, *output, core::platform::standardError()).first == 0);
+        processes.closeHandle(*input);
+        processes.closeHandle(*output);
+        CHECK(files.readFile(path) == (arguments.back() == "-E" ? "a\nb\na$\nb$\n" : "a\nb\na\nb\n"));
+    }
+}
+
+TEST_CASE("cat ends with the last line of a range", "[commands]")
+{
+    auto const input = newPipe();
+    auto const output = newPipe();
+    REQUIRE(endo::platform::writeAll(input->writer(), "a\nb\n") == WriteResult::Complete);
+    auto services = Services {};
+    // It would wait for a third line.
+    auto asked = 0;
+    services.stop = [&asked] {
+        return ++asked > 3;
+    };
+    CHECK(
+        services
+            .run({ "cat", "-r", "1..2" }, input->reader(), output->writer(), core::platform::standardError())
+            .first
+        == 0);
+    output->closeWriter();
+    CHECK(readAll(*output) == "a\nb\n");
+}
+
+TEST_CASE("The null device is empty input", "[commands]")
+{
+    auto& processes = nativeProcesses();
+    auto const input = processes.openFile(core::platform::resolveDevicePath("/dev/null"), O_RDONLY);
+    REQUIRE(input.has_value());
+    auto const output = newPipe();
+    auto services = Services {};
+    CHECK(services.run({ "cat" }, *input, output->writer(), core::platform::standardError()).first == 0);
+    processes.closeHandle(*input);
+    output->closeWriter();
+    CHECK(readAll(*output).empty());
 }

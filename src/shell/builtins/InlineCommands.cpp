@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <csignal>
 #include <cstdlib>
 #include <format>
 #include <functional>
@@ -87,20 +86,6 @@ int Shell::renderMarkdownHelp(core::platform::NativeHandle outputFd, std::string
     return commands::renderHelp(context, markdownContent);
 }
 
-namespace
-{
-    /// Whether a program may have ended the way it did only because nobody read its output any more.
-    [[nodiscard]] bool mayHaveLostItsReader([[maybe_unused]] WaitResult const& result) noexcept
-    {
-#if defined(_WIN32)
-        // There is no signal for it, so any exit code may mean that.
-        return true;
-#else
-        return result.signaled ? result.signal == SIGPIPE : result.exitCode == 128 + SIGPIPE;
-#endif
-    }
-} // namespace
-
 void Shell::finalizePipelineBuiltin(bool lastInChain,
                                     CoreVM::CoreStringArray const& args,
                                     std::string_view programName,
@@ -123,7 +108,7 @@ void Shell::finalizePipelineBuiltin(bool lastInChain,
         for (core::platform::ProcessId const processPid: _currentProcessGroupPids)
         {
             auto const waitResult = _processManager.wait(processPid);
-            if (waitResult.has_value() && !(_pipelineInputLeft && mayHaveLostItsReader(*waitResult)))
+            if (waitResult.has_value() && !_pipelineInputLeft)
             {
                 _exitCode = waitResult->exitCode;
                 recordForegroundWait(*waitResult, waitResult->exitCode);

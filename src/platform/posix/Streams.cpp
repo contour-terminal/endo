@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <cerrno>
 
+#include <sys/stat.h>
+
 #include <poll.h>
+#include <unistd.h>
 
 #include <platform/Streams.hpp>
 
@@ -14,9 +18,24 @@ InputState waitForInput(core::platform::NativeHandle input, std::chrono::millise
     auto const ready = ::poll(&entry, 1, static_cast<int>(timeout.count()));
     if (ready < 0)
         return errno == EINTR ? InputState::Waiting : InputState::Failed;
-    if ((entry.revents & (POLLERR | POLLNVAL)) != 0)
+    // macOS cannot wait for devices such as /dev/null and calls them invalid. If the handle really is,
+    // reading says so.
+    if ((entry.revents & POLLNVAL) != 0)
+        return InputState::Ready;
+    if ((entry.revents & POLLERR) != 0)
         return InputState::Failed;
     return ready == 0 ? InputState::Waiting : InputState::Ready;
+}
+
+std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input)
+{
+    struct stat status {};
+    if (::fstat(input, &status) != 0 || !S_ISREG(status.st_mode))
+        return std::nullopt;
+    auto const position = ::lseek(input, 0, SEEK_CUR);
+    if (position < 0)
+        return std::nullopt;
+    return static_cast<std::uintmax_t>(std::max<off_t>(status.st_size - position, 0));
 }
 
 WriteResult writeAll(core::platform::NativeHandle output, std::string_view text)

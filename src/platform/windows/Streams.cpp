@@ -51,6 +51,16 @@ InputState waitForInput(core::platform::NativeHandle input, std::chrono::millise
     }
 }
 
+std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input)
+{
+    auto size = LARGE_INTEGER {};
+    auto position = LARGE_INTEGER {};
+    if (GetFileType(input) != FILE_TYPE_DISK || GetFileSizeEx(input, &size) == 0
+        || SetFilePointerEx(input, LARGE_INTEGER {}, &position, FILE_CURRENT) == 0)
+        return std::nullopt;
+    return static_cast<std::uintmax_t>(std::max<LONGLONG>(size.QuadPart - position.QuadPart, 0));
+}
+
 WriteResult writeAll(core::platform::NativeHandle output, std::string_view text)
 {
     while (!text.empty())

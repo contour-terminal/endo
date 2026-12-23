@@ -714,7 +714,7 @@ class Shell final: public core::platform::SignalCallback
     std::function<bool()> _stopCommand; ///< Whether Ctrl-C was pressed: what a command asks.
     std::function<bool()> _neverStopCommand = [] {
         return false;
-    };                                  ///< For commands that must not ask.
+    }; ///< For commands that must not ask.
     commands::ShellHooks _commandHooks; ///< How commands reach jobs.
 
     std::unique_ptr<CoreVM::Program> _currentProgram;
@@ -751,7 +751,7 @@ class Shell final: public core::platform::SignalCallback
     std::vector<core::platform::ProcessId> _currentProcessGroupPids;
     std::vector<std::string> _pipelineCommands; ///< Commands in current pipeline for job table display
     /// Whether a builtin of the current pipeline ended before it had read all that the programs before it
-    /// write, as `head` does. Those may fail then, because nobody reads any more.
+    /// write, as `head` does. How those end does not count then: they may fail only because nobody reads.
     bool _pipelineInputLeft = false;
     std::optional<core::platform::ProcessId> _leftPid;
     std::optional<core::platform::ProcessId> _rightPid;

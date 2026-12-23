@@ -137,7 +137,7 @@ class Services
         auto const* const command = findCommand(arguments.front());
         if (command == nullptr)
             return { -1, platform::WriteResult::Failed };
-        auto context = Context { .files = files,
+        auto context = Context { .files = *fileSystem,
                                  .workingDirectory = _workingDirectory,
                                  .environment = environment,
                                  .variables = variables,
@@ -157,6 +157,7 @@ class Services
     }
 
     core::platform::testing::InMemoryFileSystem files;
+    core::platform::FileSystem* fileSystem = &files; ///< What commands get.
     core::testing::FakeEnvironment environment { { { "TMPDIR", "/tmp-of-user" } } };
     platform::EnvironmentOverlay variables;
     platform::testing::MockProcessManager processes;

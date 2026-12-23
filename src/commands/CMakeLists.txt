@@ -17,6 +17,8 @@ add_library(endo-commands STATIC
     GrepCommand.hpp
     InlineArgParser.cpp
     InlineArgParser.hpp
+    InputFile.cpp
+    InputFile.hpp
     KillCommand.cpp
     KillCommand.hpp
     Patterns.cpp

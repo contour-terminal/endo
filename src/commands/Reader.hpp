@@ -52,6 +52,10 @@ struct InputLine
 /// Before every block it asks whether the command has to end, and while it waits for input it asks ten times
 /// a second. A stream cannot be waited for, so there it asks only between blocks.
 ///
+/// A regular file is read only up to the size it has when the reader is made. Otherwise a command whose
+/// output goes to the end of its own input, as in `cat f >> f`, would never end. A file whose size is 0 is
+/// read to its end, since Linux gives this size for files in /proc.
+///
 /// All texts it returns are valid until the next call. After the end of the input, the next call tries to
 /// read again: a file may have grown, and a terminal can be read on after Ctrl-D.
 class LineReader
@@ -59,17 +63,14 @@ class LineReader
   public:
     /// @param input The handle to read. The caller closes it.
     /// @param stop Whether the command has to end soon. Must outlive the reader.
-    LineReader(core::platform::NativeHandle input, std::function<bool()> const& stop) noexcept:
-        _source { input }, _stop { &stop }
-    {
-    }
+    LineReader(core::platform::NativeHandle input, std::function<bool()> const& stop) noexcept;
 
     /// @param input The stream to read. Must outlive the reader.
     /// @param stop Whether the command has to end soon. Must outlive the reader.
-    LineReader(std::istream& input, std::function<bool()> const& stop) noexcept:
-        _source { &input }, _stop { &stop }
-    {
-    }
+    /// @param size How many bytes to read at most if that is not 0; nothing for all, also those added later.
+    LineReader(std::istream& input,
+               std::function<bool()> const& stop,
+               std::optional<std::uintmax_t> size = std::nullopt) noexcept;
 
     /// @return What arrived next, never empty; nothing at the end of the input.
     [[nodiscard]] std::expected<std::optional<std::string_view>, ReadError> block();
@@ -89,11 +90,16 @@ class LineReader
     /// Appends the next block to the buffer, or notes the end of the input.
     [[nodiscard]] std::expected<void, ReadError> fill();
 
+    /// Reads no more than the size allows.
     /// @return How many bytes were read into the @p size bytes at @p into, 0 at the end of the input.
     [[nodiscard]] std::expected<std::size_t, ReadError> read(char* into, std::size_t size);
 
+    /// As read(), without looking at the size.
+    [[nodiscard]] std::expected<std::size_t, ReadError> readSource(char* into, std::size_t size);
+
     std::variant<core::platform::NativeHandle, std::istream*> _source;
     std::function<bool()> const* _stop;
+    std::optional<std::uintmax_t> _left; ///< How many bytes may still be read; nothing means all.
     std::string _buffer;
     std::size_t _position = 0; ///< Where the part of the buffer starts that was not given out yet.
     bool _isAtEnd = false;     ///< The input has ended, but the caller was not told so yet.

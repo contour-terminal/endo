@@ -13,6 +13,7 @@
 
 #include <commands/Commands.hpp>
 #include <commands/GrepCommand.hpp>
+#include <commands/InputFile.hpp>
 #include <commands/Rendering.hpp>
 #include <commands/StopCheck.hpp>
 
@@ -174,18 +175,18 @@ int runGrep(Context& context, std::span<std::string const> arguments)
         if (options.skipBinary && grep::isBinaryFile(context.files, path))
             continue;
         auto const name = core::platform::normalizePath(path);
-        auto const stream = context.files.openRead(path);
-        if (!stream)
+        auto const opened = InputFile::open(context, path.string());
+        if (!opened)
         {
             if (!options.suppressErrors)
-                context.error(std::format("grep: {}: {}", name, stream.error()));
+                context.error(std::format("grep: {}: {}", name, opened.error()));
             hasError = true;
             continue;
         }
 
-        auto reader = LineReader { **stream, context.stop };
         auto search = grep::LineSearch { *regex, options, name, showFilename, render, writer };
-        if (auto const searched = searchAll(reader, search, stop, CarriageReturn::Drop); !searched)
+        if (auto const searched = searchAll((*opened)->lines(), search, stop, CarriageReturn::Drop);
+            !searched)
         {
             if (searched.error() == ReadError::Stopped)
                 return StoppedExitCode;

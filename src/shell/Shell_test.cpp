@@ -1079,6 +1079,10 @@ TEST_CASE("shell.builtin.head_ends_an_endless_program")
     TestShell shell;
     CHECK(escape(shell("yes | head -n 3").output()) == escape("y\ny\ny\n"));
     CHECK(shell.exitCode == 0);
+
+    // What the programs in front end with counts only if everything they wrote was read.
+    CHECK(TestShell()("sh -c 'seq 100000; exit 3' | awk 1 | head -n 1").exitCode == 0);
+    CHECK(TestShell()("false | head -n 1").exitCode == 1);
 }
 
 TEST_CASE("shell.builtin.grep_sigint_returns_130")
