@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -326,6 +328,58 @@ TEST_CASE("Lowering: the top level")
     });
 }
 
+TEST_CASE("Lowering: less usual programs have valid trees")
+{
+    auto const sources = std::to_array<std::string_view>({
+        "let f (o: option<i64>) (g: i64 -> option<i64>) = o.bind g",
+        "let f (o: option<i64>): (i64 -> option<i64>) -> option<i64> = o.bind",
+        "let f (n: i64) (o: option<i64>) (g: i64 -> i64 -> option<i64>) = o.bind (g (n + 1))",
+        "let all (a: i64) ...xs = a + sum xs\nlet g = all\nprintln (all 1)\nprintln (all 1 2 3)",
+        "let f (n: i64) =\n    let count ...xs = n + length xs\n    count 1 2 + count \"a\"",
+        "let pick (n: i64) = fun (x: i64) -> x + n\nlet g = pick 1 >> pick 2 << pick 3\nprintln (g 1)",
+        "let f (n: i64) = (fun x -> x + n) >> (_ * n)",
+        "let f (g: i64 -> i64) (n: i64) = n |> (g >> g) |> g",
+        "let pick (n: i64) = fun (x: i64) -> x + n\nprintln (5 |> pick 1)\nprintln (pick 2 |> (fun g -> g "
+        "1))",
+        "let _ = 5\nlet () = println 1\nlet f () =\n    let _ = 6\n    let () = println 2\n    ()\nf ()",
+        "let f (p: ((i64, str), bool)) =\n    let ((a, _), c) = p\n    (a, c)",
+        "let ((a, b), _) = ((1, 2), 3)\nlet f x = a + b + x",
+        "let export NAME = \"x\"",
+        "for ((a, b), c) in [((1, 2), 3)] do println (a + b + c)",
+        "for i in (1..3) do println i",
+        "let f (n: i64) =\n    let rec a x = if n > 0 then b [x] else 0\n    and b (y: list<i64>) = length "
+        "y\n    a n",
+        "let f (n: i64) =\n    let rec a x (y: i64) = if y > 0 then a x (y - 1) else x\n    (a n 1, a \"s\" "
+        "2)",
+        "let f (n: i64) =\n    let outer x =\n        let inner y = (x, y)\n        (inner 1, inner \"a\")\n"
+        "    (outer n, outer true)",
+        "let f (n: i64) =\n    let empty = []\n    (n :: empty, \"a\" :: empty)",
+        "let f (n: i64) =\n    let same x = x\n    let g = fun () -> same n\n    g ()",
+        "let f (xs: list<i64>) = xs |> map (fun x -> xs |> map (fun y -> x + y))",
+        "let f (x: 'a) (g: 'a -> 'b) = [x] |> map g",
+        "let g: str -> unit = println\nlet x = map toText [1]",
+        "let f (n: i64) = let a = n in let b = a + 1 in a * b",
+        "let f n = { println n; println n }",
+        "let f (n: i64) =\n    if n > 1 then println 1\n    elif n > 0 then println 2\n    println 3",
+        "type Port = i64 where self > 0\nlet p = Port 80\nlet ps = map Port [1; 2]",
+        "let f (n: i64): i64 =\n    while true do\n        let a = n\n    n",
+        "let f (n: i64) =\n    for i in 1..n do\n        assert i > 0",
+        "let f (t: (i64, (str, bool))) = t.snd.fst",
+        "println $\"{1 + 2} and {[1; 2]}{(1, true)}\"",
+        "let f (x: 'a) =\n    let g (y: 'a) = [x; y]\n    g x",
+    });
+    for (auto const source: sources)
+    {
+        CAPTURE(source);
+        auto const result = lowered(source);
+        auto const reported = messages(result.diagnostics);
+        CAPTURE(reported);
+        CHECK(reported.empty());
+        if (result.tree)
+            CHECK(mistakesOf(*result.tree).empty());
+    }
+}
+
 TEST_CASE("Lowering: what is not supported yet is reported once")
 {
     auto const samples = std::to_array<std::string_view>({
@@ -430,5 +484,31 @@ TEST_CASE("Lowering: long files and long lists")
     {
         auto const source = std::format("let x = {}1{}", std::string(200, '('), std::string(200, ')'));
         CHECK(shapeOf(source).contains("(initTopLevel 0 (int 1))"));
+    }
+}
+
+/// Writes the tree of every program of tests-strict/ that has one, with what it prints, into the folder that
+/// the environment variable ENDO_WRITE_TREES_TO names. Put into tests-trees/, test-endo-codegen runs them.
+TEST_CASE("Lowering: write the trees of the corpus", "[.][write-trees]")
+{
+    auto const* const folder = std::getenv("ENDO_WRITE_TREES_TO");
+    if (folder == nullptr)
+        SKIP("ENDO_WRITE_TREES_TO is not set");
+    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+    {
+        if (program.source.contains("# expect-") || program.source.contains("# skip:"))
+            continue;
+        auto const result =
+            lowered(program.source, std::filesystem::path { program.name }.filename().string());
+        if (!result.tree)
+            continue;
+        auto text = std::string {};
+        for (auto const& line: syntax::testing::valuesOf(program, "# expect:"))
+            text += std::format("; expect: {}\n", line);
+        auto name = "corpus-" + program.name.substr(0, program.name.rfind('.'));
+        std::ranges::replace(name, '/', '-');
+        auto file = std::ofstream { std::filesystem::path { folder } / (name + ".tree"), std::ios::binary };
+        file << text << typedtree::toText(*result.tree);
+        CHECK(file.good());
     }
 }
