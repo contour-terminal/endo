@@ -1,12 +1,16 @@
 # The built-in commands, and what running commands needs. Knows neither the language nor the shell.
 
 add_library(endo-commands STATIC
+    BuiltinProcess.cpp
+    BuiltinProcess.hpp
     Cat.cpp
     CatRenderMode.hpp
     CommandError.hpp
     Commands.hpp
     Context.cpp
     Context.hpp
+    Endings.cpp
+    Endings.hpp
     Files.cpp
     Find.cpp
     FindExpression.cpp
@@ -19,8 +23,12 @@ add_library(endo-commands STATIC
     InlineArgParser.hpp
     InputFile.cpp
     InputFile.hpp
+    JobPlan.hpp
+    Jobs.cpp
+    Jobs.hpp
     KillCommand.cpp
     KillCommand.hpp
+    NativeTerminal.hpp
     Opening.cpp
     Opening.hpp
     Patterns.cpp
@@ -55,9 +63,9 @@ add_library(endo-commands STATIC
     Words.hpp
 )
 if(WIN32)
-    target_sources(endo-commands PRIVATE windows/PipeSupport.cpp)
+    target_sources(endo-commands PRIVATE windows/NativeTerminal.cpp windows/PipeSupport.cpp)
 else()
-    target_sources(endo-commands PRIVATE posix/PipeSupport.cpp)
+    target_sources(endo-commands PRIVATE posix/NativeTerminal.cpp posix/PipeSupport.cpp)
 endif()
 target_include_directories(endo-commands PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-commands PUBLIC endo-platform core::base core::platform core::tui
@@ -72,6 +80,15 @@ if(ENDO_TESTING)
     enable_sanitizers(endo-test-program)
     enable_clang_tidy(endo-test-program)
 
+    # A small shell for the tests of jobs. Runs built-in commands in processes of its own, as endo does.
+    add_executable(endo-test-shell TestShell.cpp)
+    target_link_libraries(endo-test-shell endo-commands)
+    target_compile_definitions(endo-test-shell
+        PRIVATE ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>")
+    enable_windows_manifest(endo-test-shell)
+    enable_sanitizers(endo-test-shell)
+    enable_clang_tidy(endo-test-shell)
+
     add_executable(test-endo-commands
         test_main.cpp
         CatRenderMode_test.cpp
@@ -79,6 +96,7 @@ if(ENDO_TESTING)
         FindExpression_test.cpp
         GrepCommand_test.cpp
         InlineArgParser_test.cpp
+        Jobs_test.cpp
         Patterns_test.cpp
         PgrepCommand_test.cpp
         PidofCommand_test.cpp
@@ -94,8 +112,9 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-commands endo-commands core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-commands
-        PRIVATE ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>")
-    add_dependencies(test-endo-commands endo-test-program)
+        PRIVATE ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
+                ENDO_TEST_SHELL="$<TARGET_FILE:endo-test-shell>")
+    add_dependencies(test-endo-commands endo-test-program endo-test-shell)
     add_test(NAME test-endo-commands COMMAND test-endo-commands)
     enable_windows_manifest(test-endo-commands)
     enable_sanitizers(test-endo-commands)

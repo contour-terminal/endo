@@ -35,8 +35,17 @@
     #ifndef SIGCONT
         #define SIGCONT 18
     #endif
+    #ifndef SIGSTOP
+        #define SIGSTOP 19
+    #endif
     #ifndef SIGTSTP
         #define SIGTSTP 20
+    #endif
+    #ifndef SIGTTIN
+        #define SIGTTIN 21
+    #endif
+    #ifndef SIGTTOU
+        #define SIGTTOU 22
     #endif
 #else
     #include <sys/types.h>

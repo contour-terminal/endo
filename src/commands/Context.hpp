@@ -9,6 +9,7 @@
 #include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string_view>
@@ -34,13 +35,20 @@ struct TerminalProperties
     std::function<bool()> sixel;  ///< Whether it shows Sixel pictures. May ask the terminal; empty means no.
 };
 
-/// What today's shell has to know about the programs a command deals with.
+/// What a command and the owner of the jobs have to tell each other.
 struct ShellHooks
 {
     /// Gives the process group of the job with this number, or nothing if there is no such job.
     std::function<std::optional<core::platform::ProcessId>(int job)> jobGroup;
     /// Called when a program that the command started has ended, with the exit code the command makes of it.
     std::function<void(platform::WaitResult const& result, int exitCode)> childEnded;
+};
+
+/// In which process group a command starts programs.
+enum class ChildGroup : std::uint8_t
+{
+    Own,    ///< In a new one, so the command has to pass on Ctrl-C.
+    Shared, ///< In the one of the command. For a command that is part of a job: keys and signals reach both.
 };
 
 /// What a command works with. One per running command; what it refers to may be shared between threads.
@@ -64,10 +72,12 @@ struct Context
     /// Whether the command has to end soon. For a command that runs a program (`spawnsChild`) it says yes
     /// only once for each Ctrl-C, since every press is passed on to the program.
     std::function<bool()> const& stop;
-    ShellHooks const* shell = nullptr; ///< Only today's shell sets them.
+    ShellHooks const* shell = nullptr; ///< Set where there are jobs.
     /// The variables of the process, the same as @ref environment. Only `cd` sets some, and it fails without
     /// them.
     core::platform::ProcessEnvironment* variablesToChange = nullptr;
+
+    ChildGroup childGroup = ChildGroup::Own; ///< Where `timeout` starts its program.
 
     /// What the last write() ended with, for whoever runs the command: writing to a pipe that nobody reads
     /// any more is no failure, a full disk is one.

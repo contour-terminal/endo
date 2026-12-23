@@ -71,6 +71,9 @@ struct CommandDescription
     /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
     /// entirely inside endo, where the block cannot reach.
     bool spawnsChild = false;
+    /// Whether the command changes something of the process it runs in, as `cd` does. It has no effect in a
+    /// process of its own, so it never gets one.
+    bool changesProcess = false;
     Availability availability = Availability::Everywhere; ///< Where it can be used.
 };
 

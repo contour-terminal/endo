@@ -26,6 +26,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -37,6 +38,7 @@
 #include <variant>
 #include <vector>
 
+#include <commands/Jobs.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/SystemText.hpp>
 #include <platform/Pipe.hpp>
@@ -207,6 +209,8 @@ class Fixture
             .closedPipeRule = closedPipeRule,
             .captureLimit = captureLimit,
             .takeInterrupt = takeInterrupt,
+            .noteInterrupt = noteInterrupt,
+            .jobs = jobs,
         };
         if (startThread)
             services.startThread = startThread;
@@ -234,6 +238,8 @@ class Fixture
     std::function<Interrupt()> takeInterrupt = [] {
         return Interrupt::None;
     };
+    std::function<void()> noteInterrupt;
+    Jobs* jobs = nullptr; ///< Without them, as in a script.
     /// Called in the thread of each built-in command before it runs.
     std::function<void()> beforeCommand = [] {
     };
@@ -698,4 +704,49 @@ TEST_CASE("commands.Pipeline.interrupt.abandon")
     auto const start = std::chrono::steady_clock::now();
     CHECK(fixture.run({ program({ "wait", "4000" }), command("cat") }) == "abandoned");
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 3 });
+}
+
+TEST_CASE("commands.Pipeline.interrupt.job")
+{
+    // Only the job sees the key, so endo notes it when a stage was ended by it. The answer is that of any
+    // other press: during cleanup a warning first, and the program goes on.
+    class NoTerminal final: public JobTerminal
+    {
+      public:
+        [[nodiscard]] NativeHandle handle() const override { return core::platform::InvalidHandle; }
+
+        void giveTo(core::platform::ProcessId /*group*/) override {}
+
+        void takeBack() override {}
+
+        [[nodiscard]] std::unique_ptr<TerminalMode> mode() const override { return nullptr; }
+
+        void setMode(TerminalMode const& /*mode*/) override {}
+    };
+
+    // The thread that waits can end later than this test.
+    static auto manager = endo::platform::testing::MockProcessManager {};
+    manager.onSpawn([](auto const&) { return core::platform::ProcessId { 1 }; });
+    manager.onWait([](auto, auto) {
+        return endo::platform::WaitResult { .exitCode = 130, .signaled = true, .signal = 2 };
+    });
+    auto fixture = Fixture {};
+    auto terminal = NoTerminal {};
+    auto jobs = Jobs { manager, &terminal };
+    auto noted = 0;
+    fixture.jobs = &jobs;
+    fixture.noteInterrupt = [&] {
+        ++noted;
+    };
+    for (auto const& [answer, expected]: { std::pair { Interrupt::Noted, "stopped" },
+                                           std::pair { Interrupt::None, "130: 'P' was ended by signal 2" },
+                                           std::pair { Interrupt::Abandon, "abandoned" } })
+    {
+        noted = 0;
+        fixture.takeInterrupt = [&noted, answer] {
+            return noted != 0 ? answer : Interrupt::None;
+        };
+        CHECK(fixture.run({ program({ "x" }) }, OutputMode::Print) == expected);
+        CHECK(noted == 1);
+    }
 }

@@ -600,7 +600,7 @@ namespace
 
 int runTimeout(Context& context, std::span<std::string const> arguments)
 {
-    auto const options = timeout::parseTimeoutArgs(arguments.subspan(1));
+    auto options = timeout::parseTimeoutArgs(arguments.subspan(1));
     if (!options)
     {
         context.error(options.error());
@@ -608,6 +608,8 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
     }
     if (options->showHelp)
         return renderHelp(context, TimeoutHelp);
+    if (context.childGroup == ChildGroup::Shared)
+        options->foreground = true;
 
     auto const process = startProgram(context, *options);
     if (!process)

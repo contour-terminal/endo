@@ -214,7 +214,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         // SIGTTOU: Background process writing to terminal
         // SIGPIPE: Writing to a pipe that nobody reads, which ends the programs in front of `| head`
         signal(SIGINT, SIG_DFL);
-        signal(SIGTSTP, SIG_DFL);
+        signal(SIGTSTP, config.suspendKey == SuspendKey::Ignored ? SIG_IGN : SIG_DFL);
         signal(SIGTTIN, SIG_DFL);
         signal(SIGTTOU, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
