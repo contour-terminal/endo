@@ -782,6 +782,14 @@ namespace
         }
         if (!started)
             return started.error();
+        auto const lacksReader = [&] {
+            // Programs that nobody waits for any more can still note how they end.
+            auto const lock = std::scoped_lock { _state->mutex };
+            return std::ranges::any_of(_state->endings,
+                                       [](auto const& ending) { return ending && ending->lacksReader; });
+        }();
+        if (lacksReader && _services->readerIsGone)
+            _services->readerIsGone();
         return stopped ? *std::move(stopped) : result();
     }
 
@@ -930,6 +938,9 @@ namespace
             }
             auto ending = endingOfCommand(stage, context, exitCode);
             ending.wasInterrupted = wasInterrupted(platform::WaitResult { .exitCode = exitCode });
+            ending.lacksReader =
+                _pipeline->mode == OutputMode::Print && !stage.writesToPipe
+                && outcomeOf(context.written, stage.isOutputConnected) == WriteOutcome::NotNeeded;
             ending.hasReadInput = stage.isInputConnected && context.reader && context.reader->hasEnded();
             return ending;
         }

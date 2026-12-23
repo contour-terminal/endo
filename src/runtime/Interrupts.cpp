@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <tuple>
+
 #include <runtime/Interrupts.hpp>
 
 namespace endo::runtime
@@ -7,12 +9,39 @@ namespace endo::runtime
 void Interrupts::startProgram(std::optional<std::chrono::milliseconds> limit) noexcept
 {
     _state = State::NotWarned;
+    _reader = Reader::Present;
     _reason = Reason::None;
     _deadline = limit.transform([this](auto duration) { return _clock->now() + duration; });
     _isDeadlineOfCleanup = false;
 }
 
 InterruptAnswer Interrupts::answer(InterruptPhase phase) noexcept
+{
+    auto const answer = answerForCommand(phase);
+    return answer != InterruptAnswer::GoOn ? answer : answerReader(phase);
+}
+
+InterruptAnswer Interrupts::answerReader(InterruptPhase phase) noexcept
+{
+    if (_reader != Reader::Gone)
+        return InterruptAnswer::GoOn;
+
+    switch (phase)
+    {
+        case InterruptPhase::Running:
+            // Stays so until the program is really ending: what asked may have finished anyway. An earlier
+            // press did not end the program, as it is still running, so it was meant for a command.
+            _reason = Reason::NobodyReads;
+            return InterruptAnswer::Cancel;
+        case InterruptPhase::UnwindingStart: _reader = Reader::Done; return InterruptAnswer::GoOn;
+        case InterruptPhase::Cleanup: break;
+    }
+    _reader = Reader::Done;
+    note(Reason::NobodyReads);
+    return InterruptAnswer::StopAfterCleanup;
+}
+
+InterruptAnswer Interrupts::answerForCommand(InterruptPhase phase) noexcept
 {
     auto const answer = _host->takeInterrupt() == CtrlC::Pressed ? answerPress(phase) : InterruptAnswer::GoOn;
     return answer == InterruptAnswer::GoOn && _deadline ? answerTime(phase) : answer;
@@ -36,7 +65,7 @@ InterruptAnswer Interrupts::answerPress(InterruptPhase phase) noexcept
     _state = State::Warned;
     // A program with a limit has no terminal that could show it, and ends soon in any case.
     if (!_deadline)
-        _host->write(Stream::Error, Warning);
+        std::ignore = _host->write(Stream::Error, Warning);
     return InterruptAnswer::StopAfterCleanup;
 }
 

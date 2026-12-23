@@ -3,6 +3,7 @@
 #include <shell/SixelCapability.hpp>
 #include <shell/TTY.hpp>
 #include <shell/engine/Engine.hpp>
+#include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <http/HttpClient.hpp>
 
@@ -16,6 +17,7 @@
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 #include <core/tui/TerminalChannel.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,9 +25,13 @@
 #include <filesystem>
 #include <memory>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
@@ -33,6 +39,7 @@
 #include <platform/InstallPaths.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
+#include <platform/Streams.hpp>
 #include <platform/SystemInformation.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
@@ -49,24 +56,68 @@ namespace
     /// The exit code of a program that Ctrl-C ended.
     constexpr auto CancelledExitCode = 130;
 
-    /// Lets a program use the standard streams of this process.
+    /// The exit code of a program that was stopped because nobody reads its output: that of one that ended
+    /// by `SIGPIPE`.
+    constexpr auto NobodyReadsExitCode = 141;
+
+    /// Lets a program use the standard streams of this process. Output for anything but a terminal is
+    /// collected and written in large pieces, but always before errors that come after it.
     class ProcessHost final: public runtime::Host
     {
       public:
-        void write(runtime::Stream stream, std::string_view text) noexcept override
+        /// @param streams Where to write to.
+        explicit ProcessHost(commands::StandardHandles const& streams):
+            _streams { streams }, _mostKept { core::platform::isTerminal(streams.output) ? 0 : MostKept }
         {
-            auto* const file = stream == runtime::Stream::Output ? stdout : stderr;
-            std::fwrite(text.data(), 1, text.size(), file);
+            _kept.reserve(_mostKept);
         }
 
-        void flush() noexcept override
+        ProcessHost(ProcessHost const&) = delete;
+        ProcessHost(ProcessHost&&) = delete;
+        ProcessHost& operator=(ProcessHost const&) = delete;
+        ProcessHost& operator=(ProcessHost&&) = delete;
+
+        ~ProcessHost() override { std::ignore = ProcessHost::flush(); }
+
+        [[nodiscard]] platform::WriteResult write(runtime::Stream stream,
+                                                  std::string_view text) noexcept override
         {
-            std::fflush(stdout);
-            std::fflush(stderr);
+            if (stream == runtime::Stream::Error)
+            {
+                auto const output = flush();
+                auto const errors = platform::writeAll(_streams.errors, text);
+                return output == platform::WriteResult::Closed ? output : errors;
+            }
+            if (text.size() <= _mostKept - _kept.size())
+            {
+                _kept += text;
+                return platform::WriteResult::Complete;
+            }
+            if (auto const result = flush(); result != platform::WriteResult::Complete)
+                return result;
+            if (text.size() > _mostKept)
+                return platform::writeAll(_streams.output, text);
+            _kept += text;
+            return platform::WriteResult::Complete;
+        }
+
+        [[nodiscard]] platform::WriteResult flush() noexcept override
+        {
+            auto const result = platform::writeAll(_streams.output, _kept);
+            _kept.clear();
+            return result;
         }
 
         /// Never reports a press: nothing catches Ctrl-C yet, so it ends the process at once.
         [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+
+      private:
+        /// How many bytes of output are kept at most.
+        static constexpr auto MostKept = std::size_t { 64 } * 1024;
+
+        commands::StandardHandles _streams;
+        std::size_t _mostKept; ///< How much is kept: nothing for a terminal.
+        std::string _kept;     ///< Output to be written. Has all of its memory from the start.
     };
 
 #if defined(_WIN32)
@@ -97,6 +148,13 @@ namespace
     class System
     {
       public:
+        /// @param arguments What the program was started with.
+        explicit System(std::vector<std::string> arguments): _arguments { std::move(arguments) }
+        {
+            // A new registry refuses only names that core::tui ships itself, and endo's is none of them.
+            std::ignore = _highlighters.registerLanguage(endoLanguageDefinition());
+        }
+
         /// What a session needs to run commands. It refers to this object.
         [[nodiscard]] commands::Services services()
         {
@@ -131,6 +189,7 @@ namespace
         [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
 
       private:
+        std::vector<std::string> _arguments;
         TTY& _tty = NativeTTY::instance();
         core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
         platform::ProcessManager& _processes = NativeProcessManager::instance();
@@ -165,7 +224,7 @@ namespace
             .conventions = runtime::natives::nativeSystemConventions(),
             .colors = core::platform::isTerminal(_tty.outputFd()) ? runtime::natives::Colors::Yes
                                                                   : runtime::natives::Colors::No,
-            .arguments = {},
+            .arguments = _arguments,
         } };
     };
 
@@ -197,6 +256,7 @@ namespace
                               },
                               [](runtime::Exited const& exited) { return exited.code; },
                               [](runtime::Cancelled const&) { return CancelledExitCode; },
+                              [](runtime::NobodyReads const&) { return NobodyReadsExitCode; },
                               // Only calls of kept functions end like this, not programs.
                               [](runtime::LimitReached const&) { return EXIT_FAILURE; },
                               [&](runtime::Abandoned const& abandoned) {
@@ -209,7 +269,7 @@ namespace
 
 } // namespace
 
-int runTreeFile(std::string_view path)
+int runTreeFile(std::string_view path, std::span<char const* const> arguments)
 {
     auto const fail = [](std::string_view message) {
         std::println(stderr, "endo: {}", message);
@@ -233,16 +293,18 @@ int runTreeFile(std::string_view path)
         return fail(module.error().message);
 
     commands::ignoreClosedPipes();
-    auto system = System {};
-    auto host = ProcessHost {};
+    auto system = System { { arguments.begin(), arguments.end() } };
     auto options = runtime::SessionOptions {};
     options.library = &system.library();
     options.commands.emplace(system.services());
+    auto host = ProcessHost { options.commands->standard };
     auto session = runtime::Session::create(options, host);
     if (!session)
         return fail(session.error());
 
     auto const ending = session->run(*std::move(module));
+    // What the program printed comes before why it failed.
+    std::ignore = host.flush();
     return ending ? report(path, *ending) : fail(ending.error());
 }
 

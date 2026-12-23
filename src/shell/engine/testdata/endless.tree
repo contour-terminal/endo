@@ -1,0 +1,15 @@
+; Prints for ever.
+(tree 3 "endless.endo" script
+  (types
+    (0 unit)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 2 0))
+    (4 bool))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (while 0 @1:1-2:16
+      (bool true 4 @1:7-1:11)
+      (callDirect (builtin "println") 0 @2:3-2:16 (typeArgs 1)
+        (string "y" 1 @2:11-2:14)))))

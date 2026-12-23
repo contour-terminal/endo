@@ -14,11 +14,13 @@
 #include <iterator>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/Streams.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
 
@@ -105,6 +107,50 @@ TEST_CASE("MockFileInfoProvider.basic", "[platform][mock]")
 
     auto const empty = fip.listDirectory("/nonexistent");
     CHECK(empty.empty());
+}
+
+TEST_CASE("ProcessManager.openFile_appends", "[platform]")
+{
+#if defined(_WIN32)
+    auto& manager = WindowsProcessManager::instance();
+#else
+    auto& manager = PosixProcessManager::instance();
+#endif
+    auto const directory = core::testing::ScopedTempDir { "endo_append" };
+    auto const path = directory / "file";
+    auto const write = [](core::platform::NativeHandle output, std::string_view text) {
+        CHECK(writeAll(output, text) == WriteResult::Complete);
+    };
+    auto const content = [&] {
+        auto file = std::ifstream { path, std::ios::binary };
+        return std::string { std::istreambuf_iterator<char> { file }, {} };
+    };
+
+    // Each write goes to the end, wherever the other handle has moved that.
+    std::ofstream { path, std::ios::binary } << "0";
+    auto const first = manager.openFile(path, O_WRONLY | O_CREAT | O_APPEND);
+    auto const second = manager.openFile(path, O_WRONLY | O_APPEND);
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    write(*first, "1");
+    write(*second, "2");
+    write(*first, "3");
+    write(*second, "4");
+    CHECK(content() == "01234");
+
+    for (auto const flags: { O_WRONLY | O_APPEND | O_TRUNC, O_WRONLY | O_APPEND | O_TRUNC | O_CREAT })
+    {
+        auto const truncating = manager.openFile(path, flags);
+        REQUIRE(truncating.has_value());
+        CHECK(content().empty());
+        write(*truncating, "5");
+        write(*second, "6");
+        write(*truncating, "7");
+        CHECK(content() == "567");
+        manager.closeHandle(*truncating);
+    }
+    manager.closeHandle(*first);
+    manager.closeHandle(*second);
 }
 
 #if !defined(_WIN32)

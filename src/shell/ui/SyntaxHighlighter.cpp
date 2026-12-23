@@ -12,6 +12,12 @@
     #pragma clang diagnostic pop
 #endif
 
+#include <algorithm>
+#include <cstddef>
+#include <ranges>
+#include <string_view>
+#include <utility>
+
 #include "SourceOffsetUtils.hpp"
 
 namespace endo
@@ -82,6 +88,25 @@ HighlightMap computeHighlightMap(std::string_view source)
     }
 
     return result;
+}
+
+core::tui::LanguageDefinition endoLanguageDefinition()
+{
+    return core::tui::LanguageDefinition {
+        .name = "endo",
+        .extensions = { ".endo" },
+        .fenceTags = { "endo" },
+        .highlight = [](std::string_view line, core::tui::HighlightState /*state*/)
+            -> std::pair<core::tui::HighlightMap, core::tui::HighlightState> {
+            auto const endoMap = computeHighlightMap(line);
+            auto map = core::tui::HighlightMap(line.size(), core::tui::HighlightCategory::Default);
+            std::ranges::transform(
+                std::views::take(endoMap, static_cast<std::ptrdiff_t>(map.size())),
+                map.begin(),
+                [](TokenCategory it) { return static_cast<core::tui::HighlightCategory>(it); });
+            return { std::move(map), core::tui::HighlightState::Normal };
+        },
+    };
 }
 
 } // namespace endo

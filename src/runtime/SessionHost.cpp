@@ -11,18 +11,18 @@ SessionHost::SessionHost(Host& host): _host { &host }
     _errors.reserve(commands::CollectedErrorsLimit);
 }
 
-void SessionHost::write(Stream stream, std::string_view text) noexcept
+platform::WriteResult SessionHost::write(Stream stream, std::string_view text) noexcept
 {
     if (_mode == Mode::Connected)
-        _host->write(stream, text);
-    else if (stream == Stream::Error)
+        return _host->write(stream, text);
+    if (stream == Stream::Error)
         commands::appendErrors(_errors, text);
+    return platform::WriteResult::Complete;
 }
 
-void SessionHost::flush() noexcept
+platform::WriteResult SessionHost::flush() noexcept
 {
-    if (_mode == Mode::Connected)
-        _host->flush();
+    return _mode == Mode::Connected ? _host->flush() : platform::WriteResult::Complete;
 }
 
 void SessionHost::setMode(Mode mode) noexcept
