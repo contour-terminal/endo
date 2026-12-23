@@ -2,14 +2,18 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <format>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <variant>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
+#include <frontend/syntax/PromptRest.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
 
@@ -356,5 +360,51 @@ TEST_CASE("In a file, '<<' stays an error", "[frontend][prompt][here]")
         auto const result = syntax::testing::parsed(source);
         REQUIRE(result.diagnostics.size() == 1);
         CHECK(result.diagnostics.front().message.contains("only available at the prompt"));
+    }
+}
+
+TEST_CASE("HereDocument: all readers of a source agree on where a text ends", "[frontend][prompt][here]")
+{
+    // The line with the operators, the lines of their texts, and whether these are complete.
+    struct Case
+    {
+        std::string_view line;
+        std::string_view texts;
+        bool isClosed;
+    };
+
+    for (auto const& [line, texts, isClosed]: std::initializer_list<Case> {
+             { "cat <<X", "a\nX", true },
+             { "cat <<-X", "\ta\n\t\tX", true },
+             { "cat <<-X", "a\n  X", false },
+             { "cat <<'X Y'", "a\\\nX Y", true },
+             { "cat <<\"X\"", "$a\nX\r", true },
+             { "cat <<X", "a\\\nX", false },
+             { "cat <<A <<B", "a\nA\nb\nB", true },
+             { "cat <<A; cat <<B", "A\nb", false },
+             { "cat <<A && cat <<B", "a\nA\nb", false },
+             { "cat <<X", "x\n X\nX ", false },
+             { "cat <<E\"O\"F", "E\nEOF", true },
+             { "cat << X", "", false },
+         })
+    {
+        CAPTURE(line, texts);
+        auto const source = std::format("{}\n{}", line, texts);
+        auto const delimiters = hereDelimitersIn(line);
+        REQUIRE_FALSE(delimiters.empty());
+        CHECK(hereTextsLength(texts, delimiters).has_value() == isClosed);
+        // What reads the rest of a refused line.
+        CHECK(isOpenAtEnd(source) != isClosed);
+        // What says which line is the last one of code.
+        if (isClosed)
+            CHECK(lastLineOfCode(source + "\necho").text == "echo");
+        // The lines of a text are no code, whether it ends or not.
+        CHECK(lastLineOfCode(source).text == line);
+    }
+    for (std::string_view const line: { "echo $((1 << 2))", "cat <<<X", "a <<2" })
+    {
+        CAPTURE(line);
+        CHECK(hereDelimitersIn(line).empty());
+        CHECK_FALSE(isOpenAtEnd(line));
     }
 }

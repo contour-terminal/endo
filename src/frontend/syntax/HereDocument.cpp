@@ -16,30 +16,75 @@
 namespace endo::frontend::syntax
 {
 
+namespace
+{
+    /// The end word of a here-document, as other shells read it.
+    struct EndWord
+    {
+        std::string text;       ///< Without quotes and `\`.
+        std::size_t length = 0; ///< The bytes of the word in the source.
+        bool isQuoted = false;  ///< Whether it has quotes or a `\`, so that nothing is replaced.
+        bool isAllowed = false; ///< Whether the language has this form.
+    };
+
+    /// @param rest The source from the word on, up to the end of the line.
+    [[nodiscard]] EndWord readEndWord(std::string_view rest)
+    {
+        constexpr auto Ends = std::string_view { " \t\r\n;|&<>()" };
+        auto word = EndWord {};
+        while (word.length < rest.size() && !Ends.contains(rest[word.length]))
+        {
+            auto const character = rest[word.length++];
+            auto const isQuote = character == '"' || character == '\'';
+            if (!isQuote && character != '\\')
+            {
+                word.text += character;
+                continue;
+            }
+            word.isQuoted = true;
+            auto const inside = rest.substr(word.length);
+            auto const size = isQuote ? std::min(inside.find(character), inside.size())
+                                      : std::min(inside.size(), std::size_t { 1 });
+            word.text += inside.substr(0, size);
+            word.length = std::min(word.length + size + (isQuote ? 1 : 0), rest.size());
+        }
+        auto const written = rest.substr(0, word.length);
+        auto const isWhole = written.size() > 2 && (written.front() == '"' || written.front() == '\'')
+                             && written.find(written.front(), 1) == written.size() - 1;
+        word.isAllowed = !word.text.empty() && !isDigit(word.text.front())
+                         && (isWhole || written.find_first_of("\\$`\"'") == std::string_view::npos);
+        return word;
+    }
+
+    [[nodiscard]] HereDelimiter delimiterOf(EndWord word, TabHandling tabs)
+    {
+        return { .text = std::move(word.text),
+                 .expansion = word.isQuoted ? HereExpansion::Literal : HereExpansion::Expanded,
+                 .tabs = tabs };
+    }
+} // namespace
+
 std::optional<std::pair<HereDelimiter, std::size_t>> readHereDelimiter(std::string_view rest,
                                                                        TabHandling tabs)
 {
-    if (rest.starts_with('"') || rest.starts_with('\''))
-    {
-        auto const end = rest.find(rest.front(), 1);
-        if (end == std::string_view::npos || end == 1)
-            return std::nullopt;
-        return std::pair {
-            HereDelimiter {
-                .text = std::string { rest.substr(1, end - 1) },
-                .expansion = HereExpansion::Literal,
-                .tabs = tabs,
-            },
-            end + 1,
-        };
-    }
-    auto const word = rest.substr(0, rest.find_first_of(" \t\r;|&<>()\"'"));
-    if (word.empty() || word.find_first_of("\\$`") != std::string_view::npos)
+    auto word = readEndWord(rest);
+    if (!word.isAllowed)
         return std::nullopt;
-    return std::pair {
-        HereDelimiter { .text = std::string { word }, .expansion = HereExpansion::Expanded, .tabs = tabs },
-        word.size(),
-    };
+    auto const length = word.length;
+    return std::pair { delimiterOf(std::move(word), tabs), length };
+}
+
+HereOperator readHereOperator(std::string_view text)
+{
+    auto const line = text.substr(0, text.find('\n'));
+    auto const tabs = line.starts_with("<<-") ? TabHandling::Remove : TabHandling::Keep;
+    auto const operation = std::size_t { tabs == TabHandling::Remove ? 3U : 2U };
+    auto const start = std::min(line.find_first_not_of(" \t", operation), line.size());
+    auto word = readEndWord(line.substr(start));
+    if (word.length == 0 || isDigit(word.text.empty() ? '\0' : word.text.front()))
+        return { .length = operation, .delimiter = std::nullopt };
+    auto const length = start + word.length;
+    return { .length = length, .delimiter = delimiterOf(std::move(word), tabs) };
 }
 
 namespace
@@ -58,10 +103,10 @@ namespace
     }
 
     /// @return The index of the line behind the one with the end word of a here-document whose text starts in
-    ///         the line `body`; the number of lines if the word does not come.
-    [[nodiscard]] std::size_t lineBehindHereText(std::span<std::string_view const> lines,
-                                                 std::size_t body,
-                                                 HereDelimiter const& delimiter)
+    ///         the line `body`; nothing if the word does not come.
+    [[nodiscard]] std::optional<std::size_t> lineBehindHereText(std::span<std::string_view const> lines,
+                                                                std::size_t body,
+                                                                HereDelimiter const& delimiter)
     {
         for (auto const index: std::views::iota(std::min(body, lines.size()), lines.size()))
         {
@@ -73,7 +118,7 @@ namespace
             if (!isJoined && text == delimiter.text)
                 return index + 1;
         }
-        return lines.size();
+        return std::nullopt;
     }
 
     /// A line of code, which goes on behind each `\`.
@@ -108,7 +153,7 @@ SourceLine lastLineOfCode(std::string_view source)
         last = logical.next - 1;
         next = logical.next;
         for (auto const& delimiter: hereDelimitersIn(logical.text))
-            next = lineBehindHereText(lines, next, delimiter);
+            next = lineBehindHereText(lines, next, delimiter).value_or(lines.size());
     }
     return { .number = static_cast<uint32_t>(last + 1), .text = lines.empty() ? source : lines[last] };
 }
@@ -137,7 +182,7 @@ std::string withoutHereTexts(std::string_view source,
             next >= line ? source.substr(first, offset - first) : std::string_view { logical.text };
         for (auto const& delimiter: hereDelimitersIn(front))
         {
-            auto const end = lineBehindHereText(lines, next, delimiter);
+            auto const end = lineBehindHereText(lines, next, delimiter).value_or(lines.size());
             for (auto const index:
                  std::views::iota(std::max<std::size_t>(next, line), std::max<std::size_t>(end, line)))
                 isTaken[index] = true;
@@ -160,10 +205,13 @@ std::optional<std::size_t> hereTextsLength(std::string_view below, std::span<Her
     auto const lines = linesOf(below);
     auto next = std::size_t { 0 };
     for (auto const& delimiter: delimiters)
-        next = lineBehindHereText(lines, next, delimiter);
-    if (next >= lines.size())
-        return std::nullopt;
-    return static_cast<std::size_t>(lines[next].data() - below.data());
+    {
+        auto const behind = lineBehindHereText(lines, next, delimiter);
+        if (!behind)
+            return std::nullopt;
+        next = *behind;
+    }
+    return next < lines.size() ? static_cast<std::size_t>(lines[next].data() - below.data()) : below.size();
 }
 
 std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)
@@ -183,13 +231,10 @@ std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)
             line.remove_prefix(3);
             continue;
         }
-        auto const tabs = line.starts_with("<<-") ? TabHandling::Remove : TabHandling::Keep;
-        line = withoutBlanks(line.substr(tabs == TabHandling::Remove ? 3 : 2));
-        if (auto delimiter = readHereDelimiter(line, tabs))
-        {
-            line.remove_prefix(delimiter->second);
-            delimiters.push_back(std::move(delimiter->first));
-        }
+        auto operation = readHereOperator(line);
+        line.remove_prefix(operation.length);
+        if (operation.delimiter)
+            delimiters.push_back(std::move(*operation.delimiter));
     }
 }
 

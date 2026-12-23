@@ -46,9 +46,30 @@ struct HereDelimiter
 
 /// @param rest The source from the delimiter on, up to the end of the line.
 /// @param tabs What the operator in front of it says about tabs.
-/// @return The delimiter and the number of bytes that it takes; nothing if it is none.
+/// @return The delimiter and the number of bytes that it takes; nothing if the language has no such one:
+///         only a whole word can have quotes, and `\`, `$` and backticks need them.
 [[nodiscard]] std::optional<std::pair<HereDelimiter, std::size_t>> readHereDelimiter(std::string_view rest,
                                                                                      TabHandling tabs);
+
+/// What stands at a `<<` or `<<-`.
+struct HereOperator
+{
+    std::size_t length = 0; ///< The bytes of the operator and its word.
+    /// The word as other shells read it, also where readHereDelimiter() refuses it, since the lines behind
+    /// such a mistake are text all the same. Nothing if no word follows, or a number, as in `1 << 2`.
+    std::optional<HereDelimiter> delimiter;
+};
+
+/// @param text The source from the operator on, which is not `<<<`.
+[[nodiscard]] HereOperator readHereOperator(std::string_view text);
+
+/// Where the lines of here-documents end. All readers of a source ask here, so that they agree.
+/// @param below The source behind the line that starts them.
+/// @param delimiters Theirs, in order.
+/// @return How many bytes their lines take, with the line break behind the last end word if there is one;
+///         nothing if an end word does not come.
+[[nodiscard]] std::optional<std::size_t> hereTextsLength(std::string_view below,
+                                                         std::span<HereDelimiter const> delimiters);
 
 /// What stands for a line of a here-document that belongs to a command in front of the part that is read, see
 /// sourceFrom(). It is a comment, so it is passed over where no here-document takes it, and hardly a line of
@@ -77,13 +98,6 @@ struct SourceLine
 /// @param source A typed input.
 /// @return Its last line that is no line of a here-document.
 [[nodiscard]] SourceLine lastLineOfCode(std::string_view source);
-
-/// @param below The source behind the line that starts the here-documents.
-/// @param delimiters Theirs, in order; not empty.
-/// @return How many bytes their lines take, up to and including the line break behind the last end word;
-///         nothing if nothing follows that word.
-[[nodiscard]] std::optional<std::size_t> hereTextsLength(std::string_view below,
-                                                         std::span<HereDelimiter const> delimiters);
 
 /// The delimiters of the here-documents that a line starts, to pass over their lines before the line is
 /// read.
