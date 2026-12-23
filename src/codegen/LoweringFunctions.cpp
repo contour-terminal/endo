@@ -123,6 +123,10 @@ namespace
 
         if (builtin->home == BuiltinHome::InPlace)
             return builtinInPlace(builtin->name)(lowering, expr);
+        if (builtin->home == BuiltinHome::Library)
+            return importFunction(module, *builtin, *used, position).and_then([&](CallTarget const& target) {
+                return lowerCall(lowering, expr, position, target);
+            });
         return signatureOf(module, *used).and_then([&](CallTarget target) {
             if (builtin->home == BuiltinHome::Host)
                 return lowerHostCall(lowering, expr, builtin->name, target);
@@ -546,6 +550,13 @@ Lowered pushFunctionValue(Lowering& lowering,
         lowering.code().emit(GlobalGet, importFunctionValue(module, *import));
         return {};
     }
+    if (auto const* const reference = std::get_if<BuiltinRef>(&target))
+        if (auto const* const builtin = findBuiltin(reference->name);
+            builtin != nullptr && builtin->home == BuiltinHome::Library)
+        {
+            lowering.code().emit(GlobalGet, importFunctionValue(module, *builtin));
+            return {};
+        }
     return knownFunction(module, target, std::move(arguments), expr.type)
         .and_then(
             [&](KnownFunction const& function) { return module.functionValues().of(function, expr.range); })

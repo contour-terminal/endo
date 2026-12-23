@@ -110,13 +110,15 @@ namespace
         return std::holds_alternative<TypeVariable>(tree.types()[type]);
     }
 
-    /// Whether a built-in returns its result in generic form. One that is compiled in place is not called.
+    /// Whether a tail call of a built-in returns its result in generic form, as that of any import does. One
+    /// that is compiled in place is not called.
     bool returnsGeneric(Tree const& tree, BuiltinRef const& reference)
     {
         auto const* const used = tree.findUsedFunction(reference);
         auto const* const builtin = findBuiltin(reference.name);
         return used != nullptr && builtin != nullptr && builtin->home != BuiltinHome::InPlace
-               && isVariable(tree, uncurried(tree, used->type, used->arity).second);
+               && (builtin->home == BuiltinHome::Library
+                   || isVariable(tree, uncurried(tree, used->type, used->arity).second));
     }
 } // namespace
 
