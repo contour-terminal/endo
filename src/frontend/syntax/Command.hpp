@@ -29,7 +29,8 @@ enum class WordPartKind : uint8_t
     Home,         ///< `~` or `~user` at the start of the word, which stands for a home directory.
     Glob,         ///< `*`, `?` or `[…]`, which match the names of files.
     Braces,       ///< `{a,b}` or `{1..3}`, which make several words of one.
-    Quoted,       ///< `"text"` or `'text'`; nothing in it is special.
+    Quoted,       ///< `"text"` or `'text'`, or at the prompt a character behind a `\`; nothing in it is
+                  ///< special.
     Interpolated, ///< `$"…{expr}…"`, or `"…"` with expansions; nothing in its value is special.
     Expansion,    ///< Text that is known only when the command runs; `value` is an expression of type `str`.
 };
@@ -85,14 +86,16 @@ struct CommandArgument
 /// The ways to redirect input and output.
 enum class RedirectKind : uint8_t
 {
-    Input,         ///< `< file`
-    Output,        ///< `> file`
-    AppendOutput,  ///< `>> file`
-    Errors,        ///< `2> file`
-    AppendErrors,  ///< `2>> file`
-    Both,          ///< `&> file`
-    AppendBoth,    ///< `&>> file`
-    ErrorsToOutput ///< `2>&1`
+    Input,          ///< `< file`
+    Output,         ///< `> file`
+    AppendOutput,   ///< `>> file`
+    Errors,         ///< `2> file`
+    AppendErrors,   ///< `2>> file`
+    Both,           ///< `&> file`
+    AppendBoth,     ///< `&>> file`
+    ErrorsToOutput, ///< `2>&1`
+    OutputToErrors, ///< `>&2` or `1>&2`, only at the prompt
+    HereText        ///< `<<` or `<<<`; the parser moves its text to CommandExpr::input, so no tree has it.
 };
 
 /// A redirect of a program.
@@ -100,7 +103,7 @@ struct Redirect
 {
     RedirectKind kind;                     ///< What it does.
     SourceRange range;                     ///< Where it stands, with its target.
-    std::optional<CommandArgument> target; ///< The file; none for `2>&1`.
+    std::optional<CommandArgument> target; ///< The file; none for `2>&1` and `>&2`.
 
     static constexpr auto Children = std::tuple { &Redirect::target };
 };
@@ -152,9 +155,11 @@ struct EnvBinding
 struct CommandExpr
 {
     std::vector<EnvBinding> env; ///< Variables for the external programs in it.
+    ExprPtr input;               ///< What the first stage reads, a `str`; null if there is nothing.
     std::vector<Stage> stages;   ///< At least one; the first is a ProgramStage.
 
-    static constexpr auto Children = std::tuple { &CommandExpr::env, &CommandExpr::stages };
+    static constexpr auto Children =
+        std::tuple { &CommandExpr::env, &CommandExpr::input, &CommandExpr::stages };
 };
 
 } // namespace endo::frontend::syntax

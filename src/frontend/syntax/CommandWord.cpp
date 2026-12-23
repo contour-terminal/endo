@@ -20,6 +20,34 @@ namespace
 {
     constexpr auto NoPosition = std::numeric_limits<std::size_t>::max();
 
+    /// Stands for a `\` and for the character whose meaning it takes away. No word can have it.
+    constexpr auto Masked = '\x01';
+
+    /// @return A word with a Masked in place of each byte of an escape or of a `\` at the end of a line, so
+    ///         that nothing in it is special that has lost its meaning.
+    [[nodiscard]] std::string maskEscapes(std::string_view text, WordPosition position, Dialect dialect)
+    {
+        auto result = std::string { text };
+        if (!hasEscapes(text, position, dialect))
+            return result;
+        auto index = text.find('\\');
+        while (index != std::string_view::npos)
+        {
+            auto const rest = text.substr(index);
+            auto const isEscape = rest.starts_with(LineContinuation) || startsEscape(rest);
+            if (isEscape)
+                result.replace(index, EscapeLength, EscapeLength, Masked);
+            index = text.find('\\', index + (isEscape ? EscapeLength : 1));
+        }
+        return result;
+    }
+
+    /// @return Whether a word starts with a path from a drive, such as `C:\Users`.
+    [[nodiscard]] constexpr bool isDrivePath(std::string_view text) noexcept
+    {
+        return text.size() > 2 && isLetter(text.front()) && text.substr(1).starts_with(R"(:\)");
+    }
+
     /// @return Whether a text can be the name of a user behind a `~`. A number there has another meaning in
     ///         a shell.
     [[nodiscard]] constexpr bool isUserName(std::string_view text) noexcept
@@ -113,6 +141,18 @@ namespace
         return text.contains('\\') && !(position == WordPosition::Start && isWindowsPath(text));
     }
 
+    /// @return Whether a `\` stands in a pattern in brackets or in braces with alternatives. What they
+    /// consist
+    ///         of is kept as it is written.
+    [[nodiscard]] bool hasEscapeInBrackets(std::string_view text, WordPosition /*position*/)
+    {
+        auto const closers = bracketsOf(text).closers;
+        return std::ranges::any_of(std::views::iota(std::size_t { 0 }, closers.size()), [&](auto start) {
+            return closers[start] != NoPosition
+                   && text.substr(start, closers[start] - start).contains(Masked);
+        });
+    }
+
     [[nodiscard]] bool isAmbiguous(std::string_view text, WordPosition /*position*/)
     {
         return bracketsOf(text).reading == BracketReading::Ambiguous;
@@ -150,8 +190,10 @@ namespace
     /// How a mistake in a word is found.
     struct MistakeRule
     {
-        bool (*isIn)(std::string_view text, WordPosition position) = nullptr; ///< Whether a word has it.
-        WordMistake mistake;                                                  ///< What to say.
+        /// Whether a word has it. It gets the word of maskEscapes().
+        bool (*isIn)(std::string_view text, WordPosition position) = nullptr;
+        WordMistake mistake;               ///< What to say.
+        std::optional<Dialect> dialect {}; ///< Where it is one; everywhere if there is none.
     };
 
     constexpr auto MistakeRules = std::array {
@@ -159,7 +201,20 @@ namespace
                       .mistake = { .kind = WordMistakeKind::Backslash,
                                    .message = "a '\\' does not change what follows it in a command",
                                    .hint = "put the whole argument in single quotes, as in 'my file'; in a "
-                                           "path, '/' works on every system" } },
+                                           "path, '/' works on every system" },
+                      .dialect = Dialect::File },
+        MistakeRule {
+            .isIn = hasBackslash,
+            .mistake = { .kind = WordMistakeKind::Escape,
+                         .message = "a '\\' in front of a letter or digit has no meaning in a command",
+                         .hint = "leave it out, or put it in single quotes together with the letter if it "
+                                 "is a part of the word; in a path, '/' works on every system" },
+            .dialect = Dialect::Prompt },
+        MistakeRule { .isIn = hasEscapeInBrackets,
+                      .mistake = { .kind = WordMistakeKind::Other,
+                                   .message = "a '\\' cannot stand in '[…]' or '{…}'",
+                                   .hint = "write the arguments one by one, or put the word in quotes if the "
+                                           "brackets are a part of it" } },
         MistakeRule { .isIn = isAmbiguous,
                       .mistake = { .kind = WordMistakeKind::Other,
                                    .message = "'[…]' in a command cannot have other brackets or braces in it",
@@ -181,9 +236,10 @@ namespace
     {
       public:
         /// @param text The word.
+        /// @param masked The same from maskEscapes().
         /// @param range Where it stands.
-        BareWord(std::string_view text, SourceRange range):
-            _text { text }, _closers { bracketsOf(text).closers }, _place { range }
+        BareWord(std::string_view text, std::string_view masked, SourceRange range):
+            _text { text }, _masked { masked }, _closers { bracketsOf(masked).closers }, _place { range }
         {
         }
 
@@ -202,7 +258,10 @@ namespace
                     continue;
                 }
                 add(WordPartKind::Text, _position);
-                add(kind, _position + length);
+                if (_text.substr(_position).starts_with(LineContinuation))
+                    skipLineEnd();
+                else
+                    add(kind, _position + length);
                 _position = _start;
             }
             add(WordPartKind::Text, _text.size());
@@ -220,8 +279,8 @@ namespace
         /// `~` or `~user`, up to the first slash.
         void splitHome()
         {
-            auto const end = std::min(_text.find('/'), _text.size());
-            if (end > 1 && !isUserName(_text.substr(1, end - 1)))
+            auto const end = std::min(_masked.find('/'), _masked.size());
+            if (end > 1 && !isUserName(_masked.substr(1, end - 1)))
                 return;
             add(WordPartKind::Home, end);
             _parts.back().text.erase(0, 1);
@@ -230,11 +289,13 @@ namespace
 
         [[nodiscard]] Found specialPartHere() const noexcept
         {
-            auto const character = _text[_position];
+            auto const character = _masked[_position];
+            if (character == Masked)
+                return { .kind = WordPartKind::Quoted, .length = EscapeLength };
             if (character == '*')
                 return { .kind = WordPartKind::Glob,
-                         .length =
-                             std::min(_text.find_first_not_of('*', _position), _text.size()) - _position };
+                         .length = std::min(_masked.find_first_not_of('*', _position), _masked.size())
+                                   - _position };
             if (character == '?')
                 return { .kind = WordPartKind::Glob, .length = 1 };
             auto const closer = _closers.empty() ? NoPosition : _closers[_position];
@@ -242,6 +303,14 @@ namespace
                 return { .kind = WordPartKind::Text, .length = 1 };
             return { .kind = character == '[' ? WordPartKind::Glob : WordPartKind::Braces,
                      .length = closer + 1 - _position };
+        }
+
+        /// Leaves out a `\` at the end of a line, which is next.
+        void skipLineEnd() noexcept
+        {
+            ++_place.line;
+            _place.column = 1;
+            _start += LineContinuation.size();
         }
 
         /// Adds the text from the end of the last part on, unless it is empty.
@@ -265,7 +334,7 @@ namespace
                 || (kind == WordPartKind::Braces && text.find_first_of("*?[") != std::string_view::npos);
             _parts.push_back({ .kind = kind,
                                .range = _place,
-                               .text = std::string { text },
+                               .text = std::string { text.substr(kind == WordPartKind::Quoted ? 1 : 0) },
                                .value = nullptr,
                                .matching = canMatch ? FileMatching::Possible : FileMatching::None });
             _place.column = _place.endColumn;
@@ -273,6 +342,7 @@ namespace
         }
 
         std::string_view _text;
+        std::string_view _masked; ///< The text without what has lost its meaning.
         std::vector<std::size_t> _closers;
         SourceRange _place; ///< The place of the last part; its column is where the next one starts.
         std::vector<WordPart> _parts;
@@ -285,7 +355,21 @@ bool isWindowsPath(std::string_view text) noexcept
 {
     if (text.starts_with(R"(\\)"))
         return text.size() > 2 && (isLetter(text[2]) || isDigit(text[2]));
-    return text.size() > 2 && isLetter(text.front()) && text.substr(1).starts_with(R"(:\)");
+    return isDrivePath(text);
+}
+
+bool startsEscape(std::string_view text) noexcept
+{
+    if (text.size() < EscapeLength || text.front() != '\\')
+        return false;
+    auto const character = text[1];
+    auto const isPrintable = character >= ' ' && character <= '~';
+    return character == '\t' || (isPrintable && !isLetter(character) && !isDigit(character));
+}
+
+bool hasEscapes(std::string_view text, WordPosition position, Dialect dialect) noexcept
+{
+    return dialect == Dialect::Prompt && !(position == WordPosition::Start && isDrivePath(text));
 }
 
 bool isVariableName(std::string_view text) noexcept
@@ -295,16 +379,22 @@ bool isVariableName(std::string_view text) noexcept
     });
 }
 
-std::optional<WordMistake> findWordMistake(std::string_view text, WordPosition position)
+std::optional<WordMistake> findWordMistake(std::string_view text, WordPosition position, Dialect dialect)
 {
-    auto const* const rule =
-        findRowIf(MistakeRules, [&](MistakeRule const& row) { return row.isIn(text, position); });
+    auto const masked = maskEscapes(text, position, dialect);
+    auto const* const rule = findRowIf(MistakeRules, [&](MistakeRule const& row) {
+        return row.dialect.value_or(dialect) == dialect && row.isIn(masked, position);
+    });
     return rule != nullptr ? std::optional { rule->mistake } : std::nullopt;
 }
 
-std::vector<WordPart> splitWord(std::string_view text, SourceRange range, WordPosition position)
+std::vector<WordPart> splitWord(std::string_view text,
+                                SourceRange range,
+                                WordPosition position,
+                                Dialect dialect)
 {
-    return BareWord { text, range }.split(position);
+    auto const masked = maskEscapes(text, position, dialect);
+    return BareWord { text, masked, range }.split(position);
 }
 
 } // namespace endo::frontend::syntax

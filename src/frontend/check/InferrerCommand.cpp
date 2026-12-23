@@ -256,6 +256,8 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
     auto const place = _result.commands.at(expr.id);
     for (auto const& variable: node.env)
         check(*variable.value, primitive(Primitive::Str));
+    if (node.input)
+        check(*node.input, primitive(Primitive::Str));
     checkPipeline(node);
     // What the last stage gives.
     auto value = primitive(Primitive::Str);

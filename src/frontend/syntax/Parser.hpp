@@ -655,6 +655,10 @@ class Parser
     [[nodiscard]] static std::span<ExpansionRule const> expansionRules() noexcept;
     [[nodiscard]] ExprPtr expandText(RawString const& raw, ExpansionPlace place);
     [[nodiscard]] ExprPtr parseExpanded(ExpansionPlace place);
+    [[nodiscard]] Redirect parseHereRedirect();
+    [[nodiscard]] ExprPtr parseHereString();
+    [[nodiscard]] ExprPtr parseHereDocument(TabHandling tabs);
+    void takeHereInput(CommandExpr& command);
 
     // }}}
     // {{{ Variables and outputs at the prompt (PromptVariables.cpp)
@@ -723,7 +727,12 @@ class Parser
                    WordPosition position,
                    SourceRange const& start,
                    CommandPart part);
+    void failEscape(SyntaxToken const& word,
+                    WordPosition position,
+                    CommandPart part,
+                    WordMistake const& mistake);
     void checkBareWord(WordPosition position, SourceRange const& start, CommandPart part);
+    [[nodiscard]] std::vector<WordPart> partsOf(SyntaxToken const& word, WordPosition position);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();

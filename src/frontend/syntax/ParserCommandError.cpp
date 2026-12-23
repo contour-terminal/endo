@@ -372,9 +372,14 @@ void Parser::checkWord(SyntaxToken const& token,
                        SourceRange const& start,
                        CommandPart part)
 {
-    auto const mistake = findWordMistake(token.text, position);
+    auto const mistake = findWordMistake(token.text, position, _dialect);
     if (!mistake)
         return;
+    if (mistake->kind == WordMistakeKind::Escape)
+    {
+        failEscape(token, position, part, *mistake);
+        return;
+    }
     auto hint = std::string { mistake->hint };
     if (mistake->kind == WordMistakeKind::Backslash)
     {

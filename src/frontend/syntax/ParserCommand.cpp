@@ -39,12 +39,17 @@ namespace
     constexpr auto RedirectOperators =
         std::array { Token::Greater, Token::GreaterGreater, Token::GreaterAmp, Token::Less };
 
-    /// How a redirect is written: its operator, and what touches it on the left.
+    /// The operators of here-documents and here-strings, which only the prompt has.
+    constexpr auto HereOperators = std::array { Token::LessLess, Token::LessLessDash, Token::LessLessLess };
+
+    /// How a redirect is written: its operator, and what touches it.
     struct RedirectInfo
     {
-        std::string_view source; ///< `2`, `&` or nothing.
-        Token kind;              ///< The operator.
-        RedirectKind redirect;   ///< What it does.
+        std::string_view source;         ///< What stands in front of it: `2`, `&` or nothing.
+        Token kind;                      ///< The operator.
+        RedirectKind redirect;           ///< What it does.
+        std::string_view channel {};     ///< The number behind it; empty if a file follows.
+        Dialect dialect = Dialect::File; ///< Prompt if files do not have it.
     };
 
     constexpr auto RedirectInfos = std::array {
@@ -55,7 +60,20 @@ namespace
         RedirectInfo { .source = "2", .kind = Token::GreaterGreater, .redirect = RedirectKind::AppendErrors },
         RedirectInfo { .source = "&", .kind = Token::Greater, .redirect = RedirectKind::Both },
         RedirectInfo { .source = "&", .kind = Token::GreaterGreater, .redirect = RedirectKind::AppendBoth },
-        RedirectInfo { .source = "2", .kind = Token::GreaterAmp, .redirect = RedirectKind::ErrorsToOutput },
+        RedirectInfo { .source = "2",
+                       .kind = Token::GreaterAmp,
+                       .redirect = RedirectKind::ErrorsToOutput,
+                       .channel = "1" },
+        RedirectInfo { .source = "",
+                       .kind = Token::GreaterAmp,
+                       .redirect = RedirectKind::OutputToErrors,
+                       .channel = "2",
+                       .dialect = Dialect::Prompt },
+        RedirectInfo { .source = "1",
+                       .kind = Token::GreaterAmp,
+                       .redirect = RedirectKind::OutputToErrors,
+                       .channel = "2",
+                       .dialect = Dialect::Prompt },
     };
 
     /// A name of a program that means something else in other shells.
@@ -77,6 +95,10 @@ namespace
                          .message = "'[[' is not available in files",
                          .hint = "write a condition, such as: if File.exists path then" },
     };
+
+    /// The characters that single quotes around a word would change or could not hold, and the blanks and
+    /// line ends that only stand in a word behind a `\`.
+    constexpr auto QuotableMeanings = std::string_view { "~*?[]{}'\"$`|&;<>()# \t\n" };
 
     /// The words that end a branch, but would be read as arguments.
     constexpr auto BranchWords = std::array { Word::Else, Word::Elif };
@@ -213,6 +235,7 @@ CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
             command.stages.emplace_back(parseProgramStage("|"));
     }
     endCommand(command);
+    takeHereInput(command);
     return command;
 }
 
@@ -249,7 +272,7 @@ void Parser::endCommand(CommandExpr const& command)
         checkCommandToken(command);
     if (_failed)
         return;
-    _cursor.reread(ReadMode::Expression);
+    _cursor.endCommand();
     readFirst();
 }
 
@@ -530,7 +553,7 @@ void Parser::parseSplat(CommandArgument& argument, CommandPart part)
     if (!rest.empty() && rest.front() != '/' && rest.front() != '.')
         fail(token.range, std::format("{} is no list of arguments", describe(token)), "write ...(list)");
     checkWord(token, WordPosition::Start, token.range, part);
-    argument.parts = splitWord(token.text, token.range, WordPosition::Start);
+    argument.parts = partsOf(token, WordPosition::Start);
 }
 
 /// Reads a bare word or a string, and adds what it consists of.
@@ -543,7 +566,7 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
         auto const position = parts.empty() ? WordPosition::Start : WordPosition::BehindString;
         checkBareWord(position, parts.empty() ? peek().range : parts.front().range, role);
         auto const token = peek();
-        std::ranges::move(splitWord(token.text, token.range, position), std::back_inserter(parts));
+        std::ranges::move(partsOf(token, position), std::back_inserter(parts));
         take();
         return;
     }
@@ -576,6 +599,52 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
     if (hasInvalidText(*part.value))
         fail(part.range, "this is not valid UTF-8", "save the file as UTF-8");
     parts.push_back(std::move(part));
+}
+
+/// Fails because of a `\` in a word of the prompt that takes no meaning away. At the end of the text, it
+/// continues the command in a line that is still missing.
+/// @param word The word.
+/// @param position Where it stands in the argument.
+/// @param part What the argument is.
+/// @param mistake What is wrong.
+void Parser::failEscape(SyntaxToken const& word,
+                        WordPosition position,
+                        CommandPart part,
+                        WordMistake const& mistake)
+{
+    if (_failed)
+        return;
+    auto const text = std::string_view { word.text };
+    auto const end = SourceRange { .line = word.range.endLine,
+                                   .column = word.range.endColumn,
+                                   .endLine = word.range.endLine,
+                                   .endColumn = word.range.endColumn };
+    auto const isAtEnd = text.ends_with('\\') && end.line == _cursor.lineCount() && _cursor.isSpaceAt(end);
+    if (isAtEnd && !findWordMistake(text.substr(0, text.size() - 1), position, _dialect))
+    {
+        _isIncomplete = true;
+        fail(end, "the '\\' at the end continues the command, but there is no further line");
+        return;
+    }
+    auto const program = text.substr(text.starts_with('\\') ? 1 : 0);
+    auto hint = std::string { mistake.hint };
+    if (part == CommandPart::Program && program.size() < text.size() && isNameText(program))
+        hint = std::format("write & {} for the program of this name", shownCode(program));
+    else if (text.find_first_of(QuotableMeanings) == std::string_view::npos)
+        hint = std::format("write '{}' if the '\\' is a part of it, or leave the '\\' out", shownCode(text));
+    fail(word.range, std::string { mistake.message }, std::move(hint));
+}
+
+/// Divides a bare word into its parts.
+/// @param word The word.
+/// @param position Where it stands in the argument.
+std::vector<WordPart> Parser::partsOf(SyntaxToken const& word, WordPosition position)
+{
+    auto parts = splitWord(word.text, word.range, position, _dialect);
+    for (auto& part: parts)
+        if (part.kind == WordPartKind::Quoted)
+            part.value = make<Expr>(part.range, StringLit { .value = std::exchange(part.text, {}) });
+    return parts;
 }
 
 /// Fails if the current token, a bare word, contains something that means something else than it seems to.
@@ -615,6 +684,8 @@ void Parser::failConstructWord(SourceRange range, std::string_view word)
 /// @return Whether a redirect starts at the current token.
 bool Parser::startsRedirect()
 {
+    if (_dialect == Dialect::Prompt && std::ranges::contains(HereOperators, peek().kind))
+        return true;
     if (std::ranges::contains(RedirectOperators, peek().kind))
         return true;
     auto const isNumber = at(Token::Identifier) && std::ranges::all_of(peek().text, isDigit);
@@ -638,6 +709,8 @@ void Parser::checkProcessSubstitution()
 /// Reads a redirect.
 Redirect Parser::parseRedirect()
 {
+    if (_dialect == Dialect::Prompt && std::ranges::contains(HereOperators, peek().kind))
+        return parseHereRedirect();
     auto const start = peek().range;
     auto source = std::string {};
     if (!std::ranges::contains(RedirectOperators, peek().kind))
@@ -648,7 +721,8 @@ Redirect Parser::parseRedirect()
     auto const symbol = peek();
     auto const written = source + shownText(symbol);
     auto const* const info = findRowIf(RedirectInfos, [&](RedirectInfo const& row) {
-        return row.source == source && row.kind == symbol.kind;
+        return row.source == source && row.kind == symbol.kind
+               && (row.dialect == Dialect::File || _dialect == Dialect::Prompt);
     });
     checkProcessSubstitution();
     if (info == nullptr)
@@ -658,12 +732,14 @@ Redirect Parser::parseRedirect()
     auto redirect = Redirect { .kind = info != nullptr ? info->redirect : RedirectKind::Output,
                                .range = start,
                                .target = {} };
-    if (redirect.kind == RedirectKind::ErrorsToOutput)
+    if (info != nullptr && !info->channel.empty())
     {
-        if (!at(Token::Identifier) || peek().hasSpaceBefore || peek().text != "1")
+        if (!at(Token::Identifier) || peek().hasSpaceBefore || peek().text != info->channel)
             fail(start,
-                 std::format("'{}' is not available: there are no other channels", written),
-                 "write 2>&1, or 2>/dev/null to drop the errors");
+                 std::format("'{}' without a '{}' behind it is not possible: there are no other channels",
+                             written,
+                             info->channel),
+                 std::format("write {}{}, or 2>/dev/null to drop the errors", written, info->channel));
         take();
     }
     else
