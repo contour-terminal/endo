@@ -9,6 +9,7 @@
 #include <new>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include <codegen/Compiler.hpp>
+#include <codegen/FunctionValues.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Representation.hpp>
@@ -28,34 +30,8 @@
 namespace endo::codegen
 {
 
-using typedtree::ClauseKind;
-
 namespace
 {
-    /// The words for clauses in the source, by ClauseKind.
-    constexpr auto ClauseNames = std::to_array<std::string_view>(
-        { "requires", "ensures", "where", "decreases", "invariant", "assert", "assume" });
-    static_assert(ClauseNames.size() == std::to_underlying(ClauseKind::Assume) + 1);
-
-    /// Refuses a function or file if checks of @p clauses are missing from the tree.
-    /// @param what The function or file, for the message.
-    /// @param clauses The clauses.
-    /// @param range The place of the function, if there is one.
-    Lowered requireChecked(std::string_view what,
-                           std::span<ClauseKind const> clauses,
-                           std::optional<typedtree::SourceRange> range)
-    {
-        if (clauses.empty())
-            return {};
-        auto names = std::string {};
-        for (auto const clause: clauses)
-            names +=
-                std::format("{}{}", names.empty() ? "" : ", ", ClauseNames.at(std::to_underlying(clause)));
-        return std::unexpected { CompileError {
-            .message = std::format("{} has clauses that are not checked yet: {}", what, names),
-            .range = range } };
-    }
-
     /// The name of the module that the file @p fileName declares: without directories and `.endo`.
     std::string moduleNameOf(std::string_view fileName)
     {
@@ -88,9 +64,15 @@ namespace
     }
 
     /// Adds a top-level function to the module, without a body.
-    std::expected<PendingFunction, CompileError> declareFunction(ModuleContext& module,
-                                                                 typedtree::BindingId id,
-                                                                 typedtree::Function const& function)
+    /// @param module The module under construction.
+    /// @param id The number of the function in the tree.
+    /// @param function The function in the tree.
+    /// @param generic The functions that return their result in generic form.
+    std::expected<PendingFunction, CompileError> declareFunction(
+        ModuleContext& module,
+        typedtree::BindingId id,
+        typedtree::Function const& function,
+        std::set<typedtree::BindingId> const& generic)
     {
         auto const& tree = module.tree();
         auto const& body = tree.expr(function.body);
@@ -112,7 +94,8 @@ namespace
                 return std::unexpected { at(std::move(representation).error()) };
             parameters.push_back(*representation);
         }
-        return representationOf(module, body.type).transform_error(at).transform([&](auto const& result) {
+        return representationOf(module, body.type).transform_error(at).transform([&](auto const& ofBody) {
+            auto const result = generic.contains(id) ? GenericRepresentation : ofBody;
             auto& builder = module.builder();
             auto& code = builder.addFunction(builder.internType(signatureOf(parameters, result)), name);
             auto target = CallTarget {
@@ -189,7 +172,7 @@ namespace
         // A program can run forever only through a loop or a function that can be entered again from itself.
         if (pending.source->group || mentionsItself(module.tree(), pending))
             lowering.countdown().count();
-        return lowering.lower(pending.source->body).transform([&] {
+        return lowering.lowerAs(pending.source->body, pending.target.result).transform([&] {
             if (code.ranges().empty())
                 code.leaveEmpty();
         });
@@ -254,13 +237,14 @@ namespace
             return defined;
 
         // All are declared first, as those of a group call each other.
+        auto const generic = functionsWithGenericResult(tree);
         auto pending = std::vector<PendingFunction> {};
         for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
         {
             auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
             if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
             {
-                auto declared = declareFunction(module, id, *function);
+                auto declared = declareFunction(module, id, *function, generic);
                 if (!declared)
                     return std::unexpected { std::move(declared).error() };
                 pending.push_back(*std::move(declared));

@@ -3,18 +3,27 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
+#include <optional>
 #include <ranges>
+#include <span>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include <codegen/Builtins.hpp>
+#include <codegen/FunctionValues.hpp>
 #include <codegen/Lowering.hpp>
 
 namespace endo::codegen
 {
 
 using namespace typedtree;
+using enum wasm::Opcode;
 
 namespace
 {
@@ -29,10 +38,10 @@ namespace
             if (auto lowered = lowering.lowerAs(argument, parameter); !lowered)
                 return lowered;
         return representationOf(lowering.module(), expr.type).transform([&](Representation const& wanted) {
-            // WebAssembly demands that both functions return the same type. Any other tail call uses stack,
-            // until functions can return their result in generic form ("Result form" in the plan).
-            auto const returnsSame = target.result == wanted && target.result == lowering.result();
-            if (position == CallPosition::Tail && returnsSame)
+            // WebAssembly demands that both functions return the same type. What functionsWithGenericResult()
+            // leaves is a function with a generic result that calls one without: that one makes no tail call
+            // that could come back here, so the stack does not grow with the number of calls.
+            if (position == CallPosition::Tail && target.result == lowering.result())
             {
                 lowering.call(target.function, CallPosition::Tail);
                 return;
@@ -100,10 +109,318 @@ namespace
             call.target);
     }
 
+    // ---- Calls of function values
+
+    /// Pushes the function that calls the function value in @p callee with @p count arguments, which it takes
+    /// one by one: its generic entry if it has as many parameters, otherwise one of the runtime module that
+    /// takes the same.
+    void pushCode(Lowering& lowering, Local callee, std::size_t count)
+    {
+        auto& code = lowering.code();
+        auto& module = lowering.module();
+        auto const type = refTo(module.runtimeType(nameForArguments("code_", count)));
+        code.block(type, [&](Label found) {
+            code.emit(LocalGet, callee);
+            code.emit(StructGet,
+                      module.runtimeType("function"),
+                      uint32_t { std::to_underlying(FunctionField::Code) });
+            // The type of an entry tells the number of its parameters.
+            code.emit(BrOnCast, found, wasm::NonNullFuncRef, type);
+            code.emit(Drop);
+            code.emit(RefFunc, module.runtimeFunction(nameForArguments("apply_", count)));
+        });
+    }
+
+    Lowered lowerCallIndirect(Lowering& lowering, Expr const& expr, CallIndirectExpr const& call)
+    {
+        auto& module = lowering.module();
+        auto& code = lowering.code();
+        auto const arguments = std::span<ExprId const> { expr.children }.subspan(1);
+        auto const wanted = representationOf(module, expr.type);
+        if (!wanted)
+            return std::unexpected { wanted.error() };
+        if (auto lowered = lowering.lower(expr.children.front()); !lowered)
+            return lowered;
+        auto const callee = code.temporary(refTo(module.runtimeType("function")));
+        code.emit(LocalTee, callee);
+        for (auto const argument: arguments)
+            if (auto lowered = lowering.lowerAs(argument, GenericRepresentation); !lowered)
+                return lowered;
+
+        // A function with a tail call of a function value returns its result in generic form itself.
+        if (call.position == CallPosition::Tail && lowering.result() != GenericRepresentation)
+            throw BuilderMisuse { "a tail call of a function value is in a function with another result" };
+        auto const count = arguments.size();
+        if (count > MostSeparateArguments)
+        {
+            code.emit(ArrayNewFixed, module.runtimeType("arguments"), static_cast<uint32_t>(count));
+            lowering.call(module.runtimeFunction(nameForArguments("apply_", count)), call.position);
+        }
+        else
+        {
+            auto const type = module.runtimeType(nameForArguments("code_", count));
+            pushCode(lowering, callee, count);
+            if (call.position == CallPosition::Tail)
+                lowering.countdown().leave([&] { code.emit(ReturnCallRef, type); });
+            else
+                lowering.countdown().call([&] { code.emit(CallRef, type); });
+        }
+        if (call.position == CallPosition::Inner)
+            changeRepresentation(module, code, GenericRepresentation, *wanted);
+        return {};
+    }
+
+    // ---- Function values
+
+    Lowered lowerBuiltin(Lowering& lowering, Expr const& expr, BuiltinExpr const& builtin)
+    {
+        return pushFunctionValue(lowering, builtin.target, {}, expr);
+    }
+
+    Lowered lowerPartial(Lowering& lowering, Expr const& expr, PartialExpr const& partial)
+    {
+        auto types = expr.children
+                     | std::views::transform([&](ExprId argument) { return lowering.expr(argument).type; })
+                     | std::ranges::to<std::vector>();
+        if (auto pushed = pushFunctionValue(lowering, partial.target, std::move(types), expr); !pushed)
+            return pushed;
+        for (auto const argument: expr.children)
+            if (auto lowered = lowering.lowerAs(argument, GenericRepresentation); !lowered)
+                return lowered;
+        auto& module = lowering.module();
+        lowering.code().emit(
+            ArrayNewFixed, module.runtimeType("arguments"), static_cast<uint32_t>(expr.children.size()));
+        lowering.call(module.runtimeFunction("partial"));
+        return {};
+    }
+
+    /// What a lambda captures.
+    struct Capture
+    {
+        LocalId local {};              ///< The local outside, which has the same number inside.
+        Representation representation; ///< How its value looks.
+        std::optional<uint32_t> field; ///< Its field in the function value; nothing for a value that is none.
+        /// Var for a lambda of the same `letRec`: it may not exist yet when the function value is made, so
+        /// the field is set afterwards.
+        wasm::Mutability mutability = wasm::Mutability::Const;
+    };
+
+    /// A lambda whose generic entry is written.
+    struct Closure
+    {
+        FunctionRef entry {};          ///< The generic entry.
+        std::size_t arity = 0;         ///< The number of parameters.
+        std::vector<Capture> captures; ///< What it captures.
+        TypeRef type {};               ///< The type of the function value, if it captures something.
+
+        /// Whether the function value has fields for captured values.
+        [[nodiscard]] bool hasFields() const
+        {
+            return std::ranges::any_of(captures, [](Capture const& it) { return it.field.has_value(); });
+        }
+    };
+
+    /// Lists what a lambda captures.
+    /// @param lowering The function the lambda stands in.
+    /// @param lambda The lambda.
+    /// @param group The lambdas of its `letRec`.
+    std::vector<Capture> capturesOf(Lowering const& lowering,
+                                    LambdaExpr const& lambda,
+                                    std::span<RecName const> group)
+    {
+        auto captures = std::vector<Capture> {};
+        auto field = uint32_t { std::to_underlying(FunctionField::FirstCapture) };
+        for (auto const local: lambda.captures)
+        {
+            auto const& representation = lowering.storageOf(local).representation();
+            auto const isInGroup = std::ranges::contains(group, local, &RecName::local);
+            captures.push_back({
+                .local = local,
+                .representation = representation,
+                .field = representation.layout == Layout::Nothing ? std::nullopt : std::optional { field++ },
+                .mutability = isInGroup ? wasm::Mutability::Var : wasm::Mutability::Const,
+            });
+        }
+        return captures;
+    }
+
+    /// The type of a function value with the fields for @p captures.
+    TypeRef closureType(ModuleContext& module, std::span<Capture const> captures)
+    {
+        auto const field = [](wasm::ValueType const& type, wasm::Mutability mutability) {
+            return wasm::FieldType { .storage = { .value = type }, .mutability = mutability };
+        };
+        // In the order of FunctionField.
+        auto structure =
+            wasm::StructType { .fields = { field(wasm::I32, wasm::Mutability::Const),
+                                           field(wasm::NonNullFuncRef, wasm::Mutability::Const) } };
+        for (auto const& [local, representation, position, mutability]: captures)
+            if (position)
+                structure.fields.push_back(field(mutability == wasm::Mutability::Var
+                                                     ? LocalStorage::slotType(representation)
+                                                     : representation.value,
+                                                 mutability));
+        return module.builder().internType(wasm::SubType {
+            .finality = wasm::Finality::Final,
+            .supertype = std::to_underlying(module.runtimeType("function")),
+            .composite = std::move(structure),
+        });
+    }
+
+    /// Copies what a lambda captured into locals, at the start of its generic entry.
+    Lowered bindCaptures(Lowering& lowering, Closure const& closure)
+    {
+        auto& code = lowering.code();
+        auto const self = code.temporary(closure.hasFields() ? refTo(closure.type) : GenericValue);
+        if (closure.hasFields())
+        {
+            code.emit(LocalGet, code.parameter(0));
+            code.emit(RefCast, refTo(closure.type));
+            code.emit(LocalSet, self);
+        }
+        for (auto const& capture: closure.captures)
+        {
+            auto const& storage = lowering.declareLocal(capture.local, {}, capture.representation);
+            if (!capture.field)
+                continue;
+            auto written = storage.write(code, [&] {
+                code.emit(LocalGet, self);
+                code.emit(StructGet, closure.type, *capture.field);
+                if (capture.mutability == wasm::Mutability::Var)
+                    code.emit(RefAsNonNull);
+                return Lowered {};
+            });
+            if (!written)
+                return written;
+        }
+        return {};
+    }
+
+    /// Writes the generic entry of a lambda. It has no other entry, as only its value can be called.
+    /// @param lowering The function the lambda stands in.
+    /// @param expr The lambda.
+    /// @param name Its name for debugging.
+    /// @param group The lambdas of its `letRec`.
+    std::expected<Closure, CompileError> compileLambda(Lowering& lowering,
+                                                       Expr const& expr,
+                                                       std::string_view name,
+                                                       std::span<RecName const> group)
+    {
+        auto& module = lowering.module();
+        auto const& lambda = std::get<LambdaExpr>(expr.kind);
+        if (auto checked = requireChecked(
+                std::format("a lambda in '{}'", lowering.code().name()), lambda.notChecked, expr.range);
+            !checked)
+            return std::unexpected { std::move(checked).error() };
+
+        auto closure = Closure { .entry = {},
+                                 .arity = lambda.params.size(),
+                                 .captures = capturesOf(lowering, lambda, group),
+                                 .type = {} };
+        if (closure.hasFields())
+            closure.type = closureType(module, closure.captures);
+        return addGenericEntry(
+                   module,
+                   name,
+                   lambda.params,
+                   expr.range,
+                   [&](Lowering& body) {
+                       return bindCaptures(body, closure).transform([&] { return expr.children.front(); });
+                   })
+            .transform([&](FunctionRef entry) {
+                closure.entry = entry;
+                return std::move(closure);
+            });
+    }
+
+    /// Pushes the function value of a lambda. The fields of its group are still null.
+    void pushClosure(Lowering& lowering, Closure const& closure)
+    {
+        auto& code = lowering.code();
+        if (!closure.hasFields())
+        {
+            code.emit(GlobalGet, lowering.module().functionValues().add(closure.entry, closure.arity));
+            return;
+        }
+        code.constI32(static_cast<int32_t>(closure.arity));
+        code.emit(RefFunc, closure.entry);
+        for (auto const& capture: closure.captures)
+        {
+            if (!capture.field)
+                continue;
+            if (capture.mutability == wasm::Mutability::Var)
+                code.emit(RefNull, LocalStorage::slotType(capture.representation));
+            else
+                lowering.storageOf(capture.local).read(code);
+        }
+        code.emit(StructNew, closure.type);
+    }
+
+    Lowered lowerLambda(Lowering& lowering, Expr const& expr, LambdaExpr const& /*kind*/)
+    {
+        return compileLambda(lowering, expr, std::format("{}#lambda", lowering.code().name()), {})
+            .transform([&](Closure const& closure) { pushClosure(lowering, closure); });
+    }
+
+    Lowered lowerLetRec(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
+    {
+        auto& code = lowering.code();
+        for (auto const& [name, child]: std::views::zip(group.names, expr.children))
+        {
+            auto const representation = representationOf(lowering.module(), lowering.expr(child).type);
+            if (!representation)
+                return std::unexpected { representation.error() };
+            lowering.declareLocal(name.local, name.name, *representation);
+        }
+
+        // All are made first and then get each other.
+        auto made = std::vector<std::pair<Closure, Temporary>> {};
+        for (auto const& [name, child]: std::views::zip(group.names, expr.children))
+        {
+            auto closure = compileLambda(lowering, lowering.expr(child), name.name, group.names);
+            if (!closure)
+                return std::unexpected { std::move(closure).error() };
+            auto value = code.temporary(
+                refTo(closure->hasFields() ? closure->type : lowering.module().runtimeType("function")));
+            auto written = lowering.storageOf(name.local).write(code, [&] {
+                pushClosure(lowering, *closure);
+                code.emit(LocalTee, value);
+                return Lowered {};
+            });
+            if (!written)
+                return written;
+            made.emplace_back(*std::move(closure), std::move(value));
+        }
+        for (auto const& [closure, value]: made)
+            for (auto const& capture: closure.captures)
+            {
+                if (capture.mutability == wasm::Mutability::Const)
+                    continue;
+                code.emit(LocalGet, value);
+                lowering.storageOf(capture.local).read(code);
+                code.emit(StructSet, closure.type, capture.field.value());
+            }
+        return {};
+    }
+
     constexpr auto Rules = std::array {
-        rule<CallDirectExpr, lowerCallDirect>(),
+        rule<CallDirectExpr, lowerCallDirect>(), rule<CallIndirectExpr, lowerCallIndirect>(),
+        rule<BuiltinExpr, lowerBuiltin>(),       rule<PartialExpr, lowerPartial>(),
+        rule<LambdaExpr, lowerLambda>(),         rule<LetRecExpr, lowerLetRec>(),
     };
 } // namespace
+
+Lowered pushFunctionValue(Lowering& lowering,
+                          Target const& target,
+                          std::vector<TypeId> arguments,
+                          Expr const& expr)
+{
+    auto& module = lowering.module();
+    return knownFunction(module, target, std::move(arguments), expr.type)
+        .and_then(
+            [&](KnownFunction const& function) { return module.functionValues().of(function, expr.range); })
+        .transform([&](GlobalRef value) { lowering.code().emit(GlobalGet, value); });
+}
 
 std::span<LoweringRule const> functionRules() noexcept
 {

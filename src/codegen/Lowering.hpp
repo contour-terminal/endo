@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <map>
@@ -18,6 +19,7 @@
 #include <codegen/CompiledModule.hpp>
 #include <codegen/Countdown.hpp>
 #include <codegen/FunctionBuilder.hpp>
+#include <codegen/FunctionValues.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
@@ -50,6 +52,15 @@ using Lowered = std::expected<void, CompileError>;
 /// @return The error.
 [[nodiscard]] std::unexpected<CompileError> notSupported(
     std::string_view what, std::optional<typedtree::SourceRange> range = std::nullopt);
+
+/// Refuses a function or file if checks of clauses are missing from the tree.
+/// @param what The function or file, for the message.
+/// @param clauses The clauses.
+/// @param range The place of the function, if there is one.
+/// @return Nothing, or the error.
+[[nodiscard]] Lowered requireChecked(std::string_view what,
+                                     std::span<typedtree::ClauseKind const> clauses,
+                                     std::optional<typedtree::SourceRange> range);
 
 /// A function that generated code can call directly.
 struct CallTarget
@@ -142,6 +153,9 @@ class ModuleContext
     /// @return The descriptors of the module.
     [[nodiscard]] Objects& objects() noexcept { return _objects; }
 
+    /// @return The function values of the module that capture nothing.
+    [[nodiscard]] FunctionValues& functionValues() noexcept { return _functionValues; }
+
   private:
     /// The references looked up so far, by name.
     template <typename Reference>
@@ -160,6 +174,7 @@ class ModuleContext
     Known<DataRef> _literalData;
     Known<GlobalRef> _literalGlobals;
     Objects _objects;
+    FunctionValues _functionValues;
 };
 
 /// Where a local or a top-level value of the source lives. All lowering reads and writes through this, so
@@ -236,9 +251,14 @@ class Lowering
     /// @return What the function returns.
     [[nodiscard]] Representation const& result() const noexcept { return _result; }
 
-    /// @param id An expression of the tree.
-    /// @return The expression.
-    [[nodiscard]] typedtree::Expr const& expr(typedtree::ExprId id) const { return _module.tree().expr(id); }
+    /// @param id An expression of the tree, or one made by invent().
+    /// @return The expression. Valid as long as this object.
+    [[nodiscard]] typedtree::Expr const& expr(typedtree::ExprId id) const;
+
+    /// Makes an expression that the tree does not have, to write its code with the rules for those it has.
+    /// @param expr The expression. The validator does not see it, so it has to obey all rules.
+    /// @return Its id, which only this object knows.
+    [[nodiscard]] typedtree::ExprId invent(typedtree::Expr expr);
 
     /// Writes the code of an expression.
     /// @param id The expression.
@@ -328,7 +348,8 @@ class Lowering
     Representation _result;
     Countdown _countdown;
     std::map<typedtree::LocalId, LocalStorage> _locals;
-    std::vector<LoopLabels> _loops; ///< The loops around the next instruction, outermost first.
+    std::vector<LoopLabels> _loops;        ///< The loops around the next instruction, outermost first.
+    std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 };
 
 /// Writes the code of one kind of node.
@@ -390,6 +411,16 @@ struct BuiltinRule
 /// @param lowering The function under construction.
 /// @param op How to compare them.
 void emitStringComparison(Lowering& lowering, typedtree::CompareOp op);
+/// Pushes the value of a function that has a name in the tree.
+/// @param lowering The function under construction.
+/// @param target The function.
+/// @param arguments The types of the first arguments, if some are given.
+/// @param expr The expression with the value, or with what the function becomes with the first arguments.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered pushFunctionValue(Lowering& lowering,
+                                        typedtree::Target const& target,
+                                        std::vector<typedtree::TypeId> arguments,
+                                        typedtree::Expr const& expr);
 /// @return The rules for calls and function values.
 [[nodiscard]] std::span<LoweringRule const> functionRules() noexcept;
 

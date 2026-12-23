@@ -127,8 +127,7 @@ class Objects
 };
 
 /// How the elements of a list look in its cells.
-inline constexpr auto Element =
-    Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
+inline constexpr auto Element = GenericRepresentation;
 
 /// Replaces the cell on the stack with one of its fields.
 /// @param module The module under construction.

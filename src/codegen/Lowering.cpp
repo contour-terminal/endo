@@ -5,7 +5,9 @@
 #include <array>
 #include <format>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -16,6 +18,14 @@ namespace endo::codegen
 
 namespace
 {
+    /// The words for clauses in the source, by typedtree::ClauseKind.
+    constexpr auto ClauseNames = std::to_array<std::string_view>(
+        { "requires", "ensures", "where", "decreases", "invariant", "assert", "assume" });
+    static_assert(ClauseNames.size() == std::to_underlying(typedtree::ClauseKind::Assume) + 1);
+
+    /// The first id of invented expressions, which no tree reaches.
+    constexpr auto FirstInvented = uint32_t { 1 } << 31;
+
     /// The rules of all groups of nodes.
     constexpr auto RuleGroups =
         std::array { numberRules, stringRules, dataRules, patternRules, controlRules, functionRules };
@@ -87,6 +97,20 @@ std::unexpected<CompileError> notSupported(std::string_view what, std::optional<
                                             .range = range } };
 }
 
+Lowered requireChecked(std::string_view what,
+                       std::span<typedtree::ClauseKind const> clauses,
+                       std::optional<typedtree::SourceRange> range)
+{
+    if (clauses.empty())
+        return {};
+    auto names = std::string {};
+    for (auto const clause: clauses)
+        names += std::format("{}{}", names.empty() ? "" : ", ", ClauseNames.at(std::to_underlying(clause)));
+    return std::unexpected { CompileError {
+        .message = std::format("{} has clauses that are not checked yet: {}", what, names),
+        .range = range } };
+}
+
 LowerFunction builtinInPlace(std::string_view name)
 {
     static auto const rules = makeBuiltinTable();
@@ -102,7 +126,12 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
                              typedtree::ProofTable const& proofs,
                              RuntimeTypes const& runtime,
                              ModuleBuilder& builder) noexcept:
-    _tree { tree }, _proofs { proofs }, _runtime { runtime }, _builder { builder }, _objects { *this }
+    _tree { tree },
+    _proofs { proofs },
+    _runtime { runtime },
+    _builder { builder },
+    _objects { *this },
+    _functionValues { *this }
 {
 }
 
@@ -245,6 +274,18 @@ Lowered LocalStorage::write(FunctionBuilder& code, std::function<Lowered()> cons
 Lowering::Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept:
     _module { module }, _code { code }, _result { result }, _countdown { module, code }
 {
+}
+
+typedtree::Expr const& Lowering::expr(typedtree::ExprId id) const
+{
+    auto const number = std::to_underlying(id);
+    return number < FirstInvented ? _module.tree().expr(id) : _invented.at(number - FirstInvented);
+}
+
+typedtree::ExprId Lowering::invent(typedtree::Expr expr)
+{
+    _invented.push_back(std::move(expr));
+    return typedtree::ExprId { FirstInvented + static_cast<uint32_t>(_invented.size() - 1) };
 }
 
 Lowered Lowering::lower(typedtree::ExprId id)
