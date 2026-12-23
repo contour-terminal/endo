@@ -80,6 +80,14 @@ struct Program
     return valuesOf(program, "# expect-parse-error:");
 }
 
+/// @return All messages that a program expects, of the parser and of the checker.
+[[nodiscard]] std::vector<std::string> errorsOf(Program const& program)
+{
+    auto errors = valuesOf(program, "# expect-error:");
+    std::ranges::copy(parseErrorsOf(program), std::back_inserter(errors));
+    return errors;
+}
+
 /// @return The names of the programs for which `isWrong` holds.
 template <typename Predicate>
 [[nodiscard]] std::vector<std::string> namesWhere(std::vector<Program> const& programs, Predicate isWrong)
@@ -104,8 +112,10 @@ TEST_CASE("Corpus: every strict program parses, unless it expects an error of th
         INFO(messages);
         auto const expected = parseErrorsOf(program);
         // A known problem that is gone must leave the list.
-        CHECK(result.diagnostics.empty()
-              == (expected.empty() && !std::ranges::contains(KnownProblems, program.name)));
+        if (std::ranges::contains(KnownProblems, program.name))
+            CHECK_THAT(result.diagnostics, !Catch::Matchers::IsEmpty());
+        else
+            CHECK(result.diagnostics.size() == expected.size());
         for (auto const& text: expected)
             CHECK_THAT(messages, Catch::Matchers::ContainsSubstring(text));
     }
@@ -114,12 +124,17 @@ TEST_CASE("Corpus: every strict program parses, unless it expects an error of th
 TEST_CASE("Corpus: every program in the folder for errors states one", "[frontend][corpus]")
 {
     auto const statesNoError = [](Program const& program) {
-        auto errors = valuesOf(program, "# expect-error:");
-        std::ranges::copy(parseErrorsOf(program), std::back_inserter(errors));
-        return program.name.starts_with("errors/")
-               && (errors.empty() || std::ranges::contains(errors, std::string {}));
+        return program.name.starts_with("errors/") && errorsOf(program).empty();
     };
     CHECK_THAT(namesWhere(corpus(), statesNoError), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("Corpus: no program expects an error without a text", "[frontend][corpus]")
+{
+    auto const hasEmptyText = [](Program const& program) {
+        return std::ranges::contains(errorsOf(program), std::string {});
+    };
+    CHECK_THAT(namesWhere(corpus(), hasEmptyText), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Corpus: known problems name existing files", "[frontend][corpus]")
