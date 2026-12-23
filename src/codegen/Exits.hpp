@@ -125,10 +125,11 @@ class Exits
         JumpTarget handler;      ///< Its handler.
     };
 
-    /// Writes the cleanup of a scope that was left.
+    /// Writes the cleanup of a scope that was left, by one of @p exits or otherwise.
     [[nodiscard]] std::expected<void, CompileError> runCleanup(Cleanup const& cleanup,
                                                                Local pending,
-                                                               Local exception);
+                                                               Local exception,
+                                                               std::vector<JumpTarget> const& exits);
     /// Pushes whether @p pending says that an exception left the body.
     void pushIsThrown(Local pending);
 

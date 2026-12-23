@@ -33,6 +33,12 @@ namespace
     /// The number of the target of an `exitWith` that leaves the function.
     constexpr auto FunctionTarget = std::numeric_limits<uint32_t>::max();
 
+    /// The number that stands for the exit @p found among @p exits.
+    int32_t positionIn(std::vector<JumpTarget> const& exits, std::vector<JumpTarget>::const_iterator found)
+    {
+        return static_cast<int32_t>(std::ranges::distance(exits.begin(), found)) + 1;
+    }
+
     void callRuntime(Lowering& lowering, std::string_view name)
     {
         lowering.call(lowering.module().runtimeFunction(name));
@@ -79,11 +85,11 @@ void Exits::jumpTo(JumpTarget const& target)
     }
     auto& scope = _scopes.back();
     auto const known = std::ranges::find(scope.exits, target.number, &JumpTarget::number);
-    auto const position = std::ranges::distance(scope.exits.begin(), known) + 1;
+    auto const position = positionIn(scope.exits, known);
     if (known == scope.exits.end())
         scope.exits.push_back(target);
     auto& code = _lowering.code();
-    code.constI32(static_cast<int32_t>(position));
+    code.constI32(position);
     code.emit(LocalSet, scope.pending);
     _lowering.countdown().leave([&] { code.branch(scope.left); });
 }
@@ -129,7 +135,7 @@ Lowered Exits::withCleanup(Representation const& result,
         return written;
 
     auto const run = [&] {
-        return runCleanup(cleanup, pending, exception);
+        return runCleanup(cleanup, pending, exception, exits);
     };
     if (cleanup.pushIsNeeded)
     {
@@ -159,7 +165,10 @@ Lowered Exits::withCleanup(Representation const& result,
     return {};
 }
 
-Lowered Exits::runCleanup(Cleanup const& cleanup, Local pending, Local exception)
+Lowered Exits::runCleanup(Cleanup const& cleanup,
+                          Local pending,
+                          Local exception,
+                          std::vector<JumpTarget> const& exits)
 {
     auto& code = _lowering.code();
     pushIsThrown(pending);
@@ -188,10 +197,28 @@ Lowered Exits::runCleanup(Cleanup const& cleanup, Local pending, Local exception
                         callRuntime(_lowering, "print_dropped");
                     },
                     [&] {
+                        auto const goOnWithIt = [&] {
+                            code.emit(LocalGet, second);
+                            code.emit(LocalSet, exception);
+                            code.constI32(Thrown);
+                            code.emit(LocalSet, pending);
+                        };
+                        auto const leaving = std::ranges::find(exits, FunctionTarget, &JumpTarget::number);
+                        if (_lowering.kind() != BodyKind::Main || leaving == exits.end())
+                        {
+                            goOnWithIt();
+                            return;
+                        }
+                        // An `exitWith` that leaves `main` ends the program already, so an `exit` changes
+                        // nothing any more.
                         code.emit(LocalGet, second);
-                        code.emit(LocalSet, exception);
-                        code.constI32(Thrown);
-                        code.emit(LocalSet, pending);
+                        callRuntime(_lowering, "is_exit");
+                        code.emit(LocalGet, pending);
+                        code.constI32(positionIn(exits, leaving));
+                        code.emit(I32Eq);
+                        code.emit(I32And);
+                        code.emit(I32Eqz);
+                        code.ifThen(goOnWithIt);
                     });
             });
     });
@@ -244,6 +271,13 @@ void Exits::leaveFunction(Representation const& representation)
         }
         _lowering.countdown().leave([&] { _lowering.code().emit(Return); });
     };
+    if (isMain)
+    {
+        // The runtime module keeps what is to be printed after the cleanup.
+        callRuntime(_lowering, "leaving_main");
+        jumpTo({ .number = FunctionTarget, .scopes = 0, .jump = leave });
+        return;
+    }
     if (_scopes.empty())
     {
         leave();
