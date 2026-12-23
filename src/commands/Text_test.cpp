@@ -294,11 +294,13 @@ TEST_CASE("Writing to a full pipe can be stopped", "[commands]")
 TEST_CASE("echo joins its arguments and knows escapes", "[commands]")
 {
     auto services = Services {};
+
     struct Row
     {
         Arguments arguments;
         std::string_view output;
     };
+
     for (auto const& [arguments, output]: std::initializer_list<Row> {
              { .arguments = { "echo" }, .output = "\n" },
              { .arguments = { "echo", "hello" }, .output = "hello\n" },
@@ -317,12 +319,14 @@ TEST_CASE("echo joins its arguments and knows escapes", "[commands]")
 TEST_CASE("cat shows parts of its input", "[commands]")
 {
     auto services = Services {};
+
     struct Row
     {
         Arguments arguments;
         std::string_view input;
         std::string_view output;
     };
+
     for (auto const& [arguments, input, output]: std::initializer_list<Row> {
              { .arguments = { "cat", "-A" }, .input = "a\tb\n", .output = "a^Ib$\n" },
              { .arguments = { "cat", "--range", "2..4" }, .input = "a\nb\nc\nd\ne\n", .output = "b\nc\nd\n" },
@@ -458,8 +462,7 @@ TEST_CASE("clip refuses more than it can copy", "[commands]")
             {
             }
         } };
-        CHECK(services
-                  .run({ "clip" }, source->reader(), core::platform::standardOutput(), errors->writer())
+        CHECK(services.run({ "clip" }, source->reader(), core::platform::standardOutput(), errors->writer())
                   .first
               == 1);
         source->closeReader();

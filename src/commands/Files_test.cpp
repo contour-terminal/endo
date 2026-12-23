@@ -13,6 +13,7 @@
 #include <string>
 #include <system_error>
 #include <tuple>
+#include <vector>
 
 #include <commands/TestServices.hpp>
 
@@ -449,8 +450,9 @@ TEST_CASE("mv changes only the case of a name", "[commands]")
     auto services = Services {};
     services.fileSystem = &files;
 
-    CHECK(runWith(services, { "mv", (directory.path() / "foo").string(), (directory.path() / "Foo").string() })
-          == Outcome {});
+    CHECK(
+        runWith(services, { "mv", (directory.path() / "foo").string(), (directory.path() / "Foo").string() })
+        == Outcome {});
     CHECK(runWith(services,
                   { "mv", (directory.path() / "readme").string(), (directory.path() / "README").string() })
           == Outcome {});
@@ -463,12 +465,14 @@ TEST_CASE("find selects entries of a tree", "[commands]")
 {
     auto services = Services {};
     createFiles(services, { "/x/top.cpp", "/x/obj.o", "/x/a/mid.hpp", "/x/a/b/deep.txt" });
+
     struct Row
     {
         Arguments arguments;
-        std::initializer_list<std::string_view> found;
-        std::initializer_list<std::string_view> left;
+        std::vector<std::string_view> found;
+        std::vector<std::string_view> left;
     };
+
     for (auto const& [arguments, found, left]: std::initializer_list<Row> {
              { .arguments = { "find", "/x" }, .found = { "top.cpp", "deep.txt", "/x/a/b\n" }, .left = {} },
              { .arguments = { "find", "/x", "-name", "*.cpp" }, .found = { "top.cpp" }, .left = { "obj.o" } },
