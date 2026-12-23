@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Basic IR generation succeeds
+# mode: check
+
+uses env
+
+let export mut Y = "test"

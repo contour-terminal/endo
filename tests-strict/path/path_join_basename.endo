@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Path.join joins two segments; basename recovers the last component
+# expect: file.txt
+# mode: check
+
+uses console
+
+println (Path.basename (Path.join "dir" "file.txt"))
