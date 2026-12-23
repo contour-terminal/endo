@@ -561,7 +561,8 @@ them. While a `command` runs:
 1. Endo only notes the Ctrl-C and goes on waiting. Built-in commands stop soon, with exit code 130.
 2. When all stages have ended, Ctrl-C stops the script if a stage was ended by it: by signal 2, with exit code 130,
    or on Windows with exit code `0xC000013A`.
-3. Otherwise the programs handled it themselves. The note is deleted, and the result is built as usual.
+3. Otherwise, if the `command` has an external program, the programs handled it themselves. The note is deleted, and the result is built as usual.
+   Only built-in commands: Ctrl-C always stops the script, also if they ended with 0 before they noticed it.
 4. If all stages have ended and `capture` still waits because a process left behind holds the output open, a Ctrl-C
    ends the waiting and stops the script. Rule 3 does not apply then.
 
