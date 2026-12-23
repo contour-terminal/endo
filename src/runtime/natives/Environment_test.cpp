@@ -5,16 +5,19 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <runtime/natives/Environment.hpp>
 #include <runtime/natives/SystemText.hpp>
 
 using namespace endo::runtime;
 using namespace std::string_view_literals;
+using core::platform::PlatformError;
 
 namespace
 {
@@ -69,6 +72,49 @@ TEST_CASE("natives.Environment.set")
     CHECK_FALSE(fixture.environment.set("A\0B"sv, "value"));
     CHECK_FALSE(fixture.environment.set("NAME", "a\0b"sv));
     CHECK(fixture.environment.get("NAME") == "value");
+}
+
+TEST_CASE("natives.Environment.set.exportFails")
+{
+    /// Variables that cannot be exported.
+    class Unexportable final: public core::platform::ProcessEnvironment
+    {
+      public:
+        [[nodiscard]] std::optional<std::string> get(std::string_view name) const override
+        {
+            return _variables.get(name);
+        }
+
+        [[nodiscard]] std::expected<void, PlatformError> set(std::string_view name,
+                                                             std::string_view value) override
+        {
+            return _variables.set(name, value);
+        }
+
+        [[nodiscard]] std::expected<void, PlatformError> unset(std::string_view name) override
+        {
+            return _variables.unset(name);
+        }
+
+        [[nodiscard]] std::expected<void, PlatformError> exportVariable(std::string_view /*name*/) override
+        {
+            return std::unexpected(PlatformError::IoError);
+        }
+
+        [[nodiscard]] std::vector<std::string> keys() const override { return _variables.keys(); }
+
+      private:
+        core::platform::testing::TestProcessEnvironment _variables;
+    };
+
+    auto variables = Unexportable {};
+    auto const files = core::platform::testing::InMemoryFileSystem {};
+    auto environment = natives::Environment { variables, files, {} };
+    REQUIRE(variables.set("OLD", "old"));
+    CHECK_FALSE(environment.set("OLD", "value"));
+    CHECK(environment.get("OLD") == "old");
+    CHECK_FALSE(environment.set("NEW", "value"));
+    CHECK(environment.get("NEW") == std::nullopt);
 }
 
 TEST_CASE("natives.Environment.which")

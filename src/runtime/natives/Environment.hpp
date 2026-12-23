@@ -34,7 +34,8 @@ class Environment
     /// Sets a variable, also for the programs that are started from now on.
     /// @param name The name of the variable.
     /// @param value Its value.
-    /// @return Nothing, or the message for standard error, without a line break, if it was not set.
+    /// @return Nothing, or the message for standard error, without a line break, if it was not set
+    ///         and has the value it had before.
     [[nodiscard]] std::expected<void, std::string> set(std::string_view name, std::string_view value);
 
     /// @param name The name of a program, or a path if it has a separator in it.

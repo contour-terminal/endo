@@ -6,6 +6,7 @@
 #include <format>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 
 #include <runtime/natives/Environment.hpp>
@@ -51,7 +52,11 @@ std::expected<void, std::string> Environment::set(std::string_view name, std::st
     if (value.contains('\0'))
         return std::unexpected(std::format(
             "cannot set the environment variable '{}': its value must not contain the code point 0", name));
+    auto const old = _variables->get(name);
     return _variables->setAndExport(name, value).transform_error([&](core::platform::PlatformError error) {
+        // It can be set for endo itself, but not for the programs it starts. If this fails as well, there is
+        // nothing left to try.
+        std::ignore = old ? _variables->set(name, *old) : _variables->unset(name);
         return std::format(
             "cannot set the environment variable '{}': {}", name, core::platform::toString(error));
     });
