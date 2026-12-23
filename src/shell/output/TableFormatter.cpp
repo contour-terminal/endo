@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "FileTypeStyle.hpp"
+#include <frontend/Diagnostic.hpp>
 
 namespace endo
 {
@@ -151,6 +152,12 @@ namespace
         /// @return The numbers of all columns.
         [[nodiscard]] auto columns() const { return std::views::iota(size_t { 0 }, _table->columns.size()); }
 
+        /// @return A text of the table as it may be shown.
+        [[nodiscard]] std::string shown(std::string const& text) const
+        {
+            return _config->controls == ControlCharacters::Replace ? frontend::printable(text) : text;
+        }
+
         /// @return How much wider than its text a cell is.
         [[nodiscard]] int iconWidth(size_t column) const
         {
@@ -165,6 +172,8 @@ namespace
         /// Makes the texts of the cells as they are shown, but not padded.
         void prepareCells()
         {
+            for (auto const& column: _table->columns)
+                _names.push_back(shown(column.name));
             _cells.reserve(_table->rows.size());
             for (auto const& row: _table->rows)
             {
@@ -178,6 +187,7 @@ namespace
                         cell += ' ';
                     if (column == 0 && row.file)
                         cell += suffixOf(*row.file);
+                    cell = shown(cell);
                     cells.push_back(isAutoGrown(column) ? std::move(cell)
                                                         : truncate(cell, _config->maxColumnWidth));
                 }
@@ -198,7 +208,7 @@ namespace
         {
             for (auto const column: columns())
             {
-                auto width = static_cast<int>(_table->columns[column].name.size());
+                auto width = static_cast<int>(_names[column].size());
                 for (auto const& cells: _cells)
                     width = std::max(width, displayWidth(cells[column]));
                 width += iconWidth(column);
@@ -245,7 +255,7 @@ namespace
 
         [[nodiscard]] std::string header(size_t column) const
         {
-            return padCell(_table->columns[column].name, _widths[column], _table->columns[column].kind);
+            return padCell(_names[column], _widths[column], _table->columns[column].kind);
         }
 
         /// Renders a data cell, applying file decoration (icon prefix, SGR color, OSC 8 hyperlink) for the
@@ -419,6 +429,7 @@ namespace
         bool _showsIcons;
         bool _linksFiles;
         Emphasis _emphasis;
+        std::vector<std::string> _names;              ///< The names of the columns, as they are shown.
         std::vector<std::vector<std::string>> _cells; ///< What is shown, by rows and columns.
         std::vector<int> _widths;                     ///< By columns, with the icon.
     };

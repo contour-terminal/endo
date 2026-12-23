@@ -154,6 +154,21 @@ std::string printable(std::string_view text)
     return result;
 }
 
+std::string printableLines(std::string_view text)
+{
+    auto result = std::string {};
+    result.reserve(text.size());
+    for (auto const line: std::views::split(text, '\n'))
+    {
+        result += printable(std::string_view { line });
+        result += '\n';
+    }
+    // split() gives one line more than there are line feeds, and none at all for an empty text.
+    if (!result.empty())
+        result.pop_back();
+    return result;
+}
+
 std::optional<Excerpt> excerptOf(SourceRange const& range, std::string_view source)
 {
     // Line 0 does not exist: the diagnostic is about the file as a whole.

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <format>
 #include <tuple>
 #include <utility>
 
@@ -37,6 +38,18 @@ namespace
             case frontend::Severity::Error: break;
         }
         return { "error", MistakeWeight::Error };
+    }
+
+    /// @return Where a mistake is, as text; empty if there is nothing to tell.
+    std::string placeOf(frontend::Diagnostic const& diagnostic)
+    {
+        auto const& range = diagnostic.range;
+        // There is no line 0: it is about the file as a whole.
+        if (range.line == 0)
+            return frontend::printable(diagnostic.file);
+        // A typed line has no file. Today's shell calls it by this name.
+        auto const file = diagnostic.file.empty() ? "stdin" : frontend::printable(diagnostic.file);
+        return std::format("{}:{}:{}", file, range.line, range.column);
     }
 } // namespace
 
@@ -73,19 +86,16 @@ TerminalMessages::TerminalMessages(runtime::Host& host, LineColors colors):
 void TerminalMessages::show(frontend::Diagnostic const& diagnostic, std::string_view source)
 {
     auto const [label, weight] = lookOf(diagnostic.severity);
-    // A typed line has no file. Today's shell calls it by this name.
-    auto const file = diagnostic.file.empty() && diagnostic.range.line != 0 ? "stdin" : diagnostic.file;
     auto mistake = Mistake { .label = std::string { label },
                              .weight = weight,
-                             .message = frontend::printable(diagnostic.message),
-                             .file = frontend::printable(file),
-                             .line = diagnostic.range.line,
-                             .column = diagnostic.range.column };
+                             .message = frontend::printableLines(diagnostic.message),
+                             .place = placeOf(diagnostic) };
     if (!diagnostic.hint.empty())
         mistake.hints.push_back(frontend::printable(diagnostic.hint));
     if (auto excerpt = frontend::excerptOf(diagnostic.range, source); excerpt && !source.empty())
     {
-        auto line = MistakeLine { .text = std::move(excerpt->line),
+        auto line = MistakeLine { .number = diagnostic.range.line,
+                                  .text = std::move(excerpt->line),
                                   .start = excerpt->start,
                                   .length = excerpt->length,
                                   .marks = std::move(excerpt->marks) };
@@ -98,13 +108,19 @@ void TerminalMessages::show(frontend::Diagnostic const& diagnostic, std::string_
             line.text += ' ';
         mistake.source = std::move(line);
     }
-    show(formatMistake(mistake, _colors));
+    write(formatMistake(mistake, _colors));
 }
 
 void TerminalMessages::show(std::string_view text)
 {
+    // It can quote anything, such as the name of a file.
+    write(frontend::printableLines(text));
+}
+
+void TerminalMessages::write(std::string const& text)
+{
     // There is nobody left to tell if this cannot be written.
-    std::ignore = _host->write(runtime::Stream::Error, std::string { text } + '\n');
+    std::ignore = _host->write(runtime::Stream::Error, text + '\n');
 }
 
 } // namespace endo::engine

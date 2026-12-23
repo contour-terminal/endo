@@ -57,6 +57,9 @@ class TerminalMessages final: public PromptMessages
     void show(std::string_view text) override;
 
   private:
+    /// Writes a text that is already clean.
+    void write(std::string const& text);
+
     runtime::Host* _host; ///< Never null.
     LineColors _colors;
 };

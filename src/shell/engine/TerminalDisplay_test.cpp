@@ -4,6 +4,7 @@
 #include <shell/TTY.hpp>
 #include <shell/engine/EngineCommand.hpp>
 #include <shell/engine/TerminalDisplay.hpp>
+#include <shell/output/TableOutput.hpp>
 #include <shell/ui/RichConsoleReport.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
@@ -232,6 +233,29 @@ std::string shown(frontend::Diagnostic const& diagnostic, std::string_view sourc
     return host.errors;
 }
 
+/// What is underlined in a line, by the place that a diagnostic gives.
+/// @param column The first character, counted from 1.
+/// @param end One past the last character.
+std::string underlinedIn(std::string_view line, std::uint32_t column, std::uint32_t end)
+{
+    auto const all = shown({ .message = "wrong",
+                             .file = {},
+                             .range = { .line = 1, .column = column, .endLine = 1, .endColumn = end },
+                             .hint = {} },
+                           line,
+                           &highlightColors);
+    constexpr auto Start = std::string_view { "\033[1;4:3m\033[58:2:" };
+    auto result = std::string {};
+    auto rest = std::string_view { all };
+    for (auto at = rest.find(Start); at != std::string_view::npos; at = rest.find(Start))
+    {
+        rest.remove_prefix(at + Start.size());
+        rest.remove_prefix(rest.find('m') + 1);
+        result += rest.substr(0, rest.find("\033[m"));
+    }
+    return result;
+}
+
 } // namespace
 
 TEST_CASE("engine.TerminalDisplay.sameAsShell")
@@ -357,4 +381,59 @@ TEST_CASE("engine.TerminalMessages.behindTheLine")
     CHECK(shown(diagnostic, "let x =", &highlightColors).contains("m \033[m\n"));
     // Without the source there is only the place.
     CHECK(shown(diagnostic, "", {}) == "error: a value is missing\n --> a.endo:1:8\n");
+}
+
+TEST_CASE("engine.TerminalMessages.underlinesWholeClusters")
+{
+    // Columns count characters, and what a terminal draws in one piece can have several.
+    CHECK(underlinedIn("\"e\u0301\" + 1", 8, 9) == "1");
+    CHECK(underlinedIn("\"e\u0301\" + 1", 1, 5) == "\"e\u0301\"");
+    CHECK(underlinedIn("\"\U0001F468\u200D\U0001F469\u200D\U0001F467\" + 1", 11, 12) == "1");
+    CHECK(underlinedIn("\"\u6F22\" + 1", 7, 8) == "1");
+    CHECK(underlinedIn("\"\u6F22\" + 1", 2, 3) == "\u6F22");
+    CHECK(underlinedIn("\"e\u0301\" +", 7, 7) == " ");
+}
+
+TEST_CASE("engine.TerminalMessages.steersNoTerminal")
+{
+    constexpr auto Text = std::string_view { "cannot read x\033]0;evil\007\r\nit was leaving with:\n\tno" };
+    constexpr auto Cleaned =
+        std::string_view { "cannot read x\uFFFD]0;evil\uFFFD\uFFFD\nit was leaving with:\n\tno" };
+
+    auto host = NotingHost {};
+    engine::TerminalMessages { host, {} }.show(Text);
+    CHECK(host.errors == std::format("{}\n", Cleaned));
+
+    CHECK(shown({ .message = std::string { Text }, .file = {}, .range = {}, .hint = {} }, "", {})
+          == std::format("error: {}\n", Cleaned));
+}
+
+TEST_CASE("engine.TerminalMessages.fileWithoutPlace")
+{
+    CHECK(shown({ .message = "cannot be read", .file = "a.endo", .range = {}, .hint = {} }, "", {})
+          == "error: cannot be read\n --> a.endo\n");
+}
+
+TEST_CASE("engine.TerminalDisplay.tableSteersNoTerminal")
+{
+    auto const table =
+        Table { .columns = { { .name = "na\033me" }, { .name = "text" } },
+                .rows = { { .cells = { "x\033]0;evil\007", "a\nb" },
+                            .file = TableFile {
+                                .path = "/x\033]0;evil\007", .target = "y\033[2J", .isSymlink = true } } } };
+    auto const write = [&](TTY& tty) {
+        CHECK(writeTable(tty, tty.outputFd(), table, {}) == platform::WriteResult::Complete);
+    };
+    auto const onTerminal = outputOf(Output::Terminal, "", write);
+    INFO(onTerminal);
+    CHECK(onTerminal.contains("na\uFFFDme"));
+    CHECK(onTerminal.contains("x\uFFFD]0;evil\uFFFD -> y\uFFFD[2J"));
+    CHECK(onTerminal.contains("a\uFFFDb"));
+    CHECK_FALSE(onTerminal.contains("\033]0;"));
+    CHECK_FALSE(onTerminal.contains("\033[2J"));
+
+    // Whoever reads a file or pipe gets what is there.
+    auto const inFile = outputOf(Output::File, "", write);
+    CHECK(inFile.contains("x\033]0;evil\007 -> y\033[2J"));
+    CHECK(inFile.contains("a\nb"));
 }

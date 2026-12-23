@@ -6,6 +6,8 @@
 #include <ranges>
 #include <span>
 
+#include <libunicode/utf8_grapheme_segmenter.h>
+
 namespace endo
 {
 
@@ -27,19 +29,6 @@ namespace
         return std::format("\033[1;4:3m\033[58:2:{}:{}:{}m", color.r, color.g, color.b);
     }
 
-    /// @return How many bytes the character has that starts with @p lead.
-    [[nodiscard]] std::size_t lengthOfCharacter(char lead) noexcept
-    {
-        auto const byte = static_cast<unsigned char>(lead);
-        if ((byte & 0b1110'0000) == 0b1100'0000)
-            return 2;
-        if ((byte & 0b1111'0000) == 0b1110'0000)
-            return 3;
-        if ((byte & 0b1111'1000) == 0b1111'0000)
-            return 4;
-        return 1;
-    }
-
     [[nodiscard]] RgbColor const& colorOf(MistakeWeight weight, core::tui::Theme const& theme)
     {
         switch (weight)
@@ -51,27 +40,32 @@ namespace
         return theme.colors.error;
     }
 
-    /// Appends the line of the source with a color for each character, and a line under what is wrong.
+    /// Appends the line of the source with a color for each grapheme cluster, and a line under what is wrong.
     void appendColored(std::string& out,
                        MistakeLine const& line,
                        std::span<RgbColor const> colors,
                        RgbColor const& underline)
     {
-        auto rest = std::string_view { line.text };
-        for (auto const index: std::views::iota(std::size_t { 0 }, colors.size()))
+        auto const clusters = unicode::utf8_grapheme_segmenter { line.text };
+        auto cluster = clusters.begin();
+        // The colors count clusters, but the place of the mistake counts characters.
+        auto character = std::size_t { 0 };
+        for (auto const& color: colors)
         {
-            if (rest.empty())
+            if (cluster == clusters.end())
                 return;
-            auto const length = lengthOfCharacter(rest.front());
-            out += foreground(colors[index]);
-            if (index >= line.start && index < line.start + line.length)
+            auto const next = character + (*cluster).size();
+            auto const* const start = cluster._clusterStart;
+            ++cluster;
+            out += foreground(color);
+            if (next > line.start && character < line.start + line.length)
                 out += curlyUnderline(underline);
-            out += rest.substr(0, length);
+            out.append(start, cluster._clusterStart);
             out += Reset;
-            rest.remove_prefix(std::min(length, rest.size()));
+            character = next;
         }
         // Behind the last color
-        out += rest;
+        out.append(cluster._clusterStart, clusters.end()._clusterStart);
     }
 } // namespace
 
@@ -86,12 +80,12 @@ std::string formatMistake(Mistake const& mistake, LineColors const& colors)
 
     auto out = std::format(
         "{}{}{}: {}{}{}{}", bold, colorOfWeight, mistake.label, reset, bold, mistake.message, reset);
-    if (!mistake.file.empty())
-        out += std::format("\n{} --> {}:{}:{}{}", muted, mistake.file, mistake.line, mistake.column, reset);
+    if (!mistake.place.empty())
+        out += std::format("\n{} --> {}{}", muted, mistake.place, reset);
 
     if (mistake.source)
     {
-        auto const number = std::to_string(mistake.line);
+        auto const number = std::to_string(mistake.source->number);
         auto const gutter = std::string(number.size() + 1, ' ');
         out += std::format("\n{}{}|{}", muted, gutter, reset);
         out += std::format("\n{}{} | {}", muted, number, reset);

@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdlib>
+#include <format>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -54,16 +55,20 @@ std::string formatDiagnostic(Message const& message, bool useColor)
         Mistake { .label = std::string { typeLabel(message.type) },
                   .weight = isWarning(message.type) ? MistakeWeight::Warning : MistakeWeight::Error,
                   .message = message.text,
-                  .file = message.sourceLocation.filename,
-                  .line = begin.line,
-                  .column = begin.column,
+                  .place = message.sourceLocation.filename.empty()
+                               ? std::string {}
+                               : std::format("{}:{}:{}",
+                                             message.sourceLocation.filename,
+                                             std::size_t { begin.line },
+                                             std::size_t { begin.column }),
                   .hints = message.suggestions };
     if (message.contextSnippet)
     {
         auto const start = begin.column > 0 ? std::size_t { begin.column } - 1 : 0;
         auto const length = end.column > begin.column ? std::size_t { end.column - begin.column } : 1;
         mistake.source =
-            MistakeLine { .text = *message.contextSnippet,
+            MistakeLine { .number = begin.line,
+                          .text = *message.contextSnippet,
                           .start = start,
                           .length = length,
                           .marks = begin.column > 0 ? std::string(start, ' ') + std::string(length, '~')

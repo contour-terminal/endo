@@ -29,6 +29,7 @@ enum class MistakeWeight : uint8_t
 /// The line of the source that a mistake is in.
 struct MistakeLine
 {
+    std::size_t number = 0; ///< Which line it is, counted from 1.
     std::string text;       ///< The line without its end. May not have anything in it that steers a terminal.
     std::size_t start = 0;  ///< With colors: how many characters are in front of the underlined ones.
     std::size_t length = 1; ///< With colors: how many characters are underlined.
@@ -41,14 +42,13 @@ struct Mistake
     std::string label;                                ///< What it is, such as `error[syntax]`.
     MistakeWeight weight = MistakeWeight::Error;      ///< How much it weighs.
     std::string message;                              ///< What is wrong.
-    std::string file;                                 ///< Where it is; if empty, the place is not shown.
-    std::size_t line = 0;                             ///< The line, counted from 1.
-    std::size_t column = 0;                           ///< The column, counted from 1.
+    std::string place;                                ///< Where it is, as `a.endo:2:9`; empty if unknown.
     std::optional<MistakeLine> source = std::nullopt; ///< The line itself, if it is known.
     std::vector<std::string> hints;                   ///< What the user can do.
 };
 
-/// Gives each character of a line its color. Can give fewer colors than there are characters.
+/// Gives each grapheme cluster of a line, which is what a terminal draws in one piece, its color. Can give
+/// fewer colors than there are clusters.
 using LineColors = std::function<std::vector<core::tui::RgbColor>(std::string_view line)>;
 
 /// Formats a mistake.

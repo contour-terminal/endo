@@ -51,6 +51,13 @@ enum class TableStyle : uint8_t
     Plain,    ///< No borders or escape sequences (for pipes/non-terminal)
 };
 
+/// What happens to characters of a table that a terminal would obey instead of showing them.
+enum class ControlCharacters : uint8_t
+{
+    Keep,    ///< For a pipe or file: the text as it is.
+    Replace, ///< For a terminal: see frontend::printable().
+};
+
 /// Configuration for table rendering.
 struct TableConfig
 {
@@ -61,6 +68,7 @@ struct TableConfig
     int maxColumnWidth = 40;                 ///< Max width per column
     int terminalWidth = 0;                   ///< Terminal width in columns (0 = no constraint)
     int autoGrowColumn = -1;                 ///< Column index exempt from maxColumnWidth (-1 = none)
+    ControlCharacters controls = ControlCharacters::Keep; ///< For the names of the columns and the cells
 
     /// Wrap file names in OSC 8 hyperlinks to the file they name. Deliberately independent of
     /// useColor: clickability is a terminal capability, not a styling preference, so disabling

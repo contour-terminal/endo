@@ -22,6 +22,7 @@ platform::WriteResult writeTable(TTY const& tty,
     auto config = TableConfig {};
     config.style = isTerminal ? TableStyle::Bordered : TableStyle::Plain;
     config.useColor = isTerminal;
+    config.controls = isTerminal ? ControlCharacters::Replace : ControlCharacters::Keep;
     config.showIcons = settings.icons;
     config.showDirectorySlash = settings.directorySlash;
     config.useHyperlinks = linksFiles(output, settings);

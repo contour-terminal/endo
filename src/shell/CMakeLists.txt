@@ -240,6 +240,7 @@ else()
     endif()
 endif()
 
+target_link_libraries(endo-shell PRIVATE endo-frontend)
 target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
