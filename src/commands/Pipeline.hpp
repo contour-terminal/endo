@@ -61,13 +61,21 @@ enum class RedirectKind : std::uint8_t
     Errors,         ///< `2> f`
     AppendErrors,   ///< `2>> f`
     ErrorsToOutput, ///< `2>&1`: to where the output goes at this point.
+    OutputToErrors, ///< `>&2`: to where the errors go at this point.
 };
+
+/// @param kind A kind of redirect.
+/// @return Whether it opens a file.
+[[nodiscard]] constexpr bool opensFile(RedirectKind kind) noexcept
+{
+    return kind != RedirectKind::ErrorsToOutput && kind != RedirectKind::OutputToErrors;
+}
 
 /// A redirect of a stage.
 struct Redirect
 {
     RedirectKind kind = RedirectKind::Output; ///< What it does.
-    std::string target;                       ///< The file; not used for ErrorsToOutput.
+    std::string target;                       ///< The file; used only if opensFile().
 };
 
 /// Who runs a stage.

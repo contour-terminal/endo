@@ -321,7 +321,8 @@ namespace
         return refuse(core::platform::toString(file->error()));
     }
 
-    /// The files of all redirects by their stages, in the order of the redirects. Null for ErrorsToOutput.
+    /// The files of all redirects by their stages, in the order of the redirects. Null for those that open
+    /// none.
     using Targets = std::vector<std::vector<SharedStream>>;
 
     /// Opens the files of all redirects, in their order.
@@ -333,7 +334,7 @@ namespace
             auto& targets = result.emplace_back();
             for (auto const& redirect: stage.redirects)
             {
-                if (redirect.kind == RedirectKind::ErrorsToOutput)
+                if (!opensFile(redirect.kind))
                 {
                     targets.emplace_back();
                     continue;
@@ -363,6 +364,7 @@ namespace
                 case RedirectKind::Errors:
                 case RedirectKind::AppendErrors: streams.errors = std::move(target); break;
                 case RedirectKind::ErrorsToOutput: streams.errors = streams.output; break;
+                case RedirectKind::OutputToErrors: streams.output = streams.errors; break;
             }
         }
     }

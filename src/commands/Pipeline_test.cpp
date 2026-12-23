@@ -430,6 +430,8 @@ TEST_CASE("commands.Pipeline.redirects")
     CHECK(both({ { .kind = Output, .target = file }, { .kind = ErrorsToOutput } })
           == "ok: |output\nerrors\n");
     CHECK(both({ { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }) == "ok: errors|output\n");
+    CHECK(both({ { .kind = Errors, .target = file }, { .kind = OutputToErrors } })
+          == "ok: |output\nerrors\n");
     // Only the errors go into the pipe.
     CHECK(
         fixture.run({ program({ "both" }, { { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }),
