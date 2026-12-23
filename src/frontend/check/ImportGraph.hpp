@@ -46,6 +46,10 @@ struct ImportGraph
 };
 
 /// Loads and parses the modules that a file imports, and those that they import.
+///
+/// A module is loaded once, by the first import that reaches it. If several links lead to it, and a module
+/// that it imports is next to one of the links but not next to the real file, only the first link counts: the
+/// import can then fail or find another file, depending on the order of the import lines.
 /// @param file The file. Its imports at the top level and in inline modules count, not those in functions.
 /// @param path Its path as the user gave it, with links. An empty one stands for the prompt.
 /// @param source Finds the modules.

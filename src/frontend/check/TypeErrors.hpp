@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,9 @@ class TypeErrors
     /// Reports that a type is too large, see Unifier::isTooLarge().
     /// @param range The place of what has the type.
     void tooLarge(SourceRange range);
+
+    /// @return The number of errors so far.
+    [[nodiscard]] std::size_t count() const noexcept { return _entries.size(); }
 
     /// Hands over the errors in the order of their places.
     void moveTo(Diagnostics& diagnostics) &&;

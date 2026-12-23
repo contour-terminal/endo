@@ -161,11 +161,13 @@ std::vector<FileModuleSource::Base> FileModuleSource::basesFor(std::filesystem::
         if (!std::ranges::contains(bases, folder, &Base::folder))
             bases.push_back({ .folder = std::move(folder), .place = place });
     };
-    add(canonical(importer.parent_path()), ModulePlace::NextToImporter);
-    if (importer.has_filename())
-        add(canonical(importer).parent_path(), ModulePlace::NextToRealFile);
-    for (auto const& folder: _searchPaths)
-        add(folder, ModulePlace::SearchPath);
+    auto const folder = canonical(importer.parent_path());
+    // The author of a linked file sees the real one, so an unrelated file next to the link must not win.
+    if (auto const real = canonical(importer).parent_path(); importer.has_filename() && real != folder)
+        add(real, ModulePlace::NextToRealFile);
+    add(folder, ModulePlace::NextToImporter);
+    for (auto const& searchPath: _searchPaths)
+        add(searchPath, ModulePlace::SearchPath);
     return bases;
 }
 

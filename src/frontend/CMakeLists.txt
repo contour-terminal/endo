@@ -24,12 +24,19 @@ add_library(endo-frontend STATIC
     check/Inference.hpp
     check/Inference.cpp
     check/Inferrer.hpp
+    check/InferrerBranch.cpp
     check/InferrerDefinition.cpp
+    check/InferrerExit.cpp
     check/InferrerExpr.cpp
     check/InferrerOperator.cpp
+    check/InferrerPattern.cpp
+    check/InferrerProperty.cpp
+    check/InferrerQuantity.cpp
     check/InferrerRecord.cpp
+    check/InferrerSequence.cpp
     check/InferrerStatement.cpp
     check/InferrerTypeDecl.cpp
+    check/InferrerUnion.cpp
     check/LocalNames.hpp
     check/LocalNames.cpp
     check/Modules.hpp
@@ -52,6 +59,8 @@ add_library(endo-frontend STATIC
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
+    check/TypeAliases.hpp
+    check/TypeAliases.cpp
     check/TypeErrors.hpp
     check/TypeErrors.cpp
     check/TypeOutput.hpp
@@ -116,8 +125,13 @@ if(ENDO_TESTING)
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
+        check/InferenceAlias_test.cpp
+        check/InferenceExit_test.cpp
+        check/InferenceProperty_test.cpp
         check/InferenceSound_test.cpp
         check/InferenceRecord_test.cpp
+        check/InferenceSequence_test.cpp
+        check/InferenceUnion_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp

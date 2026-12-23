@@ -267,3 +267,15 @@ module Option =
         match value with
         | None -> fallback
         | Some content -> content
+
+# --- Permissions of a file ---
+
+module FileMode =
+    /// @return What the owner may do, as an octal digit: 4 to read, 2 to write and 1 to execute, added up.
+    let owner (mode: FileMode): i64 = mode.bits / 64 % 8
+
+    /// @return What the group may do, as an octal digit.
+    let group (mode: FileMode): i64 = mode.bits / 8 % 8
+
+    /// @return What all others may do, as an octal digit.
+    let other (mode: FileMode): i64 = mode.bits % 8

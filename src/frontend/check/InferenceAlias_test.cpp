@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <format>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <tuple>
+
+#include <frontend/check/TestInference.hpp>
+
+using namespace endo::frontend;
+using namespace endo::frontend::testing;
+using Catch::Generators::from_range;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+
+/// Declarations that the samples use.
+constexpr auto Types = std::string_view { "type Port = i64 where self >= 1 && self <= 65535\n"
+                                          "type Low = Port where self < 1024\n"
+                                          "type Vec<'a, 'n: bigint> = list<'a> where length self == 'n\n"
+                                          "type Index<'n: bigint> = i64 where self >= 0 && self < 'n\n"
+                                          "type Word = str where self != \"\"\n"
+                                          "type Step = (i64 -> i64) where true\n"
+                                          "type Box<'a> = { item: 'a }\n"
+                                          "type Cell<'a> = { content: ref<'a> }\n"
+                                          "type Server = | Server of port: Port\n"
+                                          "let low (p: Port) = p\n"
+                                          "let larger a b = if a > b then a else b\n"
+                                          "let c = true\n" };
+
+/// A source behind the declarations, and the type of its last definition or a part of the message.
+struct Sample
+{
+    std::string_view source;
+    std::string_view expected;
+};
+
+constexpr auto TypeSamples = std::to_array<Sample>({
+    // Conversions
+    { .source = "let p = Port 80", .expected = "Port" },
+    { .source = "let p = tryPort 80", .expected = "option<Port>" },
+    { .source = "let v = Vec [1; 2]", .expected = "Vec<i64>" },
+    { .source = "let xs = map Port [1; 2]", .expected = "list<Port>" },
+    { .source = "let l = Low (Port 80)", .expected = "Low" },
+    // A value keeps its type.
+    { .source = "let q = low (Port 80)", .expected = "Port" },
+    { .source = "let q = let p = Port 80 in p", .expected = "Port" },
+    { .source = "let xs = [Port 1; Port 2]", .expected = "list<Port>" },
+    { .source = "let m = larger (Port 1) (Port 2)", .expected = "Port" },
+    // It can be used as its base type.
+    { .source = "let n: i64 = Port 80", .expected = "i64" },
+    { .source = "let n: i64 = Low (Port 80)", .expected = "i64" },
+    { .source = "let p: Port = Low (Port 80)", .expected = "Port" },
+    { .source = "let f (p: Port) = p + 1", .expected = "Port -> i64" },
+    { .source = "let f (p: Port) = -p", .expected = "Port -> i64" },
+    { .source = "let f (p: Port) = p * p", .expected = "Port -> i64" },
+    { .source = "let f (p: Port) = p == 80", .expected = "Port -> bool" },
+    { .source = "let f (p: Port) = 80 < p", .expected = "Port -> bool" },
+    { .source = "let f (w: Word) = w + \"a\"", .expected = "Word -> str" },
+    { .source = "let f (s: Step) = s 1", .expected = "Step -> i64" },
+    { .source = "let f (v: Vec<i64, 3>) = v[0]", .expected = "Vec<i64> -> i64" },
+    { .source = "let f (v: Vec<i64, 3>) = length v", .expected = "Vec<i64> -> i64" },
+    { .source = "let f (p: Port) =\n    match p with\n    | 80 -> 1\n    | _ -> 2",
+      .expected = "Port -> i64" },
+    { .source = "let f (v: Vec<i64, 3>) =\n    match v with\n    | [] -> 0\n    | x :: _ -> x",
+      .expected = "Vec<i64> -> i64" },
+    { .source = "let f (s: Server) = s.port + 1", .expected = "Server -> i64" },
+    // Containers of it, but no ref
+    { .source = "let xs: list<i64> = [Port 1]", .expected = "list<i64>" },
+    { .source = "let f (xs: list<Port>): list<i64> = xs", .expected = "list<Port> -> list<i64>" },
+    { .source = "let f (x: option<(Port, str)>): option<(i64, str)> = x",
+      .expected = "option<(Port, str)> -> option<(i64, str)>" },
+    { .source = "let f (b: Box<Port>): Box<i64> = b", .expected = "Box<Port> -> Box<i64>" },
+    { .source = "let f (g: i64 -> Port): Port -> i64 = g", .expected = "(i64 -> Port) -> Port -> i64" },
+    { .source = "let xs = map (fun x -> x + 1) [Port 1]", .expected = "list<i64>" },
+    { .source = "let double (x: i64) = x * 2\nlet xs = [Port 1] |> map double", .expected = "list<i64>" },
+    { .source = "let n = Port 80 |> (fun x -> x + 1)", .expected = "i64" },
+    // Several types meet.
+    { .source = "let xs = [Port 1; 80]", .expected = "list<i64>" },
+    { .source = "let xs = [80; Port 1]", .expected = "list<i64>" },
+    { .source = "let xs = [Some (Port 1); None; Some 80]", .expected = "list<option<i64>>" },
+    { .source = "let xs = [(Port 1, 1); (1, Port 1)]", .expected = "list<(i64, i64)>" },
+    { .source = "let xs = Port 1 :: [80]", .expected = "list<i64>" },
+    { .source = "let xs = 80 :: [Port 1]", .expected = "list<i64>" },
+    { .source = "let xs = [Port 1] @ [80]", .expected = "list<i64>" },
+    { .source = "let n = sum [Port 1; 80]", .expected = "i64" },
+    { .source = "let m = larger (Port 1) 80", .expected = "i64" },
+    { .source = "let m = larger 80 (Port 1)", .expected = "i64" },
+    { .source = "let m = larger (Port 1) (Low (Port 2))", .expected = "Port" },
+    { .source = "let x = if c then Port 1 else 80", .expected = "i64" },
+    { .source = "let x = if c then 80 else Port 1", .expected = "i64" },
+    { .source = "let x =\n    match c with\n    | true -> Port 1\n    | false -> 80", .expected = "i64" },
+    { .source =
+          "type Two =\n    | A of Port\n    | B of i64\nlet f t =\n    match t with\n    | A n | B n -> n",
+      .expected = "Two -> i64" },
+    { .source = "let rec f n = if n == 0 then Port 1 else if n == 1 then f 0 else 80",
+      .expected = "i64 -> i64" },
+    // Values as arguments of types
+    { .source = "let zip (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = unreachable",
+      .expected = "Vec<'a> -> Vec<'b> -> Vec<('a, 'b)>" },
+    { .source = "let at (xs: Vec<'a, 'n>) (i: Index<'n>): 'a = xs[i]", .expected = "Vec<'a> -> Index -> 'a" },
+    { .source = "let f (xs: Vec<'a, 'n>) (ys: Vec<'a, 'm>): Vec<'a, ('n + 'm)> = unreachable",
+      .expected = "Vec<'a> -> Vec<'a> -> Vec<'a>" },
+    { .source = "let f (xs: Vec<i64, 'n>) (i: i64 where self < 'n) = i",
+      .expected = "Vec<i64> -> i64 -> i64" },
+});
+
+constexpr auto ErrorSamples = std::to_array<Sample>({
+    { .source = "let p: Port = 80", .expected = "expected Port, got i64 -> convert it with 'Port'" },
+    { .source = "let p = low 80", .expected = "expected Port, got i64 -> convert it with 'Port'" },
+    { .source = "let l: Low = Port 80", .expected = "expected Low, got Port -> convert it with 'Low'" },
+    { .source = "let p = Port \"a\"", .expected = "expected i64, got str" },
+    { .source = "let f (xs: list<i64>): list<Port> = xs", .expected = "expected list<Port>, got list<i64>" },
+    { .source = "let f (g: Port -> i64): i64 -> i64 = g",
+      .expected = "expected i64 -> i64, got Port -> i64" },
+    // Through a ref, a value without the condition could be written.
+    { .source = "let f (r: ref<Port>): ref<i64> = r", .expected = "expected ref<i64>, got ref<Port>" },
+    { .source = "let f (r: list<ref<Port>>): list<ref<i64>> = r", .expected = "got list<ref<Port>>" },
+    { .source = "let f (r: Cell<Port>): Cell<i64> = r", .expected = "expected Cell<i64>, got Cell<Port>" },
+    { .source = "let r = ref (Port 1)\nlet f () = r <- 80", .expected = "expected Port, got i64" },
+    { .source = "let xs = [ref (Port 1); ref 1]", .expected = "expected ref<Port>, got ref<i64>" },
+    { .source = "let same = Step (fun x -> x) == Step (fun x -> x)", .expected = "cannot be compared" },
+    { .source = "let xs = [Port 1; \"a\"]", .expected = "expected Port, got str" },
+    { .source = "let f (c: Cell<Port>) = [c.content; ref 80]",
+      .expected = "expected ref<Port>, got ref<i64>" },
+    { .source = "let f g = (g (Port 1), g 80)", .expected = "expected Port, got i64" },
+    // Declarations
+    { .source = "type Loop = list<Loop> where true", .expected = "the type 'Loop' is made of itself" },
+    { .source = "type One = list<Two> where true\ntype Two = option<One> where true",
+      .expected = "the type 'One' is made of itself" },
+    { .source = "type Bad = list<'a> where true", .expected = "write type Bad<'a>" },
+    { .source = "let f (v: Vec<i64>) = 1", .expected = "needs 2 type arguments, but 1 is given" },
+    { .source = "let f (v: Vec<i64, i64>) = 1", .expected = "a value is needed here, and this is a type" },
+    { .source = "let f (v: list<3>) = 1", .expected = "a type is needed here, and this is a value" },
+    { .source = "let f (v: Vec<i64, 'n>) (w: Vec<i64, ('n == 1)>) = 1",
+      .expected = "expected bigint, got bool" },
+    { .source = "let r = Box 1", .expected = "'Box' is a type, not a function" },
+});
+
+/// @return A sample behind the declarations.
+[[nodiscard]] std::string withTypes(std::string_view source)
+{
+    return std::format("{}{}", Types, source);
+}
+
+} // namespace
+
+TEST_CASE("Inference of types with a condition: the type of a definition")
+{
+    auto const sample = GENERATE(from_range(TypeSamples));
+    CAPTURE(sample.source);
+    CHECK(lastType(withTypes(sample.source)) == sample.expected);
+}
+
+TEST_CASE("Inference of types with a condition: errors")
+{
+    auto const sample = GENERATE(from_range(ErrorSamples));
+    CAPTURE(sample.source);
+    auto const messages = typeErrorsIn(withTypes(sample.source));
+    CHECK_THAT(messages, ContainsSubstring(std::string { sample.expected }));
+    CHECK(std::ranges::count(messages, '\n') == 1);
+}
+
+TEST_CASE("Inference of types with a condition: conditions are not looked at")
+{
+    // A later plan does so. Until then, such a type is its base type with a constructor.
+    CHECK(lastType("type Even = i64 where self\nlet e = Even 2") == "Even");
+    CHECK(lastType("let f (x: i64 where self) = x") == "i64 -> i64");
+    CHECK(lastType("let f (x: i64 where self > 'n) = x") == "i64 -> i64");
+    CHECK(lastType("let f (x: option<i64>) requires x? > 1 = 1") == "option<i64> -> i64");
+    CHECK(lastType("type Span = { low: i64; high: i64 } where self.lo\nlet f (s: Span) = s.low")
+          == "Span -> i64");
+}
+
+TEST_CASE("Inference of types with a condition: expressions have the base type")
+{
+    auto const result = inferred(withTypes("let f (xs: Vec<Port, 'n>) = Some (ref xs)"));
+    REQUIRE(result.diagnostics.empty());
+    auto const& let = std::get<syntax::Let>(result.file.resolved.file.statements.back()->node);
+    auto const type = result.file.typeOf.at(let.bindings.front().body->id);
+    CHECK(toString(Scheme { .types = result.file.types, .type = type, .variables = {} })
+          == "option<ref<list<i64>>>");
+}
+
+TEST_CASE("Inference of types with a condition: the time grows with the size of the file")
+{
+    auto const sourceWith = [](std::size_t count) {
+        auto source = std::string { Types } + "let xs = [";
+        for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
+            source += "Port 1; 80; ";
+        source += "Port 2]\n";
+        // Each one is declared in front of the one that it is made of.
+        for (auto const index: std::views::iota(std::size_t { 0 }, count / 10))
+            source += std::format("type T{} = (T{}, T{}) where true\n", index, index + 1, index + 1);
+        return source
+               + std::format("type T{} = i64 where true\nlet f (x: T{}): i64 = 1\n", count / 10, count / 10);
+    };
+    auto const small = sourceWith(1000);
+    auto const large = sourceWith(4000);
+    REQUIRE(typeErrorsIn(large).empty());
+    CHECK(timeOf([&] { std::ignore = inferred(large); })
+          < 10 * timeOf([&] { std::ignore = inferred(small); }));
+}
+
+TEST_CASE("Inference of types with a condition: a base type that is too large is an error")
+{
+    auto source = std::string { "type T0 = i64 where true\n" };
+    for (auto const index: std::views::iota(1, 100))
+        source += std::format("type T{0} = (T{1}, T{1}) where true\n", index, index - 1);
+    CHECK_THAT(typeErrorsIn(source + "let f (x: T99) = x"), ContainsSubstring("too large"));
+}

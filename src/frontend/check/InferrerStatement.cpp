@@ -34,6 +34,9 @@ namespace
 
 InferredTypes Inferrer::run() &&
 {
+    _exits.push_back(_file.kind == typedtree::FileKind::Module
+                         ? Exit { .kind = ExitKind::Nothing, .name = "a module, outside of functions" }
+                         : Exit { .kind = ExitKind::File, .type = _unifier.any() });
     declareTypes();
     visitAll(_file.file.statements);
     for (auto const& [literal, type]: _numbers)
@@ -45,6 +48,16 @@ InferredTypes Inferrer::run() &&
         _errors.report(literal->range,
                        std::format("{} does not fit in {}", number.text, primitiveInfo(primitive).name),
                        fittingHint(number.text, primitive));
+    }
+
+    // Values with a condition do not differ from others when the program runs.
+    if (_declared.hasAliases())
+    {
+        for (auto& type: _result.typeOf)
+            type = type.transform([&](TermId known) { return _aliases.erased(known); });
+        for (auto& [node, arguments]: _result.typeArguments)
+            for (auto& argument: arguments)
+                argument = _aliases.erased(argument);
     }
     return std::move(_result);
 }
@@ -75,9 +88,9 @@ void Inferrer::statement(syntax::Stmt const& statement)
         return;
     }
     // A type variable that a statement at the top level names is not known behind it.
-    _typeVariables.push_back({ .level = _level + 1, .names = {} });
+    _tickNames.push_back({ .level = _level + 1, .types = {}, .values = {} });
     std::visit(visitNode, statement.node);
-    _typeVariables.pop_back();
+    _tickNames.pop_back();
 }
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::ExprStmt const& node)
@@ -126,12 +139,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::While const& loo
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::For const& loop)
 {
     deeper([&] {
-        auto const source = infer(*loop.source);
-        auto const element = fresh();
-        auto const isSequence = _unifier.kind(source) == TermKind::Seq;
-        auto const expected = _unifier.make(isSequence ? TermKind::Seq : TermKind::List, { element });
-        give(*loop.source, expected, source);
-        bind(*loop.pattern, element);
+        bind(*loop.pattern, checkSource(*loop.source));
         check(*loop.body, primitive(Primitive::Unit));
     });
 }

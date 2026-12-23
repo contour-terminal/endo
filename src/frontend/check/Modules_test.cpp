@@ -360,15 +360,18 @@ TEST_CASE("Modules: the importing file can be a link", "[frontend][modules]")
           { .path = "/real/Both.endo", .content = "real" },
           { .path = "/real/Real.endo", .content = "real" },
           { .path = "/lib/Real.endo", .content = "lib" },
-          { .path = "/conf/Both.endo", .content = "conf" } },
+          { .path = "/conf/Both.endo", .content = "conf" },
+          { .path = "/conf/Near.endo", .content = "near" },
+          { .path = "/lib/Near.endo", .content = "lib" } },
         { { .path = "/conf/a.endo", .target = "/real/a.endo" },
           { .path = "/conf/Link.endo", .target = "/real/Real.endo" } },
     };
     auto source = FileModuleSource { files, { "/lib" } };
-    CHECK(outcomeOf(source, "Both", "/conf/a.endo") == "/conf/Both.endo next to it: conf");
+    CHECK(outcomeOf(source, "Both", "/conf/a.endo") == "/real/Both.endo next to the real file: real");
+    CHECK(outcomeOf(source, "Near", "/conf/a.endo") == "/conf/Near.endo next to it: near");
     CHECK(outcomeOf(source, "Real", "/conf/a.endo") == "/real/Real.endo next to the real file: real");
     CHECK(outcomeOf(source, "None", "/conf/a.endo")
-          == "there is no module 'None' [/conf/None.endo] [/real/None.endo] [/lib/None.endo]");
+          == "there is no module 'None' [/real/None.endo] [/conf/None.endo] [/lib/None.endo]");
 
     auto const link = source.load("Link", "/conf/a.endo");
     REQUIRE(link.has_value());

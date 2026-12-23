@@ -143,6 +143,12 @@ TEST_CASE("Inference: a recursive use inside a nested 'let' has type arguments")
 TEST_CASE("Inference: cases of unions are literals, and a 'fun' is a function")
 {
     CHECK(lastType("let e = Some []") == "option<list<'a>>");
+    CHECK(lastType("type Box<'a> = | Wrap of 'a\nlet e = Wrap []") == "Box<list<'a>>");
+    CHECK(typeErrorsIn("type Box<'a> = | Wrap of 'a\n"
+                       "let b = Wrap (ref [])\n"
+                       "let one: Box<ref<list<i64>>> = b\n"
+                       "let two: Box<ref<list<str>>> = b")
+          == "4:32 expected Box<ref<list<str>>>, got Box<ref<list<i64>>>\n");
     CHECK(lastType("let rec f = fun x -> if true then x else f x") == "'a -> 'a");
     CHECK(lastType("let rec f = (fun x -> g x)\nand g x = f x") == "'a -> 'b");
 }

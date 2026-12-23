@@ -14,7 +14,7 @@
 #include <frontend/check/Inferrer.hpp>
 #include <frontend/syntax/Table.hpp>
 
-/// Definitions, patterns, and types as written.
+/// Definitions, and types as written.
 namespace endo::frontend
 {
 
@@ -85,16 +85,13 @@ void Inferrer::notRecursive(syntax::Pattern const& pattern)
                    "define it before the 'let rec'");
 }
 
-void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
+void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Let const& let)
 {
-    if (let.kind == syntax::LetKind::Use || let.kind == syntax::LetKind::Manual)
-        notSupported(statement.range, not_supported::LetUse);
-
     auto const firstNumber = _unifier.numberCount();
     auto const firstOpenUse = _openUses.size();
     ++_level;
     // One for the whole group, so that 'a is the same type in all of its definitions.
-    _typeVariables.push_back({ .level = _level, .names = {} });
+    _tickNames.push_back({ .level = _level, .types = {}, .values = {} });
     auto heads = std::vector<Head> {};
     for (auto const& binding: let.bindings)
         heads.push_back(headOf(binding));
@@ -118,7 +115,7 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
         }
     for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
         inferBody(binding, head);
-    _typeVariables.pop_back();
+    _tickNames.pop_back();
     --_level;
     _unifier.settleNumbers(firstNumber, _level);
 
@@ -153,7 +150,7 @@ Inferrer::Head Inferrer::headOf(syntax::Binding const& binding)
     auto const* const target = targetOf(binding.target->id);
     auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
     if (topLevel != nullptr
-        && _file.bindings[std::to_underlying(topLevel->binding)].kind == BindingKind::Function)
+        && _file.bindings[std::to_underlying(topLevel->binding)].kind != BindingKind::Value)
         head.locals.emplace();
     swapLocals(head);
     for (auto const& parameter: binding.parameters)
@@ -180,7 +177,11 @@ void Inferrer::swapLocals(Head& head)
 void Inferrer::inferBody(syntax::Binding const& binding, Head& head)
 {
     swapLocals(head);
-    check(*binding.body, head.result);
+    if (binding.parameters.empty())
+        check(*binding.body, head.result);
+    else
+        within({ .kind = ExitKind::Function, .type = head.result },
+               [&] { check(*binding.body, head.result); });
     swapLocals(head);
 }
 
@@ -193,6 +194,8 @@ void Inferrer::finish(syntax::Let const& let, syntax::Binding const& binding, He
         bind(*binding.target, _unifier.any());
         return;
     }
+    if (let.visibility == syntax::Visibility::Exported && binding.parameters.empty())
+        checkExported(*binding.target, head.type);
     if (isGeneric(let, binding))
         finishGeneric(*binding.target, head);
     else
@@ -208,22 +211,28 @@ void Inferrer::finishGeneric(syntax::Pattern const& pattern, Head const& head)
              .open = {} });
 }
 
-void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type)
+TermId Inferrer::withoutTickNames(SourceRange range, TermId type)
 {
     auto const parts = _unifier.partsFirst(type);
     auto const ownVariable = std::ranges::find_if(parts, [&](TermId part) {
         return _unifier.kind(part) == TermKind::Rigid && _unifier.state(part).level > _level;
     });
-    if (ownVariable != parts.end())
-    {
-        _errors.report(pattern.range,
-                       std::format("only functions and literals can have the type variable '{}",
-                                   _unifier.state(*ownVariable).name),
-                       "write a type in its place, such as i64");
-        _result.reported.insert(*ownVariable);
-        type = _unifier.any();
-    }
+    if (ownVariable == parts.end())
+        return type;
+    _errors.report(range,
+                   std::format("only functions and literals can have the type variable '{}",
+                               _unifier.state(*ownVariable).name),
+                   "write a type in its place, such as i64");
+    _result.reported.insert(*ownVariable);
+    return _unifier.any();
+}
+
+void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type)
+{
+    type = withoutTickNames(pattern.range, type);
     _unifier.moveOut(type, _level);
+    if (let.kind == syntax::LetKind::Use || let.kind == syntax::LetKind::Manual)
+        checkClosable(let, pattern, type);
 
     auto const* const target = targetOf(pattern.id);
     auto const isTopLevel = target != nullptr && std::holds_alternative<TopLevelRef>(*target);
@@ -249,68 +258,6 @@ TermId Inferrer::parameterType(syntax::Parameter const& parameter)
 }
 
 // }}}
-// {{{ Patterns
-
-void Inferrer::bind(syntax::Pattern const& pattern, TermId type, Mutability mutability)
-{
-    _result.typeOf[std::to_underlying(pattern.id)] = type;
-    std::visit([&](auto const& node) { visit(pattern, node, type, mutability); }, pattern.node);
-}
-
-void Inferrer::visit(syntax::Pattern const& /*pattern*/,
-                     syntax::WildcardPattern const& /*node*/,
-                     TermId /*type*/,
-                     Mutability /*mutability*/)
-{
-}
-
-void Inferrer::visit(syntax::Pattern const& pattern,
-                     syntax::NamePattern const& /*node*/,
-                     TermId type,
-                     Mutability mutability)
-{
-    define(pattern.id,
-           { .scheme = { .type = type, .variables = {} },
-             .mutability = mutability,
-             .fixedArguments = {},
-             .open = {} });
-}
-
-void Inferrer::visit(syntax::Pattern const& /*pattern*/,
-                     syntax::LiteralPattern const& node,
-                     TermId type,
-                     Mutability /*mutability*/)
-{
-    check(*node.literal, type);
-}
-
-void Inferrer::visit(syntax::Pattern const& pattern,
-                     syntax::TuplePattern const& node,
-                     TermId type,
-                     Mutability mutability)
-{
-    auto parts = std::vector<TermId> {};
-    for ([[maybe_unused]] auto const& element: node.elements)
-        parts.push_back(fresh());
-    auto const tuple = _unifier.make(TermKind::Tuple, parts);
-    if (auto const isTuple = _unifier.unify(type, tuple); !isTuple)
-    {
-        _errors.mismatch(pattern.range, type, tuple, isTuple.error());
-        _unifier.giveUp(tuple);
-    }
-    for (auto const& [element, part]: std::views::zip(node.elements, parts))
-        bind(*element, part, mutability);
-}
-
-void Inferrer::visit(syntax::Pattern const& /*pattern*/,
-                     syntax::ErrorPattern const& /*node*/,
-                     TermId type,
-                     Mutability /*mutability*/)
-{
-    _unifier.giveUp(type);
-}
-
-// }}}
 // {{{ Types as written
 
 TermId Inferrer::typeFrom(syntax::TypeExpr const& type)
@@ -325,12 +272,19 @@ TermId Inferrer::typeOr(syntax::TypePtr const& type, TermId otherwise)
 
 TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& node)
 {
-    auto arguments = std::vector<TermId> {};
-    for (auto const& argument: node.arguments)
-        arguments.push_back(typeFrom(*argument));
-
     auto const* const target = targetOf(type.id);
     auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
+    auto const typeName =
+        name == nullptr ? TypeName {} : TypeName { .module = name->module, .name = name->name };
+    auto const* const parameters = _declared.parametersOf(typeName);
+    auto arguments = std::vector<TermId> {};
+    for (auto const index: std::views::iota(std::size_t { 0 }, node.arguments.size()))
+    {
+        if (parameters != nullptr && index < parameters->size() && (*parameters)[index] != nullptr)
+            checkValueArgument(*node.arguments[index], *(*parameters)[index]);
+        else
+            arguments.push_back(typeFrom(*node.arguments[index]));
+    }
     if (name == nullptr)
         return _unifier.any(); // The name has been reported.
     auto const isOwn = name->module.empty();
@@ -341,14 +295,13 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
         return _unifier.any();
     }
 
-    auto const typeName = TypeName { .module = name->module, .name = name->name };
-    if (isOwn && !_declared.parametersOf(typeName))
+    if (isOwn && parameters == nullptr)
         return _unifier.any(); // The declaration has been reported.
     auto const* const constructor =
         isOwn ? nullptr : syntax::findRow(TypeConstructorInfos, name->name, &TypeConstructorInfo::name);
-    auto const arity =
-        constructor == nullptr ? _declared.parametersOf(typeName).value_or(0) : constructor->arity;
-    if (arguments.size() != arity)
+    auto const declaredArity = parameters == nullptr ? std::size_t { 0 } : parameters->size();
+    auto const arity = constructor == nullptr ? declaredArity : constructor->arity;
+    if (node.arguments.size() != arity)
     {
         if (_typeUse == TypeUse::Check)
             _errors.report(type.range,
@@ -356,8 +309,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
                                        name->name,
                                        arity == 0 ? "no" : std::to_string(arity),
                                        arity == 1 ? "" : "s",
-                                       arguments.size(),
-                                       arguments.size() == 1 ? "is" : "are"));
+                                       node.arguments.size(),
+                                       node.arguments.size() == 1 ? "is" : "are"));
         return _unifier.any();
     }
     if (constructor != nullptr)
@@ -367,14 +320,23 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
     return _unifier.named(typeName, std::move(arguments));
 }
 
-TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::TickType const& node)
+TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::TickType const& node)
 {
-    for (auto const& known: _typeVariables | std::views::reverse)
-        if (auto const variable = known.names.find(node.name); variable != known.names.end())
+    for (auto const& known: _tickNames | std::views::reverse)
+    {
+        if (auto const variable = known.types.find(node.name); variable != known.types.end())
             return variable->second;
+        if (known.values.contains(node.name))
+        {
+            if (_typeUse == TypeUse::Check)
+                _errors.report(type.range,
+                               std::format("'{} is a value, and a type is needed here", node.name));
+            return _unifier.any();
+        }
+    }
     // It belongs to the whole definition, however deep in it the name stands.
-    auto& [level, names] = _typeVariables.back();
-    return names.emplace(node.name, _unifier.rigid(level, node.name)).first->second;
+    auto& names = _tickNames.back();
+    return names.types.emplace(node.name, _unifier.rigid(names.level, node.name)).first->second;
 }
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::UnitType const& /*node*/)
@@ -404,6 +366,46 @@ TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType co
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::ConditionedType const& node)
 {
     return typeFrom(*node.base);
+}
+
+TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::ValueArgument const& /*node*/)
+{
+    if (_typeUse == TypeUse::Check)
+        _errors.report(type.range, "a type is needed here, and this is a value");
+    return _unifier.any();
+}
+
+void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, syntax::TypeExpr const& type)
+{
+    if (std::holds_alternative<syntax::ErrorType>(argument.node))
+        return;
+    if (auto const* const value = std::get_if<syntax::ValueArgument>(&argument.node))
+    {
+        if (_typeUse == TypeUse::Check)
+        {
+            ++_conditions;
+            within({ .kind = ExitKind::Nothing, .name = "a type" },
+                   [&] { check(*value->value, typeFrom(type)); });
+            --_conditions;
+        }
+        return;
+    }
+    auto const* const parameter = std::get_if<syntax::TickType>(&argument.node);
+    auto const has = [&](auto const names) {
+        return std::ranges::any_of(
+            _tickNames, [&](TickNames const& known) { return (known.*names).contains(parameter->name); });
+    };
+    if (parameter != nullptr && !has(&TickNames::types))
+    {
+        // It has the type of the first place where it is used.
+        if (!has(&TickNames::values))
+            _tickNames.back().values.emplace(parameter->name, typeFrom(type));
+        return;
+    }
+    auto const* const named = std::get_if<syntax::NamedType>(&argument.node);
+    auto const isReported = named != nullptr && targetOf(argument.id) == nullptr;
+    if (_typeUse == TypeUse::Check && !isReported)
+        _errors.report(argument.range, "a value is needed here, and this is a type");
 }
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::ErrorType const& /*node*/)

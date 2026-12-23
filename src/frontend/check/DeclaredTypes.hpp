@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
-#include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <frontend/check/Unifier.hpp>
+#include <frontend/syntax/Syntax.hpp>
 
 /// What the types with a name are made of, while the types in a file are inferred.
 namespace endo::frontend
@@ -33,6 +34,10 @@ enum class TypeOrigin : uint8_t
     Program, ///< One that the file declares or imports.
 };
 
+/// The type parameters of a type: null for a type variable, and the type of its values for a value parameter
+/// such as `'n: bigint`.
+using TypeParameters = std::vector<syntax::TypeExpr const*>;
+
 /// A record type.
 struct DeclaredRecord
 {
@@ -44,6 +49,35 @@ struct DeclaredRecord
     /// @param field A name.
     /// @return The field with it, or null if there is none.
     [[nodiscard]] DeclaredField const* find(std::string_view field) const;
+};
+
+/// A case of a union.
+struct DeclaredCase
+{
+    std::string name;                 ///< Its name.
+    std::vector<DeclaredField> parts; ///< What it holds; the names can be empty.
+    /// The type of the case as a function or value. Several parts are taken as one tuple.
+    InferredScheme make;
+};
+
+/// A union type.
+struct DeclaredUnion
+{
+    TypeName name;                   ///< Its name.
+    std::vector<DeclaredCase> cases; ///< Its cases in the order of their declaration.
+
+    /// @param caseName A name.
+    /// @return The case with it, or null if there is none.
+    [[nodiscard]] DeclaredCase const* find(std::string_view caseName) const;
+};
+
+/// A type whose values are those of another type for which a condition holds.
+struct DeclaredAlias
+{
+    TypeName name;       ///< Its name.
+    InferredScheme base; ///< The other type, as that of a function that takes a value and returns it as such.
+    InferredScheme make; ///< The type of the function `Port`.
+    InferredScheme tryToMake; ///< The type of the function `tryPort`.
 };
 
 /// Which records findRecords() looks for.
@@ -58,14 +92,29 @@ class DeclaredTypes
 {
   public:
     /// Adds the name of a type, so that others can mention it.
-    /// @param parameters The number of its type parameters.
-    void addName(TypeName const& name, std::size_t parameters);
+    /// @param parameters Its type parameters.
+    void addName(TypeName const& name, TypeParameters parameters);
 
-    /// @return The number of type parameters of a type; none if it is not known.
-    [[nodiscard]] std::optional<std::size_t> parametersOf(TypeName const& name) const;
+    /// @return The type parameters of a type; null if it is not known.
+    [[nodiscard]] TypeParameters const* parametersOf(TypeName const& name) const;
 
     /// Adds a record. A later one with the same name is ignored; that has been reported.
     void add(DeclaredRecord record);
+
+    /// Adds a union. A later type with the same name is ignored; that has been reported.
+    void add(DeclaredUnion type);
+
+    /// Adds a type with a condition. A later type with the same name is ignored; that has been reported.
+    void add(DeclaredAlias type);
+
+    /// @return The union with a name, or null if there is none.
+    [[nodiscard]] DeclaredUnion const* findUnion(TypeName const& name) const;
+
+    /// @return The type with a condition that has a name, or null if there is none.
+    [[nodiscard]] DeclaredAlias const* findAlias(TypeName const& name) const;
+
+    /// @return Whether there is any type with a condition.
+    [[nodiscard]] bool hasAliases() const noexcept { return !_aliases.empty(); }
 
     /// @return The record with a name, or null if there is none.
     [[nodiscard]] DeclaredRecord const* findRecord(TypeName const& name) const;
@@ -88,8 +137,14 @@ class DeclaredTypes
 
   private:
     void findLimit(Unifier& unifier, TypeLimit limit);
+    void findOrdered(Unifier& unifier);
 
-    std::map<TypeName, std::size_t> _parameters;
+    std::map<TypeName, TypeParameters> _parameters;
+    std::map<TypeName, DeclaredUnion> _unions;
+    std::map<TypeName, DeclaredAlias> _aliases;
+    /// What each type holds, each as the type of a function that takes a value of the type and returns it.
+    std::map<TypeName, std::vector<InferredScheme>> _contents;
+    std::set<TypeName> _ordered; ///< The types with a condition whose values can be compared with `<`.
     std::map<TypeName, DeclaredRecord> _records;
     /// By the name of a field, the records that have it.
     std::map<std::string, std::vector<DeclaredRecord const*>, std::less<>> _byField;

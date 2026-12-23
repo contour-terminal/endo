@@ -14,26 +14,66 @@ DeclaredField const* DeclaredRecord::find(std::string_view field) const
     return syntax::findRow(fields, field, &DeclaredField::name);
 }
 
-void DeclaredTypes::addName(TypeName const& name, std::size_t parameters)
+DeclaredCase const* DeclaredUnion::find(std::string_view caseName) const
 {
-    _parameters.emplace(name, parameters);
+    return syntax::findRow(cases, caseName, &DeclaredCase::name);
 }
 
-std::optional<std::size_t> DeclaredTypes::parametersOf(TypeName const& name) const
+void DeclaredTypes::addName(TypeName const& name, TypeParameters parameters)
+{
+    _parameters.emplace(name, std::move(parameters));
+}
+
+TypeParameters const* DeclaredTypes::parametersOf(TypeName const& name) const
 {
     auto const known = _parameters.find(name);
-    return known == _parameters.end() ? std::nullopt : std::optional { known->second };
+    return known == _parameters.end() ? nullptr : &known->second;
 }
 
 void DeclaredTypes::add(DeclaredRecord record)
 {
     auto const name = record.name;
-    auto const [entry, isNew] = _records.emplace(name, std::move(record));
+    auto [contents, isNew] = _contents.try_emplace(name);
     if (!isNew)
         return;
-    for (auto const& field: entry->second.fields)
-        if (auto& owners = _byField[field.name]; owners.empty() || owners.back() != &entry->second)
-            owners.push_back(&entry->second);
+    auto const& added = _records.emplace(name, std::move(record)).first->second;
+    for (auto const& field: added.fields)
+    {
+        contents->second.push_back(field.type);
+        if (auto& owners = _byField[field.name]; owners.empty() || owners.back() != &added)
+            owners.push_back(&added);
+    }
+}
+
+void DeclaredTypes::add(DeclaredUnion type)
+{
+    auto const name = type.name;
+    auto [contents, isNew] = _contents.try_emplace(name);
+    if (!isNew)
+        return;
+    for (auto const& each: type.cases)
+        for (auto const& part: each.parts)
+            contents->second.push_back(part.type);
+    _unions.emplace(name, std::move(type));
+}
+
+void DeclaredTypes::add(DeclaredAlias type)
+{
+    auto const name = type.name;
+    if (_contents.try_emplace(name, std::vector { type.base }).second)
+        _aliases.emplace(name, std::move(type));
+}
+
+DeclaredUnion const* DeclaredTypes::findUnion(TypeName const& name) const
+{
+    auto const known = _unions.find(name);
+    return known == _unions.end() ? nullptr : &known->second;
+}
+
+DeclaredAlias const* DeclaredTypes::findAlias(TypeName const& name) const
+{
+    auto const known = _aliases.find(name);
+    return known == _aliases.end() ? nullptr : &known->second;
 }
 
 DeclaredRecord const* DeclaredTypes::findRecord(TypeName const& name) const
@@ -72,6 +112,27 @@ void DeclaredTypes::findLimits(Unifier& unifier)
 {
     for (auto const limit: { TypeLimit::Comparable, TypeLimit::FunctionFree })
         findLimit(unifier, limit);
+    findOrdered(unifier);
+}
+
+/// A type with a condition is ordered as its base type is. That can be another such type, and none is its own
+/// base.
+void DeclaredTypes::findOrdered(Unifier& unifier)
+{
+    for (auto const& [name, alias]: _aliases)
+    {
+        auto base = unifier.part(alias.base.type, 1);
+        auto const* next = &alias;
+        while (next != nullptr && unifier.kind(base) == TermKind::Named)
+        {
+            next = findAlias(unifier.nameOf(base));
+            if (next != nullptr)
+                base = unifier.part(next->base.type, 1);
+        }
+        auto const isOpen = unifier.kind(base) == TermKind::Variable || unifier.kind(base) == TermKind::Rigid;
+        if (!isOpen && unifier.meetsItself(base, TypeLimit::Ordered))
+            _ordered.insert(name);
+    }
 }
 
 /// A type breaks a limit if a part of it does, also through other types. It starts with those that do so
@@ -80,9 +141,9 @@ void DeclaredTypes::findLimit(Unifier& unifier, TypeLimit limit)
 {
     auto users = std::map<TypeName, std::vector<TypeName>> {};
     auto todo = std::vector<TypeName> {};
-    for (auto const& [name, record]: _records)
-        for (auto const& field: record.fields)
-            for (auto const part: unifier.partsFirst(unifier.part(field.type.type, 1)))
+    for (auto const& [name, contents]: _contents)
+        for (auto const& content: contents)
+            for (auto const part: unifier.partsFirst(unifier.part(content.type, 1)))
             {
                 if (unifier.kind(part) == TermKind::Named)
                     users[unifier.nameOf(part)].push_back(name);
@@ -105,7 +166,7 @@ void DeclaredTypes::findLimit(Unifier& unifier, TypeLimit limit)
 bool DeclaredTypes::meets(TypeName const& type, TypeLimit limit) const
 {
     if (limit == TypeLimit::Ordered)
-        return false;
+        return _ordered.contains(type);
     auto const known = _notMet.find(type);
     return known == _notMet.end() || !known->second.contains(limit);
 }

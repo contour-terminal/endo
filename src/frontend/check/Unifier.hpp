@@ -305,6 +305,11 @@ class Unifier
     /// @return The type, and what each variable was replaced with.
     [[nodiscard]] InferredScheme instantiate(InferredScheme const& scheme, uint32_t level);
 
+    /// Makes a copy of a type for given types.
+    /// @param arguments What each of its variables is replaced with. Their limits are not looked at.
+    /// @return The type.
+    [[nodiscard]] TermId apply(InferredScheme const& scheme, std::span<TermId const> arguments);
+
     /// Gives each number type a value that is still open and deeper than a level: `i64`, or `f64` if only
     /// that is possible. At level 0 there is no definition around that could tell more, so all of them get
     /// it.
