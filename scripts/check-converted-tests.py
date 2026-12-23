@@ -9,8 +9,9 @@ tests-strict/<folder>/not-converted.txt and differences.txt have a line `name: r
 empty lines and lines that start with # are left out.
 
 Every file of tests/<folder>/ needs a twin with the same path in tests-strict/<folder>/, or a line
-in not-converted.txt. The twin expects the same output and exit code, or the file has a line in
-differences.txt. A test that expects an error stays one.
+in not-converted.txt. The twin expects the same output, exit code and warnings, or the file has a line
+in differences.txt. A test that expects an error stays one, unless the twin expects a warning instead
+and has a line in differences.txt.
 
 Prints one line for each mistake and exits with 1 if there is any.
 """
@@ -26,8 +27,8 @@ DIFFERENCES = "differences.txt"
 
 
 def expectations(path):
-    """What a test expects: whether it is an error test, and what its output and exit code are."""
-    output, exit_code, nonempty, error = [], "0", False, False
+    """What a test expects: whether it is an error test, and what its output, exit code and warnings are."""
+    output, exit_code, nonempty, error, warnings = [], "0", False, False, []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.startswith("#"):
             continue
@@ -39,11 +40,13 @@ def expectations(path):
             exit_code = value.strip()
         elif key == "expect-nonempty":
             nonempty = True
+        elif key == "expect-warning":
+            warnings.append(value.rstrip())
         elif key in ("expect-error", "expect-parse-error"):
             error = True
     while output and not output[-1]:  # endo-test ignores trailing line breaks
         output.pop()
-    return error, (output, exit_code, nonempty)
+    return error, (output, exit_code, nonempty, warnings)
 
 
 def read_list(path, mistakes):
@@ -86,8 +89,9 @@ def check(folder):
             mistakes.append(f"{label}: listed in {NOT_CONVERTED}, but there is a twin")
         old_error, old_expected = expectations(old / name)
         new_error, new_expected = expectations(twin)
-        differs = old_expected != new_expected or (new_error and not old_error)
-        if old_error and not new_error:
+        differs = old_expected != new_expected or old_error != new_error
+        warns_instead = bool(new_expected[-1]) and name in differences
+        if old_error and not new_error and not warns_instead:
             mistakes.append(f"{label}: the old test expects an error, the twin does not")
         elif differs and name not in differences:
             mistakes.append(f"{label}: expects something else, and is not listed in {DIFFERENCES}")
