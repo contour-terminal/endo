@@ -46,6 +46,17 @@ struct SessionUses
 /// @return What it holds on to.
 [[nodiscard]] SessionUses usesOf(typedtree::Tree const& tree);
 
+/// What the names of the interfaces start with that a line should have defined, but whose command did not
+/// run. No tree has such a name.
+inline constexpr auto NotRunPrefix = std::string_view { "session:not-run-" };
+
+/// @param module The name of a module or session in the whole program.
+/// @return Whether it stands for definitions that did not run. Their use is an error.
+[[nodiscard]] constexpr bool didNotRun(std::string_view module) noexcept
+{
+    return module.starts_with(NotRunPrefix);
+}
+
 /// The names that a typed line sees.
 class PromptScope final: public syntax::WordScope
 {

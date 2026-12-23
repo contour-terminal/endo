@@ -514,10 +514,10 @@ void PromptScope::drop(Meaning const& meaning, std::vector<ReleasedDefinition>& 
         release({ .session = meaning.session->name, .name = name }, released);
 }
 
-/// Releases a definition that has no name any more, unless something holds on to it.
+/// Releases a definition that has no name any more, unless something holds on to it or it never ran.
 void PromptScope::release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const
 {
-    if (!_used.contains(definition))
+    if (!_used.contains(definition) && !didNotRun(definition.session))
         released.push_back(std::move(definition));
 }
 

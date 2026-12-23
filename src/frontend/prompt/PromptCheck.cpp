@@ -154,6 +154,43 @@ namespace
                 diagnostics.notSupported(statement->range, "'open' is not supported yet at the prompt");
         }
     }
+
+    /// @param target What a name refers to.
+    /// @return The error if that did not run; empty otherwise.
+    [[nodiscard]] std::string whyNotRun(Target const& target)
+    {
+        constexpr auto Reason = std::string_view { "since the command that defines it did not run" };
+        auto const ofType = [&](TypeRef const& type, std::string_view name) {
+            return didNotRun(type.module) ? std::format("'{}' is not defined, {}", name, Reason)
+                                          : std::string {};
+        };
+        if (auto const* const value = std::get_if<ImportRef>(&target))
+            return didNotRun(value->module)
+                       ? std::format("'{}' has no value, {}", writtenName(value->name), Reason)
+                       : std::string {};
+        if (auto const* const item = std::get_if<CaseRef>(&target))
+            return ofType(item->type, item->name);
+        if (auto const* const type = std::get_if<TypeRef>(&target))
+            return ofType(*type, type->name);
+        if (auto const* const attempt = std::get_if<TryRef>(&target))
+            return ofType(attempt->type, attempt->type.name);
+        return {};
+    }
+
+    /// Reports each name that an earlier part of the line should have defined, but did not. An older
+    /// definition never steps in.
+    void checkNotRun(ResolvedFile const& names, Diagnostics& diagnostics)
+    {
+        auto const visit = [&](this auto const& self, auto const& node) -> void {
+            if constexpr (requires { names.targets.find(node.id); })
+                if (auto const target = names.targets.find(node.id); target != names.targets.end())
+                    if (auto message = whyNotRun(target->second); !message.empty())
+                        diagnostics.error(node.range, std::move(message));
+            syntax::forEachChild(node, self);
+        };
+        for (auto const& statement: names.file.statements)
+            visit(*statement);
+    }
 } // namespace
 
 CheckedPart checkPart(syntax::File file,
@@ -169,13 +206,21 @@ CheckedPart checkPart(syntax::File file,
     checkModules(file, imported, diagnostics);
     auto names = resolve(
         std::move(file), typedtree::FileKind::Session, catalogue, imported, diagnostics, &scope.table());
+    auto result = CheckedPart {};
+    auto notRun = Diagnostics { names.file.name };
+    checkNotRun(names, notRun);
+    if (notRun.hasErrors())
+    {
+        result.interface = std::make_shared<ModuleInterface const>(interfaceOf(names, part.session));
+        result.diagnostics = notRun.all() | std::ranges::to<std::vector>();
+        return result;
+    }
     auto known = scope.exportsFor(names);
     known.insert(imported.begin(), imported.end());
     auto const typed = infer(std::move(names), catalogue, known, diagnostics);
     checkExhaustiveness(typed, known, diagnostics);
     checkRules(typed, catalogue, known, diagnostics, &part);
 
-    auto result = CheckedPart {};
     if (!diagnostics.hasErrors())
         result.tree = lower(typed, catalogue, known, diagnostics, &part);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
@@ -183,7 +228,10 @@ CheckedPart checkPart(syntax::File file,
     if (diagnostics.hasErrors())
         result.tree.reset();
     if (!result.tree)
+    {
+        result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed.resolved, part.session));
         return result;
+    }
     result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, known));
     result.uses = usesOf(*result.tree);
     return result;
