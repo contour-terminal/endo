@@ -58,7 +58,7 @@ namespace
 std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view path) const
 {
     constexpr auto Action = std::string_view { "list" };
-    auto const place = systemPath(Action, path);
+    auto const place = placeOf(Action, path);
     if (!place)
         return std::unexpected(place.error());
 
@@ -112,7 +112,7 @@ std::expected<Files::Handle, std::string> Files::open(std::string_view path, std
     auto const found = std::ranges::find(known, mode, &Mode::name);
     if (found == known.end())
         return std::unexpected(failure(Action, path, std::format("there is no mode '{}'", mode)));
-    return systemPath(Action, path).and_then([&](fs::path const& place) {
+    return placeOf(Action, path).and_then([&](fs::path const& place) {
         return found->open(_dependencies.files, place)
             .transform([&](OpenFile file) {
                 auto const handle = _nextHandle++;
@@ -158,7 +158,7 @@ std::expected<std::optional<std::string>, std::string> Files::readLine(Handle ha
 std::expected<std::string, std::string> Files::readAll(std::string_view path) const
 {
     constexpr auto Action = std::string_view { "read" };
-    auto const place = systemPath(Action, path);
+    auto const place = placeOf(Action, path);
     if (!place)
         return std::unexpected(place.error());
     // FileSystem::readFile() takes a directory for an empty file.
@@ -183,14 +183,14 @@ std::expected<std::string, std::string> Files::readAll(std::string_view path) co
 
 std::expected<void, std::string> Files::writeAll(std::string_view path, std::string_view content) const
 {
-    return systemPath("write", path)
+    return placeOf("write", path)
         .and_then([&](fs::path const& place) { return _dependencies.files.writeFile(place, content); })
         .transform_error(toValidUtf8);
 }
 
 std::expected<void, std::string> Files::appendAll(std::string_view path, std::string_view content) const
 {
-    return systemPath("write", path)
+    return placeOf("write", path)
         .and_then([&](fs::path const& place) { return _dependencies.files.appendFile(place, content); })
         .transform_error(toValidUtf8);
 }
@@ -198,7 +198,7 @@ std::expected<void, std::string> Files::appendAll(std::string_view path, std::st
 std::expected<int64_t, std::string> Files::size(std::string_view path) const
 {
     constexpr auto Action = std::string_view { "get the size of" };
-    auto const place = systemPath(Action, path);
+    auto const place = placeOf(Action, path);
     if (!place)
         return std::unexpected(place.error());
     if (_dependencies.files.isDirectory(*place))
@@ -210,13 +210,13 @@ std::expected<int64_t, std::string> Files::size(std::string_view path) const
 
 bool Files::exists(std::string_view path) const
 {
-    auto const place = toSystemPath(path);
+    auto const place = toSystemPath(path).transform([&](fs::path const& it) { return fromDirectory(it); });
     return place && _dependencies.files.exists(*place);
 }
 
 std::expected<void, std::string> Files::remove(std::string_view path) const
 {
-    auto const place = toSystemPath(path);
+    auto const place = toSystemPath(path).transform([&](fs::path const& it) { return fromDirectory(it); });
     if (!place)
         return {};
     // With a separator at its end, a link stands for the directory it leads to, which some systems then
@@ -278,6 +278,19 @@ std::expected<FileInfo, std::error_code> Files::describe(fs::path const& path,
             .path = std::move(absolutePath),
         };
     });
+}
+
+fs::path Files::fromDirectory(fs::path const& path) const
+{
+    if (path.empty() || path.is_absolute() || path.has_root_directory())
+        return path;
+    auto directory = _dependencies.directory.currentDirectory();
+    return directory == _dependencies.files.currentPath() ? path : directory / path;
+}
+
+std::expected<fs::path, std::string> Files::placeOf(std::string_view action, std::string_view path) const
+{
+    return systemPath(action, path).transform([&](fs::path const& it) { return fromDirectory(it); });
 }
 
 std::expected<std::string, std::string> Files::absolute(fs::path const& path) const
