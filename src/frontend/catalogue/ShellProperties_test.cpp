@@ -372,6 +372,9 @@ TEST_CASE("Shell properties: calls in the tree", "[frontend][prompt][properties]
                      R"("Shell.isInteractive")",
                      R"x((callDirect (builtin "Prompt.set"))x",
                      R"("Prompt.spacing")" } },
+        { .source = "let mine () = \"> \"\nPrompt.indicator <- mine",
+          .parts = { R"x((function 0 "mine" outlivesCommand)x",
+                     R"x((callDirect (builtin "Prompt.setFunction"))x" } },
         { .source = "open Prompt\nlet f () =\n    match layout with\n    | Layout.Boxed -> 1\n    | _ -> 2",
           .parts = { R"x((callDirect (builtin "Prompt.get"))x", R"("Prompt.layout")", R"("Boxed")" } },
     };

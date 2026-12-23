@@ -35,6 +35,7 @@
 #include "OutputCheck.hpp"
 #include "TestProcesses.hpp"
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/StringEscape.hpp>
@@ -48,6 +49,7 @@
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 
 namespace endo::test
 {
@@ -132,6 +134,29 @@ namespace
       private:
         fs::path _path;
         core::platform::NativeHandle _handle = core::platform::InvalidHandle;
+    };
+
+    /// Keeps the properties of the shell that a test sets. Nobody uses them but the test.
+    class KeptProperties final: public runtime::ShellProperties
+    {
+      public:
+        [[nodiscard]] bool set(std::string_view name, runtime::PropertyValue const& value) noexcept override
+        {
+            if (frontend::findShellProperty(name) == nullptr)
+                return false;
+            _values.insert_or_assign(std::string { name }, value);
+            return true;
+        }
+
+        [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override
+        {
+            auto const found = _values.find(name);
+            return found != _values.end() ? std::optional { found->second } : std::nullopt;
+        }
+
+      private:
+        /// Of the values that the shell has at first, those that a test reads.
+        std::map<std::string, runtime::PropertyValue, std::less<>> _values { { "Shell.integration", true } };
     };
 
     /// Writes what programs print at once to where commands write, so everything stays in order.
@@ -459,7 +484,8 @@ namespace
 
         auto system = program::System { std::move(surroundings) };
         auto host = FileHost { output, errors };
-        return system.createSession(host)
+        auto properties = KeptProperties {};
+        return system.createSession(host, nullptr, &properties)
             .and_then([&](runtime::Session session) { return program::run(session, std::move(program)); })
             .transform([&](runtime::Ending ending) {
                 return Execution { .ending = std::move(ending),

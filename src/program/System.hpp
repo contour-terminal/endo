@@ -23,6 +23,7 @@
 #include <platform/ProcessProvider.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 #include <runtime/ValueDisplay.hpp>
 #include <runtime/natives/Library.hpp>
 
@@ -78,9 +79,13 @@ class System
     /// @param host Where its programs write; must outlive the session, as this object must.
     /// @param display Shows the values of a prompt; must outlive the session. Without it, they are printed as
     ///                text.
+    /// @param properties The properties of the shell; must outlive the session. Without them, programs that
+    ///                   use one are faulty.
     /// @return The session; or why programs cannot be run here.
     [[nodiscard]] std::expected<runtime::Session, std::string> createSession(
-        runtime::Host& host, runtime::ValueDisplay* display = nullptr);
+        runtime::Host& host,
+        runtime::ValueDisplay* display = nullptr,
+        runtime::ShellProperties* properties = nullptr);
 
     /// @return The languages that commands highlight.
     [[nodiscard]] core::tui::SyntaxHighlighterRegistry const& highlighters() const noexcept

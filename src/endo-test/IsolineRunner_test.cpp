@@ -286,15 +286,13 @@ TEST_CASE("IsolineRunner.a_test_can_be_a_file_of_the_session")
         CAPTURE(kind, text, result.failureMessage);
         return result;
     };
-    // Only such a file has the properties of the shell. The types are checked before it is skipped.
+    // Only such a file has the properties of the shell.
     auto const setting = std::string_view { "Prompt.spacing <- 0" };
     for (auto const* const kind: { "init", "directory-config" })
     {
         CAPTURE(kind);
         auto const result = resultAs(kind, setting);
-        CHECK(result.outcome == TestOutcome::Skip);
-        CHECK(result.skipReasons
-              == std::vector<std::string> { "not supported yet: the built-in 'Prompt.set'" });
+        CHECK(result.outcome == TestOutcome::Pass);
         CHECK(resultAs(kind, "# expect-error: expected i64, got bool\nPrompt.spacing <- true").outcome
               == TestOutcome::Pass);
     }

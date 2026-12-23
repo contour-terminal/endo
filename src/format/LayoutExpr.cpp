@@ -65,6 +65,19 @@ namespace
                || std::holds_alternative<TryFinally>(expr.node) || std::holds_alternative<LetIn>(expr.node);
     }
 
+    /// @return Whether a word behind an expression on the same line would be an argument of a command.
+    [[nodiscard]] bool endsInCommand(Expr const& expr) noexcept
+    {
+        if (auto const* const block = std::get_if<Block>(&expr.node); block && !block->statements.empty())
+        {
+            auto const* const last = std::get_if<ExprStmt>(&block->statements.back()->node);
+            return last != nullptr && endsInCommand(*last->expr);
+        }
+        if (auto const* const binary = std::get_if<Binary>(&expr.node))
+            return endsInCommand(*binary->right);
+        return std::holds_alternative<CommandExpr>(expr.node);
+    }
+
     /// @return Whether an expression that does not fit starts on the line of what it belongs to.
     [[nodiscard]] bool opensOnSameLine(Expr const& expr) noexcept
     {
@@ -642,7 +655,7 @@ void Layouter::layout(TryWith const& node, Expr const& /*expr*/)
 {
     if (refuseFlat())
         return;
-    auto const isOneLine = !needsOwnLine(*node.body) && attempt([&] {
+    auto const isOneLine = !needsOwnLine(*node.body) && !endsInCommand(*node.body) && attempt([&] {
         _out.write("try ");
         expression(*node.body);
         _out.write(" with");

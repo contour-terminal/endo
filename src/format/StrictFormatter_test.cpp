@@ -137,6 +137,8 @@ TEST_CASE("StrictFormatter: commands", "[format]")
         { "value", "let x = (&  ls -la)\n", "let x = (& ls -la)\n" },
         { "environment", "&{A = \"1\";B = \"2\"} env\n", "& { A = \"1\"; B = \"2\" } env\n" },
         { "redirects", "& a  > out 2>&1  b\n", "& a > out 2>&1 b\n" },
+        // On one line, 'with' would be an argument.
+        { "in a try", "try\n  &  ls\nwith\n| _ -> ()\n", "try\n    & ls\nwith\n| _ -> ()\n" },
     });
 }
 

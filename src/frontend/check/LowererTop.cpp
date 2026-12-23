@@ -177,6 +177,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     _tree.addBinding({ .name = nameInTree(known),
                        .type = typeOf(binding.target->id),
                        .generics = genericsOf(binding.target->id),
+                       .outlivesCommand = outlivesCommand(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = std::move(lowered) });
     _body = std::move(outside);
@@ -192,6 +193,7 @@ void Lowerer::addTopValue(syntax::Let const& let, syntax::Pattern const& name)
                        .type = typeOf(name.id),
                        .generics = genericsOf(name.id),
                        .isMutable = let.kind == syntax::LetKind::Mutable,
+                       .outlivesCommand = outlivesCommand(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = typedtree::Value {} });
 }

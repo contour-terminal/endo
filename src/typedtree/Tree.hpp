@@ -944,7 +944,7 @@ struct Binding
     TypeId type {};                           ///< Its type; curried for a function.
     std::vector<Generic> generics;            ///< Its generics.
     bool isMutable = false;                   ///< Whether it can be assigned to; only values can.
-    bool outlivesCommand = false;             ///< Whether later sessions can use it; false in every file.
+    bool outlivesCommand = false;             ///< Whether later sessions can use it. Only in a session.
     bool isPrivate = false;                   ///< Whether other modules cannot use it.
     std::variant<Value, Function> definition; ///< What it is.
 };

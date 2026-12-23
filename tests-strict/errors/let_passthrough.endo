@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: let passthrough, which is no longer needed
-# expect-error: 'let passthrough' is no longer needed
+# expect-parse-error: 'let passthrough' is no longer needed
 # mode: check
 
 uses process

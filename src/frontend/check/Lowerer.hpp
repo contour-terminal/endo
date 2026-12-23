@@ -219,6 +219,14 @@ class Lowerer
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
     void closeAtEnd(syntax::Pattern const& target);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
+
+    /// @return Whether the bindings of the top level stay when the file has run, as those of a session file
+    ///         do: later lines of the prompt use them, and functions that the file has given to the shell.
+    [[nodiscard]] bool outlivesCommand() const noexcept
+    {
+        return _file.resolved.kind == typedtree::FileKind::Session;
+    }
+
     /// Writes the value of a name at the top level into its environment variable.
     /// @param target A name for which TopLevelInfo::exportedAs is set.
     /// @param type Its type.

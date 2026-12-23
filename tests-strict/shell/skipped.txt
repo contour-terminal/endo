@@ -1,5 +1,0 @@
-prompt_color_function.endo  not supported yet: the built-in 'Prompt.setFunction'
-prompt_indicator_function.endo  not supported yet: the built-in 'Prompt.setFunction'
-prompt_indicator_lambda.endo  not supported yet: the built-in 'Prompt.setFunction'
-shell_hyperlinks_property.endo  not supported yet: the built-in 'Prompt.set'
-shell_integration_property.endo  not supported yet: the built-in 'Prompt.get'

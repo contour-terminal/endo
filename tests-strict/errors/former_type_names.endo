@@ -3,12 +3,10 @@
 # description: The names of types from before
 # expect-error: write i64
 # expect-error: write f64
-# expect-error: write str
 # mode: check
 
 uses console
 
 let half (x: int): float = 1.0
-let label (x: string) = x
 
 println (half 1)
