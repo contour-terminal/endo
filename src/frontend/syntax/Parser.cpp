@@ -57,6 +57,7 @@ File Parser::parseFile()
     }
     reportUnclosedComment();
     file.nodeCount = _nodeCount;
+    file.comments = _cursor.comments();
     return file;
 }
 

@@ -192,6 +192,7 @@ if(ENDO_TESTING)
         check/Unifier_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
+        syntax/ParserComment_test.cpp
         syntax/ParserCommandError_test.cpp
         syntax/ParserDecl_test.cpp
         syntax/ParserDeclError_test.cpp

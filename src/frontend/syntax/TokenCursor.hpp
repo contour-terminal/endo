@@ -14,6 +14,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/Syntax.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -256,6 +257,9 @@ class TokenCursor
     /// @return Whether a space or the end of the line stands at its start.
     [[nodiscard]] bool isSpaceAt(SourceRange const& range) const noexcept;
 
+    /// @return The comments up to the last token that was read, in order, see File::comments.
+    [[nodiscard]] std::vector<Comment> comments();
+
   private:
     /// A place in the source.
     struct Position
@@ -297,17 +301,23 @@ class TokenCursor
     [[nodiscard]] Lexer lexerAt(std::size_t line) const;
     [[nodiscard]] static Predecessor predecessorOf(SyntaxToken const& token) noexcept;
     void readBehind(Predecessor const& token, ReadMode mode);
+    [[nodiscard]] Position const& locate(uint32_t line, uint32_t column) noexcept;
     [[nodiscard]] Position endOfLast() noexcept;
     void moveLexer(Position const& position);
     [[nodiscard]] std::optional<Position> behindComment(Position const& start) const noexcept;
-    [[nodiscard]] Position skipBlanksAndComments(Position position) noexcept;
+    [[nodiscard]] Position skipBlanksAndComments(Position position);
     [[nodiscard]] std::optional<SyntaxToken> readWord();
     void noteComment(SourceRange const& range) noexcept;
+    void keepComment(SourceRange const& range, CommentForm form);
+    void keepComment(CommentTrivia const& comment);
+    void forgetComments(uint32_t line, uint32_t column) noexcept;
+    void findSkippedComments(std::size_t first, std::size_t line);
+    [[nodiscard]] bool endCommentsAbove(std::size_t line, std::size_t first);
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
     [[nodiscard]] SourceRange rangeOf(SourceLocationRange const& location) const noexcept;
     [[nodiscard]] SyntaxToken read();
-    [[nodiscard]] uint32_t layoutLineOf(SyntaxToken const& token) noexcept;
-    void place(SyntaxToken& token) noexcept;
+    [[nodiscard]] uint32_t layoutLineOf(SyntaxToken const& token);
+    void place(SyntaxToken& token);
 
     std::string _text;
     std::vector<Line> _lines;
@@ -317,12 +327,13 @@ class TokenCursor
     std::string _previousText;
     Predecessor _previous;                                   ///< The token before the current one.
     Predecessor _last;                                       ///< The last token that was read.
-    Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
+    Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that locate() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
     ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
     TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
     bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.
     CommentChain _comments;                    ///< The last comments that were read.
+    std::vector<Comment> _found;               ///< All comments so far; place and text come at the end.
     std::optional<SourceRange> _pathInComment; ///< See pathInComment().
     std::size_t _inspectedLines = 0;           ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;                    ///< Whether the lexer still has its first token.
