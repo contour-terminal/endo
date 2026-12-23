@@ -140,6 +140,28 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
     };
     resizeToContent();
 
+    // Writes lines where the prompt stands, and draws it again below them.
+    auto const showAbove = [&](std::vector<std::string> const& lines) {
+        auto& out = _terminal.output();
+        // Hide prompt: clear inline viewport
+        _screen->clearAndRelease();
+        for (auto const& line: lines)
+        {
+            out.writeRaw(line);
+            out.carriageReturn();
+            out.linefeed();
+        }
+        out.flush();
+        // Update saved cursor to AFTER the lines so flushInline()'s restoreCursor() lands here
+        out.saveCursor();
+        // Re-render prompt below the lines. Like Ctrl+L, this draws the prompt anew at a
+        // new location, so it opens with the prompt-start zone again.
+        _promptComponent->beginNewPrompt();
+        _promptComponent->flushDeferredUpdates();
+        resizeToContent();
+        _screen->draw();
+    };
+
     // Render initial state (skip if display() already drew current state)
     if (!_displayDrewCurrentState)
         _screen->draw();
@@ -208,6 +230,12 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         {
             if (_onIdle)
                 _onIdle();
+            if (_newsSource)
+                if (auto const news = _newsSource(); !news.empty())
+                {
+                    showAbove(news);
+                    continue;
+                }
             if (focusChanged)
             {
                 _promptComponent->flushDeferredUpdates();
@@ -347,25 +375,7 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         if (_promptComponent->hasPendingCompletionErrors())
         {
             auto errors = _promptComponent->takePendingCompletionErrors();
-            auto& out = _terminal.output();
-            // Hide prompt: clear inline viewport
-            _screen->clearAndRelease();
-            // Write each error line
-            for (auto const& err: errors)
-            {
-                out.writeRaw(err);
-                out.carriageReturn();
-                out.linefeed();
-            }
-            out.flush();
-            // Update saved cursor to AFTER errors so flushInline()'s restoreCursor() lands here
-            out.saveCursor();
-            // Re-render prompt below the errors. Like Ctrl+L, this draws the prompt anew at a
-            // new location, so it opens with the prompt-start zone again.
-            _promptComponent->beginNewPrompt();
-            _promptComponent->flushDeferredUpdates();
-            resizeToContent();
-            _screen->draw();
+            showAbove(errors);
             continue; // skip the normal needsRedraw path
         }
 
@@ -383,6 +393,11 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
 void Prompt::setOnIdle(std::function<void()> callback)
 {
     _onIdle = std::move(callback);
+}
+
+void Prompt::setNewsSource(std::function<std::vector<std::string>()> source)
+{
+    _newsSource = std::move(source);
 }
 
 void Prompt::setPrompt(std::string_view promptStr)

@@ -74,16 +74,11 @@ namespace
 
     PipelineResult runJobs(Row const& /*row*/, Arguments /*arguments*/, Services& services)
     {
-        constexpr auto States = std::array { "Running", "Stopped", "Done" }; // In the order of JobState.
         auto const* const jobs = services.jobs != nullptr ? services.jobs : services.listedJobs;
         auto text = std::string {};
         if (jobs != nullptr)
             for (auto const& job: jobs->list())
-                text += std::format("{}{}{}\t{}\n",
-                                    titleOf(job),
-                                    States.at(std::to_underlying(job.state)),
-                                    job.error ? std::format(" ({})", job.error->code) : std::string {},
-                                    job.text);
+                text += describeJob(job) + '\n';
         return text;
     }
 
@@ -236,6 +231,16 @@ namespace
         return row != rows.end() ? &*row : nullptr;
     }
 } // namespace
+
+std::string describeJob(JobInfo const& job)
+{
+    constexpr auto States = std::array { "Running", "Stopped", "Done" }; // In the order of JobState.
+    return std::format("{}{}{}\t{}",
+                       titleOf(job),
+                       States.at(std::to_underlying(job.state)),
+                       job.error ? std::format(" ({})", job.error->code) : std::string {},
+                       job.text);
+}
 
 bool isPromptCommand(std::string_view name) noexcept
 {
