@@ -76,6 +76,8 @@ if(ENDO_TESTING)
     endif()
 
     add_library(endo-runtime STATIC
+        Bigint.cpp
+        Bigint.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
@@ -87,20 +89,37 @@ if(ENDO_TESTING)
         RuntimeModule.hpp
         Session.cpp
         Session.hpp
+        natives/Calendar.cpp
+        natives/Calendar.hpp
+        natives/Json.cpp
+        natives/Json.hpp
+        natives/Markdown.cpp
+        natives/Markdown.hpp
+        natives/Paths.cpp
+        natives/Paths.hpp
+        natives/Text.cpp
+        natives/Text.hpp
     )
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-typedtree isoline::core)
+    target_link_libraries(endo-runtime PUBLIC endo-typedtree isoline::core
+        PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
     enable_sanitizers(endo-runtime)
     enable_clang_tidy(endo-runtime)
 
     add_executable(test-endo-runtime
         test_main.cpp
+        Bigint_test.cpp
         Interrupts_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp
         TestEngine.hpp
+        natives/Calendar_test.cpp
+        natives/Json_test.cpp
+        natives/Markdown_test.cpp
+        natives/Paths_test.cpp
+        natives/Text_test.cpp
     )
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)
     add_test(NAME test-endo-runtime COMMAND test-endo-runtime)

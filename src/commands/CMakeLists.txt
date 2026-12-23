@@ -3,11 +3,14 @@
 add_library(endo-commands STATIC
     Cat.cpp
     CatRenderMode.hpp
+    CommandError.hpp
     Commands.hpp
     Context.cpp
     Context.hpp
     InlineArgParser.cpp
     InlineArgParser.hpp
+    Patterns.cpp
+    Patterns.hpp
     Reader.cpp
     Reader.hpp
     Rendering.cpp
@@ -26,6 +29,7 @@ if(ENDO_TESTING)
         test_main.cpp
         CatRenderMode_test.cpp
         InlineArgParser_test.cpp
+        Patterns_test.cpp
         Reader_test.cpp
         Text_test.cpp
     )
