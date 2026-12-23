@@ -142,7 +142,7 @@ class Services
         if (command == nullptr)
             return { -1, platform::WriteResult::Failed };
         auto context = Context { .files = *fileSystem,
-                                 .workingDirectory = _workingDirectory,
+                                 .workingDirectory = workingDirectory,
                                  .environment = environment,
                                  .variables = variables,
                                  .processes = processes,
@@ -162,6 +162,7 @@ class Services
 
     core::platform::testing::InMemoryFileSystem files;
     core::platform::FileSystem* fileSystem = &files; ///< What commands get.
+    core::platform::testing::TestWorkingDirectory workingDirectory;
     core::testing::FakeEnvironment environment { { { "TMPDIR", "/tmp-of-user" } } };
     platform::EnvironmentOverlay variables;
     platform::testing::MockProcessManager processes;
@@ -174,7 +175,6 @@ class Services
     ShellHooks const* shell = nullptr;
 
   private:
-    core::platform::testing::TestWorkingDirectory _workingDirectory;
     core::tui::SyntaxHighlighterRegistry _highlighters;
     core::tui::ClipboardWriter _clipboard { [] -> core::tui::TerminalChannelResult {
                                                return std::unexpected(

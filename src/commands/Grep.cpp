@@ -156,7 +156,8 @@ int runGrep(Context& context, std::span<std::string const> arguments)
         {
             if (searched.error() == ReadError::Stopped)
                 return StoppedExitCode;
-            context.error("grep: (standard input): read error");
+            if (!options.suppressErrors)
+                context.error("grep: (standard input): read error");
             return 2;
         }
         return search.finish() ? 0 : 1;

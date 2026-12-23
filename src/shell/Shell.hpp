@@ -712,9 +712,8 @@ class Shell final: public core::platform::SignalCallback
     ProcessManager& _processManager;
     std::unique_ptr<ProcessProvider> _processProvider = createNativeProcessProvider(); ///< For `pgrep` etc.
     std::function<bool()> _stopCommand; ///< Whether Ctrl-C was pressed: what a command asks.
-    std::function<bool()> _neverStopCommand = [] {
-        return false;
-    }; ///< For commands that must not ask.
+    /// The same for a command that runs a program: says yes once for each press.
+    std::function<bool()> _stopCommandWithProgram;
     commands::ShellHooks _commandHooks; ///< How commands reach jobs.
 
     std::unique_ptr<CoreVM::Program> _currentProgram;

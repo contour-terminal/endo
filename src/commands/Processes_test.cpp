@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
-#include <chrono>
 #include <csignal>
 #include <string>
 #include <utility>
@@ -131,14 +130,18 @@ TEST_CASE("timeout ends its program", "[commands]")
               == Signals { { group(1000), SIGINT }, { group(1000), SIGCONT } });
     }
 
-    SECTION("by force after Ctrl-C where a program may not notice that")
+    SECTION("by force with the second Ctrl-C where a program may not notice the first")
     {
         ignored = SIGINT;
-        services.processes.setInterruptGrace(std::chrono::milliseconds { 20 });
-        services.stop = [] {
-            return true;
+        services.processes.setForcingInterrupt(2);
+        // As the shell answers: yes once for each press.
+        auto asked = 0;
+        services.stop = [&asked] {
+            ++asked;
+            return asked == 1 || asked == 3;
         };
         CHECK(runWith(services, { "timeout", "0", "/bin/tool" }) == Outcome { .exitCode = 130 });
-        CHECK(services.processes.sentSignals().back() == std::pair { ProcessId { 1000 }, SIGKILL });
+        CHECK(services.processes.sentSignals()
+              == Signals { { group(1000), SIGINT }, { group(1000), SIGCONT }, { 1000, SIGKILL } });
     }
 }

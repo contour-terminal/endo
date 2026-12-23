@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/testing/ScopedTempDir.hpp>
+#include <core/testing/ScopedWorkingDirectory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -113,6 +114,14 @@ TEST_CASE("File commands keep what they were not asked to remove", "[commands]")
         CHECK_FALSE(services.files.exists("/a/b"));
     }
 
+    SECTION("mv of a directory with a separator")
+    {
+        createFiles(services, { "/foo/x", "/dir/y" });
+        CHECK(runWith(services, { "mv", "/foo/", "/dir" }) == Outcome {});
+        CHECK(services.files.readFile("/dir/foo/x") == "/foo/x");
+        CHECK(services.files.exists("/dir/y"));
+    }
+
     SECTION("cp to a directory that vanishes")
     {
         createFiles(services, { "/from/a", "/b", "/dir/x" });
@@ -149,6 +158,29 @@ TEST_CASE("ln -f removes nothing before the link is there", "[commands]")
     CHECK(files.readFile(path("b")) == "a");
     // Nothing temporary is left.
     CHECK(files.listDirectory(directory.path()).value().size() == 3);
+}
+
+TEST_CASE("cp -r with relative paths and links", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const current = core::testing::ScopedWorkingDirectory { directory.path() };
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.createDirectories("from/sub").has_value());
+    REQUIRE(files.writeFile("from/sub/file", "text").has_value());
+
+    auto services = Services {};
+    services.fileSystem = &files;
+    std::ignore = services.workingDirectory.changeDirectory(std::filesystem::current_path());
+    CHECK(runWith(services, { "cp", "-r", ".", "backup" }).exitCode == 1);
+    CHECK_FALSE(files.exists("backup"));
+
+    auto error = std::error_code {};
+    std::filesystem::create_directory_symlink("sub", "from/link", error);
+    if (error)
+        SKIP("cannot create links here");
+    CHECK(runWith(services, { "cp", "-r", "from", "to" }) == Outcome {});
+    CHECK(files.isSymlink("to/link"));
+    CHECK(files.readFile("to/link/file") == "text");
 }
 
 TEST_CASE("mv to another file system keeps links", "[commands]")
