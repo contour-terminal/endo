@@ -1,0 +1,663 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/Clock.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#if !defined(_WIN32)
+    #include <sys/stat.h>
+
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
+
+#include <bit>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdlib>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <commands/Pipeline.hpp>
+#include <commands/SystemText.hpp>
+#include <platform/Pipe.hpp>
+#include <platform/PosixCompat.hpp>
+#include <platform/testing/MockProcessManager.hpp>
+#include <platform/testing/MockProcessProvider.hpp>
+
+using namespace endo::commands;
+using namespace std::string_literals;
+using namespace std::string_view_literals;
+using core::platform::NativeHandle;
+
+namespace
+{
+
+/// Ends the tests if one of them hangs, which is how most mistakes in a pipeline show.
+class Watchdog
+{
+  public:
+    Watchdog():
+        _thread { [this] {
+            auto lock = std::unique_lock { _mutex };
+            if (_hasEnded.wait_for(lock, std::chrono::seconds { 20 }, [this] { return _isDone; }))
+                return;
+            std::cerr << "A pipeline hangs.\n" << std::flush;
+            std::_Exit(EXIT_FAILURE);
+        } }
+    {
+    }
+
+    ~Watchdog()
+    {
+        {
+            auto const lock = std::scoped_lock { _mutex };
+            _isDone = true;
+        }
+        _hasEnded.notify_all();
+        _thread.join();
+    }
+
+    Watchdog(Watchdog const&) = delete;
+    Watchdog(Watchdog&&) = delete;
+    Watchdog& operator=(Watchdog const&) = delete;
+    Watchdog& operator=(Watchdog&&) = delete;
+
+  private:
+    std::mutex _mutex;
+    std::condition_variable _hasEnded;
+    bool _isDone = false;
+    std::thread _thread;
+};
+
+endo::platform::ProcessManager& nativeProcesses()
+{
+#if defined(_WIN32)
+    return endo::platform::WindowsProcessManager::instance();
+#else
+    return endo::platform::PosixProcessManager::instance();
+#endif
+}
+
+using Texts = std::vector<std::string>;
+
+/// An argument that is a pattern.
+Argument pattern(std::string text)
+{
+    return { .text = std::move(text), .kind = ArgumentKind::Pattern };
+}
+
+Stage stage(StageKind kind, std::string name, Texts const& arguments, std::vector<Redirect> redirects)
+{
+    auto result = Stage { .kind = kind, .name = std::move(name), .redirects = std::move(redirects) };
+    for (auto const& text: arguments)
+        result.arguments.push_back({ .text = text });
+    return result;
+}
+
+/// A built-in command.
+Stage command(std::string name, Texts const& arguments = {}, std::vector<Redirect> redirects = {})
+{
+    return stage(StageKind::Builtin, std::move(name), arguments, std::move(redirects));
+}
+
+/// The external program of these tests, see TestProgram.cpp.
+Stage program(Texts const& arguments, std::vector<Redirect> redirects = {})
+{
+    return stage(StageKind::Program, ENDO_TEST_PROGRAM, arguments, std::move(redirects));
+}
+
+/// A program that has to be looked up.
+Stage programNamed(std::string name, Texts const& arguments = {})
+{
+    return stage(StageKind::Program, std::move(name), arguments, {});
+}
+
+/// The result of a pipeline as a text: `ok: …`, or the code and the message. The path of the program is `P`.
+std::string describe(PipelineResult const& result)
+{
+    auto text = std::visit(
+        [](auto const& value) -> std::string {
+            using Value = std::remove_cvref_t<decltype(value)>;
+            if constexpr (std::is_same_v<Value, std::string>)
+                return "ok: " + value;
+            else if constexpr (std::is_same_v<Value, CommandError>)
+                return std::format("{}: {}", value.code, value.message);
+            else if constexpr (std::is_same_v<Value, TooLarge>)
+                return "too large";
+            else if constexpr (std::is_same_v<Value, Abandoned>)
+                return "abandoned";
+            else
+                return "stopped";
+        },
+        result);
+    auto const path = std::string_view { ENDO_TEST_PROGRAM };
+    if (auto const position = text.find(path); position != std::string::npos)
+        text.replace(position, path.size(), "P");
+    return text;
+}
+
+/// A directory, and streams that are files in it.
+class Fixture
+{
+  public:
+    Fixture(): input { open("input", "") }, output { open("output", "") }, errors { open("errors", "") }
+    {
+        ignoreClosedPipes();
+    }
+
+    ~Fixture()
+    {
+        for (auto const handle: { input, output, errors })
+            nativeProcesses().closeHandle(handle);
+    }
+
+    Fixture(Fixture const&) = delete;
+    Fixture(Fixture&&) = delete;
+    Fixture& operator=(Fixture const&) = delete;
+    Fixture& operator=(Fixture&&) = delete;
+
+    /// Runs a pipeline and describes its result.
+    std::string run(std::vector<Stage> stages, OutputMode mode = OutputMode::Capture)
+    {
+        return run(Pipeline { .stages = std::move(stages), .mode = mode });
+    }
+
+    std::string run(Pipeline const& pipeline)
+    {
+        auto const watchdog = Watchdog {};
+        auto services = Services {
+            .files = files,
+            .workingDirectory = _workingDirectory,
+            .environment = environment,
+            .processes = *processes,
+            .processList = _processList,
+            .system = endo::platform::nativeSystemInformation(),
+            .highlighters = _highlighters,
+            .makeClipboard =
+                [this] {
+                    beforeCommand();
+                    return core::tui::ClipboardWriter { [] -> core::tui::TerminalChannelResult {
+                                                           return std::unexpected(
+                                                               core::tui::TerminalChannelError::NoTerminal);
+                                                       },
+                                                        core::platform::defaultSteadyClock() };
+                },
+            .endoProgram = ENDO_TEST_PROGRAM,
+            .standard = { .input = input, .output = output, .errors = errors },
+            .closedPipeRule = closedPipeRule,
+            .captureLimit = captureLimit,
+            .takeInterrupt = takeInterrupt,
+        };
+        if (startThread)
+            services.startThread = startThread;
+        return describe(endo::commands::run(pipeline, services));
+    }
+
+    /// The path of a file in the directory.
+    [[nodiscard]] std::string path(std::string_view name) const { return fromSystemPath(directory / name); }
+
+    void write(std::string_view name, std::string_view content) const
+    {
+        REQUIRE(files.writeFile(directory / name, content));
+    }
+
+    /// The content of a file in the directory.
+    [[nodiscard]] std::string read(std::string_view name) const
+    {
+        return files.readFile(directory / name).value_or("(no file)");
+    }
+
+    core::testing::ScopedTempDir directory { "endo_pipeline" };
+    core::platform::NativeFileSystem files;
+    core::platform::testing::TestProcessEnvironment environment;
+    endo::platform::ProcessManager* processes = &nativeProcesses();
+    std::function<Interrupt()> takeInterrupt = [] {
+        return Interrupt::None;
+    };
+    /// Called in the thread of each built-in command before it runs.
+    std::function<void()> beforeCommand = [] {
+    };
+    std::function<std::thread(std::function<void()>)> startThread; ///< If not the usual way.
+    ClosedPipeRule closedPipeRule = nativeClosedPipeRule();
+    std::size_t captureLimit = 1'000'000;
+    NativeHandle input;
+    NativeHandle output;
+    NativeHandle errors;
+
+  private:
+    /// Makes a file and opens it for reading and writing.
+    [[nodiscard]] NativeHandle open(std::string_view name, std::string_view content) const
+    {
+        write(name, content);
+        auto const handle = nativeProcesses().openFile(directory / name, O_RDWR);
+        REQUIRE(handle);
+        return *handle;
+    }
+
+    core::platform::testing::TestWorkingDirectory _workingDirectory { directory.string() };
+    endo::platform::testing::MockProcessProvider _processList;
+    core::tui::SyntaxHighlighterRegistry _highlighters;
+};
+
+/// Ctrl-C is pressed once, right before the runner asks for the n-th time.
+std::function<Interrupt()> pressAt(int question, Interrupt press = Interrupt::Noted)
+{
+    return [question, press, asked = 0]() mutable {
+        return ++asked == question ? press : Interrupt::None;
+    };
+}
+
+constexpr auto Windows = NativePathStyle == PathStyle::Windows;
+
+} // namespace
+
+TEST_CASE("commands.Pipeline.stages")
+{
+    auto fixture = Fixture {};
+    // Programs and commands on both sides of a pipe, and far more than fits into one.
+    auto const large = std::string(500'000, 'x') + "\n";
+    CHECK(fixture.run({ program({ "a b", "", "c" }) }) == "ok: [a b][][c]");
+    CHECK(fixture.run({ command("echo", { "b\na" }), command("sort") }) == "ok: a\nb");
+    CHECK(fixture.run({ program({ "x" }), command("cat"), program({ "copy" }) }) == "ok: [x]");
+    CHECK(fixture.run(Pipeline { .input = large,
+                                 .stages = { program({ "copy" }), command("cat") },
+                                 .mode = OutputMode::Capture })
+          == "ok: " + large.substr(0, 500'000));
+
+    // A stage that never reads stops neither the input nor the stage in front of it.
+    CHECK(fixture.run(Pipeline { .input = large, .stages = { program({ "exit", "0" }) } }) == "ok: ");
+    CHECK(fixture.run({ command("echo", { large }), program({ "x" }) }) == "ok: [x]");
+    // Errors do not belong to the captured output.
+    CHECK(fixture.run({ program({ "both" }) }) == "ok: output");
+    CHECK(fixture.read("errors") == "errors\n");
+}
+
+TEST_CASE("commands.Pipeline.standardStreams")
+{
+    auto fixture = Fixture {};
+    fixture.write("input", "from input\n");
+    CHECK(fixture.run({ program({ "copy" }) }, OutputMode::Print) == "ok: ");
+    CHECK(fixture.read("output") == "from input\n");
+}
+
+TEST_CASE("commands.Pipeline.capture")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.run({ command("echo", { "-n", "a\r\n\r\n" }) }) == "ok: a\r\n");
+    CHECK(fixture.run({ command("echo", { "-n", "a\r" }) }) == "ok: a\r");
+    CHECK(fixture.run({ command("echo", { "-n", "ab\xFFz" }) })
+          == "1: the output is not UTF-8, as byte 3 shows");
+    CHECK(fixture.run({ command("echo", { "dropped" }), program({ "exit", "2" }) })
+          == "2: 'P' failed with exit code 2");
+
+    fixture.captureLimit = 1'000;
+    CHECK(fixture.run({ program({ "endless" }), command("cat") }) == "too large");
+}
+
+TEST_CASE("commands.Pipeline.variables")
+{
+    auto fixture = Fixture {};
+    auto const withVariable = [&](std::string const& name, std::string const& value, Stage const& stage) {
+        return fixture.run(
+            Pipeline { .variables = { { name, value } }, .stages = { stage }, .mode = OutputMode::Capture });
+    };
+    CHECK(withVariable("ENDO_TEST", "1", program({ "variable", "ENDO_TEST" })) == "ok: 1");
+    CHECK(fixture.run({ program({ "variable", "ENDO_TEST" }) }) == "ok: (none)");
+
+    auto const path = std::filesystem::path { ENDO_TEST_PROGRAM };
+    CHECK(fixture.run({ programNamed(path.stem().string()) }).starts_with("127: "));
+    CHECK(withVariable("PATH", path.parent_path().string(), programNamed(path.stem().string(), { "found" }))
+          == "ok: [found]");
+}
+
+TEST_CASE("commands.Pipeline.endoScript")
+{
+    // Endo runs it, so it needs no permission to be executed.
+    auto fixture = Fixture {};
+    fixture.write("a.endo", "");
+    auto const expected = std::format("ok: [{}][x]", fixture.path("a.endo"));
+    CHECK(fixture.run({ programNamed(fixture.path("a.endo"), { "x" }) }) == expected);
+    REQUIRE(fixture.environment.set("PATH", fromSystemPath(fixture.directory.path())));
+    CHECK(fixture.run({ programNamed("a.endo", { "x" }) }) == expected);
+}
+
+TEST_CASE("commands.Pipeline.nothingStarts")
+{
+    auto fixture = Fixture {};
+    fixture.write("kept", "old");
+    fixture.write("notes.txt", "");
+    auto const kept = fixture.path("kept");
+    auto const ran = command("tee", { fixture.path("ran") });
+    auto const output = [](std::string target) {
+        return std::vector { Redirect { .target = std::move(target) } };
+    };
+
+    // Patterns come first, then programs, then redirects.
+    auto withPattern = command("echo", {}, output(kept));
+    withPattern.arguments = { pattern("*.none"), pattern("*.nothing") };
+    CHECK(fixture.run({ ran, programNamed("missing"), withPattern }) == "1: no file matches '*.none'");
+    CHECK(
+        fixture.run({ ran, programNamed("first"), programNamed("second"), command("echo", {}, output(kept)) })
+        == "127: 'second' was not found");
+    CHECK(fixture.run({ ran, command("echo", {}, output(fixture.path("missing/file"))) })
+          == std::format("126: cannot open '{}': file not found", fixture.path("missing/file")));
+    if (!Windows)
+        CHECK(fixture.run({ ran, programNamed(fixture.path("notes.txt")) })
+              == std::format("126: cannot start '{}': it is not a program", fixture.path("notes.txt")));
+
+    // The code point 0 comes before the search for programs, wherever it is.
+    auto const zero = "\0"s;
+    CHECK(fixture.run({ ran, command("echo", { "a" + zero }), programNamed("missing") })
+          == "126: cannot start 'echo': an argument contains the code point 0");
+    CHECK(fixture.run({ ran, programNamed("a" + zero) })
+          == "126: cannot start a program whose name contains the code point 0");
+    CHECK(fixture.run({ ran, command("echo", {}, output(kept + zero)) })
+          == "126: cannot open a file whose name contains the code point 0");
+    CHECK(fixture.run(Pipeline { .variables = { { "A", zero } }, .stages = { ran } })
+          == "126: cannot set 'A': its value contains the code point 0");
+    CHECK(fixture.read("kept") == "old");
+
+    // Without a thread for the input, nobody would write it.
+    fixture.startThread = [](std::function<void()> const&) -> std::thread {
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    };
+    CHECK(fixture.run(Pipeline { .input = "x", .stages = { ran } })
+              .starts_with("126: cannot start the commands: "));
+    fixture.startThread = nullptr;
+
+    // Files that were opened before the one that fails stay as they are.
+    CHECK(fixture
+              .run({ ran,
+                     command("echo", {}, output(kept)),
+                     command("echo", {}, output(fixture.path("missing/file"))) })
+              .starts_with("126: "));
+    CHECK(fixture.read("kept").empty());
+    CHECK(fixture.read("ran") == "(no file)");
+}
+
+TEST_CASE("commands.Pipeline.patterns")
+{
+    auto fixture = Fixture {};
+    fixture.write("b.c", "");
+    fixture.write("a.c", "");
+    auto withPattern = program({ "x" });
+    withPattern.arguments.push_back(pattern("*.c"));
+    withPattern.arguments.push_back({ .text = "*.c" });
+    CHECK(fixture.run({ withPattern }) == "ok: [x][a.c][b.c][*.c]");
+}
+
+TEST_CASE("commands.Pipeline.redirects")
+{
+    auto fixture = Fixture {};
+    auto const file = fixture.path("file");
+    auto const both = [&](std::vector<Redirect> redirects) {
+        fixture.write("file", "old\n");
+        // A statement of its own, since the operands of `+` can be evaluated in any order.
+        auto const result = fixture.run({ program({ "both" }, std::move(redirects)) });
+        return result + "|" + fixture.read("file");
+    };
+    using enum RedirectKind;
+    CHECK(both({ { .kind = Output, .target = file } }) == "ok: |output\n");
+    CHECK(both({ { .kind = AppendOutput, .target = file } }) == "ok: |old\noutput\n");
+    CHECK(both({ { .kind = Errors, .target = file } }) == "ok: output|errors\n");
+    CHECK(both({ { .kind = AppendErrors, .target = file } }) == "ok: output|old\nerrors\n");
+    CHECK(both({ { .kind = Output, .target = file }, { .kind = ErrorsToOutput } })
+          == "ok: |output\nerrors\n");
+    CHECK(both({ { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }) == "ok: errors|output\n");
+    // Only the errors go into the pipe.
+    CHECK(
+        fixture.run({ program({ "both" }, { { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }),
+                      command("tee", { fixture.path("read") }) })
+        == "ok: errors");
+    CHECK(fixture.read("read") == "errors\n");
+
+    fixture.write("file", "content\n");
+    CHECK(fixture.run(
+              { command("echo", { "dropped" }), command("cat", {}, { { .kind = Input, .target = file } }) })
+          == "ok: content");
+    // The next stage reads empty input.
+    CHECK(fixture.run({ program({ "x" }, { { .target = file } }), command("wc", { "-c" }) }).contains("0"));
+    CHECK(fixture.read("file") == "[x]\n");
+}
+
+TEST_CASE("commands.Pipeline.failure")
+{
+    auto fixture = Fixture {};
+    // The last one in the pipeline counts, whichever ended first.
+    CHECK(fixture.run({ program({ "exit", "3" }), program({ "copy" }) }) == "3: 'P' failed with exit code 3");
+    CHECK(fixture.run({ program({ "exit", "3" }), program({ "exit", "4" }), command("cat") })
+          == "4: 'P' failed with exit code 4");
+    CHECK(fixture.run({ command("cat", { fixture.path("missing") }) }) == "1: 'cat' failed with exit code 1");
+    if (!Windows)
+        CHECK(fixture.run({ program({ "signal", "15" }) }) == "143: 'P' was ended by signal 15");
+    CHECK(toErrorCode(std::bit_cast<int>(0xC000'013AU)) == 3'221'225'786);
+}
+
+TEST_CASE("commands.Pipeline.nobodyReads")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.run({ program({ "endless" }), command("head", { "-n", "1" }) }) == "ok: y");
+    CHECK(fixture.run({ program({ "endless" }), program({ "x" }) }) == "ok: [x]");
+    if (!Windows)
+        CHECK(fixture.run({ program({ "exit", "141" }), command("cat") }) == "ok: ");
+
+    // Windows only knows which stage ended first. Whoever does not write into the pipe is not excused.
+    fixture.closedPipeRule = ClosedPipeRule::Order;
+    CHECK(fixture.run({ program({ "endless" }), command("head", { "-n", "1" }) }) == "ok: y");
+    CHECK(fixture.run({ program({ "exit", "3" }), command("cat") }) == "3: 'P' failed with exit code 3");
+
+    // The standard output of endo is closed.
+    auto const pipe = endo::platform::createPipe();
+    REQUIRE(pipe);
+    (*pipe)->closeReader();
+    auto const previous = std::exchange(fixture.output, (*pipe)->writer());
+    fixture.closedPipeRule = nativeClosedPipeRule();
+    CHECK(fixture.run({ command("echo", { "x" }) }, OutputMode::Print) == "ok: ");
+    if (!Windows)
+        CHECK(fixture.run({ program({ "endless" }) }, OutputMode::Print)
+              == "141: 'P' was ended by signal 13");
+    fixture.output = previous;
+}
+
+TEST_CASE("commands.Pipeline.cannotWrite")
+{
+    // A handle that is only for reading fails like a full disk.
+    auto fixture = Fixture {};
+    auto const readOnly = nativeProcesses().openFile(fixture.directory / "input", O_RDONLY);
+    REQUIRE(readOnly);
+    auto const previous = std::exchange(fixture.output, *readOnly);
+    CHECK(fixture.run({ command("echo", { "x" }) }, OutputMode::Print)
+          == "1: 'echo' could not write its output");
+    nativeProcesses().closeHandle(std::exchange(fixture.output, previous));
+}
+
+TEST_CASE("commands.Pipeline.errorsThatNobodyReads")
+{
+    // The command writes its message once the next stage has ended, which follows its last output.
+    auto fixture = Fixture {};
+    fixture.beforeCommand = [&] {
+        while (!fixture.read("last").contains('\n'))
+            std::this_thread::sleep_for(std::chrono::milliseconds { 10 });
+        std::this_thread::sleep_for(std::chrono::milliseconds { 500 });
+    };
+    CHECK(fixture.run(
+              { command("cat", { fixture.path("missing") }, { { .kind = RedirectKind::ErrorsToOutput } }),
+                program({ "x" }, { { .target = fixture.path("last") } }) })
+          == "ok: ");
+}
+
+#if !defined(_WIN32)
+
+TEST_CASE("commands.Pipeline.namedPipeThatNobodyReads")
+{
+    auto fixture = Fixture {};
+    auto const path = fixture.path("fifo");
+    REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+    auto reader = open(path.c_str(), O_RDONLY | O_NONBLOCK);
+    REQUIRE(reader >= 0);
+    // The reader goes away after the command has opened the pipe, and before it writes.
+    fixture.beforeCommand = [&] {
+        close(reader);
+    };
+    CHECK(fixture.run({ command("echo", { "x" }, { { .target = path } }) })
+          == "1: 'echo' could not write its output");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.namedPipeThatNobodyOpens")
+{
+    // The pipeline waits for a reader or a writer before anything starts.
+    auto fixture = Fixture {};
+    auto const path = fixture.path("fifo");
+    REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+    for (auto const kind: { RedirectKind::Output, RedirectKind::Input })
+    {
+        fixture.takeInterrupt = pressAt(2);
+        CHECK(fixture.run({ command("tee", { fixture.path("ran") }, { { .kind = kind, .target = path } }) })
+              == "stopped");
+        // Lets the thread that still waits come to its end.
+        close(open(path.c_str(), O_RDWR));
+    }
+    CHECK(fixture.read("ran") == "(no file)");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.programUnderTimeout")
+{
+    // It gets each press, and ends with the second one as it wants.
+    auto fixture = Fixture {};
+    auto const ready = fixture.path("ready");
+    auto next = std::chrono::steady_clock::time_point {};
+    fixture.takeInterrupt = [&] {
+        auto const now = std::chrono::steady_clock::now();
+        if (now < next || !fixture.read("ready").contains('\n'))
+            return Interrupt::None;
+        next = now + std::chrono::milliseconds { 200 };
+        return Interrupt::Noted;
+    };
+    CHECK(fixture.run({ command("timeout", { "15", ENDO_TEST_PROGRAM, "interrupts", ready }) }) == "ok: two");
+}
+
+#endif
+
+TEST_CASE("commands.Pipeline.programThatDoesNotStart")
+{
+    if (Windows)
+        SKIP("there are no interpreters");
+    auto fixture = Fixture {};
+    fixture.write("script", "#!/nonexistent/interpreter\n");
+    REQUIRE(fixture.files.setPermissions(fixture.directory / "script", std::filesystem::perms::owner_all));
+    // Those around it neither wait for it nor for its ends of the pipes.
+    CHECK(fixture.run({ program({ "endless" }),
+                        programNamed(fixture.path("script")),
+                        command("tee", { fixture.path("ran") }) })
+          == std::format("126: cannot start '{}': exec failed", fixture.path("script")));
+    CHECK(fixture.read("ran").empty());
+}
+
+TEST_CASE("commands.Pipeline.exitTimes")
+{
+    // On Windows, the times tell which of two programs ended first, whatever the order in which that is
+    // noticed.
+    using endo::platform::WaitResult;
+    for (auto const& [nextEnd, expected]:
+         { std::pair { 200, "3: 'P' failed with exit code 3" }, std::pair { 50, "ok: " } })
+    {
+        auto fixture = Fixture {};
+        auto manager = endo::platform::testing::MockProcessManager {};
+        manager.onSpawn([](auto const& config) {
+            return static_cast<core::platform::ProcessId>(config.arguments.front() == "first" ? 1 : 2);
+        });
+        manager.onWait([nextEnd](auto process, auto) {
+            return process == 1 ? WaitResult { .exitCode = 3, .exitTime = 100 }
+                                : WaitResult { .exitTime = static_cast<std::uint64_t>(nextEnd) };
+        });
+        fixture.processes = &manager;
+        fixture.closedPipeRule = ClosedPipeRule::Order;
+        CHECK(fixture.run({ program({ "first" }), program({ "second" }) }, OutputMode::Print) == expected);
+    }
+}
+
+TEST_CASE("commands.Pipeline.interrupt.commands")
+{
+    // Rule 1: this waits for input that never comes, and the other one for a program that does not read.
+    auto fixture = Fixture {};
+    auto const silent = endo::platform::createPipe();
+    REQUIRE(silent);
+    auto const previous = std::exchange(fixture.input, (*silent)->reader());
+    fixture.takeInterrupt = pressAt(3);
+    CHECK(fixture.run({ command("cat") }) == "stopped");
+    fixture.input = previous;
+
+    fixture.takeInterrupt = pressAt(3);
+    CHECK(fixture.run({ command("echo", { std::string(500'000, 'x') }), program({ "wait", "500" }) })
+          == "stopped");
+
+    // One that is faster than Ctrl-C has not handled it.
+    fixture.takeInterrupt = pressAt(1);
+    CHECK(fixture.run({ command("echo", { "x" }) }) == "stopped");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.programs")
+{
+    auto fixture = Fixture {};
+    // Rule 2, also if endo learns of it a little later than the program.
+    fixture.takeInterrupt = pressAt(5);
+    CHECK(fixture.run({ program({ "exit", "130" }), program({ "copy" }) }) == "stopped");
+    if (!Windows)
+    {
+        fixture.takeInterrupt = pressAt(5);
+        CHECK(fixture.run({ program({ "signal", "2" }) }) == "stopped");
+    }
+    fixture.takeInterrupt = pressAt(0);
+    CHECK(fixture.run({ program({ "exit", "130" }) }) == "130: 'P' failed with exit code 130");
+
+    // Rule 3: it goes on.
+    fixture.takeInterrupt = pressAt(2);
+    CHECK(fixture.run({ program({ "wait", "300" }) }) == "ok: done");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.processLeftBehind")
+{
+    if (Windows)
+        SKIP("there is no shell that starts it");
+    // Rule 4: the first press comes while the program runs, and is for that; the second one ends the waiting.
+    auto fixture = Fixture {};
+    fixture.takeInterrupt = [asked = 0]() mutable {
+        ++asked;
+        return asked == 2 || asked == 20 ? Interrupt::Noted : Interrupt::None;
+    };
+    REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
+    auto const start = std::chrono::steady_clock::now();
+    CHECK(fixture.run({ programNamed("sh", { "-c", "sleep 8 & sleep 0.3" }) }) == "stopped");
+    auto const duration = std::chrono::steady_clock::now() - start;
+    CHECK(duration > std::chrono::milliseconds { 500 });
+    CHECK(duration < std::chrono::seconds { 6 });
+}
+
+TEST_CASE("commands.Pipeline.interrupt.abandon")
+{
+    auto fixture = Fixture {};
+    fixture.takeInterrupt = pressAt(3, Interrupt::Abandon);
+    auto const start = std::chrono::steady_clock::now();
+    CHECK(fixture.run({ program({ "wait", "4000" }), command("cat") }) == "abandoned");
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 3 });
+}

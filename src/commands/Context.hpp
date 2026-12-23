@@ -72,6 +72,9 @@ struct Context
     /// What the last write() ended with, for whoever runs the command: writing to a pipe that nobody reads
     /// any more is no failure, a full disk is one.
     platform::WriteResult written = platform::WriteResult::Complete;
+
+    /// What went wrong when error() wrote for the first time that it did; Complete if all went well.
+    platform::WriteResult writtenErrors = platform::WriteResult::Complete;
     std::optional<LineReader> reader = std::nullopt; ///< Made by lines().
 
     /// Writes to the standard output.
@@ -82,7 +85,7 @@ struct Context
 
     /// Writes a message and a line break to the standard error.
     /// @param message The message without the line break.
-    void error(std::string_view message) const;
+    void error(std::string_view message);
 
     /// @return The standard input. It is read block by block and wakes up for `stop`.
     [[nodiscard]] LineReader& lines();

@@ -7,6 +7,12 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  workflow_dispatch:
+    inputs:
+      isoline_shell:
+        description: 'Build endo with Isoline (ENDO_ISOLINE_SHELL) on every platform but the .deb'
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -16,6 +22,8 @@ env:
   LLVM_VERSION: "22"
   # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
   LLVM_WINDOWS_VERSION: "22.1.8"
+  # Only a run started by hand can switch this on; the job with the sanitizers always builds with it.
+  ISOLINE_SHELL: ${{ inputs.isoline_shell && 'ON' || 'OFF' }}
 
 jobs:
   build:
@@ -73,11 +81,15 @@ jobs:
 
     - name: Configure CMake (Linux)
       if: runner.os == 'Linux'
-      run: cmake --preset clang-release -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+      run: >
+        cmake --preset clang-release
+        -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+        -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release
+      run: cmake --preset clang-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     # ── Build & Test ──
 
@@ -115,7 +127,7 @@ jobs:
 
   # The AI agent features are experimental and off by default (ENDO_ENABLE_AGENT), in CI and in
   # releases as well. This job checks with sanitizers and clang-tidy, and makes sure that the features
-  # really are absent.
+  # really are absent. It is also the one that builds endo with Isoline (ENDO_ISOLINE_SHELL).
   linux-no-agent:
     runs-on: ubuntu-latest
     name: "Linux x86_64 (sanitizers, clang-tidy)"
@@ -156,6 +168,7 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DENDO_ENABLE_AGENT=OFF
+        -DENDO_ISOLINE_SHELL=ON
 
     - name: Build
       run: cmake --build --preset clang-debug
@@ -210,6 +223,7 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=Release
         -DENABLE_STATIC_LINKING=ON
+        -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
         -GNinja
         -S ${{ github.workspace }}
 
@@ -277,7 +291,7 @@ jobs:
         if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
     - name: Configure CMake
-      run: cmake --preset clangcl-release
+      run: cmake --preset clangcl-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     # Goes on after an error: most of us cannot build for Windows, so one run has to show all errors.
     - name: Build

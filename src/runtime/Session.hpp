@@ -3,16 +3,21 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
+#include <commands/Pipeline.hpp>
 #include <isoline/api/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::runtime
@@ -64,6 +69,15 @@ struct Abandoned
 /// How a program ended.
 using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, Abandoned>;
 
+/// How a call of a kept function ended.
+/// @tparam Result What it returns.
+template <typename Result>
+struct CallResult
+{
+    Ending ending;               ///< Completed if it returned.
+    std::optional<Result> value; ///< What it returned, exactly if it did.
+};
+
 /// How a session runs programs.
 enum class EngineKind : uint8_t
 {
@@ -94,7 +108,16 @@ struct SessionOptions
     std::optional<EngineKind> engine;
     isoline::api::StoreLimits limits = defaultLimits();               ///< The limits of the store.
     GarbageCollection collectGarbage = GarbageCollection::WhenNeeded; ///< When to collect garbage.
+    /// The system for its programs; must outlive the session. Without it, programs that use such functions
+    /// cannot be linked.
+    natives::Library* library = nullptr;
     std::vector<HostFunction> moreHostFunctions; ///< Host functions besides hostFunctions(). For tests.
+    /// What running commands needs. Without it, Session::run() returns an error once a program comes to a
+    /// `command`. Everything it refers to must outlive the session. The session answers `takeInterrupt`
+    /// itself, by the rules of Interrupts.
+    ///
+    /// Whoever runs programs with commands has to call commands::ignoreClosedPipes() before.
+    std::optional<commands::Services> commands = std::nullopt;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -137,6 +160,41 @@ class Session
     ///         of the module or of the host, not of the user's program.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
 
+    /// Finds the function that a program has set to complete the arguments of a command.
+    /// @param command The command.
+    /// @return The function, for call(); null if there is none. Valid until the next program or call.
+    [[nodiscard]] isoline::api::OwnedRoot const* completer(std::string_view command) const;
+
+    /// Calls a function value that is kept alive, once the program that made it has ended. This is like
+    /// running a program: it can end in all the same ways, and the same must not be done while it runs.
+    /// @tparam Result What it returns: a type that Values.hpp can read.
+    /// @param function The function, of this session.
+    /// @param arguments Its arguments: types that Values.hpp can write.
+    /// @return How it ended and what it returned; or why it could not be called properly, which is not the
+    /// fault
+    ///         of the user's program.
+    template <typename Result, typename... Arguments>
+    [[nodiscard]] std::expected<CallResult<Result>, std::string> call(isoline::api::OwnedRoot const& function,
+                                                                      Arguments const&... arguments)
+    {
+        auto value = std::optional<Result> {};
+        try
+        {
+            auto const ending = callKept(function,
+                                         describeArguments(arguments...),
+                                         [&](ValueReader const& reader, isoline::api::Value const& returned) {
+                                             value.emplace(Crossing<Result>::readGeneric(reader, returned));
+                                         });
+            if (!ending)
+                return std::unexpected { ending.error() };
+            return CallResult<Result> { .ending = *ending, .value = std::move(value) };
+        }
+        catch (std::bad_alloc const&)
+        {
+            return CallResult<Result> { .ending = Abandoned { .reason = "out of memory" }, .value = {} };
+        }
+    }
+
     /// @return How the session runs programs.
     [[nodiscard]] EngineKind engine() const noexcept;
 
@@ -144,6 +202,12 @@ class Session
     struct State;
 
     explicit Session(std::unique_ptr<State> state) noexcept;
+
+    /// See call(). @p read gets what the function returned, if it did.
+    [[nodiscard]] std::expected<Ending, std::string> callKept(
+        isoline::api::OwnedRoot const& function,
+        std::string const& arguments,
+        std::function<void(ValueReader const&, isoline::api::Value const&)> const& read);
 
     std::unique_ptr<State> _state; ///< Null only after a move.
 };

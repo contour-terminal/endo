@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+/// @file Pipeline.hpp
+/// @brief Runs programs and built-in commands that are connected by pipes: `& git log | head > file`.
+///
+/// The rules are in the specification of the typed tree, under "Commands".
+
+#include <core/platform/FileSystem.hpp>
+#include <core/platform/ProcessEnvironment.hpp>
+#include <core/platform/Types.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <commands/CommandError.hpp>
+#include <commands/Context.hpp>
+#include <commands/Patterns.hpp>
+#include <commands/PipeSupport.hpp>
+#include <platform/Process.hpp>
+#include <platform/ProcessProvider.hpp>
+#include <platform/ProgramSearch.hpp>
+#include <platform/SystemInformation.hpp>
+
+namespace endo::commands
+{
+
+/// What the text of an argument stands for.
+enum class ArgumentKind : std::uint8_t
+{
+    Text,    ///< Exactly itself, also if it is empty.
+    Pattern, ///< One argument for each file that matches, see expand().
+};
+
+/// An argument as it was written.
+struct Argument
+{
+    std::string text;                       ///< UTF-8.
+    ArgumentKind kind = ArgumentKind::Text; ///< What it stands for.
+};
+
+/// What a redirect does.
+enum class RedirectKind : std::uint8_t
+{
+    Input,          ///< `< f`
+    Output,         ///< `> f`
+    AppendOutput,   ///< `>> f`
+    Errors,         ///< `2> f`
+    AppendErrors,   ///< `2>> f`
+    ErrorsToOutput, ///< `2>&1`: to where the output goes at this point.
+};
+
+/// A redirect of a stage.
+struct Redirect
+{
+    RedirectKind kind = RedirectKind::Output; ///< What it does.
+    std::string target;                       ///< The file; not used for ErrorsToOutput.
+};
+
+/// Who runs a stage.
+enum class StageKind : std::uint8_t
+{
+    Program, ///< An external program, in a process of its own.
+    Builtin, ///< A command of commandTable(), in a thread.
+};
+
+/// One part of a pipeline.
+struct Stage
+{
+    StageKind kind = StageKind::Program; ///< Who runs it.
+    std::string name;                    ///< The name or path of the program, or the name of the command.
+    std::vector<Argument> arguments;     ///< Without the name.
+    std::vector<Redirect> redirects;     ///< They apply in this order, on top of the pipes.
+};
+
+/// What becomes of the output of the last stage.
+enum class OutputMode : std::uint8_t
+{
+    Print,   ///< It goes to the standard output.
+    Capture, ///< It is the result.
+};
+
+/// Stages that run at the same time, each of which reads what the one before it writes.
+struct Pipeline
+{
+    platform::EnvironmentOverlay variables; ///< For the programs only.
+    std::optional<std::string> input;       ///< What the first stage reads, if not the standard input.
+    std::vector<Stage> stages;              ///< At least one.
+    OutputMode mode = OutputMode::Print;    ///< What becomes of the output.
+};
+
+/// The standard streams of endo.
+struct StandardHandles
+{
+    core::platform::NativeHandle input = core::platform::InvalidHandle;  ///< What the first stage reads.
+    core::platform::NativeHandle output = core::platform::InvalidHandle; ///< What the last stage writes to.
+    core::platform::NativeHandle errors = core::platform::InvalidHandle; ///< Where all stages write errors.
+};
+
+/// What Ctrl-C asks for.
+enum class Interrupt : std::uint8_t
+{
+    None,    ///< It was not pressed.
+    Noted,   ///< It was pressed.
+    Abandon, ///< It was pressed again during cleanup: return at once.
+};
+
+/// What running a pipeline needs. Everything it refers to is used by several threads at once.
+struct Services
+{
+    core::platform::FileSystem& files;                  ///< All files, but not those of redirects.
+    core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
+    core::platform::ProcessEnvironment& environment;    ///< What programs inherit. Only `cd` changes it.
+    platform::ProcessManager& processes;                ///< Starts programs and opens files for them.
+    platform::ProcessProvider const& processList;       ///< All processes of the system.
+    platform::SystemInformation const& system;          ///< Names, the user, the time.
+    core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
+    /// Makes what copies to the clipboard. Each command gets its own, since it cannot be shared.
+    std::function<core::tui::ClipboardWriter()> makeClipboard;
+    PathStyle patternStyle = NativePathStyle; ///< How patterns are written.
+    TerminalProperties terminal = {};  ///< The terminal. Its functions are never called at the same time.
+    std::filesystem::path endoProgram; ///< Runs `.endo` files.
+    StandardHandles standard;          ///< The streams of endo.
+    platform::ProgramRules programRules = platform::nativeProgramRules(); ///< How programs are found.
+    ClosedPipeRule closedPipeRule = nativeClosedPipeRule();               ///< When a stage has not failed.
+    std::size_t captureLimit = 0x7FFF'FFFF;                               ///< The most bytes to capture.
+
+    /// Starts a thread, or throws std::system_error as std::thread does.
+    std::function<std::thread(std::function<void()> run)> startThread = [](std::function<void()> run) {
+        return std::thread { std::move(run) };
+    };
+
+    /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
+    /// cleanup. Must not be empty.
+    std::function<Interrupt()> takeInterrupt;
+};
+
+/// Ctrl-C was pressed again during cleanup.
+struct Abandoned
+{
+    /// All are equal.
+    [[nodiscard]] bool operator==(Abandoned const&) const = default;
+};
+
+/// More was captured than a text can hold, or than the memory allows. All stages were ended.
+struct TooLarge
+{
+    /// All are equal.
+    [[nodiscard]] bool operator==(TooLarge const&) const = default;
+};
+
+/// How a pipeline ended: with the captured output, which is empty for OutputMode::Print, or otherwise.
+using PipelineResult = std::variant<std::string, CommandError, Stopped, Abandoned, TooLarge>;
+
+/// Runs a pipeline and waits for all of its stages.
+///
+/// The process has to have called ignoreClosedPipes() before. What the caller has buffered for the standard
+/// output has to be written before. If a pattern matches
+/// nothing, a program is not found, or a file of a redirect cannot be opened, nothing starts.
+/// @param pipeline What to run.
+/// @param services What it needs.
+/// @return How it ended. All texts are UTF-8. If stages failed, the error is that of the last one in the
+/// order
+///         of the pipeline.
+[[nodiscard]] PipelineResult run(Pipeline const& pipeline, Services& services);
+
+} // namespace endo::commands

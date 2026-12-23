@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Utf8Path.hpp>
 #include <core/Utils.hpp>
 #include <core/platform/PathUtils.hpp>
 
+#include <algorithm>
 #include <array>
+#include <ranges>
 
 #include <platform/ProgramSearch.hpp>
 
@@ -11,88 +14,150 @@ namespace endo::platform
 
 namespace
 {
-#if defined(_WIN32)
-    constexpr auto PathSeparator = ';';
+    /// The endings used when PATHEXT is unset, empty, or all-blank.
+    constexpr auto WindowsEndings =
+        std::array<std::string_view, 5> { ".exe", ".cmd", ".bat", ".com", ".ps1" };
 
-    /// Executable extensions used when %PATHEXT% is unset, empty, or all-blank. Lower-cased
-    /// because Windows path comparison is case-insensitive and isExecutableFile() ignores case.
-    constexpr std::array<std::string_view, 5> DefaultPathExt { ".exe", ".cmd", ".bat", ".com", ".ps1" };
-
-    /// Trims leading/trailing ASCII whitespace from @p value.
-    constexpr std::string_view trim(std::string_view value) noexcept
+    /// Whether @p name is more than @p ending and ends with it, whatever the case.
+    bool hasEnding(std::string_view name, std::string_view ending)
     {
-        value = core::trimRight(value);
-        while (!value.empty() && std::string_view(" \t\r\n").find(value.front()) != std::string_view::npos)
-            value.remove_prefix(1);
-        return value;
+        return name.size() > ending.size()
+               && core::platform::equalsCaseInsensitive(name.substr(name.size() - ending.size()), ending);
     }
 
-    /// Returns the PATHEXT extension list, skipping empty/blank tokens (e.g. from a stray
-    /// ";;") and falling back to DefaultPathExt when none remain — an empty token would
-    /// otherwise re-introduce the bare-name probe and let an extensionless shim shadow the
-    /// real executable.
-    ///
-    /// Entries are lower-cased. Windows ships PATHEXT upper-cased (".COM;.EXE;..."), and
-    /// callers that *compare* an extension against this list need one canonical case;
-    /// callers that build file names from it are unaffected, since the filesystem is
-    /// case-insensitive.
-    std::vector<std::string> pathExtList(core::Environment const& env)
+    /// @p text without white space around it.
+    std::string_view trimmed(std::string_view text)
     {
-        auto extensions = std::vector<std::string> {};
-        if (auto const pathext = env.get("PATHEXT"))
-            for (auto const& raw: core::split(*pathext, ';'))
-                if (auto const ext = trim(raw); !ext.empty())
-                    extensions.emplace_back(core::toLower(std::string(ext)));
-
-        if (extensions.empty())
-            for (auto const& ext: DefaultPathExt)
-                extensions.emplace_back(ext);
-
-        return extensions;
+        constexpr auto Blanks = std::string_view { " \t\r\n" };
+        auto const start = std::min(text.find_first_not_of(Blanks), text.size());
+        return text.substr(start, text.find_last_not_of(Blanks) + 1 - start);
     }
-#else
-    constexpr auto PathSeparator = ':';
-#endif
 
-    /// @return The file names that @p command may stand for in a directory, in the order to try them.
-    std::vector<std::string> candidateNames([[maybe_unused]] core::Environment const& env,
-                                            std::string_view command)
+    /// The endings of programs, in lower case: Windows ships PATHEXT in upper case, but callers compare them.
+    /// Blank entries, as from a stray `;;`, are left out: an empty ending would let an extensionless shim
+    /// shadow the real program.
+    std::vector<std::string> endingsOf(core::Environment const& environment, ProgramRules const& rules)
     {
-#if !defined(_WIN32)
-        return { std::string(command) };
-#else
-        // cmd.exe / PowerShell semantics: a name typed *with* an extension is used verbatim and
-        // PATHEXT is not applied; a bare name is expanded only to "command + ext" for each
-        // PATHEXT entry, and the extensionless name itself is never probed. The latter is what
-        // stops an extensionless "docker" shim from shadowing the real "docker.exe".
-        if (std::filesystem::path(command).has_extension())
-            return { std::string(command) };
+        if (rules.endings.empty())
+            return {};
+        auto result = std::vector<std::string> {};
+        auto const listed = environment.get("PATHEXT").value_or("");
+        for (auto const part: std::views::split(listed, ';'))
+            if (auto const ending = trimmed(std::string_view { part }); !ending.empty())
+                result.push_back(core::toLower(std::string { ending }));
+        if (result.empty())
+            result.assign(rules.endings.begin(), rules.endings.end());
+        return result;
+    }
 
-        auto names = std::vector<std::string> {};
-        for (auto const& ext: pathExtList(env))
-            names.emplace_back(std::string(command) + ext);
-        return names;
-#endif
+    /// The names of the files that can be meant by the name of a program, in the order to try them. Each
+    /// group is tried in all directories before the next one.
+    std::vector<std::vector<std::string>> fileNames(std::string_view name,
+                                                    core::Environment const& environment,
+                                                    ProgramRules const& rules)
+    {
+        auto const itself = std::vector { std::string { name } };
+        auto names = endingsOf(environment, rules);
+        if (names.empty() || isEndoScript(name)
+            || std::ranges::any_of(names, [&](auto const& ending) { return hasEnding(name, ending); }))
+            return { itself };
+        for (auto& ending: names)
+            ending.insert(0, name);
+        auto const fileName = name.substr(name.find_last_of(rules.separators) + 1);
+        if (fileName.contains('.') && !fileName.starts_with('.'))
+            return { itself, names };
+        // A path says which file is meant, and the system can start one without an ending. In PATH, such a
+        // file is mostly a script for another system.
+        if (isProgramPath(name, rules))
+            return { names, itself };
+        return { names };
+    }
+
+    std::vector<std::filesystem::path> directoriesOf(core::Environment const& environment,
+                                                     ProgramRules const& rules)
+    {
+        auto result = std::vector<std::filesystem::path> {};
+        auto const list = environment.get("PATH").value_or("");
+        for (auto const part: std::views::split(list, rules.listSeparator))
+            if (auto const text = std::string_view { part }; !text.empty())
+                if (auto directory = core::pathFromUtf8(text))
+                    result.push_back(*std::move(directory));
+        return result;
     }
 } // namespace
 
-std::vector<std::filesystem::path> pathDirectories(core::Environment const& env)
+ProgramRules windowsProgramRules() noexcept
 {
-    auto directories = std::vector<std::filesystem::path> {};
-    if (auto const path = env.get("PATH"))
-        for (auto const& directory: core::split(*path, PathSeparator))
-            if (!directory.empty())
-                directories.emplace_back(directory);
-    return directories;
+    return { .separators = "/\\", .listSeparator = ';', .endings = WindowsEndings };
 }
 
-std::vector<std::string> executableExtensions([[maybe_unused]] core::Environment const& env)
+ProgramRules nativeProgramRules() noexcept
 {
-#if defined(_WIN32)
-    return pathExtList(env);
-#else
-    return {};
-#endif
+    return std::filesystem::path::preferred_separator == '/' ? ProgramRules {} : windowsProgramRules();
+}
+
+bool isProgramPath(std::string_view name, ProgramRules const& rules) noexcept
+{
+    return name.find_first_of(rules.separators) != std::string_view::npos;
+}
+
+bool isEndoScript(std::string_view file) noexcept
+{
+    return hasEnding(file, ".endo");
+}
+
+std::vector<std::filesystem::path> locatePrograms(std::string_view name,
+                                                  core::Environment const& environment,
+                                                  core::platform::FileSystem const& files,
+                                                  ProgramRules const& rules,
+                                                  SearchExtent extent)
+{
+    // The system would end the name at the code point 0, and find another program.
+    if (name.contains('\0'))
+        return {};
+    auto const directories = isProgramPath(name, rules) ? std::vector { std::filesystem::path {} }
+                                                        : directoriesOf(environment, rules);
+    auto const isProgram = [&](std::string_view fileName, std::filesystem::path const& path) {
+        return files.isExecutableFile(path)
+               || (rules.scripts == ScriptRule::RunByEndo && isEndoScript(fileName)
+                   && files.isRegularFile(path));
+    };
+    // At most one match per directory.
+    auto const findIn = [&](std::filesystem::path const& directory,
+                            std::span<std::string const> names) -> std::optional<std::filesystem::path> {
+        for (auto const& fileName: names)
+            if (auto const file = core::pathFromUtf8(fileName);
+                file && isProgram(fileName, directory / *file))
+                return directory / *file;
+        return std::nullopt;
+    };
+
+    auto result = std::vector<std::filesystem::path> {};
+    for (auto const& names: fileNames(name, environment, rules))
+    {
+        for (auto const& directory: directories)
+        {
+            auto program = findIn(directory, names);
+            if (!program)
+                continue;
+            result.push_back(*std::move(program));
+            if (extent == SearchExtent::First)
+                return result;
+        }
+        if (!result.empty())
+            break;
+    }
+    return result;
+}
+
+std::vector<std::filesystem::path> pathDirectories(core::Environment const& env)
+{
+    return directoriesOf(env, nativeProgramRules());
+}
+
+std::vector<std::string> executableExtensions(core::Environment const& env)
+{
+    return endingsOf(env, nativeProgramRules());
 }
 
 std::vector<std::string> searchPath(core::Environment const& env,
@@ -100,72 +165,27 @@ std::vector<std::string> searchPath(core::Environment const& env,
                                     std::string_view name,
                                     SearchExtent extent)
 {
-    // Candidate file names are independent of the PATH directory, so compute them once.
-    auto const names = candidateNames(env, name);
-    auto results = std::vector<std::string> {};
-    for (auto const& directory: pathDirectories(env))
-    {
-        if (!files.exists(directory) || !files.isDirectory(directory))
-            continue;
-        for (auto const& candidateName: names)
-        {
-            auto const candidate = directory / candidateName;
-            if (!files.isExecutableFile(candidate))
-                continue;
-#if defined(_WIN32)
-            results.push_back(core::platform::normalizePath(candidate));
-#else
-            results.push_back(candidate.string());
-#endif
-            if (extent == SearchExtent::First)
-                return results;
-            break; // At most one match per PATH directory
-        }
-    }
-    return results;
+    auto result = std::vector<std::string> {};
+    for (auto const& program: locatePrograms(name, env, files, nativeProgramRules(), extent))
+        result.push_back(core::platform::normalizePath(program));
+    return result;
 }
 
 std::expected<std::filesystem::path, ProgramSearchError> findProgram(core::Environment const& env,
                                                                      core::platform::FileSystem const& files,
                                                                      std::string const& name)
 {
-    auto path = std::filesystem::path(name);
-
-    // Absolute path or explicitly relative path (contains a directory separator).
-    if (path.is_absolute() || name.contains('/')
-#if defined(_WIN32)
-        || name.contains('\\')
-#endif
-    )
-    {
-#if defined(_WIN32)
-        // Normalize separators to the native form so forward-slash drive-letter
-        // and UNC paths (e.g. "X:/dir/tool.exe", "//server/share/tool.exe") that a
-        // user may quote resolve reliably via GetFileAttributesW and, once
-        // resolved, spawn via CreateProcessW.
-        path.make_preferred();
-#endif
-        // Native programs must be executable. Endo scripts are run in-process
-        // (see ProcessExecution.cpp) and therefore carry no execute bit, so accept
-        // an existing .endo regular file or symlink even when it is not executable.
-        if (files.isExecutableFile(path))
-        {
-            return path;
-        }
-        if (path.extension() == ".endo" && files.exists(path)
-            && (files.isRegularFile(path) || files.isSymlink(path)))
-        {
-            return path;
-        }
-        return std::unexpected(ProgramSearchError::NotFound);
-    }
-
-    if (!env.get("PATH").has_value())
+    auto rules = nativeProgramRules();
+    if (isProgramPath(name, rules))
+        // Endo runs these in its own process, so they need no permission to be executed.
+        rules.scripts = ScriptRule::RunByEndo;
+    else if (!env.get("PATH"))
         return std::unexpected(ProgramSearchError::NoPath);
-    auto const found = searchPath(env, files, name, SearchExtent::First);
+    auto found = locatePrograms(name, env, files, rules, SearchExtent::First);
     if (found.empty())
         return std::unexpected(ProgramSearchError::NotFound);
-    return found.front();
+    // The system starts only programs with its own separators in every case.
+    return std::move(found.front().make_preferred());
 }
 
 } // namespace endo::platform

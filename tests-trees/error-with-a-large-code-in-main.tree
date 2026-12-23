@@ -1,0 +1,18 @@
+; A code that no process can end with becomes 255.
+; expect-error-output: test.endo:5:1: no luck
+; expect-exit: 255
+(tree 3 "test.endo" script
+  (types
+    (0 i64)
+    (1 str)
+    (2 (named "builtin" "Error"))
+    (3 unit)
+    (4 (result 3 2)))
+  (uses
+    (record "builtin" "Error" 0 (field "code" 0) (field "message" 1)))
+  (main (notChecked) (cleanup)
+    (exitWith function 3 @5:1-5:9
+      (case "Error" 4 @4:1-4:9
+        (record ("code" "message") 2 @3:1-3:9
+          (int 3221225786 0 @1:1-1:9)
+          (string "no luck" 1 @2:1-2:9))))))

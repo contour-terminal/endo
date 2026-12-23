@@ -69,6 +69,9 @@ class Files
     /// @param handle What open() returned.
     void close(Handle handle);
 
+    /// Closes all files that are still open.
+    void closeAll();
+
     /// @param handle What open() returned.
     /// @return The next line without its line feed, nothing at the end of the file, or why it cannot be read.
     [[nodiscard]] std::expected<std::optional<std::string>, std::string> readLine(Handle handle);

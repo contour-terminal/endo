@@ -34,6 +34,9 @@ add_library(endo-commands STATIC
     Processes.cpp
     Reader.cpp
     Reader.hpp
+    PipeSupport.hpp
+    Pipeline.cpp
+    Pipeline.hpp
     Rendering.cpp
     Rendering.hpp
     Script.cpp
@@ -49,6 +52,11 @@ add_library(endo-commands STATIC
     Words.cpp
     Words.hpp
 )
+if(WIN32)
+    target_sources(endo-commands PRIVATE windows/PipeSupport.cpp)
+else()
+    target_sources(endo-commands PRIVATE posix/PipeSupport.cpp)
+endif()
 target_include_directories(endo-commands PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-commands PUBLIC endo-platform core::base core::platform core::tui
     PRIVATE unicode::unicode)
@@ -56,6 +64,14 @@ enable_sanitizers(endo-commands)
 enable_clang_tidy(endo-commands)
 
 if(ENDO_TESTING)
+    # The external program that the tests of pipelines run.
+    add_executable(endo-test-program TestProgram.cpp)
+    target_link_libraries(endo-test-program core::base)
+    # Its arguments are in UTF-8 then, like those of endo.
+    enable_windows_manifest(endo-test-program)
+    enable_sanitizers(endo-test-program)
+    enable_clang_tidy(endo-test-program)
+
     add_executable(test-endo-commands
         test_main.cpp
         CatRenderMode_test.cpp
@@ -66,6 +82,7 @@ if(ENDO_TESTING)
         Patterns_test.cpp
         PgrepCommand_test.cpp
         PidofCommand_test.cpp
+        Pipeline_test.cpp
         PkillCommand_test.cpp
         Processes_test.cpp
         Reader_test.cpp
@@ -76,6 +93,9 @@ if(ENDO_TESTING)
         TimeoutCommand_test.cpp
     )
     target_link_libraries(test-endo-commands endo-commands core::testing Catch2::Catch2)
+    target_compile_definitions(test-endo-commands
+        PRIVATE ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>")
+    add_dependencies(test-endo-commands endo-test-program)
     add_test(NAME test-endo-commands COMMAND test-endo-commands)
     enable_windows_manifest(test-endo-commands)
     enable_sanitizers(test-endo-commands)

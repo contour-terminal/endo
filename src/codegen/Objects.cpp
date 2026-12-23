@@ -102,9 +102,6 @@ namespace
                               fieldCount);
     }
 
-    /// The module of the types that belong to the language.
-    constexpr auto BuiltinModule = std::string_view { "builtin" };
-
     /// A built-in record that is printed in a way of its own.
     struct SpecialRecord
     {
