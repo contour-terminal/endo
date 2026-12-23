@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/Types.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
@@ -96,8 +98,9 @@ class Terminal
     {
         // What it has started loses its terminal and ends, or ends by itself soon.
         std::ignore = nativeProcesses().sendSignal(_shell, SIGKILL);
-        std::ignore = nativeProcesses().wait(_shell);
+        // First, since on macOS a process ends only once its terminal has shown all of its output.
         close(_keyboard);
+        std::ignore = nativeProcesses().wait(_shell);
     }
 
     Terminal(Terminal const&) = delete;
@@ -188,8 +191,6 @@ TEST_CASE("commands.Jobs.stopAndContinue")
     terminal.expect("=> " + stopped("cat | P copy"));
     terminal.run("jobs", "[1]+ stopped cat | P copy; ");
 
-    terminal.run("bg", "[1]+ running cat | P copy; ");
-
     terminal.type("fg\n");
     terminal.expect("::");
     terminal.type("second\n");
@@ -237,6 +238,9 @@ TEST_CASE("commands.Jobs.terminalMode")
     terminal.run("echo?", "echo");
     terminal.run("P silent 9", std::format("137: '{}' was ended by signal 9", ENDO_TEST_PROGRAM));
     terminal.run("echo?", "echo");
+    // The end of a program whose output nobody wants is no failure, but its settings are gone as well.
+    terminal.run("P silent 13 | cat", "ok: ");
+    terminal.run("echo?", "echo");
     // `stty` changes it for good.
     terminal.run("P silent 0", "ok: ");
     terminal.run("echo?", "no echo");
@@ -254,6 +258,38 @@ TEST_CASE("commands.Jobs.interruptEndsLoop")
         std::this_thread::sleep_for(500ms);
         terminal.type(CtrlC);
         terminal.expect("=> interrupted in round 1");
+    }
+}
+
+TEST_CASE("commands.Jobs.interruptUnderTimeout")
+{
+    // The program handles the first key, and `timeout` stays with it.
+    auto const directory = core::testing::ScopedTempDir { "endo_jobs" };
+    auto const ready = directory / "ready";
+    auto terminal = Terminal {};
+    terminal.type(std::format("timeout 15 P interrupts {}\n", ready.string()));
+    auto const deadline = std::chrono::steady_clock::now() + 10s;
+    while (!std::filesystem::exists(ready) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(10ms);
+    terminal.type(CtrlC);
+    std::this_thread::sleep_for(300ms);
+    terminal.type(CtrlC);
+    terminal.expect("two\r\n=> ok: ");
+}
+
+TEST_CASE("commands.Jobs.continuedInBackground")
+{
+    // By endo, and by somebody else.
+    auto terminal = Terminal {};
+    for (auto const* const line: { "bg", "continue 1" })
+    {
+        terminal.type("P ready-wait 6000\n");
+        terminal.expect("\nready");
+        terminal.type(CtrlZ);
+        terminal.expect("=> " + stopped("P ready-wait 6000"));
+        terminal.run(line, "[1]+ running P ready-wait 6000; ");
+        terminal.run("kill %1", "ok: ");
+        terminal.run("wait 1", std::format("143: '{}' was ended by signal 15", ENDO_TEST_PROGRAM));
     }
 }
 

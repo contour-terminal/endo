@@ -26,6 +26,9 @@
     #ifndef STDERR_FILENO
         #define STDERR_FILENO 2
     #endif
+    #ifndef SIGHUP
+        #define SIGHUP 1
+    #endif
     #ifndef SIGKILL
         #define SIGKILL 9
     #endif

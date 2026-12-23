@@ -166,6 +166,7 @@ class Jobs
 
   private:
     struct Job;
+    class TerminalTurn;
     enum class Outcome : std::uint8_t;
 
     [[nodiscard]] Job* find(int number) const;
@@ -176,9 +177,8 @@ class Jobs
     void startStages(Job& job, JobPlan& plan);
 
     /// Lets a job that has the terminal run until it ends or stops, and takes the terminal back.
-    /// @param shellMode The settings of the terminal before the job got it.
     [[nodiscard]] PipelineResult finishInForeground(std::unique_ptr<Job> job,
-                                                    std::unique_ptr<TerminalMode> shellMode,
+                                                    TerminalTurn& turn,
                                                     InterruptSource const& interrupts);
 
     /// Waits for a job that has the terminal.

@@ -59,8 +59,10 @@ int main(int argc, char const* argv[])
         std::cout << core::LiveEnvironment {}.get(value).value_or("(none)");
         return 0;
     }
-    if (action == "wait")
+    if (action == "wait" || action == "ready-wait")
     {
+        if (action == "ready-wait")
+            std::cout << "ready\n" << std::flush;
         std::this_thread::sleep_for(std::chrono::milliseconds { toNumber(value) });
         std::cout << "done\n";
         return 0;
