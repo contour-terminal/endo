@@ -224,7 +224,10 @@ TEST_CASE("which with several names and options", "[commands]")
     auto const longHelp = runWith(services, { "which", "--help" });
     CHECK(longHelp.exitCode == 0);
     for (auto const* const text: { "## Usage", "--all", "--read-alias", "--help", "## Exit Status" })
+    {
+        CAPTURE(text);
         CHECK(longHelp.output.contains(text));
+    }
 
 #if !defined(_WIN32) // There, programs need an ending.
     CHECK(runWith(services, { "which", "one", "two" }) == Outcome { .output = "/bin/one\n/bin/two\n" });

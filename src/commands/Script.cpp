@@ -207,6 +207,17 @@ int runPs(Context& context, std::span<std::string const> arguments)
 // which
 // ---------------------------------------------------------------------------
 
+namespace
+{
+    /// What the help of `which` has beyond what the table of commands describes.
+    constexpr auto WhichExitStatus = std::string_view { "\n## Exit Status\n"
+                                                        "\n"
+                                                        "| Code | Meaning |\n"
+                                                        "|------|----------|\n"
+                                                        "| `0` | All programs were found |\n"
+                                                        "| `1` | One or more programs were not found |\n" };
+} // namespace
+
 int runWhich(Context& context, std::span<std::string const> arguments)
 {
     auto const parsed = parseInlineArgs(arguments, findCommand("which")->options);
@@ -221,7 +232,9 @@ int runWhich(Context& context, std::span<std::string const> arguments)
         return 1;
     }
     if (parsed.helpRequested || names.empty())
-        return showHelp(context, "which");
+        // The table has no notion of exit codes.
+        return renderHelp(context,
+                          generateInlineHelp(*findCommand("which")) + std::string { WhichExitStatus });
     if (parsed.hasFlag("-i"))
         context.error("which: --read-alias: aliases not yet implemented");
 

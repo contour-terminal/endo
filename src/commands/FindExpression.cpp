@@ -456,12 +456,7 @@ bool EmptyExpr::evaluate(FindEntry const& entry) const
 {
     if (entry.type == std::filesystem::file_type::regular)
         return entry.size == 0;
-    if (entry.type == std::filesystem::file_type::directory)
-    {
-        std::error_code ec;
-        return std::filesystem::is_empty(entry.path, ec) && !ec;
-    }
-    return false;
+    return entry.isEmptyDirectory;
 }
 
 bool TrueExpr::evaluate(FindEntry const& /*entry*/) const
