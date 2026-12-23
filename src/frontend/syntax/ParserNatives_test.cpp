@@ -8,9 +8,11 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 #include <frontend/syntax/Natives.hpp>
+#include <frontend/syntax/Parser.hpp>
 
 using namespace endo::frontend;
 using namespace endo::frontend::syntax;
@@ -41,12 +43,14 @@ val File.close : FileHandle -> unit
 type FileHandle closed by File.close
 type Error = { code: i64; message: str }
 type closed = | A of i64
+type M.T = | B
+val private M.f : i64
 )",
                                    "N.endoi",
                                    diagnostics);
     CHECK_THAT(diagnostics.all(), Catch::Matchers::IsEmpty());
 
-    REQUIRE(file.values.size() == 3);
+    REQUIRE(file.values.size() == 4);
     CHECK(file.values[0].name.name == "shiftLeft");
     REQUIRE(file.values[0].parameters.size() == 1);
     CHECK(file.values[0].parameters[0].name == "n");
@@ -60,11 +64,15 @@ type closed = | A of i64
     REQUIRE(function->uses.has_value());
     CHECK(function->uses->effects.size() == 2);
     CHECK(file.values[2].name.name == "File.close");
+    CHECK(file.values[2].visibility == Visibility::Plain);
+    CHECK(file.values[3].name.name == "M.f");
+    CHECK(file.values[3].visibility == Visibility::Private);
 
     REQUIRE(file.closedTypes.size() == 1);
     CHECK(file.closedTypes[0].name.name == "FileHandle");
     CHECK(file.closedTypes[0].closedBy.name == "File.close");
-    CHECK(file.types.size() == 2);
+    REQUIRE(file.types.size() == 3);
+    CHECK(std::get<TypeDecl>(file.types[2]->node).name.name == "M.T");
 }
 
 TEST_CASE("Natives: mistakes are reported once, with their place", "[frontend][parser]")
@@ -99,4 +107,12 @@ TEST_CASE("Natives: mistakes are reported once, with their place", "[frontend][p
         CHECK(error.range.line == mistake.line);
         CHECK(error.range.column == mistake.column);
     }
+}
+
+TEST_CASE("Natives: only such a file has types with a module in the name", "[frontend][parser]")
+{
+    auto diagnostics = Diagnostics { "t.endo" };
+    std::ignore = parse("type M.T = | B", "t.endo", diagnostics);
+    REQUIRE(diagnostics.all().size() == 1);
+    CHECK(diagnostics.all().front().message.contains("expected '='"));
 }

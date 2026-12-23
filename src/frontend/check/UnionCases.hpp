@@ -61,10 +61,11 @@ void forEachType(std::span<syntax::StmtPtr const> statements,
 class UnionCases
 {
   public:
-    /// Knows the unions of a file, those of the modules that it imports, and those of the language.
+    /// Knows the unions of a file, those of the modules that it imports, and the built-in ones.
     /// @param file The file.
+    /// @param catalogue The built-in types, without those of the language.
     /// @param imported The modules. One that only they import does not matter: no pattern can name its cases.
-    UnionCases(ResolvedFile const& file, ModuleExports const& imported);
+    UnionCases(ResolvedFile const& file, Catalogue const& catalogue, ModuleExports const& imported);
 
     /// @param type A union, as a pattern refers to it.
     /// @return Its cases in the order of their declaration; none if it is not known.

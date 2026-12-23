@@ -6,10 +6,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <frontend/syntax/Table.hpp>
 
 /// The programs in tests-strict.
 namespace endo::frontend::syntax::testing
@@ -68,6 +71,43 @@ struct Program
                 line.substr(std::min(line.find_first_not_of(' ', directive.size()), line.size())));
     }
     return values;
+}
+
+/// A kind of file that runs in the session of the user, as `# session-file:` names it.
+struct SessionFile
+{
+    std::string_view kind;   ///< The value of the directive.
+    std::string_view folder; ///< The folder that such a file is in; empty for any.
+    std::string_view name;   ///< The name that such a file has; empty for any.
+};
+
+/// The front end tells from the path of a file what it is, see fileKindOf() and propertyAccessOf().
+inline constexpr auto SessionFiles = std::to_array<SessionFile>({
+    { .kind = "init", .folder = "", .name = "init.endo" },
+    { .kind = "directory-config", .folder = "", .name = ".local-env.endo" },
+    { .kind = "completer", .folder = "completers", .name = "" },
+});
+
+/// @param kind The value of `# session-file:`.
+/// @param path The path of the test.
+/// @return The path of such a file beside the test, which need not exist; nothing if there is no such kind.
+[[nodiscard]] inline std::optional<std::filesystem::path> sessionPath(std::string_view kind,
+                                                                      std::filesystem::path const& path)
+{
+    auto const* const file = findRow(SessionFiles, kind, &SessionFile::kind);
+    if (file == nullptr)
+        return std::nullopt;
+    auto const name = file->name.empty() ? path.filename() : std::filesystem::path { file->name };
+    return path.parent_path() / file->folder / name;
+}
+
+/// @return The path that a program counts as below the corpus folder: that of a file of the session if it has
+///         the directive, or its own.
+[[nodiscard]] inline std::filesystem::path pathOf(Program const& program)
+{
+    auto const kinds = valuesOf(program, "# session-file:");
+    return kinds.empty() ? std::filesystem::path { program.name }
+                         : sessionPath(kinds.front(), program.name).value();
 }
 
 } // namespace endo::frontend::syntax::testing

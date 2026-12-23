@@ -283,6 +283,47 @@ TEST_CASE("IsolineRunner.a_test_can_be_for_one_system")
     CHECK(resultOf("# mode: check\n# only-on: other\nlet x = 1").outcome == TestOutcome::Fail);
 }
 
+TEST_CASE("IsolineRunner.a_test_can_be_a_file_of_the_session")
+{
+    auto const resultAs = [](std::string_view kind, std::string_view text) {
+        auto result = resultOf(std::format("# mode: check\n# session-file: {}\n{}", kind, text));
+        CAPTURE(kind, text, result.failureMessage);
+        return result;
+    };
+    // Only such a file has the properties of the shell. The types are checked before it is skipped.
+    auto const setting = std::string_view { "Prompt.spacing <- 0" };
+    for (auto const* const kind: { "init", "directory-config" })
+    {
+        CAPTURE(kind);
+        auto const result = resultAs(kind, setting);
+        CHECK(result.outcome == TestOutcome::Skip);
+        CHECK(result.skipReasons
+              == std::vector<std::string> { "not supported yet: the built-in 'Prompt.set'" });
+        CHECK(resultAs(kind, "# expect-error: expected i64, got bool\nPrompt.spacing <- true").outcome
+              == TestOutcome::Pass);
+    }
+    CHECK(resultAs("completer", std::format("# expect-error: a completer cannot set\n{}", setting)).outcome
+          == TestOutcome::Pass);
+    CHECK(resultOf(std::format("# mode: check\n# expect-error: belongs to the shell\n{}", setting)).outcome
+          == TestOutcome::Pass);
+
+    // It runs like any other, and finds the modules beside the test.
+    for (auto const* const kind: { "init", "directory-config", "completer" })
+    {
+        CAPTURE(kind);
+        auto const result =
+            resultAs(kind,
+                     "# expect: 1\n# aux-file: Helpers.endo\nlet one (): i64 = 1\n# main-file:\n"
+                     "import Helpers\nprintln (Helpers.one ())");
+        CAPTURE(result.failureMessage);
+        CHECK(result.outcome == TestOutcome::Pass);
+    }
+
+    auto const unknown = resultAs("prompt", "let x = 1");
+    CHECK(unknown.outcome == TestOutcome::Fail);
+    CHECK(unknown.failureMessage == "there is no session-file 'prompt'");
+}
+
 TEST_CASE("IsolineRunner.warnings_are_compared_if_expected")
 {
     auto const source = std::string {

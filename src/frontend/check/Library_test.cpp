@@ -69,7 +69,7 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
     for (auto const& [name, file]: library->files)
     {
         auto diagnostics = Diagnostics { name };
-        checkExhaustiveness(file, {}, diagnostics);
+        checkExhaustiveness(file, library->catalogue, {}, diagnostics);
         checkRules(file, library->catalogue, {}, diagnostics);
         CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Equals(""));
         for (auto const& [function, type]: file.exports)

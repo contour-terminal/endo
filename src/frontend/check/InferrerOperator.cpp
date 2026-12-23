@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/PropertyHints.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Operators.
@@ -212,10 +213,41 @@ void Inferrer::logic(syntax::Expr const& expr, syntax::Binary const& node, TermI
     give(expr, expected, primitive(Primitive::Bool));
 }
 
+void Inferrer::assignProperty(syntax::Binary const& node, ShellProperty const& property)
+{
+    auto const type = infer(*node.left);
+    auto const& value = valueOf(*node.right);
+    auto const isText = std::holds_alternative<syntax::StringLit>(value.node)
+                        || std::holds_alternative<syntax::Interpolation>(value.node);
+    if (!isText || _unifier.is(type, Primitive::Str))
+    {
+        check(*node.right, type);
+        return;
+    }
+    // Before there were types, all these were texts.
+    std::ignore = infer(*node.right);
+    auto write = TermWriter { _unifier };
+    _errors.report(value.range,
+                   std::format("expected {}, got str", write(type)),
+                   hintForText(property, _catalogue, value));
+}
+
 void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
     auto const unit = primitive(Primitive::Unit);
+    if (_file.withoutEffect.contains(expr.id))
+    {
+        give(expr, expected, unit);
+        return;
+    }
     auto const* const target = targetOf(node.left->id);
+    if (auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target))
+        if (auto const* const known = _catalogue.findProperty(builtin->name))
+        {
+            assignProperty(node, known->property);
+            give(expr, expected, unit);
+            return;
+        }
     auto const* const definition = target == nullptr ? nullptr : definitionOf(*target);
     auto const* const field = target == nullptr ? std::get_if<syntax::Field>(&node.left->node) : nullptr;
     auto const left = infer(*node.left);

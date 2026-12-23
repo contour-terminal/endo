@@ -30,7 +30,7 @@ class BuiltinSchemes
     {
     }
 
-    /// @param name A function or value of the catalogue, or a value of the language such as `ref`.
+    /// @param name A function, value or property of the catalogue, or a value of the language such as `ref`.
     /// @return Its type, or null if there is none.
     [[nodiscard]] InferredScheme const* value(std::string_view name);
 

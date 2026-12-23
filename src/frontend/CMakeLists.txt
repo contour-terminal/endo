@@ -9,6 +9,7 @@ add_library(endo-frontend STATIC
     catalogue/Catalogue.hpp
     catalogue/Catalogue.cpp
     catalogue/LibraryFile.hpp
+    catalogue/ShellProperties.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
     check/Checker.hpp
@@ -62,6 +63,7 @@ add_library(endo-frontend STATIC
     check/LowererFunction.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
+    check/LowererPrompt.cpp
     check/LowererProperty.cpp
     check/LowererSequence.cpp
     check/LowererTop.cpp
@@ -87,6 +89,8 @@ add_library(endo-frontend STATIC
     check/PatternMatrix.cpp
     check/PatternShape.hpp
     check/PatternShape.cpp
+    check/PropertyHints.hpp
+    check/PropertyHints.cpp
     check/Reports.hpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
@@ -187,6 +191,7 @@ if(ENDO_TESTING)
         Diagnostic_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
+        catalogue/ShellProperties_test.cpp
         check/Checker_test.cpp
         check/ClosestName_test.cpp
         check/Exhaustiveness_test.cpp

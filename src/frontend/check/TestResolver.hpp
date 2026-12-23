@@ -38,16 +38,19 @@ struct Resolved
 /// @param source The source.
 /// @param imported The modules that it can import.
 /// @param kind What kind of file the source is.
+/// @param access What it can do with the properties of the shell.
 [[nodiscard]] inline Resolved resolvedWith(std::string_view source,
                                            ModuleExports const& imported,
-                                           typedtree::FileKind kind = typedtree::FileKind::Script)
+                                           typedtree::FileKind kind = typedtree::FileKind::Script,
+                                           PropertyAccess access = PropertyAccess::Full)
 {
     auto diagnostics = Diagnostics { "t.endo" };
     auto file = resolve(syntax::parse(std::string { source }, "t.endo", diagnostics),
                         kind,
                         Catalogue::builtIn(),
                         imported,
-                        diagnostics);
+                        diagnostics,
+                        access);
     auto const all = diagnostics.all();
     return { .file = std::move(file), .diagnostics = { all.begin(), all.end() } };
 }

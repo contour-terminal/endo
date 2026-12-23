@@ -39,7 +39,8 @@ enum class CheckedUntil : uint8_t
 {
     auto diagnostics = Diagnostics { program.name };
     auto file = syntax::parse(program.source, program.name, diagnostics);
-    auto graph = loadImports(file, "/" + program.name, source, diagnostics);
+    auto const path = "/" / syntax::testing::pathOf(program);
+    auto graph = loadImports(file, path, source, diagnostics);
     auto interfaces = std::vector<std::shared_ptr<ModuleInterface const>> {};
     auto text = std::string {};
     auto const check = [&](syntax::File parsed,
@@ -50,11 +51,12 @@ enum class CheckedUntil : uint8_t
         auto imported = ModuleExports {};
         for (auto const& [importName, index]: imports)
             imported.emplace(importName, interfaces.at(index));
-        auto resolved = resolve(std::move(parsed), kind, builtInLibrary().catalogue, imported, messages);
+        auto resolved = resolve(
+            std::move(parsed), kind, builtInLibrary().catalogue, imported, messages, propertyAccessOf(path));
         if (until == CheckedUntil::Names)
             return interfaceOf(resolved, name);
         auto const typed = infer(std::move(resolved), builtInLibrary().catalogue, imported, messages);
-        checkExhaustiveness(typed, imported, messages);
+        checkExhaustiveness(typed, builtInLibrary().catalogue, imported, messages);
         checkRules(typed, builtInLibrary().catalogue, imported, messages);
         return interfaceOf(typed, name, imported);
     };
@@ -71,7 +73,7 @@ enum class CheckedUntil : uint8_t
                                                                      module.diagnostics)));
         write(module.diagnostics, module.source);
     }
-    std::ignore = check(std::move(file), fileKindOf(program.name), graph.name, graph.imports, diagnostics);
+    std::ignore = check(std::move(file), fileKindOf(path), graph.name, graph.imports, diagnostics);
     write(diagnostics, program.source);
     return text;
 }
