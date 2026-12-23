@@ -178,6 +178,7 @@ if(ENDO_TESTING)
         check/Rules_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
+        prompt/PromptCorpus_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp
@@ -191,6 +192,7 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
+        ENDO_PROMPT_LINES="${CMAKE_CURRENT_SOURCE_DIR}/testdata/prompt-lines.txt"
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
     enable_sanitizers(test-endo-frontend)

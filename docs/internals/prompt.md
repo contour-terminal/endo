@@ -171,6 +171,11 @@ Two tables. The first, `DroppedSyntax`, is about how something is written: how i
 | `if …; then`, `for x in a b; do`, `while …; do`, `case`, `function f`, `f() {`, `{ cmd; }`, `(cmd; cmd)` | the construct of Endo |
 | `<(…)`, `>(…)` | a file; "not available yet" |
 | `2>&-`, `>&3` and the like | `2>/dev/null`; other channels do not exist |
+| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin` |
+| `xs=(a b c)` | `let xs = ["a"; "b"; "c"]` |
+| `cmd \|& cmd2` | `cmd 2>&1 \| cmd2` |
+| `> file` without a command | `true > file` |
+| `\ls` | `& ls`; a function of the user with this name does not count behind `&` |
 | `!!`, `!$` | Ctrl-R |
 | `open-json f as …`, `… as Type` | `Json.query` |
 

@@ -162,6 +162,11 @@ Two tables. The first, `DroppedSyntax`, is about how something is written: how i
 | `if …; then`, `for x in a b; do`, `while …; do`, `case`, `function f`, `f() {`, `{ cmd; }`, `(cmd; cmd)` | the construct of Endo |
 | `<(…)`, `>(…)` | a file; "not available yet" |
 | `2>&-`, `>&3` and the like | `2>/dev/null`; other channels do not exist |
+| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin` |
+| `xs=(a b c)` | `let xs = ["a"; "b"; "c"]` |
+| `cmd \|& cmd2` | `cmd 2>&1 \| cmd2` |
+| `> file` without a command | `true > file` |
+| `\ls` | `& ls`; a function of the user with this name does not count behind `&` |
 | `!!`, `!$` | Ctrl-R |
 | `open-json f as …`, `… as Type` | `Json.query` |
 
@@ -553,11 +558,11 @@ while (true)
 
 ### Task 17a: Lines that people type
 
-**Files:** Create `src/frontend/testdata/prompt-lines.txt`, `src/frontend/prompt/PromptCorpus_test.cpp`.
+**Files:** Create `src/frontend/testdata/prompt-lines.txt`, `src/frontend/prompt/{PromptCorpus_test.cpp,TestPromptLines.hpp}`; the header has the reader, since the tests of Task 2 use it too.
 
 **Interfaces:** Produces the test of the rules for Tasks 2, 3a and 3b, and `struct CorpusLine { std::string text; std::string expected; std::string scope; };` with `[[nodiscard]] std::vector<CorpusLine> readPromptLines(std::filesystem::path const& file);`.
 
-- [ ] **Step 1: Write the file.** An entry is `> ` and the line (`>> ` for further lines of it), then `=> ` and `nothing`, `command`, `value`, `statement`, `incomplete` or `error: part of the message`; several parts are divided by ` ; `. An optional `with: ` in front names definitions such as `let x = 1`. Sources: `tests/shell/`, `tests/session/`, the snippets of `docs/shell/`, at least 100 command lines as they stand in READMEs (`git`, `docker`, `curl`, `find`, `tar`, `ssh`, `make`, `apt`, `brew`, `npm`), every example in D1 to D5, and lines that differ from today's reading: `echo a //b`, an indented second command, `echo "a\nb"`, `1+2`.
+- [ ] **Step 1: Write the file.** An entry is `> ` and the line (`>> ` for further lines of it), then `=> ` and `nothing`, `command`, `value`, `statement`, `incomplete` or `error: part of the message`; several parts are divided by ` ; `. An error or `incomplete` stands for the whole line, since nothing of it runs then. `statement` is also what starts with a word such as `if` or `match`, though it can have a value. An optional `with: ` in front names definitions such as `let x = 1`. Sources: `tests/shell/`, `tests/session/`, the snippets of `docs/shell/`, at least 100 command lines as they stand in READMEs (`git`, `docker`, `curl`, `find`, `tar`, `ssh`, `make`, `apt`, `brew`, `npm`), every example in D1 to D5, and lines that differ from today's reading: `echo a //b`, an indented second command, `echo "a\nb"`, `1+2`.
 - [ ] **Step 2: Check it against a shell.** For each line of a program or a built-in command, compare with what bash does with it. If Endo reads it differently, the expectation is an error. Write the few exceptions of D1 to D3 at the top of the file.
 - [ ] **Step 3: Write `readPromptLines` and its test** `[prompt][corpus]`: every entry has a known expectation, and no line is there twice.
 - [ ] **Step 4: Run `[corpus]`.** Expected: PASS.
