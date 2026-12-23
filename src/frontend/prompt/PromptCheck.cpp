@@ -112,6 +112,39 @@ namespace
                            exampleOfType(unknown.message));
     }
 
+    /// @param place The function in a pipeline whose value the next command cannot read.
+    /// @return How to pass the value of `cat f | (lines) | (length)` on; empty if no single function follows.
+    [[nodiscard]] std::string hintForPassedValue(TypedFile const& file,
+                                                 std::string_view source,
+                                                 SourceRange const& place)
+    {
+        auto const* const expr = expressionOf(file.resolved.file);
+        auto const* const command = expr == nullptr ? nullptr : std::get_if<syntax::CommandExpr>(&expr->node);
+        if (command == nullptr || command->stages.size() < 2)
+            return {};
+        auto const isInPlace = [&](syntax::Stage const& stage) {
+            auto const* const function = std::get_if<syntax::FunctionStage>(&stage);
+            return function != nullptr && function->function->range.line == place.line
+                   && function->function->range.column <= place.column
+                   && function->function->range.endColumn >= place.endColumn;
+        };
+        auto const& giver = command->stages[command->stages.size() - 2];
+        auto const* const taker = std::get_if<syntax::FunctionStage>(&command->stages.back());
+        if (taker == nullptr || !isInPlace(giver))
+            return {};
+        // Between the two functions stands `) | (`.
+        auto const front = textAt(source,
+                                  { .line = expr->range.line,
+                                    .column = expr->range.column,
+                                    .endLine = place.endLine,
+                                    .endColumn = place.endColumn });
+        auto const* const inner = std::get_if<syntax::Paren>(&taker->function->node);
+        auto const next = textAt(source, inner == nullptr ? taker->function->range : inner->inner->range);
+        if (front.empty() || next.empty())
+            return {};
+        return std::format("({}{}))? |> {}", front.starts_with('&') ? "" : "& ", front, next);
+    }
+
     /// Replaces hints for files by those that fit to a line.
     void sharpen(std::vector<Diagnostic>& diagnostics, TypedFile const& file, std::string_view source)
     {
@@ -120,6 +153,8 @@ namespace
             auto hint = std::string {};
             if (diagnostic.message == "expected bool, got unit")
                 hint = hintForCondition(file, source, diagnostic.range);
+            else if (diagnostic.message.starts_with("the next command reads str"))
+                hint = hintForPassedValue(file, source, diagnostic.range);
             else if (diagnostic.message.starts_with(UnknownTypeMessage))
                 hint = hintForType(file, diagnostic);
             if (!hint.empty())
