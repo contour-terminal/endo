@@ -105,3 +105,589 @@ New source files go into the `CMakeLists.txt` of their folder; tasks side by sid
 list, and whoever merges second keeps both.
 
 ---
+### Task 1: Effect sets, and the effects of everything built in
+
+**Files:**
+- Create: `src/typedtree/{EnumSet.hpp,Effects.hpp,Effects.cpp,Effects_test.cpp}`, `src/frontend/check/{EffectScheme.hpp,EffectScheme.cpp,EffectScheme_test.cpp}`,
+  `src/frontend/testdata/native-effects.txt`
+- Modify: `src/frontend/check/Unifier.hpp` (its `EnumSet` moves to the new header), `src/frontend/catalogue/{Catalogue.hpp,Catalogue.cpp,Catalogue_test.cpp,BuiltinCommands.hpp}`,
+  the comment at the top of `src/runtime/library/Natives.endoi`, `src/shell/builtins/BuiltinCommands_test.cpp`
+
+**Interfaces:**
+- Produces, in `endo::typedtree`:
+
+  ```cpp
+  enum class Effect : uint8_t { Console, FsRead, FsWrite, Net, Process, Env, Clock, Random, State, Diverge };
+  using EffectSet = EnumSet<Effect>;                       // EnumSet gets operator- and isSubsetOf()
+  struct EffectInfo { Effect effect {}; std::string_view name; };
+  inline constexpr std::array<EffectInfo, 10> EffectInfos; // in the order of the Global Constraints
+  [[nodiscard]] std::optional<Effect> effectNamed(std::string_view name) noexcept;
+  [[nodiscard]] EffectSet withImplied(EffectSet effects) noexcept;   // with Process: all
+  [[nodiscard]] EffectSet shortest(EffectSet effects) noexcept;      // with Process: only that
+  [[nodiscard]] std::string toString(EffectSet effects);             // "console, fs.read"; "none"
+  ```
+
+  and in `endo::frontend`:
+
+  ```cpp
+  /// What happens when one `->` of a type is passed.
+  struct LatentEffects
+  {
+      typedtree::EffectSet own;             ///< Its effects.
+      std::vector<uint32_t> ofParameters;   ///< And those of these parameters of the function, ascending.
+      bool operator==(LatentEffects const&) const = default;
+  };
+  /// The effects of a type: one entry for each `->` in it as it is written out. An arrow stands in front of those in
+  /// its parameter, and these in front of those in its result. Without entries, no arrow has an effect.
+  struct EffectScheme
+  {
+      std::vector<LatentEffects> arrows;
+      bool operator==(EffectScheme const&) const = default;
+  };
+  /// `(path: str) -> result<i64, str> uses fs.read`; without names of parameters, they are left out.
+  [[nodiscard]] std::string toString(Scheme const& scheme, EffectScheme const& effects,
+                                     std::span<std::string const> parameterNames = {});
+  ```
+
+  `CatalogueFunction` gets `EffectScheme effects`, `CatalogueType` the same for each field with a function type, `BuiltinCommand` gets
+  `typedtree::EffectSet effects`.
+
+**How a written type becomes an `EffectScheme`.** For a definition with `n` parameters, its `uses` stands at arrow `n`, and the
+arrows before it have nothing, since fewer arguments run nothing. A parameter whose own type is a function type *without*
+`uses` has its number at its outermost arrows: `ofParameters = {i}`. Everywhere else a missing `uses` means no effects, also in a
+parameter of a parameter, in `list<unit -> unit>`, and in a type that is only named. A written `a -> b -> c uses E` that is no
+definition has `E` at each of its arrows, because the first call may already do something. `uses none` is the empty set. A `val` with a
+function type counts as a definition.
+
+- [ ] **Step 1: Write failing tests.**
+  - `Effects_test.cpp`: names both ways for all ten; `effectNamed("fs")` is nothing; `withImplied({Process})` has all ten; `shortest({Process, Net})` is
+    `{Process}`; `toString({FsRead, Console})` is `console, fs.read`.
+  - `EffectScheme_test.cpp`, from `val` lines through `Catalogue::load`:
+
+    | `val` | `arrows` (own; ofParameters) |
+    |---|---|
+    | `f : str -> str -> unit uses env` | (∅), (env) |
+    | `f : (unit -> 'a) -> i64 uses clock` | (clock), (∅; 0) |
+    | `f : i64 -> (str -> str) -> i64 uses net` | (∅), (net), (∅; 1) |
+    | `f : (str -> str uses none) -> unit` | (∅), (∅) |
+    | `f : list<unit -> unit> -> unit` | (∅), (∅) |
+
+    Since `f` in rows 2 and 3 calls its parameter, arrow `n` of a **native** also has all numbers of its parameters: (clock; 0) and (net; 1).
+    For a function written in Endo, that follows from its body instead (Task 4). `toString` gives each line back without `val f : `.
+  - `Catalogue_test.cpp`: `val f : unit -> unit uses disk` gives `unknown effect 'disk'`. A test writes one line for each function of `Natives.endoi`, `name: effects`,
+    and compares with `native-effects.txt`: whoever adds a `val` without thinking of its effects sees `name: none` in the difference.
+  - `BuiltinCommands_test.cpp`: a table of all commands with these effects, so that a new one cannot be forgotten:
+
+    | Effects | Commands |
+    |---|---|
+    | none | `basename` `dirname` `echo` `exit` `tr` |
+    | `console` | `clip` `read` `set-user-var` |
+    | `fs.read` | `cat` `cut` `find` `grep` `head` `history` `ls` `realpath` `sort` `tail` `uniq` `wc` |
+    | `fs.write` | `ln` `mkdir` `rm` `tee` `touch` |
+    | `fs.read, fs.write` | `cp` `mv` |
+    | `env, fs.write` | `mktemp` |
+    | `env` | `cd` `export` `hostname` `nproc` `pgrep` `pidof` `ps` `pwd` `set` `uname` `unset` `whoami` |
+    | `fs.read, env` | `which` |
+    | `process` | `.` `bg` `fg` `jobs` `kill` `pkill` `source` `source-env` `timeout` `wait` |
+    | `clock` | `cal` `date` `sleep` |
+    | `state` | `bind` `dirconfig` |
+
+    That a command *prints* is not in the table: Task 4 adds `console` where the pipeline prints.
+- [ ] **Step 2: Run tests `test-endo-typedtree` and `test-endo-frontend`.** Expected: do not build.
+- [ ] **Step 3: Implement.** `Catalogue.cpp:46` loses its own list of names. `BuiltinCommand::effects` has no default, so that a row without it does not compile
+  (warnings are errors). In `Natives.endoi`, say in the head comment that `uses` is the only source of these effects, for the checker and the engine,
+  that a missing `uses` means none, and that a parameter without `uses` takes any function, whose effects count for the caller, also if the native keeps it, as
+  `Completion.register` does.
+- [ ] **Step 4: Run the tests, and `test-endo-shell`.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(frontend): effects of built-in functions and commands`.
+
+### Task 2: One analysis of who closes a file, with today's behaviour
+
+**Files:**
+- Create: `src/frontend/check/{Ownership.hpp,Ownership.cpp,OwnershipArms.cpp,OwnershipWarnings.cpp,Ownership_test.cpp,LoweringNames.hpp}`
+- Modify: `src/frontend/check/{Lowerer.hpp,Lowerer.cpp,LowererBlock.cpp,LowererWrapped.cpp,Lowering.hpp,Lowering.cpp,RuleClosedResults.cpp,RuleYields.cpp,Rules.*,RuleParts.hpp,Checker.cpp,Library.cpp}`,
+  the uses of `callBuiltin("…")` in the other `Lowerer*.cpp`, `src/frontend/prompt/PromptCheck.cpp` if it is there
+- Delete: `src/frontend/check/LowererHandles.cpp` (moves), and in `LowererBlock.cpp` `endOf` to `ownerOf` (lines 119 to 430 at `fd52dfc3`)
+- Rename: `LoweringHandles_test.cpp` becomes `OwnershipWarnings_test.cpp`
+
+**Interfaces:**
+- Produces:
+
+  ```cpp
+  /// A value that an arm closes at its end.
+  struct ClosedValue
+  {
+      std::vector<typedtree::LocalId> names; ///< The names of the source for it, one for each alternative; never empty.
+  };
+  /// What happens at the end of an arm.
+  struct ArmEnd
+  {
+      std::vector<ClosedValue> closes;       ///< In the order in which the pattern binds them.
+      std::set<typedtree::LocalId> givenOn;  ///< The names of new values that the body gives on instead.
+  };
+  /// Who closes the values of a file that must be closed.
+  struct Ownership
+  {
+      std::unordered_map<syntax::NodeId, ArmEnd> arms; ///< By the pattern of the arm; only arms with something to say.
+  };
+  /// Finds it out, and reports what is wrong or suspicious.
+  [[nodiscard]] Ownership findOwnership(RuleInput const& input, Reports& reports);
+  ```
+
+  `checkRules(…)` returns the `Ownership`; `lower(…)` takes an `Ownership const&` behind the file and reports nothing about files any more.
+
+- [ ] **Step 1: Write failing tests** in `Ownership_test.cpp`: `closes` and `givenOn` for the arms of ten programs taken from
+  `LoweringData_test.cpp` and `Rules_test.cpp` (a new file, one from a name, an alternative, `as`, a tuple of both, `Ok f -> Ok f`), and that
+  `Checker::examine()` reports `'file' is closed at the end of this arm` and `& echo {1..99999}` (too many words) as `check()` does.
+- [ ] **Step 2: Run test `test-endo-frontend`.** Expected: FAIL.
+- [ ] **Step 3: Move the analysis.** It works on `TypedFile` only: `canHoldClosable` becomes a use of `HeldTypes` with the rule for type variables from D14, and closing functions
+  come from the catalogue (`mustBeClosed`). The lowering maps `ClosedValue::names` to its own locals and finds the closing function from the type.
+  `areWordsCorrect` runs in `runSteps`, so that `examine()` has its errors too. `RuleYields` asks whether `closes` is empty instead of the pattern (point 23).
+  Messages and hints stay word for word.
+- [ ] **Step 4: Clean the seam.** `LoweringNames.hpp` has one table of all functions of the library that the lowering calls (`concat`, `append`, `reverse`, `toText`, `charRange`, `print`, `Env.set`,
+  `Prompt.get`, `Prompt.set`, `Prompt.setFunction`, `Command.*`), and a test that the catalogue has each. `typeOf` (Lowerer.cpp) and `declaredTypeOf` (LowererWrapped.cpp) report an
+  internal error in the way of `finishTree()` for a node without a type instead of giving `unit`. Missing `<iterator>` includes: `LowererCall.cpp`, `TreeUses.cpp`, `TokenCursor.cpp`.
+- [ ] **Step 5: Run test `test-endo-frontend`.** Expected: PASS, with no other expected text changed than in tests of copies of generic local functions (D14); name those in the commit message.
+- [ ] **Step 6: Commit** `refactor(frontend): one analysis of who closes a file, in front of the lowering`.
+
+### Task 3: Close the gaps in the ownership of files
+
+**Files:** Modify `src/frontend/check/Ownership*.{hpp,cpp}`, `ClosedResults.{hpp,cpp}`, `Ownership_test.cpp`, `docs/strict/language/memory-model.md`; create `tests-strict/errors/file_*.endo` (three of the rows below).
+
+**Interfaces:** Consumes Task 2; no signature changes.
+
+**The model.** Each path through the body of an arm, block or function has a state for each new value: *open*, *closed*, *given on* or *unclear* (after branches or a loop
+with different states). `File.close x` makes it closed. A value is *new* if it comes from a call whose declared result type can hold a file outside of type variables; what stands for a type variable comes from the arguments, so it is as
+new or kept as they are. Another name for the same value (`match h with | y -> …`) shares its state.
+
+- [ ] **Step 1: Write failing tests.** `make: str -> result<FileHandle, str>`, `same x = x`, `look: FileHandle -> i64`, as in `OwnershipWarnings_test.cpp`; `Body` is the body of `| Ok h -> …` on `make p` unless it says more:
+
+  | Point | Body | Expected |
+  |---|---|---|
+  | 53 | `if c then File.close h` and then `Some h` | error `'h' may be closed here already`, hint `close it in each path that does not give it out` |
+  | 53 | `for _ in [1; 2] do File.close h`, then `Some h` | the same error |
+  | 53 | `File.close h`, then `None` | right |
+  | 53 | `match (make p, make q) with \| (Ok x, Error _) as r -> Some r.1` | the arm closes `x`: `r.1` is another part |
+  | 53 | `match last hs with \| Some h -> look h`, `hs: list<FileHandle>` | right, no warning, nothing is closed |
+  | 48 | `match h with \| y -> Some y` | right, and `h` counts as given on |
+  | 48 | `Some (h, h)` | right, given on once |
+  | 48 | `Some (same h)` | right, given on |
+  | 48 | `Some (wrap h)`, with `wrap: FileHandle -> FileHandle` | warning `'h' is closed at the end of this arm, and 'wrap' may give it out` |
+  | 48 | `let use f = (File.open p "r")?`, then `match f with \| y -> Ok y` | error `'f' is closed at the end of this block` |
+  | 23 | in a `seq`: `match hs.head with \| Some h -> yield look h \| None -> ()` | right: this arm closes nothing |
+  | 23 | in a `seq`: `match make p with \| Ok h -> yield look h \| Error _ -> ()` | today's error |
+  | 28, 30, 32 | the first four rows of today's test "an arm names a value that may be new" | today's warnings, now also from `examine()` |
+- [ ] **Step 2: Run the test case.** Expected: FAIL.
+- [ ] **Step 3: Implement.** Points 20 and 28 to 32 are done with R112 and the warnings; do not add cases for them.
+- [ ] **Step 4: Run test `test-endo-frontend`, then `ctest --preset clang-debug -R '^endo-test-strict'`.** Expected: PASS.
+- [ ] **Step 5: Bring the page up to date:** "`endo check` does not follow a file everywhere" names what is left: a file that a function keeps or closes that takes it as an argument.
+- [ ] **Step 6: Commit** `fix(frontend): follow a file through branches, loops and other names`.
+
+### Task 4: Infer effects
+
+**Files:**
+- Create: `src/frontend/check/{EffectGraph.hpp,EffectGraph.cpp,EffectGraph_test.cpp,Effects.hpp,Effects.cpp,EffectWalk.hpp,EffectWalk.cpp,EffectWalkCall.cpp,EffectWalkCommand.cpp,Effects_test.cpp,Endings.hpp}`
+- Modify: `src/frontend/check/Modules.hpp` (fields only)
+
+**Interfaces:**
+- Consumes: Task 1; `TypedFile` (every expression has its final type, every generic use its `typeArguments`).
+- Produces:
+
+  ```cpp
+  // Endings.hpp; Task 5 writes the function. If both tasks start together, this header is the first commit of Task 4.
+  enum class Ending : uint8_t
+  {
+      Shown,          ///< It ends.
+      WaitsForProof,  ///< It has a measure, found or written, that only a proof can confirm.
+      NotShown,       ///< Nothing says that it ends: it has the effect `diverge`.
+  };
+  struct EndingOf { Ending ending {}; SourceRange range; }; ///< The place: the call that decides, or the `while`.
+  struct Endings
+  {
+      std::unordered_map<syntax::NodeId, EndingOf> functions; ///< Each function that calls itself, at its NamePattern.
+      std::unordered_map<syntax::NodeId, EndingOf> loops;     ///< Each `while`, at its statement.
+  };
+
+  // Effects.hpp
+  enum class CauseKind : uint8_t { Call, Command, Prints, Redirect, Pattern, Home, Property, Export, Ref, Variable, Loop, Sequence, Recursion };
+  /// Why a body has an effect.
+  struct EffectCause
+  {
+      typedtree::Effect effect {};
+      CauseKind kind {};
+      std::string name;                      ///< What is called or used, as the source writes it; can be empty.
+      SourceRange range;                     ///< Where.
+      std::optional<syntax::NodeId> through; ///< The definition in this file that brings it, to follow the way.
+  };
+  struct BodyEffects
+  {
+      LatentEffects effects;                 ///< All of them.
+      std::vector<EffectCause> causes;       ///< The first in the source for each effect, in the order of the places.
+  };
+  /// A function that is given where its effects are not allowed.
+  struct EffectMismatch
+  {
+      enum class Kind : uint8_t { Argument, Written, Field, Lazy, Seq, KeptParameter };
+      Kind kind {};
+      SourceRange range;
+      typedtree::EffectSet given;
+      typedtree::EffectSet allowed;
+      std::string name;                      ///< The function that takes it, the field, or the parameter that is kept.
+      std::optional<SourceRange> written;    ///< The FunctionType in this file that would have to change.
+  };
+  struct EffectsOfFile
+  {
+      std::unordered_map<syntax::NodeId, BodyEffects> bodies;       ///< By the NamePattern, `get` or `set`, also of local functions.
+      std::unordered_map<syntax::NodeId, EffectScheme> definitions; ///< The types of all names at the top level, by NamePattern.
+      BodyEffects main;                                             ///< The code at the top level.
+      std::vector<EffectMismatch> mismatches;                       ///< In the order of the places.
+  };
+  [[nodiscard]] EffectsOfFile inferEffects(TypedFile const& file, Endings const& endings, Catalogue const& catalogue,
+                                           ModuleExports const& imported);
+  ```
+
+  `ModuleValue` gets `std::optional<ValueEffects> effects` with `struct ValueEffects { EffectScheme type; LatentEffects get; LatentEffects set; }`; `TypePart` and `ConversionParts` get
+  `EffectScheme effects` for their (base) types. Nothing fills them before Task 6; a missing one counts as no effects.
+
+**The algorithm.**
+1. A *shape* is a type of the file with one node of the graph for each `->`. A node has a set of effects, parameters of the enclosing definitions, and local refs. `a ⊆ b` is an edge with a cause. Solve with a worklist; the first cause that brings an effect
+   to a node stays, which gives the shortest way back.
+2. A value of shape `s` used where `t` is expected gives `s ≤ t`: at each `->` an edge from `s` to `t`; results and the contents of `list`, `option`, `result`, tuples, `lazy` and `seq` in the same direction, parameters of functions in the opposite one, `ref` and the arguments of named types in both.
+   Fields and cases take their shape from the declaration, with the shapes of the type arguments put in.
+3. A definition gets nodes for its parameters: `ofParameters` for an outermost arrow without `uses`, the written set as an upper limit otherwise. Its body adds to its own node. When its group is solved, `EffectScheme` is read off. Inside the group, uses share the nodes; outside, each use gets fresh ones, with the parameters replaced
+   by the shapes of the arguments. A `let` whose value is a `fun` counts as a definition.
+4. Calling a known function with `n` arguments adds arrow `n`; with fewer, nothing is added, and the arrow stays in the type of the result; with more, the rest is a call of a value. Calling a value adds **all** arrows of its type up to the first result that is no function.
+5. A local `ref` (D9) is an entry of its own. When its function is done it disappears, unless it is in the type of the result; then it becomes `state` there and in the body.
+6. A type with more than 1,000 arrows gets one node for all of them. That is coarser, and never misses an effect.
+
+- [ ] **Step 1: Write failing tests.** `EffectGraph_test.cpp`: chains, circles, shortest cause, 100,000 nodes in a row without recursion. `Effects_test.cpp`, written as `toString(scheme, effects)`, or the set of a body; `m:` is the top-level code:
+
+  | Program | Expected |
+  |---|---|
+  | `let f () = println 1` | `f`: `console` |
+  | `let apply f x = f x`, `apply println 1` | `apply`: arrow 2 has parameter 0; `m: console` |
+  | `let shout = map (fun (s: str) -> println s)` | `m: none`; `shout`: `list<str> -> list<unit> uses console` |
+  | the same, then `ignore (shout ["a"])` | `m: console` |
+  | `for g in [(fun (x: i64) -> println x); (fun _ -> ())] do g 1` | `m: console` |
+  | `let id x = x`, `(id (fun () -> println 1)) ()` | `m: console` |
+  | `[["a"]] \|> map (map println)` | `m: console` |
+  | `(trim >> println) "a"`; `(println _) "a"` | `m: console` each |
+  | `let later (u: str) = fun () -> fetch u`, `ignore (later "a")` | `m: none`; with `(later "a") ()`: `fs.write, net` |
+  | `let compose f g = fun x -> g (f x)` | arrow 3 has parameters 0 and 1, no mismatch; `(compose trim println) "a"`: `console` |
+  | `type H = { run: i64 -> unit uses console }`, `let go (h: H) = h.run 1` | `go`: `console` |
+  | `let run (f: unit -> unit uses net) = f ()` | `run`: `net`; `run println` is a mismatch `Argument`, given `console`, allowed `net` |
+  | `let rec go f xs = match xs with \| [] -> () \| x :: rest -> (f x; go f rest)`, on several lines | parameter 0 only |
+  | the same, but the inner call is `go (fun y -> println y) rest` | `console` and parameter 0 |
+  | `time (fun () -> println 1)` | `m: console, clock` |
+  | `Completion.register "a" (fun _ _ -> (& git branch \| (lines) \|> …))`, as in `data/strict/completers/cmake.endo` | `m: process, state` |
+  | `exec "ls"` with one argument | `m: none` |
+  | a function with `uses net` in its head whose body does nothing | callers get `net` |
+  | an exported function without `uses` that calls `println` | its callers get nothing (D4) |
+  | `let count (xs: list<i64>) = …`, with `let n = ref 0`, `xs \|> each (fun x -> n <- n.value + x)`, `n.value` | `none` |
+  | `let counter () = …`, with `let n = ref 0` and `fun () -> n <- n.value + 1` as the result | `state` at both arrows |
+  | `let bump (c: ref<i64>) = c <- c.value + 1` | `state` |
+  | script: `let total = ref 0`, `total <- 1` | `m: none`; if a function of the script writes it, `state` in both |
+  | script: a top-level `let mut`, used by top-level code, then by a function | `none`, then `state` |
+  | `let export X = "a"`; `println (env "X")` | `env`; `console, env` |
+  | init.endo: `Prompt.layout <- …`; a prompt function that calls `File.exists` | `state`; `fs.read, state` |
+  | `for x in s do ()` with a `seq`; `Seq.take 3 s` | `diverge` |
+  | `seq { while true do yield 1 }` | right, `m: none` |
+  | `lazy (println 1)`; `seq { yield (env "A") }` | mismatches `Lazy`, `Seq` |
+
+  Commands: `& git log` is `process`; `& cat a.txt \| grep b` on a line of its own is `console, fs.read`, and in `(…)` only `fs.read`; `> out.txt` adds `fs.write`, `< in.txt` `fs.read`; `*.txt` adds `fs.read`, `~` adds `env`; a stage `(f)` adds the effects of `f`; `& rm a` is `console, fs.write`.
+
+  Time: 2,000 functions in a row, one group of 200, and a list of 10,000 lambdas take at most 6 times as long as half of each (`ProcessorTime_testing.hpp`).
+- [ ] **Step 2: Run test `test-endo-frontend`.** Expected: does not build.
+- [ ] **Step 3: Implement.** Use `calleeOf` and `givenIn` (ValueParts.hpp) for calls behind a dot or in a pipe, and `TypedFile::commands` for whether a pipeline prints. Built-in commands come from `builtinCommandOf`. What stands in conditions (`requires`, `assert` …) has no type yet and is left out.
+  A kind of node that the walk does not know must fail to compile: no `else` branch that says "no effect".
+- [ ] **Step 4: Run test `test-endo-frontend`.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(frontend): infer the effects of every function`.
+
+### Task 5: What ends
+
+**Files:** Create `src/frontend/check/{Endings.cpp,EndingsSizes.cpp,Endings_test.cpp}`. Modify `src/frontend/catalogue/Catalogue.cpp` (allow `decreases` in library files), `src/runtime/library/Prelude.endo` (`mergeAll` gets `decreases length runs`).
+
+**Interfaces:**
+- Consumes: `Endings.hpp` from Task 4, `TypedFile`.
+- Produces: `[[nodiscard]] Endings findEndings(TypedFile const& file, Catalogue const& catalogue, ModuleExports const& imported);`
+
+**Sizes.** Each value has a relation to a parameter `p` of the function around it:
+
+| Relation | When |
+|---|---|
+| *same* | `p` itself, or another name for it (`let`, `as`, a name as pattern) |
+| *part* | bound by a pattern inside of a case, list, tuple or record of `p` or of a part; a field of a record that is one; an element of a list that is one, or whose elements are |
+| *elements are parts* | a list whose elements are parts, but which is none itself, such as `filter p rest` |
+| *smaller* | `p` is a whole number and the value is `p - k`, `p + k` (`k` a literal from 1 up; not both signs for one `p` in a group), `p / k` (`k` a literal from 2 up) or `x % p`; and `p` occurs in the subject or guard of a `match` or in the condition of an `if` of the function |
+| *unknown* | everything else |
+
+**What a function gives to the function it takes** follows from its type, so there is no table of `map`, `fold` and the others: if a parameter has the type `… 'a …`, its values of type `'a` come from the other arguments that can give an `'a`: a value or list of it, or the result of a function.
+If all of them give parts, the lambda's parameter is a part. In the same way, the elements of a result `list<'a>` are parts. So `items |> map depth`, `fold 0 (fun acc c -> acc + size c) children` and `children |> filter visible |> map size` work, and in `reduce combine xs` the arguments of `combine` are unknown, since `combine` itself gives such values.
+
+**Deciding.** For one function that calls itself: choose a parameter that is *same*, *part* or *smaller* in all calls that are left, and *part* or *smaller* in at least one; drop those calls; repeat until none is left (this finds lexicographic orders). Parameters that only need *same* and *part* are chosen first, so `drop (count - 1) rest` is shown to end by its list. For a group of several, one parameter for each function, such that every call gives *same*, *part* or *smaller*, and no circle consists of *same* only; try at most 64 combinations, the
+parameters in their order. If every step was a *part*: `Shown`. If a *smaller* was needed, or each function of the circle has a `decreases`: `WaitsForProof`. Otherwise `NotShown`. A use of the function as a value that is not covered by the rule above, or with too few arguments elsewhere, is a call with unknown arguments. Calls inside the body of a `seq` do not count.
+
+A `while` is `WaitsForProof` if it has a `decreases`, or if one side of a comparison in its condition (also in one part of an `&&`) is a whole-number `let mut` or a local `ref`'s `.value` that the body only changes by `v ± k` or `v / k`, all in one direction, at least once outside of a branch and in front of any `continue`. Otherwise `NotShown`. A `for` needs nothing here; one over a `seq` has `diverge` from Task 4.
+
+- [ ] **Step 1: Write failing tests**, one row each:
+
+  | Program | Ending |
+  |---|---|
+  | `sum` over `h :: t`, `revAcc (h :: acc) t`, a tree with `Node (l, v, r)` | Shown |
+  | `type Tree = { items: list<Tree> }`, `depth t` through `t.items \|> map depth`; through `for`; through `[for c in t.items -> depth c]`; through `fold`; through `filter` and `map` | Shown |
+  | `let rec size t = … sizeAll t.items … and sizeAll ts = match ts with \| [] -> 0 \| t :: rest -> size t + sizeAll rest` | Shown |
+  | Prelude's `mergeOnto` (one of two lists gets shorter) | Shown |
+  | `factorial (n - 1) …`, `fib (n - 1) + fib (n - 2)`, `gcd b (a % b)`, Ackermann, `isEven`/`isOdd` | WaitsForProof |
+  | `count (i + 1)` with `if i < n`; `half (n / 2)` | WaitsForProof |
+  | binary search with `lo` and `hi`, without and with `decreases hi - lo` | NotShown, WaitsForProof |
+  | quicksort over `filter (_ < x) rest`, without and with `decreases length xs` | NotShown, WaitsForProof |
+  | `f (n - 1)` in one call and `f (n + 1)` in another; `f xs` unchanged; Collatz | NotShown |
+  | `f (n - 1)` where nothing looks at `n` | NotShown |
+  | `f (tail xs)`; `reduce` with the function itself; `let g = f` in the body of `f` | NotShown |
+  | two functions with `and` that do not call each other | no entry |
+  | a function whose only call of itself stands in a `seq` | no entry |
+  | `while i < 5 do i <- i + 1`; `while x > 0 && ok do x <- x - 2`; the same with a local `ref` | WaitsForProof |
+  | `while true do …`, `while n != 1 do` (Collatz), a counter changed only in an `if` | NotShown |
+
+  All functions of `Prelude.endo` are `Shown` except `replicateOnto` and `mergeAll`, which are `WaitsForProof`. 200 functions in one group and 2,000 calls in one function stay within the time test of Task 4.
+- [ ] **Step 2: Run test `test-endo-frontend`.** Expected: does not link.
+- [ ] **Step 3: Implement.** A list of relations for each name in scope; no graph over the whole program.
+- [ ] **Step 4: Run test `test-endo-frontend`.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(frontend): find out which recursion and loops end`.
+
+### Task 6: The rules, their messages and their corrections
+
+**Files:**
+- Create: `src/frontend/check/{EffectRules.hpp,EffectRules.cpp,EffectMessages.cpp,EffectRules_test.cpp}`, `src/frontend/{Fixes.hpp,Fixes.cpp,Fixes_test.cpp}`
+- Modify: `src/frontend/{Diagnostic.hpp,Diagnostic.cpp}`, `src/frontend/check/{Reports.hpp,Checker.hpp,Checker.cpp,Inference.hpp,Inference.cpp,Library.cpp,TestProgram.hpp}`
+
+**Interfaces:**
+- Consumes: Tasks 1, 4, 5.
+- Produces:
+
+  ```cpp
+  // Diagnostic.hpp
+  struct TextEdit { SourceRange range; std::string text; };  ///< An empty range inserts.
+  // Diagnostic gets: std::vector<TextEdit> fix;             ///< What corrects it for certain; empty if nothing does.
+
+  // Fixes.hpp
+  /// @return The text with the fixes of all diagnostics. Of two that overlap, the first one counts.
+  [[nodiscard]] std::string applyFixes(std::string_view source, std::span<Diagnostic const> diagnostics);
+
+  // EffectRules.hpp
+  enum class EffectChecks : uint8_t { Off, On };
+  /// Task 11 of plan 1.2 turns this on, and a later change removes it.
+  inline constexpr auto DefaultEffectChecks = EffectChecks::Off;
+  enum class EffectPlace : uint8_t
+  {
+      File,          ///< Its top-level code declares its effects.
+      LoadedSession, ///< `init.endo` or a sourced file that the prompt runs: a wrong `uses` line is a warning.
+      TypedLine,     ///< It has nothing to declare.
+      Library,       ///< A library file. As a module.
+  };
+  void checkEffects(RuleInput const& input, EffectsOfFile const& effects, Endings const& endings, EffectPlace place, Reports& reports);
+  ```
+
+  `Checker(Catalogue const&, ModuleSource&, EffectChecks effects = DefaultEffectChecks)`. `TypedFile` gets `std::optional<EffectsOfFile> effects` and `Endings endings`; `interfaceOf` fills the fields of Task 4 from them.
+  `CheckResult` gets `std::optional<typedtree::EffectSet> effects`: those of its top-level code with all that it calls, `shortest()`; nothing with `Off`.
+  `Reports` can add a diagnostic with notes and a fix, and keeps the notes behind it when it sorts.
+
+**What is compared.** For a definition with `uses`: what its body has must be in `withImplied(declared)`. An exported function of a module without `uses` declares nothing, so it must be pure. Private functions, local ones, inline modules in a script, and everything in scripts and session files is free to have no `uses`. The top-level code of a script or session file is compared with the file's line, as if a missing line said `none`. That of a module must have no effect at all (D10), which replaces the entry `module top level` of `findNotChecked`.
+Parameters whose effects are added need no words anywhere, except in a written type (D3).
+
+- [ ] **Step 1: Write failing tests.** `EffectRules_test.cpp`, with the message, the hint and the text after `applyFixes`. The names in `<…>` stand for the parts that change.
+
+  | Situation | Message | Hint |
+  |---|---|---|
+  | module: `let load (u: str): result<str, str> = fetch u` in line 7 | `'load' uses fs.write and net, since it calls 'fetch' in line 7` | `write: uses fs.write, net` |
+  | the same with `uses net` | `'load' uses fs.write, since it calls 'fetch' in line 7` | `write: uses fs.write, net` |
+  | two causes | the first as above; a note for each further one: `it also uses console, since it calls 'println' in line 9` | one hint with all |
+  | through a private `get` | `'load' uses net, since it calls 'get' in line 9`, then the note `'get' uses net, since it calls 'fetch' in line 3`; at most four notes | |
+  | script without the line | `the top-level code uses console, since it calls 'println' in line 2` | `write before the first statement: uses console` |
+  | module: `println "a"` or `let home = env "HOME"` at the top level | `the top-level code of a module must be pure, but it uses env, since it calls 'env' in line 1` | `move it into a function` |
+  | recursion that is not shown to end | `'f' may never finish, since it calls itself in line 3 and nothing shows that this ends` | `write 'decreases …' with what gets smaller, or: uses diverge` |
+  | a loop, the same | `'f' may never finish, since nothing shows that the loop in line 4 ends` | `write 'decreases …' at the start of its body, or: uses diverge` |
+  | `run println`, where `run` takes `unit -> unit uses net` | `this function uses console, but 'run' takes one that uses only net` | `add console to the type of the parameter` (own file), otherwise none |
+  | `let later (u: str): (unit -> unit) = fun () -> println u` | `this function uses console, but its written type says that it is pure` | `write: unit -> unit uses console` |
+  | a field `run: i64 -> unit` gets `println` | `this function uses console, but the field 'run' takes a pure one` | `write in the type: run: i64 -> unit uses console` |
+  | exported `let compose (f: 'a -> 'b) (g: 'b -> 'c): 'a -> 'c = fun x -> g (f x)` | `'compose' gives out a function that calls 'f', so the type of 'f' has to state its effects` | `write (f: 'a -> 'b uses none), or take the last argument too: let compose f g x = …` |
+  | `lazy (println 1)` | `a 'lazy' has to be pure, but this uses console` | `make it a function: fun () -> …` |
+  | `lazy (loop ())` with `diverge` | `a 'lazy' has to end, but this may never finish` | the same |
+  | `seq { yield (env "A") }` | `a 'seq' has to be pure, but this uses env` | `read what is needed before the 'seq'` |
+  | a script says `uses console, net` and only prints (warning) | `net is declared, but nothing here uses it` | `write: uses console` |
+  | `uses net, disk` | `unknown effect 'disk'`; for `fs` the hint `write fs.read or fs.write`; otherwise the closest name (ClosestName.hpp) | |
+
+  Causes other than a call: `runs 'git'`, `prints`, `writes to a file`, `reads the names of files`, `reads the home folder`, `uses 'Prompt.layout'`, `sets the variable 'X'`, `uses the ref 'total'`, `uses the variable 'n'`, `goes through a seq`, each with `in line N`: one table by `CauseKind`.
+
+  Right, without a word: D7's `uses process, net`; `uses none`; a script that is pure and has no line; `map`-like exported functions; every program in the tables of Task 4 that has no mismatch, once with the line that `applyFixes` writes.
+
+  One mistake: a module where thirty exported functions call one exported function that lacks `uses net` gives **one** error. With a syntax or type error in the file, no effect error is reported.
+
+  `Fixes_test.cpp`: the line goes in front of the first statement, with an empty line behind it, behind a `#!` line, head comments and directives and in front of a comment that touches the statement; CRLF stays CRLF; a byte order mark stays first; an existing line is replaced in place; for a function, the line stands between head and `=` with the indentation of the head plus four, `=` moves to a line of its own if the body stands on several lines; a function type gets ` uses …`, in new parentheses where it is the type of a result. The result parses, and its second check gives no fix.
+  `Checker_test.cpp`: with `Off` the results of the whole corpus are equal to those without this task; a module whose private function changes its effects is checked anew for its importers.
+- [ ] **Step 2: Run test `test-endo-frontend`.** Expected: does not build.
+- [ ] **Step 3: Implement.** `runSteps` calls `findEndings`, `inferEffects` and `checkEffects` behind `checkRules`, only with `On` and only without errors so far. `checkLibrary` always does, with `EffectPlace::Library`, and fills `EffectScheme` of the functions written in Endo; the library's own files must pass, so `Prelude.endo` and `Seq.endo` get what they lack here.
+  Measure the start of `endo` before and after (c2-list, point 7): if the library costs more than 1 ms in Release, store its schemes beside the limits (`endo-write-limits`).
+- [ ] **Step 4: Run test `test-endo-frontend`.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(frontend): check what files and functions declare with uses`.
+
+### Task 7: `endo check`: one meaning for each word, and `--fix`
+
+**Files:** Modify `src/frontend/check/{NotChecked.hpp,NotChecked.cpp,Checker.hpp,Checker.cpp,ClauseFinder.cpp,Lowerer.cpp}`, `src/shell/{CheckCommand.cpp,CheckCommand_test.cpp}`, `src/program/Program.cpp`, `src/endo-test/IsolineRunner.cpp`, `src/frontend/prompt/PromptCheck.cpp`, `docs/internals/typed-tree.md` (section "Unchecked clauses"), `tests-strict/recursion/skipped.txt`
+
+**Interfaces:**
+- Consumes: Task 6.
+- Produces: `CheckResult::notChecked` and `struct NotChecked` go. In their place:
+
+  ```cpp
+  /// Something that a proof has to show, or that is only read so far.
+  enum class WaitingKind : uint8_t { Clause, Ending };
+  struct Waiting { WaitingKind kind {}; std::string word; SourceRange range; };  // "requires", "where", …; "loop", "recursion"
+  struct NotSupported { std::string what; SourceRange range; };
+  // CheckResult: std::vector<Waiting> waiting; std::vector<NotSupported> notSupported;
+  ```
+
+  `notChecked` in the tree keeps its name and its one meaning: clauses whose check at run time is missing. The front end no longer writes `decreases` into it (D12). `uses` counts nowhere any more.
+  `--fix`: applies `Diagnostic::fix` of all files that were asked for, never of modules that they only import, and writes them as `endo format` does (`replaceContent` in FormatCommand.cpp; move it to a header of its own). It always checks with `EffectChecks::On`, repeats until nothing changes, at most 100 times, and then reports what is left like a normal run. It cannot be combined with `--json` or `--tree`.
+
+- [ ] **Step 1: Write failing tests** in `CheckCommand_test.cpp`. `average.endo` of the pages, with effects on, ends with exactly:
+
+  ```
+  ok: 1 file, no errors
+  not verified: 2 places still need a proof
+  waiting for a proof: 1 clause
+  ```
+
+  and for a file with a `requires`, a `while` that counts and a recursion with `decreases`: `waiting for a proof: 1 clause, 2 loops or recursions`. With `Off`, the line `not checked yet in any file: effects (uses), whether loops and recursion end` stays; with `On` it is gone, as is `notCheckedInAnyFile`.
+  A new line of the report: `may do anything: 3 files use process` and `may never finish: 1 file uses diverge`, each only if there is one (the spec's report of `process` and `diverge`). `--json` has for each file `effects` (a list of names), `waiting` (`what`, place) instead of `notChecked`, and for each diagnostic `fix`.
+  `--fix`: a script without a line, a module with a chain of three exported functions, one file that is right and stays untouched (its time of change too), a file that cannot be written (exit status 2, named, the others are done), a type error (nothing is changed in that file, exit status 1).
+  `test-endo-test` or `Program_test.cpp`: `factorial` with only `decreases n` runs; with `requires` it is still refused, with today's reason.
+- [ ] **Step 2: Run test `test-endo-shell`.** Expected: FAIL.
+- [ ] **Step 3: Implement.** The summary keeps its table (`SummaryLines`).
+- [ ] **Step 4: Run tests `test-endo-shell`, `test-endo-frontend`, `test-endo-test`,** and write the `skipped.txt` lists anew with `endo-test --dir tests-strict --write-skipped`. Expected: PASS; the difference only removes lines or the word `decreases`.
+- [ ] **Step 5: Commit** `feat(shell): endo check --fix, and one meaning for what is not checked`. Tell the engine's session about D12 before it lands: its document changes, its code does not.
+
+### Task 8: Effects at the prompt
+
+**Files:** Modify `src/frontend/prompt/{PromptCheck.hpp,PromptCheck.cpp,Prompt.cpp,PromptScope.cpp,PromptTypes.hpp}`, their tests; `docs/internals/prompt.md`
+
+**Interfaces:**
+- Consumes: Task 6; the prompt front end.
+- Produces: `PromptPart::effects` (`typedtree::EffectSet`, all effects of this part, `shortest()`; empty with `Off`). `PromptFrontEnd` takes an `EffectChecks` as its last parameter, with the default.
+
+- [ ] **Step 1: Write failing tests** in `PromptCheck_test.cpp` and `Prompt_test.cpp`, with `On`:
+
+  | Input | Expected |
+  |---|---|
+  | `println 1` | runs; `effects` is `console` |
+  | `let load u = fetch u`, then in the next line `load "a"` | no message; `fs.write, net` for the second part, none for the first |
+  | `git status \| (lines)` | `process` |
+  | `rm a.txt`; `cd ..`; `$X` in a word | `console, fs.write`; `console, env`; with `env` |
+  | `let f (u: str): unit uses net = println u` | the error of Task 6 |
+  | `run println`, where `run` of an imported module takes a function with `uses net` | the error `Argument` of Task 6 |
+  | `lazy (println 1)` | the error `Lazy`: the same type rules as in files |
+  | `while true do ()` ; `let rec f x = f x` | no message; `diverge` |
+  | an `init.endo` that prints and has no line | `Ready`, nothing left out, one warning with `write before the first statement: uses console`; also for a sourced file |
+  | the same as a directory config or a completer | an error; the file does not run (R135; a completer offers nothing) |
+  | an `init.endo` where one private function lacks an effect in its own `uses` | that statement is left out, like any other mistake |
+  | a definition that is replaced: `let f () = 1`, `let g () = f ()`, `let f () = println 1` | `g ()` stays pure |
+- [ ] **Step 2: Run the test binary with `[prompt]`.** Expected: FAIL.
+- [ ] **Step 3: Implement.** `checkPart` calls the same three functions as `runSteps`, with `EffectPlace::TypedLine` or the one of its file; the `ModuleInterface` of a part carries the effects to the next lines. `findNotChecked` no longer refuses a `uses` in a typed line. A typed function whose body has an error keeps no effects, as it keeps no type.
+- [ ] **Step 4: Run `[prompt]` and `test-endo-prompt`.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(prompt): know the effects of each typed line`.
+
+### Task 9: `endo check --signatures`
+
+**Files:** Create `src/frontend/check/{Signatures.hpp,Signatures.cpp,Signatures_test.cpp}`. Modify `src/shell/{CheckCommand.cpp,CheckCommand_test.cpp}`, `src/frontend/check/Modules.cpp` (the warning of R106), `tests-strict/module/signature_{matching,mismatch}.endo`, `docs/strict/language/{check,modules-and-imports}.md`
+
+**Interfaces:**
+- Consumes: `TypedFile` with effects, `toString(Scheme, EffectScheme, names)`.
+- Produces:
+
+  ```cpp
+  inline constexpr auto SignatureHeader = std::string_view { "# Written by 'endo check --signatures'. Do not edit." };
+  /// @return The `.endoi` of a module without errors, ending with a line break.
+  [[nodiscard]] std::string signaturesOf(TypedFile const& file);
+  ```
+
+- [ ] **Step 1: Write failing tests.** For `Tools.endo` with a record, a type with a condition, a generic function with a limit, a function with a contract, a property, an inline module, a private function and `///` comments, the text is exactly (its own comments in front of each entry):
+
+  ```
+  # Written by 'endo check --signatures'. Do not edit.
+
+  type Config = { path: str; port: Port }
+  type Port = i64 where self >= 1 && self <= 65535
+
+  /// Reads a config.
+  val load : (path: str) -> result<Config, str> uses fs.read
+  val largest<'a: ordered> : (xs: list<'a>) -> option<'a>
+  val average : (xs: list<i64>) -> option<i64>
+  #   requires xs != []
+  val twice : (f: 'a -> 'a) -> (x: 'a) -> 'a
+  val Inner.limit : i64
+  ```
+
+  Order: types, then values, each as in the source. A property is `val name : type` with `# get uses …` and `# set uses …` below it if they have effects. Clauses are comments until the grammar of these files has them (1.3); they are copied from the source. `parseNatives` reads the text of every module in the corpus without an error, and gives the same types and effects back. The same file always gives the same text.
+  Command: writes `Tools.endoi` beside each module that was asked for; a script or session file among the arguments is wrong usage (`'deploy' is a script, and has no signatures`, exit status 2), but is passed over in a folder; a module with errors gets none, and an old file stays. A run without the option warns `'Tools.endoi' is out of date` with `run: endo check --signatures Tools.endo`, if a file with the header differs; a file without the header gets today's warning (R106), one with it none at an import.
+- [ ] **Step 2: Run tests `test-endo-frontend` and `test-endo-shell`.** Expected: FAIL.
+- [ ] **Step 3: Implement.** It checks with `EffectChecks::On` in any case. `FileModuleSource` looks at the first line of the `.endoi` to decide whether to name it in `interfaceFile`.
+- [ ] **Step 4: Run both tests.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(shell): endo check --signatures writes what a module offers`.
+
+### Task 10: Effects in the editor
+
+**Files:** Modify `src/lsp/{StrictLspServer.hpp,StrictLspServer.cpp}` and its test, `src/ide/Hover.cpp`, `src/ide/Hover_test.cpp`, `src/frontend/{Analysis.hpp,Analysis.cpp}`, `ROADMAP-LSP.md`
+
+**Interfaces:**
+- Consumes: `Diagnostic::fix`, `EffectScheme`.
+- Produces: `Analyzer` takes an `EffectChecks` as its last parameter, with the default, and hands it to its `Checker`. `textDocument/codeAction` in the table of requests, with the capability `codeActionProvider: { codeActionKinds: ["quickfix"] }`.
+
+- [ ] **Step 1: Write failing tests.** A script without a `uses` line: the answer to `codeAction` over the marked range has one action `Write: uses console`, kind `quickfix`, `isPreferred`, whose edit gives the text of `applyFixes`; positions are UTF-16 units (a line with an emoji in front). Nothing for a range without a fix. Hover over `load` shows `(path: str) -> result<Config, str> uses fs.read`, over a private function without `uses` its inferred effects, over `println` those of the catalogue; over `map` no effects.
+- [ ] **Step 2: Run tests `test-endo-lsp-strict` and `test-endo-ide`.** Expected: FAIL.
+- [ ] **Step 3: Implement.** The conversion of positions is the one that `publishDiagnostics` uses.
+- [ ] **Step 4: Run both tests.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(lsp): correct a uses line, and show effects`.
+
+### Task 11: Convert the programs and turn the errors on
+
+**Files:** Modify `src/frontend/check/EffectRules.hpp` (the constant), `.endo` files in `tests-strict/`, `data/strict/` (after the switch: where the switch has put them), the samples in `docs/strict/language/` and `docs/migration.md`; create `tests-strict/effects/*.endo`, `tests-strict/errors/effect_*.endo`. No other task touches these folders while this one runs.
+
+- [ ] **Step 1: Run the tool,** not hands: `endo check --fix tests-strict data/strict`. 1,716 of the 1,865 programs in `tests-strict` have a `uses` line already. Keep the command's report in your notes.
+- [ ] **Step 2: Look at the difference.** Expected changes: `state` where a `ref` is in a record, `diverge` for Collatz and endless sequences, lines that become shorter. A changed line that you cannot explain from the tables of Tasks 4 to 6 is a mistake of the checker: fix it there, with a unit test. A file in `errors/` keeps its one mistake: `--fix` does nothing in a file with another error, so add its line by hand if the test needs it.
+- [ ] **Step 3: By hand,** what no tool can decide: impure `lazy` and `seq` bodies, record fields that hold functions with effects, samples on the pages.
+- [ ] **Step 4: Write new tests.** In `effects/`: ten programs that run, one each for a callback, a partial application, a returned closure, a local `ref`, a pipeline with a function stage, `uses diverge`, structural recursion through `map`, mutual recursion over a tree, a module with declared effects, `uses process` that covers the rest. In `errors/`: one for each row of the message table of Task 6 that a file can show.
+- [ ] **Step 5: Set `DefaultEffectChecks` to `EffectChecks::On`** in the same commit as the converted files, never in one before. Then run `test-endo-frontend`, `test-endo-shell`, `test-endo-lsp-strict`, `ctest --preset clang-debug -R '^endo-test-strict|check-strict-doc|check-doc'` and the tests of the shipped completers (`ShippedCompleters_test.cpp`). Expected: PASS.
+- [ ] **Step 6: Commit** `feat(frontend): effects and endings are checked in every file`.
+
+### Task 12: Pages, and everything once
+
+**Files:** Create `docs/strict/language/effects.md` with samples in `tests-strict/docs/`. Modify `check.md`, `functions.md`, `control-flow.md`, `index.md`, `lazy-evaluation.md`, `modules-and-imports.md`, `type-system.md`, `grammar.md` in that folder, `docs/migration.md`, `mkdocs.yml`, `ROADMAP-Language.md`, `ROADMAP.md`, `AGENT.md` (component map); the spec, where the decisions D3, D9 and D12 settle something.
+
+- [ ] **Step 1: Write `effects.md`:** the table of effects with an example each; what a script, a module, a function and a typed line declare; functions as parameters, returned and stored; `ref`; what ends by itself (the table of Task 5, in words) and what to write otherwise; completers; what `uses process` means, honestly: everything. Remove "It is planned that …" and "does not check yet" in `functions.md` and `control-flow.md`, and the parts of `check.md` that Task 7 made wrong.
+- [ ] **Step 2: Run everything:** `ctest --preset clang-debug`, the same with `clang-debug-agent`, a build with sanitizers, clang-tidy as CI does. Expected: the baseline of the main line plus the new tests.
+- [ ] **Step 3: Time:** `endo check` over `tests-strict` and the start of `endo -c 'println 1'`, Release, each against the state before Task 1; report both. More than 10 % slower needs a reason or a fix.
+- [ ] **Step 4: Final review** of the whole branch, with the Review Focus as its first questions.
+- [ ] **Step 5: Commit** `docs: effects, endings and what endo check says about them`.
+
+### Task 13: Version 5 of the tree (after the switch, last)
+
+**Do not start before** the switch is on the main line and the `endo-isoline` session has agreed to the text of Step 1.
+
+**Files:** Modify `docs/internals/typed-tree.md`, `src/typedtree/{Tree.hpp,TextForms.hpp,TextReader.cpp,TextWriter.cpp,ValidatorDeclarations.cpp}` with their tests and one golden file, `src/frontend/check/{LowererTop.cpp,LowererFunction.cpp,Lowering.*}`
+
+**Interfaces:**
+- Produces: `struct TreeEffects { EffectSet own; std::vector<uint32_t> ofParameters; };` and `std::optional<TreeEffects> effects` in the tree's function binding and in `Main`.
+- Text form, optional in both places, directly in front of `(notChecked …)`: `(effects "net" "console" (of 0))`. `(effects)` says that there are none; without the clause, nothing is known. The order is that of the table in the document.
+
+- [ ] **Step 1: Write the document,** version 5 for every kind of tree: the clause; that `main` has everything the file does when it runs, with what it calls, and in a module what its top-level code does, apart from its functions; that `process` stands for all; that a consumer may ignore the clause; that types do not carry effects, and why (D17). Versions 3 and 4 can still be read. Send it to the engine's session and wait for its agreement.
+- [ ] **Step 2: Write failing tests:** the text form both ways; `(effects "disk")` gives `unknown effect 'disk'`; a parameter number that does not exist; every golden tree of version 4 reads as before; the tree of `println (inc 41)` has `(effects "console")` in `main` and `(effects)` in `inc`; a typed line's tree has the set of `PromptPart::effects`.
+- [ ] **Step 3: Run tests `test-endo-typedtree` and `test-endo-frontend`.** Expected: FAIL.
+- [ ] **Step 4: Implement.** The validator checks names, order and numbers, nothing else.
+- [ ] **Step 5: Run both tests and `test-endo-codegen`.** Expected: PASS without a change in `src/codegen`; if the engine has to change, that is its own pull request, and lands first.
+- [ ] **Step 6: Commit** `feat(typedtree): version 5, with the effects of functions and files`.
+
+## Left for later plans
+
+- 1.3: contracts, conditions, lemmas; proving `WaitsForProof`, and until then the check at run time with a mark `measure`; clauses in the grammar of `.endoi`; `--forbid`.
+- A plan with the engine: structured data with a type in files (D16); refusing an effect to a whole program (`endo --deny net file.endo`), for which `CheckResult::effects` is enough.
+- Not planned: a finer analysis of `ref` (D9), files that a function keeps or closes for its caller (Task 3).
