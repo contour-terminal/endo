@@ -468,6 +468,17 @@ TEST_CASE("Inference: the time grows with the size of the file")
     CHECK(large < small * Factor * 2.5);
 }
 
+TEST_CASE("A wrong use of a recursive function does not hide what is wrong with its definition")
+{
+    auto const errors = typeErrorsIn("let rec n (from: i64) = seq { yield n; yield! from (n + 1) }");
+    CAPTURE(errors);
+    CHECK(errors.contains("1:25 the type of this would contain itself"));
+    CHECK(errors.contains("1:47 this is no function"));
+    CHECK(errors.contains("1:53 '+' needs numbers"));
+    CHECK(std::ranges::count(typeErrorsIn("let rec f x = f + 1"), '\n') == 1);
+    CHECK(std::ranges::count(typeErrorsIn("let rec f x = f == 1"), '\n') == 1);
+}
+
 TEST_CASE("One mistake is one error, also if a type is open")
 {
     auto const source =
