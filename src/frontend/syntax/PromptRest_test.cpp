@@ -68,6 +68,8 @@ TEST_CASE("PromptRest: what is open at the end", "[frontend][prompt][rest]")
              // Constructs of other shells
              "for x in a b; do",
              "for x in a b; do echo $x",
+             "for x in a b; do\n\necho a\n\n",
+             "f() {\n\n",
              "for x in a b\ndo\necho a",
              "if [ -f a ]; then",
              "if [ -f a ]; then\necho a\nelse\necho b",
@@ -110,7 +112,8 @@ TEST_CASE("PromptRest: what is complete", "[frontend][prompt][rest]")
              // An empty line ends what only lacks its end.
              "! rm (*.txt\n",
              "! rm (*.txt\n  \nb",
-             "for x in a; do\necho a\n\n",
+             "for x in a; do echo a\n\n",
+             "for x in a; do\n\necho a\ndone",
              "(* a\nb\n\nc",
              "! ls (* a *) b",
              "let x = ) (* don't *)",
@@ -179,12 +182,14 @@ TEST_CASE("PromptRest: what is not closed", "[frontend][prompt][rest]")
     };
     CHECK(unclosed("a\nb ( [") == "'(' 2 has no ')'");
     CHECK(unclosed("a ( [ )") == "'[' 1 has no ']'");
-    CHECK(unclosed("a (\n\nb {") == "'(' 1 has no ')'");
+    CHECK(unclosed("a (\n\nb") == "'(' 1 has no ')'");
+    CHECK(unclosed("a (\n\nb {") == "'{' 3 has no '}'");
     CHECK(unclosed("a\n(* b") == "'(*' 2 has no '*)'");
     CHECK(unclosed("if a; then if b; then c; fi") == "'then' 1 has no 'fi'");
     CHECK(unclosed("a <<X <<'Y Z'\nX") == "here-document 1 has no line 'Y Z' at its end");
     CHECK(unclosed("a <<X") == "here-document 1 has no line 'X' at its end");
     CHECK(unclosed("a 'b").starts_with("quote ' 1"));
+    CHECK(unclosed("for x in a; do\nb (\n\n") == "'do' 1 has no 'done'");
     CHECK(unclosed("a &&").empty());
     CHECK(unclosed("a (b) 'c' {}\n").empty());
 }

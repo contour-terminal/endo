@@ -6,17 +6,34 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include <frontend/prompt/Prompt.hpp>
 
 namespace endo::frontend
 {
 
+/// A text for PromptFrontEnd::readLine(). At the end of the input, the last one can be incomplete.
+struct FeedText
+{
+    std::string text;
+};
+
+/// Which lines did not run since they belong to a refused one, and why. It has to be shown, since nothing may
+/// be dropped in silence. The lines are counted from the first one that was added.
+struct FeedNotice
+{
+    std::string message;
+};
+
+/// What comes next.
+using FeedItem = std::variant<FeedText, FeedNotice>;
+
 /// Puts together the lines that belong together, for input that comes line by line and without a person who
 /// ends a block, such as standard input. Of a block with a mistake, no line runs on its own.
 ///
-/// After add() and after end(), call next() until it returns nothing, and run each text before the next call:
-/// how a line is read depends on what the one before it has defined.
+/// After add() and after end(), call next() until it returns nothing, and handle each item before the next
+/// call: how a line is read depends on what the one before it has defined.
 ///
 /// A text whose last line is indented waits for the line behind it. All others are there at once, so that the
 /// commands in them can read what follows.
@@ -37,15 +54,8 @@ class PromptFeed
     /// Says that no line follows.
     void end() noexcept { _isAtEnd = true; }
 
-    /// @return A text for PromptFrontEnd::readLine(), or nothing if more lines are needed. At the end, the
-    ///         last text can be incomplete.
-    [[nodiscard]] std::optional<std::string> next();
-
-    /// Has to be called after each next(), and shown before the text that it gave: nothing is dropped in
-    /// silence.
-    /// @return Which lines did not run since they belong to a refused one, and why; nothing if there is no
-    ///         news. The lines are counted from the first one that was added.
-    [[nodiscard]] std::optional<std::string> takeNotice() { return std::exchange(_notice, std::nullopt); }
+    /// @return A text to run or a notice to show, or nothing if more lines are needed.
+    [[nodiscard]] std::optional<FeedItem> next();
 
   private:
     /// What the text so far waits for.
@@ -58,7 +68,7 @@ class PromptFeed
     };
 
     void refuse();
-    void endRefused();
+    [[nodiscard]] std::optional<FeedItem> endRefused();
 
     PromptFrontEnd const* _frontEnd;  ///< Never null.
     std::string _text;                ///< The lines so far that belong together.
@@ -68,7 +78,6 @@ class PromptFeed
     std::size_t _lineCount = 0;       ///< How many lines were added.
     std::size_t _firstLine = 0;       ///< The number of the first line of the text.
     std::size_t _shownLines = 0;      ///< How many lines of a refused text its message is about.
-    std::optional<std::string> _notice;
 };
 
 } // namespace endo::frontend

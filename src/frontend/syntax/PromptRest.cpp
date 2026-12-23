@@ -112,10 +112,10 @@ namespace
                     return true;
             if (!_documents.empty())
                 return failDocument(_documents.front());
-            if (!_open.empty())
-                forgetOpen();
-            else
+            if (_open.empty())
                 return isBehindOperator();
+            _unclosed.reset(); // What an empty line has ended matters less.
+            noteOpen(_open.front());
             return true;
         }
 
@@ -129,6 +129,9 @@ namespace
             std::string_view open;
             std::string_view close;
             std::size_t place = 0;
+            /// Whether it is the last word of its line, as in `for x in a; do`. Then its body follows, which
+            /// can have empty lines.
+            bool hasBody = false;
         };
 
         /// What stands in front of the current place, if a part can start there.
@@ -266,14 +269,25 @@ namespace
             return true;
         }
 
-        /// Stops to look for the end of all that is open but strings and here-documents.
+        void noteOpen(Open const& each)
+        {
+            noteUnclosed(std::format("'{}'", each.open), std::format("has no '{}'", each.close), each.place);
+        }
+
+        /// Stops to look for the end of what an empty line ends.
         void forgetOpen()
         {
-            if (!_open.empty())
-                noteUnclosed(std::format("'{}'", _open.front().open),
-                             std::format("has no '{}'", _open.front().close),
-                             _open.front().place);
-            _open.clear();
+            if (auto const first = std::ranges::find(_open, false, &Open::hasBody); first != _open.end())
+                noteOpen(*first);
+            std::erase_if(_open, [](Open const& each) { return !each.hasBody; });
+        }
+
+        /// @param behind What follows a word.
+        /// @return Whether the line ends there.
+        [[nodiscard]] static bool isLineEnd(std::string_view behind) noexcept
+        {
+            auto const rest = withoutBlanks(firstLineOf(behind));
+            return rest.empty() || rest.starts_with('#');
         }
 
         /// Takes out the last thing that ends like this.
@@ -300,7 +314,11 @@ namespace
                 return startPart(PartStart::Other, 2);
             if (auto const* const pair = findRow(Brackets, rest.substr(0, 1), &BracketPair::open))
             {
-                _open.push_back({ .open = pair->open, .close = pair->close, .place = _position });
+                // `f() {`
+                _open.push_back({ .open = pair->open,
+                                  .close = pair->close,
+                                  .place = _position,
+                                  .hasBody = pair->open == "{" && isLineEnd(rest.substr(1)) });
                 return startPart(PartStart::Other, 1);
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
@@ -364,12 +382,17 @@ namespace
             if (row == nullptr)
                 return;
             auto const behind = firstLineOf(rest).substr(word.size());
-            auto const isAlone = start == PartStart::Line && withoutBlanks(behind).empty();
+            auto const isAlone = start == PartStart::Line && isLineEnd(behind);
+            constexpr auto In = std::string_view { " in" };
+            auto const place = behind.find(In);
+            auto const isIn = row->role == BlockWordRole::OpensWithIn && place != std::string_view::npos;
             auto const isOpened =
-                (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone))
-                || (row->role == BlockWordRole::OpensWithIn && behind.contains(" in"));
+                (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone)) || isIn;
             if (isOpened)
-                _open.push_back({ .open = row->word, .close = row->close, .place = _position });
+                _open.push_back({ .open = row->word,
+                                  .close = row->close,
+                                  .place = _position,
+                                  .hasBody = isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
             else if (row->role == BlockWordRole::Closes)
                 close(row->close);
         }

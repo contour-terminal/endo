@@ -7,6 +7,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
@@ -29,14 +30,17 @@ Texts textsOf(std::string_view input)
     auto feed = PromptFeed { frontEnd };
     auto texts = Texts {};
     auto const take = [&] {
-        while (auto const text = feed.next())
+        while (auto const item = feed.next())
         {
-            auto line = frontEnd.readLine(*text, "/");
+            auto const* const text = std::get_if<FeedText>(&*item);
+            if (text == nullptr)
+                continue;
+            auto line = frontEnd.readLine(text->text, "/");
             auto const status = line.status();
             texts.push_back((status == InputStatus::Faulty       ? "faulty: "
                              : status == InputStatus::Incomplete ? "incomplete: "
                                                                  : "")
-                            + *text);
+                            + text->text);
             // All of it runs and counts.
             while (auto const part = line.next(PartEnd::Succeeded, "/").value_or(std::nullopt))
             {
@@ -207,16 +211,10 @@ Texts textsAndNotices(std::string_view input)
     auto feed = PromptFeed { frontEnd };
     auto texts = Texts {};
     auto const take = [&] {
-        auto isDone = false;
-        while (!isDone)
+        while (auto const item = feed.next())
         {
-            auto const text = feed.next();
-            if (auto const notice = feed.takeNotice())
-                texts.push_back("(" + *notice + ")");
-            CHECK_FALSE(feed.takeNotice().has_value());
-            isDone = !text.has_value();
-            if (text)
-                texts.push_back(*text);
+            auto const* const notice = std::get_if<FeedNotice>(&*item);
+            texts.push_back(notice != nullptr ? "(" + notice->message + ")" : std::get<FeedText>(*item).text);
         }
     };
     for (auto const line: input | std::views::split('\n'))
@@ -258,6 +256,37 @@ TEST_CASE("PromptFeed: an empty line ends what is only not closed", "[frontend][
         CHECK(textsAndNotices(line + "\n\necho c") == Texts { line, "echo c" });
         CHECK(textsAndNotices(line) == Texts { line });
     }
+}
+
+TEST_CASE("PromptFeed: an empty line does not end the body of a loop of another shell",
+          "[frontend][prompt][feed]")
+{
+    for (std::string const block: {
+             "for x in a b; do\n\necho TRACE\n\n\necho TRACE\ndone",
+             "for x in a b; do # note\n\necho TRACE\ndone",
+             "for x in a b\ndo\n\necho TRACE\ndone",
+             "while read x; do\nif [ -f a ]; then\n\necho TRACE\nfi\n\necho TRACE\ndone < a.txt",
+             "if [ -f a ]; then\n\necho TRACE\nelse\n\necho TRACE\nfi",
+             "if [ -f a ]; then\necho TRACE\nelif [ -f b ]; then\n\necho TRACE\nfi",
+             "case $1 in\n\na)\n\necho TRACE;;\nesac",
+             "f() {\n\necho TRACE\n\necho TRACE\n}",
+             "for x in a b; do\nrm (*.txt\n\necho TRACE\ndone",
+         })
+    {
+        CAPTURE(block);
+        auto const isTrace = [](std::string const& text) {
+            return text == "echo TRACE";
+        };
+        auto const texts = textsAndNotices(block + "\necho end");
+        CHECK(texts.back() == "echo end");
+        CHECK(std::ranges::none_of(texts, isTrace));
+        CHECK(texts.size() == 3);
+        CHECK(std::ranges::none_of(textsAndNotices(block), isTrace));
+    }
+    CHECK(textsAndNotices("for x in a b; do\n\necho TRACE\n\necho TRACE\n")
+          == Texts { "for x in a b; do",
+                     "(lines 2 to 5 belong to the refused line 1 and did not run: the 'do' in line 1 has no "
+                     "'done')" });
 }
 
 TEST_CASE("PromptFeed: what a missing quote or end takes is said", "[frontend][prompt][feed]")

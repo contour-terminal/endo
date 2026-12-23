@@ -27,13 +27,13 @@ void PromptFeed::refuse()
     _shownLines = syntax::unclosedIn(first) ? 1 : lineCountOf(_text);
 }
 
-/// Says what was dropped with a refused text.
-void PromptFeed::endRefused()
+/// @return What was dropped with a refused text; nothing if no line was.
+std::optional<FeedItem> PromptFeed::endRefused()
 {
     auto const text = std::exchange(_text, {});
     auto const last = lineCountOf(std::string_view { text }.substr(0, text.find_last_not_of(" \t\r\n") + 1));
     if (last <= _shownLines)
-        return;
+        return std::nullopt;
     auto const from = _firstLine + _shownLines;
     auto const to = _firstLine + last - 1;
     auto notice =
@@ -42,10 +42,10 @@ void PromptFeed::endRefused()
     if (auto const unclosed = syntax::unclosedIn(text))
         notice += std::format(
             ": the {} in line {} {}", unclosed->what, _firstLine + unclosed->line - 1, unclosed->problem);
-    _notice = std::move(notice);
+    return FeedNotice { std::move(notice) };
 }
 
-std::optional<std::string> PromptFeed::next()
+std::optional<FeedItem> PromptFeed::next()
 {
     if (!_line)
     {
@@ -55,9 +55,9 @@ std::optional<std::string> PromptFeed::next()
             case State::Incomplete:
                 refuse();
                 _shownLines = 1; // The end that is missing can belong to the first line.
-                return _text;
-            case State::Open: return std::exchange(_text, {});
-            case State::Refused: endRefused(); break;
+                return FeedText { _text };
+            case State::Open: return FeedText { std::exchange(_text, {}) };
+            case State::Refused: return endRefused();
         }
         return std::nullopt;
     }
@@ -65,8 +65,9 @@ std::optional<std::string> PromptFeed::next()
     if (canEnd && !_frontEnd->goesOnWith(_text, *_line))
     {
         if (std::exchange(_state, State::Empty) == State::Open)
-            return std::exchange(_text, {}); // The line is read when this has run.
-        endRefused();
+            return FeedText { std::exchange(_text, {}) }; // The line is read when this has run.
+        if (auto notice = endRefused())
+            return notice; // The same.
     }
 
     auto const line = *std::exchange(_line, std::nullopt);
@@ -83,11 +84,11 @@ std::optional<std::string> PromptFeed::next()
         case InputStatus::Empty: _state = State::Empty; return std::nullopt;
         case InputStatus::Incomplete: _state = State::Incomplete; return std::nullopt;
         case InputStatus::Open: _state = State::Open; return std::nullopt;
-        case InputStatus::Faulty: refuse(); return _text;
+        case InputStatus::Faulty: refuse(); return FeedText { _text };
         case InputStatus::Ready: break;
     }
     _state = State::Empty;
-    return std::exchange(_text, {});
+    return FeedText { std::exchange(_text, {}) };
 }
 
 } // namespace endo::frontend

@@ -30,6 +30,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
@@ -341,17 +342,17 @@ int runLines()
     auto shellExit = std::optional<int> {};
     auto feed = frontend::PromptFeed { frontEnd };
     auto const runWhatIsThere = [&] {
-        auto const nextText = [&] {
-            auto text = feed.next();
-            if (auto const notice = feed.takeNotice())
-                messages.show(*notice);
-            return text;
-        };
-        while (auto text = shellExit ? std::nullopt : nextText())
+        while (auto const item = shellExit ? std::nullopt : feed.next())
         {
-            auto const result = lines.runLine(*text);
+            if (auto const* const notice = std::get_if<frontend::FeedNotice>(&*item))
+            {
+                messages.show(notice->message);
+                continue;
+            }
+            auto const& text = std::get<frontend::FeedText>(*item).text;
+            auto const result = lines.runLine(text);
             if (result.status == frontend::InputStatus::Incomplete)
-                lines.refuseIncomplete(*text);
+                lines.refuseIncomplete(text);
             exitCode = result.status == frontend::InputStatus::Incomplete ? EXIT_FAILURE : result.exitCode;
             shellExit = result.shellExit;
         }
