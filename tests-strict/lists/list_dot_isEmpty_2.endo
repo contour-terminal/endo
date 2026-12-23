@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List dot isEmpty
+# expect: true
+# mode: check
+
+uses console
+
+let xs: list<i64> = []
+
+print xs.isEmpty

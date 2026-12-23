@@ -81,6 +81,11 @@ class Diagnostics
 /// @return It with as many characters as before.
 [[nodiscard]] std::string printable(std::string_view text);
 
+/// The same for a text of several lines: line feeds stay too.
+/// @param text The text.
+/// @return It with as many characters as before.
+[[nodiscard]] std::string printableLines(std::string_view text);
+
 /// The line that a diagnostic is about, and what is marked in it.
 struct Excerpt
 {

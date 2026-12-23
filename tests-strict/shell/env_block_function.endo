@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Environment blocks work inside hyphenated variadic functions and see the function's parameters
+# expect: James Webb
+# expect: a
+# expect: b
+# mode: check
+
+uses console, env, process
+
+let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
+
+let claude-james ...args =
+    (& { JAMES = "James Webb" } $"{printenv}" ...args)
+
+let v = claude-james "JAMES"
+
+println v?
+
+let f x = (& { V = x } $"{printenv}" V)
+
+println (f "a")?
+println (f "b")?

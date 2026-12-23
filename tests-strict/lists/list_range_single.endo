@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List range single
+# expect: [1]
+# mode: check
+
+uses console
+
+print [1..1]

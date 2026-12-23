@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cd cannot be backgrounded with trailing &
+# expect-parse-error: running a command in the background is only available at the prompt
+# mode: check
+
+uses console, process
+
+& cd /tmp &

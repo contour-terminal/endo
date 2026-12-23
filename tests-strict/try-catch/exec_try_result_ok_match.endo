@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Pattern match on ?-returning function with Ok value
+# expect: 42
+# mode: check
+
+uses console
+
+let f (x: result<i64, str>) = Ok (x?)
+
+let r =
+    match (f (Ok 42)) with
+    | Ok n -> n
+    | Error _ -> 0
+
+print r

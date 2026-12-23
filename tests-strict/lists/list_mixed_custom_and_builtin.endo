@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Mix of compiled function (string) + block-creating builtin (option<string>) is heterogeneous
+# expect-error: expected str, got option<str>
+# mode: check
+
+uses console
+
+let f (x: str): str = x
+
+let r = [f "test"; env "HOME"]
+
+print r

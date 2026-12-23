@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List comprehension nested empty inner
+# expect: []
+# mode: check
+
+uses console
+
+print [for x in [1; 2] -> for y in [] -> x + y]

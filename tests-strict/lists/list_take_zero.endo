@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List take zero
+# expect: []
+# mode: check
+
+uses console
+
+print (take 0 [1; 2; 3])

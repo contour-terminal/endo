@@ -87,6 +87,14 @@ TEST_CASE("Patterns.expand")
                    .files = { "src/a/b" },
                    .expected = { R"(src\a)", R"(src\a\b)" },
                    .style = PathStyle::Windows },
+             // Only exactly `**` goes into directories.
+             Row { .pattern = "***", .files = { "a", "d/b" }, .expected = { "a", "d" } },
+             // As in `& rm *$"{x}"*` with an empty `x`: the lowering writes the second run of stars as `***`,
+             // so that what comes out is not `**`, and `rm` gets the names of this folder only.
+             Row { .pattern = "****", .files = { "a", "d/b" }, .expected = { "a", "d" } },
+             Row { .pattern = "***/x", .files = { "x", "a/x", "a/b/x" }, .expected = { "a/x" } },
+             // `^` negates a set, as `!` does.
+             Row { .pattern = "[^ab]", .files = { "a", "b", "c", "^" }, .expected = { "^", "c" } },
              // Ordinary characters.
              Row { .pattern = R"(\**)", .files = { "*a", "ba" }, .expected = { "*a" } },
              Row { .pattern = R"([\]a])", .files = { "]", "a", "b" }, .expected = { "]", "a" } },

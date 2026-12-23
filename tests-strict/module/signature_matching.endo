@@ -1,0 +1,17 @@
+# description: Module with matching signature loads successfully
+# expect: 25
+# expect-warning: Checked.endoi
+# mode: check
+# skip: the warning about a .endoi beside a module comes with part C, second pull request
+
+# aux-file: Checked.endo
+let square (x: bigint): bigint = x * x
+# aux-file: Checked.endoi
+val square : bigint -> bigint
+# main-file:
+
+uses console
+
+import Checked
+
+print (Checked.square 5)

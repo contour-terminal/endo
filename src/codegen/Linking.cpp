@@ -99,6 +99,34 @@ namespace
             throw BuilderMisuse { std::format("the import '{}' is not listed", reference.name) };
         return *used;
     }
+
+    /// Imports the function @p name of the module @p from, to call it.
+    std::expected<CallTarget, CompileError> importAs(ModuleContext& module,
+                                                     std::string_view from,
+                                                     std::string_view name,
+                                                     UsedFunction const& used,
+                                                     CallPosition position)
+    {
+        return signatureOf(module, used).transform([&](CallTarget target) {
+            auto const isTail = position == CallPosition::Tail;
+            if (isTail)
+                target.result = GenericRepresentation;
+            target.function = module.builder().importFunction(
+                from,
+                exportName(name, isTail ? ExportForm::Generic : ExportForm::Plain),
+                module.builder().internType(signatureOf(target.parameters, target.result)));
+            return target;
+        });
+    }
+
+    /// Imports the function @p name of the module @p from as a value.
+    GlobalRef importObject(ModuleContext& module, std::string_view from, std::string_view name)
+    {
+        return module.builder().importGlobal(
+            from,
+            exportName(name, ExportForm::Object),
+            wasm::GlobalType { .type = refTo(module.runtimeType("function")) });
+    }
 } // namespace
 
 Lowered exportBinding(ModuleContext& module, BindingId id, std::string_view name)
@@ -116,23 +144,25 @@ std::expected<CallTarget, CompileError> importFunction(ModuleContext& module,
                                                        ImportRef const& reference,
                                                        CallPosition position)
 {
-    return signatureOf(module, usedFunction(module, reference)).transform([&](CallTarget target) {
-        auto const isTail = position == CallPosition::Tail;
-        if (isTail)
-            target.result = GenericRepresentation;
-        target.function = module.builder().importFunction(
-            reference.module,
-            exportName(reference.name, isTail ? ExportForm::Generic : ExportForm::Plain),
-            module.builder().internType(signatureOf(target.parameters, target.result)));
-        return target;
-    });
+    return importAs(module, reference.module, reference.name, usedFunction(module, reference), position);
+}
+
+std::expected<CallTarget, CompileError> importFunction(ModuleContext& module,
+                                                       Builtin const& builtin,
+                                                       UsedFunction const& used,
+                                                       CallPosition position)
+{
+    return importAs(module, builtin.module, builtin.import, used, position);
 }
 
 GlobalRef importFunctionValue(ModuleContext& module, ImportRef const& reference)
 {
-    return module.builder().importGlobal(reference.module,
-                                         exportName(reference.name, ExportForm::Object),
-                                         wasm::GlobalType { .type = refTo(module.runtimeType("function")) });
+    return importObject(module, reference.module, reference.name);
+}
+
+GlobalRef importFunctionValue(ModuleContext& module, Builtin const& builtin)
+{
+    return importObject(module, builtin.module, builtin.import);
 }
 
 std::expected<LocalStorage, CompileError> importValue(ModuleContext& module, ImportRef const& reference)

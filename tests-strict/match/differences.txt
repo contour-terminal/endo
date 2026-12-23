@@ -1,0 +1,4 @@
+exec_match_option_none: the old program printed nothing; the twin prints the result
+exec_match_option_some: the old program printed nothing; the twin prints the result
+exec_match_result_error: the old program printed nothing; the twin prints the result
+exec_match_result_ok: the old program printed nothing; the twin prints the result

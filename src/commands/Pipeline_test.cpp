@@ -1010,7 +1010,7 @@ TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
                             -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
             if (++spawned > working)
                 return std::unexpected(core::platform::PlatformError::ExecFailed);
-            return core::platform::ProcessId { spawned };
+            return static_cast<core::platform::ProcessId>(spawned);
         });
         auto fixture = Fixture {};
         auto jobs = Jobs { manager, nullptr };
@@ -1021,4 +1021,16 @@ TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
         // What has started runs on as a job.
         CHECK(jobs.list().size() == static_cast<std::size_t>(working));
     }
+}
+
+TEST_CASE("commands.Pipeline.variables.everyStage")
+{
+    auto fixture = Fixture {};
+    auto const variable = Texts { "variable", "ENDO_TEST" };
+    CHECK(fixture.run(Pipeline {
+              .variables = { { "ENDO_TEST", "1" } },
+              .stages = { program(variable, { { .target = fixture.path("first") } }), program(variable) },
+              .mode = OutputMode::Capture })
+          == "ok: 1");
+    CHECK(fixture.read("first") == "1");
 }

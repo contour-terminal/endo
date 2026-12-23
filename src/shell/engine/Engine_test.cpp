@@ -119,6 +119,23 @@ TEST_CASE("Engine.outcomes")
     CHECK(prompt.around.errors.take().empty());
 }
 
+TEST_CASE("Engine.library_written_in_endo")
+{
+    // `ignore` is in the module `library/Prelude`, which runs before the first command that uses it, but not
+    // again before the next one.
+    auto prompt = Prompt {};
+    for (auto const* const name: { "first", "second" })
+    {
+        auto const tree = sessionTree(
+            { .name = name,
+              .uses = R"((builtin "ignore" (type 5) (arity 1) (generics ())))",
+              .statements = R"((callDirect (builtin "ignore") 0 @1:1-1:9 (typeArgs 1) (int 5 1 @1:1-1:9)))"
+                            + printText(name) });
+        CHECK(prompt.run(tree) == "completed 0 ");
+        CHECK(prompt.around.output.take() == std::format("{}\n", name));
+    }
+}
+
 TEST_CASE("Engine.modules")
 {
     auto prompt = Prompt {};

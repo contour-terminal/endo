@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/Shell.hpp>
-#include <shell/output/TableFormatter.hpp>
+#include <shell/output/CoreVMTable.hpp>
+#include <shell/output/MarkdownOutput.hpp>
+#include <shell/output/TableOutput.hpp>
 
 #include <endo-language/builtins/BuiltinImpls.hpp>
 
@@ -10,8 +12,6 @@
 
 #include <core/platform/SystemInfo.hpp>
 #include <core/platform/Types.hpp>
-#include <core/tui/MarkdownRenderer.hpp>
-#include <core/tui/TerminalOutput.hpp>
 
 #include <filesystem>
 #include <format>
@@ -174,19 +174,10 @@ void Shell::builtinMarkdownRender(CoreVM::Params& context)
     core::platform::NativeHandle const outputFd =
         _redirectState.getEffectiveStdoutFd(_currentPipelineBuilder.defaultStdoutFd, _processManager);
 
-    if (core::platform::isTerminal(outputFd))
-    {
-        core::tui::TerminalOutput termOutput;
-        core::tui::MarkdownRenderer renderer(
-            termOutput, core::tui::MarkdownRenderer::defaultTheme(), &_highlighters);
-        renderer.render(*content);
-        termOutput.flush();
-        return;
-    }
-    // Fallback: write raw markdown text
-    auto const& text = *content;
-    [[maybe_unused]] auto written = core::platform::platformWrite(outputFd, text.data(), text.size());
-    written = core::platform::platformWrite(outputFd, "\n", 1);
+    writeMarkdown(outputFd,
+                  *content,
+                  core::platform::isTerminal(outputFd) ? MarkdownMode::Rendered : MarkdownMode::Source,
+                  _highlighters);
 }
 
 void Shell::builtinDisplayResult(CoreVM::Params& context)
@@ -195,8 +186,6 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
     auto* runner = context.caller();
     core::platform::NativeHandle const outputFd =
         _redirectState.getEffectiveStdoutFd(_currentPipelineBuilder.defaultStdoutFd, _processManager);
-
-    bool const useColor = core::platform::isTerminal(outputFd);
 
     // Check if this is a Markdown object — render with terminal formatting
     if (runner->isKnownObject(rawVal))
@@ -208,21 +197,7 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
                 reinterpret_cast<CoreVM::CoreString const*>(static_cast<uintptr_t>(obj->getSlot(0)));
             if (content)
             {
-#if !defined(_WIN32)
-                if (useColor)
-                {
-                    core::tui::TerminalOutput termOutput;
-                    core::tui::MarkdownRenderer renderer(
-                        termOutput, core::tui::MarkdownRenderer::defaultTheme(), &_highlighters);
-                    renderer.render(*content);
-                    termOutput.flush();
-                    return;
-                }
-#endif
-                auto const& text = *content;
-                [[maybe_unused]] auto written =
-                    core::platform::platformWrite(outputFd, text.data(), text.size());
-                written = core::platform::platformWrite(outputFd, "\n", 1);
+                writeMarkdown(outputFd, *content, markdownModeOfValues(outputFd), _highlighters);
             }
             return;
         }
@@ -234,27 +209,11 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
         auto* obj = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(rawVal));
         if (obj->type->id == CoreVM::BuiltinTypeId::List && isListOfRecords(obj, runner))
         {
-            TableConfig config;
-            config.style = useColor ? TableStyle::Bordered : TableStyle::Plain;
-            config.useColor = useColor;
-            config.showIcons = _lsIcons;
-            config.showDirectorySlash = _lsDirectorySlash;
-            // Gated on terminal-ness alone, not on color: escapes must not reach a pipe or a
-            // redirect, but disabling colors or icons must not cost the user clickable names.
-            config.useHyperlinks = _hyperlinks && core::platform::isTerminal(outputFd);
-            config.uriHost = core::platform::cachedHostName();
-            // Let the name column auto-grow for FileInfo records (ls output)
-            auto* firstElem = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(obj->getSlot(0)));
-            if (firstElem->type->id == CoreVM::BuiltinTypeId::FileInfo)
-                config.autoGrowColumn = 0;
-            if (useColor)
-            {
-                if (auto size = _tty.getSize(); size.has_value())
-                    config.terminalWidth = size->cols;
-            }
-            auto table = formatRecordTable(obj, runner, config);
-            [[maybe_unused]] auto written =
-                core::platform::platformWrite(outputFd, table.data(), table.size());
+            auto const settings = ListingSettings { .icons = _lsIcons,
+                                                    .directorySlash = _lsDirectorySlash,
+                                                    .hyperlinks = _hyperlinks };
+            auto const filePaths = linksFiles(outputFd, settings) ? FilePaths::Read : FilePaths::Skip;
+            writeTable(_tty, outputFd, tableOfRecords(obj, runner, filePaths), settings);
             return;
         }
     }

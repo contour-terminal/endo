@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Runtime partial application — supply fewer args to get a new Callable
+# expect: 8
+# mode: check
+
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
+
+let add5 = add 5
+
+print (add5 3)

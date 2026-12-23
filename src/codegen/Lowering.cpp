@@ -83,11 +83,11 @@ namespace
 std::unexpected<CompileError> notSupported(std::string_view what, std::optional<typedtree::SourceRange> range)
 {
     return std::unexpected { CompileError { .message = std::format("not supported yet: {}", what),
-                                            .range = range } };
+                                            .range = range,
+                                            .kind = CompileErrorKind::NotSupported } };
 }
 
-Lowered requireChecked(std::string_view what,
-                       std::span<typedtree::ClauseKind const> clauses,
+Lowered requireChecked(std::span<typedtree::ClauseKind const> clauses,
                        std::optional<typedtree::SourceRange> range)
 {
     if (clauses.empty())
@@ -95,9 +95,7 @@ Lowered requireChecked(std::string_view what,
     auto names = std::string {};
     for (auto const clause: clauses)
         names += std::format("{}{}", names.empty() ? "" : ", ", ClauseNames.at(std::to_underlying(clause)));
-    return std::unexpected { CompileError {
-        .message = std::format("{} has clauses that are not checked yet: {}", what, names),
-        .range = range } };
+    return notSupported(std::format("the clauses {}", names), range);
 }
 
 void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type)

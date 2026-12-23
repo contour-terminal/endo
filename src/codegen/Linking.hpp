@@ -5,6 +5,7 @@
 #include <expected>
 #include <string_view>
 
+#include <codegen/Builtins.hpp>
 #include <codegen/CompiledModule.hpp>
 #include <codegen/Lowering.hpp>
 #include <typedtree/Tree.hpp>
@@ -42,11 +43,28 @@ namespace endo::codegen
                                                                      typedtree::ImportRef const& reference,
                                                                      typedtree::CallPosition position);
 
+/// Imports a built-in function that is written in Endo, to call it.
+/// @param module The module under construction.
+/// @param builtin The function; its home is BuiltinHome::Library.
+/// @param used What the tree says of it.
+/// @param position Whether it is for a tail call; then the result is in generic form.
+/// @return The function; or the error that a type is not supported yet.
+[[nodiscard]] std::expected<CallTarget, CompileError> importFunction(ModuleContext& module,
+                                                                     Builtin const& builtin,
+                                                                     typedtree::UsedFunction const& used,
+                                                                     typedtree::CallPosition position);
+
 /// Imports a function as a value.
 /// @param module The module under construction.
 /// @param reference The function.
 /// @return A constant global with the function value.
 [[nodiscard]] GlobalRef importFunctionValue(ModuleContext& module, typedtree::ImportRef const& reference);
+
+/// Imports a built-in function that is written in Endo, as a value.
+/// @param module The module under construction.
+/// @param builtin The function; its home is BuiltinHome::Library.
+/// @return A constant global with the function value.
+[[nodiscard]] GlobalRef importFunctionValue(ModuleContext& module, Builtin const& builtin);
 
 /// Imports a value.
 /// @param module The module under construction.

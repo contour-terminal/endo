@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Verify left-to-right execution order: 5 |> f |> g |> h
+# expect: 60
+# mode: check
+
+uses console
+
+let f (x: bigint) = x * 2
+
+let g (x: bigint) = x + 10
+
+let h (x: bigint) = x * 3
+
+print (5 |> f |> g |> h)

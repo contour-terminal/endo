@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Size.fromGB constructor
+# expect: 2 GB
+# mode: check
+
+uses console
+
+print (Size.fromGB 2)

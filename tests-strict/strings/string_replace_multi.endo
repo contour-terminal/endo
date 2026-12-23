@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String replace multi
+# expect: abc
+# mode: check
+
+uses console
+
+print (replace "," "" "a,b,c")

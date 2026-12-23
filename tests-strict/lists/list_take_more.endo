@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List take more
+# expect: [1; 2; 3]
+# mode: check
+
+uses console
+
+print (take 10 [1; 2; 3])
