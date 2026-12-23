@@ -4,6 +4,7 @@
 #include <map>
 #include <ranges>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -12,6 +13,15 @@
 
 namespace endo::runtime
 {
+
+namespace
+{
+    /// How a message names @p module. A command typed at the prompt is in no file.
+    std::string nameIn(codegen::CompiledModule const& module)
+    {
+        return module.file.empty() ? std::string { "the command" } : std::format("'{}'", module.file);
+    }
+} // namespace
 
 std::expected<std::vector<std::size_t>, std::string> initialisationOrder(
     std::span<codegen::CompiledModule const> modules, std::function<bool(std::string_view)> const& isLoaded)
@@ -38,6 +48,8 @@ std::expected<std::vector<std::size_t>, std::string> initialisationOrder(
     {
         auto const& module = modules[position];
         imported.insert_range(module.imports);
+        if (isLoaded(module.name))
+            continue;
         // Scripts and prompt commands have no name, and nobody can import them.
         if (module.name.empty())
             continue;
@@ -87,10 +99,10 @@ std::expected<std::vector<std::size_t>, std::string> initialisationOrder(
             auto const found = byName.find(name);
             if (found == byName.end())
                 return std::unexpected { std::format(
-                    "the module '{}' is missing, which '{}' imports", name, importer.file) };
+                    "the module '{}' is missing, which {} imports", name, nameIn(importer)) };
             if (progress[found->second] == Progress::Entered)
                 return std::unexpected { std::format(
-                    "the module '{}' imports itself, through '{}'", name, importer.file) };
+                    "the module '{}' imports itself, through {}", name, nameIn(importer)) };
             if (progress[found->second] == Progress::Waiting)
                 enter(found->second);
         }

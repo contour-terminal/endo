@@ -29,6 +29,7 @@
 #include <commands/Opening.hpp>
 #include <commands/Patterns.hpp>
 #include <commands/Pipeline.hpp>
+#include <commands/PromptCommands.hpp>
 #include <commands/Reader.hpp>
 #include <commands/SystemText.hpp>
 #include <commands/Table.hpp>
@@ -1171,21 +1172,82 @@ namespace
         return services.jobs->start(std::move(job),
                                     { .take = services.takeInterrupt, .note = services.noteInterrupt });
     }
+
+    /// The arguments of a command, or how the pipeline ends without them.
+    PipelineResult resultOf(Refusal refusal)
+    {
+        return std::visit(
+            [](auto& reason) -> PipelineResult {
+                if constexpr (std::is_same_v<std::remove_reference_t<decltype(reason)>, CommandError>)
+                    reason.message = toValidUtf8(std::move(reason.message));
+                return std::move(reason);
+            },
+            refusal);
+    }
+
+    /// Runs a pipeline whose first stage is a command of the prompt.
+    PipelineResult runFromPrompt(Pipeline const& pipeline, Services& services)
+    {
+        auto const& first = pipeline.stages.front();
+        if (pipeline.placement == Placement::Background)
+            return CommandError { .code = NotStarted,
+                                  .message = std::format("'{}' cannot run in the background", first.name) };
+        auto const arguments = expandArguments(first.arguments, services);
+        if (!arguments)
+            return resultOf(arguments.error());
+        auto result = runPromptCommand(first.name, *arguments, services);
+        auto* const text = std::get_if<std::string>(&result);
+        if (text == nullptr)
+            return result;
+
+        auto const isAlone = pipeline.stages.size() == 1;
+        if (isAlone && first.redirects.empty() && pipeline.mode == OutputMode::Print)
+        {
+            auto const written = platform::writeAll(services.standard.output, *text);
+            if (written == platform::WriteResult::Closed && services.readerIsGone)
+                services.readerIsGone();
+            if (written == platform::WriteResult::Failed)
+                return CommandError { .code = 1,
+                                      .message = std::format("'{}' could not write its output", first.name) };
+            return std::string {};
+        }
+        // Everything else is as if `cat` had written the text.
+        auto rest = pipeline;
+        rest.input = std::move(*text);
+        if (first.redirects.empty() && !isAlone)
+        {
+            rest.stages.erase(rest.stages.begin());
+        }
+        else
+        {
+            auto& stage = rest.stages.front();
+            stage.name = "cat";
+            stage.arguments.clear();
+            std::erase_if(stage.redirects,
+                          [](Redirect const& redirect) { return redirect.kind == RedirectKind::Input; });
+        }
+        return run(rest, services);
+    }
+
+    bool isFromPrompt(Stage const& stage)
+    {
+        return stage.kind == StageKind::Builtin && isPromptCommand(stage.name);
+    }
 } // namespace
 
 PipelineResult run(Pipeline const& pipeline, Services& services)
 {
+    if (isFromPrompt(pipeline.stages.front()))
+        return runFromPrompt(pipeline, services);
+    if (auto const other = std::ranges::find_if(pipeline.stages, isFromPrompt);
+        other != pipeline.stages.end())
+        return CommandError { .code = NotStarted,
+                              .message = std::format("'{}' can only be the first command", other->name) };
     if (pipeline.placement == Placement::Background && services.jobs == nullptr)
         return CommandError { .code = NotStarted, .message = "nothing can run in the background here" };
     auto plan = prepare(pipeline, services);
     if (!plan)
-        return std::visit(
-            [](auto& refusal) -> PipelineResult {
-                if constexpr (std::is_same_v<std::remove_reference_t<decltype(refusal)>, CommandError>)
-                    refusal.message = toValidUtf8(std::move(refusal.message));
-                return std::move(refusal);
-            },
-            plan.error());
+        return resultOf(std::move(plan.error()));
     if (isJob(pipeline, services))
         return runJob(pipeline, services, *std::move(plan));
     return Run { pipeline, services, *std::move(plan) }.execute();

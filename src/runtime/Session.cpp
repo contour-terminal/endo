@@ -85,6 +85,8 @@ namespace
 
     constexpr auto CheckTexts = std::array {
         CheckText { .check = RuntimeCheck::LazyNeedsItself, .text = "a lazy value needs its own value" },
+        CheckText { .check = RuntimeCheck::ValueReleased,
+                    .text = "a value is used that the shell has released" },
     };
 
     /// @return What users read about a `failure` with these numbers; nothing if it is none of the runtime
@@ -126,6 +128,7 @@ namespace
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
         RuntimeCalls calls;            ///< See HostServices.
         KeptFunctions completers;      ///< See HostServices.
+        ShellFunctions shellFunctions; ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
         int lastExitCode = 0;          ///< See HostServices.
         std::string spokenError;       ///< See HostServices.
@@ -133,6 +136,7 @@ namespace
         /// the session.
         std::unique_ptr<natives::Library, CloseFiles> library;
         std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
+        std::function<codegen::TableDescription const*(int32_t module, int32_t table)> findTable;
         std::optional<commands::Services> commands;
     };
 
@@ -144,7 +148,23 @@ namespace
         std::string session; ///< Its name if it is a prompt command; else empty.
         std::vector<typedtree::Mark> marks;
         std::vector<codegen::CommandDescription> commands;
+        std::vector<codegen::TableDescription> tables;
     };
+
+    /// What stands at the position @p index of a list in the record of the module @p owner; null if there
+    /// is nothing.
+    template <typename Item>
+    Item const* findIn(std::vector<ModuleRecord> const& records,
+                       std::vector<Item> ModuleRecord::* list,
+                       int32_t owner,
+                       int32_t index)
+    {
+        auto const position = static_cast<uint32_t>(index);
+        if (static_cast<uint32_t>(owner) >= records.size())
+            return nullptr;
+        auto const& items = records[static_cast<uint32_t>(owner)].*list;
+        return position < items.size() ? &items[position] : nullptr;
+    }
 
     /// What a message about a place in @p file starts with. A command typed at the prompt is in no file.
     std::string placeIn(std::string const& file, typedtree::SourceRange const& range)
@@ -296,6 +316,7 @@ struct Session::State
     std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                            ///< By module number.
     std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
+    std::string message; ///< Of the `Error` that left the statements of the last prompt command, if one did.
     std::map<std::string, api::Function, std::less<>> open; ///< What closes what outlives a session, by name.
     bool isRunning = false;                                 ///< Whether a program is running.
 
@@ -319,8 +340,20 @@ struct Session::State
     /// See Session::close().
     [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
 
+    /// Who shows the text of an `Error` that left the top-level statements.
+    enum class Messages : uint8_t
+    {
+        Printed, ///< Nobody else, so it goes to the host.
+        Kept,    ///< The shell.
+    };
+
     /// Runs @p program, for which everything is prepared.
-    [[nodiscard]] std::expected<Ending, std::string> enterProgram(api::Function const& program);
+    [[nodiscard]] std::expected<Ending, std::string> enterProgram(api::Function const& program,
+                                                                  Messages messages);
+
+    /// Clears a global of @p instance if it holds memory.
+    /// @param name What it is exported as; anything else is ignored.
+    void release(api::Instance const& instance, std::string_view name);
 
     /// See Session::callKept().
     [[nodiscard]] std::expected<Ending, std::string> callKept(
@@ -343,7 +376,7 @@ struct Session::State
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
         std::tuple<int32_t, int32_t, int32_t> const& results);
 
-    /// The text of what left the top-level statements of a session, without its line end.
+    /// The text of the `Error` that left the top-level statements, with its line end; empty if none did.
     [[nodiscard]] std::expected<std::string, std::string> lastWords();
 
     /// Calls the runtime module's `recover`, which forgets the program before.
@@ -409,13 +442,11 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                            placeIn(records->at(static_cast<uint32_t>(number)).file, failed->range),
                            toString(failed->kind));
     };
-    state->hostSide->findCommand =
-        [records = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
-        auto const position = static_cast<uint32_t>(command);
-        if (static_cast<uint32_t>(number) >= records->size())
-            return nullptr;
-        auto const& all = records->at(static_cast<uint32_t>(number)).commands;
-        return position < all.size() ? &all[position] : nullptr;
+    state->hostSide->findCommand = [records = &state->records](int32_t number, int32_t command) {
+        return findIn(*records, &ModuleRecord::commands, number, command);
+    };
+    state->hostSide->findTable = [records = &state->records](int32_t number, int32_t table) {
+        return findIn(*records, &ModuleRecord::tables, number, table);
     };
     auto const services = HostServices {
         .store = *state->store,
@@ -430,6 +461,9 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .spokenError = state->hostSide->spokenError,
         .properties = options.properties,
         .library = options.library,
+        .display = options.display,
+        .shellFunctions = state->hostSide->shellFunctions,
+        .findTable = state->hostSide->findTable,
         .findCommand = state->hostSide->findCommand,
         .commands = state->hostSide->commands,
     };
@@ -439,6 +473,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
             functions.push_back(std::move(native.function));
     };
     addNatives(pureFunctions());
+    addNatives(promptNatives());
     if (options.library != nullptr)
         addNatives(systemFunctions());
     functions.insert(functions.end(), options.moreHostFunctions.begin(), options.moreHostFunctions.end());
@@ -594,10 +629,12 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
     module.commands.shrink_to_fit();
+    module.tables.shrink_to_fit();
     records.push_back({ .file = std::move(module.file),
                         .session = module.session ? module.name : std::string {},
                         .marks = std::move(module.marks),
-                        .commands = std::move(module.commands) });
+                        .commands = std::move(module.commands),
+                        .tables = std::move(module.tables) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
     if (!instance)
     {
@@ -609,9 +646,13 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
             return Abandoned { .reason = describeTrap(api::Trap { api::TrapCode::AllocationLimitExceeded }) };
         return std::unexpected { describeRefusal(*loaded, instance.error()) };
     }
-    auto ending = enterProgram(instance->function(MainName).value());
+    auto ending = enterProgram(instance->function(MainName).value(),
+                               module.session ? Messages::Kept : Messages::Printed);
     if (module.session)
     {
+        // Whatever ended the command, nothing can use them any more.
+        for (auto const& value: module.session->endingValues)
+            release(*instance, value);
         definitions = definitionsOf(*module.session, hostSide->defined);
         if (module.session->hasCleanup)
             open.emplace(module.name, instance->function(codegen::SessionCleanupName).value());
@@ -621,13 +662,44 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     return ending;
 }
 
-std::expected<Ending, std::string> Session::State::enterProgram(api::Function const& program)
+std::expected<Ending, std::string> Session::State::enterProgram(api::Function const& program,
+                                                                Messages messages)
 {
     // What earlier programs opened has nothing to do with this one.
     auto const firstFile = nextFile();
     auto const results =
         enter->call(*store, api::Ref { .kind = api::RefKind::Func, .address = program.address() });
-    return results ? endingOf(*results) : recoverFrom(results.error(), firstFile);
+    if (!results)
+        return recoverFrom(results.error(), firstFile);
+    return lastWords().and_then([&](std::string words) {
+        if (messages == Messages::Printed)
+        {
+            if (!words.empty())
+                // The program is over, so it does not matter whether anybody reads this.
+                static_cast<void>(hostSide->host.write(Stream::Error, words));
+            return endingOf(*results);
+        }
+        if (words.ends_with('\n'))
+            words.pop_back();
+        message = std::move(words);
+        return endingOf(*results);
+    });
+}
+
+void Session::State::release(api::Instance const& instance, std::string_view name)
+{
+    auto const global = instance.global(name);
+    if (!global)
+        return;
+    auto const scope = api::RootScope { *store };
+    // Where a list can stand, null is the empty one, so another object says that there is no value. Any other
+    // reference becomes null. Neither fits a number, which stays.
+    auto const released = store->globalValue(runtime->global("released").value());
+    if (released && store->setGlobal(*global, *released))
+        return;
+    auto const none =
+        api::Ref { .kind = api::RefKind::Null, .heap = { .kind = isoline::binary::AbstractHeapType::None } };
+    [[maybe_unused]] auto const isCleared = store->setGlobal(*global, none).has_value();
 }
 
 natives::Files::Handle Session::State::nextFile() const
@@ -647,7 +719,7 @@ std::expected<Ending, std::string> Session::State::close(std::string_view name)
     auto const running = Setting { isRunning };
     if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    return enterProgram(closing.mapped());
+    return enterProgram(closing.mapped(), Messages::Kept);
 }
 
 std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit)
@@ -658,6 +730,7 @@ std::expected<void, std::string> Session::State::prepare(std::optional<std::chro
         hostSide->complaint.clear();
         hostSide->spokenError.clear();
         hostSide->defined.clear();
+        message.clear();
     });
 }
 
@@ -729,12 +802,11 @@ std::expected<Ending, std::string> Session::State::endingOf(
                 .range = mark->range,
             };
         }
-        case EndingKind::Failed:
-            return lastWords().transform([&](std::string message) -> Ending {
-                auto const& spoken = hostSide->spokenError;
-                auto const hasSpoken = !spoken.empty() && message.ends_with(spoken);
-                return Failed { .code = first, .message = std::move(message), .hasSpoken = hasSpoken };
-            });
+        case EndingKind::Failed: {
+            auto const& spoken = hostSide->spokenError;
+            auto const hasSpoken = !spoken.empty() && message.ends_with(spoken);
+            return Failed { .code = first, .message = std::exchange(message, {}), .hasSpoken = hasSpoken };
+        }
         case EndingKind::Exit: return Exited { .code = first };
         case EndingKind::Cancelled:
             switch (hostSide->interrupts.reason())
@@ -756,11 +828,10 @@ std::expected<std::string, std::string> Session::State::lastWords()
     auto results = std::array { api::Value { api::Ref {} } };
     if (!store->call(*takeLastWords, {}, results))
         return std::unexpected { std::string { "the runtime module does not say why the program failed" } };
-    // There are none if a `None` left.
-    auto text = readText(*store, std::get<api::Ref>(results.front())).value_or(std::string {});
-    if (text.ends_with('\n'))
-        text.pop_back();
-    return text;
+    auto const text = std::get<api::Ref>(results.front());
+    if (text.kind == api::RefKind::Null)
+        return std::string {};
+    return readText(*store, text).value_or(std::string {});
 }
 
 std::expected<void, std::string> Session::State::resetRuntime()
@@ -831,7 +902,8 @@ std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
 {
     auto const file = module.file;
     return _state->run(std::move(module)).transform_error([&](std::string const& error) {
-        return std::format("{}: {}", file, error);
+        // A command typed at the prompt is in no file.
+        return file.empty() ? error : std::format("{}: {}", file, error);
     });
 }
 
@@ -839,6 +911,19 @@ std::optional<std::span<typedtree::BindingId const>> Session::definitions() cons
 {
     return _state->definitions.transform(
         [](auto const& numbers) { return std::span<typedtree::BindingId const> { numbers }; });
+}
+
+std::string const& Session::droppedMessage() const noexcept
+{
+    return _state->message;
+}
+
+void Session::release(std::span<DefinitionName const> definitions)
+{
+    for (auto const& [session, name]: definitions)
+        if (auto const found = _state->named.find(session);
+            found != _state->named.end() && typedtree::isSessionName(session))
+            _state->release(found->second, codegen::plainExportName(name));
 }
 
 void Session::setLastExitCode(int code) noexcept
@@ -854,6 +939,16 @@ bool Session::isLoaded(std::string_view name) const
 std::expected<Ending, std::string> Session::close(std::string_view name)
 {
     return _state->close(name);
+}
+
+ShellFunctions const& Session::shellFunctions() const noexcept
+{
+    return _state->hostSide->shellFunctions;
+}
+
+void Session::setShellFunctions(ShellFunctions functions) noexcept
+{
+    _state->hostSide->shellFunctions = std::move(functions);
 }
 
 api::OwnedRoot const* Session::completer(std::string_view command) const

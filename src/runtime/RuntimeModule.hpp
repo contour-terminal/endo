@@ -39,6 +39,7 @@ inline constexpr auto RuntimeModuleNumber = int32_t { -1 };
 enum class RuntimeCheck : uint8_t
 {
     LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
+    ValueReleased = 1,   ///< A value of a prompt command is read that the shell has released.
 };
 
 /// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.

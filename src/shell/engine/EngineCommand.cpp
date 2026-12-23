@@ -263,12 +263,13 @@ namespace
         return std::visit(core::Overloaded {
                               [](runtime::Completed const&) { return EXIT_SUCCESS; },
                               [](runtime::Failure const& failure) {
-                                  std::println(stderr,
-                                               "{}:{}:{}: check failed: {}",
-                                               failure.file,
-                                               failure.range.line,
-                                               failure.range.column,
-                                               toString(failure.kind));
+                                  // A command typed at the prompt is in no file.
+                                  auto const place = failure.file.empty() ? std::string {}
+                                                                          : std::format("{}:{}:{}: ",
+                                                                                        failure.file,
+                                                                                        failure.range.line,
+                                                                                        failure.range.column);
+                                  std::println(stderr, "{}check failed: {}", place, toString(failure.kind));
                                   return EXIT_FAILURE;
                               },
                               [&](runtime::RuntimeFailure const& failure) {

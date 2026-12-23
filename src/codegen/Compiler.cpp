@@ -315,13 +315,35 @@ namespace
         return defineMain(module);
     }
 
-    /// What only a session with a name has; nothing for every other tree.
-    std::optional<SessionParts> sessionPartsOf(typedtree::Tree const& tree)
+    /// Exports the values that end with a session, so that whoever runs it can let go of what they hold.
+    /// @return What they are exported as.
+    std::vector<std::string> exportEndingValues(ModuleContext& module)
     {
+        auto names = std::vector<std::string> {};
+        for (auto const& [index, binding]: std::views::enumerate(module.tree().bindings()))
+        {
+            if (binding.outlivesCommand || !std::holds_alternative<typedtree::Value>(binding.definition))
+                continue;
+            auto const& storage = module.value(typedtree::BindingId { static_cast<uint32_t>(index) });
+            auto const global = storage.global();
+            if (!global || storage.representation().value.kind != wasm::ValueKind::Ref)
+                continue;
+            // No name in the source has a `#`.
+            names.push_back(std::format("#{}", index));
+            module.builder().exportAs(names.back(), *global);
+        }
+        return names;
+    }
+
+    /// What only a session has; nothing for every other tree.
+    std::optional<SessionParts> sessionPartsOf(ModuleContext& module)
+    {
+        auto const& tree = module.tree();
         if (tree.sessionName().empty())
             return std::nullopt;
         auto const names = typedtree::exportNamesOf(tree);
         auto parts = SessionParts {};
+        parts.endingValues = exportEndingValues(module);
         for (auto const& [binding, name]: std::views::zip(tree.bindings(), names))
             parts.bindings.push_back({ .kind = std::holds_alternative<typedtree::Value>(binding.definition)
                                                    ? SessionBinding::Kind::Value
@@ -333,10 +355,11 @@ namespace
     }
 
     /// Assembles the module and what the session needs to know about it.
-    CompiledModule assemble(typedtree::Tree const& tree,
-                            ModuleBuilder& builder,
-                            std::vector<CommandDescription> commands)
+    CompiledModule assemble(ModuleContext& module)
     {
+        auto const& tree = module.tree();
+        auto& builder = module.builder();
+        auto session = sessionPartsOf(module);
         auto compiled = CompiledModule {
             .name = std::string { tree.moduleName() },
             .file = tree.fileName(),
@@ -345,8 +368,9 @@ namespace
             .positions = {},
             .localNames = {},
             .marks = tree.marks() | std::ranges::to<std::vector>(),
-            .commands = std::move(commands),
-            .session = sessionPartsOf(tree),
+            .commands = module.takeCommands(),
+            .tables = module.takeTables(),
+            .session = std::move(session),
         };
         for (auto const& function: builder.functions())
         {
@@ -408,7 +432,7 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
         auto const name = tree.moduleName();
         auto builder = ModuleBuilder { name.empty() ? std::string_view { tree.fileName() } : name };
         auto module = ModuleContext { tree, proofs, *types, builder };
-        return define(module).transform([&] { return assemble(tree, builder, module.takeCommands()); });
+        return define(module).transform([&] { return assemble(module); });
     }
     catch (std::bad_alloc const&)
     {

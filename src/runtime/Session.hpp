@@ -109,6 +109,13 @@ using Ending = std::variant<Completed,
                             LimitReached,
                             Abandoned>;
 
+/// A definition that a prompt command exports.
+struct DefinitionName
+{
+    std::string session; ///< The name of the prompt command.
+    std::string name;    ///< What later ones import it as, such as `x` or `x:2`.
+};
+
 /// How a call of a kept function ended.
 /// @tparam Result What it returns.
 template <typename Result>
@@ -163,6 +170,8 @@ struct SessionOptions
     std::optional<commands::Services> commands = std::nullopt;
     /// The properties of the shell; must outlive the session. Without it, programs that use one are faulty.
     ShellProperties* properties = nullptr;
+    /// Shows the values of the prompt; must outlive the session. Without it, they are printed as text.
+    ValueDisplay* display = nullptr;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -212,8 +221,22 @@ class Session
     /// value, and the exported functions that can use only such values.
     /// @return Their numbers in the tree given to run() last, in ascending order; nothing if that was not a
     ///         prompt command, or if it could not be run at all, so that its types do not count either. Valid
-    ///         until the next program.
+    ///         until the next program. A trap can end a command before its first definition; then this is an
+    ///         empty list, and isLoaded() is true for its name. If the command could not be run, it is false.
     [[nodiscard]] std::optional<std::span<typedtree::BindingId const>> definitions() const noexcept;
+
+    /// @return The text of the `Error` that had left the statements of the prompt command run or closed last,
+    ///         when its cleanup ended it in another way, such as by a failed check. Its ending does not say
+    ///         so, and nothing has printed it: only the shell knows what to show. Empty if there was none.
+    ///         Valid until the next program.
+    [[nodiscard]] std::string const& droppedMessage() const noexcept;
+
+    /// Lets go of the values of definitions that nothing can use any more, so that their memory can be
+    /// reused. Whoever calls this has to know that: a value that is read all the same fails a check. Must not
+    /// be called while a program runs.
+    /// @param definitions The definitions. Functions, numbers and names that there are not, or not any more,
+    ///                    are ignored.
+    void release(std::span<DefinitionName const> definitions);
 
     /// Sets what `$?` is for the programs that run from now on; 0 at first. The session does not change it by
     /// itself.
@@ -229,6 +252,17 @@ class Session
     /// @param name The name of the prompt command.
     /// @return As run() does; Completed if nothing is open, also if this was called before.
     [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
+
+    /// @return The functions that programs have set as properties of the shell, by the name of the property,
+    /// for
+    ///         call(). They live as long as somebody has them, but not longer than the session. Valid until
+    ///         the next program or call.
+    [[nodiscard]] ShellFunctions const& shellFunctions() const noexcept;
+
+    /// Replaces all of them, such as by those from before a directory config. Must not be called while a
+    /// program runs.
+    /// @param functions Some that shellFunctions() of this session returned.
+    void setShellFunctions(ShellFunctions functions) noexcept;
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.

@@ -80,8 +80,9 @@ namespace
         /// @param services The session's services.
         CollectingHostFunction(HostFunction const& function, HostServices services):
             _name { function.name },
-            _returnsReference { std::ranges::contains(
-                function.type.results, api::ValueKind::Ref, &api::ValueType::kind) },
+            _canLeaveHandles { function.handles == Handles::Kept
+                               || std::ranges::contains(
+                                   function.type.results, api::ValueKind::Ref, &api::ValueType::kind) },
             _services { services },
             _function { function.make(services) }
         {
@@ -95,7 +96,7 @@ namespace
                 return hostFailure(_services, _name, "collecting garbage failed");
             // A returned reference is a handle that has to outlive this call, so there is no telling it from
             // one left behind.
-            if (_returnsReference)
+            if (_canLeaveHandles)
                 return _function->call(context, args, results);
 
             auto const& handles = context.store().hostRoots();
@@ -114,7 +115,7 @@ namespace
 
       private:
         std::string _name;
-        bool _returnsReference;
+        bool _canLeaveHandles;
         HostServices _services;
         std::shared_ptr<api::IHostFunction> _function;
     };

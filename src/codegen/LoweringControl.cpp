@@ -35,7 +35,10 @@ namespace
             return pushFunctionValue(lowering, topLevel.target, {}, expr);
         return representationOf(module, expr.type).transform([&](Representation const& wanted) {
             auto const& storage = module.value(id);
-            storage.read(lowering.code());
+            if (module.tree().sessionName().empty())
+                storage.read(lowering.code());
+            else
+                readKept(lowering, storage);
             changeRepresentation(module, lowering.code(), storage.representation(), wanted);
         });
     }
@@ -135,6 +138,39 @@ namespace
         rule<UnreachableExpr, lowerUnreachable>(),
     };
 } // namespace
+
+void readKept(Lowering& lowering, LocalStorage const& storage)
+{
+    auto& code = lowering.code();
+    auto const& type = storage.representation().value;
+    auto const global = storage.global();
+    // A number holds no memory, so it is never released.
+    if (!global || type.kind != wasm::ValueKind::Ref)
+    {
+        storage.read(code);
+        return;
+    }
+    auto& module = lowering.module();
+    auto const fail = [&] {
+        lowering.call(module.runtimeFunction("value_released"));
+        code.emit(Unreachable);
+    };
+    if (type.nullable == wasm::Nullable::Yes)
+    {
+        // Null is the empty list, so there is an object that stands for a released value.
+        code.emit(GlobalGet, *global);
+        code.emit(GlobalGet, module.runtimeGlobal("released"));
+        code.emit(RefEq);
+        code.ifThen(fail);
+        code.emit(GlobalGet, *global);
+        return;
+    }
+    code.block(type, [&](Label found) {
+        code.emit(GlobalGet, *global);
+        code.emit(BrOnNonNull, found);
+        fail();
+    });
+}
 
 std::span<LoweringRule const> controlRules() noexcept
 {

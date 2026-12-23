@@ -210,6 +210,12 @@ uint32_t ModuleContext::addCommand(CommandDescription command)
     return static_cast<uint32_t>(_commands.size() - 1);
 }
 
+uint32_t ModuleContext::addTable(TableDescription table)
+{
+    _tables.push_back(std::move(table));
+    return static_cast<uint32_t>(_tables.size() - 1);
+}
+
 void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)
 {
     _declared.insert_or_assign(binding, std::move(target));

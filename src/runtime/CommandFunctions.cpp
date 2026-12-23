@@ -208,6 +208,8 @@ namespace
         auto pipeline = commands::Pipeline {};
         pipeline.mode = description.mode == typedtree::CommandMode::Capture ? commands::OutputMode::Capture
                                                                             : commands::OutputMode::Print;
+        if (description.placement == typedtree::CommandPlacement::Background)
+            pipeline.placement = commands::Placement::Background;
         for (auto const& name: description.variables)
         {
             auto value = operands.text();

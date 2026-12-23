@@ -86,6 +86,7 @@ if(ENDO_USE_ISOLINE)
         PromptFunctions.cpp
         PromptFunctions.hpp
         ShellProperties.hpp
+        ValueDisplay.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
