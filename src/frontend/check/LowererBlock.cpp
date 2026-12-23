@@ -4,6 +4,7 @@
 #include <functional>
 #include <iterator>
 #include <ranges>
+#include <set>
 #include <type_traits>
 
 #include <frontend/check/KeptValues.hpp>
@@ -163,13 +164,63 @@ void Lowerer::addCleanup(syntax::Pattern const& pattern,
         cleanup.push_back({ .local = locals.front(), .close = *close });
 }
 
+bool Lowerer::canHoldClosable(TypeId type)
+{
+    if (auto const known = _canHoldClosable.find(type); known != _canHoldClosable.end())
+        return known->second;
+
+    // Where a type was found. The variables of a declaration stand for the arguments, which are looked at
+    // where the type is used.
+    enum class Place : uint8_t
+    {
+        Use,
+        Declaration,
+    };
+    auto const search = [&] {
+        auto seen = std::set<std::pair<TypeId, Place>> {};
+        auto left = std::vector { std::pair { type, Place::Use } };
+        while (!left.empty())
+        {
+            auto const [next, place] = left.back();
+            left.pop_back();
+            if (!seen.emplace(next, place).second)
+                continue;
+            auto const& kind = _tree.types()[next];
+            if (std::holds_alternative<typedtree::TypeVariable>(kind) && place == Place::Use)
+                return true;
+            if (auto const* const function = std::get_if<typedtree::FunctionType>(&kind))
+            {
+                left.emplace_back(function->result, place); // It takes the parameter, but does not have it.
+                continue;
+            }
+            for (auto const part: typedtree::partsOf(kind))
+                left.emplace_back(part, place);
+            auto const* const named = std::get_if<typedtree::NamedType>(&kind);
+            if (named == nullptr)
+                continue;
+            auto const* const declaration = _tree.findTypeDecl(named->module, named->name);
+            if (declaration == nullptr || declaration->closedBy)
+                return true;
+            auto const add = [&](std::vector<typedtree::Field> const& fields) {
+                for (auto const& field: fields)
+                    left.emplace_back(field.type, Place::Declaration);
+            };
+            if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration->definition))
+                add(record->fields);
+            else if (auto const* const choice = std::get_if<typedtree::UnionDecl>(&declaration->definition))
+                for (auto const& each: choice->cases)
+                    add(each.fields);
+        }
+        return false;
+    };
+    return _canHoldClosable.emplace(type, search()).first->second;
+}
+
 bool Lowerer::belongsToName(syntax::Expr const& expr)
 {
-    // `None` is a name too, but not that of a value which something else closes. The same goes for numbers
-    // and texts.
+    // `None` is a name too, but not that of a value which something else closes.
     auto const* const target = targetOf(expr.id);
-    if ((target != nullptr && std::holds_alternative<CaseRef>(*target))
-        || typeAs<typedtree::PrimitiveType>(typeOf(expr)) != nullptr)
+    if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !canHoldClosable(typeOf(expr)))
         return false;
     auto const isPropertyRead = [&](Target const& name) {
         return isProperty(name, syntax::AccessorKind::Get);
