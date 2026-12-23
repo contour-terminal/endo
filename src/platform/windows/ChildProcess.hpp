@@ -5,6 +5,7 @@
 /// @brief What starting a process on Windows takes, for spawn and captureOutput.
 
 #if defined(_WIN32)
+    #include <core/WideString.hpp>
     #include <core/platform/Types.hpp>
 
     #include <algorithm>
@@ -18,6 +19,8 @@
     #include <vector>
 
     #include <windows.h>
+
+    #include <platform/windows/CommandLine.hpp>
 
 namespace endo::platform
 {
@@ -130,6 +133,34 @@ class ChildHandles
     auto result = std::wstring(static_cast<std::size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
     return result;
+}
+
+/// @param path The path of a file.
+/// @return The absolute path that Windows makes of it, for example `C:\x.bat` of `C:\x.bat\.`. One that
+///         begins with `\\?\` is taken literally and stays as it is, and so does one that Windows refuses.
+[[nodiscard]] inline std::wstring fullPathOf(std::wstring const& path)
+{
+    // The system would take the code point 0 for the end.
+    if (path.starts_with(LR"(\\?\)") || path.contains(L'\0'))
+        return path;
+    auto const size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+    auto result = std::wstring(size, L'\0');
+    auto const written = GetFullPathNameW(path.c_str(), size, result.data(), nullptr);
+    if (written == 0 || written >= size)
+        return path;
+    result.resize(written);
+    return result;
+}
+
+/// Decides under which name a program goes to buildCommandLine(). What Windows starts depends on the path
+/// that it makes of a name, so that is what has to be looked at to recognize a batch file.
+/// @param file The path of the program.
+/// @param program What its `argv[0]` is to be, unless it is a batch file.
+/// @return @p program, or for a batch file its absolute path. `cmd.exe` would look for a name elsewhere, too.
+[[nodiscard]] inline std::string commandLineName(std::wstring const& file, std::string_view program)
+{
+    auto fullPath = core::toUtf8(fullPathOf(file));
+    return isBatchFile(fullPath) ? fullPath : std::string { program };
 }
 
 /// @return The path of the system's own `cmd.exe`, whatever PATH and the working directory have.

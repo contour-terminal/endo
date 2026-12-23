@@ -29,7 +29,8 @@ struct CommandLine
     CommandLineReader reader = CommandLineReader::Program; ///< Which program has to be started.
 };
 
-/// @param program The path or name of a file.
+/// @param program The absolute path of a file, normalized by Windows, which also runs `C:\x.bat\.` as a batch
+///                file. This only looks at the end.
 /// @return Whether Windows takes it for a batch file. It ignores dots and spaces at the end of a name.
 [[nodiscard]] bool isBatchFile(std::string_view program);
 
