@@ -37,7 +37,7 @@
 ;; its descriptor says, and of that only the content. There can be several of one type, so do not compare their
 ;; identity.
 ;;
-;; A `ref` is a `$ref` with its content as an `eqref`.
+;; A `ref` is a `$ref` with its content as an `eqref`. A `lazy` is a `$lazy`, which `force` reads.
 ;;
 ;; Functions. A function value is a `$function`: the number of its parameters, as many as its definition has, and
 ;; its generic entry. What it captured follows in fields that only the entry knows. The generic entry takes the
@@ -100,13 +100,17 @@
     (type $unpack (func (param (ref $object)) (result (ref $values)))))
 
   ;; A mutable reference.
-  (type $ref (struct (field $content (mut eqref))))
+  (type $ref (struct
+    (field $content (mut eqref))
+    ;; While it is being printed, the number of the call of `to_text` that does so; new ones have 0.
+    (field $printed_by (mut i32))))
 
   ;; A function value.
   (type $function (sub (struct
     (field $arity i32)
     (field $code (ref func)))))
-  ;; Its generic entry, by the number of arguments.
+  ;; Its generic entry, by the number of arguments. Without any it is the body of a `lazy`.
+  (type $code_0 (func (param (ref $function)) (result eqref)))
   (type $code_1 (func (param (ref $function) eqref) (result eqref)))
   (type $code_2 (func (param (ref $function) eqref eqref) (result eqref)))
   (type $code_3 (func (param (ref $function) eqref eqref eqref) (result eqref)))
@@ -117,6 +121,12 @@
   (type $code_8 (func (param (ref $function) eqref eqref eqref eqref eqref eqref eqref eqref) (result eqref)))
   (type $arguments (array (mut eqref)))
   (type $code_many (func (param (ref $function) (ref $arguments)) (result eqref)))
+  ;; A value that is computed when it is first forced.
+  (type $lazy (struct
+    ;; Computes it: a function without parameters, which no program can call itself. Null once it has done so. Not the value tells that,
+    ;; as an empty list is null.
+    (field $body (mut (ref null $function)))
+    (field $value (mut eqref))))
   ;; A function that already has its first arguments.
   (type $partial (sub final $function (struct
     (field $arity i32)
@@ -435,6 +445,9 @@
   (global $t_true (ref $string) (array.new_fixed $string 4 (i32.const 116) (i32.const 114) (i32.const 117) (i32.const 101))) ;; true
   (global $t_false (ref $string) (array.new_fixed $string 5 (i32.const 102) (i32.const 97) (i32.const 108) (i32.const 115) (i32.const 101))) ;; false
   (global $t_unit (ref $string) (array.new_fixed $string 2 (i32.const 40) (i32.const 41))) ;; ()
+  (global $t_lazy (ref $string) (array.new_fixed $string 6 (i32.const 60) (i32.const 108) (i32.const 97) (i32.const 122) (i32.const 121) (i32.const 62))) ;; <lazy>
+  (global $t_ref (ref $string) (array.new_fixed $string 4 (i32.const 114) (i32.const 101) (i32.const 102) (i32.const 32))) ;; ref 
+  (global $t_open_ref (ref $string) (array.new_fixed $string 7 (i32.const 114) (i32.const 101) (i32.const 102) (i32.const 32) (i32.const 226) (i32.const 128) (i32.const 166))) ;; ref …
   (global $t_function (ref $string) ;; <function>
     (array.new_fixed $string 10
       (i32.const 60) (i32.const 102) (i32.const 117) (i32.const 110) (i32.const 99)
@@ -469,13 +482,18 @@
   (func $new_buffer (result (ref $buffer))
     (struct.new $buffer (array.new_default $string (i32.const 32)) (i32.const 0)))
   (func $append_text (param $buffer (ref $buffer)) (param $text (ref $string))
+    (call $append_part
+      (local.get $buffer) (local.get $text) (i32.const 0) (array.len (local.get $text))))
+  ;; Appends $count bytes of $text from $start on.
+  (func $append_part
+    (param $buffer (ref $buffer)) (param $text (ref $string)) (param $start i32) (param $count i32)
     (local $length i32) (local $needed i64) (local $larger (ref $string))
     (local.set $length (struct.get $buffer $length (local.get $buffer)))
     ;; In 64 bits, as this can be more than an array can have.
     (local.set $needed
       (i64.add
         (i64.extend_i32_u (local.get $length))
-        (i64.extend_i32_u (array.len (local.get $text)))))
+        (i64.extend_i32_u (local.get $count))))
     (if (i64.gt_u
           (local.get $needed)
           (i64.extend_i32_u (array.len (struct.get $buffer $text (local.get $buffer)))))
@@ -487,7 +505,7 @@
         (struct.set $buffer $text (local.get $buffer) (local.get $larger))))
     (array.copy $string $string
       (struct.get $buffer $text (local.get $buffer)) (local.get $length)
-      (local.get $text) (i32.const 0) (array.len (local.get $text)))
+      (local.get $text) (local.get $start) (local.get $count))
     (struct.set $buffer $length (local.get $buffer) (i32.wrap_i64 (local.get $needed))))
   (func $append_byte (param $buffer (ref $buffer)) (param $byte i32)
     (call $append_text (local.get $buffer) (array.new_fixed $string 1 (local.get $byte))))
@@ -519,9 +537,12 @@
           (br $next))))
     (call $append_byte (local.get $buffer) (i32.const 125))) ;; }
 
-  ;; $text in quotes and with escapes.
+  ;; $text in quotes and with escapes. What needs none is copied in one go. Counts for Ctrl-C with every escape
+  ;; and every 4096 bytes.
   (func $quoted (param $text (ref $string)) (result (ref $string))
     (local $buffer (ref $buffer)) (local $index i32) (local $byte i32) (local $escape i32)
+    ;; The first byte not written yet, and how many bytes the character that needs an escape has.
+    (local $start i32) (local $size i32)
     (local.set $buffer (struct.new $buffer
       (call $new_string
         (i64.add (i64.extend_i32_u (array.len (local.get $text))) (i64.const 2)))
@@ -530,36 +551,45 @@
     (block $end
       (loop $next
         (br_if $end (i32.eq (local.get $index) (array.len (local.get $text))))
+        (if (i32.eqz (i32.and (local.get $index) (i32.const 4095))) (then (call $count)))
         (local.set $byte (array.get_u $string (local.get $text) (local.get $index)))
-        (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (local.set $escape (i32.const 0))
+        (local.set $size (i32.const 0))
         (if (i32.or
               (i32.eq (local.get $byte) (i32.const 34)) (i32.eq (local.get $byte) (i32.const 92)))
-          (then (local.set $escape (local.get $byte))))
+          (then (local.set $escape (local.get $byte)) (local.set $size (i32.const 1))))
+        (if (i32.or
+              (i32.lt_u (local.get $byte) (i32.const 32)) (i32.eq (local.get $byte) (i32.const 127)))
+          (then (local.set $size (i32.const 1))))
         (if (i32.eq (local.get $byte) (i32.const 10)) (then (local.set $escape (i32.const 110)))) ;; n
         (if (i32.eq (local.get $byte) (i32.const 9)) (then (local.set $escape (i32.const 116)))) ;; t
         (if (i32.eq (local.get $byte) (i32.const 13)) (then (local.set $escape (i32.const 114)))) ;; r
-        (if (local.get $escape)
-          (then
-            (call $append_byte (local.get $buffer) (i32.const 92))
-            (call $append_byte (local.get $buffer) (local.get $escape))
-            (br $next)))
-        (if (i32.or
-              (i32.lt_u (local.get $byte) (i32.const 32)) (i32.eq (local.get $byte) (i32.const 127)))
-          (then
-            (call $append_code (local.get $buffer) (local.get $byte))
-            (br $next)))
         ;; U+0080 to U+009F are C2 80 to C2 9F. A string is valid UTF-8, so a byte follows.
         (if (i32.eq (local.get $byte) (i32.const 0xc2))
           (then
-            (if (i32.lt_u (array.get_u $string (local.get $text) (local.get $index)) (i32.const 0xa0))
-              (then
-                (call $append_code
-                  (local.get $buffer) (array.get_u $string (local.get $text) (local.get $index)))
-                (local.set $index (i32.add (local.get $index) (i32.const 1)))
-                (br $next)))))
-        (call $append_byte (local.get $buffer) (local.get $byte))
+            (local.set $byte
+              (array.get_u $string (local.get $text) (i32.add (local.get $index) (i32.const 1))))
+            (if (i32.lt_u (local.get $byte) (i32.const 0xa0))
+              (then (local.set $size (i32.const 2))))))
+        (if (i32.eqz (local.get $size))
+          (then
+            (local.set $index (i32.add (local.get $index) (i32.const 1)))
+            (br $next)))
+        (call $count)
+        (call $append_part
+          (local.get $buffer) (local.get $text) (local.get $start)
+          (i32.sub (local.get $index) (local.get $start)))
+        (if (local.get $escape)
+          (then
+            (call $append_byte (local.get $buffer) (i32.const 92))
+            (call $append_byte (local.get $buffer) (local.get $escape)))
+          (else (call $append_code (local.get $buffer) (local.get $byte))))
+        (local.set $index (i32.add (local.get $index) (local.get $size)))
+        (local.set $start (local.get $index))
         (br $next)))
+    (call $append_part
+      (local.get $buffer) (local.get $text) (local.get $start)
+      (i32.sub (local.get $index) (local.get $start)))
     (call $append_byte (local.get $buffer) (i32.const 34))
     (call $text_of (local.get $buffer)))
 
@@ -822,7 +852,8 @@
               (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $value))) (local.get $buffer))
             (i32.const 0)))))
     (if (ref.test (ref $function) (local.get $value)) (then (return (global.get $t_function))))
-    ;; Here is the place for `<Name>`, `<lazy>` and `<seq>`.
+    (if (ref.test (ref $lazy) (local.get $value)) (then (return (global.get $t_lazy))))
+    ;; Here is the place for `<Name>` and `<seq>`.
     (ref.null $string))
 
   ;; What is still to be printed, one after the other. This is the stack of $to_text: nothing here may
@@ -833,6 +864,7 @@
     ;; 1  a $string to be written as it is
     ;; 2  the elements of a list that follow others, and its end
     ;; 3  all elements of a list, and its end
+    ;; 4  a `$ref` whose content was printed
     (field $mode i32)
     (field $next (ref null $task))))
   (func $write_later (param $text (ref $string)) (param $next (ref null $task)) (result (ref $task))
@@ -897,19 +929,28 @@
         (br $next)))
     (local.get $tasks))
 
+  ;; How often `to_text` was called for a value with parts. A ref is marked with it instead of a flag, which
+  ;; would stay set if Ctrl-C ends the printing.
+  (global $prints (mut i32) (i32.const 0))
+
   ;; The built-in toText: any value as text, a string as it is.
   (func $to_text (export "to_text") (param $value eqref) (result (ref $string))
     (local $simple (ref null $string)) (local $buffer (ref $buffer)) (local $mode i32)
-    (local $tasks (ref null $task)) (local $cell (ref $cell))
+    (local $tasks (ref null $task)) (local $cell (ref $cell)) (local $ref (ref $ref))
     (if (ref.test (ref $string) (local.get $value))
       (then (return (ref.cast (ref $string) (local.get $value)))))
     (local.set $simple (call $simple_text (local.get $value)))
     (if (i32.eqz (ref.is_null (local.get $simple)))
       (then (return (ref.as_non_null (local.get $simple)))))
     (local.set $buffer (call $new_buffer))
+    (global.set $prints (i32.add (global.get $prints) (i32.const 1)))
     (loop $next
       (call $count)
       (block $done
+        (if (i32.eq (local.get $mode) (i32.const 4))
+          (then
+            (struct.set $ref $printed_by (ref.cast (ref $ref) (local.get $value)) (i32.const 0))
+            (br $done)))
         ;; The elements of a list.
         (if (i32.ge_u (local.get $mode) (i32.const 2))
           (then
@@ -952,6 +993,19 @@
           (then
             (call $append_text (local.get $buffer) (ref.as_non_null (local.get $simple)))
             (br $done)))
+        (if (ref.test (ref $ref) (local.get $value))
+          (then
+            (local.set $ref (ref.cast (ref $ref) (local.get $value)))
+            (if (i32.eq (struct.get $ref $printed_by (local.get $ref)) (global.get $prints))
+              (then
+                (call $append_text (local.get $buffer) (global.get $t_open_ref))
+                (br $done)))
+            (call $append_text (local.get $buffer) (global.get $t_ref))
+            (struct.set $ref $printed_by (local.get $ref) (global.get $prints))
+            (local.set $tasks
+              (struct.new $task (local.get $ref) (i32.const 4) (local.get $tasks)))
+            (local.set $value (struct.get $ref $content (local.get $ref)))
+            (br $next)))
         ;; This traps for a value of a kind that nobody has taught this module to print.
         (local.set $tasks
           (call $begin_object
@@ -1277,6 +1331,7 @@
           (i32.eq
             (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $left)))
             (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $right)))))))
+    ;; Here is the place for `bigint`.
     (select (i32.const 1) (i32.const 2) (ref.test (ref $unit) (local.get $left))))
 
   ;; Two values still to be compared. This is the stack of `equal_values`, which may not recurse either.
@@ -1382,6 +1437,7 @@
           (call $order_signed
             (i64.xor (call $integer_in (local.get $left)) (i64.const 0x8000000000000000))
             (i64.xor (call $integer_in (local.get $right)) (i64.const 0x8000000000000000))))))
+    ;; Here is the place for `bigint`.
     (call $order_signed (call $integer_in (local.get $left)) (call $integer_in (local.get $right))))
   (func $order_bits (param $less i32) (param $equal i32) (param $greater i32) (result i32)
     (i32.or
@@ -1398,6 +1454,19 @@
       (f64.lt (local.get $left) (local.get $right))
       (f64.eq (local.get $left) (local.get $right))
       (f64.gt (local.get $left) (local.get $right))))
+
+  ;; The built-in force: the value of $lazy, which is computed the first time. If that fails, the next call
+  ;; tries again.
+  (func (export "force") (param $lazy (ref $lazy)) (result eqref)
+    (local $body (ref $function))
+    (block $known
+      (local.set $body (br_on_null $known (struct.get $lazy $body (local.get $lazy))))
+      (struct.set $lazy $value (local.get $lazy)
+        (call_ref $code_0
+          (local.get $body)
+          (ref.cast (ref $code_0) (struct.get $function $code (local.get $body)))))
+      (struct.set $lazy $body (local.get $lazy) (ref.null $function)))
+    (struct.get $lazy $value (local.get $lazy)))
 
   ;; ---- For the host
 

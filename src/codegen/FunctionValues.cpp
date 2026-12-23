@@ -164,7 +164,9 @@ std::expected<KnownFunction, CompileError> knownFunction(ModuleContext& module,
                     .result = tree.expr(function.body).type,
                 };
             },
-            [](ImportRef const&) -> Known { return notSupported("functions of other modules as values"); },
+            [](ImportRef const&) -> Known {
+                throw BuilderMisuse { "a function of another module has a value there" };
+            },
             [&](BuiltinRef const& reference) -> Known {
                 auto const* const builtin = findBuiltin(reference.name);
                 auto const* const used = tree.findUsedFunction(reference);

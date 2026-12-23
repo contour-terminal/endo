@@ -45,6 +45,7 @@
 #include <isoline/binary/NameSection.hpp>
 #include <isoline/binary/Opcode.hpp>
 #include <runtime/Host.hpp>
+#include <runtime/ModuleOrder.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/TestTree.hpp>
@@ -713,7 +714,8 @@ TreeFile readTreeFile(fs::path const& path)
     return { .name = path.stem().string(), .tree = *std::move(tree), .expected = readExpectations(text) };
 }
 
-/// Compiles the trees at @p path, a file or a folder, and runs them in every setup.
+/// Compiles the trees at @p path, a file or a folder, and runs them in every setup. In a folder, the file
+/// `order` names them all; a module that others import runs before them, wherever it stands.
 void runTreeFiles(fs::path const& path)
 {
     auto files = std::vector<TreeFile> {};
@@ -731,7 +733,8 @@ void runTreeFiles(fs::path const& path)
         REQUIRE(std::ranges::distance(fs::directory_iterator { path }) == std::ssize(files) + 1);
     }
 
-    auto modules = std::vector<std::pair<CompiledModule, Expectations>> {};
+    auto modules = std::vector<CompiledModule> {};
+    auto expectations = std::vector<Expectations> {};
     for (auto& [name, tree, expected]: files)
     {
         INFO(name);
@@ -747,15 +750,21 @@ void runTreeFiles(fs::path const& path)
         CHECK_THAT(forgottenCountdowns(decodedModule(*module)), IsEmpty());
         CHECK(std::ranges::none_of(module->positions,
                                    [](SourcePosition const& it) { return it.range == SourceRange {}; }));
-        modules.emplace_back(*std::move(module), std::move(expected));
+        modules.push_back(*std::move(module));
+        expectations.push_back(std::move(expected));
     }
     if (modules.empty())
         return;
-    for (auto const& setup: modules.front().second.setups)
+    auto const order = runtime::initialisationOrder(modules);
+    INFO((order ? std::string {} : order.error()));
+    REQUIRE(order.has_value());
+    for (auto const& setup: expectations.front().setups)
     {
         auto& machine = machineFor(setup);
-        for (auto const& [module, expected]: modules)
+        for (auto const position: *order)
         {
+            auto const& module = modules[position];
+            auto const& expected = expectations[position];
             INFO(setup.name << ": " << module.file);
             machine.host.reset(expected.interrupts);
             auto const ending = machine.session->run(module);
@@ -821,6 +830,63 @@ TEST_CASE("Trees.programs_of_the_front_end")
         REQUIRE(module.has_value());
         for (auto const& setup: Setups)
             machineFor(setup).run(*module, { .output = output });
+    }
+}
+
+TEST_CASE("Trees.initialisation_order")
+{
+    auto const module = [](std::string const& name, std::vector<std::string> imports) {
+        return CompiledModule { .name = name, .file = name + ".endo", .imports = std::move(imports) };
+    };
+    auto const names = [](std::vector<CompiledModule> const& modules) {
+        auto const order = runtime::initialisationOrder(modules);
+        if (!order)
+            return order.error();
+        auto result = std::string {};
+        for (auto const position: *order)
+            result += modules[position].name;
+        return result;
+    };
+    // D is imported twice. B stands before C in A's import lines, whatever the order of the files is.
+    CHECK(names({ module("A", { "B", "C" }), module("C", { "D" }), module("D", {}), module("B", { "D" }) })
+          == "DBCA");
+    CHECK(names({ module("A", { "B" }) }) == "the module 'B' is missing, which 'A.endo' imports");
+    CHECK(names({ module("A", { "B" }), module("B", { "A" }) })
+          == "the module 'A' imports itself, through 'B.endo'");
+}
+
+TEST_CASE("Trees.a_hundred_modules")
+{
+    // Each has a value one larger than that of the module before it.
+    constexpr auto Count = 100;
+    auto modules = std::vector<CompiledModule> {};
+    for (auto const number: std::views::iota(0, Count))
+    {
+        auto program = Program { FileKind::Module, std::format("Hundred{}.endo", number) };
+        auto const value = program.value("value", program.i64);
+        auto initial = program.literal(I64, "0");
+        if (number > 0)
+        {
+            auto const before = std::format("Hundred{}", number - 1);
+            auto const import = ImportRef { .module = before, .name = "value" };
+            program.tree.useModule(before);
+            program.tree.useFunction(
+                { .target = import, .type = program.i64, .arity = 0, .generics = {}, .marks = {} });
+            initial =
+                program.arith(Add,
+                              program.node(ImportExpr { .target = import, .typeArguments = {} }, program.i64),
+                              program.literal(I64, "1"));
+        }
+        program.statements.push_back(program.init(value, initial));
+        if (number == Count - 1)
+            program.print(program.topLevel(value, program.i64));
+        modules.push_back(compiled(program));
+    }
+    for (auto const& setup: Setups)
+    {
+        INFO(setup.name);
+        for (auto const& module: modules)
+            machineFor(setup).run(module, { .output = &module == &modules.back() ? "99\n" : "" });
     }
 }
 

@@ -155,6 +155,10 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
         return Representation { .layout = Object,
                                 .value = refTo(module.runtimeType("ref")),
                                 .runtimeType = "ref" };
+    if (std::holds_alternative<typedtree::LazyType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("lazy")),
+                                .runtimeType = "lazy" };
     if (std::holds_alternative<typedtree::ListType>(type))
         return Representation { .layout = Object,
                                 .value = refOrNullTo(module.runtimeType("cell")),

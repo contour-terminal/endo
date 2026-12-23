@@ -1,0 +1,88 @@
+; A ref that is being printed further out prints as `ref …`. One that stands beside itself does not.
+; expect: ref 1
+; expect: ref ref "a"
+; expect: ref []
+; expect: (ref 1, ref 1)
+; expect: 1
+; expect: 7
+; expect: ref Some { value = 1; next = ref … }
+; expect: [ref Some { value = 1; next = ref … }]
+; expect: Some { value = 1; next = ref Some { value = 1; next = ref … } }
+(tree 2 "test.endo" script
+  (types
+    (0 i64)
+    (1 (named "" "Node"))
+    (2 (option 1))
+    (3 (ref 2))
+    (4 (var 0))
+    (5 (ref 4))
+    (6 (fun 4 4))
+    (7 (fun 5 6))
+    (8 unit)
+    (9 (ref 0))
+    (10 (fun 4 8))
+    (11 str)
+    (12 (ref 11))
+    (13 (ref 12))
+    (14 (list 0))
+    (15 (ref 14))
+    (16 (tuple 9 9))
+    (17 (list 3)))
+  (uses
+    (builtin "println" (type 10) (arity 1) (generics ())))
+  (record "" "Node" 0
+    (field "value" 0)
+    (field "next" 3))
+  (function 0 "swap" (type 7) (arity 2) (generics ()) (params (0 "r" 5) (1 "v" 4)) (captures) (notChecked)
+    (block 4 @1:1-1:9 (cleanup)
+      (let 2 "old" 8 @2:1-2:9
+        (readRef 4 @3:1-3:9
+          (local 0 5 @4:1-4:9)))
+      (writeRef 8 @5:1-5:9
+        (local 0 5 @6:1-6:9)
+        (local 1 4 @7:1-7:9))
+      (local 2 4 @8:1-8:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 8 @9:1-9:9 (typeArgs 9)
+      (newRef 9 @10:1-10:9
+        (int 1 0 @11:1-11:9)))
+    (callDirect (builtin "println") 8 @12:1-12:9 (typeArgs 13)
+      (newRef 13 @13:1-13:9
+        (newRef 12 @14:1-14:9
+          (string "a" 11 @15:1-15:9))))
+    (callDirect (builtin "println") 8 @16:1-16:9 (typeArgs 15)
+      (newRef 15 @17:1-17:9
+        (list 14 @18:1-18:9)))
+    (block 8 @19:1-19:9 (cleanup)
+      (let 0 "r" 8 @20:1-20:9
+        (newRef 9 @21:1-21:9
+          (int 1 0 @22:1-22:9)))
+      (callDirect (builtin "println") 8 @23:1-23:9 (typeArgs 16)
+        (tuple 16 @24:1-24:9
+          (local 0 9 @25:1-25:9)
+          (local 0 9 @26:1-26:9)))
+      (callDirect (builtin "println") 8 @27:1-27:9 (typeArgs 0)
+        (callDirect (topLevel 0) 0 @28:1-28:9 (typeArgs 0)
+          (local 0 9 @29:1-29:9)
+          (int 7 0 @30:1-30:9)))
+      (callDirect (builtin "println") 8 @31:1-31:9 (typeArgs 0)
+        (readRef 0 @32:1-32:9
+          (local 0 9 @33:1-33:9))))
+    (block 8 @34:1-34:9 (cleanup)
+      (let 1 "r" 8 @35:1-35:9
+        (newRef 3 @36:1-36:9
+          (case "None" 2 @37:1-37:9)))
+      (writeRef 8 @38:1-38:9
+        (local 1 3 @39:1-39:9)
+        (case "Some" 2 @40:1-40:9
+          (record ("value" "next") 1 @41:1-41:9
+            (int 1 0 @42:1-42:9)
+            (local 1 3 @43:1-43:9))))
+      (callDirect (builtin "println") 8 @44:1-44:9 (typeArgs 3)
+        (local 1 3 @45:1-45:9))
+      (callDirect (builtin "println") 8 @46:1-46:9 (typeArgs 17)
+        (list 17 @47:1-47:9
+          (local 1 3 @48:1-48:9)))
+      (callDirect (builtin "println") 8 @49:1-49:9 (typeArgs 2)
+        (readRef 2 @50:1-50:9
+          (local 1 3 @51:1-51:9))))))

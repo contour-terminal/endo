@@ -14,6 +14,8 @@ if(ENDO_TESTING)
         FunctionBuilder.hpp
         FunctionValues.cpp
         FunctionValues.hpp
+        Linking.cpp
+        Linking.hpp
         Lowering.cpp
         Lowering.hpp
         LoweringCleanup.cpp

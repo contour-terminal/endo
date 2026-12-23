@@ -20,6 +20,7 @@
 
 #include <codegen/Compiler.hpp>
 #include <codegen/FunctionValues.hpp>
+#include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Representation.hpp>
@@ -51,18 +52,6 @@ namespace
         CallTarget target;                 ///< The function in the module.
         FunctionBuilder* code;             ///< Its body.
     };
-
-    /// The WebAssembly type of a function.
-    wasm::FuncType signatureOf(std::span<Representation const> parameters, Representation const& result)
-    {
-        auto signature = wasm::FuncType {};
-        for (auto const& parameter: parameters)
-            if (parameter.layout != Layout::Nothing)
-                signature.params.push_back(parameter.value);
-        if (result.layout != Layout::Nothing)
-            signature.results.push_back(result.value);
-        return signature;
-    }
 
     /// Adds a top-level function to the module, without a body.
     /// @param module The module under construction.
@@ -243,6 +232,23 @@ namespace
             });
     }
 
+    /// Exports what other modules can import.
+    Lowered exportBindings(ModuleContext& module)
+    {
+        auto names = std::set<std::string_view> {};
+        for (auto const& [index, binding]: std::views::enumerate(module.tree().bindings()))
+        {
+            auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
+            // The tree's document does not say which of them another module would get.
+            if (!binding.isPrivate && !names.insert(binding.name).second)
+                return notSupported(
+                    std::format("a module that exports two bindings named '{}'", binding.name));
+            if (auto exported = exportBinding(module, id); !exported)
+                return exported;
+        }
+        return {};
+    }
+
     /// Writes all functions of the module.
     Lowered define(ModuleContext& module)
     {
@@ -275,6 +281,9 @@ namespace
         for (auto const& function: pending)
             if (auto defined = defineFunction(module, function); !defined)
                 return defined;
+        if (tree.kind() == typedtree::FileKind::Module)
+            if (auto exported = exportBindings(module); !exported)
+                return exported;
         return defineMain(module);
     }
 
@@ -284,6 +293,7 @@ namespace
         auto compiled = CompiledModule {
             .name = std::move(name),
             .file = tree.fileName(),
+            .imports = tree.usedModules() | std::ranges::to<std::vector>(),
             .bytes = wasm::encodeModule(builder.finish()),
             .positions = {},
             .localNames = {},

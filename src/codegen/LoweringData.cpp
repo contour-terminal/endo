@@ -584,6 +584,8 @@ namespace
     Lowered lowerNewRef(Lowering& lowering, Expr const& expr, NewRefExpr const& /*kind*/)
     {
         return lowering.lowerAs(expr.children[0], GenericRepresentation).transform([&] {
+            // It is not being printed.
+            lowering.code().constI32(0);
             lowering.code().emit(StructNew, lowering.module().runtimeType("ref"));
         });
     }

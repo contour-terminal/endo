@@ -1,0 +1,64 @@
+; Exports values and functions. Runs once, before both files that import it.
+; expect: Numbers
+(tree 2 "Numbers.endo" module
+  (types
+    (0 i64)
+    (1 unit)
+    (2 str)
+    (3 (fun 0 0))
+    (4 (fun 0 3))
+    (5 (fun 1 1))
+    (6 (var 0))
+    (7 (fun 6 1))
+    (8 (fun 3 3))
+    (9 (list 6))
+    (10 (fun 6 6))
+    (11 (fun 9 10))
+    (12 bool)
+    (13 (fun 12 2)))
+  (uses
+    (builtin "println" (type 7) (arity 1) (generics ())))
+  (value 0 "seed" mutable (type 0) (generics))
+  (value 1 "nothing" (type 1) (generics))
+  (value 2 "text" (type 2) (generics))
+  (function 3 "add" (type 4) (arity 2) (generics) (params (0 "a" 0) (1 "b" 0)) (captures) (notChecked)
+    (arith add 0 @1:1-1:9 (marks (0 overflow))
+      (local 0 0 @2:1-2:9)
+      (local 1 0 @3:1-3:9)))
+  (function 4 "bump" (type 5) (arity 1) (generics) (params (0 "u" 1)) (captures) (notChecked)
+    (block 1 @4:1-4:9 (cleanup)
+      (assign (topLevel 0) 1 @5:1-5:9
+        (arith add 0 @6:1-6:9 (marks (1 overflow))
+          (topLevel 0 0 @7:1-7:9 (typeArgs))
+          (int 1 0 @8:1-8:9)))
+      (callDirect (builtin "println") 1 @9:1-9:9 tail (typeArgs 0)
+        (topLevel 0 0 @10:1-10:9 (typeArgs)))))
+  (function 5 "apply" (type 8) (arity 2) (generics) (params (0 "f" 3) (1 "n" 0)) (captures) (notChecked)
+    (callIndirect 0 @11:1-11:9 tail
+      (local 0 3 @12:1-12:9)
+      (local 1 0 @13:1-13:9)))
+  (function 6 "headOr" (type 11) (arity 2) (generics ()) (params (0 "xs" 9) (1 "other" 6)) (captures) (notChecked)
+    (match 6 @14:1-14:9
+      (local 0 9 @15:1-15:9)
+      (arm
+        (cons 9 @16:1-16:9
+          (bind 2 "x" 6 @17:1-17:9)
+          (wildcard 9 @18:1-18:9))
+        (local 2 6 @19:1-19:9))
+      (arm
+        (wildcard 9 @20:1-20:9)
+        (local 1 6 @21:1-21:9))))
+  (function 7 "main" (type 13) (arity 1) (generics) (params (0 "b" 12)) (captures) (notChecked)
+    (if 2 @22:1-22:9
+      (local 0 12 @23:1-23:9)
+      (string "main" 2 @24:1-24:9)
+      (string "other" 2 @25:1-25:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @26:1-26:9 (typeArgs 2)
+      (string "Numbers" 2 @27:1-27:9))
+    (initTopLevel 0 1 @28:1-28:9
+      (int 1 0 @29:1-29:9))
+    (initTopLevel 1 1 @30:1-30:9
+      (unit 1 @31:1-31:9))
+    (initTopLevel 2 1 @32:1-32:9
+      (string "ü" 2 @33:1-33:9))))

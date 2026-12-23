@@ -21,6 +21,8 @@
 ; expect: false true
 ; expect: false
 ; expect: true
+; expect: false
+; expect: false
 (tree 2 "test.endo" script
   (types
     (0 i64)
@@ -45,7 +47,9 @@
     (19 (tuple 17 18))
     (20 i8)
     (21 u8)
-    (22 u64))
+    (22 u64)
+    (23 (option 2))
+    (24 (named "" "Q")))
   (uses
     (builtin "concat" (type 7) (arity 2) (generics))
     (builtin "println" (type 10) (arity 1) (generics ()))
@@ -57,6 +61,8 @@
     (case "A" (field "x" 0))
     (case "B" (field "x" 0))
     (case "C" (field "x" 0) (field "y" 2)))
+  (record "" "Q" 0
+    (field "v" 2))
   (function 0 "same" (type 5) (arity 2) (generics (comparable)) (params (0 "a" 1) (1 "b" 1)) (captures) (notChecked)
     (callDirect (builtin "concat") 3 @1:1-1:9 tail (typeArgs)
       (callDirect (builtin "toText") 3 @2:1-2:9 (typeArgs 8)
@@ -239,4 +245,20 @@
       (callDirect (builtin "println") 9 @178:1-178:9 (typeArgs 8)
         (compare ne 8 @179:1-179:9
           (local 0 12 @180:1-180:9)
-          (local 0 12 @181:1-181:9))))))
+          (local 0 12 @181:1-181:9))))
+    (block 9 @182:1-182:9 (cleanup)
+      (let 1 "x" 9 @183:1-183:9
+        (case "Some" 23 @184:1-184:9
+          (float nan 2 @185:1-185:9)))
+      (callDirect (builtin "println") 9 @186:1-186:9 (typeArgs 8)
+        (compare eq 8 @187:1-187:9
+          (local 1 23 @188:1-188:9)
+          (local 1 23 @189:1-189:9))))
+    (block 9 @190:1-190:9 (cleanup)
+      (let 2 "x" 9 @191:1-191:9
+        (record ("v") 24 @192:1-192:9
+          (float nan 2 @193:1-193:9)))
+      (callDirect (builtin "println") 9 @194:1-194:9 (typeArgs 8)
+        (compare eq 8 @195:1-195:9
+          (local 2 24 @196:1-196:9)
+          (local 2 24 @197:1-197:9))))))

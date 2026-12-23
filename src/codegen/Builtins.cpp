@@ -23,6 +23,7 @@ namespace
         { .name = "codepoint_length", .home = RuntimeModule, .import = "codepoint_length", .marks = {} },
         { .name = "concat", .home = InPlace, .import = {}, .marks = {} },
         { .name = "exit", .home = RuntimeModule, .import = "exit_with", .marks = {} },
+        { .name = "force", .home = RuntimeModule, .import = "force", .marks = {} },
         { .name = "length", .home = RuntimeModule, .import = "length", .marks = {} },
         { .name = "println", .home = RuntimeModule, .import = "println", .marks = {} },
         { .name = "range", .home = InPlace, .import = {}, .marks = {} },

@@ -17,6 +17,7 @@
 
 #include <codegen/Builtins.hpp>
 #include <codegen/FunctionValues.hpp>
+#include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 
 namespace endo::codegen
@@ -51,28 +52,6 @@ namespace
         });
     }
 
-    /// How a built-in with the declaration @p used, implemented by @p function, is called.
-    std::expected<CallTarget, CompileError> targetOf(ModuleContext& module,
-                                                     UsedFunction const& used,
-                                                     FunctionRef function)
-    {
-        auto target = CallTarget { .function = function, .parameters = {}, .result = {} };
-        auto type = used.type;
-        for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, used.arity))
-        {
-            auto const& curried = std::get<FunctionType>(module.tree().types()[type]);
-            auto parameter = representationOf(module, curried.parameter);
-            if (!parameter)
-                return std::unexpected { std::move(parameter).error() };
-            target.parameters.push_back(*parameter);
-            type = curried.result;
-        }
-        return representationOf(module, type).transform([&](Representation const& result) {
-            target.result = result;
-            return std::move(target);
-        });
-    }
-
     Lowered lowerBuiltinCall(Lowering& lowering,
                              Expr const& expr,
                              CallPosition position,
@@ -89,24 +68,32 @@ namespace
 
         if (builtin->home == BuiltinHome::InPlace)
             return builtinInPlace(builtin->name)(lowering, expr);
-        return targetOf(module, *used, module.runtimeFunction(builtin->import))
-            .and_then([&](CallTarget const& target) { return lowerCall(lowering, expr, position, target); });
+        return signatureOf(module, *used).and_then([&](CallTarget target) {
+            target.function = module.runtimeFunction(builtin->import);
+            return lowerCall(lowering, expr, position, target);
+        });
     }
 
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr, CallDirectExpr const& call)
     {
-        return std::visit(
-            core::Overloaded {
-                [&](TopLevelRef const& target) {
-                    return lowerCall(
-                        lowering, expr, call.position, lowering.module().function(target.binding));
-                },
-                [&](ImportRef const&) { return Lowered { notSupported("calls of imported functions") }; },
-                [&](BuiltinRef const& target) {
-                    return lowerBuiltinCall(lowering, expr, call.position, target);
-                },
-            },
-            call.target);
+        return std::visit(core::Overloaded {
+                              [&](TopLevelRef const& target) {
+                                  return lowerCall(lowering,
+                                                   expr,
+                                                   call.position,
+                                                   lowering.module().function(target.binding));
+                              },
+                              [&](ImportRef const& target) {
+                                  return importFunction(lowering.module(), target, call.position)
+                                      .and_then([&](CallTarget const& imported) {
+                                          return lowerCall(lowering, expr, call.position, imported);
+                                      });
+                              },
+                              [&](BuiltinRef const& target) {
+                                  return lowerBuiltinCall(lowering, expr, call.position, target);
+                              },
+                          },
+                          call.target);
     }
 
     // ---- Calls of function values
@@ -175,6 +162,20 @@ namespace
     Lowered lowerBuiltin(Lowering& lowering, Expr const& expr, BuiltinExpr const& builtin)
     {
         return pushFunctionValue(lowering, builtin.target, {}, expr);
+    }
+
+    Lowered lowerImport(Lowering& lowering, Expr const& expr, ImportExpr const& import)
+    {
+        auto& module = lowering.module();
+        auto const* const used = module.tree().findUsedFunction(import.target);
+        if (used != nullptr && used->arity > 0)
+            return pushFunctionValue(lowering, import.target, {}, expr);
+        return importValue(module, import.target).and_then([&](LocalStorage const& storage) {
+            return representationOf(module, expr.type).transform([&](Representation const& wanted) {
+                storage.read(lowering.code());
+                changeRepresentation(module, lowering.code(), storage.representation(), wanted);
+            });
+        });
     }
 
     Lowered lowerPartial(Lowering& lowering, Expr const& expr, PartialExpr const& partial)
@@ -362,6 +363,25 @@ namespace
             .transform([&](Closure const& closure) { pushClosure(lowering, closure); });
     }
 
+    /// Lowers a `lazy`: its body becomes a function without parameters.
+    Lowered lowerLazy(Lowering& lowering, Expr const& expr, LazyExpr const& lazy)
+    {
+        auto& module = lowering.module();
+        auto const function = Expr {
+            .kind = LambdaExpr { .params = {}, .captures = lazy.captures, .notChecked = {} },
+            .type = expr.type,
+            .range = expr.range,
+            .children = expr.children,
+            .marks = {},
+        };
+        return compileLambda(lowering, function, std::format("{}#lazy", lowering.code().name()), {})
+            .transform([&](Closure const& closure) {
+                pushClosure(lowering, closure);
+                lowering.code().emit(RefNull, GenericValue);
+                lowering.code().emit(StructNew, module.runtimeType("lazy"));
+            });
+    }
+
     Lowered lowerLetRec(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
     {
         auto& code = lowering.code();
@@ -404,9 +424,14 @@ namespace
     }
 
     constexpr auto Rules = std::array {
-        rule<CallDirectExpr, lowerCallDirect>(), rule<CallIndirectExpr, lowerCallIndirect>(),
-        rule<BuiltinExpr, lowerBuiltin>(),       rule<PartialExpr, lowerPartial>(),
-        rule<LambdaExpr, lowerLambda>(),         rule<LetRecExpr, lowerLetRec>(),
+        rule<CallDirectExpr, lowerCallDirect>(),
+        rule<CallIndirectExpr, lowerCallIndirect>(),
+        rule<BuiltinExpr, lowerBuiltin>(),
+        rule<PartialExpr, lowerPartial>(),
+        rule<LambdaExpr, lowerLambda>(),
+        rule<LetRecExpr, lowerLetRec>(),
+        rule<LazyExpr, lowerLazy>(),
+        rule<ImportExpr, lowerImport>(),
     };
 } // namespace
 
@@ -416,6 +441,11 @@ Lowered pushFunctionValue(Lowering& lowering,
                           Expr const& expr)
 {
     auto& module = lowering.module();
+    if (auto const* const import = std::get_if<ImportRef>(&target))
+    {
+        lowering.code().emit(GlobalGet, importFunctionValue(module, *import));
+        return {};
+    }
     return knownFunction(module, target, std::move(arguments), expr.type)
         .and_then(
             [&](KnownFunction const& function) { return module.functionValues().of(function, expr.range); })
