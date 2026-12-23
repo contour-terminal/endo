@@ -4,6 +4,8 @@
 add_library(endo-ide STATIC
     Completion.hpp
     Completion.cpp
+    CompletionSpot.hpp
+    CompletionSpot.cpp
     Definition.hpp
     Definition.cpp
     Documentation.hpp
@@ -25,6 +27,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-ide
         test_main.cpp
         Completion_test.cpp
+        CompletionSpot_test.cpp
         Hover_test.cpp
     )
     target_link_libraries(test-endo-ide endo-ide core::testing Catch2::Catch2)

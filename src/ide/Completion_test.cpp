@@ -84,7 +84,7 @@ TEST_CASE("Completion: names that are visible", "[ide][completion]")
 TEST_CASE("Completion: a candidate has its type, and the word is what it replaces", "[ide][completion]")
 {
     auto const result = completed("let add a b = a + b\nlet x = ad^d 1 2");
-    CHECK(result.word == SourceRange { .line = 2, .column = 9, .endLine = 2, .endColumn = 12 });
+    CHECK(result.spot.replaced == SourceRange { .line = 2, .column = 9, .endLine = 2, .endColumn = 12 });
     auto const add = std::ranges::find(result.candidates, "add", &Candidate::text);
     REQUIRE(add != result.candidates.end());
     CHECK(add->type == "i64 -> i64 -> i64");
@@ -92,7 +92,7 @@ TEST_CASE("Completion: a candidate has its type, and the word is what it replace
     auto const println = std::ranges::find(result.candidates, "println", &Candidate::text);
     REQUIRE(println != result.candidates.end());
     CHECK(println->builtin == "println");
-    CHECK(completed("let x = ^").word
+    CHECK(completed("let x = ^").spot.replaced
           == SourceRange { .line = 1, .column = 9, .endLine = 1, .endColumn = 9 });
 }
 
@@ -195,47 +195,12 @@ TEST_CASE("Completion: fields in braces", "[ide][completion]")
 
 TEST_CASE("Completion: in a command", "[ide][completion]")
 {
-    auto const program = completed("& ec^");
-    REQUIRE(program.command);
-    CHECK(program.command->part == CommandPart::Program);
-    CHECK(program.command->text == "ec");
-    CHECK(std::ranges::contains(program.candidates, "echo", &Candidate::text));
-    CHECK(completed("& ^").command);
-    // A value in a command is an expression.
-    auto const value = completed("let a = 1\n& echo (^)");
-    CHECK_FALSE(value.command);
-    CHECK(std::ranges::contains(value.candidates, "a", &Candidate::text));
-}
-
-TEST_CASE("Completion: the argument of a command", "[ide][completion]")
-{
-    // The program, the number of the argument, its text in front of the cursor, and its columns.
-    auto const placeAt = [](std::string_view text) {
-        auto const result = completed(text);
-        CHECK(result.candidates.empty());
-        if (!result.command)
-            return std::string { "nothing" };
-        auto const& place = *result.command;
-        return std::format("{} {}{} '{}' {}-{}",
-                           place.program,
-                           place.part == CommandPart::File ? "file " : "",
-                           place.argument,
-                           place.text,
-                           place.range.column,
-                           place.range.endColumn);
-    };
-    CHECK(placeAt("& git log ^") == "git 2 '' 11-11");
-    CHECK(placeAt("& git log ^ --all") == "git 2 '' 11-11");
-    CHECK(placeAt("& ls | grep a^") == "grep 1 'a' 13-14");
-    CHECK(placeAt("& cat src/ma^") == "cat 1 'src/ma' 7-13");
-    CHECK(placeAt("& cat src/ma^in.cpp next") == "cat 1 'src/ma' 7-19");
-    CHECK(placeAt("& cat 2024^") == "cat 1 '2024' 7-11");
-    CHECK(placeAt("& tar xf 1.^") == "tar 2 '1.' 10-12");
-    CHECK(placeAt("& cat \"my fi^\"") == "cat 1 '\"my fi' 7-14");
-    CHECK(placeAt("& cat ~/a^") == "cat 1 '~/a' 7-10");
-    CHECK(placeAt("& ls --al^") == "ls 1 '--al' 6-10");
-    CHECK(placeAt("& sort < in^") == "sort file 0 'in' 10-12");
-    CHECK(placeAt("& sort a > ou^t b") == "sort file 0 'ou' 12-15");
+    CHECK(offers("& ec^", "echo"));
+    CHECK(offers("& ^", "echo"));
+    CHECK_FALSE(offers("let a = 1\n& ^", "a"));
+    // Its arguments are for the caller, but a value in it is an expression.
+    CHECK(namesAt("let a = 1\n& echo ^").empty());
+    CHECK(offers("let a = 1\n& echo (^)", "a"));
 }
 
 TEST_CASE("Completion: modules around the place", "[ide][completion]")
@@ -280,8 +245,8 @@ TEST_CASE("Completion: every place in a source gives a result", "[ide][completio
             auto const result =
                 completionsAt(workspace.analyzer(), Catalogue::builtIn(), "/p/t.endo", lines, position);
             CAPTURE(source, length);
-            CHECK(startOf(result.word) <= position);
-            CHECK(position <= endOf(result.word));
+            CHECK(startOf(result.spot.replaced) <= position);
+            CHECK(position <= endOf(result.spot.replaced));
             CHECK(std::ranges::none_of(result.candidates, &std::string::empty, &Candidate::text));
         }
 }
