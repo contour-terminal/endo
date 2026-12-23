@@ -144,9 +144,11 @@ val Command.endLine : str -> str
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
 /// Entries that disappear meanwhile are left out.
 ///
-/// If the last part of the path has `*`, `?` or `[` in it, the entries of the directory in front of it whose
-/// names match; an empty list if none does. An `Error` if that directory is missing or cannot be read. In
-/// the other parts of a path, these signs are ordinary characters.
+/// If the last part of the path has `*`, `?` or `[…]` in it, the entries of the directory in front of it
+/// whose names match; an empty list if none does. An `Error` if that directory is missing or cannot be read.
+/// In the other parts of a path, these signs are ordinary characters. A `\` makes the next character
+/// ordinary, as `Command.quote` writes it, on Windows only in front of `*`, `?`, `[`, `]` and `\`, and not at
+/// all in a network path as it is written, such as `\\server\share\*.txt`.
 val ls : str -> result<list<FileInfo>, str> uses fs.read
 
 /// Asks a process to end: its number. On Windows it ends at once. An `Error` if there is no such process, if
