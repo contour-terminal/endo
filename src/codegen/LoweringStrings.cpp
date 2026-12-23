@@ -140,7 +140,16 @@ namespace
         return {};
     }
 
+    Lowered lowerByteLength(Lowering& lowering, Expr const& expr)
+    {
+        return lowering.lowerAll(expr.children).transform([&] {
+            lowering.code().emit(ArrayLen);
+            lowering.code().emit(I64ExtendI32U);
+        });
+    }
+
     constexpr auto BuiltinRules = std::to_array<BuiltinRule>({
+        { .name = "byte_length", .lower = lowerByteLength },
         { .name = "concat", .lower = lowerConcat },
     });
 

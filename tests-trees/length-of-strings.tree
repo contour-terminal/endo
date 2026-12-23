@@ -1,0 +1,68 @@
+; The length of a string in Unicode characters and in bytes of UTF-8.
+; expect: 3
+; expect: 9
+; expect: 0
+; expect: 0
+; expect: 3
+; expect: 3
+; expect: 5
+; expect: 5
+; expect: 1
+(tree 1 "test.endo" script
+  (types
+    (0 str)
+    (1 i64)
+    (2 (fun 0 1))
+    (3 unit)
+    (4 (var 0))
+    (5 (fun 4 3))
+    (6 (fun 0 0))
+    (7 (fun 0 6))
+    (8 (fun 4 0)))
+  (uses
+    (builtin "codepoint_length" (type 2) (arity 1) (generics))
+    (builtin "println" (type 5) (arity 1) (generics ()))
+    (builtin "byte_length" (type 2) (arity 1) (generics))
+    (builtin "concat" (type 7) (arity 2) (generics))
+    (builtin "toText" (type 8) (arity 1) (generics ())))
+  (function 0 "size" (type 2) (arity 1) (generics) (params (0 "s" 0)) (captures) (notChecked)
+    (callDirect (builtin "codepoint_length") 1 @2:1-2:9 tail (typeArgs)
+      (local 0 0 @1:1-1:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 3 @5:1-5:9 (typeArgs 1)
+      (callDirect (builtin "codepoint_length") 1 @4:1-4:9 (typeArgs)
+        (string "ü€😀" 0 @3:1-3:9)))
+    (callDirect (builtin "println") 3 @8:1-8:9 (typeArgs 1)
+      (callDirect (builtin "byte_length") 1 @7:1-7:9 (typeArgs)
+        (string "ü€😀" 0 @6:1-6:9)))
+    (callDirect (builtin "println") 3 @11:1-11:9 (typeArgs 1)
+      (callDirect (builtin "codepoint_length") 1 @10:1-10:9 (typeArgs)
+        (string "" 0 @9:1-9:9)))
+    (callDirect (builtin "println") 3 @14:1-14:9 (typeArgs 1)
+      (callDirect (builtin "byte_length") 1 @13:1-13:9 (typeArgs)
+        (string "" 0 @12:1-12:9)))
+    (callDirect (builtin "println") 3 @17:1-17:9 (typeArgs 1)
+      (callDirect (builtin "codepoint_length") 1 @16:1-16:9 (typeArgs)
+        (string "abc" 0 @15:1-15:9)))
+    (callDirect (builtin "println") 3 @20:1-20:9 (typeArgs 1)
+      (callDirect (builtin "byte_length") 1 @19:1-19:9 (typeArgs)
+        (string "abc" 0 @18:1-18:9)))
+    (forRange 0 "i" 3 @36:1-36:9
+      (int 1 1 @21:1-21:9)
+      (int 1 1 @22:1-22:9)
+      (int 2 1 @23:1-23:9)
+      (callDirect (builtin "println") 3 @35:1-35:9 (typeArgs 1)
+        (arith add 1 @34:1-34:9 (marks (0 overflow))
+          (callDirect (builtin "codepoint_length") 1 @28:1-28:9 (typeArgs)
+            (callDirect (builtin "concat") 0 @27:1-27:9 (typeArgs)
+              (string "ü" 0 @24:1-24:9)
+              (callDirect (builtin "toText") 0 @26:1-26:9 (typeArgs 1)
+                (local 0 1 @25:1-25:9))))
+          (callDirect (builtin "byte_length") 1 @33:1-33:9 (typeArgs)
+            (callDirect (builtin "concat") 0 @32:1-32:9 (typeArgs)
+              (string "ü" 0 @29:1-29:9)
+              (callDirect (builtin "toText") 0 @31:1-31:9 (typeArgs 1)
+                (local 0 1 @30:1-30:9)))))))
+    (callDirect (builtin "println") 3 @39:1-39:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @38:1-38:9 (typeArgs)
+        (string "é" 0 @37:1-37:9)))))

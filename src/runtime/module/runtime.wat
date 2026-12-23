@@ -316,6 +316,23 @@
           (array.get_u $string (local.get $right) (local.get $index)))))
     (i32.const 0))
 
+  ;; The built-in codepoint_length: how many Unicode code points $text has.
+  (func (export "codepoint_length") (param $text (ref $string)) (result i64)
+    (local $index i32) (local $count i32)
+    (local.set $index (array.len (local.get $text)))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $index)))
+        (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+        ;; Every byte but those of the form 10xxxxxx starts one.
+        (local.set $count
+          (i32.add (local.get $count)
+            (i32.ne
+              (i32.and (array.get_u $string (local.get $text) (local.get $index)) (i32.const 0xc0))
+              (i32.const 0x80))))
+        (br $next)))
+    (i64.extend_i32_u (local.get $count)))
+
   ;; The built-in toText: any value as text, a string as it is.
   (func $to_text (export "to_text") (param $value eqref) (result (ref $string))
     (local $buffer (ref $string))
