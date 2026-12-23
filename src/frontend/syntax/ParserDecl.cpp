@@ -152,6 +152,8 @@ ExprPtr Parser::parseModuleBody(Opening const& opening)
 /// Reads definitions that begin a line in the column of the current token, and goes on behind mistakes.
 ExprPtr Parser::parseMembers()
 {
+    // One level more than for other statements: a module in another one is two levels below it.
+    auto const nesting = Nesting { *this };
     auto const scope = LayoutScope { *this, blockLayout() };
     auto const placeholders = _placeholders;
     auto const start = peek().range;
@@ -172,13 +174,15 @@ ExprPtr Parser::parseMembers()
                       Block { .style = BlockStyle::Layout, .statements = std::move(statements) });
 }
 
-/// @return Whether the current token begins a line further left than the members of the current module.
+/// @return Whether the current token begins a line that ends the current module: one in the column of a
+///         statement around it, or further left. A line between the two columns is a mistake in the module.
 bool Parser::isBehindModule() const noexcept
 {
-    return _memberColumns.size() > 1 && peek().isFirstOnLine && peek().layoutColumn < _memberColumns.back();
+    auto const count = _memberColumns.size();
+    return count > 1 && peek().isFirstOnLine && peek().layoutColumn <= _memberColumns[count - 2];
 }
 
-/// Reports a statement in a module that is no definition.
+/// Fails if a statement in a module is no definition.
 void Parser::failOtherStatement(Stmt const& statement)
 {
     auto const isDefinition =

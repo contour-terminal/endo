@@ -755,6 +755,35 @@ TEST_CASE("A clause where none may stand is an error", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("A clause on a line of its own never gets lost", "[frontend][parser]")
+{
+    // Wherever the line is put into a program, it is read as a clause, or it is an error.
+    auto const word = GENERATE(std::string_view { "uses" }, "requires", "ensures", "invariant", "decreases");
+    auto const column = GENERATE(std::size_t { 0 }, 2, 4, 8, 12, 16);
+    auto const operand = GENERATE(std::string_view { " qq" }, " -qq", "\n                  qq");
+    auto const clause = std::format("{}{}{}\n", std::string(column, ' '), word, operand);
+    auto const printed = std::format("({} {}", word, operand.contains('-') ? "(- qq)" : "qq");
+    for (auto const program: Programs)
+    {
+        auto lineStart = std::size_t { 0 };
+        while (lineStart < program.size())
+        {
+            auto source = std::string { program };
+            source.insert(lineStart, clause);
+            auto const result = parsed(source);
+            auto const text = print(result.file);
+            // In a comment, it is just text.
+            if (result.diagnostics.empty() && text.contains(word) && !text.contains(printed))
+            {
+                CAPTURE(source, text);
+                FAIL_CHECK("the clause got lost");
+            }
+            lineStart = program.find('\n', lineStart) + 1;
+        }
+    }
+    SUCCEED();
+}
+
 TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
@@ -831,6 +860,8 @@ TEST_CASE("The parser goes on after an error in a module", "[frontend][parser]")
                  "let f x = 1\n          ensures x",
                  "let f x =\n            match x with\n            | 1 = 2\n            | 3 -> 4",
                  "type T = i64",
+                 "let f x = 1\n      ensures x",
+                 "let f x = 1\n      f x",
                  "print 1",
                  "import Math )",
                  "module C =\n            let = 1");
