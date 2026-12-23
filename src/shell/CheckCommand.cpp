@@ -342,7 +342,7 @@ namespace
     /// @return Whether the entry is about something that has no typed tree yet, so that it cannot run.
     [[nodiscard]] bool isNotSupported(NotChecked const& entry)
     {
-        return entry.what.starts_with(frontend::NotLoweredPrefix);
+        return entry.kind == frontend::NotCheckedKind::NotSupported;
     }
 
     /// @param entry One for which isNotSupported() is true.
@@ -502,6 +502,8 @@ namespace
         {
             return _source.canonical(path);
         }
+
+        void forgetFiles() override { _source.forgetFiles(); }
 
         /// @param isChecked Tells of the canonical path of a module whether there is a result for it.
         /// @return The files that import a module without one: it is missing, cannot be read, or its name is
