@@ -1,0 +1,9 @@
+# description: Selective open with nonexistent name reports error
+# expect-error:
+# mode: check
+
+module Math =
+    let square (x: bigint): bigint = x * x
+
+
+open Math with (nonexistent)

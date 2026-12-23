@@ -1,0 +1,5 @@
+# description: let export private is a parser error
+# expect-error:
+# mode: check
+
+let export private x = 1
