@@ -47,15 +47,17 @@ namespace
     {
         ProcessId id = core::platform::InvalidProcessId; ///< Invalid if the stage has none.
         int stopSignal = 0;                              ///< What it is stopped by; 0 if it runs.
+        std::size_t look = 0; ///< The JobProgress::wantedLook that was the last one when it was looked at.
     };
 
     /// What a job shares with the threads that wait for its processes. They can live longer than all else.
     struct JobProgress
     {
-        std::mutex mutex;                                   ///< Guards what follows.
-        std::condition_variable hasChanged;                 ///< Something has started, stopped or ended.
-        bool isStarted = false;                             ///< Whether the processes are known.
-        std::size_t changes = 0;                            ///< Counts what has stopped or ended.
+        std::mutex mutex;                   ///< Guards what follows.
+        std::condition_variable hasChanged; ///< Something has started, stopped or ended.
+        bool isStarted = false;             ///< Whether the processes are known.
+        std::size_t changes = 0;            ///< Counts what has stopped or ended.
+        std::size_t wantedLook = 0; ///< Counts who wants to know at once whether stopped processes go on.
         std::vector<StageProcess> processes;                ///< By their stages.
         std::vector<std::optional<Ending>> endings;         ///< By their stages, of those that have ended.
         ProcessId group = core::platform::InvalidProcessId; ///< Invalid if no process has started.
@@ -83,6 +85,15 @@ namespace
                 if (process.stopSignal != 0)
                     return JobState::Stopped;
             return JobState::Running;
+        }
+
+        /// @param wanted A value of wantedLook.
+        /// @return Whether a process was still stopped when it was looked at after that.
+        [[nodiscard]] bool isStoppedSince(std::size_t wanted) const
+        {
+            return std::ranges::any_of(living(), [&](StageProcess const& process) {
+                return process.stopSignal != 0 && process.look >= wanted;
+            });
         }
 
         /// @return Whether no process runs.
@@ -154,17 +165,20 @@ namespace
         auto const process = job.processes[index].id;
         while (process != core::platform::InvalidProcessId && !job.endings[index])
         {
-            auto const isRunning = [&] {
-                return job.processes[index].stopSignal == 0;
-            };
+            auto& stage = job.processes[index];
             // Somebody else can let a stopped process go on, which only a repeated look tells everywhere.
-            auto const flags = job.hasChanged.wait_for(lock, ContinueInterval, isRunning)
+            job.hasChanged.wait_for(
+                lock, ContinueInterval, [&] { return stage.stopSignal == 0 || stage.look < job.wantedLook; });
+            auto const flags = stage.stopSignal == 0
                                    ? platform::WaitFlags { platform::WaitFlag::Untraced }
                                    : platform::WaitFlags { platform::WaitFlag::Untraced }
                                          | platform::WaitFlag::Continued | platform::WaitFlag::NoHang;
+            auto const look = job.wantedLook;
             lock.unlock();
             auto const result = job.manager->wait(process, flags);
             lock.lock();
+            if (std::exchange(stage.look, look) != look)
+                job.hasChanged.notify_all();
             if (result && result->running)
                 continue;
             if (result && result->stopped)
@@ -478,21 +492,22 @@ Jobs::Outcome Jobs::await(Job const& job, InterruptSource const& interrupts) con
 {
     auto& progress = *job.progress;
     auto lock = std::unique_lock { progress.mutex };
+    // `kill %1` right before this can have let the job go on, so what is known of a stop may be out of date.
+    auto const look = ++progress.wantedLook;
+    progress.hasChanged.notify_all();
+    auto const isOver = [&] {
+        return progress.state() == JobState::Ended || progress.isStoppedSince(look);
+    };
     while (true)
     {
-        switch (progress.state())
-        {
-            case JobState::Ended: return Outcome::Ended;
-            case JobState::Stopped: return Outcome::Stopped;
-            case JobState::Running: break;
-        }
+        if (isOver())
+            return progress.state() == JobState::Ended ? Outcome::Ended : Outcome::Stopped;
         lock.unlock();
         auto const press = interrupts.take();
         lock.lock();
         if (press != Interrupt::None)
             return press == Interrupt::Abandon ? Outcome::Abandoned : Outcome::Interrupted;
-        progress.hasChanged.wait_for(
-            lock, InterruptInterval, [&] { return progress.state() != JobState::Running; });
+        progress.hasChanged.wait_for(lock, InterruptInterval, isOver);
     }
 }
 

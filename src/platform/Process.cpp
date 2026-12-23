@@ -89,9 +89,13 @@ namespace
     [[nodiscard]] bool hasSilentlyContinued([[maybe_unused]] core::platform::ProcessId pid)
     {
     #if defined(__APPLE__)
-        auto info = proc_bsdinfo {};
-        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)
-               && info.pbi_status != SSTOP;
+        // This kind of question is also answered for processes of other users, such as those under `sudo`.
+        auto info = proc_bsdshortinfo {};
+        errno = 0;
+        if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info)) == sizeof(info))
+            return info.pbsi_status != SSTOP;
+        // One that is about to end is not in the list any more.
+        return errno == ESRCH;
     #else
         return false;
     #endif

@@ -13,6 +13,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 #include <commands/TestServices.hpp>
 #include <platform/Pipe.hpp>
@@ -290,6 +291,27 @@ TEST_CASE("commands.Jobs.continuedInBackground")
         terminal.run(line, "[1]+ running P ready-wait 6000; ");
         terminal.run("kill %1", "ok: ");
         terminal.run("wait 1", std::format("143: '{}' was ended by signal 15", ENDO_TEST_PROGRAM));
+    }
+}
+
+TEST_CASE("commands.Jobs.waitRightAfterKill")
+{
+    // Both lines are there at once, so endo has not noticed yet that the job goes on.
+    auto terminal = Terminal {};
+    for (auto const& [line, result]:
+         { std::pair { std::string { "kill %1" },
+                       std::format("143: '{}' was ended by signal 15", ENDO_TEST_PROGRAM) },
+           std::pair { std::format("kill -{} %1", SIGCONT), std::string { "ok: " } } })
+    {
+        terminal.type("P ready-wait 1500\n");
+        terminal.expect("\nready");
+        terminal.type(CtrlZ);
+        terminal.expect("=> " + stopped("P ready-wait 1500"));
+        terminal.expect("$ ");
+        terminal.type(std::format("{}\nwait 1\n", line));
+        terminal.expect("=> ok: ");
+        terminal.expect("=> " + result);
+        terminal.expect("$ ");
     }
 }
 
