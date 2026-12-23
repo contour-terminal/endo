@@ -159,6 +159,8 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             [&](BuiltinRef const& ref) {
                 if (ref.name == "ref")
                     return known(CallKind::NewRef, 1);
+                if (auto const* const shell = findShellProperty(ref.name))
+                    return applicationOfValue(property(*shell, type, std::nullopt, expr.range));
                 auto const& used = _uses.function(ref.name);
                 if (used.arity == 0)
                     return applicationOfValue(add(

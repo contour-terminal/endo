@@ -50,11 +50,16 @@ enum class CheckedUntil : uint8_t
         auto imported = ModuleExports {};
         for (auto const& [importName, index]: imports)
             imported.emplace(importName, interfaces.at(index));
-        auto resolved = resolve(std::move(parsed), kind, builtInLibrary().catalogue, imported, messages);
+        auto resolved = resolve(std::move(parsed),
+                                kind,
+                                builtInLibrary().catalogue,
+                                imported,
+                                messages,
+                                propertyAccessOf(program.name));
         if (until == CheckedUntil::Names)
             return interfaceOf(resolved, name);
         auto const typed = infer(std::move(resolved), builtInLibrary().catalogue, imported, messages);
-        checkExhaustiveness(typed, imported, messages);
+        checkExhaustiveness(typed, builtInLibrary().catalogue, imported, messages);
         checkRules(typed, builtInLibrary().catalogue, imported, messages);
         return interfaceOf(typed, name, imported);
     };

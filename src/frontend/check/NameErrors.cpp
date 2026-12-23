@@ -37,7 +37,10 @@ void NameErrors::report(Diagnostics const& others, Diagnostics& diagnostics) con
         return std::pair { diagnostic.range.line, diagnostic.range.column };
     });
     for (auto& diagnostic: all)
-        diagnostics.error(diagnostic.range, std::move(diagnostic.message), std::move(diagnostic.hint));
+        if (diagnostic.severity == Severity::Warning)
+            diagnostics.warning(diagnostic.range, std::move(diagnostic.message), std::move(diagnostic.hint));
+        else
+            diagnostics.error(diagnostic.range, std::move(diagnostic.message), std::move(diagnostic.hint));
 }
 
 } // namespace endo::frontend

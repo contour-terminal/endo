@@ -59,7 +59,7 @@ class NameErrors
     /// Ends mute().
     void unmute() noexcept { _isMuted = false; }
 
-    /// Reports all errors, those in `others` too, in the order of their places.
+    /// Reports all errors, and the errors and warnings in `others`, in the order of their places.
     void report(Diagnostics const& others, Diagnostics& diagnostics) const;
 
   private:

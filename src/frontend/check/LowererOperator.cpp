@@ -157,6 +157,8 @@ ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& nod
 
 ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
+    if (_file.resolved.withoutEffect.contains(expr.id))
+        return unitAt(expr.range);
     auto const* const target = targetOf(node.left->id);
     if (target != nullptr && isProperty(*target, syntax::AccessorKind::Set))
         return writeProperty(expr, *target, *node.right, position);
@@ -172,6 +174,10 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
         return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });
+
+    if (auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target))
+        if (auto const* const shell = findShellProperty(builtin->name))
+            return property(*shell, typeOf(*node.left), lower(*node.right), expr.range);
 
     // Anything else is a `ref`, or its `.value`.
     auto const* reference = node.left.get();
