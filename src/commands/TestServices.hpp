@@ -6,8 +6,8 @@
 
 #include <core/platform/Clock.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
 #include <core/platform/testing/TestWorkingDirectory.hpp>
-#include <core/testing/Environment.hpp>
 #include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
@@ -91,6 +91,14 @@ class FixedSystem final: public platform::SystemInformation
 
     [[nodiscard]] std::optional<std::string> userName() const override { return "user"; }
 
+    [[nodiscard]] std::optional<std::string> homeDirectory(
+        std::string_view user, core::Environment const& environment) const override
+    {
+        if (user.empty())
+            return environment.get("HOME");
+        return user == "user" ? std::optional<std::string> { "/home/user" } : std::nullopt;
+    }
+
     [[nodiscard]] std::optional<std::string> hostName() const override { return "node"; }
 
     [[nodiscard]] core::platform::ProcessId ownProcess() const override { return 7; }
@@ -155,7 +163,8 @@ class Services
                                  .errors = errors,
                                  .terminal = { .inputIsTerminal = inputIsTerminal },
                                  .stop = stop,
-                                 .shell = shell };
+                                 .shell = shell,
+                                 .variablesToChange = &environment };
         auto const exitCode = runCommand(*command, context, arguments);
         return { exitCode, context.written };
     }
@@ -163,7 +172,7 @@ class Services
     core::platform::testing::InMemoryFileSystem files;
     core::platform::FileSystem* fileSystem = &files; ///< What commands get.
     core::platform::testing::TestWorkingDirectory workingDirectory;
-    core::testing::FakeEnvironment environment { { { "TMPDIR", "/tmp-of-user" } } };
+    core::platform::testing::TestProcessEnvironment environment { { { "TMPDIR", "/tmp-of-user" } } };
     platform::EnvironmentOverlay variables;
     platform::testing::MockProcessManager processes;
     platform::testing::MockProcessProvider processList;
@@ -205,6 +214,16 @@ inline Outcome runWith(Services& services, Arguments const& arguments, std::stri
     output->closeWriter();
     errors->closeWriter();
     return { .exitCode = exitCode, .output = readAll(*output), .errors = readAll(*errors) };
+}
+
+/// @return The process manager of this system.
+inline platform::ProcessManager& nativeProcesses()
+{
+#if defined(_WIN32)
+    return platform::WindowsProcessManager::instance();
+#else
+    return platform::PosixProcessManager::instance();
+#endif
 }
 
 } // namespace endo::commands::testing

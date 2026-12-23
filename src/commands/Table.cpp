@@ -189,6 +189,11 @@ namespace
         { .shortFlag = "-c", .longFlag = {}, .description = "Print character count" },
     };
 
+    constexpr InlineOptionDef WhichOptions[] = {
+        { .shortFlag = "-a", .longFlag = "--all",        .description = "Print all matching executables in PATH, not just the first" },
+        { .shortFlag = "-i", .longFlag = "--read-alias", .description = "Also show aliases (not yet implemented)" },
+    };
+
     /// Sorted by name: findCommand() relies on it.
     constexpr CommandDescription Commands[] = {
         { .name = "basename",  .briefDescription = "Strip directory and suffix from pathname.",
@@ -201,6 +206,9 @@ namespace
         { .name = "cat",       .briefDescription = "Concatenate and display files.",
           .usageLine = "cat [OPTIONS] [FILE...]",
           .options = CatOptions, .run = &runCat, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+        { .name = "cd",        .briefDescription = "Change the working directory.",
+          .usageLine = "cd [DIRECTORY | -]",
+          .options = {}, .run = &runCd, .acceptsFileArgs = true, .availability = Availability::StrictLanguage },
         { .name = "clip",      .briefDescription = "Copy standard input or text to the clipboard via the terminal.",
           .usageLine = "clip [OPTIONS] [TEXT...]",
           .options = ClipOptions,
@@ -239,6 +247,10 @@ namespace
         { .name = "ln",        .briefDescription = "Create hard or symbolic links.",
           .usageLine = "ln [OPTIONS] TARGET [LINK_NAME] | ln [OPTIONS] TARGET... DIRECTORY",
           .options = LnOptions, .run = &runLn, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+        { .name = "ls",        .briefDescription = "List the names in directories, one on each line.",
+          .usageLine = "ls [PATH...]",
+          .options = {}, .run = &runLs, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .availability = Availability::StrictLanguage },
         { .name = "mkdir",     .briefDescription = "Create directories.",
           .usageLine = "mkdir [OPTIONS] DIRECTORY...",
           .options = MkdirOptions, .run = &runMkdir, .acceptsFileArgs = true, .fileArgsRepeatable = true },
@@ -270,10 +282,16 @@ namespace
           .positionalQuery = { .queryTag = "process-names", .description = "Process name pattern",
                                .overrideFlag = "-f", .overrideQueryTag = "process-command-lines" },
           .run = &runPkill },
+        { .name = "ps",        .briefDescription = "List all processes.",
+          .usageLine = "ps",
+          .options = {}, .run = &runPs, .availability = Availability::StrictLanguage },
         { .name = "pwd",      .briefDescription = "Print the current working directory.",
           .usageLine = "pwd",
           .options = {},
           .run = &runPwd },
+        { .name = "read",      .briefDescription = "Pass on one line of the input and leave the rest.",
+          .usageLine = "read",
+          .options = {}, .run = &runRead, .availability = Availability::StrictLanguage },
         { .name = "realpath",  .briefDescription = "Resolve path to absolute canonical form.",
           .usageLine = "realpath PATH...",
           .options = {}, .run = &runRealpath, .acceptsFileArgs = true, .fileArgsRepeatable = true },
@@ -311,6 +329,11 @@ namespace
         { .name = "wc",        .briefDescription = "Count lines, words, and characters.",
           .usageLine = "wc [OPTIONS] [FILE...]",
           .options = WcOptions, .run = &runWc, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+        { .name = "which",     .briefDescription = "Locate executables in the PATH.",
+          .usageLine = "which [OPTIONS] PROGRAM...",
+          .options = WhichOptions,
+          .positionalQuery = { .queryTag = "path-commands", .description = "Program name", .repeatable = true },
+          .run = &runWhich, .availability = Availability::StrictLanguage },
         { .name = "whoami",    .briefDescription = "Print the current username.",
           .usageLine = "whoami",
           .run = &runWhoami },

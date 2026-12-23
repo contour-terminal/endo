@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace endo::platform
 {
@@ -39,6 +40,15 @@ class SystemInformation
 
     /// @return The name of the user the process runs as, or nothing if it has none.
     [[nodiscard]] virtual std::optional<std::string> userName() const = 0;
+
+    /// @param user The name of a user; empty for the current one.
+    /// @param environment Where the current user's directory is found: in `HOME`, on Windows in
+    /// `USERPROFILE`.
+    /// @return The home directory of the user, never empty; or nothing if there is none, or if the system
+    /// does not
+    ///         tell, as Windows does not for other users.
+    [[nodiscard]] virtual std::optional<std::string> homeDirectory(
+        std::string_view user, core::Environment const& environment) const = 0;
 
     /// @return The name of the computer, or nothing if the system does not tell.
     [[nodiscard]] virtual std::optional<std::string> hostName() const = 0;

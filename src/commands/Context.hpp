@@ -3,6 +3,7 @@
 
 #include <core/Environment.hpp>
 #include <core/platform/FileSystem.hpp>
+#include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 #include <core/tui/ClipboardWriter.hpp>
@@ -64,6 +65,9 @@ struct Context
     /// only once for each Ctrl-C, since every press is passed on to the program.
     std::function<bool()> const& stop;
     ShellHooks const* shell = nullptr; ///< Only today's shell sets them.
+    /// The variables of the process, the same as @ref environment. Only `cd` sets some, and it fails without
+    /// them.
+    core::platform::ProcessEnvironment* variablesToChange = nullptr;
 
     /// What the last write() ended with, for whoever runs the command: writing to a pipe that nobody reads
     /// any more is no failure, a full disk is one.

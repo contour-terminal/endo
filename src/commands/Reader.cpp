@@ -15,6 +15,32 @@ namespace
 
     /// How often a reader that waits for input asks whether the command has to end.
     constexpr auto StopInterval = std::chrono::milliseconds { 100 };
+
+    /// Waits for input and reads what there is. The caller has asked @p stop before.
+    /// @return How many bytes were read into the @p size bytes at @p into, 0 at the end of the input.
+    [[nodiscard]] std::expected<std::size_t, ReadError> readHandle(core::platform::NativeHandle input,
+                                                                   char* into,
+                                                                   std::size_t size,
+                                                                   std::function<bool()> const& stop)
+    {
+        auto state = platform::waitForInput(input, StopInterval);
+        while (state == platform::InputState::Waiting)
+        {
+            if (stop())
+                return std::unexpected(ReadError::Stopped);
+            state = platform::waitForInput(input, StopInterval);
+        }
+        if (state == platform::InputState::Failed)
+            return std::unexpected(ReadError::Failed);
+
+        auto const count = core::platform::platformRead(input, into, size);
+        if (count < 0)
+            return std::unexpected(ReadError::Failed);
+        // On Windows, Ctrl-C ends a read from the terminal as if the input had ended.
+        if (count == 0 && stop())
+            return std::unexpected(ReadError::Stopped);
+        return static_cast<std::size_t>(count);
+    }
 } // namespace
 
 LineReader::LineReader(core::platform::NativeHandle input, std::function<bool()> const& stop) noexcept:
@@ -136,24 +162,41 @@ std::expected<std::size_t, ReadError> LineReader::readSource(char* into, std::si
         return static_cast<std::size_t>((*stream)->gcount());
     }
 
-    auto const input = std::get<core::platform::NativeHandle>(_source);
-    auto state = platform::waitForInput(input, StopInterval);
-    while (state == platform::InputState::Waiting)
-    {
-        if ((*_stop)())
-            return std::unexpected(ReadError::Stopped);
-        state = platform::waitForInput(input, StopInterval);
-    }
-    if (state == platform::InputState::Failed)
-        return std::unexpected(ReadError::Failed);
+    return readHandle(std::get<core::platform::NativeHandle>(_source), into, size, *_stop);
+}
 
-    auto const count = core::platform::platformRead(input, into, size);
-    if (count < 0)
-        return std::unexpected(ReadError::Failed);
-    // On Windows, Ctrl-C ends a read from the terminal as if the input had ended.
-    if (count == 0 && (*_stop)())
-        return std::unexpected(ReadError::Stopped);
-    return static_cast<std::size_t>(count);
+std::expected<std::string, ReadError> readSingleLine(core::platform::NativeHandle input,
+                                                     std::function<bool()> const& stop)
+{
+    // Only a regular file can take back what is too much. If its size is 0, it may be one of Linux that
+    // cannot.
+    constexpr auto FileBlock = std::size_t { 4096 };
+    auto const isFile = platform::remainingSize(input).value_or(0) > 0;
+    auto block = std::string(isFile ? FileBlock : 1, '\0');
+
+    auto line = std::string {};
+    while (true)
+    {
+        if (stop())
+            return std::unexpected(ReadError::Stopped);
+        auto const count = readHandle(input, block.data(), block.size(), stop);
+        if (!count)
+            return std::unexpected(count.error());
+        auto const text = std::string_view { block }.substr(0, *count);
+        auto const lineBreak = text.find('\n');
+        if (lineBreak == std::string_view::npos)
+        {
+            line += text;
+            if (text.empty())
+                return line;
+            continue;
+        }
+        line += text.substr(0, lineBreak + 1);
+        auto const surplus = text.size() - lineBreak - 1;
+        if (surplus > 0 && !platform::unread(input, surplus))
+            return std::unexpected(ReadError::Failed);
+        return line;
+    }
 }
 
 } // namespace endo::commands

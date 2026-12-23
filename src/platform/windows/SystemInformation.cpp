@@ -41,6 +41,15 @@ namespace
             return std::string { buffer.data() };
         }
 
+        [[nodiscard]] std::optional<std::string> homeDirectory(
+            std::string_view user, core::Environment const& environment) const override
+        {
+            if (!user.empty())
+                return std::nullopt;
+            auto directory = environment.get("USERPROFILE");
+            return directory && !directory->empty() ? directory : std::nullopt;
+        }
+
         [[nodiscard]] std::optional<std::string> hostName() const override
         {
             auto buffer = std::array<char, 256> {};

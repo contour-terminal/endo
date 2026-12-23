@@ -36,6 +36,7 @@ add_library(endo-commands STATIC
     Reader.hpp
     Rendering.cpp
     Rendering.hpp
+    Script.cpp
     StopCheck.hpp
     System.cpp
     Table.cpp
@@ -43,6 +44,8 @@ add_library(endo-commands STATIC
     Text.cpp
     TimeoutCommand.cpp
     TimeoutCommand.hpp
+    Words.cpp
+    Words.hpp
 )
 target_include_directories(endo-commands PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-commands PUBLIC endo-platform core::base core::platform core::tui)
@@ -63,6 +66,7 @@ if(ENDO_TESTING)
         PkillCommand_test.cpp
         Processes_test.cpp
         Reader_test.cpp
+        Script_test.cpp
         System_test.cpp
         TestServices.hpp
         Text_test.cpp

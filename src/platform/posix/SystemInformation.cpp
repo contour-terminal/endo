@@ -16,6 +16,26 @@ namespace endo::platform
 
 namespace
 {
+    /// Looks a user up.
+    /// @param field What to return of the entry.
+    /// @param lookUp getpwuid_r() or getpwnam_r() for the user. The functions without `_r` share a buffer.
+    /// @return The field, or nothing if there is no such user.
+    [[nodiscard]] std::optional<std::string> userEntry(char* passwd::* field, auto const& lookUp)
+    {
+        constexpr auto SizeLimit = std::size_t { 1 } << 20;
+        auto buffer = std::vector<char>(1024);
+        while (true)
+        {
+            struct passwd entry {};
+            struct passwd* found = nullptr;
+            auto const error = lookUp(&entry, buffer.data(), buffer.size(), &found);
+            if (error == ERANGE && buffer.size() < SizeLimit)
+                buffer.resize(buffer.size() * 2);
+            else if (error != EINTR)
+                return found != nullptr ? std::optional<std::string> { found->*field } : std::nullopt;
+        }
+    }
+
     class PosixSystemInformation final: public SystemInformation
     {
       public:
@@ -32,18 +52,25 @@ namespace
 
         [[nodiscard]] std::optional<std::string> userName() const override
         {
-            constexpr auto SizeLimit = std::size_t { 1 } << 20;
-            auto buffer = std::vector<char>(1024);
-            while (true)
-            {
-                struct passwd entry {};
-                struct passwd* found = nullptr;
-                auto const error = ::getpwuid_r(::geteuid(), &entry, buffer.data(), buffer.size(), &found);
-                if (error == ERANGE && buffer.size() < SizeLimit)
-                    buffer.resize(buffer.size() * 2);
-                else if (error != EINTR)
-                    return found != nullptr ? std::optional<std::string> { found->pw_name } : std::nullopt;
-            }
+            return userEntry(&passwd::pw_name,
+                             [](passwd* entry, char* buffer, std::size_t size, passwd** found) {
+                                 return ::getpwuid_r(::geteuid(), entry, buffer, size, found);
+                             });
+        }
+
+        [[nodiscard]] std::optional<std::string> homeDirectory(
+            std::string_view user, core::Environment const& environment) const override
+        {
+            auto directory = std::optional<std::string> {};
+            if (user.empty())
+                directory = environment.get("HOME");
+            else if (!user.contains('\0'))
+                directory = userEntry(&passwd::pw_dir,
+                                      [name = std::string { user }](
+                                          passwd* entry, char* buffer, std::size_t size, passwd** found) {
+                                          return ::getpwnam_r(name.c_str(), entry, buffer, size, found);
+                                      });
+            return directory && !directory->empty() ? directory : std::nullopt;
         }
 
         [[nodiscard]] std::optional<std::string> hostName() const override

@@ -52,7 +52,8 @@ std::span<InlineCommandDescriptor const> Shell::inlineCommandDescriptors()
     static auto const table = [] {
         auto all = std::vector(std::begin(ShellCommands), std::end(ShellCommands));
         for (auto const& description: commands::commandTable())
-            all.push_back({ description, nullptr });
+            if (description.availability == commands::Availability::Everywhere)
+                all.push_back({ description, nullptr });
         // findInlineBuiltin() searches by name.
         std::ranges::sort(all, {}, &InlineCommandDescriptor::name);
         return all;

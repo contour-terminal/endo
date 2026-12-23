@@ -16,6 +16,8 @@ add_library(endo-platform STATIC
     ProcessProvider.cpp
     ProjectFileTree.hpp
     ProjectFileTree.cpp
+    DirectoryListing.hpp
+    DirectoryListing.cpp
     ProgramSearch.hpp
     ProgramSearch.cpp
     Signals.hpp

@@ -4,6 +4,7 @@
 #include <core/platform/Types.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -33,6 +34,12 @@ enum class InputState : std::uint8_t
 /// a
 ///         pipe or a terminal.
 [[nodiscard]] std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input);
+
+/// Makes the last bytes that were read from a regular file the next ones to be read.
+/// @param input The handle of the file.
+/// @param count How many bytes.
+/// @return Whether that worked.
+[[nodiscard]] bool unread(core::platform::NativeHandle input, std::size_t count);
 
 /// What writing to a handle ended with.
 enum class WriteResult : std::uint8_t
