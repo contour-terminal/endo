@@ -36,7 +36,9 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
 
 File Parser::parseFile()
 {
-    auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
+    auto file = File {
+        .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0, .comments = {}
+    };
     readFirst();
     _layout = blockLayout();
     if (peek().word == Word::Uses && peek().range.column == 1 && startsClause(peek()))

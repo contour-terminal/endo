@@ -1119,7 +1119,7 @@ struct File
     uint32_t nodeCount;              ///< The number of nodes; every NodeId is below it.
     /// All comments, in the order of their places. In what the parser skips after an error, they are found as
     /// if there were only expressions, so a `#` in a word of a command can be taken for one.
-    std::vector<Comment> comments = {};
+    std::vector<Comment> comments;
     MoveOnly moveOnly {}; ///< Without it, File would seem to be copyable.
 };
 
