@@ -139,6 +139,8 @@ add_library(endo-frontend STATIC
     prompt/PromptCheck.cpp
     prompt/PromptScope.hpp
     prompt/PromptScope.cpp
+    prompt/PromptHighlights.hpp
+    prompt/PromptHighlights.cpp
     prompt/PromptTypes.hpp
     prompt/PromptView.hpp
     prompt/PromptView.cpp
@@ -151,6 +153,7 @@ add_library(endo-frontend STATIC
     syntax/LostNames.hpp
     syntax/LostNames.cpp
     syntax/Natives.hpp
+    syntax/Dialect.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp

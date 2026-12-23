@@ -160,8 +160,7 @@ TEST_CASE("Prompt: the part around a place", "[frontend][prompt][interface]")
         CAPTURE(source);
         CHECK_FALSE(test.frontEnd.examine(source, {}, "/").has_value());
     }
-    // Not supported yet, so there is no part.
-    CHECK_FALSE(test.frontEnd.examine("x", { .line = 1, .column = 2 }, "/").has_value());
+    CHECK(test.frontEnd.examine("x", { .line = 1, .column = 2 }, "/").has_value());
     CHECK(test.frontEnd.scope().names().empty());
 }
 

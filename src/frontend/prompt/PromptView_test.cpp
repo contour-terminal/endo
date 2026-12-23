@@ -84,6 +84,40 @@ class Prompt
         return text;
     }
 
+    /// @return The pieces of the line with a kind, as `Command:ls Option:-la`.
+    [[nodiscard]] std::string coloursOf(std::string_view line) const
+    {
+        constexpr auto Names = std::to_array<std::string_view>({ "Keyword",
+                                                                 "Number",
+                                                                 "String",
+                                                                 "Operator",
+                                                                 "Variable",
+                                                                 "Function",
+                                                                 "Command",
+                                                                 "Option",
+                                                                 "Type",
+                                                                 "Case",
+                                                                 "Comment",
+                                                                 "Error" });
+        auto const lines = SourceLines { std::string { line } };
+        auto text = std::string {};
+        auto behind = std::size_t { 0 };
+        auto const view = frontEnd.look(line);
+        for (auto const& [range, kind]: view.highlights())
+        {
+            auto const start = lines.offsetOf(startOf(range));
+            auto const end = lines.offsetOf(endOf(range));
+            CHECK(start >= behind);
+            CHECK(end > start);
+            behind = end;
+            text += std::format("{}{}:{}",
+                                text.empty() ? "" : " ",
+                                Names.at(static_cast<std::size_t>(kind)),
+                                line.substr(start, end - start));
+        }
+        return text;
+    }
+
     core::platform::testing::InMemoryFileSystem files;
     PromptFrontEnd frontEnd { Catalogue::builtIn(), files, {} };
     std::vector<std::string> sessions; ///< The names of the trees that ran.
@@ -125,6 +159,10 @@ TEST_CASE("PromptView: the part of a line around a place", "[frontend][prompt][v
              { .line = "# a^", .part = "nothing" },
              { .line = "ls # a^", .part = "nothing" },
              { .line = "# a^\nls", .part = "nothing" },
+             { .line = "let z = (* a^ *) 1", .part = "nothing" },
+             { .line = "let z = (* a *) x^", .part = "1 (let z x)" },
+             { .line = "let z = 1 (* a^", .part = "nothing" },
+             { .line = "ls;^", .part = "nothing" },
          }))
     {
         CAPTURE(line);
@@ -177,4 +215,69 @@ TEST_CASE("PromptView: looking changes nothing", "[frontend][prompt][view]")
     CHECK(names() == before);
     prompt.run("1");
     CHECK(prompt.sessions == std::vector<std::string> { "session:1", "session:2" });
+}
+
+TEST_CASE("PromptView: how a line is shown", "[frontend][prompt][view]")
+{
+    auto const prompt = Prompt { { "let x = 1", "let f a = a", "let ls ...a = & exa ...a" } };
+
+    struct Case
+    {
+        std::string_view line;
+        std::string_view colours;
+    };
+
+    for (auto const& [line, colours]: std::to_array<Case>({
+             { .line = "cat -la $HOME | (f)",
+               .colours =
+                   "Command:cat Option:-la Variable:$HOME Operator:| Operator:( Function:f Operator:)" },
+             { .line = "ls -la", .colours = "Function:ls Option:-la" },
+             { .line = "echo let a-b", .colours = "Command:echo" },
+             { .line = "cat \"a $HOME b\" 'c'",
+               .colours = "Command:cat String:\"a  Variable:$HOME String: b\" String:'c'" },
+             { .line = "let g y = f y + 1",
+               .colours =
+                   "Keyword:let Function:g Variable:y Operator:= Function:f Variable:y Operator:+ Number:1" },
+             { .line = "let z: i64 = x # c",
+               .colours = "Keyword:let Variable:z Operator:: Type:i64 Operator:= Variable:x Comment:# c" },
+             { .line = "type T = | A | B of i64",
+               .colours =
+                   "Keyword:type Type:T Operator:= Operator:| Case:A Operator:| Case:B Keyword:of Type:i64" },
+             { .line = "git a && x", .colours = "Command:git Operator:&& Variable:x" },
+             // What is not finished keeps the kinds of its tokens.
+             { .line = "git -a \"b", .colours = "Command:git Option:-a String:\"b" },
+             { .line = "cat \"a $HOME b", .colours = "Command:cat String:\"a $HOME b" },
+             { .line = "let z = ", .colours = "Keyword:let Variable:z Operator:=" },
+             // One mistake does not take the colours of the rest.
+             { .line = "let z: str = 1; git -a",
+               .colours = "Keyword:let Variable:z Operator:: Type:str Operator:= Error:1 Operator:; "
+                          "Command:git Option:-a" },
+             { .line = "let z = 1 + ) + 2",
+               .colours =
+                   "Keyword:let Variable:z Operator:= Number:1 Operator:+ Error:) Operator:+ Number:2" },
+             { .line = "let z = unknown 1",
+               .colours = "Keyword:let Variable:z Operator:= Error:unknown Number:1" },
+             { .line = "", .colours = "" },
+             { .line = " # a", .colours = "Comment:# a" },
+         }))
+    {
+        CAPTURE(line);
+        CHECK(prompt.coloursOf(line) == colours);
+    }
+}
+
+TEST_CASE("PromptView: what is wrong with a line", "[frontend][prompt][view]")
+{
+    auto const prompt = Prompt { { "let f a = a" } };
+    auto const wrong = prompt.frontEnd.look("let x: i64 = \"a\"");
+    CHECK(wrong.status() == InputStatus::Faulty);
+    CHECK(wrong.diagnostics().size() == 1);
+    auto const open = prompt.frontEnd.look("let x =");
+    CHECK(open.status() == InputStatus::Incomplete);
+    CHECK(open.diagnostics().empty());
+    auto const unknown = prompt.frontEnd.look("gti status");
+    CHECK(unknown.status() == InputStatus::Ready);
+    CHECK(unknown.diagnostics().empty());
+    // Errors behind the first one are not reported.
+    CHECK(prompt.frontEnd.look("let x: i64 = \"a\"; let y: i64 = \"b\"").diagnostics().size() == 1);
 }

@@ -136,6 +136,7 @@ ExprPtr Parser::expandText(RawString const& raw, ExpansionPlace place)
 ExprPtr Parser::parseExpanded(ExpansionPlace place)
 {
     auto const start = peek().range;
+    auto const hasSpaceBefore = peek().hasSpaceBefore;
     auto const raw =
         _cursor.takeQuoted(place == ExpansionPlace::Expression ? ReadMode::Expression : ReadMode::Command);
     if (!raw)
@@ -144,6 +145,11 @@ ExprPtr Parser::parseExpanded(ExpansionPlace place)
                            _openString == OpenString::Interpolated ? UnclosedHoleHint : UnclosedStringHint);
         return errorExpr();
     }
+    _taken.push_back({ .kind = Token::String,
+                       .word = Word::None,
+                       .range = spanFrom(start),
+                       .isBareWord = false,
+                       .hasSpaceBefore = hasSpaceBefore });
     readFirst();
     auto text = expandText(*raw, place);
     text->range = spanFrom(start);

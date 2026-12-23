@@ -267,7 +267,32 @@ ParsedLine Parser::parseLine(Joiner joiner)
     }
     reportUnclosedComment();
     line.isIncomplete = _isIncomplete || _cursor.unclosedComment().has_value();
+    noteRest();
+    line.tokens = std::move(_taken);
     return line;
+}
+
+/// Keeps the tokens behind an error for ParsedLine::tokens. A string that is not closed reaches to the end.
+void Parser::noteRest()
+{
+    auto const isInString = _unclosedLine && _lastError;
+    while (_cursor.current().kind != Token::EndOfInput)
+    {
+        if (!isInString)
+            noteToken();
+        _cursor.advance();
+    }
+    if (!isInString)
+        return;
+    auto const& end = _cursor.current().range;
+    _taken.push_back({ .kind = Token::String,
+                       .word = Word::None,
+                       .range = { .line = _lastError->line,
+                                  .column = _lastError->column,
+                                  .endLine = end.line,
+                                  .endColumn = end.column },
+                       .isBareWord = false,
+                       .hasSpaceBefore = true });
 }
 
 /// Finds the first token of the next part.

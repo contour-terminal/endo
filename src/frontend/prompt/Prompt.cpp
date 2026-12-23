@@ -2,7 +2,6 @@
 #include <core/platform/FileSystem.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -18,6 +17,7 @@
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/prompt/PromptHighlights.hpp>
 #include <frontend/prompt/PromptViewContents.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 
@@ -75,6 +75,7 @@ namespace
         std::optional<NextPart> next;           ///< What follows it. Nothing at the end and after an error.
         std::vector<Diagnostic> diagnostics;    ///< What is wrong or suspicious in the part.
         bool isIncomplete = false;              ///< Whether the error is that the text ends too early.
+        std::vector<syntax::LineToken> tokens;  ///< The tokens up to the next part; after an error, all.
     };
 
     /// Reads one part. What is wrong behind it does not count yet, since the part can define names that
@@ -91,6 +92,7 @@ namespace
         {
             result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
             result.isIncomplete = line.isIncomplete;
+            result.tokens = std::move(line.tokens);
             if (!line.parts.empty())
                 (diagnostics.hasErrors() ? result.broken : result.part) = std::move(line.parts.front());
             return result;
@@ -103,6 +105,10 @@ namespace
         };
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
+        std::erase_if(line.tokens, [&](syntax::LineToken const& token) {
+            return startOf(token.range) >= startOf(behind.range);
+        });
+        result.tokens = std::move(line.tokens);
         result.next = NextPart { .text = syntax::sourceFrom(source, behind.range), .joiner = behind.joiner };
         result.part = std::move(line.parts.front());
         return result;
@@ -121,9 +127,11 @@ namespace
     /// @param source The line.
     /// @param scope The names in scope; a copy, which gets those of the line.
     /// @param catalogue The built-in functions and types.
+    /// @param highlighter Gets all parts, also those behind an error; null if nobody wants to see the line.
     [[nodiscard]] ReadLine readThrough(std::string const& source,
                                        PromptScope scope,
-                                       Catalogue const& catalogue)
+                                       Catalogue const& catalogue,
+                                       PromptHighlighter* highlighter = nullptr)
     {
         auto result = ReadLine {};
         if (isEmptyInput(source))
@@ -133,11 +141,17 @@ namespace
         auto count = uint32_t { 0 };
         while (next)
         {
+            auto const isBehindError = result.status == InputStatus::Faulty;
             auto read = readPart(source, *next, scope);
             next = std::move(read.next);
-            std::ranges::move(read.diagnostics, std::back_inserter(result.diagnostics));
+            if (!isBehindError)
+                std::ranges::move(read.diagnostics, std::back_inserter(result.diagnostics));
             if (!read.part)
             {
+                if (highlighter != nullptr)
+                    highlighter->addPart(read.tokens, nullptr);
+                if (isBehindError)
+                    return result;
                 if (read.isIncomplete)
                     result.status = InputStatus::Incomplete;
                 else if (hasErrors(result.diagnostics))
@@ -150,20 +164,22 @@ namespace
                                                .role = read.part->role,
                                                .deciding = read.part->deciding };
             auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
-            if (names == syntax::NameChange::None)
+            if (highlighter != nullptr)
+                highlighter->addPart(read.tokens, checked.typed ? &*checked.typed : nullptr);
+            if (names == syntax::NameChange::None && !isBehindError)
             {
                 std::ranges::move(checked.diagnostics, std::back_inserter(result.diagnostics));
                 if (!checked.tree)
-                {
                     result.status = InputStatus::Faulty;
-                    return result;
-                }
             }
+            if (result.status == InputStatus::Faulty && highlighter == nullptr)
+                return result;
             if (read.part->nameChange == syntax::NameChange::Possible)
                 names = syntax::NameChange::Possible;
             std::ignore =
                 scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
-            result.status = InputStatus::Ready;
+            if (result.status != InputStatus::Faulty)
+                result.status = InputStatus::Ready;
         }
         return result;
     }
@@ -171,13 +187,19 @@ namespace
     // }}}
     // {{{ Looking at a line
 
-    /// @param text What stands behind a part.
-    /// @return Whether a comment is the first thing in it.
-    [[nodiscard]] bool startsWithComment(std::string_view text)
+    /// @param lines A line.
+    /// @param tokens The tokens of a part and of those in front of it.
+    /// @return Whether a place is in a comment. The end of one like `# text` still is.
+    [[nodiscard]] bool isInComment(SourceLines const& lines,
+                                   std::span<syntax::LineToken const> tokens,
+                                   SourcePosition position)
     {
-        text.remove_prefix(std::min(text.find_first_not_of(" \t\r\n"), text.size()));
-        return std::ranges::any_of(std::to_array<std::string_view>({ "#", "//", "(*" }),
-                                   [&](std::string_view start) { return text.starts_with(start); });
+        return std::ranges::any_of(commentsIn(lines, tokens), [&](SourceRange const& comment) {
+            auto const text = std::string_view { lines.source() }.substr(0, lines.offsetOf(endOf(comment)));
+            auto const isClosed = text.ends_with("*)");
+            return startOf(comment) < position
+                   && (isClosed ? position < endOf(comment) : position <= endOf(comment));
+        });
     }
 
     /// The part of a line around a place.
@@ -200,13 +222,16 @@ namespace
     {
         auto const lines = SourceLines { source };
         auto next = std::optional { NextPart { .text = source } };
+        auto tokens = std::vector<syntax::LineToken> {};
         auto count = uint32_t { 0 };
         while (next)
         {
             auto read = readPart(source, *next, scope);
             next = std::move(read.next);
+            tokens.append_range(read.tokens);
             // Behind an error in the syntax nothing is read, so the part with it is the last one.
-            auto part = std::move(read.part ? read.part : read.broken);
+            auto const isBroken = !read.part;
+            auto part = std::move(isBroken ? read.broken : read.part);
             if (!part || position < startOf(part->range))
                 return std::nullopt;
             auto const range = part->range;
@@ -222,11 +247,11 @@ namespace
                     scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
                 continue;
             }
-            auto const end = lines.offsetOf(endOf(range));
-            auto const at = lines.offsetOf(position);
-            auto const isInComment =
-                read.part && at > end && startsWithComment(std::string_view { source }.substr(end));
-            if (isInComment)
+            // Behind `;` and the like, there is no part yet.
+            auto const isBehind = !isBroken && std::ranges::any_of(read.tokens, [&](auto const& token) {
+                return startOf(token.range) >= endOf(range) && startOf(token.range) < position;
+            });
+            if (isBehind || isInComment(lines, tokens, position))
                 return std::nullopt;
             return FoundPart { .checked = std::move(checked), .diagnostics = std::move(read.diagnostics) };
         }
@@ -637,8 +662,13 @@ PromptScope const& PromptFrontEnd::scope() const noexcept
 PromptView PromptFrontEnd::look(std::string_view source) const
 {
     auto const& memory = _contents->memory;
-    auto read = readThrough(std::string { source }, memory.scope, memory.catalogue);
+    auto highlighter = PromptHighlighter { std::string { source } };
+    auto read = readThrough(std::string { source }, memory.scope, memory.catalogue, &highlighter);
+    if (read.status == InputStatus::Incomplete)
+        read.diagnostics.clear();
+    highlighter.addErrors(read.diagnostics);
     auto contents = std::make_unique<PromptView::Contents>();
+    contents->highlights = highlighter.highlights();
     contents->status = read.status;
     contents->diagnostics = std::move(read.diagnostics);
     return PromptView { std::move(contents) };
