@@ -25,7 +25,7 @@
 ## Review Focus
 
 1. **Deep structures:** a list of 1,000,000 elements must be built, compared, printed and collected without running out of stack. Tasks 6 and 8.
-2. **Text that is not ASCII:** `length`, comparison and quoting of `"ü€😀"`, and quoting of control characters. Tasks 5 and 8.
+2. **Text that is not ASCII:** lengths, comparison and quoting of `"ü€😀"`, and quoting of control characters. Tasks 5 and 8.
 3. **The edges of number types:** smallest `i64` divided by -1, `u64` above the largest `i64`, converting `nan`, printing `-0.0` and `1e16`. Task 3.
 4. **Leaving in the middle:** `break`, `continue` and `exitWith` out of nested loops, blocks with cleanup and `finally`, each cleanup running once and in reverse order. Task 10.
 5. **`[]` where something could be missing:** it is a null reference. A `lazy` whose value is `[]` runs once, and a `seq` that yields `[]` goes on. Tasks 11 and 12.
@@ -179,7 +179,7 @@ engines, and once more with `collectAtHostCalls`.
 
 **Files:** Create `src/codegen/LoweringControl.cpp`, trees.
 
-- [ ] **Step 1: Write failing trees:** `block`, `let`, mutable locals, `assign` to a local and to a top-level value, `if`, `while`, `forRange` in both directions, with step 0 and ending at the largest `i64`, `break` and `continue` in nested loops, `initTopLevel` between two `println`, private bindings, a tree of kind `session`, strings with `concat` nested three deep that builds one string, `length` and `println` of `"ü€😀"`, an endless loop and an endless recursion ended by an interrupt.
+- [ ] **Step 1: Write failing trees:** `block`, `let`, mutable locals, `assign` to a local and to a top-level value, `if`, `while`, `forRange` in both directions, with step 0 and ending at the largest `i64`, `break` and `continue` in nested loops, `initTopLevel` between two `println`, private bindings, a tree of kind `session`, strings with `concat` nested three deep that builds one string, `codepoint_length`, `byte_length` and `println` of `"ü€😀"`, an endless loop and an endless recursion ended by an interrupt.
 - [ ] **Step 2: Implement, run, commit** `feat(codegen): compile control flow and strings`.
 
 ### Task 6: Lists, tuples, records and unions
