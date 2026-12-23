@@ -1,0 +1,519 @@
+---
+title: Moving to the New Language
+description: What changes in init.endo, scripts and at the prompt when Endo gets its strict language.
+---
+
+# Moving to the New Language
+
+!!! note "Not released yet"
+    This page describes the next version of Endo. In the current version, the examples under
+    "After" do not run yet.
+
+Endo gets a stricter language. Types are checked before anything runs, and a file states what it
+does to the world outside. The prompt keeps the syntax of a shell.
+
+There is no converter. When Endo finds something old in a file, the message names the line and what
+to write instead. This page lists the changes in one place.
+
+**Do this first:**
+
+1. Correct `~/.config/endo/init.endo`, see [below](#initendo).
+2. Correct your completers in `~/.config/endo/completers/`.
+3. Run `endo check FILE` for each of your scripts. It checks a file without running it.
+4. Allow each `.local-env.endo` again after you have changed it, with `dirconfig allow`.
+
+## init.endo
+
+A mistake in `init.endo` does not keep the shell from starting. Endo prints the file, the line and
+the replacement. It leaves out the faulty statement and the statements that use names from it. All
+others run. `endo --no-profile` starts without the file.
+
+A directory configuration is treated the same way. A completer or a file that you `source` does not run at
+all if it has a mistake.
+
+Before:
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+shell_prompt_preset <- "endo-signature"
+shell_prompt_layout <- "two-line"
+shell_prompt_indicator <- ">"
+
+let ll ...args = & exa -l ...args
+
+export EDITOR=nvim
+let export PATH = $"/usr/local/bin:{(env 'PATH')?}"
+
+bind ctrl+y yank
+```
+
+After:
+
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
+```endo
+uses state, env
+
+Prompt.preset <- Prompt.Preset.EndoSignature
+Prompt.layout <- Prompt.Layout.TwoLine
+Prompt.indicator <- fun () -> "> "
+
+let ll ...args = & exa -l ...args
+
+let export EDITOR = "nvim"
+let export PATH = $"/usr/local/bin:{env "PATH" ?| ""}"
+
+Shell.bind "ctrl+y" "yank"
+```
+
+What is different:
+
+- The first line names the [effects](#effects) of the file.
+- Properties of the shell have new names and types, see the next section.
+- `export NAME=value` is syntax of the prompt. A file uses `let export NAME = value`.
+- Commands of the prompt, such as `bind`, are functions with typed arguments in a file.
+- Aliases stay as they are. `let passthrough` is gone; leave out the word `passthrough`.
+
+A definition such as `let now = DateTime.now ()` is evaluated once, when the file runs. Before, it was
+evaluated again for every line you typed. For a new value each time, write a function:
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console, clock
+
+let now () = DateTime.now ()
+
+println (now ()).year
+```
+
+### Properties
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+shell_prompt_separator <- "none"
+shell_prompt_color_path <- "#FF6600"
+shell_ls_icons <- false
+```
+
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
+```endo
+Prompt.separator <- Prompt.Separator.Hidden
+Prompt.colorPath <- fun () -> "#FF6600"
+Shell.lsIcons <- false
+```
+
+- Texts with a fixed set of words became cases of a type. `"two-line"` is now
+  `Prompt.Layout.TwoLine`. The type always stands in front. A misspelled word was ignored before;
+  now it is an error that lists the cases.
+- The indicator and all colors except the background are functions. If the value never changes, write
+  `fun () ->` in front of the text.
+- The shell added a blank to a text for the indicator. It adds nothing to what a function gives, so
+  write the blank yourself.
+- Properties that are functions can be set, but not read.
+- `init.endo`, directory configurations, files that you `source` and the prompt can set and read properties.
+  A completer can only read them. In a script or module they are an error.
+
+| Before | After |
+|---|---|
+| `shell_prompt_preset` | `Prompt.preset` |
+| `shell_prompt_indicator` | `Prompt.indicator` |
+| `shell_prompt_layout` | `Prompt.layout` |
+| `shell_prompt_separator` | `Prompt.separator` |
+| `shell_prompt_transient` | `Prompt.transient` |
+| `shell_prompt_duration_threshold` | `Prompt.durationThreshold` |
+| `shell_prompt_spacing` | `Prompt.spacing` |
+| `shell_exit_confirm_timeout` | `Shell.exitConfirmTimeout` |
+| `shell_ls_icons` | `Shell.lsIcons` |
+| `shell_ls_directory_slash` | `Shell.lsDirectorySlash` |
+| `shell_hyperlinks` | `Shell.hyperlinks` |
+| `shell_integration` | `Shell.integration` |
+| `shell_is_interactive` | `Shell.isInteractive` |
+| `shell_prompt_color_background` | `Prompt.colorBackground` |
+| `shell_prompt_color_path` | `Prompt.colorPath` |
+| `shell_prompt_color_git_clean` | `Prompt.colorGitClean` |
+| `shell_prompt_color_git_dirty` | `Prompt.colorGitDirty` |
+| `shell_prompt_color_git_staged` | `Prompt.colorGitStaged` |
+| `shell_prompt_color_indicator` | `Prompt.colorIndicator` |
+| `shell_prompt_color_indicator_error` | `Prompt.colorIndicatorError` |
+| `shell_prompt_color_exit_code` | `Prompt.colorExitCode` |
+| `shell_prompt_color_duration` | `Prompt.colorDuration` |
+| `shell_prompt_color_hostname` | `Prompt.colorHostname` |
+| `shell_prompt_color_username` | `Prompt.colorUsername` |
+| `shell_prompt_color_separator` | `Prompt.colorSeparator` |
+| `shell_prompt_color_badge` | `Prompt.colorBadge` |
+| `shell_prompt_color_badge_text` | `Prompt.colorBadgeText` |
+| `shell_prompt_color_clock` | `Prompt.colorClock` |
+
+[Shell Configuration](strict/configuration.md) describes each of them.
+
+Lines that set an `agent_…` property give a warning and have no effect. The AI features are not
+available for now.
+
+### Commands of the prompt in init.endo
+
+| Before | After |
+|---|---|
+| `bind ctrl+y yank` | `Shell.bind "ctrl+y" "yank"` |
+| `source-env "vcvarsall.bat"` | `Shell.loadEnvironment "vcvarsall.bat"` |
+| `set-user-var` | a function too; the message names it |
+| `source helpers.endo` | `import Helpers`, see [Modules](#modules) |
+
+### Directory configurations
+
+The rules for `.local-env.endo` are those for `init.endo`. If the file changes, its approval ends.
+Endo then asks for `dirconfig allow` again, as today. If a statement fails while the file runs, nothing that
+it defined stays.
+
+## Scripts and other files
+
+### Commands need `&`
+
+At the prompt you type commands as before. In a file, a command starts with `&`.
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+git fetch
+git log --oneline | head -n 5
+```
+
+<!-- strict: commands -->
+<!-- endo-no-check -->
+```endo
+uses process
+
+& git fetch
+& git log --oneline | head -n 5
+```
+
+**A command that fails ends the script**, with the exit code of the command. Before, the next line ran.
+To go on after a failure, handle it:
+
+<!-- strict: commands -->
+<!-- endo-no-check -->
+```endo
+uses process
+
+try
+    & git fetch
+with
+| Error e -> println $"no fetch: {e.message}"
+
+& git status
+```
+
+To use the output, put the command in parentheses. The result is an `Ok` with the text or an `Error`. A
+`?` behind it takes the text out and ends the script on an error.
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+let branch = $(git branch --show-current)
+let files = $(git ls-files) |> split "\n"
+```
+
+<!-- strict: commands -->
+<!-- endo-no-check -->
+```endo
+uses process
+
+let branch = (& git branch --show-current)?
+let files = (& git ls-files | (lines))?
+
+println $"{branch}: {length files} files"
+```
+
+`&&`, `||`, `;`, here-documents, `$?`, `$(…)` and background jobs exist only at the prompt. In a file:
+
+| Before | After |
+|---|---|
+| `make && make install` | two lines; the second runs only if the first did not fail |
+| `git pull \|\| echo failed` | `try` with the command in it and an arm for `Error`, as above |
+| `$(cmd)` | `(& cmd)?` |
+| `cmd $x` | `& cmd (x)` for a value, `& cmd (env "X" ?\| "")` for a variable of the environment |
+| `<(cmd)` | a file, or a pipeline |
+
+### Variables and arguments
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+echo "Hello, $1"
+echo "Editor: ${EDITOR:-vi}"
+let home = "$HOME"
+```
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console, env
+
+match args with
+| name :: _ -> println $"Hello, {name}"
+| [] -> println "Hello"
+
+println $"Editor: {env "EDITOR" ?| "vi"}"
+let home = env "HOME" ?| "/"
+println home
+```
+
+- `args` is the list of the arguments, in place of `$1`, `$2` and `$@`.
+- `env "NAME"` gives an option: the variable can be missing. `?|` gives the value for that case.
+- `"Hello, $name"` is an error. Write `$"Hello, {name}"`, or `\$` for a dollar sign.
+- `$((1 + 2))` is `1 + 2`.
+- `export NAME=value` is `let export NAME = "value"`. `let global` is gone.
+
+### Types
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+let half (x: int): float = x / 2.0
+let label (n: int): string = "n=" + string n
+```
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let half (x: i64): f64 = f64 x / 2.0
+let label (n: i64): str = "n=" + toText n
+
+println (half 5)
+println (label 5)
+```
+
+| Before | After |
+|---|---|
+| `int`, `float`, `string` | `i64`, `f64`, `str` |
+| `string x`, `string_of_int x` | `toText x` |
+| `int_of_string s` | `parseI64 s`, which gives a `result` |
+| `string_length s` | `grapheme_length s`; also `byte_length`, `codepoint_length` |
+| `toList` | `Seq.toList` |
+| `Markdown.content md` | `md.content` |
+| `1 + 2.5` | `1.0 + 2.5`; with a name `f64 n + 2.5` |
+| `"=" * 40` | `repeat 40 "="` |
+
+- Numbers of different types never mix by themselves.
+- An `i64` that gets too large ends the program with a message. Use `checkedAdd` and its relatives to
+  handle that, or `bigint`.
+- `println 4.0` prints `4.0`, not `4`. Texts inside a record or list are printed with quotes.
+
+### Functions
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+let greet () = println "hi"
+greet
+
+let firstOf xs = (head xs)?
+```
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let greet () = println "hi"
+greet ()
+
+let firstOf (xs: list<i64>) = Some ((head xs)?)
+println (firstOf [1; 2])
+```
+
+- A function without parameters is called with `()`. The bare name works only at the prompt.
+- A function with `?` in it wraps its result itself, in `Some` or `Ok`.
+- `return` is gone. The last expression is the result.
+- A name must be defined above its first use.
+
+### Values and matches
+
+- A value that nobody uses is an error in a file. Print it, or write `ignore (…)`. At the prompt, a
+  value is shown as before.
+- A `match` must have an arm for every case. The message names what is missing.
+- `shape.radius` works on a union only if every case has that field. Otherwise use `match`.
+- `==` and `<` compare values of the same type only.
+
+### Effects
+
+A file whose top-level code does something to the outside begins with a `uses` line. The error for a
+missing one lists the words.
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console, fs.read
+
+if File.exists "/etc/hosts" then
+    println "found"
+```
+
+| Word | What it stands for |
+|---|---|
+| `console` | input and output in the terminal, the clipboard |
+| `fs.read`, `fs.write` | files and folders |
+| `net` | the network |
+| `process` | starting programs. It includes all others |
+| `env` | variables of the environment, the working directory, user and processes |
+| `clock`, `random` | time and random numbers |
+| `state` | shared data that changes, properties of the shell, registering a completer |
+| `diverge` | code that may never end |
+
+- An exported function in a module needs a `uses` line of its own. Functions in `init.endo` and in scripts do
+  not.
+- A loop or recursion that visibly comes to an end needs nothing. For any other, write `uses diverge`.
+- At the prompt you never write effects.
+
+### Modules
+
+`source` and `run_script` do not exist in files. Shared code goes into a module: a file whose name starts
+with a capital letter. A module only defines things. It cannot do anything when it is imported.
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+# helpers.endo
+let shout text = toUpper text
+
+# main.endo
+source helpers.endo
+println (shout "hello")
+```
+
+<!-- strict: module Helpers -->
+<!-- endo-no-check -->
+```endo
+# file: Helpers.endo
+let shout (text: str): str = toUpper text
+```
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+import Helpers
+
+println (Helpers.shout "hello")
+```
+
+A file sees only its own names, its imports and the library. It no longer sees what `init.endo` or the
+prompt defined. An `.endo` file that you run as a command runs in a process of its own. It can no longer
+change the directory or the variables of your session. At the prompt, `source file.endo` still does that.
+
+**Interface files.** Until now, Endo compared a module `Tools.endo` with a file `Tools.endoi` beside it, if you
+had written one. It no longer reads such files. The types of what a module exports stand in the module itself.
+If there is still a `Tools.endoi`, the import gives a warning. You can delete the file. It is planned that
+`endo check --signatures` writes such files, for people who review a module; this does not exist yet.
+
+### Completers
+
+<!-- before -->
+<!-- endo-no-check -->
+```endo
+# _stages.endo
+let stages _ = ["staging"; "production"]
+
+# deploy.endo
+let deploy_complete args prefix = stages ()
+Completion.register "deploy" deploy_complete
+```
+
+<!-- strict: module Stages -->
+<!-- endo-no-check -->
+```endo
+# file: Stages.endo
+let stages (): list<str> = ["staging"; "production"]
+```
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses state
+
+import Stages
+
+let deploy_complete (args: list<str>) (prefix: str) =
+    Stages.stages () |> map Completion.entry
+
+Completion.register "deploy" deploy_complete
+```
+
+- A completer gives a list of `Completion`. For plain texts use `Completion.entry`.
+- Shared code moves from `_name.endo` to a module `Name.endo` in the same folder.
+- The `uses` line also names what the completer does later, for example `fs.read`.
+
+### JSON
+
+`open_json` and `open_csv` are gone. For JSON there is `Json.query`; it takes a path and a text. Typed
+readers for JSON and CSV are planned.
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+match Json.query ".name" "{\"name\": \"endo\"}" with
+| Ok values -> println values
+| Error message -> println message
+```
+
+## At the prompt
+
+Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `$(…)`, `$?` and
+`export NAME=value` stay. These things are different:
+
+- **The whole line is checked before it runs.** With a mistake anywhere in it, nothing of it runs.
+- **Your names win over programs.** After `let test = 5`, the line `test -f x` is an error that shows
+  `& test -f x`. An alias such as `let ls ...args = & exa ...args` works as before.
+- **A new definition does not change older functions.** They keep the definition they were written with.
+- **`$NAME` is one argument**, also with blanks in it, and none if it is empty. `$(…)` as a whole word
+  gives one argument for each word of the output. In quotes it is one text.
+- **In a command, `"…"` follows the shell:** `"\n"` stays a backslash and an `n`, so `sed "s/,/\n/"` gets
+  what you typed. In files and in expressions it is a line break, also at the prompt.
+- **`& { A = "1" } x && y` sets `A` for `x` only.** Before, it held for the whole line.
+- **`sort`, `head`, `find`, `sum` and the like are always the command** at the start of a line. For the
+  function of that name, write `(sort xs)` or `xs |> sort`.
+- **Commands inside a function, `if` or loop need `&`**, also at the prompt.
+- **`>&2` works** and sends output to the errors.
+- **A pattern such as `*.txt` that matches nothing is an error.**
+
+Endo does not have these forms of other shells, and says what to write:
+
+| Typed | Instead |
+|---|---|
+| `$((1 + 2))` | `(1 + 2)` |
+| `${EDITOR:-vi}` | `(env "EDITOR" ?\| "vi")` |
+| `` `cmd` `` | `$(cmd)` |
+| `[ -f x ]`, `[[ … ]]` | `test -f x`, or `File.exists "x"` |
+| `for x in a b; do …; done` | `for x in ["a"; "b"] do …` |
+| `alias ll='ls -l'` | `let ll ...args = & ls -l ...args` |
+| `set X Y` | `export X=Y` |
+| `$1`, `$@` | parameters of a function; `args` with `endo -c` |
+| `source setup.sh` | `source-env setup.sh` |
+| `<(cmd)` | a file; there is no replacement yet |
+
+## What is missing for a while
+
+- **`endo format`** and formatting in editors may come later than the rest. Until then the command says so
+  and ends with exit code 1.
+- **Tables from commands** such as `docker ps` and `git log`, and your own definitions for them. You see the
+  plain output of the command. `jobs |> …` goes with them: `jobs` lists the jobs as text and has no records.
+- **The debugger**, `endo --dap`.
+- **Compiling to WebAssembly**, `endo -o` and `--wasm-no-tail-call`.
+- **In editors:** at first there are error messages, hover, completion and go to definition. Other functions
+  follow.
+- **AI features.** The `agent_…` properties have no effect, and the MCP functions give an error.
+- **`requires`, `ensures` and other conditions.** The language is made for them, but a file with one is an
+  error for now.
+- **`<(…)` and `>(…)`.**
+
+`endo --check` and `--unused-detection` are replaced by `endo check FILE`.
+
+If you depend on one of these, stay with the current version for now.
