@@ -512,6 +512,7 @@ class Lowerer
     struct Pipeline;
     struct Operand;
     struct StagePlan;
+    struct CommandPlan;
     ExprId visit(syntax::Expr const& expr, syntax::CommandExpr const& node, Position position);
     /// Lowers the stages from one on. A function among them divides them into several nodes `command`.
     /// @param input What the first of them reads, if a function computes it.
@@ -533,7 +534,11 @@ class Lowerer
     void assemble(Operand& operand);
     /// Moves what has to be computed before the command, so that each thing is computed once and in the
     /// order in which it is written.
-    void arrange(std::vector<Operand>& operands, std::vector<ExprId>& before);
+    void arrange(CommandPlan& plan, std::vector<ExprId>& before);
+    /// Lowers the operands of some stages without functions.
+    [[nodiscard]] CommandPlan planOf(Pipeline& pipeline,
+                                     std::span<syntax::Stage const> stages,
+                                     std::optional<typedtree::CommandInput> const& input);
     /// @return Another node for an expression without parts that can be computed at any time.
     [[nodiscard]] ExprId again(ExprId constant);
     [[nodiscard]] TypeId resultWithError(TypeId ok);

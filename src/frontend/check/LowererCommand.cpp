@@ -60,6 +60,16 @@ struct Lowerer::StagePlan
     std::vector<Target> targets;        ///< Its redirects.
 };
 
+/// The operands of a command and where each one belongs.
+struct Lowerer::CommandPlan
+{
+    /// In the order in which they are written, which is the order in which they are computed. The values of
+    /// the variables come first, then the input.
+    std::vector<Operand> operands;
+    std::vector<StagePlan> stages; ///< The stages.
+    std::size_t valueCount = 0;    ///< How many operands stand in front of those of the stages.
+};
+
 namespace
 {
     /// What a redirect is in the tree.
@@ -235,7 +245,7 @@ Lowerer::Operand Lowerer::operandOf(syntax::CommandArgument const& argument)
     }
 
     auto const text = primitive(Primitive::Str);
-    // areBracesCorrect() has looked at all words.
+    // areWordsCorrect() has looked at all words.
     operand.words = expandWord(argument).value();
     for (auto const& part: operand.words->computed)
     {
@@ -288,8 +298,9 @@ void Lowerer::assemble(Operand& operand)
     }
 }
 
-void Lowerer::arrange(std::vector<Operand>& operands, std::vector<ExprId>& before)
+void Lowerer::arrange(CommandPlan& plan, std::vector<ExprId>& before)
 {
+    auto& operands = plan.operands;
     auto const isCopied = [](Operand const& operand) {
         return operand.words && operand.words->words.size() > 1;
     };
@@ -308,16 +319,39 @@ void Lowerer::arrange(std::vector<Operand>& operands, std::vector<ExprId>& befor
         if (isBound && !isCopied(operand))
             computeBefore(operand.parts.front().value, before);
     }
+
+    // In the tree the redirects stand behind the arguments, and the operands are computed in that order.
+    auto slot = std::size_t { 0 };
+    auto const place = [&](std::size_t operand) {
+        operands[operand].slot = std::exchange(slot, slot + operands[operand].parts.size());
+    };
+    std::ranges::for_each(std::views::iota(std::size_t { 0 }, plan.valueCount), place);
+    for (auto const& stage: plan.stages)
+    {
+        if (stage.program)
+            place(*stage.program);
+        std::ranges::for_each(stage.arguments, place);
+        for (auto const& target: stage.targets)
+            if (target.operand)
+                place(*target.operand);
+    }
+    auto given = std::vector<Given> {};
+    for (auto const& operand: operands)
+        for (auto const index: std::views::iota(std::size_t { 0 }, operand.parts.size()))
+            given.push_back({ .value = operand.parts[index].value, .slot = operand.slot + index });
+    keepOrder(given, before);
+    auto moved = given.begin();
+    for (auto& operand: operands)
+        for (auto& part: operand.parts)
+            part.value = (moved++)->value;
 }
 
-ExprId Lowerer::command(Pipeline& pipeline,
-                        std::span<syntax::Stage const> stages,
-                        std::optional<typedtree::CommandInput> input,
-                        typedtree::CommandMode mode,
-                        TypeId type)
+Lowerer::CommandPlan Lowerer::planOf(Pipeline& pipeline,
+                                     std::span<syntax::Stage const> stages,
+                                     std::optional<typedtree::CommandInput> const& input)
 {
-    // The operands, in the order in which they are written. This is the order in which they are computed.
-    auto operands = std::vector<Operand> {};
+    auto result = CommandPlan {};
+    auto& operands = result.operands;
     auto const addValue = [&](ExprId value, SourceRange range) {
         operands.push_back(
             { .range = range, .words = {}, .computed = {}, .parts = { { .value = value, .pattern = {} } } });
@@ -332,11 +366,11 @@ ExprId Lowerer::command(Pipeline& pipeline,
     if (input)
         addValue(input->text, input->range);
 
-    auto plans = std::vector<StagePlan> {};
+    result.valueCount = operands.size();
     for (auto const& each: stages)
     {
         auto const& stage = std::get<syntax::ProgramStage>(each);
-        auto& plan = plans.emplace_back(&stage);
+        auto& plan = result.stages.emplace_back(&stage);
         if (builtinCommandOf(stage) == nullptr)
             plan.program = addArgument(stage.program);
         // Redirects can stand between the arguments.
@@ -360,35 +394,19 @@ ExprId Lowerer::command(Pipeline& pipeline,
         }
         addRedirects(redirects.size());
     }
+    return result;
+}
 
+ExprId Lowerer::command(Pipeline& pipeline,
+                        std::span<syntax::Stage const> stages,
+                        std::optional<typedtree::CommandInput> input,
+                        typedtree::CommandMode mode,
+                        TypeId type)
+{
+    auto plan = planOf(pipeline, stages, input);
+    auto& operands = plan.operands;
     auto before = std::vector<ExprId> {};
-    arrange(operands, before);
-
-    // In the tree the redirects stand behind the arguments, and the operands are computed in that order.
-    auto slot = std::size_t { 0 };
-    auto const place = [&](std::size_t operand) {
-        operands[operand].slot = std::exchange(slot, slot + operands[operand].parts.size());
-    };
-    auto const valueCount = pipeline.variables.size() + (input ? 1 : 0);
-    std::ranges::for_each(std::views::iota(std::size_t { 0 }, valueCount), place);
-    for (auto const& plan: plans)
-    {
-        if (plan.program)
-            place(*plan.program);
-        std::ranges::for_each(plan.arguments, place);
-        for (auto const& target: plan.targets)
-            if (target.operand)
-                place(*target.operand);
-    }
-    auto given = std::vector<Given> {};
-    for (auto const& operand: operands)
-        for (auto const index: std::views::iota(std::size_t { 0 }, operand.parts.size()))
-            given.push_back({ .value = operand.parts[index].value, .slot = operand.slot + index });
-    keepOrder(given, before);
-    auto moved = given.begin();
-    for (auto& operand: operands)
-        for (auto& part: operand.parts)
-            part.value = (moved++)->value;
+    arrange(plan, before);
 
     // The node itself.
     auto node = typedtree::CommandExpr {
@@ -401,25 +419,25 @@ ExprId Lowerer::command(Pipeline& pipeline,
         node.variables[index].value = valueOfOperand(index);
     if (node.input)
         node.input->text = valueOfOperand(node.variables.size());
-    for (auto const& plan: plans)
+    for (auto const& planned: plan.stages)
     {
         auto stage = typedtree::CommandStage {
-            .runs = {}, .range = plan.stage->range, .arguments = {}, .redirects = {}
+            .runs = {}, .range = planned.stage->range, .arguments = {}, .redirects = {}
         };
-        if (plan.program)
+        if (planned.program)
         {
-            stage.runs = typedtree::ExternalProgram { valueOfOperand(*plan.program) };
+            stage.runs = typedtree::ExternalProgram { valueOfOperand(*planned.program) };
         }
         else
         {
-            auto const& name = builtinCommandOf(*plan.stage)->name;
+            auto const& name = builtinCommandOf(*planned.stage)->name;
             stage.runs = typedtree::BuiltinCommand { std::string { name } };
             if (!std::ranges::contains(_tree.usedCommands(), name))
                 _tree.useCommand(std::string { name });
         }
-        for (auto const argument: plan.arguments)
+        for (auto const argument: planned.arguments)
             std::ranges::copy(operands[argument].parts, std::back_inserter(stage.arguments));
-        for (auto const& [redirect, operand]: plan.targets)
+        for (auto const& [redirect, operand]: planned.targets)
         {
             auto const& row = *syntax::findRow(RedirectRows, redirect->kind, &RedirectRow::source);
             auto const target = operand ? std::optional { valueOfOperand(*operand) } : std::nullopt;
