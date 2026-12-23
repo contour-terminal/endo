@@ -15,6 +15,9 @@ namespace
 {
     /// So many letters of a name stand for each one that may be wrong.
     constexpr auto LettersPerMistake = std::size_t { 3 };
+
+    /// Longer names are not compared, since the time grows with the square of the length.
+    constexpr auto MaxLength = std::size_t { 64 };
 } // namespace
 
 std::size_t distanceBetween(std::string_view left, std::string_view right, std::size_t limit)
@@ -48,13 +51,13 @@ std::size_t distanceBetween(std::string_view left, std::string_view right, std::
 }
 
 ClosestName::ClosestName(std::string_view name):
-    _name { name }, _limit { (name.size() / LettersPerMistake) + 1 }
+    _name { name }, _limit { name.size() > MaxLength ? 0 : (name.size() / LettersPerMistake) + 1 }
 {
 }
 
 void ClosestName::consider(std::string_view candidate)
 {
-    if (_limit <= 1 || candidate == _name)
+    if (_limit <= 1 || candidate.size() > MaxLength || candidate == _name)
         return;
     if (auto const distance = distanceBetween(_name, candidate, _limit - 1); distance < _limit)
     {

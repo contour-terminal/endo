@@ -127,7 +127,9 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
     };
     CHECK_THAT(namesWhere(corpus(), isModule),
                Catch::Matchers::RangeEquals(
-                   std::array { "completers/SshHosts.endo"sv, "errors/UntypedExport.endo"sv }));
+                   std::array { "completers/SshHosts.endo"sv,
+                                "errors/RepeatedDefinition.endo"sv,
+                                "errors/UntypedExport.endo"sv }));
 }
 
 TEST_CASE("Corpus: the lines of a program may end as on Windows", "[frontend][corpus]")

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -18,13 +17,13 @@ void LocalNames::leave()
     _scopes.pop_back();
 }
 
-void LocalNames::bind(std::string_view name, std::optional<Target> target)
+void LocalNames::bind(std::string_view name, Target target)
 {
-    _locals[name].push_back({ .target = std::move(target) });
+    _locals[name].push_back(std::move(target));
     _names.push_back(name);
 }
 
-LocalNames::Local const* LocalNames::find(std::string_view name) const
+Target const* LocalNames::find(std::string_view name) const
 {
     auto const found = _locals.find(name);
     return found == _locals.end() || found->second.empty() ? nullptr : &found->second.back();

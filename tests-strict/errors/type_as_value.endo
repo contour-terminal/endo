@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A type where a value is wanted
+# expect-error: 'list' is a type, not a value
+# mode: check
+
+uses console
+
+println (length list)
