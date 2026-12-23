@@ -103,8 +103,12 @@ RUN apt-get update \
 # Both packages are installed so CI proves they are installable, not merely built.
 # apt resolves the .deb's declared dependencies; the -dbgsym .ddeb is installed
 # afterwards because it depends on the exact endo version installed by the .deb.
+#
+# The Ubuntu images tell dpkg to leave out /usr/share/doc, where the licences are: without that
+# file, everything is installed as on a user's system.
 COPY --from=builder /out/ /tmp/pkgs/
-RUN apt-get update \
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
+    && apt-get update \
     && apt-get install -y /tmp/pkgs/endo_*.deb \
     && apt-get install -y /tmp/pkgs/endo-dbgsym_*.ddeb \
     && rm -rf /var/lib/apt/lists/*
