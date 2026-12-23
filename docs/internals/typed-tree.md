@@ -725,7 +725,7 @@ stops. If something was (a failed check, `exit` or Ctrl-C), it is printed and th
 | string | unquoted at the top, quoted and escaped inside other values |
 | list | `[1; 2]` |
 | tuple | `(1, 2)` |
-| record, except the five below | `{ name = "a"; age = 1 }`, fields in declaration order |
+| record, except the five below | `{ name = "a"; age = 1 }`, fields in declaration order; `{ }` for one without fields |
 | union case, `option`, `result` | `Some 1`, `Circle 5.0`, `None`; several fields as `Rect (10, 20)`; no parentheses are added around a single field |
 | function | `<function>` |
 | `lazy` | `<lazy>`, without running it |
