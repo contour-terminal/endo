@@ -42,7 +42,9 @@ The smallest of 600 runs:
 - So a start takes about 31 ms longer than today. The limit is 20 ms.
 - Standard input was not a terminal. Then `endo -c ""` starts the shell, says that interactive mode needs a terminal,
   and ends with exit code 1.
-- `endo --builtin true` cannot be measured yet: endo does not know the option.
+- `endo --builtin echo hello`, which runs a built-in command in a process of its own, takes 16.3 ms with Isoline. That was
+  measured later, on a busier machine (load average about 120), where `endo -c ""` took 17.1 ms. There is no built-in
+  command `true`.
 - `endo --engine=isoline` does not create today's shell object, which `endo -c ""` does.
 
 ### The steps
