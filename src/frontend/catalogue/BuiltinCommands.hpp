@@ -86,6 +86,13 @@ inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
 });
 static_assert(std::ranges::is_sorted(BuiltinCommands, {}, &BuiltinCommand::name));
 
+/// Programs in daily use that have the name of a function of the library, sorted. At the start of a line,
+/// such a name means the program. The list is fixed, so what a line means does not depend on what is
+/// installed.
+inline constexpr auto ProgramsNamedLikeFunctions =
+    std::to_array<std::string_view>({ "env", "fold", "join", "last", "split", "sum", "time", "zip" });
+static_assert(std::ranges::is_sorted(ProgramsNamedLikeFunctions));
+
 /// @param name The name of a program.
 /// @return The built-in command of that name, or null if there is none.
 [[nodiscard]] constexpr BuiltinCommand const* findBuiltinCommand(std::string_view name) noexcept

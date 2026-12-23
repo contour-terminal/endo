@@ -406,6 +406,13 @@ struct Name
     std::string name; ///< The name.
 };
 
+/// A built-in function, whatever the program defines. Only the parser makes it, where it rewrites a line of
+/// the prompt: the `ls` of `ls src` is the built-in one, also if a function `ls` is in scope.
+struct BuiltinName
+{
+    std::string name; ///< Its name, with the module in front if it is in one.
+};
+
 /// `'n` in a condition: the value parameter of a type.
 struct ValueParameter
 {
@@ -727,6 +734,7 @@ struct Expr
                               BoolLit,
                               UnitLit,
                               Name,
+                              BuiltinName,
                               ValueParameter,
                               Placeholder,
                               PlaceholderLambda,

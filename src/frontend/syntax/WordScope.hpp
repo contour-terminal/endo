@@ -8,7 +8,8 @@
 namespace endo::frontend::syntax
 {
 
-/// What a name can be used for at the start of a command.
+/// What a name can be used for at the start of a command. A case of a union counts as a value or, if it holds
+/// something, as a function. So does a type whose name converts to it, as in `i64 x`.
 enum class WordKind : uint8_t
 {
     Unknown,          ///< Nothing of this name is in scope.
@@ -18,7 +19,7 @@ enum class WordKind : uint8_t
     UnitFunction,     ///< A function `unit -> T`.
     VariadicFunction, ///< A function with `...rest`.
     Module,           ///< A module.
-    Type,             ///< A type.
+    Type,             ///< A type that is no function.
 };
 
 /// Who defines a name.

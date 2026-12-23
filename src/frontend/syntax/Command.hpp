@@ -30,7 +30,8 @@ enum class WordPartKind : uint8_t
     Glob,         ///< `*`, `?` or `[…]`, which match the names of files.
     Braces,       ///< `{a,b}` or `{1..3}`, which make several words of one.
     Quoted,       ///< `"text"` or `'text'`; nothing in it is special.
-    Interpolated, ///< `$"…{expr}…"`; nothing in its value is special.
+    Interpolated, ///< `$"…{expr}…"`, or `"…"` with expansions; nothing in its value is special.
+    Expansion,    ///< Text that is known only when the command runs; `value` is an expression of type `str`.
 };
 
 /// Whether the characters of a part can match the names of files.
@@ -46,8 +47,9 @@ struct WordPart
     WordPartKind kind; ///< What it is.
     SourceRange range; ///< Where it stands, with its quotes.
     std::string text;  ///< What is written, for the user of a Home without the `~`.
-                       ///< Empty for Quoted and Interpolated.
-    ExprPtr value;     ///< For Quoted a StringLit, for Interpolated an Interpolation.
+                       ///< Empty for the kinds with a value.
+    ExprPtr value;     ///< For Quoted a StringLit, for Interpolated an Interpolation, for Expansion any
+                       ///< expression; null for the others.
     FileMatching matching = FileMatching::None; ///< Whether it can match files.
 
     static constexpr auto Children = std::tuple { &WordPart::value };
