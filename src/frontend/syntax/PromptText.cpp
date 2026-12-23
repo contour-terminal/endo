@@ -39,6 +39,15 @@ std::string_view withoutBlanks(std::string_view text) noexcept
     return text;
 }
 
+uint32_t widthOfIndentation(std::string_view line) noexcept
+{
+    constexpr auto TabWidth = uint32_t { 4 };
+    auto width = uint32_t { 0 };
+    for (auto const character: line.substr(0, line.find_first_not_of(" \t")))
+        width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
+    return width;
+}
+
 std::string_view withoutBlanksBehind(std::string_view text) noexcept
 {
     return text.substr(0, text.find_last_not_of(Blanks) + 1);

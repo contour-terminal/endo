@@ -17,7 +17,9 @@
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
 #include <frontend/prompt/PromptViewContents.hpp>
+#include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend
 {
@@ -69,6 +71,7 @@ namespace
     struct ReadPart
     {
         std::optional<syntax::LinePart> part; ///< Nothing after an error, or if there is no part any more.
+        SourceRange place;                    ///< Where it stands, also after an error.
         std::optional<NextPart> next;         ///< What follows it. Nothing at the end and after an error.
         std::vector<Diagnostic> diagnostics;  ///< What is wrong or suspicious in the part.
         bool isIncomplete = false;            ///< Whether the error is that the text ends too early.
@@ -84,6 +87,8 @@ namespace
         auto diagnostics = Diagnostics { "" };
         auto line = syntax::parseLine(from.text, scope, diagnostics, from.joiner);
         auto result = ReadPart {};
+        if (!line.parts.empty())
+            result.place = line.parts.front().range;
         if (line.parts.size() < 2)
         {
             result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
@@ -105,14 +110,25 @@ namespace
         return result;
     }
 
+    /// What the syntax of a line says about its end.
+    enum class LineEnd : uint8_t
+    {
+        Complete,   ///< It is complete, and no further line can belong to it.
+        Open,       ///< It is complete, but further lines can belong to it.
+        Incomplete, ///< More text is needed.
+        Broken,     ///< Behind an error, nothing is known.
+    };
+
     /// What is known about a line before it runs.
     struct ReadLine
     {
-        InputStatus status {};               ///< What can be done with it.
-        std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious.
+        InputStatus status {};               ///< What can be done with it; never Open.
+        std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious, up to the first error.
+        LineEnd end {};                      ///< What the syntax says about its end.
+        SourceRange lastPart;                ///< Where the last part that could be read stands.
     };
 
-    /// Checks a whole line, as if each of its parts runs and succeeds. Stops at the first part with an error.
+    /// Checks a whole line, as if each of its parts runs and succeeds. Only the first error counts.
     ///
     /// Behind a part that can change the names in scope, only the syntax counts.
     /// @param source The line.
@@ -126,41 +142,44 @@ namespace
         if (isEmptyInput(source))
             return result;
         auto next = std::optional { NextPart { .text = source } };
-        auto names = syntax::NameChange::None;
+        auto isSyntaxOnly = false;
         auto count = uint32_t { 0 };
         while (next)
         {
             auto read = readPart(source, *next, scope);
             next = std::move(read.next);
-            std::ranges::move(read.diagnostics, std::back_inserter(result.diagnostics));
-            if (!read.part)
+            auto const isBroken = hasErrors(read.diagnostics);
+            if (read.part || isBroken)
+                result.lastPart = read.place;
+            if (isBroken)
+                result.end = read.isIncomplete ? LineEnd::Incomplete : LineEnd::Broken;
+            if (result.status != InputStatus::Faulty)
             {
-                if (read.isIncomplete)
-                    result.status = InputStatus::Incomplete;
-                else if (hasErrors(result.diagnostics))
-                    result.status = InputStatus::Faulty;
-                return result;
+                std::ranges::move(read.diagnostics, std::back_inserter(result.diagnostics));
+                if (isBroken)
+                    result.status = read.isIncomplete ? InputStatus::Incomplete : InputStatus::Faulty;
             }
+            if (!read.part)
+                return result;
+            result.end = syntax::canGoOn(source, *read.part) ? LineEnd::Open : LineEnd::Complete;
 
             // No tree that runs has such a name.
             auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
                                                .role = read.part->role,
                                                .deciding = read.part->deciding };
             auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
-            if (names == syntax::NameChange::None)
+            if (result.status == InputStatus::Empty)
+                result.status = InputStatus::Ready;
+            if (!isSyntaxOnly)
             {
                 std::ranges::move(checked.diagnostics, std::back_inserter(result.diagnostics));
                 if (!checked.tree)
-                {
                     result.status = InputStatus::Faulty;
-                    return result;
-                }
             }
-            if (read.part->nameChange == syntax::NameChange::Possible)
-                names = syntax::NameChange::Possible;
+            isSyntaxOnly =
+                isSyntaxOnly || !checked.tree || read.part->nameChange == syntax::NameChange::Possible;
             std::ignore =
                 scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
-            result.status = InputStatus::Ready;
         }
         return result;
     }
@@ -509,7 +528,11 @@ PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path c
     contents->status = read.status;
     contents->diagnostics = std::move(read.diagnostics);
     if (contents->status == InputStatus::Ready)
+    {
         contents->run.emplace(memory, std::move(source), contents->diagnostics);
+        if (read.end == LineEnd::Open)
+            contents->status = InputStatus::Open;
+    }
     return PromptInput { std::move(contents) };
 }
 
@@ -571,9 +594,27 @@ PromptView PromptFrontEnd::look(std::string_view source) const
     auto const& memory = _contents->memory;
     auto read = readThrough(std::string { source }, memory.scope, memory.catalogue);
     auto contents = std::make_unique<PromptView::Contents>();
-    contents->status = read.status;
-    contents->diagnostics = std::move(read.diagnostics);
+    // A mistake that the checks find can be mended by a further line, such as a missing arm of a `match`.
+    contents->status = read.end == LineEnd::Open ? InputStatus::Open : read.status;
+    if (contents->status != InputStatus::Incomplete)
+        contents->diagnostics = std::move(read.diagnostics);
     return PromptView { std::move(contents) };
+}
+
+bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) const
+{
+    if (syntax::withoutBlanks(line).empty())
+        return true;
+    auto const& memory = _contents->memory;
+    auto const read = [&](std::string const& text) {
+        return readThrough(text, memory.scope, memory.catalogue);
+    };
+    auto const before = read(std::string { source });
+    if (before.end == LineEnd::Broken)
+        return syntax::seemsToGoOn(source, before.lastPart, line);
+    // The parser decides: the line belongs to the text if no part starts there.
+    auto const lineCount = std::ranges::count(source, '\n') + 1;
+    return std::cmp_less_equal(read(std::format("{}\n{}", source, line)).lastPart.line, lineCount);
 }
 
 std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,

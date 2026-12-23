@@ -43,6 +43,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/PromptFeed.hpp>
 #include <platform/InstallPaths.hpp>
 #include <platform/Streams.hpp>
 #include <program/Library.hpp>
@@ -338,26 +339,29 @@ int runLines()
     auto const goOn = std::function<bool()> { [] { return false; } };
     auto exitCode = EXIT_SUCCESS;
     auto shellExit = std::optional<int> {};
-    auto text = std::string {};
+    auto feed = frontend::PromptFeed { frontEnd };
+    auto const runWhatIsThere = [&] {
+        while (auto text = shellExit ? std::nullopt : feed.next())
+        {
+            auto const result = lines.runLine(*text);
+            if (result.status == frontend::InputStatus::Incomplete)
+                lines.refuseIncomplete(*text);
+            exitCode = result.status == frontend::InputStatus::Incomplete ? EXIT_FAILURE : result.exitCode;
+            shellExit = result.shellExit;
+        }
+    };
     while (!shellExit)
     {
-        auto const line = commands::readSingleLine(services.standard.input, goOn);
+        auto line = commands::readSingleLine(services.standard.input, goOn);
         if (!line || line->empty())
             break;
-        text += *line;
-        auto const result = lines.runLine(text);
-        if (result.status == frontend::InputStatus::Incomplete)
-            continue;
-        text.clear();
-        if (result.status != frontend::InputStatus::Empty)
-            exitCode = result.exitCode;
-        shellExit = result.shellExit;
+        if (line->ends_with('\n'))
+            line->pop_back();
+        feed.add(*std::move(line));
+        runWhatIsThere();
     }
-    if (!text.empty())
-    {
-        lines.refuseIncomplete(text);
-        exitCode = EXIT_FAILURE;
-    }
+    feed.end();
+    runWhatIsThere();
     std::ignore = engine->leaveAll();
     std::ignore = host.flush();
     return shellExit.value_or(exitCode);

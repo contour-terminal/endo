@@ -282,5 +282,8 @@ Messages in files that promise something of the first table "at the prompt" lose
 
 - `Incomplete`: the first error is that the text ends where more is needed. That is an open bracket, string, comment or here-document, or an end behind `|`, `|>`, `&&`, `||`, `\`, `=`, `->`, `then`, `else`, `do`, `with` or another operator.
 - Then Enter adds a line and no error is shown. On an empty last line, Enter submits, so that nobody is stuck; the error is shown then.
+- `Open`: the text is complete, but its last line is an indented block of a construct, or starts with `|`, `elif`, `with` or `and`. So an `else` or another arm can follow. Enter adds a line; on an empty last line, Enter submits.
+- Whoever reads lines one by one, as `endo --engine=isoline --lines` does from a pipe, uses `PromptFeed`. An open text waits for the next line, and `goesOnWith()` says whether that belongs to it. An empty line inside of a block does not end it there. If a block has a mistake, none of its lines runs on its own.
+- `and`, `do`, `done`, `elif`, `else`, `fi`, `finally`, `then` and `with` at the start of a part are never programs, but an error that says what they belong to. `& done` still runs a program of that name.
 - The history, which belongs to the shell, does not keep a line that begins with a blank.
 - A complete text runs at once, also a function on several lines. Shift+Enter adds a line, as today.

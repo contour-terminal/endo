@@ -76,9 +76,6 @@ namespace
     };
     static_assert(std::ranges::is_sorted(Words, {}, &WordInfo::text));
 
-    /// Where a tab leads to when indentation is compared.
-    constexpr auto TabWidth = uint32_t { 4 };
-
     /// How much of a token a message shows, in bytes.
     constexpr auto MaxShownText = std::size_t { 40 };
 
@@ -86,16 +83,6 @@ namespace
 
     /// The characters that indentation consists of.
     constexpr auto IndentBlanks = std::string_view { " \t" };
-
-    /// @param line The text of a line.
-    /// @return How far its first other character is indented.
-    [[nodiscard]] uint32_t widthOfIndentation(std::string_view line) noexcept
-    {
-        auto width = uint32_t { 0 };
-        for (auto const character: line.substr(0, line.find_first_not_of(IndentBlanks)))
-            width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
-        return width;
-    }
 
     /// Reads a text from a given line on, without copying it.
     class TextSource final: public Source

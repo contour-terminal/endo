@@ -26,8 +26,9 @@ namespace endo::engine
 [[nodiscard]] int runFile(std::string_view path, std::span<char const* const> arguments);
 
 /// Reads lines from standard input and runs each as if it was typed at the prompt: the hidden command
-/// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one. There is no prompt,
-/// and no init.endo or directory config is read.
+/// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one, and an
+/// indented block waits for the line behind it, see frontend::PromptFeed. There is no prompt, and no
+/// init.endo or directory config is read.
 /// @return The code that `exit` was called with, or else `$?` after the last line.
 [[nodiscard]] int runLines();
 
