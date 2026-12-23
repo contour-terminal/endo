@@ -190,6 +190,16 @@ struct Program: test::TestTree
         return generic(use("println", fun({ variable(0) }, unit), 1), unit, { value });
     }
 
+    /// As println(), for the end of a function, where every call is a tail call.
+    ExprId printlnAtEnd(ExprId value)
+    {
+        return node(CallDirectExpr { .target = use("println", fun({ variable(0) }, unit), 1),
+                                     .typeArguments = { tree.expr(value).type },
+                                     .position = CallPosition::Tail },
+                    unit,
+                    { value });
+    }
+
     ExprId toText(ExprId value)
     {
         return generic(use("toText", fun({ variable(0) }, str), 1), str, { value });
@@ -360,26 +370,22 @@ void runTrees(std::vector<TreeCase> const& cases)
     }
 }
 
-/// An expression and what it prints.
+/// An expression and its value as text, or a statement and what it prints.
 struct Printed
 {
     std::string name;                      ///< What it is, for messages.
     std::function<ExprId(Program&)> build; ///< Builds it.
-    std::string text;                      ///< What it prints.
+    std::string text;                      ///< The text, one line.
 };
 
-/// Prints the values of many expressions in one program.
-/// @param rows The expressions.
-/// @param setups Where to run it: all Setups if the expressions themselves allocate.
-void runPrinted(std::vector<Printed> const& rows, std::span<Setup const> setups = Engines)
+/// Runs many statements that print one line each in one program.
+/// @param rows The statements.
+/// @param setups Where to run it: all Setups if the statements themselves allocate.
+void runPrinting(std::vector<Printed> const& rows, std::span<Setup const> setups = Engines)
 {
     auto program = Program {};
-    auto expected = Expected {};
-    for (auto const& [name, build, text]: rows)
-    {
-        program.print(build(program));
-        expected.output += text + "\n";
-    }
+    for (auto const& row: rows)
+        program.statements.push_back(row.build(program));
     auto const module = compiled(program);
     for (auto const& setup: setups)
     {
@@ -399,6 +405,18 @@ void runPrinted(std::vector<Printed> const& rows, std::span<Setup const> setups 
             CHECK(line == row.text);
         }
     }
+}
+
+/// Prints the values of many expressions in one program.
+/// @param rows The expressions.
+/// @param setups Where to run it: all Setups if the expressions themselves allocate.
+void runPrinted(std::vector<Printed> rows, std::span<Setup const> setups = Engines)
+{
+    for (auto& row: rows)
+        row.build = [build = std::move(row.build)](Program& program) {
+            return program.println(build(program));
+        };
+    runPrinting(rows, setups);
 }
 
 /// A row of an arithmetic table. Where the result is a mark, the check fails.
@@ -1124,127 +1142,127 @@ TEST_CASE("Trees.negate")
 
 // ---- Comparison
 
-TEST_CASE("Trees.compare")
+namespace
 {
-    auto rows = std::vector<Printed> {};
-    auto const add = [&](Primitive type,
-                         CompareOp op,
-                         std::string const& left,
-                         std::string const& right,
-                         bool holds) {
-        rows.push_back(
-            { .name =
-                  std::format("{} {} {} {}", primitiveInfo(type).name, left, std::to_underlying(op), right),
-              .build =
-                  [=](Program& p) { return p.compare(op, p.literal(type, left), p.literal(type, right)); },
-              .text = holds ? "true" : "false" });
-    };
-    /// All operators on two values of which the first is smaller, and on equal ones.
-    auto const addAll = [&](Primitive type, std::string const& less, std::string const& more) {
-        for (auto const& value: { less, more })
-        {
-            add(type, Eq, value, value, true);
-            add(type, Ne, value, value, false);
-            add(type, Lt, value, value, false);
-            add(type, Le, value, value, true);
-            add(type, Gt, value, value, false);
-            add(type, Ge, value, value, true);
-        }
-        for (auto const& [op, forwards, backwards]:
-             std::vector<std::tuple<CompareOp, bool, bool>> { { Eq, false, false },
-                                                              { Ne, true, true },
-                                                              { Lt, true, false },
-                                                              { Le, true, false },
-                                                              { Gt, false, true },
-                                                              { Ge, false, true } })
-        {
-            add(type, op, less, more, forwards);
-            add(type, op, more, less, backwards);
-        }
-    };
-    for (auto const& [type, least, most]: wholeTypes())
+
+// What addComparison() prints with the operators in the order of CompareOp, if the first value is less than
+// the second, equal to it, greater, or none of them, as with nan.
+constexpr auto Less = std::string_view { "false true true true false false " };
+constexpr auto Equal = std::string_view { "true false false true false true " };
+constexpr auto Greater = std::string_view { "false true false false true true " };
+constexpr auto Unordered = std::string_view { "false true false false false false " };
+
+/// Adds a function that takes two values and prints what each operator says of them, with a space after
+/// each. One function for many values, as Isoline's time to compile grows with the code.
+/// @param program The program.
+/// @param type The type of the values.
+/// @param ops The operators.
+/// @return The function.
+BindingId addComparison(Program& program, TypeId type, std::span<CompareOp const> ops)
+{
+    auto const str = program.str;
+    auto const concat = program.use("concat", program.fun({ str, str }, str), 2, {});
+    auto results = program.literal(Str, "");
+    for (auto const op: ops)
     {
-        addAll(type, least, most);
+        auto const result =
+            program.toText(program.compare(op, program.local(0, type), program.local(1, type)));
+        auto const line = program.callOf(concat, str, { result, program.literal(Str, " ") });
+        results = program.callOf(concat, str, { results, line });
     }
-    for (auto const type: { I8, I16, I32, I64 })
-        addAll(type, "-1", "0");
-    for (auto const type: { F32, F64 })
-    {
-        addAll(type, "-inf", "inf");
-        addAll(type, "1.0", "1.5");
-        add(type, Eq, "0.0", "-0.0", true);
-        add(type, Lt, "-0.0", "0.0", false);
-        for (auto const op: { Eq, Lt, Le, Gt, Ge })
-            add(type, op, "nan", "nan", false);
-        add(type, Ne, "nan", "nan", true);
-        add(type, Ge, "1.0", "nan", false);
-    }
-    for (auto const op: { Eq, Ne })
-        for (auto const left: { false, true })
-            for (auto const right: { false, true })
-                add(Bool,
-                    op,
-                    left ? "true" : "false",
-                    right ? "true" : "false",
-                    (left == right) == (op == Eq));
-    add(Unit, Eq, "()", "()", true);
-    add(Unit, Ne, "()", "()", false);
-    runPrinted(rows);
+    return program.function(
+        "compare", { Program::param(0, type), Program::param(1, type) }, program.printlnAtEnd(results));
 }
 
-// ---- Conversions
+/// Compares many pairs of values in one program.
+class Comparisons
+{
+  public:
+    /// Adds a pair.
+    /// @param type The type of the values.
+    /// @param left The first value.
+    /// @param right The second value.
+    /// @param results What the operators say of them.
+    void add(Primitive type, std::string const& left, std::string const& right, std::string_view results)
+    {
+        _rows.push_back({ .name = std::format("{} {} and {}", primitiveInfo(type).name, left, right),
+                          .build =
+                              [=, this](Program& p) {
+                                  auto const arguments =
+                                      std::vector { p.literal(type, left), p.literal(type, right) };
+                                  return p.callOf(TopLevelRef { functionFor(p, type) }, p.unit, arguments);
+                              },
+                          .text = std::string { results } });
+    }
+
+    /// Runs them all, once.
+    void run() const { runPrinting(_rows); }
+
+  private:
+    /// The function that compares values of @p type, made when it is first needed.
+    BindingId functionFor(Program& program, Primitive type)
+    {
+        constexpr auto Ops = std::array { Eq, Ne, Lt, Le, Gt, Ge };
+        auto const isOrdered = type != Bool && type != Unit;
+        auto const allowed = std::span<CompareOp const> { Ops }.first(isOrdered ? Ops.size() : 2);
+        if (!_functions.contains(type))
+            _functions.emplace(type, addComparison(program, program.primitive(type), allowed));
+        return _functions.at(type);
+    }
+
+    std::vector<Printed> _rows;
+    std::map<Primitive, BindingId> _functions;
+};
+
+} // namespace
+
+TEST_CASE("Trees.compare")
+{
+    auto comparisons = Comparisons {};
+    auto const addPair = [&](Primitive type, std::string const& less, std::string const& more) {
+        comparisons.add(type, less, less, Equal);
+        comparisons.add(type, more, more, Equal);
+        comparisons.add(type, less, more, Less);
+        comparisons.add(type, more, less, Greater);
+    };
+    for (auto const& [type, least, most]: wholeTypes())
+        addPair(type, least, most);
+    for (auto const type: { I8, I16, I32, I64 })
+        addPair(type, "-1", "0");
+    for (auto const type: { F32, F64 })
+    {
+        addPair(type, "-inf", "inf");
+        addPair(type, "1.0", "1.5");
+        comparisons.add(type, "0.0", "-0.0", Equal);
+        comparisons.add(type, "-0.0", "0.0", Equal);
+        comparisons.add(type, "nan", "nan", Unordered);
+        comparisons.add(type, "1.0", "nan", Unordered);
+    }
+    for (auto const* const left: { "false", "true" })
+        for (auto const* const right: { "false", "true" })
+            comparisons.add(
+                Bool, left, right, std::string_view { left } == right ? "true false " : "false true ");
+    comparisons.add(Unit, "()", "()", "true false ");
+    comparisons.run();
+}
 
 TEST_CASE("Trees.compare_strings")
 {
     // Every string is less than those after it. In UTF-16, 😀 would come before U+FFFF.
     constexpr auto Ascending =
         std::to_array<std::string_view>({ "", "a", "ab", "b", "ba", "z", "ü", "€", "\uFFFF", "😀", "😀a" });
-    // What the operators, in the order of CompareOp, say of a string and a greater, an equal and a smaller
-    // one.
-    constexpr auto Less = std::string_view { "false true true true false false " };
-    constexpr auto Equal = std::string_view { "true false false true false true " };
-    constexpr auto Greater = std::string_view { "false true false false true true " };
-
-    auto program = Program {};
-    auto& p = program;
-    // One function compares them all, as Isoline's time to compile grows with the code.
-    auto const concat = p.use("concat", p.fun({ p.str, p.str }, p.str), 2, {});
-    auto results = p.literal(Str, "");
-    for (auto const op: { Eq, Ne, Lt, Le, Gt, Ge })
-    {
-        auto const result = p.toText(p.compare(op, p.local(0, p.str), p.local(1, p.str)));
-        auto const line = p.callOf(concat, p.str, { result, p.literal(Str, " ") });
-        auto const isLast = op == Ge;
-        results = p.node(CallDirectExpr { .target = concat,
-                                          .typeArguments = {},
-                                          .position = isLast ? CallPosition::Tail : CallPosition::Inner },
-                         p.str,
-                         { results, line });
-    }
-    auto const compareAll =
-        p.function("compareAll", { Program::param(0, p.str), Program::param(1, p.str) }, results);
-
-    auto expected = Expected {};
-    auto const add = [&](std::string_view left, std::string_view right, std::string_view result) {
-        p.print(p.callOf(TopLevelRef { compareAll },
-                         p.str,
-                         { p.literal(Str, std::string { left }), p.literal(Str, std::string { right }) }));
-        expected.output += std::format("{}\n", result);
-    };
+    auto comparisons = Comparisons {};
     for (auto const text: Ascending)
-        add(text, text, Equal);
+        comparisons.add(Str, std::string { text }, std::string { text }, Equal);
     for (auto const& [less, greater]: std::views::pairwise(Ascending))
     {
-        add(less, greater, Less);
-        add(greater, less, Greater);
+        comparisons.add(Str, std::string { less }, std::string { greater }, Less);
+        comparisons.add(Str, std::string { greater }, std::string { less }, Greater);
     }
-    auto const module = compiled(program);
-    for (auto const& setup: Engines)
-    {
-        INFO(setup.name);
-        machineFor(setup).run(module, expected);
-    }
+    comparisons.run();
 }
+
+// ---- Conversions
 
 TEST_CASE("Trees.convert")
 {
@@ -1361,23 +1379,33 @@ TEST_CASE("Trees.convert")
     });
     auto values = std::vector<Printed> {};
     auto failures = std::vector<TreeCase> {};
+    // One function for each pair of types converts and prints all values, as Isoline's time to compile grows
+    // with the code.
+    auto converters = std::map<std::pair<Primitive, Primitive>, BindingId> {};
     for (auto const& row: rows)
     {
         auto const name =
             std::format("{} {} to {}", primitiveInfo(row.from).name, row.value, primitiveInfo(row.to).name);
-        auto const build = [row](Program& p) {
-            return p.convert(row.to, p.literal(row.from, row.value));
+        auto const build = [row, &converters](Program& p) {
+            auto const from = p.primitive(row.from);
+            auto const types = std::pair { row.from, row.to };
+            if (!converters.contains(types))
+                converters.emplace(types,
+                                   p.function("convert",
+                                              { Program::param(0, from) },
+                                              p.printlnAtEnd(p.convert(row.to, p.local(0, from)))));
+            return p.callOf(TopLevelRef { converters.at(types) }, p.unit, { p.literal(row.from, row.value) });
         };
         if (row.text)
             values.push_back({ .name = name, .build = build, .text = *row.text });
         else
-            failures.push_back({ .name = name, .build = [build](Program& p) {
-                                    auto const value = build(p);
+            failures.push_back({ .name = name, .build = [row](Program& p) {
+                                    auto const value = p.convert(row.to, p.literal(row.from, row.value));
                                     p.print(value);
                                     return Expected { .output = "", .ending = p.failureAt(value, Narrowing) };
                                 } });
     }
-    runPrinted(values);
+    runPrinting(values);
     runTrees(failures);
 }
 
