@@ -15,6 +15,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/Modules.hpp>
 #include <platform/ProgramSearch.hpp>
 
@@ -201,7 +202,9 @@ void SessionFiles::needCompleters(PromptLines& lines)
             std::ranges::sort(*entries, {}, &core::platform::FileSystem::DirectoryEntry::path);
             for (auto const& entry: *entries)
             {
+                // A module is only for the completers that import it.
                 if (!entry.isRegularFile || entry.path.extension() != ".endo"
+                    || frontend::fileKindOf(entry.path) == typedtree::FileKind::Module
                     || _completers.contains(entry.path.filename()))
                     continue;
                 auto const result = runTrusted(lines, entry.path, SessionFile::Completer);
