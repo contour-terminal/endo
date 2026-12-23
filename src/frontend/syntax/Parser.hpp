@@ -647,6 +647,9 @@ class Parser
     [[nodiscard]] static PrimaryRule const* findPrimaryRule(SyntaxToken const& token) noexcept;
     [[nodiscard]] ExprPtr parsePrimary();
     [[nodiscard]] ExprPtr parseName();
+    [[nodiscard]] std::string asWritten(SourceRange const& range, std::string_view otherwise) const;
+    void checkSignedPower(Expr const& base, Expr const& exponent);
+    void checkSeparators(List const& list, std::span<SyntaxToken const> separators);
     [[nodiscard]] ExprPtr parseParen();
     [[nodiscard]] ExprPtr parseTupleRest(SourceRange const& start, ExprPtr first, Precedence loosest);
     [[nodiscard]] ExprPtr parseList();

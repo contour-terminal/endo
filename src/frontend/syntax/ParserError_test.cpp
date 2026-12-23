@@ -80,6 +80,25 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("Text with two meanings", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "-2 ** 2", 1, 1, "'-2 ** 2' has two meanings", "write (-2) ** 2 or -(2 ** 2)" },
+        { "-x ** 2", 1, 1, "'-x ** 2' has two meanings", "write (-x) ** 2 or -(x ** 2)" },
+        { "3 * -xs.length ** n", 1, 5, "has two meanings", "write (-xs.length) ** n or -(xs.length ** n)" },
+        { "-1.5 ** 2 ** 3", 1, 1, "has two meanings", "write (-1.5) ** 2 ** 3 or -(1.5 ** 2 ** 3)" },
+        { "- f 1 ** 2", 1, 1, "has two meanings", "write (- f 1) ** 2 or -(f 1 ** 2)" },
+        // What is too long to show has a name in its place.
+        { "-x ** (1 +\n    2)", 1, 1, "'-x ** n' has two meanings", "write (-x) ** n or -(x ** n)" },
+        { "[1, 2; 3]", 1, 6, "separated by ';' or by ',', not by both", "write [1; 2; 3] or [(1, 2); 3]" },
+        { "[1; 2, 3]", 1, 6, "not by both", "write [1; 2; 3] or [1; (2, 3)]" },
+        { "[a, b; c, d; e]", 1, 6, "not by both", "write [a; b; c; d; e] or [(a, b); (c, d); e]" },
+        { "[\"ä\", f x; 3]", 1, 10, "not by both", "write [\"ä\"; f x; 3] or [(\"ä\", f x); 3]" },
+        { "[1, 2;]", 1, 6, "not by both", "write [1; 2] or [(1, 2)]" },
+        { "[f (1 +\n    2), 2; 3]", 2, 10, "not by both", "write [a; b; c] or [(a, b); c]" },
+    })));
+}
+
 TEST_CASE("A dollar sign in a string has to be meant", "[frontend][parser]")
 {
     constexpr auto Text = std::string_view { "\\$" };
