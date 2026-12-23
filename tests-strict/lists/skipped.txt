@@ -1,0 +1,2 @@
+char_range_edges.endo  the front end does not know the escape \u{...} yet; being fixed
+list_comprehension_nested_with_filters.endo  not supported yet: comprehensions

@@ -63,11 +63,46 @@ TEST_CASE("IsolineRunner.only_the_expected_error_passes")
     CHECK(resultOf("# mode: check\nlet x: str = 1").outcome == TestOutcome::Fail);
 }
 
+TEST_CASE("IsolineRunner.errors_are_compared_exactly")
+{
+    // Not with the name of the file.
+    CHECK(resultOf("# mode: check\n# expect-error: t.endo\nlet x: str = 1").outcome == TestOutcome::Fail);
+    // Each kind of error has its directive.
+    CHECK(resultOf("# mode: check\n# expect-parse-error: expected str\nlet x: str = 1").outcome
+          == TestOutcome::Fail);
+    CHECK(resultOf("# mode: check\n# expect-error: {name}\nprintln \"$name\"").outcome == TestOutcome::Fail);
+    // All errors have to be expected.
+    auto const two = std::string { "let x: str = 1\nlet y: bool = 1" };
+    CHECK(resultOf("# mode: check\n# expect-error: expected str\n" + two).outcome == TestOutcome::Fail);
+    CHECK(
+        resultOf("# mode: check\n# expect-error: expected str\n# expect-error: expected bool\n" + two).outcome
+        == TestOutcome::Pass);
+}
+
+TEST_CASE("IsolineRunner.a_program_that_is_stopped_fails")
+{
+    // The process of such a program ends with 1.
+    auto const result =
+        resultOf("# mode: check\n# expect-exit: 1\nlet rec f (x: i64): i64 = f x + f x\nprintln (f 1)");
+    CHECK(result.outcome == TestOutcome::Fail);
+    CHECK(result.failureMessage.starts_with("The program was stopped: "));
+}
+
+TEST_CASE("IsolineRunner.output_must_be_expected")
+{
+    auto const result = resultOf("# mode: check\nprintln 5");
+    CHECK(result.outcome == TestOutcome::Fail);
+    CHECK(result.failureMessage.contains("\"5\\n\""));
+    CHECK(resultOf("# mode: check\nlet x = 5").outcome == TestOutcome::Pass);
+    CHECK(resultOf("# mode: check\n# expect-nonempty:\nprintln 5").outcome == TestOutcome::Pass);
+}
+
 TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
 {
-    auto const missing = resultOf("# mode: check\n# mock-cwd: /x\n# mock-env: A=b\nprintln 1");
+    auto const missing =
+        resultOf("# mode: check\n# mock-cwd: /x\n# mock-clipboard: osc52\n# unused-detection:\nprintln 1");
     CHECK(missing.outcome == TestOutcome::Skip);
-    CHECK(missing.skipReasons.size() == 2);
+    CHECK(missing.skipReasons.size() == 3);
 
     // Once the front end lowers commands, something else takes their place.
     auto const source = std::string { "let f () =\n    (& ls)\nignore (f ())" };

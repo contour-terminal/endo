@@ -840,12 +840,12 @@ TestResult TestExecutor::run(TestFile const& testFile)
             core::platform::testing::TestWorkingDirectory workingDirectory { initialCwd };
 
             // `clip` talks to a scripted terminal, never to the one running the tests.
-            auto clipboardTerminal = mockClipboardTerminal(testFile.mockClipboard);
+            auto const clipboardName = testFile.mockClipboard.value_or("osc52");
+            auto clipboardTerminal = mockClipboardTerminal(clipboardName);
             if (!clipboardTerminal)
             {
                 result.outcome = TestOutcome::Fail;
-                result.failureMessage =
-                    std::format(R"(Unknown mock-clipboard terminal "{}")", testFile.mockClipboard);
+                result.failureMessage = std::format(R"(Unknown mock-clipboard terminal "{}")", clipboardName);
                 return result;
             }
             core::platform::ManualClock clipboardClock;

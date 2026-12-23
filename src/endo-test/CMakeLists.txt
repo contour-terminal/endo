@@ -18,6 +18,7 @@ if(ENDO_TESTING)
         TestReporter.hpp TestReporter.cpp
         IsolineRunner.hpp IsolineRunner.cpp
         OutputCheck.hpp OutputCheck.cpp
+        SkipLists.hpp SkipLists.cpp
         # Reuse TestRuntime from endo-language (no Catch2 dependency)
         ${CMAKE_CURRENT_SOURCE_DIR}/../endo-language/TestHelper.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../endo-language/TestHelper.cpp
@@ -49,8 +50,10 @@ if(ENDO_TESTING)
     add_executable(test-endo-test
         ../runtime/test_main.cpp
         IsolineRunner_test.cpp
+        SkipLists_test.cpp
         IsolineRunner.hpp IsolineRunner.cpp
         OutputCheck.hpp OutputCheck.cpp
+        SkipLists.hpp SkipLists.cpp
         TestFileParser.hpp TestFileParser.cpp
         TestReporter.hpp TestReporter.cpp
     )

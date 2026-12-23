@@ -27,15 +27,6 @@ namespace
         return std::format("{:.2f}s", static_cast<double>(us.count()) / 1'000'000.0);
     }
 
-    /// Puts the reasons for skipping a test into one line.
-    [[nodiscard]] std::string joinReasons(std::vector<std::string> const& reasons)
-    {
-        auto line = std::string {};
-        for (auto const& reason: reasons)
-            line += (line.empty() ? "" : "; ") + reason;
-        return line;
-    }
-
     /// Prints how many tests were skipped for each reason.
     /// @param results All results.
     /// @param prefix What each line begins with.
@@ -58,6 +49,14 @@ namespace
     constexpr auto Dim = "\033[2m";
 
 } // namespace
+
+std::string joinReasons(std::vector<std::string> const& reasons)
+{
+    auto line = std::string {};
+    for (auto const& reason: reasons)
+        line += (line.empty() ? "" : "; ") + reason;
+    return line;
+}
 
 std::vector<SkipGroup> groupSkips(std::vector<TestResult> const& results)
 {

@@ -21,6 +21,12 @@ in `Inference_test.cpp`. Today's `endo` cannot read these files, so `endo format
   output: with `# expect-error:` if the checker finds the mistake, so that the program parses, and with
   `# expect-parse-error:` if the parser does. The messages of the checker are those of the
   [plan](../docs/superpowers/plans/2026-12-22-strict-front-end-1-1.md), Tasks 10 to 12.
+- Every error has to be expected. One that only follows from another error, which the front end should not report, is
+  stated with `# expect-follow-on-error:`.
+- Without any expectation, a program must not print anything.
+- A program that cannot be compiled yet is listed in the file `skipped.txt` of its folder; the test `endo-test-strict`
+  fails if one is skipped without that, or runs although it is listed. `endo-test --dir tests-strict --write-skipped`
+  writes the lists anew. Look at the difference before you commit it: a new line can also mean that something broke.
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the

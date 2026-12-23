@@ -148,9 +148,16 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 result.expectedErrors.emplace_back(*val);
                 continue;
             }
-            if (auto val = parseDirective(line, "expect-parse-error")) // An error of the strict parser.
+            // An error that only follows from another one. The front end should not report it, so its own
+            // tests do not know this directive.
+            if (auto val = parseDirective(line, "expect-follow-on-error"))
             {
                 result.expectedErrors.emplace_back(*val);
+                continue;
+            }
+            if (auto val = parseDirective(line, "expect-parse-error")) // An error of the strict parser.
+            {
+                result.expectedParseErrors.emplace_back(*val);
                 continue;
             }
             if (auto val = parseDirective(line, "expect"))

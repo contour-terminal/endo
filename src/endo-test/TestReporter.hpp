@@ -27,6 +27,10 @@ struct SkipGroup
     size_t alone = 0;   ///< How many of them have no other reason.
 };
 
+/// @param reasons The reasons for skipping a test.
+/// @return They in one line.
+[[nodiscard]] std::string joinReasons(std::vector<std::string> const& reasons);
+
 /// Groups skipped tests by reason. One with several reasons counts for each of them.
 /// @param results The results of all tests.
 /// @return The groups, the largest first.

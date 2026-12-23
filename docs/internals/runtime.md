@@ -37,9 +37,10 @@ and its machine code.
 endo-test --dir tests-strict
 ```
 
-A program that cannot be compiled yet is skipped, never passed. At the end, the skipped ones are counted by reason. The
-directives `# mock-…`, `# expect-env`, `# expect-expr`, `# expect-clipboard…`, `# aux-file`, `# module-path` and
-`# session-separator` are not supported in this mode; a file with one of them is skipped, too.
+A program that cannot be compiled yet is skipped, never passed, and has to be listed in the `skipped.txt` of its folder.
+At the end, the skipped ones are counted by reason. The directives `# mock-…`, `# expect-env`, `# expect-expr`, `#
+expect-clipboard…`, `# aux-file`, `# module-path`, `# source-file`, `# unused-detection` and `# session-separator` are
+not supported in this mode; a file with one of them is skipped, too.
 
 ## What it costs
 

@@ -2,6 +2,8 @@
 #
 # description: A clause behind the body of a function
 # expect-error: in front of the '='
+# expect-follow-on-error: expected bigint, got bool
+# expect-follow-on-error: this is no function
 # mode: check
 
 uses console

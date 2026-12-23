@@ -26,23 +26,24 @@ enum class TestMode : std::uint8_t
 /// Parsed metadata and source from an .endo test file.
 struct TestFile
 {
-    std::filesystem::path path;              ///< Absolute path to the .endo file
-    std::string relativePath;                ///< Path relative to test root (for display)
-    std::string description;                 ///< Human-readable description (defaults to filename)
-    std::vector<std::string> expectedOutput; ///< Expected output lines (joined with \n)
-    int64_t expectedExitCode = 0;            ///< Expected exit code (default: 0)
-    std::vector<std::string> expectedErrors; ///< Expected compilation error substrings
-    TestMode mode = TestMode::Execute;       ///< Execution mode
-    std::optional<std::string> skipReason;   ///< If set, test is skipped with this reason
-    std::string source;                      ///< Source code (everything after metadata)
-    std::vector<std::string> sessionPrompts; ///< For session tests: source split at separator
-    bool isSessionTest = false;              ///< True if session-separator was specified
+    std::filesystem::path path;                   ///< Absolute path to the .endo file
+    std::string relativePath;                     ///< Path relative to test root (for display)
+    std::string description;                      ///< Human-readable description (defaults to filename)
+    std::vector<std::string> expectedOutput;      ///< Expected output lines (joined with \n)
+    int64_t expectedExitCode = 0;                 ///< Expected exit code (default: 0)
+    std::vector<std::string> expectedErrors;      ///< Expected compilation error substrings
+    std::vector<std::string> expectedParseErrors; ///< The same for errors of the strict parser
+    TestMode mode = TestMode::Execute;            ///< Execution mode
+    std::optional<std::string> skipReason;        ///< If set, test is skipped with this reason
+    std::string source;                           ///< Source code (everything after metadata)
+    std::vector<std::string> sessionPrompts;      ///< For session tests: source split at separator
+    bool isSessionTest = false;                   ///< True if session-separator was specified
     std::vector<std::pair<std::string, std::string>> mockEnv;        ///< Mock environment variables
     std::vector<std::pair<std::string, std::string>> mockWhichPaths; ///< Mock which paths
     std::optional<std::string> mockCwd;                              ///< Mock working directory for pwd
     std::vector<std::pair<std::string, std::string>> expectedEnv;    ///< Expected env vars after execution
-    /// The terminal `clip` talks to in shell mode: osc52 (default), osc5522, deny, silent or none.
-    std::string mockClipboard = "osc52";
+    /// The terminal `clip` talks to in shell mode: osc52 (if not set), osc5522, deny, silent or none.
+    std::optional<std::string> mockClipboard;
     std::vector<std::string> expectedClipboard;         ///< Expected clipboard lines (joined with \n)
     std::optional<std::string> expectedClipboardType;   ///< Expected MIME type of the last copy
     std::optional<std::string> expectedClipboardTarget; ///< Expected selection: clipboard or primary

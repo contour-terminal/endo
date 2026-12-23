@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "SkipLists.hpp"
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
 #include "TestReporter.hpp"
@@ -53,6 +54,8 @@ void printUsage(char const* progName)
     std::cout << "  -f, --format <fmt>   Output format: pretty (default), tap\n";
     std::cout << "  -v, --verbose        Show output for passing tests\n";
     std::cout << "  --list               List test files without running\n";
+    std::cout
+        << "  --write-skipped      Write the lists skipped.txt of the isoline mode anew; runs all tests\n";
     std::cout << "  -h, --help           Show this help\n";
     std::cout << R"(
 Test File Format:
@@ -63,6 +66,7 @@ Test File Format:
     # expect: <line>             Expected output line (repeatable, joined with \n)
     # expect-exit: <code>        Expected exit code (default: 0)
     # expect-error: <substring>  Expected compilation error (repeatable, empty = any error)
+    # expect-follow-on-error: <substring>  The same, for one that only follows from another error
     # expect-parse-error: <substring>  The same, for an error of the strict parser
     # mode: <mode>               execute (default), ir-only, parse-only, structured, shell, wasm,
                                  isoline (or check: the strict language on Isoline)
@@ -106,6 +110,8 @@ struct CliOptions
     endo::test::OutputFormat format = endo::test::OutputFormat::Pretty;
     bool verbose = false;
     bool listOnly = false;
+    bool writeSkipped =
+        false; ///< Whether to write the lists of skipped tests instead of comparing with them.
     std::vector<std::string> filters;
 };
 
@@ -168,6 +174,10 @@ struct CliOptions
         {
             opts.listOnly = true;
         }
+        else if (arg == "--write-skipped")
+        {
+            opts.writeSkipped = true;
+        }
         else if (arg.starts_with('-'))
         {
             std::cerr << std::format("Error: unknown option \"{}\"\n", arg);
@@ -179,6 +189,11 @@ struct CliOptions
         }
     }
 
+    if (opts.writeSkipped && !opts.filters.empty())
+    {
+        std::cerr << "Error: --write-skipped needs the results of all tests, so it takes no filter\n";
+        return std::nullopt;
+    }
     return opts;
 }
 
@@ -254,6 +269,13 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    auto const skipLists = endo::test::SkipLists::read(testDir);
+    if (!skipLists)
+    {
+        std::cerr << std::format("Error: cannot read {}\n", skipLists.error());
+        return 1;
+    }
+
     // Run tests
     endo::test::TestReporter reporter(opts->format, opts->verbose);
 
@@ -266,6 +288,8 @@ int main(int argc, char* argv[])
     for (size_t i = 0; i < parsedTests.size(); ++i)
     {
         auto result = endo::test::TestExecutor::run(parsedTests[i]);
+        if (!opts->writeSkipped)
+            result = skipLists->judge(std::move(result));
         reporter.reportResult(result, i + 1);
         results.push_back(std::move(result));
     }
@@ -274,6 +298,23 @@ int main(int argc, char* argv[])
     auto const totalDuration = std::chrono::duration_cast<std::chrono::microseconds>(runEnd - runStart);
 
     reporter.reportSummary(results, totalDuration);
+
+    if (opts->writeSkipped)
+    {
+        if (auto const written = endo::test::SkipLists::write(testDir, results); !written)
+        {
+            std::cerr << std::format("Error: cannot write {}\n", written.error());
+            return 1;
+        }
+    }
+    else if (opts->filters.empty())
+    {
+        auto const missing = skipLists->missingTests(results);
+        for (auto const& test: missing)
+            std::cerr << std::format("Error: {} is in a skipped.txt, but does not exist\n", test);
+        if (!missing.empty())
+            return 1;
+    }
 
     // Return non-zero if any tests failed
     auto const anyFailed = std::ranges::any_of(
