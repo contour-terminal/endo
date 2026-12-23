@@ -197,6 +197,10 @@ TEST_CASE("PromptView: the earlier lines that a part uses", "[frontend][prompt][
     CHECK(prompt.sessionsOf("h 1^") == "3");
     CHECK(prompt.sessionsOf("1 + 1^").empty());
     CHECK(prompt.sessionsOf("f 1; g 2^") == "2");
+    prompt.run("type P = { x: i64 }");
+    CHECK(prompt.sessionsOf("1 + 1^").empty());
+    CHECK(prompt.sessionsOf("{ x = 1 }^") == "4");
+    CHECK(prompt.sessionsOf("let y = { x = 1 }.z^") == "4");
     auto const found = prompt.examine("f 1^");
     REQUIRE(found);
     CHECK(found->modules.modules.front().source == "let f a = a");
@@ -272,6 +276,7 @@ TEST_CASE("PromptView: what is wrong with a line", "[frontend][prompt][view]")
     auto const wrong = prompt.frontEnd.look("let x: i64 = \"a\"");
     CHECK(wrong.status() == InputStatus::Faulty);
     CHECK(wrong.diagnostics().size() == 1);
+    CHECK(prompt.frontEnd.look("let g a =\n    a").status() == InputStatus::Open);
     auto const open = prompt.frontEnd.look("let x =");
     CHECK(open.status() == InputStatus::Incomplete);
     CHECK(open.diagnostics().empty());

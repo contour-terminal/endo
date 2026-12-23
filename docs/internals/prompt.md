@@ -276,11 +276,15 @@ Messages in files that promise something of the first table "at the prompt" lose
 | `result<T, E>` | `Error` ends the part as a failure, with its code and message. `Ok ()` shows nothing, another `Ok` is shown |
 | a command as the part | as `(& cmd)?`: it prints, and the value of a function stage is shown |
 | a function | an error that shows its type: `'f' needs an argument: i64 -> str` (`<function>` helps nobody) |
-| any other | `Prompt.show` |
+| any other | `Prompt.show`; of `None` and `[]`, the missing part of the type does not matter |
 
 ### D9. When a line is incomplete
 
 - `Incomplete`: the first error is that the text ends where more is needed. That is an open bracket, string, comment or here-document, or an end behind `|`, `|>`, `&&`, `||`, `\`, `=`, `->`, `then`, `else`, `do`, `with` or another operator.
 - Then Enter adds a line and no error is shown. On an empty last line, Enter submits, so that nobody is stuck; the error is shown then.
+- `Open`: the text is complete, but its last line is an indented block of a construct, or starts with `|`, `elif`, `with` or `and`. So an `else` or another arm can follow. Enter adds a line; on an empty last line, Enter submits.
+- Whoever reads lines one by one, as `endo --engine=isoline --lines` does from a pipe, uses `PromptFeed`. An open text waits for the next line, and `goesOnWith()` says whether that belongs to it. An empty line inside of a block does not end it there. If a block has a mistake, none of its lines runs on its own.
+- `and`, `do`, `done`, `elif`, `else`, `fi`, `finally`, `then` and `with` at the start of a part are never programs, but an error that says what they belong to. `& done` still runs a program of that name.
+- Limits of lines that come one by one: `if a then b` on one line runs at once, so an `else` below it is an error, and its body does not run. An open block runs when the next line that is not empty has been read, or at the end, so a command in the block cannot read that line. `fi`, `done` and the like behind a faulty line are dropped without a message of their own.
 - The history, which belongs to the shell, does not keep a line that begins with a blank.
 - A complete text runs at once, also a function on several lines. Shift+Enter adds a line, as today.

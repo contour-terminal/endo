@@ -137,6 +137,8 @@ add_library(endo-frontend STATIC
     prompt/Prompt.cpp
     prompt/PromptCheck.hpp
     prompt/PromptCheck.cpp
+    prompt/PromptFeed.hpp
+    prompt/PromptFeed.cpp
     prompt/PromptScope.hpp
     prompt/PromptScope.cpp
     prompt/PromptHighlights.hpp
@@ -171,6 +173,8 @@ add_library(endo-frontend STATIC
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/PromptBlock.hpp
+    syntax/PromptBlock.cpp
     syntax/PromptLine.hpp
     syntax/PromptLine.cpp
     syntax/PromptOperand.hpp
@@ -258,6 +262,7 @@ if(ENDO_TESTING)
         prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
+        prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
         prompt/PromptView_test.cpp
         prompt/TestPrompt.hpp

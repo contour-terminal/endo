@@ -147,6 +147,60 @@ TEST_CASE("PromptCheck: types of earlier lines", "[frontend][prompt][tree]")
     CHECK_THAT(prompt.run("p.y"), ContainsSubstring("Prompt.show"));
 }
 
+TEST_CASE("PromptCheck: bare values with an open type", "[frontend][prompt][tree]")
+{
+    auto prompt = PromptRunner {};
+    for (auto const* const line: { "None", "[]", "Some []", "(None, 1)", "Ok 1" })
+    {
+        CAPTURE(line);
+        CHECK_THAT(prompt.run(line), ContainsSubstring("Prompt.show"));
+    }
+    // What is kept needs its type.
+    CHECK_THAT(prompt.run("let mut xs = []"), ContainsSubstring("write its type"));
+    CHECK_THAT(prompt.run("map"), !ContainsSubstring("Prompt.show"));
+}
+
+TEST_CASE("PromptCheck: records of earlier lines by their fields", "[frontend][prompt][tree]")
+{
+    auto prompt = PromptRunner {};
+    prompt.define("type P = { x: i64; y: i64 }");
+    prompt.define("let q = { x = 1; y = 2 }");
+    prompt.define("let dist p = p.x + p.y");
+    CHECK_THAT(prompt.run("dist q"), ContainsSubstring("(import \"session:3\" \"dist\")"));
+
+    SECTION("a hidden type is never taken")
+    {
+        prompt.define("type P = { x: i64; y: i64 }");
+        // The first value has the old type, the second one the new.
+        CHECK_THAT(prompt.run("(q, { x = 3; y = 4 })"),
+                   ContainsSubstring("(named \"session:1\" \"P\")")
+                       && ContainsSubstring("(named \"session:5\" \"P\")"));
+        // An older function still says which type it takes.
+        CHECK_THAT(prompt.run("dist { x = 3; y = 4 }"), ContainsSubstring("(record \"session:1\" \"P\""));
+        prompt.define("type P = { z: i64 }");
+        CHECK_THAT(prompt.run("(q, { x = 3; y = 4 })"), ContainsSubstring("no record type has"));
+    }
+    SECTION("two types in scope")
+    {
+        prompt.define("type Q = { x: i64; y: i64 }");
+        CHECK_THAT(prompt.run("{ x = 3; y = 4 }"), ContainsSubstring("several record types have"));
+    }
+    SECTION("one in a module")
+    {
+        prompt.define("module Inner =\n  type R = { deep: i64 }");
+        prompt.define("let r = { deep = 1 }");
+        CHECK_THAT(prompt.run("r.deep"), ContainsSubstring("Prompt.show"));
+    }
+    SECTION("an interface holds only the records that it uses")
+    {
+        prompt.define("type S = { w: i64 }");
+        prompt.define("type U = { p: P }");
+        auto const records = prompt.scope.shownTypes().records;
+        CHECK(records.at("session:5")->imports.empty());
+        CHECK(records.at("session:6")->imports.size() == 1);
+    }
+}
+
 TEST_CASE("PromptCheck: what is still used is not released", "[frontend][prompt][tree][scope]")
 {
     SECTION("a value that a function uses")

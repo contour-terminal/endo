@@ -8,6 +8,7 @@
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/syntax/DroppedSyntax.hpp>
+#include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptOperand.hpp>
 #include <frontend/syntax/PromptStart.hpp>
 #include <frontend/syntax/PromptStartHints.hpp>
@@ -557,6 +558,13 @@ namespace
 
     // }}}
 
+    /// `else`, `done` and the like, unless the user has defined a value of that name.
+    [[nodiscard]] bool isBlockWord(Start const& start)
+    {
+        auto const* const word = findBlockWord(start.text);
+        return word != nullptr && !word->message.empty() && start.meaning.origin != WordOrigin::User;
+    }
+
     /// A rule: what a part looks like, and what it is then.
     struct StartRule
     {
@@ -665,6 +673,13 @@ PromptStart classifyStart(std::string_view text, WordScope const& scope)
         return { .kind = StartKind::Ambiguous,
                  .message = filled(dropped->message, what),
                  .hint = filled(dropped->hint, what) };
+    }
+    if (isBlockWord(start))
+    {
+        auto const& word = *findBlockWord(start.text);
+        return { .kind = StartKind::Ambiguous,
+                 .message = std::string { word.message },
+                 .hint = std::string { word.hint } };
     }
     // The last rule matches everything.
     auto const& found = *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });

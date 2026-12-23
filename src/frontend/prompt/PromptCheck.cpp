@@ -191,6 +191,18 @@ namespace
         for (auto const& statement: names.file.statements)
             visit(*statement);
     }
+
+    /// Adds the sessions that define types.
+    /// @param types The types.
+    /// @param known The sessions that can define them.
+    /// @param sessions Receives those that do.
+    void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
+    {
+        for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+            if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
+                if (auto const session = known.find(named->module); session != known.end())
+                    sessions.insert(*session);
+    }
 } // namespace
 
 CheckedPart checkPart(syntax::File file,
@@ -215,11 +227,15 @@ CheckedPart checkPart(syntax::File file,
         result.diagnostics = notRun.all() | std::ranges::to<std::vector>();
         return result;
     }
-    result.imported = scope.exportsFor(names);
-    auto& known = result.imported;
-    known.insert(imported.begin(), imported.end());
-    result.typed = infer(std::move(names), catalogue, known, diagnostics);
+    auto needed = scope.exportsFor(names);
+    needed.insert(imported.begin(), imported.end());
+    auto const shown = scope.shownTypes();
+    auto known = needed;
+    known.insert(shown.records.begin(), shown.records.end());
+    result.typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
     auto const& typed = *result.typed;
+    result.imported = needed;
+    addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, known, diagnostics);
     checkRules(typed, catalogue, known, diagnostics, &part);
 
@@ -234,7 +250,9 @@ CheckedPart checkPart(syntax::File file,
         result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed.resolved, part.session));
         return result;
     }
-    result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, known));
+    // Of the records in scope, the interface holds only those that the part uses.
+    addSessionsOf(result.tree->types(), known, needed);
+    result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed));
     result.uses = usesOf(*result.tree);
     return result;
 }

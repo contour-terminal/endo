@@ -47,6 +47,10 @@ enum class InputStatus : uint8_t
     Incomplete, ///< More text is needed.
     Faulty,     ///< It has mistakes, and nothing of it runs.
     Ready,      ///< It can run. An init.endo or a config can have mistakes all the same, see leftOut().
+    /// It can run as Ready can, but further lines can belong to it, such as an `else` below an `if`. An empty
+    /// line ends it, or one that does not belong to it: see PromptFrontEnd::goesOnWith(). Only typed lines
+    /// have it. look() says it also if the checks find a mistake, which a further line can mend.
+    Open,
 };
 
 /// One tree to run.

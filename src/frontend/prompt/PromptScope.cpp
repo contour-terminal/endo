@@ -502,6 +502,29 @@ ModuleExports PromptScope::exportsFor(ResolvedFile const& file) const
     return exports;
 }
 
+PromptScope::ShownTypes PromptScope::shownTypes() const
+{
+    auto shown = ShownTypes {};
+    auto const add = [&](this auto const& self, NameEntry const& entry, Meaning const& meaning) -> void {
+        auto const* const type =
+            entry.kind == NameKind::Type && entry.target ? std::get_if<TypeRef>(&*entry.target) : nullptr;
+        if (type != nullptr && !didNotRun(type->module))
+        {
+            shown.names.insert({ .module = type->module, .name = type->name });
+            if (entry.form == TypeForm::Record)
+                shown.records.emplace(meaning.session->name, meaning.session);
+        }
+        if (entry.kind == NameKind::Module && entry.inside)
+            for (auto const& inner: entry.inside->all() | std::views::values | std::views::join)
+                if (isVisible(inner, Audience::Public))
+                    self(inner, meaning);
+    };
+    for (auto const& meanings: _meanings | std::views::values)
+        for (auto const* const meaning: visibleOf(meanings))
+            add(meaning->entry, *meaning);
+    return shown;
+}
+
 /// @return Whether a newer meaning hides this one for good, whatever layer is closed.
 bool PromptScope::isHidden(std::vector<Meaning> const& meanings, std::size_t index)
 {
