@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include <codegen/CompiledModule.hpp>
+#include <isoline/api/Types.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/HostFunctions.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace endo::runtime
+{
+
+/// The program ran to its end.
+struct Completed
+{
+    bool operator==(Completed const&) const = default;
+};
+
+/// A check failed.
+struct Failure
+{
+    std::string file;             ///< The file it is in.
+    typedtree::MarkKind kind;     ///< What was checked.
+    typedtree::SourceRange range; ///< The place.
+    bool operator==(Failure const&) const = default;
+};
+
+/// A check failed that has no mark in the tree, so its place is not known.
+struct RuntimeFailure
+{
+    std::string message; ///< What is wrong.
+    bool operator==(RuntimeFailure const&) const = default;
+};
+
+/// The program ended itself.
+struct Exited
+{
+    int code; ///< The exit code.
+    bool operator==(Exited const&) const = default;
+};
+
+/// The program was ended by Ctrl-C.
+struct Cancelled
+{
+    bool operator==(Cancelled const&) const = default;
+};
+
+/// The program was stopped on the spot, without its cleanup: it ran out of memory or stack, or the user
+/// abandoned the cleanup.
+struct Abandoned
+{
+    std::string reason; ///< Why.
+    bool operator==(Abandoned const&) const = default;
+};
+
+/// How a program ended.
+using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, Abandoned>;
+
+/// How a session runs programs.
+enum class EngineKind : uint8_t
+{
+    Compiled,    ///< As machine code.
+    Interpreter, ///< With an interpreter, which works everywhere.
+};
+
+/// When a session collects garbage.
+enum class GarbageCollection : uint8_t
+{
+    WhenNeeded,
+    /// Also at every call of a host function, checking that it leaves no handle behind. For tests.
+    AtHostCalls,
+};
+
+/// The limits of a session's store if nothing else is asked for. Modules are never unloaded, so there have to
+/// be many instances.
+/// @return The limits.
+[[nodiscard]] inline isoline::api::StoreLimits defaultLimits()
+{
+    return isoline::api::StoreLimits { .maxInstances = 1'000'000 };
+}
+
+/// How to create a session.
+struct SessionOptions
+{
+    /// The engine; if none is given, Compiled where this machine can do that, else Interpreter.
+    std::optional<EngineKind> engine;
+    isoline::api::StoreLimits limits = defaultLimits();               ///< The limits of the store.
+    GarbageCollection collectGarbage = GarbageCollection::WhenNeeded; ///< When to collect garbage.
+    std::vector<HostFunction> moreHostFunctions; ///< Host functions besides hostFunctions(). For tests.
+};
+
+/// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
+/// live for weeks, and one for each script.
+///
+/// A session belongs to the thread that created it: only that thread may use, move and destroy it, as the
+/// store is prepared for that thread and the size of its stack. The host is called on it as well.
+class Session
+{
+  public:
+    /// Creates a session without modules.
+    /// @param options How to run programs.
+    /// @param host The session's surroundings; must outlive the session.
+    /// @return The session; or why programs cannot be run that way here.
+    [[nodiscard]] static std::expected<Session, std::string> create(SessionOptions const& options,
+                                                                    Host& host);
+
+    Session(Session&& other) noexcept;
+    Session& operator=(Session&& other) noexcept;
+    Session(Session const&) = delete;
+    Session& operator=(Session const&) = delete;
+    ~Session();
+
+    /// Links a module and runs its program, the export `main`.
+    ///
+    /// The module can import
+    /// - from `runtime`: what the runtime module exports,
+    /// - from `host`: the host functions,
+    /// - from `module`: `number`, a constant i32, the number of the module in this session, which it throws
+    ///   `failure` with,
+    /// - from an earlier module, by the name of that: what it exports.
+    ///
+    /// Later modules can import from this one if it has a name and its program ran to its end. If that ended
+    /// in another way, the name stays free, so that the module can be run again once it is corrected.
+    ///
+    /// The session stays usable whatever happens. A host must not call this while a program runs.
+    /// @param module The module. Its name must not be that of an earlier one, nor `runtime`, `host` or
+    ///               `module`.
+    /// @return How the program ended; or why it could not be run, or not be run properly. That is the fault
+    ///         of the module or of the host, not of the user's program.
+    [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// @return How the session runs programs.
+    [[nodiscard]] EngineKind engine() const noexcept;
+
+  private:
+    struct State;
+
+    explicit Session(std::unique_ptr<State> state) noexcept;
+
+    std::unique_ptr<State> _state; ///< Null only after a move.
+};
+
+} // namespace endo::runtime

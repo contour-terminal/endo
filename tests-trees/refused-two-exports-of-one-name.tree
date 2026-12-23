@@ -1,0 +1,14 @@
+; The place is that of the second one.
+; expect-compile-error: not supported yet: a module that exports two bindings named 'x' @2:1-2:9
+(tree 3 "Twice.endo" module
+  (types
+    (0 i64)
+    (1 unit))
+  (uses)
+  (value 0 "x" (type 0) (generics))
+  (value 1 "x" (type 0) (generics))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 1 @1:1-1:9
+      (int 1 0 @1:1-1:9))
+    (initTopLevel 1 1 @2:1-2:9
+      (int 2 0 @2:1-2:9))))

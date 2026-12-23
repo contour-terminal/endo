@@ -1,0 +1,22 @@
+; A function calls a later one of its group, as a tail call.
+; expect: 49
+(tree 3 "test.endo" script
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 unit)
+    (3 (var 0))
+    (4 (fun 3 2)))
+  (uses
+    (builtin "println" (type 4) (arity 1) (generics ())))
+  (function 0 "first" (type 1) (arity 1) (generics) (params (0 "x" 0)) (captures) (group 0) (notChecked)
+    (callDirect (topLevel 1) 0 @2:1-2:9 tail (typeArgs)
+      (local 0 0 @1:1-1:9)))
+  (function 1 "second" (type 1) (arity 1) (generics) (params (0 "x" 0)) (captures) (group 0) (notChecked)
+    (arith mul 0 @5:1-5:9 (marks (0 overflow))
+      (local 0 0 @3:1-3:9)
+      (local 0 0 @4:1-4:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @8:1-8:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @7:1-7:9 (typeArgs)
+        (int -7 0 @6:1-6:9)))))

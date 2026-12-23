@@ -628,6 +628,93 @@ struct UnreachableExpr
     static constexpr NodeInfo Info { .name = "unreachable", .children = { .least = 0, .most = 0 } };
 };
 
+/// Where the output of the last stage of a `command` goes.
+enum class CommandMode : uint8_t
+{
+    Print,   ///< To the standard output of Endo.
+    Capture, ///< Into the result.
+};
+
+/// What a redirect changes.
+enum class RedirectKind : uint8_t
+{
+    Input,          ///< The stage reads from the file.
+    Output,         ///< The output goes into the file, which is emptied first.
+    AppendOutput,   ///< The output goes to the end of the file.
+    Errors,         ///< The errors go into the file, which is emptied first.
+    AppendErrors,   ///< The errors go to the end of the file.
+    ErrorsToOutput, ///< The errors go to where the output goes at this point. Has no target.
+};
+
+/// A variable for the external programs of a `command`.
+struct CommandVariable
+{
+    std::string name;  ///< Its name.
+    SourceRange range; ///< Where it stands in the source.
+    ExprId value {};   ///< Its value, a `str`.
+};
+
+/// What the first stage of a `command` reads.
+struct CommandInput
+{
+    SourceRange range; ///< Where the function stage that computes it stands in the source.
+    ExprId text {};    ///< The text, a `str`.
+};
+
+/// A stage that runs a program in a process of its own.
+struct ExternalProgram
+{
+    ExprId name {}; ///< Its file name or path, a `str`.
+};
+
+/// A stage that runs a command of the built-in catalogue.
+struct BuiltinCommand
+{
+    std::string name; ///< Its name in the catalogue.
+};
+
+/// Marks an argument as a file name pattern.
+struct CommandPattern
+{
+    SourceRange range; ///< Where it stands in the source.
+};
+
+/// What a stage gets as arguments from one expression.
+struct CommandArgument
+{
+    ExprId value {}; ///< A `str` or a `list<str>`; for a pattern its text, a `str`.
+    std::optional<CommandPattern>
+        pattern; ///< Set if each file that matches the text is an argument, not the text itself.
+};
+
+/// Changes where a stage reads from or writes to.
+struct Redirect
+{
+    RedirectKind kind {};         ///< What it changes.
+    SourceRange range;            ///< Where it stands in the source.
+    std::optional<ExprId> target; ///< The name of the file, a `str`; empty for ErrorsToOutput.
+};
+
+/// One of the programs and built-in commands that a `command` connects.
+struct CommandStage
+{
+    std::variant<ExternalProgram, BuiltinCommand> runs; ///< What it runs.
+    SourceRange range;                                  ///< Where it stands in the source.
+    std::vector<CommandArgument> arguments;             ///< The arguments in order.
+    std::vector<Redirect> redirects;                    ///< Applied in this order.
+};
+
+/// Runs programs and built-in commands connected by pipes, and waits for them. Has no children: the
+/// expressions in its parts are its operands, see operandsOf().
+struct CommandExpr
+{
+    static constexpr NodeInfo Info { .name = "command", .children = { .least = 0, .most = 0 } };
+    CommandMode mode {};                    ///< Where the output goes.
+    std::vector<CommandVariable> variables; ///< The variables, in the order written.
+    std::optional<CommandInput> input;      ///< What the first stage reads, if not the standard input.
+    std::vector<CommandStage> stages;       ///< One or more stages.
+};
+
 /// What an expression is, with what it needs besides its children.
 using ExprKind = std::variant<IntExpr,
                               FloatExpr,
@@ -679,16 +766,18 @@ using ExprKind = std::variant<IntExpr,
                               TryWithExpr,
                               TryFinallyExpr,
                               ExitWithExpr,
-                              UnreachableExpr>;
+                              UnreachableExpr,
+                              CommandExpr>;
 
 /// An expression.
 struct Expr
 {
-    ExprKind kind;                ///< What it is.
-    TypeId type {};               ///< Its type.
-    SourceRange range;            ///< Where it stands in the source.
-    std::vector<ExprId> children; ///< Its children in order, without the guards and bodies of arms.
-    std::vector<MarkId> marks;    ///< Its marks, in the order of MarkKind.
+    ExprKind kind;     ///< What it is.
+    TypeId type {};    ///< Its type.
+    SourceRange range; ///< Where it stands in the source.
+    /// Its children in order, without the guards and bodies of arms and the operands of a `command`.
+    std::vector<ExprId> children;
+    std::vector<MarkId> marks; ///< Its marks, in the order of MarkKind.
 };
 
 /// Matches anything.
@@ -809,6 +898,12 @@ struct Pattern
 /// @return Its arms; empty for other kinds.
 [[nodiscard]] std::span<Arm const> armsOf(Expr const& expr) noexcept;
 
+/// The expressions in the parts of a `command`: the values of its variables, its input, and for each stage
+/// the name of the program, the arguments and the targets of the redirects.
+/// @param command The command.
+/// @return The expressions, in the order in which they are evaluated.
+[[nodiscard]] std::vector<ExprId> operandsOf(CommandExpr const& command);
+
 /// The part of a binding that only functions have.
 struct Function
 {
@@ -862,7 +957,7 @@ struct UnionDecl
     std::vector<UnionCase> cases; ///< The cases in the order of declaration.
 };
 
-/// A type without visible parts.
+/// A type without visible parts, such as the built-in `FileHandle`.
 struct OpaqueDecl
 {
 };
@@ -935,6 +1030,9 @@ class Tree
     void useFunction(UsedFunction function);
     /// Lists an imported or built-in type.
     void useType(UsedType type);
+    /// Lists a built-in command. Not needed for the functions of the catalogue, which useFunction() lists.
+    /// @param name Its name in the catalogue.
+    void useCommand(std::string name);
     /// Sets the top-level statements.
     void setMain(Main main);
 
@@ -980,6 +1078,9 @@ class Tree
     /// @return The imported and built-in types used.
     [[nodiscard]] std::span<UsedType const> usedTypes() const noexcept { return _usedTypes; }
 
+    /// @return The built-in commands used.
+    [[nodiscard]] std::span<std::string const> usedCommands() const noexcept { return _usedCommands; }
+
     /// @return The top-level statements.
     [[nodiscard]] Main const& main() const noexcept { return _main; }
 
@@ -1019,6 +1120,7 @@ class Tree
     std::vector<std::string> _usedModules;
     std::vector<UsedFunction> _usedFunctions;
     std::vector<UsedType> _usedTypes;
+    std::vector<std::string> _usedCommands;
     Main _main;
     std::map<Target, std::size_t> _functionIndex;
     std::map<std::pair<std::string, std::string>, std::pair<DeclOrigin, std::size_t>> _typeIndex;

@@ -7,7 +7,11 @@
 #include <platform/Process.hpp>
 
 #if !defined(_WIN32)
+    #include <mutex>
+
     #include <unistd.h>
+
+    #include <platform/posix/DescriptorInheritance.hpp>
 #endif
 
 namespace endo
@@ -78,7 +82,12 @@ void Shell::builtinProcSubstFork(CoreVM::Params& context)
     auto pipe = std::move(pipeResult.value());
 
 #if !defined(_WIN32)
-    pid_t const pid = fork();
+    // The child goes on as a shell and makes pipes of its own. If another thread, such as the one that asks
+    // git for the prompt, held the lock during the fork, the child's copy of it would stay locked for ever.
+    pid_t const pid = [] {
+        auto const lock = std::scoped_lock { platform::descriptorInheritanceMutex() };
+        return fork();
+    }();
 
     if (pid < 0)
     {

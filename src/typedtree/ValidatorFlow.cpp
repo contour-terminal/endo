@@ -42,6 +42,7 @@ namespace
     struct Body
     {
         std::unordered_map<LocalId, bool> captures; ///< Whether each captured local was used so far.
+        std::string_view withoutCommands; ///< What it is, if no `command` may stand in it; otherwise empty.
     };
 
     /// The parts of a `tryWith`.
@@ -128,6 +129,8 @@ namespace
                 if (isValue(BindingId { index }))
                     _uninitialised.insert(BindingId { index });
             enterFrame(std::nullopt);
+            if (_tree.kind() == FileKind::Module)
+                _bodies.back().withoutCommands = "the top-level code of a module";
             for (auto const statement: _tree.main().statements)
                 walk(statement, { .generics = {} });
 
@@ -459,6 +462,12 @@ namespace
                        std::format("the number of (try {}) is used twice", std::to_underlying(node.number)));
         }
 
+        void enterNode(CommandExpr const& /*node*/, ExprId id, Expr const& /*expr*/, Context const& context)
+        {
+            if (auto const place = _bodies[context.body].withoutCommands; !place.empty())
+                report(id, std::format("command stands in {}", place));
+        }
+
         void enterNode(ExitWithExpr const& node, ExprId id, Expr const& expr, Context const& context)
         {
             auto const& value = _tree.expr(expr.children[0]);
@@ -734,11 +743,19 @@ namespace
             };
             auto const* const lambda = std::get_if<LambdaExpr>(&expr.kind);
             if (lambda)
+            {
                 take(lambda->captures);
+            }
             else if (auto const* lazy = std::get_if<LazyExpr>(&expr.kind))
+            {
                 take(lazy->captures);
+                body.withoutCommands = "a lazy";
+            }
             else if (auto const* sequence = std::get_if<SeqExpr>(&expr.kind))
+            {
                 take(sequence->captures);
+                body.withoutCommands = "a seq";
+            }
 
             if (lambda)
             {

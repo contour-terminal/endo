@@ -85,7 +85,7 @@ WarningsAsErrors: >-
 UseColor: true
 # endo's own directories. core-cpp's headers are not endo's to lint, and they are
 # outside src/ anyway.
-HeaderFilterRegex: 'src/(CoreVM|agent|dap|editor-protocol|endo-language|endo-test|frontend|http|lsp|platform|shell|testing|typedtree)/[^.]'
+HeaderFilterRegex: 'src/(CoreVM|agent|codegen|dap|editor-protocol|endo-language|endo-test|frontend|http|lsp|platform|runtime|shell|testing|typedtree)/[^.]'
 FormatStyle:     none
 CheckOptions:
   - key:             bugprone-easily-swappable-parameters.MinimumLength

@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <platform/testing/MockProcessManager.hpp>
+#include <platform/testing/MockProcessProvider.hpp>
+#include <runtime/natives/Processes.hpp>
+
+using namespace endo::runtime;
+using namespace std::string_literals;
+using core::platform::PlatformError;
+using endo::platform::ProcessEntry;
+using endo::platform::WaitResult;
+
+namespace
+{
+
+/// The number of the own process in these tests.
+constexpr auto OwnProcess = int64_t { 50 };
+
+/// Notes the signals instead of sending them.
+class FakeControl final: public natives::ProcessControl
+{
+  public:
+    [[nodiscard]] int64_t ownProcess() const override { return OwnProcess; }
+
+    [[nodiscard]] std::expected<void, std::string> send(int64_t process, int64_t signal) override
+    {
+        sent.emplace_back(process, signal);
+        return {};
+    }
+
+    std::vector<std::pair<int64_t, int64_t>> sent; ///< The processes and their signals.
+};
+
+bool goOn()
+{
+    return false;
+}
+
+/// Processes that only the test sees, and the programs `/bin/tool` and `/bin/text`, which cannot be executed.
+struct Fixture
+{
+    core::platform::testing::TestProcessEnvironment variables;
+    core::platform::testing::InMemoryFileSystem files;
+    natives::Environment environment { variables, files, {} };
+    endo::platform::testing::MockProcessManager manager;
+    endo::platform::testing::MockProcessProvider provider;
+    FakeControl control;
+    natives::Processes processes { { .environment = environment,
+                                     .files = files,
+                                     .manager = manager,
+                                     .provider = provider,
+                                     .control = control } };
+
+    Fixture()
+    {
+        REQUIRE(variables.set("PATH", "/bin"));
+        REQUIRE(files.writeFile("/bin/tool", ""));
+        REQUIRE(files.setPermissions("/bin/tool", std::filesystem::perms { 0755 }));
+        REQUIRE(files.writeFile("/bin/text", ""));
+        REQUIRE(files.setPermissions("/bin/text", std::filesystem::perms { 0644 }));
+    }
+
+    /// The code of the error of a program, or 0 if there is none.
+    int64_t run(std::string_view program, std::vector<std::string> const& arguments = {})
+    {
+        auto const result = processes.exec(program, arguments, goOn);
+        REQUIRE(result);
+        return *result ? 0 : result->error().code;
+    }
+};
+
+} // namespace
+
+TEST_CASE("natives.Processes.exec")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.run("tool", { "a", "b c" }) == 0);
+    REQUIRE(fixture.manager.spawnedConfigs().size() == 1);
+    CHECK(fixture.manager.spawnedConfigs().front().program == "/bin/tool");
+    CHECK(fixture.manager.spawnedConfigs().front().arguments == std::vector { "a"s, "b c"s });
+}
+
+TEST_CASE("natives.Processes.exec.errors")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.run("missing") == 127);
+    CHECK(fixture.run("/bin/missing") == 127);
+    CHECK(fixture.run("/bin/text") == 126);
+    CHECK(fixture.run("tool", { "a\0b"s }) == 126);
+    CHECK(fixture.manager.spawnedConfigs().empty());
+
+    fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
+    CHECK(fixture.run("tool") == 3);
+    // Windows has this exit code.
+    fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = -1 }; });
+    CHECK(fixture.run("tool") == -1);
+    fixture.manager.onWait(
+        [](auto, auto) { return WaitResult { .exitCode = 137, .signaled = true, .signal = 9 }; });
+    CHECK(fixture.run("tool") == 137);
+    // Without a press of Ctrl-C, this is an exit code like any other.
+    fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 130 }; });
+    CHECK(fixture.run("tool") == 130);
+    fixture.manager.onWait([](auto, auto) { return std::unexpected(PlatformError::WaitFailed); });
+    CHECK(fixture.run("tool") == 1);
+    fixture.manager.onSpawn([](auto const&) { return std::unexpected(PlatformError::ForkFailed); });
+    CHECK(fixture.run("tool") == 126);
+}
+
+#if !defined(_WIN32)
+
+TEST_CASE("natives.Processes.exec.realProgram")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_natives_exec" };
+    auto const script = directory / "script";
+    std::ofstream { script } << "#!/nonexistent/interpreter\n";
+    std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+
+    auto variables = core::platform::testing::TestProcessEnvironment {};
+    auto const files = core::platform::NativeFileSystem {};
+    auto const environment = natives::Environment { variables, files, {} };
+    auto const provider = endo::platform::testing::MockProcessProvider {};
+    auto control = FakeControl {};
+    auto processes = natives::Processes { { .environment = environment,
+                                            .files = files,
+                                            .manager = endo::platform::PosixProcessManager::instance(),
+                                            .provider = provider,
+                                            .control = control } };
+    auto const refused = processes.exec(script.string(), {}, goOn);
+    REQUIRE(refused);
+    REQUIRE_FALSE(*refused);
+    CHECK(refused->error().code == 126);
+
+    auto const started = processes.exec("/bin/sh", std::array { "-c"s, "exit 7"s }, goOn);
+    REQUIRE(started);
+    REQUIRE_FALSE(*started);
+    CHECK(started->error().code == 7);
+}
+
+#endif
+
+TEST_CASE("natives.Processes.exec.stop")
+{
+    // Ctrl-C is pressed once, while the program runs.
+    auto const run = [](WaitResult const& ending) {
+        auto fixture = Fixture {};
+        auto isPressed = false;
+        fixture.manager.onWait([&](auto, auto) {
+            isPressed = true;
+            return ending;
+        });
+        auto const result =
+            fixture.processes.exec("tool", {}, [&] { return std::exchange(isPressed, false); });
+        CHECK_FALSE(isPressed);
+        CHECK(fixture.manager.sentSignals().empty());
+        return result;
+    };
+    CHECK_FALSE(run(WaitResult { .exitCode = 130, .signaled = true, .signal = 2 }));
+    CHECK_FALSE(run(WaitResult { .exitCode = 130 }));
+    CHECK_FALSE(run(WaitResult { .exitCode = std::bit_cast<int>(0xC000'013AU) }));
+
+    auto const handled = run(WaitResult {});
+    REQUIRE(handled);
+    CHECK(*handled);
+}
+
+TEST_CASE("natives.Processes.exec.stop_before_start")
+{
+    auto fixture = Fixture {};
+    CHECK_FALSE(fixture.processes.exec("tool", {}, [] { return true; }));
+    CHECK(fixture.manager.spawnedConfigs().empty());
+}
+
+TEST_CASE("natives.Processes.exec.press_after_end")
+{
+    // The program has ended when wait() returns. A single wait that blocks leaves no pause in which a press
+    // could come that is taken for one that the program has dealt with.
+    auto fixture = Fixture {};
+    auto events = std::string {};
+    fixture.manager.onWait([&](auto, endo::platform::WaitFlags flags) {
+        events += flags.test(endo::platform::WaitFlag::NoHang) ? "look " : "wait ";
+        return WaitResult {};
+    });
+    auto isPressed = false;
+    auto const stop = [&] {
+        events += "question ";
+        return std::exchange(isPressed, false);
+    };
+    auto const result = fixture.processes.exec("tool", {}, stop);
+    isPressed = true;
+    REQUIRE(result);
+    CHECK(*result);
+    CHECK(events == "question wait question ");
+    // The press is still there for whoever asks next.
+    CHECK(stop());
+}
+
+TEST_CASE("natives.Processes.list")
+{
+    auto fixture = Fixture {};
+    fixture.provider.setProcesses({
+        ProcessEntry {
+            .pid = 70, .ppid = 1, .user = "me", .cpuPercent = 1.5, .memKb = 2, .command = "tool\xFF" },
+        ProcessEntry { .pid = 3, .ppid = 1, .user = "", .cpuPercent = 0, .memKb = 0, .command = "" },
+    });
+    auto const list = fixture.processes.list();
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].pid == 3);
+    CHECK(list[1].pid == OwnProcess);
+    CHECK(list[2].pid == 70);
+    CHECK(list[2].ppid == 1);
+    CHECK(list[2].user == "me");
+    CHECK(list[2].cpu == 1.5);
+    CHECK(list[2].mem == 2048);
+    CHECK(list[2].command == "tool\uFFFD");
+}
+
+TEST_CASE("natives.Processes.signal")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.processes.kill(70));
+    CHECK(fixture.processes.signal(2, 71));
+    CHECK_FALSE(fixture.processes.kill(0));
+    CHECK_FALSE(fixture.processes.signal(0, -1));
+    CHECK(fixture.control.sent == std::vector<std::pair<int64_t, int64_t>> { { 70, 15 }, { 71, 2 } });
+}
+
+TEST_CASE("natives.Processes.nativeControl")
+{
+    // Signal 0 only asks, and the other numbers reach nobody.
+    auto const control = natives::nativeProcessControl();
+    CHECK(control->send(control->ownProcess(), 0));
+    CHECK_FALSE(control->send(control->ownProcess(), 1'000));
+    CHECK_FALSE(control->send(std::numeric_limits<int64_t>::max(), 0));
+}

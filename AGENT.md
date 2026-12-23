@@ -23,7 +23,8 @@ Source → Lexer → Parser → AST → Semantic Analysis → Code Generation �
 | `src/dap/` | Debug Adapter Protocol |
 | `src/editor-protocol/` | Editor communication abstractions (`DocumentStore`, JSON transport) |
 | `src/http/` | HTTP client abstraction (for `fetch` builtin) |
-| `src/runtime/` | Endo's future runtime on Isoline; so far only a test that Isoline works in every build |
+| `src/runtime/` | Endo's future runtime on Isoline: the runtime module, and sessions, which link compiled modules and run them. `endo` does not use it yet |
+| `src/codegen/` | Endo's future code generator, from checked files to WebAssembly modules for `src/runtime`; so far the builders for modules and functions |
 | `src/endo-test/` | E2E test runner for `.endo` test files |
 | `src/testing/` | The Windows dialog suppression linked into every executable (`cmake/WindowsDialogs.cmake`) |
 | `tests/` | E2E test files organized by category (37+ subdirectories) |

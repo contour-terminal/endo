@@ -1,0 +1,16 @@
+; A wrong proof: what happens shows that the check is gone.
+; expect: -9223372036854775808
+; proven: 0
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (var 0))
+    (3 (fun 2 0)))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @4:1-4:9 (typeArgs 1)
+      (arith add 1 @3:1-3:9 (marks (0 overflow))
+        (int 9223372036854775807 1 @1:1-1:9)
+        (int 1 1 @2:1-2:9)))))

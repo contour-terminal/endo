@@ -73,11 +73,11 @@ jobs:
 
     - name: Configure CMake (Linux)
       if: runner.os == 'Linux'
-      run: cmake --preset clang-release -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }} -DENDO_ENABLE_AGENT=ON
+      run: cmake --preset clang-release -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release -DENDO_ENABLE_AGENT=ON
+      run: cmake --preset clang-release
 
     # ── Build & Test ──
 
@@ -113,14 +113,12 @@ jobs:
         path: ${{ matrix.build_dir }}/endo-*.dmg
         retention-days: 30
 
-  # The AI agent features are opt-in (ENDO_ENABLE_AGENT, default OFF), so the build
-  # without them is the one most people get. Nothing else in CI compiles that
-  # configuration, and it is a genuinely different program: src/agent is dropped
-  # entirely and the shell registers no-op stubs for every agent_* property so that
-  # existing init.endo scripts keep loading. This job is what keeps that path honest.
+  # The AI agent features are experimental and off by default (ENDO_ENABLE_AGENT), in CI and in
+  # releases as well. This job checks with sanitizers and clang-tidy, and makes sure that the features
+  # really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
-    name: "Linux x86_64 (no AI features)"
+    name: "Linux x86_64 (sanitizers, clang-tidy)"
 
     steps:
     - uses: actions/checkout@v4
@@ -212,7 +210,6 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=Release
         -DENABLE_STATIC_LINKING=ON
-        -DENDO_ENABLE_AGENT=ON
         -GNinja
         -S ${{ github.workspace }}
 
@@ -280,10 +277,11 @@ jobs:
         if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
     - name: Configure CMake
-      run: cmake --preset clangcl-release -DENDO_ENABLE_AGENT=ON
+      run: cmake --preset clangcl-release
 
+    # Goes on after an error: most of us cannot build for Windows, so one run has to show all errors.
     - name: Build
-      run: cmake --build build/clangcl-release --config Release
+      run: cmake --build build/clangcl-release --config Release -- -k 0
 
     - name: Test
       working-directory: build/clangcl-release

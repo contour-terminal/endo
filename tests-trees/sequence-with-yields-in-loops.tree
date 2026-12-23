@@ -1,0 +1,115 @@
+; A seq that yields in loops of every kind, one within the other. Each loop goes on where it was, and break and
+; continue refer to the innermost one.
+; expect: 1310
+; expect: 3310
+; expect: 1210
+; expect: 3210
+; expect: 10
+; expect: 1330
+; expect: 3330
+; expect: 1230
+; expect: 3230
+; expect: 30
+; expect: 1311
+; expect: 3311
+; expect: 1211
+; expect: 3211
+; expect: 10
+; expect: 1331
+; expect: 3331
+; expect: 1231
+; expect: 3231
+; expect: 30
+; expect: 1312
+; expect: 3312
+; expect: 1212
+; expect: 3212
+; expect: 10
+; expect: 1332
+; expect: 3332
+; expect: 1232
+; expect: 3232
+; expect: 30
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (seq 1))
+    (3 (list 1))
+    (4 bool)
+    (5 (var 0))
+    (6 (fun 5 0)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (block 0 @1:1-1:9 (cleanup)
+      (let 1 "inner" 0 @2:1-2:9
+        (seq 2 @3:1-3:9 (captures)
+          (block 0 @4:1-4:9 (cleanup)
+            (yield 0 @5:1-5:9
+              (int 0 1 @6:1-6:9))
+            (yield 0 @7:1-7:9
+              (int 1 1 @8:1-8:9))
+            (yield 0 @9:1-9:9
+              (int 2 1 @10:1-10:9)))))
+      (forSeq 0 "n" 0 @11:1-11:9
+        (seq 2 @12:1-12:9 (captures 1)
+          (forSeq 2 "a" 0 @13:1-13:9
+            (local 1 2 @14:1-14:9)
+            (forList 3 "b" 0 @15:1-15:9
+              (list 3 @16:1-16:9
+                (int 10 1 @17:1-17:9)
+                (int 20 1 @18:1-18:9)
+                (int 30 1 @19:1-19:9))
+              (block 0 @20:1-20:9 (cleanup)
+                (if 0 @21:1-21:9
+                  (compare eq 4 @22:1-22:9
+                    (local 3 1 @23:1-23:9)
+                    (int 20 1 @24:1-24:9))
+                  (continue 0 @25:1-25:9)
+                  (unit 0 @26:1-26:9))
+                (forRange 4 "c" 0 @27:1-27:9
+                  (int 300 1 @28:1-28:9)
+                  (int -100 1 @29:1-29:9)
+                  (int -900 1 @30:1-30:9)
+                  (block 0 @31:1-31:9 (cleanup)
+                    (let 5 "d" mutable 0 @32:1-32:9
+                      (int 0 1 @33:1-33:9))
+                    (if 0 @34:1-34:9
+                      (compare lt 4 @35:1-35:9
+                        (local 4 1 @36:1-36:9)
+                        (int 200 1 @37:1-37:9))
+                      (break 0 @38:1-38:9)
+                      (unit 0 @39:1-39:9))
+                    (while 0 @40:1-40:9
+                      (bool true 4 @41:1-41:9)
+                      (block 0 @42:1-42:9 (cleanup)
+                        (assign (local 5) 0 @43:1-43:9
+                          (arith add 1 @44:1-44:9 (marks (0 overflow))
+                            (local 5 1 @45:1-45:9)
+                            (int 1 1 @46:1-46:9)))
+                        (if 0 @47:1-47:9
+                          (compare eq 4 @48:1-48:9
+                            (local 5 1 @49:1-49:9)
+                            (int 2 1 @50:1-50:9))
+                          (continue 0 @51:1-51:9)
+                          (unit 0 @52:1-52:9))
+                        (if 0 @53:1-53:9
+                          (compare lt 4 @54:1-54:9
+                            (int 3 1 @55:1-55:9)
+                            (local 5 1 @56:1-56:9))
+                          (break 0 @57:1-57:9)
+                          (yield 0 @58:1-58:9
+                            (arith add 1 @59:1-59:9 (marks (1 overflow))
+                              (arith add 1 @60:1-60:9 (marks (2 overflow))
+                                (local 2 1 @61:1-61:9)
+                                (local 3 1 @62:1-62:9))
+                              (arith add 1 @63:1-63:9 (marks (3 overflow))
+                                (local 4 1 @64:1-64:9)
+                                (arith mul 1 @65:1-65:9 (marks (4 overflow))
+                                  (local 5 1 @66:1-66:9)
+                                  (int 1000 1 @67:1-67:9))))))))))
+                (yield 0 @68:1-68:9
+                  (local 3 1 @69:1-69:9))))))
+        (callDirect (builtin "println") 0 @70:1-70:9 (typeArgs 1)
+          (local 0 1 @71:1-71:9))))))

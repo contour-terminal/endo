@@ -1,0 +1,27 @@
+; Uses another module, also in a tail call.
+; expect: Middle
+(tree 3 "Middle.endo" module
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 (fun 0 1))
+    (3 unit)
+    (4 str)
+    (5 (var 0))
+    (6 (fun 5 3)))
+  (uses
+    (module "Numbers")
+    (builtin "println" (type 6) (arity 1) (generics ()))
+    (import "Numbers" "add" (type 2) (arity 2) (generics)))
+  (value 0 "seven" (type 0) (generics))
+  (function 1 "twice" (type 1) (arity 1) (generics) (params (0 "x" 0)) (captures) (notChecked)
+    (callDirect (import "Numbers" "add") 0 @1:1-1:9 tail (typeArgs)
+      (local 0 0 @2:1-2:9)
+      (local 0 0 @3:1-3:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 3 @4:1-4:9 (typeArgs 4)
+      (string "Middle" 4 @5:1-5:9))
+    (initTopLevel 0 3 @6:1-6:9
+      (callDirect (import "Numbers" "add") 0 @7:1-7:9 (typeArgs)
+        (int 3 0 @8:1-8:9)
+        (int 4 0 @9:1-9:9)))))

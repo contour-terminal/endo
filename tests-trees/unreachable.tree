@@ -1,0 +1,16 @@
+; What was printed before a failed check stays.
+; expect: 1
+; expect-failure: test.endo unreachable @3:1-3:9
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (var 0))
+    (3 (fun 2 0)))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @2:1-2:9 (typeArgs 1)
+      (int 1 1 @1:1-1:9))
+    (callDirect (builtin "println") 0 @4:1-4:9 (typeArgs 1)
+      (unreachable 1 @3:1-3:9 (marks (0 unreachable))))))

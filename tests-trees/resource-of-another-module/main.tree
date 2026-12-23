@@ -1,0 +1,29 @@
+; A block and main close resources whose type and closing function are of another module.
+; expect: body
+; expect: in the block
+; expect: at the top level
+(tree 3 "test.endo" script
+  (types
+    (0 (named "Doors" "Door"))
+    (1 unit)
+    (2 str)
+    (3 (fun 0 1))
+    (4 (var 0))
+    (5 (fun 4 1)))
+  (uses
+    (module "Doors")
+    (record "Doors" "Door" 0 (closedBy (import "Doors" "close"))
+      (field "name" 2))
+    (builtin "println" (type 5) (arity 1) (generics ()))
+    (import "Doors" "close" (type 3) (arity 1) (generics)))
+  (value 0 "door" (type 0) (generics))
+  (main (notChecked) (cleanup (0 (import "Doors" "close")))
+    (initTopLevel 0 1 @1:1-1:9
+      (record ("name") 0 @2:1-2:9
+        (string "at the top level" 2 @3:1-3:9)))
+    (block 1 @4:1-4:9 (cleanup (0 (import "Doors" "close")))
+      (let 0 "inner" 1 @5:1-5:9
+        (record ("name") 0 @6:1-6:9
+          (string "in the block" 2 @7:1-7:9)))
+      (callDirect (builtin "println") 1 @8:1-8:9 (typeArgs 2)
+        (string "body" 2 @9:1-9:9)))))

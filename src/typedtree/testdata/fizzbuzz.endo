@@ -1,0 +1,5 @@
+for i in 1..15 do
+    if i % 15 == 0 then println "FizzBuzz"
+    elif i % 3 == 0 then println "Fizz"
+    elif i % 5 == 0 then println "Buzz"
+    else println $"{i}"

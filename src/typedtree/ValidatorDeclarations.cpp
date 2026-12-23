@@ -6,7 +6,9 @@
 #include <functional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include "ValidatorParts.hpp"
@@ -23,6 +25,64 @@ namespace
         MarkKind::ShiftAmount,
         MarkKind::NegativeExponent,
     });
+
+    /// The only built-in type without visible parts.
+    constexpr auto OpaqueBuiltin = std::string_view { "FileHandle" };
+
+    /// @return Whether a type is `lazy<'a> -> 'a`, with `'a` the first generic.
+    bool isTypeOfForce(Facts const& facts, TypeId type)
+    {
+        auto const* const function = facts.as<FunctionType>(type);
+        auto const* const lazy = function ? facts.as<LazyType>(function->parameter) : nullptr;
+        auto const* const variable = lazy ? facts.as<TypeVariable>(lazy->value) : nullptr;
+        return variable && variable->index == 0 && function->result == lazy->value;
+    }
+
+    /// @return Whether a type is `list<str>`.
+    bool isTypeOfArgs(Facts const& facts, TypeId type)
+    {
+        auto const* const list = facts.as<ListType>(type);
+        return list && facts.primitive(list->element) == Primitive::Str;
+    }
+
+    /// A built-in that belongs to the language, so that its signature is known without the catalogue. It has
+    /// no marks, and its generics have no restrictions.
+    struct LanguageBuiltin
+    {
+        std::string_view name;                           ///< Its name.
+        bool (*isType)(Facts const& facts, TypeId type); ///< Tells whether a type is the one it has.
+        uint32_t arity = 0;                              ///< The number of parameters; 0 for a value.
+        std::size_t generics = 0;                        ///< The number of generics.
+        std::string_view signature;                      ///< All of this in words, for the message.
+    };
+
+    constexpr auto LanguageBuiltins = std::to_array<LanguageBuiltin>({
+        {
+            .name = "force",
+            .isType = isTypeOfForce,
+            .arity = 1,
+            .generics = 1,
+            .signature = "type (fun (lazy (var 0)) (var 0)), arity 1, generics (()) and no marks",
+        },
+        {
+            .name = "args",
+            .isType = isTypeOfArgs,
+            .arity = 0,
+            .generics = 0,
+            .signature = "type (list str), arity 0, no generics and no marks",
+        },
+    });
+
+    /// @return The built-in of the language that an entry of `uses` stands for, or null if it is another one.
+    LanguageBuiltin const* findLanguageBuiltin(UsedFunction const& used)
+    {
+        auto const* const builtin = std::get_if<BuiltinRef>(&used.target);
+        if (!builtin)
+            return nullptr;
+        auto const rows = std::span { LanguageBuiltins };
+        auto const row = std::ranges::find(rows, builtin->name, &LanguageBuiltin::name);
+        return row == rows.end() ? nullptr : &*row;
+    }
 
     /// @return Whether the items are in the order of their enumerators, without repetition.
     template <typename Enum>
@@ -60,8 +120,19 @@ namespace
     /// @return The name of a type as a message shows it.
     std::string quoted(TypeDecl const& decl)
     {
-        auto const module = decl.module == "builtin" ? std::string_view {} : std::string_view { decl.module };
+        auto const module =
+            decl.module == BuiltinModule ? std::string_view {} : std::string_view { decl.module };
         return std::format("'{}{}{}'", module, module.empty() ? "" : ".", decl.name);
+    }
+
+    /// @return A built-in record as a message shows it, such as `{ bytes: i64 }`.
+    std::string describe(BuiltinRecord const& record)
+    {
+        auto text = std::string { "{" };
+        for (auto const& field: record.fields)
+            text += std::format(
+                "{} {}: {}", text.size() == 1 ? "" : ";", field.name, primitiveInfo(field.type).name);
+        return text + " }";
     }
 
     /// Where a type declaration stands.
@@ -97,6 +168,7 @@ namespace
             }
             for (auto const& used: _tree.usedFunctions())
                 checkUsedFunction(used);
+            checkUsedCommands();
             for (auto const index: std::views::iota(std::size_t { 0 }, _tree.bindings().size()))
                 checkBinding(BindingId { static_cast<uint32_t>(index) });
             checkMain();
@@ -113,10 +185,30 @@ namespace
                 _facts.checkDeclaredType(field.type, std::format("type {}", quoted(decl)), decl.parameters);
         }
 
+        /// @return Whether a type is declared as the built-in record that has its name.
+        [[nodiscard]] bool isDeclaredAs(TypeDecl const& decl, BuiltinRecord const& expected) const
+        {
+            auto const* const record = std::get_if<RecordDecl>(&decl.definition);
+            return record && decl.parameters == 0 && !decl.closedBy
+                   && std::ranges::equal(
+                       record->fields, expected.fields, [&](Field const& field, BuiltinField const& known) {
+                           return field.name == known.name && _facts.primitive(field.type) == known.type;
+                       });
+        }
+
         void checkTypeDecl(TypeDecl const& decl, Origin origin)
         {
             if (_tree.findTypeDecl(decl.module, decl.name) != &decl)
                 report(std::format("type {} is declared twice", quoted(decl)));
+            if (auto const* const known = findBuiltinRecord(decl.module, decl.name);
+                known && !isDeclaredAs(decl, *known))
+            {
+                report(std::format("type {} must be the record {}", quoted(decl), describe(*known)));
+                return;
+            }
+            if (decl.module == BuiltinModule && decl.name != OpaqueBuiltin
+                && std::holds_alternative<OpaqueDecl>(decl.definition))
+                report(std::format("the built-in type {} cannot be opaque", quoted(decl)));
             if (auto const* record = std::get_if<RecordDecl>(&decl.definition))
             {
                 if (std::ranges::any_of(record->fields, &std::string::empty, &Field::name))
@@ -168,11 +260,8 @@ namespace
         [[nodiscard]] bool isClosingResult(TypeId type) const
         {
             if (auto const* result = _facts.as<ResultType>(type))
-            {
-                auto const* const error = _facts.as<NamedType>(result->error);
-                return _facts.primitive(result->ok) == Primitive::Unit && error && error->module == "builtin"
-                       && error->name == "Error";
-            }
+                return _facts.primitive(result->ok) == Primitive::Unit
+                       && _facts.isBuiltinError(result->error);
             return _facts.primitive(type) == Primitive::Unit;
         }
 
@@ -183,12 +272,33 @@ namespace
                     report(std::format("the restrictions of generic {} of {} are not in order", index, name));
         }
 
+        /// @return Whether an entry of `uses` says what the language fixes for this built-in.
+        [[nodiscard]] bool hasSignatureOf(UsedFunction const& used, LanguageBuiltin const& known) const
+        {
+            return known.isType(_facts, used.type) && used.arity == known.arity
+                   && used.generics.size() == known.generics
+                   && std::ranges::all_of(used.generics, &Generic::empty) && used.marks.empty();
+        }
+
+        void checkUsedCommands()
+        {
+            auto seen = std::unordered_set<std::string_view> {};
+            for (auto const& name: _tree.usedCommands())
+                if (!seen.insert(name).second)
+                    report(std::format("command '{}' is listed twice in uses", name));
+        }
+
         void checkUsedFunction(UsedFunction const& used)
         {
             auto const target = toTarget(used.target);
             auto const name = std::format("'{}'", _facts.describe(target));
             if (_tree.findUsedFunction(target) != &used)
                 report(std::format("{} is listed twice in uses", name));
+            if (auto const* const known = findLanguageBuiltin(used); known && !hasSignatureOf(used, *known))
+            {
+                report(std::format("{} must have {}", name, known->signature));
+                return;
+            }
             _facts.checkDeclaredType(used.type, name, used.generics.size());
             _facts.requireSignature(used.type, used.arity, name, std::nullopt);
             checkGenerics(used.generics, name);

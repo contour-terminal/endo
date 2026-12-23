@@ -18,10 +18,42 @@ namespace endo::typedtree::validation
 
 namespace
 {
-    constexpr auto BuiltinModule = std::string_view { "builtin" };
+    constexpr auto DateTimeFields = std::to_array<BuiltinField>({
+        { .name = "year", .type = Primitive::I64 },
+        { .name = "month", .type = Primitive::I64 },
+        { .name = "day", .type = Primitive::I64 },
+        { .name = "hour", .type = Primitive::I64 },
+        { .name = "minute", .type = Primitive::I64 },
+        { .name = "second", .type = Primitive::I64 },
+        { .name = "epoch", .type = Primitive::I64 },
+    });
+    constexpr auto ErrorFields = std::to_array<BuiltinField>({
+        { .name = "code", .type = Primitive::I64 },
+        { .name = "message", .type = Primitive::Str },
+    });
+    constexpr auto FileModeFields =
+        std::to_array<BuiltinField>({ { .name = "bits", .type = Primitive::I64 } });
+    constexpr auto MarkdownFields =
+        std::to_array<BuiltinField>({ { .name = "content", .type = Primitive::Str } });
+    constexpr auto SizeFields = std::to_array<BuiltinField>({ { .name = "bytes", .type = Primitive::I64 } });
+    constexpr auto TimeSpanFields =
+        std::to_array<BuiltinField>({ { .name = "milliseconds", .type = Primitive::I64 } });
 
-    /// The built-in types without visible parts that can be compared and ordered all the same.
-    constexpr auto OrderedNames = std::to_array<std::string_view>({ "Size", "TimeSpan", "DateTime" });
+    /// The records of the module `builtin` that are printed or ordered in a way of their own, and `Error`,
+    /// which commands give and whose fields decide how a script ends.
+    constexpr auto BuiltinRecords = std::to_array<BuiltinRecord>({
+        {
+            .name = "DateTime",
+            .fields = DateTimeFields,
+            .order = RecordOrder::Ordered,
+            .source = RecordSource::OnlyBuiltins,
+        },
+        { .name = "Error", .fields = ErrorFields },
+        { .name = "FileMode", .fields = FileModeFields },
+        { .name = "Markdown", .fields = MarkdownFields },
+        { .name = "Size", .fields = SizeFields, .order = RecordOrder::Ordered },
+        { .name = "TimeSpan", .fields = TimeSpanFields, .order = RecordOrder::Ordered },
+    });
 
     /// How a message says that a type does not meet a restriction, by Constraint.
     constexpr auto BrokenConstraint = std::to_array<std::string_view>({
@@ -42,10 +74,10 @@ namespace
         return std::to_underlying(id);
     }
 
-    bool isOrderedName(NamedType const& type)
+    bool isOrderedRecord(NamedType const& type)
     {
-        return type.module == BuiltinModule
-               && std::ranges::find(OrderedNames, type.name) != OrderedNames.end();
+        auto const* const record = findBuiltinRecord(type.module, type.name);
+        return record && record->order == RecordOrder::Ordered;
     }
 
     /// @return A name with its module, which is left out for built-ins and the file's own names.
@@ -173,6 +205,15 @@ namespace
     }
 } // namespace
 
+BuiltinRecord const* findBuiltinRecord(std::string_view module, std::string_view name)
+{
+    if (module != BuiltinModule)
+        return nullptr;
+    auto const records = std::span { BuiltinRecords };
+    auto const record = std::ranges::find(records, name, &BuiltinRecord::name);
+    return record == records.end() ? nullptr : &*record;
+}
+
 std::string counted(std::size_t count, std::string_view one, std::string_view many)
 {
     return std::format("{} {}", count, count == 1 ? one : many);
@@ -198,7 +239,7 @@ Facts::Facts(Tree const& tree): _tree { tree }, _namesChecked(tree.types().size(
         if (auto const* named = std::get_if<NamedType>(&type))
         {
             auto const* const decl = tree.findTypeDecl(named->module, named->name);
-            return decl && std::holds_alternative<OpaqueDecl>(decl->definition) && !isOrderedName(*named);
+            return decl && std::holds_alternative<OpaqueDecl>(decl->definition);
         }
         return std::holds_alternative<FunctionType>(type) || std::holds_alternative<RefType>(type)
                || std::holds_alternative<LazyType>(type) || std::holds_alternative<SeqType>(type);
@@ -352,7 +393,7 @@ bool Facts::meets(TypeId id, Constraint constraint, std::span<Generic const> gen
     {
         auto const* const named = as<NamedType>(id);
         if (numberClass(id) != NumberClass::None || primitive(id) == Primitive::Str
-            || (named && isOrderedName(*named)))
+            || (named && isOrderedRecord(*named)))
             return true;
         if (!as<TypeVariable>(id))
             return false;
@@ -452,6 +493,12 @@ TypeDecl const* Facts::declarationOf(TypeId id) const
 {
     auto const* const named = as<NamedType>(id);
     return named ? _tree.findTypeDecl(named->module, named->name) : nullptr;
+}
+
+bool Facts::isBuiltinError(TypeId id) const
+{
+    auto const* const type = as<NamedType>(id);
+    return type && type->module == BuiltinModule && type->name == "Error";
 }
 
 std::optional<Signature> Facts::signatureOf(TypeId type, std::size_t count) const
