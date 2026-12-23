@@ -39,6 +39,16 @@ namespace
         return items[std::to_underlying(id)];
     }
 
+    /// @return The name of a file without directories and `.endo`.
+    std::string_view moduleNameOfFile(std::string_view name) noexcept
+    {
+        name.remove_prefix(name.find_last_of("/\\") + 1);
+        constexpr auto Extension = std::string_view { ".endo" };
+        if (name.ends_with(Extension))
+            name.remove_suffix(Extension.size());
+        return name;
+    }
+
     /// The text form's names, by MarkKind.
     constexpr auto MarkNames = std::to_array<std::string_view>({
         "overflow",
@@ -153,14 +163,13 @@ std::string_view Tree::moduleName() const noexcept
 {
     if (_kind != FileKind::Module)
         return _sessionName;
-    if (!_moduleName.empty())
-        return _moduleName;
-    auto name = std::string_view { _fileName };
-    name.remove_prefix(name.find_last_of("/\\") + 1);
-    constexpr auto Extension = std::string_view { ".endo" };
-    if (name.ends_with(Extension))
-        name.remove_suffix(Extension.size());
-    return name;
+    return _moduleName.empty() ? moduleNameOfFile(_fileName) : std::string_view { _moduleName };
+}
+
+std::string_view Tree::ownModuleName() const noexcept
+{
+    auto const isOwn = _kind == FileKind::Module && moduleName() != moduleNameOfFile(_fileName);
+    return isOwn ? moduleName() : std::string_view {};
 }
 
 ExprId Tree::addExpr(Expr expr)

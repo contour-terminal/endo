@@ -73,11 +73,12 @@ namespace
 
             writeTypes();
             auto const isSession = _tree.kind() == FileKind::Session;
+            auto const name = isSession ? std::string_view { _tree.sessionName() } : _tree.ownModuleName();
             return std::format("(tree {} {} {}{}{}{}{}{})\n",
                                isSession ? SessionVersion : Version,
                                quote(_tree.fileName()),
                                wordOf(_tree.kind()),
-                               isSession ? " " + quote(_tree.sessionName()) : std::string {},
+                               name.empty() && !isSession ? std::string {} : " " + quote(name),
                                _out,
                                uses,
                                declarations,

@@ -682,6 +682,26 @@ TEST_CASE("Text.a_session_survives_a_round_trip")
     CHECK(toText(tree) == text);
 }
 
+TEST_CASE("Text.a_module_keeps_a_name_that_is_not_that_of_its_file")
+{
+    auto const text = std::string_view { R"((tree 3 "Text.endo" module "./Text"
+  (types
+    (0 i64))
+  (uses)
+  (record "./Text" "Point" 0
+    (field "x" 0))
+  (main (notChecked) (cleanup)))
+)" };
+    auto const tree = read(text);
+    CHECK(tree.moduleName() == "./Text");
+    CHECK(messagesOf(tree).empty());
+    CHECK(toText(tree) == text);
+
+    // That of the file is not written.
+    auto const plain = Tree { "tools/Text.endo", FileKind::Module, {}, "Text" };
+    CHECK(toText(plain).starts_with("(tree 3 \"tools/Text.endo\" module\n"));
+}
+
 // }}}
 // {{{ depth
 

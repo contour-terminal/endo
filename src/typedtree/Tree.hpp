@@ -1126,6 +1126,9 @@ class Tree
     ///         Valid as long as the tree.
     [[nodiscard]] std::string_view moduleName() const noexcept;
 
+    /// @return The name of a module as moduleName() gives it, if that is not the one of its file; else empty.
+    [[nodiscard]] std::string_view ownModuleName() const noexcept;
+
     /// Finds an imported or built-in function or value.
     /// @param target What to look for; a top-level binding is never found.
     /// @return Its first entry, or null if it is not listed. Valid until the next useFunction().
