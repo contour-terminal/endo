@@ -82,10 +82,16 @@ void Parser::endStatement()
         isSeparated = true;
     }
     auto const& token = peek();
+    auto const isMisplacedOperator =
+        token.isFirstOnLine && findOperator(token) != nullptr && !token.startsStatement();
     if (at(Token::EndOfInput) || (isSeparated && !token.isFirstOnLine)
-        || (token.isFirstOnLine && token.layoutColumn == _layout.column))
+        || (token.isFirstOnLine && token.layoutColumn == _layout.column && !isMisplacedOperator))
         return;
-    if (!token.isFirstOnLine || !token.startsStatement())
+    if (isMisplacedOperator)
+        fail(token.range,
+             std::format("a line that starts with {} in this column continues nothing", describe(token)),
+             "indent it to continue the line above");
+    else if (!token.isFirstOnLine || !token.startsStatement())
         failExpected("the end of the statement");
     else
         fail(token.range,
@@ -175,8 +181,8 @@ ExprPtr Parser::parseBlock(BlockStyle style, Item first)
 /// on the lines below, which is indented.
 /// @param opener The token, as written. It has been taken.
 /// @param opening The construct that it is part of.
-/// @param indent Where a block may start.
-ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyIndent indent)
+/// @param role What the body is to the construct.
+ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyRole role)
 {
     if (_failed)
         return errorExpr();
@@ -184,7 +190,7 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyI
     auto const& token = peek();
     if (token.isFirstOnLine || at(Token::EndOfInput))
     {
-        auto const leastColumn = _layout.blockColumn + (indent == BodyIndent::Deeper ? 1 : 0);
+        auto const leastColumn = _layout.blockColumn + (role == BodyRole::Scope ? 0 : 1);
         if (at(Token::EndOfInput) || token.layoutColumn < leastColumn)
         {
             failMissingBody(opener, opening);
@@ -192,25 +198,24 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyI
         }
         if (token.layoutColumn == _layout.blockColumn)
             return toExpression(parseItem(), BlockStyle::Layout);
-        auto const scope = LayoutScope { *this,
-                                         { .column = token.layoutColumn,
-                                           .blockColumn = token.layoutColumn,
-                                           .anchor = token.serial,
-                                           .semicolon = _layout.semicolon } };
+        auto layout = blockLayout();
+        if (role == BodyRole::Scope)
+            layout.operators = _layout.operators;
+        auto const scope = LayoutScope { *this, layout };
         return parseBlock(BlockStyle::Layout, parseItem());
     }
 
+    auto layout = bodyLayout(role);
     // `= let x = 1` can go on below the `let`. Everything else on the same line is one statement, and
     // the lines below continue it if they are indented.
     if (token.word == Word::Let)
     {
-        auto const scope = LayoutScope { *this,
-                                         { .column = token.layoutColumn,
-                                           .blockColumn = _layout.blockColumn,
-                                           .anchor = token.serial,
-                                           .semicolon = _layout.semicolon } };
+        layout.column = token.layoutColumn;
+        layout.exprColumn = token.layoutColumn;
+        auto const scope = LayoutScope { *this, layout };
         return parseBlock(BlockStyle::Layout, parseItem());
     }
+    auto const scope = LayoutScope { *this, layout };
     return toExpression(parseItem(), BlockStyle::Layout);
 }
 
@@ -223,7 +228,7 @@ Parser::Item Parser::parseLetItem()
     if (!atWord(Word::In))
         return itemOf(std::move(definition));
     take();
-    auto body = parseBody("in", opening, BodyIndent::SameOrDeeper);
+    auto body = parseBody("in", opening, BodyRole::Scope);
     return itemOf(make<Expr>(spanFrom(opening.range),
                              LetIn { .definition = std::move(definition), .body = std::move(body) }));
 }
@@ -284,7 +289,7 @@ Binding Parser::parseBinding(Opening const& opening)
     if (isNamed && atWord(Word::With))
         failNotSupported("properties");
     expect(Token::Equal, "after the name in", opening);
-    auto body = parseBody("=", opening);
+    auto body = parseBody("=", opening, BodyRole::Value);
     return { .range = spanFrom(start),
              .target = std::move(target),
              .parameters = std::move(parameters),
@@ -294,11 +299,12 @@ Binding Parser::parseBinding(Opening const& opening)
 
 Parser::Item Parser::parseWhile()
 {
+    static constexpr auto Head =
+        HeadRule { .closer = Word::Do, .text = "'do'", .relation = "after the condition of", .hint = {} };
     auto const nesting = Nesting { *this };
     auto const opening = Opening { .text = "while", .range = peek().range };
     take();
-    auto condition = parseExpr();
-    expectWord(Word::Do, "do", "after the condition of", opening);
+    auto condition = parseHead(Head, opening);
     auto body = parseBody("do", opening);
     return itemOf(make<Stmt>(spanFrom(opening.range),
                              While { .condition = std::move(condition), .body = std::move(body) }));
@@ -306,13 +312,14 @@ Parser::Item Parser::parseWhile()
 
 Parser::Item Parser::parseFor()
 {
+    static constexpr auto Head =
+        HeadRule { .closer = Word::Do, .text = "'do'", .relation = "after the list in", .hint = {} };
     auto const nesting = Nesting { *this };
     auto const opening = Opening { .text = "for", .range = peek().range };
     take();
     auto pattern = parsePattern();
     expectWord(Word::In, "in", "after the name in", opening);
-    auto source = parseExpr();
-    expectWord(Word::Do, "do", "after the list in", opening);
+    auto source = parseHead(Head, opening);
     auto body = parseBody("do", opening);
     return itemOf(make<Stmt>(
         spanFrom(opening.range),

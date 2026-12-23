@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -42,9 +43,9 @@ enum class Precedence : uint8_t
     Compose,
     Or,
     And,
+    Compare,
     Cons,
     Append,
-    Compare,
     Range,
     Add,
     Multiply,
@@ -63,7 +64,13 @@ struct OperatorInfo;
 /// that starts a statement in the first column. No function needs to check the results of another.
 ///
 /// **Layout.** isBoundary() tells whether a token on a new line ends the expression before it; it
-/// compares the column with that of the block around it (see Layout).
+/// compares the column with that of the block around it (see Layout). Three kinds of lines can belong to
+/// one of several constructs that are open:
+/// - One that begins with `|>`, `&&` or `||` belongs to the innermost body that it is far enough right for
+///   (see OperatorLines).
+/// - An arm belongs to the `match` or `try` whose arms begin in its column (see startsArm()).
+/// - An `else` or `elif` belongs to the innermost `if` that is not further right (see startsBranch()).
+/// In brackets, only what has been opened in them counts.
 ///
 /// **Depth.** make() counts the levels of the tree, and Nesting those of the recursion.
 class Parser
@@ -88,13 +95,38 @@ class Parser
         EndsElement,   ///< It separates the elements of the list or record around the block.
     };
 
+    /// Which lines that begin with `|>`, `&&` or `||` belong to the current expression. The others end
+    /// it, and belong to what stands around it.
+    struct OperatorLines
+    {
+        uint32_t leastColumn = 0; ///< Those that start here or further right, ...
+        uint32_t outerColumn = 0; ///< ... except in this column, where the whole expression starts.
+        std::size_t line = 0;     ///< The line on which the innermost body starts, as the serial of its
+                                  ///< first token; 0 if there is no body in the block or brackets.
+    };
+
+    /// Whether the condition of an `if` or the like is being read.
+    enum class Place : uint8_t
+    {
+        Anywhere,
+        Head, ///< In the condition; a word such as `then` has to follow.
+    };
+
+    /// Further right than every column.
+    static constexpr auto NoColumn = std::numeric_limits<uint32_t>::max();
+
     /// The rules for line breaks at the current place.
     struct Layout
     {
         uint32_t column;      ///< A line that starts here or further left ends an expression. 0 in brackets.
         uint32_t blockColumn; ///< The column of the block around it. Bodies have to be further right.
+        uint32_t exprColumn;  ///< Where the statement, or the element in brackets, starts.
         std::size_t anchor;   ///< The token that starts the current statement; it ends nothing.
         Semicolon semicolon;  ///< What a `;` does.
+        OperatorLines operators {};    ///< The lines that begin with an operator.
+        uint32_t ifColumn = NoColumn;  ///< The leftmost `if` that an `else` can belong to.
+        std::size_t firstArms = 0;     ///< The first of _armColumns that counts.
+        Place place = Place::Anywhere; ///< Where in a construct this is.
     };
 
     /// Sets the layout and restores the one before.
@@ -172,11 +204,23 @@ class Parser
         SourceRange range; ///< Where it stands.
     };
 
-    /// Where a body on a new line may start.
-    enum class BodyIndent : uint8_t
+    /// What a body is to the construct that it ends.
+    enum class BodyRole : uint8_t
     {
-        Deeper,      ///< Further right than the block around it.
-        SameOrDeeper ///< Also in the same column, as behind `in`.
+        Part,  ///< A part of an expression, such as a branch.
+        Value, ///< The value of a definition. A line in the column of the statement that begins with an
+               ///< operator belongs to it, since the definition itself has no value.
+        Scope, ///< What stands behind `in`. The same holds, since the line can use the name. It may also
+               ///< start in the column of the block.
+    };
+
+    /// How the condition of a construct is read, or what stands in its place.
+    struct HeadRule
+    {
+        Word closer;               ///< The word behind it.
+        std::string_view text;     ///< The same as it is written.
+        std::string_view relation; ///< How it belongs to the construct, such as `after the condition of`.
+        std::string_view hint;     ///< What to do if it is missing.
     };
 
     /// Whether a pattern in parentheses can have a type, as a parameter can.
@@ -222,6 +266,9 @@ class Parser
     [[nodiscard]] bool continuesConstruct(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool atWord(Word word) const noexcept;
     [[nodiscard]] SourceRange spanFrom(SourceRange const& start) const noexcept;
+    [[nodiscard]] Layout blockLayout() const noexcept;
+    [[nodiscard]] Layout bodyLayout(BodyRole role) const noexcept;
+    [[nodiscard]] Layout headLayout(Place place) const noexcept;
     [[nodiscard]] Layout bracketLayout(Semicolon semicolon) const noexcept;
     [[nodiscard]] Layout fieldLayout(Semicolon semicolon) const noexcept;
 
@@ -239,6 +286,10 @@ class Parser
                       std::string_view relation,
                       Opening const& opening,
                       std::string_view hint = {});
+    [[nodiscard]] static std::string partOf(std::string_view what,
+                                            std::string_view relation,
+                                            Opening const& opening);
+    void failMissingCloser(HeadRule const& rule, Opening const& opening);
     void failMissingExpr();
     void failMissingBody(std::string_view opener, Opening const& opening);
     void failNotSupported(std::string_view what);
@@ -251,7 +302,7 @@ class Parser
                     Opening const& opening,
                     std::string_view hint = {});
     void expect(Token kind, std::string_view relation, Opening const& opening, std::string_view hint = {});
-    void reportTab();
+    void inspectToken();
     void reportUnclosedComment();
     void recover(std::size_t statement);
 
@@ -296,7 +347,7 @@ class Parser
     [[nodiscard]] ExprPtr parseBlock(BlockStyle style, Item first);
     [[nodiscard]] ExprPtr parseBody(std::string_view opener,
                                     Opening const& opening,
-                                    BodyIndent indent = BodyIndent::Deeper);
+                                    BodyRole role = BodyRole::Part);
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
     void parseLetModifiers(Let& let);
@@ -337,6 +388,10 @@ class Parser
     [[nodiscard]] ExprPtr parseExpr() { return parseOperators(Precedence::Assign); }
 
     [[nodiscard]] ExprPtr parseOperators(Precedence loosest);
+    [[nodiscard]] ExprPtr parseElement(Precedence loosest = Precedence::Assign);
+    [[nodiscard]] ExprPtr parseHead(HeadRule const& rule, Opening const& opening);
+    [[nodiscard]] ExprPtr parseGuard();
+    [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;
     [[nodiscard]] OperatorInfo const* operatorHere() const noexcept;
     [[nodiscard]] ExprPtr parseRightSide(OperatorInfo const& info, SourceRange const& start, ExprPtr left);
     [[nodiscard]] ExprPtr parseRange(SourceRange const& start, ExprPtr first);
@@ -352,7 +407,7 @@ class Parser
     [[nodiscard]] ExprPtr parsePrimary();
     [[nodiscard]] ExprPtr parseName();
     [[nodiscard]] ExprPtr parseParen();
-    [[nodiscard]] ExprPtr parseTupleRest(SourceRange const& start, ExprPtr first);
+    [[nodiscard]] ExprPtr parseTupleRest(SourceRange const& start, ExprPtr first, Precedence loosest);
     [[nodiscard]] ExprPtr parseList();
     [[nodiscard]] ExprPtr parseComprehension(Opening const& opening);
     [[nodiscard]] Generator parseGenerator();
@@ -372,8 +427,10 @@ class Parser
 
     [[nodiscard]] ExprPtr parseBraces();
     [[nodiscard]] std::vector<FieldInit> parseFields(Opening const& opening);
+    [[nodiscard]] bool startsBranch(Word word, uint32_t ifColumn) const noexcept;
     [[nodiscard]] ExprPtr parseIf();
     [[nodiscard]] ExprPtr parseMatch();
+    [[nodiscard]] bool startsArm();
     [[nodiscard]] std::vector<Arm> parseArms(Opening const& opening);
     [[nodiscard]] ExprPtr parseTry();
     [[nodiscard]] ExprPtr parseLambda();
@@ -386,13 +443,18 @@ class Parser
     TokenCursor _cursor;
     std::string _fileName;
     Diagnostics& _diagnostics;
-    SyntaxToken _end;                          ///< What peek() returns after an error.
-    bool _failed = false;                      ///< Whether the current statement has an error.
-    bool _hasReportedTab = false;              ///< Tabs in the indentation are reported once.
-    std::optional<SourceRange> _lastError;     ///< Where the last error was reported.
-    std::optional<uint32_t> _unclosedLine;     ///< The line of the string that is not closed, if any.
-    OpenString _openString = OpenString::None; ///< The string that is being read.
+    SyntaxToken _end;                                ///< What peek() returns after an error.
+    bool _failed = false;                            ///< Whether the current statement has an error.
+    bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.
+    std::optional<SourceRange> _lastError;           ///< Where the last error was reported.
+    std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
+    std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
+    OpenString _openString = OpenString::None;       ///< The string that is being read.
     Layout _layout;
+    std::vector<uint32_t> _armColumns;    ///< For each open `match` and `try`, the column of the first arm
+                                          ///< that begins a line; 0 if there is none yet.
+    std::optional<SourceRange> _headLine; ///< The last token of the first line of the current condition,
+                                          ///< if the condition goes on with an argument in the next line.
     Placeholders _placeholders;
     uint32_t _nesting = 0;   ///< The levels of recursion.
     uint32_t _nodeCount = 0; ///< The number of nodes made so far.

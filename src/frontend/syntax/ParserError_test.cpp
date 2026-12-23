@@ -167,6 +167,13 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
 TEST_CASE("Something is missing", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
+        { "let f (x: int, y: int) = x",
+          1,
+          14,
+          "expected ')'",
+          "in parentheses of its own: (x: i64) (y: i64)" },
+        { "{ name: \"a\" }", 1, 7, "expected '='", "name = \"a\"" },
+        { "{ r with name: 1 }", 1, 14, "expected '='", "name = \"a\"" },
         // if
         { "if a b\nf",
           1,
@@ -189,9 +196,9 @@ TEST_CASE("Something is missing", "[frontend][parser]")
         { "else b", 1, 1, "expected an expression, but found 'else'", "" },
         // match and try
         { "match x\n| 1 -> 2",
-          2,
           1,
-          "expected 'with' after the value of the 'match' at 1:1, but found '|'",
+          8,
+          "expected 'with' after the value of the 'match' at 1:1, but found the end of the line",
           "" },
         { "match x with\nf", 1, 13, "expected '| pattern -> value' for the 'match' at 1:1", "" },
         { "match x with | 1 2",
@@ -220,7 +227,7 @@ TEST_CASE("Something is missing", "[frontend][parser]")
         // lambdas and loops
         { "fun -> 1", 1, 5, "expected a parameter behind the 'fun' at 1:1", "fun () -> value" },
         { "fun x = 1", 1, 7, "expected '->' after the parameters of the 'fun' at 1:1", "" },
-        { "while a\n    b\nc", 2, 6, "expected 'do' after the condition of the 'while' at 1:1", "" },
+        { "while a\n    b\nc", 1, 8, "expected 'do' after the condition of the 'while' at 1:1", "" },
         { "for x xs do b", 1, 7, "expected 'in' after the name in the 'for' at 1:1, but found 'xs'", "" },
         { "for x in xs\nb", 1, 12, "expected 'do' after the list in the 'for' at 1:1", "" },
         { "a + while b do c",
@@ -272,6 +279,136 @@ TEST_CASE("Something is missing", "[frontend][parser]")
           "indented further than the statement above it",
           "" },
     })));
+}
+
+TEST_CASE("A missing 'then' or 'do' is reported where the condition ends", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "while x < 5\n    x <- x + 1",
+          1,
+          12,
+          "expected 'do' after the condition of the 'while' at 1:1",
+          "" },
+        { "while x < 5\nx <- x + 1", 1, 12, "expected 'do' after the condition of the 'while' at 1:1", "" },
+        { "while x < 5\n    let y = 1\n    f y",
+          1,
+          12,
+          "expected 'do' after the condition of the 'while'",
+          "" },
+        { "if x < 5\n    x <- 1", 1, 9, "expected 'then' after the condition of the 'if' at 1:1", "" },
+        { "if x < 5\n    f x\nelse g", 1, 9, "expected 'then' after the condition of the 'if' at 1:1", "" },
+        { "if a then b\nelif x\n    y <- 1",
+          2,
+          7,
+          "expected 'then' after the condition of the 'elif' at 2:1",
+          "" },
+        { "for x in xs\n    y <- x", 1, 12, "expected 'do' after the list in the 'for' at 1:1", "" },
+        { "match x\n| 1 -> a", 1, 8, "expected 'with' after the value of the 'match' at 1:1", "" },
+        { "match x, y\n| _ -> a", 1, 11, "expected 'with' after the value of the 'match' at 1:1", "" },
+        { "while x < 5 x <- 1",
+          1,
+          15,
+          "expected 'do' after the condition of the 'while' at 1:1, but found '<-'",
+          "" },
+        { "while x <- 5 do f",
+          1,
+          9,
+          "expected 'do' after the condition of the 'while' at 1:1, but found '<-'",
+          "" },
+        // The condition of the inner `if` is complete.
+        { "while (if a\n  b then c)\n    x <- 1",
+          2,
+          12,
+          "expected 'do' after the condition of the 'while' at 1:1",
+          "" },
+    })));
+}
+
+TEST_CASE("A condition can go on in the next line", "[frontend][parser]")
+{
+    auto const* const source =
+        GENERATE("while f a\n    b do c", "if a\n    && b then c", "match a |>\n    f with | _ -> 1");
+    CAPTURE(source);
+    CHECK_THAT(parsed(source).diagnostics, IsEmpty());
+}
+
+TEST_CASE("Lines and arms that fit nowhere", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let r = match a with\n        | 0 -> b\n    | _ -> c",
+          3,
+          5,
+          "this arm is in the column of no arm above it",
+          "same column" },
+        { "match a with\n| 0 ->\n    let r = match b with\n            | 1 -> c\n        | 2 -> d",
+          5,
+          9,
+          "this arm is in the column of no arm above it",
+          "same column" },
+        { "xs\n@ ys", 2, 1, "a line that starts with '@' in this column continues nothing", "indent it" },
+        { "x\n:: ys", 2, 1, "a line that starts with '::' in this column continues nothing", "indent it" },
+        { "let f x =\n    xs\n    @ ys",
+          3,
+          5,
+          "a line that starts with '@' in this column continues nothing",
+          "indent it" },
+        { "let f x =\n    a\n    == b\nf", 3, 5, "a line that starts with '==' in this column", "indent it" },
+        { "let r =\n    xs\n|> f", 3, 1, "a line that starts with '|>' in this column", "indent it" },
+        { "while a do f\n|> g", 2, 1, "a line that starts with '|>' in this column", "indent it" },
+        { "while a do\n    f\n|> g", 2 + 1, 1, "a line that starts with '|>' in this column", "indent it" },
+    })));
+}
+
+TEST_CASE("Characters that look like others or like nothing", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "print \u201Chello\u201D",
+          1,
+          7,
+          "the character '\u201C' has no meaning here",
+          "use straight quotes" },
+        { "print \u201Chello world\u201D", 1, 7, "the character '\u201C'", "use straight quotes" },
+        { "let a = don\u2019t", 1, 12, "the character '\u2019'", "use straight quotes" },
+        { "let a = \u2018b\u2019", 1, 9, "the character '\u2018'", "use straight quotes" },
+        { "let a\u200Bb = 1", 1, 6, "invisible character U+200B", "delete it" },
+        { "f \u200B x", 1, 3, "invisible character U+200B", "delete it" },
+        { "f x\u200D", 1, 4, "invisible character U+200D", "" },
+        { "f\u200F x", 1, 2, "invisible character U+200F", "" },
+        { "f\u2060 x", 1, 2, "invisible character U+2060", "" },
+        { "f\n\uFEFFx", 2, 1, "invisible character U+FEFF", "" },
+        { "f a\u202Eb", 1, 4, "invisible character U+202E", "" },
+        { "let \u2066a = 1", 1, 5, "invisible character U+2066", "" },
+        { "5\u200B", 1, 2, "invisible character U+200B", "" },
+        // In strings and comments, those that change the direction.
+        { "f \"a\u202Eb\"", 1, 5, "invisible character U+202E", "direction" },
+        { "f 'a\u2069b'", 1, 5, "invisible character U+2069", "direction" },
+        { "f $\"a\u202A{b}\"", 1, 6, "invisible character U+202A", "direction" },
+        { "f // a\u2067b", 1, 7, "invisible character U+2067", "direction" },
+        { "(* a\n \u2066 *) f", 2, 2, "invisible character U+2066", "direction" },
+        { "f\n# \u202D", 2, 3, "invisible character U+202D", "direction" },
+        // One for a line is enough.
+        { "f \"\u202E \u2066 b\u2069\"", 1, 4, "invisible character U+202E", "direction" },
+    })));
+}
+
+TEST_CASE("Typographic characters in strings and comments", "[frontend][parser]")
+{
+    auto const* const source = GENERATE("f \"\u201Ca\u201D \u2019 \u200B\"",
+                                        "f 'a\u200Db' // \u201Ca\u201D \u200B",
+                                        "\uFEFFf x",
+                                        "f \u00E4\u00F6");
+    CAPTURE(source);
+    CHECK_THAT(parsed(source).diagnostics, IsEmpty());
+}
+
+TEST_CASE("A character that changes the direction is found behind other mistakes", "[frontend][parser]")
+{
+    auto const result = parsed("f (\n // \u202E\nlet x = 1\n(* \u2066 *)");
+    REQUIRE(result.diagnostics.size() == 3);
+    // The missing ')' is noticed after line 2 has been read.
+    CHECK(result.diagnostics[0].range.line == 2);
+    CHECK(result.diagnostics[1].range.line == 1);
+    CHECK(result.diagnostics[2].range.line == 4);
 }
 
 TEST_CASE("What later stages of the parser read is reported as not supported", "[frontend][parser]")
@@ -351,6 +488,8 @@ TEST_CASE("Nesting has a limit", "[frontend][parser]")
                                       repeated("[", Many),
                                       repeated("{ ", Many),
                                       repeated("fun x -> ", Many) + "x",
+                                      repeated("ref ", Many) + "x",
+                                      repeated("match x with | _ -> ", Many) + "x",
                                       repeated("lazy ", Many) + "x",
                                       repeated("f ?| ", Many) + "x",
                                       repeated("let x = ", Many) + "x",
@@ -424,9 +563,59 @@ TEST_CASE("Changed programs do no harm", "[frontend][parser]")
     constexpr auto Rounds = 3000;
     constexpr auto MostChanges = 4;
     constexpr auto Pieces = std::to_array<std::string_view>({
-        "(",  ")",  "[",  "]",  "{", "}",    "\"", "'",    "$\"", "`",    "$(", "$((", "(*", "*)", "\n",
-        "\t", "\\", "|",  "->", "=", "let ", ";",  " in ", "&",   "\r",   "#",  "..",  "?|", "-1", "\xFF",
-        "~",  "$x", "<(", "\0", ",", "0x",   "@",  "::",   "\n)", " if ", "//", "<<-", "_",  ">(", "\n| ",
+        "(",
+        ")",
+        "[",
+        "]",
+        "{",
+        "}",
+        "\"",
+        "'",
+        "$\"",
+        "`",
+        "$(",
+        "$((",
+        "(*",
+        "*)",
+        "\n",
+        "\t",
+        "\\",
+        "|",
+        "->",
+        "=",
+        "let ",
+        ";",
+        " in ",
+        "&",
+        "\r",
+        "#",
+        "..",
+        "?|",
+        "-1",
+        "\xFF",
+        "~",
+        "$x",
+        "<(",
+        "\0",
+        ",",
+        "0x",
+        "@",
+        "::",
+        "\n)",
+        " if ",
+        "//",
+        "<<-",
+        "_",
+        ">(",
+        "\n| ",
+        "\u202E",
+        "\u201C",
+        "\u200B",
+        " ref ",
+        "\n|> ",
+        "\n  || ",
+        "\nelse ",
+        " match x with | _ -> ",
     });
     auto random = Random { .state = 20'261'223 };
     auto const below = [&](std::size_t bound) {
@@ -481,6 +670,9 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "f )\n",
                                "x `\n",
                                "let f = (\n",
-                               "aaaaaaaaaa ");
+                               "aaaaaaaaaa ",
+                               "(* a *) x ",
+                               "(* a\n *) x ",
+                               "f // \u202E\n");
     checkRobust(repeated(line, Many));
 }

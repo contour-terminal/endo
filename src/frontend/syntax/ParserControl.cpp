@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The expressions that hold blocks: braces, `if`, `match`, `try`, `fun`, `lazy`, `seq` and `let … in`.
+#include <algorithm>
+#include <span>
 #include <utility>
 
 #include <frontend/syntax/Parser.hpp>
@@ -19,7 +21,7 @@ ExprPtr Parser::parseBraces()
     if (at(Token::Identifier))
     {
         auto const next = _cursor.next().kind;
-        if (next == Token::Equal || (next == Token::Semicolon && peek().isName()))
+        if (next == Token::Equal || next == Token::Colon || (next == Token::Semicolon && peek().isName()))
         {
             auto fields = parseFields(opening);
             return make<Expr>(spanFrom(opening.range), Record { .fields = std::move(fields) });
@@ -62,7 +64,11 @@ std::vector<FieldInit> Parser::parseFields(Opening const& opening)
         if (at(Token::Equal))
         {
             take();
-            value = parseBody("=", opening);
+            value = parseBody("=", opening, BodyRole::Value);
+        }
+        else if (at(Token::Colon))
+        {
+            failExpected("'=' after the name of a field", "a field is written as in { name = \"a\" }");
         }
         fields.push_back(
             FieldInit { .range = spanFrom(start), .name = std::move(name), .value = std::move(value) });
@@ -82,28 +88,42 @@ std::vector<FieldInit> Parser::parseFields(Opening const& opening)
     return fields;
 }
 
+/// @param word `else` or `elif`.
+/// @param ifColumn The column of the `if` whose last body has been read.
+/// @return Whether the current token is this word and belongs to this `if`.
+bool Parser::startsBranch(Word word, uint32_t ifColumn) const noexcept
+{
+    if (!atWord(word))
+        return false;
+    // If the line is further left than every `if` that is open, the innermost one takes it.
+    auto const& token = peek();
+    return !token.isFirstOnLine || ifColumn <= token.layoutColumn || _layout.ifColumn > token.layoutColumn;
+}
+
 /// `if a then b elif c then d else e`
 ExprPtr Parser::parseIf()
 {
+    static constexpr auto Head = HeadRule { .closer = Word::Then,
+                                            .text = "'then'",
+                                            .relation = "after the condition of",
+                                            .hint = "write: if condition then value else value" };
     auto const start = peek().range;
+    auto const column = peek().layoutColumn;
     auto opening = Opening { .text = "if", .range = start };
     auto conditional = If { .branches = {}, .otherwise = nullptr };
     do
     {
         opening = { .text = conditional.branches.empty() ? "if" : "elif", .range = peek().range };
         take();
-        auto condition = parseExpr();
-        expectWord(Word::Then,
-                   "then",
-                   "after the condition of",
-                   opening,
-                   at(Token::Equal) ? "'==' compares two values"
-                                    : "write: if condition then value else value");
+        auto condition = parseHead(Head, opening);
+        auto inside = _layout;
+        inside.ifColumn = std::min(inside.ifColumn, column);
+        auto const scope = LayoutScope { *this, inside };
         auto body = parseBody("then", opening);
         conditional.branches.push_back(
             { .range = spanFrom(opening.range), .condition = std::move(condition), .body = std::move(body) });
-    } while (atWord(Word::Elif));
-    if (atWord(Word::Else))
+    } while (startsBranch(Word::Elif, column));
+    if (startsBranch(Word::Else, column))
     {
         take();
         conditional.otherwise = parseBody("else", opening);
@@ -116,23 +136,51 @@ ExprPtr Parser::parseIf()
 /// `match a, b with | …`
 ExprPtr Parser::parseMatch()
 {
+    static constexpr auto Head =
+        HeadRule { .closer = Word::With, .text = "'with'", .relation = "after the value of", .hint = {} };
     auto const opening = Opening { .text = "match", .range = peek().range };
     take();
-    auto const start = peek().range;
-    auto subject = parseExpr();
-    if (at(Token::Comma))
-        subject = parseTupleRest(start, std::move(subject));
-    expectWord(Word::With, "with", "after the value of", opening);
+    auto subject = parseHead(Head, opening);
     auto arms = parseArms(opening);
     return make<Expr>(spanFrom(opening.range),
                       Match { .subject = std::move(subject), .arms = std::move(arms) });
+}
+
+/// @return Whether an arm of the innermost `match` or `try` starts at the current token. If it begins a
+///         line, the column tells to which of those that are open it belongs.
+bool Parser::startsArm()
+{
+    auto const& token = peek();
+    if (!at(Token::Pipe) || !continuesConstruct(token))
+        return false;
+    if (!token.isFirstOnLine)
+        return true;
+
+    auto& column = _armColumns.back();
+    auto const outer = std::span { _armColumns }
+                           .subspan(_layout.firstArms)
+                           .first(_armColumns.size() - _layout.firstArms - 1);
+    if (token.layoutColumn != column && std::ranges::contains(outer, token.layoutColumn))
+        return false;
+    if (token.layoutColumn >= column)
+    {
+        // The first arm that begins a line sets the column.
+        column = column == 0 ? token.layoutColumn : column;
+        return true;
+    }
+    if (!std::ranges::contains(outer, uint32_t { 0 }))
+        fail(token.range,
+             "this arm is in the column of no arm above it",
+             "start it in the same column as the other arms of its 'match' or 'try'");
+    return false;
 }
 
 /// Reads the arms of a `match` or `try`.
 std::vector<Arm> Parser::parseArms(Opening const& opening)
 {
     auto arms = std::vector<Arm> {};
-    while (at(Token::Pipe) && continuesConstruct(peek()))
+    _armColumns.push_back(0);
+    while (startsArm())
     {
         auto const arm = Opening { .text = "|", .range = peek().range };
         take();
@@ -141,7 +189,7 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
         if (atWord(Word::When))
         {
             take();
-            guard = parseExpr();
+            guard = parseGuard();
         }
         expect(Token::Arrow,
                guard ? "after the condition of" : "after the pattern of",
@@ -153,6 +201,7 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
                          .guard = std::move(guard),
                          .body = std::move(body) });
     }
+    _armColumns.pop_back();
     if (arms.empty())
         failExpected("'| pattern -> value'", "for", opening);
     return arms;

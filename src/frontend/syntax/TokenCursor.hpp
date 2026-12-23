@@ -92,7 +92,8 @@ struct WordInfo
     constexpr auto FirstBehindNoBreakSpace = char32_t { 0xA1 };
     return (character >= U'a' && character <= U'z') || (character >= U'A' && character <= U'Z')
            || (character >= U'0' && character <= U'9') || character == U'_' || character == U'-'
-           || (character >= FirstBehindNoBreakSpace && character != ReplacementCharacter);
+           || (character >= FirstBehindNoBreakSpace && character != ReplacementCharacter
+               && lookOf(character) == CharacterLook::Ordinary);
 }
 
 /// A token, with what the layout rules need to know about it.
@@ -104,6 +105,8 @@ struct SyntaxToken
     SourceRange range;              ///< Where it stands.
     uint32_t layoutColumn = 0;      ///< Its column for comparing indentation. A tab reaches the next
                                     ///< stop, and a comment before the first token does not count.
+    uint32_t lineColumn = 0;        ///< The layoutColumn of the first token on its line.
+    std::size_t lineSerial = 0;     ///< The serial of the first token on its line.
     std::size_t serial = 0;         ///< Counts the tokens of the file.
     bool isFirstOnLine = false;     ///< Whether no other token stands before it on its line.
     bool hasSpaceBefore = false;    ///< Whether it does not touch the token before it.
@@ -165,6 +168,11 @@ class TokenCursor
     /// @return The start of a comment that is not closed, once the end of the file has been reached.
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
 
+    /// Looks for characters that change the direction of the text, up to the end of the current token,
+    /// also in strings and comments. Goes on where the last call stopped.
+    /// @return The place of the next one, or nothing. Only the first one of each line is found.
+    [[nodiscard]] std::optional<SourceRange> nextDirectionChange() noexcept;
+
     /// @param range Where a token stands.
     /// @return The character it starts with, or -1 at the end of its line.
     [[nodiscard]] char32_t characterAt(SourceRange const& range) const noexcept;
@@ -178,8 +186,18 @@ class TokenCursor
     /// A line of the source.
     struct Line
     {
-        std::size_t offset; ///< Where it starts, in bytes.
-        uint32_t length;    ///< Its length in characters, without the line break.
+        std::size_t offset;       ///< Where it starts, in bytes.
+        uint32_t length;          ///< Its length in characters, without the line break.
+        uint32_t directionChange; ///< The column of the first character that changes the direction of
+                                  ///< the text; 0 if there is none.
+    };
+
+    /// Lines that comments connect: each starts where the one before it ends.
+    struct CommentChain
+    {
+        std::size_t count = 0; ///< The number of comments of the lexer that have been looked at.
+        uint32_t line = 0;     ///< The line on which the first comment of the chain starts.
+        uint32_t endLine = 0;  ///< The line on which the last one ends.
     };
 
     [[nodiscard]] static std::string normalized(std::string source);
@@ -188,6 +206,7 @@ class TokenCursor
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
     [[nodiscard]] SourceRange rangeOf(SourceLocationRange const& location) const noexcept;
     [[nodiscard]] SyntaxToken read();
+    [[nodiscard]] uint32_t layoutLineOf(SyntaxToken const& token) noexcept;
     void place(SyntaxToken& token) noexcept;
 
     std::string _text;
@@ -196,10 +215,14 @@ class TokenCursor
     std::deque<SyntaxToken> _pending; ///< Tokens that were read but are behind the current one.
     SourceRange _previousRange { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 };
     std::string _previousText;
-    SourceRange _lastRead;   ///< The range of the last token that was read; line 0 after a restart.
-    std::size_t _serial = 0; ///< The number of tokens read so far.
-    bool _isAtStart = true;  ///< Whether the lexer still has its first token.
-    SyntaxToken _current;    ///< Comes last, because reading it needs the members above.
+    SourceRange _lastRead;           ///< The range of the last token that was read; line 0 after a restart.
+    std::size_t _serial = 0;         ///< The number of tokens read so far.
+    uint32_t _lineColumn = 0;        ///< The layoutColumn of the last token that was first on its line.
+    std::size_t _lineSerial = 0;     ///< The serial of that token.
+    CommentChain _comments;          ///< The last comments that were read.
+    std::size_t _inspectedLines = 0; ///< The lines that nextDirectionChange() is done with.
+    bool _isAtStart = true;          ///< Whether the lexer still has its first token.
+    SyntaxToken _current;            ///< Comes last, because reading it needs the members above.
 };
 
 /// @param token A token.

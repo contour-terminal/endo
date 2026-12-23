@@ -213,6 +213,7 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
 | `break`, `continue` | stay |
 | `return` | removed; no `.endo` file in the repository uses it |
 | `shape.radius` on a union | only if every case has that field; otherwise `match` |
+| `x == y :: rest` | reads as `x == (y :: rest)`: `::` and `@` bind tighter than `==` and `<` |
 | `"=" * 40` | replaced by the function `repeat` |
 | A bare value such as `42` as a statement | prompt-only; in files an unused value is an error |
 | `let f x = x?`, which wraps its result by itself | write the wrapping: `Ok (x?)` or `Some (x?)` |

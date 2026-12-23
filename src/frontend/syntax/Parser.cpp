@@ -25,16 +25,20 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
     _cursor { std::move(source) },
     _fileName { std::move(fileName) },
     _diagnostics { diagnostics },
-    _layout { .column = 1, .blockColumn = 1, .anchor = 0, .semicolon = Semicolon::EndsStatement }
+    _layout { .column = 1,
+              .blockColumn = 1,
+              .exprColumn = 1,
+              .anchor = 0,
+              .semicolon = Semicolon::EndsStatement,
+              .operators = { .leastColumn = 1 } }
 {
 }
 
 File Parser::parseFile()
 {
     auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
-    reportTab();
-    _layout.column = std::max(uint32_t { 1 }, peek().layoutColumn);
-    _layout.blockColumn = _layout.column;
+    inspectToken();
+    _layout = blockLayout();
     while (!at(Token::EndOfInput))
     {
         auto const statement = peek().serial;
@@ -53,7 +57,7 @@ void Parser::take()
     if (_failed)
         return;
     _cursor.advance();
-    reportTab();
+    inspectToken();
 }
 
 /// @return Whether a token is on a new line that ends the expression before it.
@@ -63,9 +67,10 @@ bool Parser::isBoundary(SyntaxToken const& token) const noexcept
         return false;
     if (token.startsDefinition())
         return true;
-    if (token.layoutColumn == _layout.column)
-        return !std::ranges::contains(ContinuingOperators, token.kind);
-    return token.layoutColumn < _layout.column;
+    if (std::ranges::contains(ContinuingOperators, token.kind))
+        return token.layoutColumn < _layout.operators.leastColumn
+               || token.layoutColumn == _layout.operators.outerColumn;
+    return token.layoutColumn <= _layout.column;
 }
 
 /// @return Whether a token can be a further part of a construct, such as `else` or `| pattern`. On a new
@@ -92,12 +97,56 @@ SourceRange Parser::spanFrom(SourceRange const& start) const noexcept
              .endColumn = isEmpty ? start.column : last.endColumn };
 }
 
+/// @return The layout inside of a block that starts at the current token.
+Parser::Layout Parser::blockLayout() const noexcept
+{
+    auto layout = _layout;
+    auto const& token = peek();
+    layout.column = std::max(uint32_t { 1 }, token.layoutColumn);
+    layout.blockColumn = layout.column;
+    layout.exprColumn = layout.column;
+    layout.anchor = token.serial;
+    layout.operators = { .leastColumn = layout.column };
+    layout.place = Place::Anywhere;
+    return layout;
+}
+
+/// @return The layout inside of a body that starts at the current token and is no block.
+Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
+{
+    auto layout = _layout;
+    auto const& token = peek();
+    layout.place = Place::Anywhere;
+    layout.operators.line = token.lineSerial;
+    if (role == BodyRole::Part)
+    {
+        // A line further right than this one belongs to the first body on this line, as if that stood on
+        // a line of its own. To belong to another body, it has to be as far right as that.
+        auto const isInner = token.isFirstOnLine || _layout.operators.line == token.lineSerial;
+        layout.operators.leastColumn = isInner ? token.layoutColumn : token.lineColumn + 1;
+        layout.operators.outerColumn = _layout.exprColumn;
+    }
+    return layout;
+}
+
+/// @return The layout inside of a condition. It is not complete, so every line that can continue it does.
+Parser::Layout Parser::headLayout(Place place) const noexcept
+{
+    auto layout = _layout;
+    layout.operators = { .leastColumn = std::min(_layout.column, _layout.operators.leastColumn) };
+    layout.place = place;
+    return layout;
+}
+
 /// @return The layout inside of brackets: line breaks do not matter.
 Parser::Layout Parser::bracketLayout(Semicolon semicolon) const noexcept
 {
-    return {
-        .column = 0, .blockColumn = _layout.blockColumn, .anchor = peek().serial, .semicolon = semicolon
-    };
+    return { .column = 0,
+             .blockColumn = _layout.blockColumn,
+             .exprColumn = 0,
+             .anchor = peek().serial,
+             .semicolon = semicolon,
+             .firstArms = _armColumns.size() };
 }
 
 /// @return The layout inside of braces: lines in the column of the current token or further left start
@@ -107,8 +156,11 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
     auto const& token = peek();
     return { .column = token.layoutColumn,
              .blockColumn = token.isFirstOnLine ? token.layoutColumn : _layout.blockColumn,
+             .exprColumn = token.layoutColumn,
              .anchor = token.serial,
-             .semicolon = semicolon };
+             .semicolon = semicolon,
+             .operators = { .leastColumn = token.layoutColumn },
+             .firstArms = _armColumns.size() };
 }
 
 Parser::Nesting::Nesting(Parser& parser): _parser { parser }

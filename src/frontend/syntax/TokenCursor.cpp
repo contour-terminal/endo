@@ -311,6 +311,7 @@ void TokenCursor::restartBelow(uint32_t line)
     auto const below = std::views::iota(std::min<std::size_t>(line, _lines.size()), _lines.size());
     auto const found = std::ranges::find_if(below, startsStatement);
     _lexer = lexerAt(found != below.end() ? *found : _lines.size());
+    _comments = {};
     _isAtStart = true;
     _pending.clear();
     _lastRead = {};
@@ -341,6 +342,23 @@ std::optional<SourceRange> TokenCursor::unclosedComment() const
     range.endLine = range.line;
     range.endColumn = range.column + 2;
     return range;
+}
+
+std::optional<SourceRange> TokenCursor::nextDirectionChange() noexcept
+{
+    auto const isAtEnd = _current.kind == Token::EndOfInput;
+    auto const end = isAtEnd ? _lines.size() : std::size_t { _current.range.endLine };
+    while (_inspectedLines < end)
+    {
+        auto const column = _lines[_inspectedLines].directionChange;
+        auto const line = static_cast<uint32_t>(_inspectedLines) + 1;
+        if (!isAtEnd && line == end && column >= _current.range.endColumn)
+            return std::nullopt;
+        ++_inspectedLines;
+        if (column != 0)
+            return SourceRange { .line = line, .column = column, .endLine = line, .endColumn = column + 1 };
+    }
+    return std::nullopt;
 }
 
 char32_t TokenCursor::characterAt(SourceRange const& range) const noexcept
@@ -374,16 +392,21 @@ std::string TokenCursor::normalized(std::string source)
 
 std::vector<TokenCursor::Line> TokenCursor::linesOf(std::string_view text)
 {
-    auto lines = std::vector { Line { .offset = 0, .length = 0 } };
+    auto lines = std::vector { Line { .offset = 0, .length = 0, .directionChange = 0 } };
     auto offset = std::size_t { 0 };
     while (offset < text.size())
     {
         auto const [character, length] = firstCharacterOf(text.substr(offset));
         offset += length;
         if (character == U'\n')
-            lines.push_back({ .offset = offset, .length = 0 });
-        else
-            ++lines.back().length;
+        {
+            lines.push_back({ .offset = offset, .length = 0, .directionChange = 0 });
+            continue;
+        }
+        auto& line = lines.back();
+        ++line.length;
+        if (line.directionChange == 0 && lookOf(character) == CharacterLook::DirectionChange)
+            line.directionChange = line.length;
     }
     return lines;
 }
@@ -464,6 +487,26 @@ SyntaxToken TokenCursor::read()
     return token;
 }
 
+/// A comment over several lines that ends before a token takes no part in the layout: the token counts
+/// as if it stood where the comment starts.
+/// @return The line on which the token counts.
+uint32_t TokenCursor::layoutLineOf(SyntaxToken const& token) noexcept
+{
+    // Each comment is looked at once, since a line can have many.
+    auto const& comments = _lexer.comments();
+    for (auto const& comment: comments | std::views::drop(_comments.count))
+    {
+        if (comment.style != CommentStyle::FSharp)
+            continue;
+        auto const range = rangeOf(comment.location);
+        if (range.line != _comments.endLine)
+            _comments.line = range.line;
+        _comments.endLine = range.endLine;
+    }
+    _comments.count = comments.size();
+    return token.range.line == _comments.endLine ? _comments.line : token.range.line;
+}
+
 void TokenCursor::place(SyntaxToken& token) noexcept
 {
     token.serial = ++_serial;
@@ -476,18 +519,10 @@ void TokenCursor::place(SyntaxToken& token) noexcept
         token.range.column = _lastRead.endColumn;
     }
 
-    // A comment over several lines that ends before the token takes no part in the layout: the token
-    // counts as if it stood where the comment starts.
-    auto line = token.range.line;
-    for (auto const& comment: _lexer.comments() | std::views::reverse)
-    {
-        auto const range = rangeOf(comment.location);
-        if (comment.style != CommentStyle::FSharp || range.endLine != line)
-            break;
-        line = range.line;
-    }
-
+    auto const line = layoutLineOf(token);
     token.isFirstOnLine = line > _lastRead.endLine;
+    token.lineColumn = _lineColumn;
+    token.lineSerial = _lineSerial;
     _lastRead = token.range;
     if (!token.isFirstOnLine)
         return;
@@ -501,6 +536,8 @@ void TokenCursor::place(SyntaxToken& token) noexcept
         token.hasTabInIndent = token.hasTabInIndent || character == '\t';
     }
     token.layoutColumn = width + 1;
+    token.lineColumn = _lineColumn = token.layoutColumn;
+    token.lineSerial = _lineSerial = token.serial;
 }
 
 std::string shownText(SyntaxToken const& token)

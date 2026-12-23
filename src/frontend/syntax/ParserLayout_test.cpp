@@ -350,3 +350,277 @@ f b
         { "\n\n", "" },
     })));
 }
+
+TEST_CASE("An arm belongs to the match whose arms begin in its column", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { R"(
+match a with
+| 0 -> match b with
+       | 0 -> "00"
+       | _ -> "0x"
+| _ -> "xx"
+)",
+          R"((match a (arm 0 (match b (arm 0 "00") (arm _ "0x"))) (arm _ "xx")))" },
+        { R"(
+match a with
+| 0 -> try b with
+       | Error 0 -> match c with
+                    | 1 -> d
+                    | 2 -> e
+       | Error _ -> f
+| _ -> g
+)",
+          "(match a (arm 0 (try b with (arm (Error 0) (match c (arm 1 d) (arm 2 e))) (arm (Error _) f))) "
+          "(arm _ g))" },
+        // Three levels end at once.
+        { R"(
+match a with
+| 0 -> match b with
+       | 0 -> match c with
+              | 0 -> x
+| _ -> y
+)",
+          "(match a (arm 0 (match b (arm 0 (match c (arm 0 x))))) (arm _ y))" },
+        // Arms on the line of their match do not count; the next line decides.
+        { R"(
+match a with | 0 -> match b with | 1 -> x
+                                 | 2 -> y
+)",
+          "(match a (arm 0 (match b (arm 1 x) (arm 2 y))))" },
+        { R"(
+match a with
+| 0 -> match b with | 1 -> x | 2 -> y
+| _ -> z
+)",
+          "(match a (arm 0 (match b (arm 1 x) (arm 2 y))) (arm _ z))" },
+        // Bodies that are blocks.
+        { R"(
+match a with
+| 0 ->
+    match b with
+    | 0 ->
+        x
+        y
+    | _ -> z
+| _ ->
+    w
+)",
+          "(match a (arm 0 (match b (arm 0 (block x y)) (arm _ z))) (arm _ w))" },
+        { R"(
+match a with
+| 0 ->
+    let r = match b with
+            | 0 -> x
+            | _ -> y
+    r
+| _ -> z
+)",
+          "(match a (arm 0 (block (let r (match b (arm 0 x) (arm _ y))) r)) (arm _ z))" },
+        // Through `if`, `fun` and `try`.
+        { R"(
+match a with
+| 0 -> if p then match b with
+                 | 0 -> x
+                 | _ -> y
+       else z
+| _ -> w
+)",
+          "(match a (arm 0 (if p (match b (arm 0 x) (arm _ y)) z)) (arm _ w))" },
+        { R"(
+match a with
+| 0 -> fun v -> match v with
+                | 0 -> x
+| _ -> y
+)",
+          "(match a (arm 0 (lambda v (match v (arm 0 x)))) (arm _ y))" },
+        { R"(
+if p then
+    try match a with
+        | 0 -> x
+        | _ -> y
+    with
+    | Error e -> z
+else w
+)",
+          "(if p (try (match a (arm 0 x) (arm _ y)) with (arm (Error e) z)) w)" },
+        { R"(
+if p then
+    try
+        match a with
+        | 0 -> try b with
+               | Error _ -> match c with
+                            | 1 -> d
+               | Ok _ -> e
+        | 1 ->
+            match c with
+            | 1 -> f
+        | _ -> g
+    with
+    | Error e -> h
+    |> i
+else
+    j
+|> k
+)",
+          "(|> (if p (|> (try (match a (arm 0 (try b with (arm (Error _) (match c (arm 1 d))) (arm (Ok _) "
+          "e))) (arm 1 (match c (arm 1 f))) (arm _ g)) with (arm (Error e) h)) i) j) k)" },
+        // Brackets start anew.
+        { R"(
+match a with
+| 0 -> (match b with
+| 0 -> x
+| _ -> y)
+| _ -> z
+)",
+          "(match a (arm 0 (match b (arm 0 x) (arm _ y))) (arm _ z))" },
+        { R"(
+f (match a with
+   | 0 -> match b with
+          | 0 -> x
+   | _ -> y)
+)",
+          "(call f (match a (arm 0 (match b (arm 0 x))) (arm _ y)))" },
+        { R"(
+let r = { v = match a with
+              | 0 -> match b with
+                     | 0 -> x
+              | _ -> y
+          w = 1 }
+)",
+          "(let r (record (v (match a (arm 0 (match b (arm 0 x))) (arm _ y))) (w 1)))" },
+    })));
+}
+
+TEST_CASE("An else belongs to the if that its column fits", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "if a then if b then c\nelse d", "(if a (if b c) d)" },
+        { "if a then\n  if b then c\n  else d", "(if a (if b c d))" },
+        { "let x = if a then 1\n    else 2", "(let x (if a 1 2))" },
+        { "let x = if a then 1\nelse 2", "(let x (if a 1 2))" },
+        { "if a then if b then c else d", "(if a (if b c d))" },
+        { "if a then if b then c else d\nelse e", "(if a (if b c d) e)" },
+        { "if a then if b then c\n          else d", "(if a (if b c d))" },
+        { "if a then if b then c\n          else d\nelse e", "(if a (if b c d) e)" },
+        { "if a then if b then c\nelif d then e\nelse f", "(if a (if b c) (if d e f))" },
+        { "if a then if b then c\n          elif d then e\nelse f", "(if a (if b c (if d e)) f)" },
+        { "let x = if a then if b then 1\n        else 2", "(let x (if a (if b 1) 2))" },
+        // Neither fits, so the inner one takes it.
+        { "let x = if a then if b then 1\n    else 2", "(let x (if a (if b 1 2)))" },
+        // An `if` that has its `else` is no longer open.
+        { "if a then b\nelse if c then d\nelse e", "(if a b (if c d e))" },
+        { "if a then b\nelse if c then if d then e\nelse f", "(if a b (if c (if d e f)))" },
+        // Through other constructs.
+        { "if a then match x with | 1 -> if b then c\nelse d", "(if a (match x (arm 1 (if b c))) d)" },
+        { "if a then while b do if c then d\nelse e", "(if a (block (while b (if c d))) e)" },
+        { "if a then\n    let y = if b then c\n    else d\n", "(if a (block (let y (if b c))) d)" },
+        // In brackets, only what stands in them counts.
+        { "if a then (if b then c\nelse d)", "(if a (if b c d))" },
+        { "if a then (if b then c\nelse d)\nelse e", "(if a (if b c d) e)" },
+        { "f (if a then if b then c\n   else d)", "(call f (if a (if b c) d))" },
+    })));
+}
+
+TEST_CASE("A line that begins with an operator applies to the statement in its column", "[frontend][parser]")
+{
+    // The same after a body on the line and after a block.
+    checkSample(GENERATE(values<Sample>({
+        { "if a then b\nelse c\n|> f", "(|> (if a b c) f)" },
+        { "if a then b\nelse\n    c\n|> f", "(|> (if a b c) f)" },
+        { "if a then b\n|> f", "(|> (if a b) f)" },
+        { "if a then\n    b\n|> f", "(|> (if a b) f)" },
+        { "if a then b else c\n&& d", "(&& (if a b c) d)" },
+        { "if a then b else\n    c\n&& d", "(&& (if a b c) d)" },
+        { "if a then b else c\n|| d", "(|| (if a b c) d)" },
+        { "if a then b else\n    c\n|| d", "(|| (if a b c) d)" },
+        { "match a with\n| 0 -> b\n| _ -> c\n|> f", "(|> (match a (arm 0 b) (arm _ c)) f)" },
+        { "match a with\n| 0 -> b\n| _ ->\n    c\n|> f", "(|> (match a (arm 0 b) (arm _ c)) f)" },
+        { "try a with\n| _ -> b\n|> f", "(|> (try a with (arm _ b)) f)" },
+        { "try a with\n| _ ->\n    b\n|> f", "(|> (try a with (arm _ b)) f)" },
+        { "try a finally b\n|> f", "(|> (try a finally b) f)" },
+        { "try a finally\n    b\n|> f", "(|> (try a finally b) f)" },
+        { "fun x -> x\n|> f", "(|> (lambda x x) f)" },
+        { "fun x ->\n    x\n|> f", "(|> (lambda x x) f)" },
+        { "a ?| b\n|> f", "(|> (?| a b) f)" },
+        { "a ?|\n    b\n|> f", "(|> (?| a b) f)" },
+        { "a ?| b\n&& c", "(&& (?| a b) c)" },
+        { "let r = if a then b else c\n|> f\nr", "(let r (|> (if a b c) f))\nr" },
+        { "let r =\n    if a then b else c\n    |> f\nr", "(let r (|> (if a b c) f))\nr" },
+        { "let r =\n    if a then b\n    else\n        c\n    |> f\nr", "(let r (|> (if a b c) f))\nr" },
+        // Several bodies end at once, and several such lines follow each other.
+        { "if a then b else fun x -> x ?| c\n|> f\n|> g", "(|> (|> (if a b (lambda x (?| x c))) f) g)" },
+        { "match a with\n| 0 -> if b then c\n       else d\n|> f", "(|> (match a (arm 0 (if b c d))) f)" },
+        { "x <- if a then b else c\n|> f", "(<- x (|> (if a b c) f))" },
+        // What stands behind `in` can use the name, so it is part of the body.
+        { "let a = 1 in b\n|> f a", "(in (let a 1) (|> b (call f a)))" },
+        { "let a = 1 in\n    b\n|> f a", "(in (let a 1) (|> b (call f a)))" },
+        { "let a = 1 in\nb\n|> f a", "(in (let a 1) (|> b (call f a)))" },
+        { "let a = 1 in if b then c else d\n|> f a", "(in (let a 1) (|> (if b c d) (call f a)))" },
+        // A condition is not complete, so nothing else can be meant.
+        { "if a then if b\n&& c then d", "(if a (if (&& b c) d))" },
+    })));
+}
+
+TEST_CASE("A line that begins with an operator further right belongs to a body", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        // The body's own column.
+        { "if a then b\nelse c\n     |> f", "(if a b (|> c f))" },
+        { "if a then b\nelse\n    c\n    |> f", "(if a b (|> c f))" },
+        { "match a with\n| _ -> c\n       |> f", "(match a (arm _ (|> c f)))" },
+        { "match a with\n| _ ->\n    c\n    |> f", "(match a (arm _ (|> c f)))" },
+        { "try a with\n| _ -> c\n       |> f", "(try a with (arm _ (|> c f)))" },
+        { "try a finally\n    c\n    |> f", "(try a finally (|> c f))" },
+        { "try a finally c\n              |> f", "(try a finally (|> c f))" },
+        { "fun x -> x\n         |> f", "(lambda x (|> x f))" },
+        { "fun x ->\n    x\n    |> f", "(lambda x (|> x f))" },
+        { "a ?| b\n     |> f", "(?| a (|> b f))" },
+        { "a ?|\n    b\n    |> f", "(?| a (|> b f))" },
+        { "a ?| b\n     || c", "(?| a (|| b c))" },
+        // Further right than the line, it continues the outermost body that starts on it, as if that
+        // body stood on a line of its own.
+        { "match a with\n| 0 -> c\n    |> f\n| _ -> d", "(match a (arm 0 (|> c f)) (arm _ d))" },
+        { "match a with\n| 0 -> if b then c else d\n    |> f\n| _ -> e",
+          "(match a (arm 0 (|> (if b c d) f)) (arm _ e))" },
+        { "let r = if a then b else c\n    |> f", "(let r (|> (if a b c) f))" },
+        { "let g = fun x -> x\n    |> f", "(let g (|> (lambda x x) f))" },
+        { "let r = a ?| b\n    |> f", "(let r (|> (?| a b) f))" },
+        { "if a then b\nelse c\n  |> f", "(if a b (|> c f))" },
+        { "if a then b\nelse if d then e else c\n  |> f", "(if a b (|> (if d e c) f))" },
+        // In the column of the `else` or the arms, or further left, that body ends.
+        { "let r = if a then b\n        else c\n        |> f", "(let r (|> (if a b c) f))" },
+        { "let r = if a then b\n        else c\n    |> f", "(let r (|> (if a b c) f))" },
+        { "let r = match a with\n        | 0 -> b\n        | _ -> c\n        |> f",
+          "(let r (|> (match a (arm 0 b) (arm _ c)) f))" },
+        { "let r = match a with\n        | 0 -> b\n        | _ -> match d with\n               | _ -> c\n"
+          "               |> f",
+          "(let r (match a (arm 0 b) (arm _ (|> (match d (arm _ c)) f))))" },
+        { "if a then b else let x = 1 in x\n    |> f x", "(if a b (in (let x 1) (|> x (call f x))))" },
+        // The text of a string does not start a line.
+        { "let r = if a == \"\n\" then b else c\n    |> f", "(let r (|> (if (== a \"\\n\") b c) f))" },
+    })));
+}
+
+TEST_CASE("Lines that begin with an operator in brackets", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "(if a then b\n else c\n |> f)", "(|> (if a b c) f)" },
+        { "(if a then b\n else\n     c\n |> f)", "(|> (if a b c) f)" },
+        { "(if a then b else c\n |> f)", "(|> (if a b c) f)" },
+        { "g (if a then b else c\n   |> f)", "(call g (|> (if a b c) f))" },
+        { "(\n    if a then b\n    else c\n    |> f\n)", "(|> (if a b c) f)" },
+        { "[x; if a then b else c\n    |> f]", "(list x (|> (if a b c) f))" },
+        { "(x, if a then b else c\n    |> f)", "(tuple x (|> (if a b c) f))" },
+        { "g (match a with\n   | 0 -> b\n   | _ -> c\n   |> f)",
+          "(call g (|> (match a (arm 0 b) (arm _ c)) f))" },
+        { "xs |> map (fun x -> x\n    |> f)", "(|> xs (call map (lambda x (|> x f))))" },
+        { "xs |> map (fun x ->\n    x\n    |> f)", "(|> xs (call map (lambda x (|> x f))))" },
+        { "xs |> map (fun x -> if a then b else c\n    |> f)",
+          "(|> xs (call map (lambda x (|> (if a b c) f))))" },
+        { "if a then b else (c\n|> f)", "(if a b (|> c f))" },
+        { "if a then b else (c)\n|> f", "(|> (if a b c) f)" },
+        { "let r = { v = if a then b else c\n          |> f }", "(let r (record (v (|> (if a b c) f))))" },
+        { "{ if a then b\n  else c\n  |> f }", "(block (|> (if a b c) f))" },
+    })));
+}

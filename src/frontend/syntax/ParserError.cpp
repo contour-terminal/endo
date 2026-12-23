@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
 #include <utility>
 
 #include <frontend/Utf8.hpp>
@@ -121,12 +122,58 @@ namespace
         result += pattern;
         return result;
     }
+
+    /// @return The place right behind another one, where something is missing.
+    [[nodiscard]] SourceRange behind(SourceRange const& range) noexcept
+    {
+        return { .line = range.endLine,
+                 .column = range.endColumn,
+                 .endLine = range.endLine,
+                 .endColumn = range.endColumn + 1 };
+    }
+
+    /// What is wrong with characters that do not look like what they are. `{}` in the message stands for
+    /// the character, or for its number.
+    struct LookInfo
+    {
+        CharacterLook look;       ///< What they do.
+        std::string_view message; ///< What is wrong.
+        std::string_view hint;    ///< What to do.
+    };
+
+    constexpr auto LookInfos = std::array {
+        LookInfo { .look = CharacterLook::CurlyQuote,
+                   .message = "the character '{}' has no meaning here",
+                   .hint = "use straight quotes" },
+        LookInfo {
+            .look = CharacterLook::Invisible, .message = "invisible character {}", .hint = "delete it" },
+        LookInfo { .look = CharacterLook::DirectionChange,
+                   .message = "invisible character {}",
+                   .hint = "delete it; it changes the direction of the text, so that code can look different "
+                           "from what it does" },
+    };
+
+    /// @return How a character without a shape of its own is named.
+    [[nodiscard]] std::string numberOf(char32_t character)
+    {
+        return std::format("U+{:04X}", static_cast<uint32_t>(character));
+    }
+
+    /// @return The message about a character that does not look like what it is.
+    [[nodiscard]] std::string messageFor(LookInfo const& info, char32_t character)
+    {
+        auto const isVisible = info.look == CharacterLook::CurlyQuote;
+        return filled(info.message, isVisible ? unicode::to_utf8(character) : numberOf(character));
+    }
 } // namespace
 
 /// Reports an error, and lets the parser go on. There is only one error for each place.
 void Parser::report(SourceRange range, std::string message, std::string hint)
 {
-    if (_lastError && _lastError->line == range.line && _lastError->column == range.column)
+    auto const isAtSamePlace = [&](std::optional<SourceRange> const& other) {
+        return other && other->line == range.line && other->column == range.column;
+    };
+    if (isAtSamePlace(_lastError) || isAtSamePlace(_lastDirectionChange))
         return;
     _lastError = range;
     _diagnostics.error(range, std::move(message), std::move(hint));
@@ -157,11 +204,7 @@ void Parser::failExpected(std::string_view expected, std::string_view hint)
     auto const isLineEnd = isBoundary(token);
     if (isLineEnd || at(Token::EndOfInput))
     {
-        auto const& last = _cursor.previousRange();
-        fail({ .line = last.endLine,
-               .column = last.endColumn,
-               .endLine = last.endLine,
-               .endColumn = last.endColumn + 1 },
+        fail(behind(_cursor.previousRange()),
              std::format(
                  "expected {}, but found {}", expected, isLineEnd ? "the end of the line" : describe(token)),
              std::string { hint });
@@ -176,6 +219,13 @@ void Parser::failExpected(std::string_view expected, std::string_view hint)
          std::string { hint });
 }
 
+/// @return A part of a construct and the place of the construct, for a message.
+std::string Parser::partOf(std::string_view what, std::string_view relation, Opening const& opening)
+{
+    return std::format(
+        "{} {} the '{}' at {}:{}", what, relation, opening.text, opening.range.line, opening.range.column);
+}
+
 /// Fails because a part of a construct is missing.
 /// @param what The part, such as `'then'`.
 /// @param relation How the part belongs to the construct, such as `after the condition of`.
@@ -188,13 +238,24 @@ void Parser::failExpected(std::string_view what,
 {
     if (_failed)
         return;
-    failExpected(std::format("{} {} the '{}' at {}:{}",
-                             what,
-                             relation,
-                             opening.text,
-                             opening.range.line,
-                             opening.range.column),
-                 hint);
+    failExpected(partOf(what, relation, opening), hint);
+}
+
+/// Fails because the word behind a condition is missing. If the next line has been read as a part of the
+/// condition, the word belongs in front of that line.
+void Parser::failMissingCloser(HeadRule const& rule, Opening const& opening)
+{
+    if (_failed)
+        return;
+    auto const hint = at(Token::Equal) ? std::string_view { "'==' compares two values" } : rule.hint;
+    auto const isLineEnd = _headLine || (peek().isFirstOnLine && !at(Token::EndOfInput));
+    if (isLineEnd)
+        fail(behind(_headLine.value_or(_cursor.previousRange())),
+             std::format("expected {}, but found the end of the line",
+                         partOf(rule.text, rule.relation, opening)),
+             std::string { hint });
+    else
+        failExpected(partOf(rule.text, rule.relation, opening), hint);
 }
 
 /// Fails because no expression starts at the current token.
@@ -213,11 +274,7 @@ void Parser::failMissingBody(std::string_view opener, Opening const& opening)
 {
     if (_failed)
         return;
-    auto const& last = _cursor.previousRange();
-    fail({ .line = last.endLine,
-           .column = last.endColumn,
-           .endLine = last.endLine,
-           .endColumn = last.endColumn + 1 },
+    fail(behind(_cursor.previousRange()),
          std::format("expected a body after the '{}' of the '{}' at {}:{}, but found {}",
                      opener,
                      opening.text,
@@ -275,6 +332,7 @@ bool Parser::failInvalidToken()
     // What is left are characters without a meaning, alone or in the middle of a name.
     auto rest = std::string_view { token.text };
     auto wrong = first;
+    auto column = token.range.column;
     while (!rest.empty())
     {
         auto const [character, length] = firstCharacterOf(rest);
@@ -284,6 +342,18 @@ bool Parser::failInvalidToken()
             break;
         }
         rest.remove_prefix(length);
+        ++column;
+    }
+    if (auto const* const info = findRow(LookInfos, lookOf(wrong), &LookInfo::look))
+    {
+        column = rest.empty() ? token.range.column : column;
+        fail({ .line = token.range.line,
+               .column = column,
+               .endLine = token.range.line,
+               .endColumn = column + 1 },
+             messageFor(*info, wrong),
+             std::string { info->hint });
+        return true;
     }
     auto const written = unicode::to_utf8(wrong);
     if (wrong == U'=' || wrong == U'@')
@@ -296,7 +366,7 @@ bool Parser::failInvalidToken()
         fail(token.range, std::format("the character '{}' has no meaning here", written));
     else
         fail(token.range,
-             std::format("the character U+{:04X} has no meaning here", static_cast<uint32_t>(wrong)),
+             std::format("the character {} has no meaning here", numberOf(wrong)),
              "it may be invisible; delete it and write the line again");
     return true;
 }
@@ -328,9 +398,18 @@ void Parser::expect(Token kind, std::string_view relation, Opening const& openin
         failExpected(describe({ .kind = kind }), relation, opening, hint);
 }
 
-/// Reports a tab in the indentation of the current token, unless there was one before.
-void Parser::reportTab()
+/// Reports what is wrong with the look of the source up to the current token: a tab in its indentation,
+/// unless there was one before, and characters that change the direction of the text.
+void Parser::inspectToken()
 {
+    while (auto const place = _cursor.nextDirectionChange())
+    {
+        auto const character = _cursor.characterAt(*place);
+        if (auto const* const info = findRow(LookInfos, lookOf(character), &LookInfo::look))
+            report(*place, messageFor(*info, character), std::string { info->hint });
+        _lastDirectionChange = place;
+    }
+
     auto const& token = peek();
     if (_hasReportedTab || !token.hasTabInIndent)
         return;
@@ -364,7 +443,7 @@ void Parser::recover(std::size_t statement)
         _cursor.restartBelow(line);
         line = _cursor.current().range.line;
     } while (!at(Token::EndOfInput) && !peek().startsStatement());
-    reportTab();
+    inspectToken();
 }
 
 } // namespace endo::frontend::syntax

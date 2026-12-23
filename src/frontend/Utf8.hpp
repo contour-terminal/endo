@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -16,6 +17,43 @@ inline constexpr auto ByteOrderMark = std::string_view { "\uFEFF" };
 
 /// What stands for a byte that is not part of any character.
 inline constexpr char32_t ReplacementCharacter = U'\uFFFD';
+
+/// What a character does to the look of a text.
+enum class CharacterLook : uint8_t
+{
+    Ordinary,        ///< Nothing special.
+    CurlyQuote,      ///< It is a quote for prose, which looks like one of the language.
+    Invisible,       ///< It shows nothing.
+    DirectionChange, ///< It shows nothing and can move the text behind it to another place.
+};
+
+/// A row of the table of characters that do not look like what they are.
+struct CharacterRange
+{
+    char32_t first;     ///< The first character.
+    char32_t last;      ///< The last character.
+    CharacterLook look; ///< What they do.
+};
+
+inline constexpr auto DeceptiveCharacters = std::array {
+    CharacterRange { .first = 0x2018, .last = 0x2019, .look = CharacterLook::CurlyQuote },
+    CharacterRange { .first = 0x201C, .last = 0x201D, .look = CharacterLook::CurlyQuote },
+    CharacterRange { .first = 0x200B, .last = 0x200F, .look = CharacterLook::Invisible },
+    CharacterRange { .first = 0x2060, .last = 0x2060, .look = CharacterLook::Invisible },
+    CharacterRange { .first = 0xFEFF, .last = 0xFEFF, .look = CharacterLook::Invisible },
+    CharacterRange { .first = 0x202A, .last = 0x202E, .look = CharacterLook::DirectionChange },
+    CharacterRange { .first = 0x2066, .last = 0x2069, .look = CharacterLook::DirectionChange },
+};
+
+/// @param character A character.
+/// @return What it does to the look of a text.
+[[nodiscard]] constexpr CharacterLook lookOf(char32_t character) noexcept
+{
+    for (auto const& range: DeceptiveCharacters)
+        if (character >= range.first && character <= range.last)
+            return range.look;
+    return CharacterLook::Ordinary;
+}
 
 /// A character and the bytes it was read from.
 struct DecodedCharacter

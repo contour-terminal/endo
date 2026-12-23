@@ -152,7 +152,12 @@ Parser::AnnotatedPattern Parser::parseParenPattern(Annotation annotation)
     auto pattern = parsePattern();
     auto const isAnnotated = annotation == Annotation::Allowed && at(Token::Colon);
     auto type = isAnnotated ? parseTypeAnnotation() : TypePtr {};
-    expect(Token::RndClose, "to close", opening);
+    expect(Token::RndClose,
+           "to close",
+           opening,
+           isAnnotated && at(Token::Comma)
+               ? "each parameter stands in parentheses of its own: (x: i64) (y: i64)"
+               : "");
     if (std::holds_alternative<TuplePattern>(pattern->node) && !isAnnotated)
         pattern->range = spanFrom(opening.range);
     return { .pattern = std::move(pattern), .type = std::move(type) };

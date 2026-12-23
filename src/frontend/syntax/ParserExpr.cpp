@@ -58,14 +58,6 @@ namespace
                        .op = BinaryOp::And,
                        .precedence = Precedence::And,
                        .associativity = Left },
-        OperatorInfo { .kind = Token::ColonColon,
-                       .op = BinaryOp::Cons,
-                       .precedence = Precedence::Cons,
-                       .associativity = Right },
-        OperatorInfo { .kind = Token::At,
-                       .op = BinaryOp::Append,
-                       .precedence = Precedence::Append,
-                       .associativity = Left },
         OperatorInfo { .kind = Token::EqualEqual,
                        .op = BinaryOp::Equal,
                        .precedence = Precedence::Compare,
@@ -89,6 +81,14 @@ namespace
         OperatorInfo { .kind = Token::GreaterEqual,
                        .op = BinaryOp::GreaterEqual,
                        .precedence = Precedence::Compare,
+                       .associativity = Left },
+        OperatorInfo { .kind = Token::ColonColon,
+                       .op = BinaryOp::Cons,
+                       .precedence = Precedence::Cons,
+                       .associativity = Right },
+        OperatorInfo { .kind = Token::At,
+                       .op = BinaryOp::Append,
+                       .precedence = Precedence::Append,
                        .associativity = Left },
         OperatorInfo { .kind = Token::DotDot,
                        .op = std::nullopt,
@@ -162,14 +162,57 @@ namespace
     }
 } // namespace
 
-/// @return The operator at the current token, or null if there is none.
-OperatorInfo const* Parser::operatorHere() const noexcept
+/// @return The operator with two operands that a token is, or null if it is none.
+OperatorInfo const* Parser::findOperator(SyntaxToken const& token) noexcept
 {
-    auto const& token = peek();
-    if (isBoundary(token))
-        return nullptr;
     auto const kind = isSubtraction(token) ? Token::Minus : token.kind;
     return findRow(Operators, kind, &OperatorInfo::kind);
+}
+
+/// @return The operator that continues the current expression, or null if there is none.
+OperatorInfo const* Parser::operatorHere() const noexcept
+{
+    return isBoundary(peek()) ? nullptr : findOperator(peek());
+}
+
+/// Reads an expression in brackets, for which the column where it starts counts as that of a statement.
+/// @param loosest The weakest operator to take.
+ExprPtr Parser::parseElement(Precedence loosest)
+{
+    auto layout = _layout;
+    layout.exprColumn = peek().layoutColumn;
+    auto const scope = LayoutScope { *this, layout };
+    return parseOperators(loosest);
+}
+
+/// Reads the condition of a construct, or what stands in its place, and the word behind it. There is no
+/// `<-` in it.
+/// @param rule What it is.
+/// @param opening The construct.
+ExprPtr Parser::parseHead(HeadRule const& rule, Opening const& opening)
+{
+    auto const outerHeadLine = std::exchange(_headLine, std::nullopt);
+    auto const start = peek().range;
+    auto expr = ExprPtr {};
+    {
+        auto const scope = LayoutScope { *this, headLayout(Place::Head) };
+        expr = parseOperators(Precedence::Pipe);
+        if (rule.closer == Word::With && at(Token::Comma))
+            expr = parseTupleRest(start, std::move(expr), Precedence::Pipe);
+    }
+    if (atWord(rule.closer))
+        take();
+    else
+        failMissingCloser(rule, opening);
+    _headLine = outerHeadLine;
+    return expr;
+}
+
+/// Reads the condition behind `when`.
+ExprPtr Parser::parseGuard()
+{
+    auto const scope = LayoutScope { *this, headLayout(Place::Anywhere) };
+    return parseOperators(Precedence::Pipe);
 }
 
 /// Reads operands and the operators between them, as long as these bind strongly enough.
@@ -252,7 +295,12 @@ ExprPtr Parser::parseApplication()
     {
         auto arguments = std::vector<ExprPtr> {};
         while (startsArgument())
+        {
+            // If a word such as `then` is missing, this is probably the body.
+            if (_layout.place == Place::Head && peek().isFirstOnLine && !_headLine)
+                _headLine = _cursor.previousRange();
             arguments.push_back(parseArgument());
+        }
         expr = make<Expr>(spanFrom(start),
                           Call { .callee = std::move(expr), .arguments = std::move(arguments) });
     }
@@ -260,6 +308,7 @@ ExprPtr Parser::parseApplication()
         return expr;
 
     take();
+    auto const scope = LayoutScope { *this, bodyLayout(BodyRole::Part) };
     auto fallback = parseExpr();
     return make<Expr>(
         spanFrom(start),
@@ -351,7 +400,7 @@ ExprPtr Parser::parseIndex(SourceRange const& start, ExprPtr base)
     auto const opening = Opening { .text = "[", .range = peek().range };
     auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsElement) };
     take();
-    auto index = parseExpr();
+    auto index = parseElement();
     expect(Token::BracketClose,
            "to close",
            opening,
@@ -421,6 +470,16 @@ ExprPtr Parser::parseName()
     auto const range = peek().range;
     auto name = peek().text;
     take();
+    if (name == "ref" && startsArgument())
+    {
+        // `ref` takes one operand, and binds more tightly than other functions: `f ref 0` is `f (ref 0)`.
+        auto const nesting = Nesting { *this };
+        auto callee = make<Expr>(range, Name { .name = std::move(name) });
+        auto arguments = std::vector<ExprPtr> {};
+        arguments.push_back(parseArgument());
+        return make<Expr>(spanFrom(range),
+                          Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+    }
     if (name != "_")
         return make<Expr>(range, Name { .name = std::move(name) });
     ++_placeholders.count;
@@ -435,9 +494,9 @@ ExprPtr Parser::parseParen()
         std::exchange(_placeholders, { .count = 0, .binder = PlaceholderBinder::Parentheses });
     auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsStatement) };
     take();
-    auto inner = at(Token::RndClose) ? ExprPtr {} : parseExpr();
+    auto inner = at(Token::RndClose) ? ExprPtr {} : parseElement();
     if (at(Token::Comma))
-        inner = parseTupleRest(opening.range, std::move(inner));
+        inner = parseTupleRest(opening.range, std::move(inner), Precedence::Assign);
     expect(Token::RndClose, "to close", opening);
     auto const count = std::exchange(_placeholders, outside).count;
     auto const range = spanFrom(opening.range);
@@ -456,14 +515,17 @@ ExprPtr Parser::parseParen()
 }
 
 /// Reads the elements of a tuple behind the first one.
-ExprPtr Parser::parseTupleRest(SourceRange const& start, ExprPtr first)
+/// @param start Where the tuple starts.
+/// @param first Its first element.
+/// @param loosest The weakest operator to take.
+ExprPtr Parser::parseTupleRest(SourceRange const& start, ExprPtr first, Precedence loosest)
 {
     auto elements = std::vector<ExprPtr> {};
     elements.push_back(std::move(first));
     while (at(Token::Comma))
     {
         take();
-        elements.push_back(parseExpr());
+        elements.push_back(parseElement(loosest));
     }
     return make<Expr>(spanFrom(start), Tuple { .elements = std::move(elements) });
 }
@@ -480,7 +542,7 @@ ExprPtr Parser::parseList()
     auto list = List { .elements = {}, .separator = ListSeparator::Semicolon };
     while (!at(Token::BracketClose) && !_failed)
     {
-        list.elements.push_back(parseExpr());
+        list.elements.push_back(parseElement());
         if (!at(Token::Semicolon) && !at(Token::Comma))
             break;
         if (list.elements.size() == 1 && at(Token::Comma))
@@ -501,7 +563,7 @@ ExprPtr Parser::parseComprehension(Opening const& opening)
         generators.push_back(parseGenerator());
         expect(Token::Arrow, "after the list in", start, "write [for x in xs -> x]");
     } while (peek().word == Word::For);
-    auto body = parseExpr();
+    auto body = parseElement();
     expect(Token::BracketClose, "to close", opening);
     auto const extraLevels = generators.size() - 1;
     return make<Expr>(spanFrom(opening.range),
@@ -521,7 +583,7 @@ Generator Parser::parseGenerator()
     if (atWord(Word::When))
     {
         take();
-        guard = parseExpr();
+        guard = parseGuard();
     }
     return { .range = spanFrom(opening.range),
              .pattern = std::move(pattern),

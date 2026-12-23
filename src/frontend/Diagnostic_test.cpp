@@ -125,6 +125,7 @@ TEST_CASE("Control characters of the source do not reach the terminal", "[fronte
     CHECK(excerpt("a\x1b[2Jx", onLine(1, 6, 7)) == "  | a\uFFFD[2Jx\n         ^\n");
     CHECK(excerpt("a\x7fx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
     CHECK(excerpt("a\u009bx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+    CHECK(excerpt("a\u202Ex", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
     CHECK(excerpt(std::string_view { "a\0x", 3 }, onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
     // A byte that is no UTF-8 counts as one character too.
     CHECK(excerpt("a\x9bx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");

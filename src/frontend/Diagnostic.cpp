@@ -53,7 +53,8 @@ namespace
         return (character < 0x20 && character != U'\t') || (character >= 0x7F && character <= 0x9F);
     }
 
-    /// Replaces control characters, and bytes that are no UTF-8, by a placeholder of one column each,
+    /// Replaces control characters, those that change the direction of the text, and bytes that are no
+    /// UTF-8, by a placeholder of one column each,
     /// so that text from an untrusted file cannot steer the terminal. Characters keep their number.
     [[nodiscard]] std::string printable(std::string_view text)
     {
@@ -62,7 +63,8 @@ namespace
         while (!text.empty())
         {
             auto const [character, length] = firstCharacterOf(text);
-            auto const isShown = character != ReplacementCharacter && !isControl(character);
+            auto const isShown = character != ReplacementCharacter && !isControl(character)
+                                 && lookOf(character) != CharacterLook::DirectionChange;
             result += isShown ? text.substr(0, length) : Placeholder;
             text.remove_prefix(length);
         }
