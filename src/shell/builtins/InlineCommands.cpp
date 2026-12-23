@@ -2833,8 +2833,11 @@ int Shell::executeInlineTimeout(CoreVM::CoreStringArray const& args, core::platf
     auto spawnResult = _processManager.spawn(config);
     if (!spawnResult.has_value())
     {
-        error("timeout: failed to spawn {}: {}", opts.command[0], static_cast<int>(spawnResult.error()));
-        return 125;
+        auto const reason = spawnResult.error();
+        error("timeout: failed to spawn {}: {}", opts.command[0], toString(reason));
+        if (reason == core::platform::PlatformError::ExecFailed)
+            return 126;
+        return reason == core::platform::PlatformError::ProgramNotFound ? 127 : 125;
     }
     auto const pid = spawnResult.value();
 

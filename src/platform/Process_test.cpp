@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/testing/MockFileInfoProvider.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <csignal>
+#include <filesystem>
+#include <fstream>
 
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
@@ -84,3 +87,26 @@ TEST_CASE("MockFileInfoProvider.basic", "[platform][mock]")
     auto const empty = fip.listDirectory("/nonexistent");
     CHECK(empty.empty());
 }
+
+#if !defined(_WIN32)
+
+TEST_CASE("PosixProcessManager.spawn_reports_that_the_program_did_not_start", "[platform]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_spawn" };
+    auto const script = directory / "script";
+    std::ofstream { script } << "#!/nonexistent/interpreter\n";
+    std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+
+    auto config = SpawnConfig {};
+    config.program = script;
+    auto const refused = PosixProcessManager::instance().spawn(config);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error() == core::platform::PlatformError::ExecFailed);
+
+    config.program = directory / "missing";
+    auto const missing = PosixProcessManager::instance().spawn(config);
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error() == core::platform::PlatformError::ProgramNotFound);
+}
+
+#endif

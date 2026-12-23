@@ -5,6 +5,7 @@
 #include <core/platform/PlatformError.hpp>
 #include <core/platform/Types.hpp>
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -20,6 +21,17 @@ namespace endo::platform
 
 /// Environment variables set for one spawned process on top of the inherited environment, in order.
 using EnvironmentOverlay = std::vector<std::pair<std::string, std::string>>;
+
+/// Whether spawn() finds out that the system refuses the program.
+enum class StartCheck : std::uint8_t
+{
+    /// It does, and so returns only once the program has started.
+    Wait,
+
+    /// It does not on POSIX, where the process then ends with exit code 1. For a program that has to share
+    /// the time in which it starts with the next one, such as one in front of a `|`.
+    Skip,
+};
 
 /// Configuration for spawning a new process.
 struct SpawnConfig
@@ -49,6 +61,14 @@ struct SpawnConfig
     /// share the shell's console group and receive the console's Ctrl+C. Ignored on
     /// POSIX, where process-group placement is driven by @ref processGroup.
     bool newConsoleProcessGroup = false;
+
+    /// The terminal whose foreground the process group of the child becomes before spawn() waits for the
+    /// program, which could otherwise read from the terminal too early. If the program cannot be started, the
+    /// own process group gets it back. InvalidHandle leaves it to the caller; ignored on Windows.
+    core::platform::NativeHandle foregroundTerminal = core::platform::InvalidHandle;
+
+    /// Whether to find out that the system refuses the program.
+    StartCheck startCheck = StartCheck::Wait;
 
     /// Configures this spawn as a background/detached job: places the child in a new
     /// process group and, on Windows, a new console process group so it is shielded
@@ -87,7 +107,8 @@ class ProcessManager
     /// Spawns a new process with the given configuration.
     ///
     /// @param config Process spawn configuration
-    /// @return The PID of the spawned process on success, or an error
+    /// @return The PID of the spawned process on success, or an error: ProgramNotFound if there is no such
+    ///         program, ExecFailed if the system refuses to run it (see also SpawnConfig::startCheck)
     [[nodiscard]] virtual std::expected<core::platform::ProcessId, core::platform::PlatformError> spawn(
         SpawnConfig const& config) = 0;
 
@@ -280,6 +301,7 @@ using endo::platform::PosixProcessManager;
 #endif
 using endo::platform::ProcessManager;
 using endo::platform::SpawnConfig;
+using endo::platform::StartCheck;
 using endo::platform::WaitFlag;
 using endo::platform::WaitFlags;
 } // namespace endo
