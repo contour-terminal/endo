@@ -36,6 +36,18 @@
     #include <agent/tracing/TraceReplay.hpp>
 #endif
 
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+    #include <lsp/StrictLspServer.hpp>
+
+    #include <core/platform/NativeFileSystem.hpp>
+
+    #include <filesystem>
+    #include <iostream>
+    #include <ranges>
+    #include <utility>
+    #include <vector>
+#endif
+
 using namespace std::string_view_literals;
 
 namespace
@@ -371,7 +383,15 @@ int main(int argc, char const* argv[])
 
     // Handle --lsp mode (launch LSP server over stdio)
     if (parsed.launchLsp)
+    {
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+        auto const files = core::platform::NativeFileSystem {};
+        auto searchPaths = parsed.modulePaths | std::ranges::to<std::vector<std::filesystem::path>>();
+        return endo::lsp::StrictLspServer { std::cin, std::cout, files, std::move(searchPaths) }.run();
+#else
         return endo::lsp::LspServer {}.run();
+#endif
+    }
 
     // Handle --dap mode (launch DAP server over stdio)
     if (parsed.launchDap)

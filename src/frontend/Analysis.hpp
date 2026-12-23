@@ -218,6 +218,10 @@ class Analyzer
     /// @param paths The files and folders that are new, different or gone.
     void filesChanged(std::span<std::filesystem::path const> paths) { _modules.filesChanged(paths); }
 
+    /// Says that the text of a file has changed, as while it is written in an editor.
+    /// @param path The file, see KeptModules::textChanged().
+    void textChanged(std::filesystem::path const& path) { _modules.textChanged(path); }
+
     /// @return How many times a module was checked, without the sources that were analysed.
     [[nodiscard]] std::size_t checkedModules() const noexcept { return _checkedModules; }
 

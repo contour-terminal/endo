@@ -553,6 +553,15 @@ TEST_CASE("Analyzer: only some files change", "[frontend][analysis]")
     changed("/p/Base.endo");
     CHECK(analyse(Source).empty());
 
+    // The text only: a file that is not kept makes nothing be read again.
+    auto const loads = modules.loads;
+    analyzer.textChanged("/p/t.endo");
+    CHECK(analyse(Source).empty());
+    CHECK(modules.loads == loads);
+    analyzer.textChanged("/p/Base.endo");
+    CHECK(analyse(Source).empty());
+    CHECK(modules.loads == loads + 1);
+
     // A new file can hide one that was found before.
     write("/p/Tools.endo", "let other = 2\n");
     changed("/p/Tools.endo");

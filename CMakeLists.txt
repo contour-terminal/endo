@@ -108,6 +108,9 @@ endif()
 # dependency entirely. Official packages do not have them either.
 option(ENDO_ENABLE_AGENT
        "Build with experimental AI agent support (LLM providers, agent mode, MCP) [default: OFF]" OFF)
+# The strict language and its runtime take the place of today's parts one by one. Until all of them do, this
+# chooses the new ones: so far the language server.
+option(ENDO_ISOLINE_SHELL "Use the strict language and its WebAssembly runtime [default: OFF]" OFF)
 option(ENDO_ENABLE_WASM "Build the WebAssembly compilation backend (requires binaryen) [default: ON]" ON)
 
 if(NOT DEFINED ENDO_TRACE_VM)

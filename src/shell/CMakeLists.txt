@@ -299,6 +299,10 @@ add_executable(endo-bin
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp endo-dap)
+if(ENDO_ISOLINE_SHELL)
+    target_link_libraries(endo-bin PUBLIC endo-lsp-strict)
+    target_compile_definitions(endo-bin PRIVATE ENDO_ISOLINE_SHELL=1)
+endif()
 enable_static_linking(endo-bin)
 
 if(ENDO_TESTING)

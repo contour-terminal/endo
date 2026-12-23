@@ -37,6 +37,11 @@ class KeptModules final: public ModuleSource
     ///              forgotten then.
     void filesChanged(std::span<std::filesystem::path const> paths);
 
+    /// Says that the text of a file is another one, but that it is where it was. So nothing else can be found
+    /// in its place, and all other modules stay.
+    /// @param path The file; nothing happens if it is not kept.
+    void textChanged(std::filesystem::path const& path);
+
   private:
     /// The name in the import and the importing file.
     using Import = std::pair<std::string, std::filesystem::path>;

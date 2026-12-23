@@ -34,6 +34,12 @@ void KeptModules::filesChanged()
     _source.filesChanged();
 }
 
+void KeptModules::textChanged(std::filesystem::path const& path)
+{
+    auto const file = _source.canonical(path);
+    std::erase_if(_kept, [&](auto const& entry) { return entry.second && entry.second->path == file; });
+}
+
 void KeptModules::filesChanged(std::span<std::filesystem::path const> paths)
 {
     if (paths.empty())
