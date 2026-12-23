@@ -2,7 +2,6 @@
 #include <shell/Shell.hpp>
 #include <shell/commands/BindCommand.hpp>
 #include <shell/commands/FindCommand.hpp>
-#include <shell/commands/FindExpression.hpp>
 #include <shell/commands/JobsCommand.hpp>
 #include <shell/commands/LsCommand.hpp>
 #include <shell/commands/PsCommand.hpp>
@@ -17,6 +16,8 @@
 
 #include <CoreVM/types/TypeDescriptor.hpp>
 #include <CoreVM/types/TypedObject.hpp>
+
+#include <commands/FindExpression.hpp>
 
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <agent/auth/OAuthFlow.hpp>

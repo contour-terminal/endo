@@ -2,6 +2,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -112,7 +113,13 @@ class MockProcessManager final: public ProcessManager
 
     void closeExtraHandles() noexcept override {}
 
+    /// Sets what forcingInterrupt() returns.
+    void setForcingInterrupt(int number) { _forcingInterrupt = number; }
+
+    [[nodiscard]] std::optional<int> forcingInterrupt() const noexcept override { return _forcingInterrupt; }
+
   private:
+    std::optional<int> _forcingInterrupt;
     SpawnHandler _spawnHandler;
     WaitHandler _waitHandler;
     std::vector<SpawnConfig> _spawnedConfigs;

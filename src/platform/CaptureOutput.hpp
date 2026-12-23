@@ -19,8 +19,8 @@ struct CapturedOutput
     std::string standardOutput; ///< Everything the program wrote to its standard output.
 
     /// Its exit status, 128 plus the signal number if a signal ended it -- or nothing on POSIX when
-    /// something else in this process reaped it first: an interactive shell's SIGCHLD handler reaps
-    /// every child with `waitpid(-1)`, and may win that race. The output is complete either way.
+    /// something else in this process reaped it first, as a `waitpid(-1)` would. The output is complete
+    /// either way.
     std::optional<int> exitCode;
 };
 
