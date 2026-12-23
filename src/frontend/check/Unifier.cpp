@@ -482,6 +482,12 @@ bool Unifier::meets(Term const& term, TypeLimit limit) const
     return term.kind != TermKind::Function;
 }
 
+bool Unifier::meetsItself(TermId id, TypeLimit limit) const
+{
+    auto const& term = _terms[index(resolve(id))];
+    return term.kind == TermKind::Variable || term.kind == TermKind::Rigid || meets(term, limit);
+}
+
 Unifier::Result Unifier::require(TermId id, LimitSet limits)
 {
     constexpr auto Limits =

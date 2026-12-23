@@ -13,6 +13,8 @@ add_library(endo-frontend STATIC
     check/BuiltinSchemes.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
+    check/DeclaredTypes.hpp
+    check/DeclaredTypes.cpp
     check/FileKind.hpp
     check/FileKind.cpp
     check/FileNames.hpp
@@ -25,7 +27,9 @@ add_library(endo-frontend STATIC
     check/InferrerDefinition.cpp
     check/InferrerExpr.cpp
     check/InferrerOperator.cpp
+    check/InferrerRecord.cpp
     check/InferrerStatement.cpp
+    check/InferrerTypeDecl.cpp
     check/LocalNames.hpp
     check/LocalNames.cpp
     check/Modules.hpp
@@ -112,6 +116,7 @@ if(ENDO_TESTING)
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
+        check/InferenceRecord_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp

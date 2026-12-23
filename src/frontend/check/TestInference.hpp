@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <algorithm>
+#include <ctime>
 #include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,6 +60,20 @@ struct Inferred
             if (auto const mistake = syntax::testing::mistakeInCode(code); !mistake.empty())
                 text += std::format("the hint does not parse: {}", mistake);
     return text;
+}
+
+/// Measures the time of a function. It is the time of the processor, so that other programs hardly matter,
+/// and the shorter one of two runs.
+/// @return The time in seconds.
+[[nodiscard]] inline double timeOf(std::function<void()> const& body)
+{
+    auto const measure = [&] {
+        auto const start = std::clock();
+        body();
+        return static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
+    };
+    auto const first = measure();
+    return std::min(first, measure());
 }
 
 } // namespace endo::frontend::testing

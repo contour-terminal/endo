@@ -295,33 +295,38 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
     auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
     if (name == nullptr)
         return _unifier.any(); // The name has been reported.
-    if (name->module.empty())
-        return _unifier.any(); // The declaration has been reported.
-    if (name->module != BuiltinModule)
+    auto const isOwn = name->module.empty();
+    if (!isOwn && name->module != BuiltinModule)
     {
-        notSupported(type.range, not_supported::Imports);
+        if (_typeUse == TypeUse::Check)
+            notSupported(type.range, not_supported::Imports);
         return _unifier.any();
     }
 
+    auto const typeName = TypeName { .module = name->module, .name = name->name };
+    if (isOwn && !_declared.parametersOf(typeName))
+        return _unifier.any(); // The declaration has been reported.
     auto const* const constructor =
-        syntax::findRow(TypeConstructorInfos, name->name, &TypeConstructorInfo::name);
-    auto const arity = constructor == nullptr ? 0 : constructor->arity;
+        isOwn ? nullptr : syntax::findRow(TypeConstructorInfos, name->name, &TypeConstructorInfo::name);
+    auto const arity =
+        constructor == nullptr ? _declared.parametersOf(typeName).value_or(0) : constructor->arity;
     if (arguments.size() != arity)
     {
-        _errors.report(type.range,
-                       std::format("the type '{}' needs {} type argument{}, but {} {} given",
-                                   name->name,
-                                   arity == 0 ? "no" : std::to_string(arity),
-                                   arity == 1 ? "" : "s",
-                                   arguments.size(),
-                                   arguments.size() == 1 ? "is" : "are"));
+        if (_typeUse == TypeUse::Check)
+            _errors.report(type.range,
+                           std::format("the type '{}' needs {} type argument{}, but {} {} given",
+                                       name->name,
+                                       arity == 0 ? "no" : std::to_string(arity),
+                                       arity == 1 ? "" : "s",
+                                       arguments.size(),
+                                       arguments.size() == 1 ? "is" : "are"));
         return _unifier.any();
     }
     if (constructor != nullptr)
         return _unifier.make(constructor->kind, std::move(arguments));
-    if (auto const known = primitiveNamed(name->name))
+    if (auto const known = isOwn ? std::nullopt : primitiveNamed(name->name))
         return primitive(*known);
-    return _unifier.named({ .module = name->module, .name = name->name }, {});
+    return _unifier.named(typeName, std::move(arguments));
 }
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::TickType const& node)
@@ -365,7 +370,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType co
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::ConditionedType const& node)
 {
     auto const type = typeFrom(*node.base);
-    checkCondition(*node.condition, "self", type);
+    if (_typeUse == TypeUse::Check)
+        checkCondition(*node.condition, "self", type);
     return type;
 }
 

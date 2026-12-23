@@ -43,25 +43,19 @@ namespace
         { .quantity = syntax::Quantity::Size, .name = "Size" },
         { .quantity = syntax::Quantity::Time, .name = "TimeSpan" },
     });
-
-    /// A name behind a `.` that is a part of a value of the language, and no field of a record.
-    struct Property
-    {
-        std::string_view name; ///< The name.
-        TermKind of;           ///< The type that has it.
-        std::size_t part;      ///< Which part of that type it has.
-    };
-
-    constexpr auto Properties = std::to_array<Property>({
-        { .name = "value", .of = TermKind::Ref, .part = 0 },
-    });
 } // namespace
 
 Inferrer::Inferrer(ResolvedFile const& file,
                    Catalogue const& catalogue,
+                   DeclaredTypes& declared,
                    Unifier& unifier,
                    TypeErrors& errors):
-    _file { file }, _unifier { unifier }, _errors { errors }, _builtins { catalogue, unifier }
+    _file { file },
+    _catalogue { catalogue },
+    _declared { declared },
+    _unifier { unifier },
+    _errors { errors },
+    _builtins { catalogue, unifier }
 {
     _result.typeOf.resize(file.file.nodeCount);
     _topLevel.resize(file.bindings.size());
@@ -82,9 +76,16 @@ void Inferrer::define(syntax::NodeId pattern, Definition definition)
     if (target == nullptr)
         return;
     if (auto const* const local = std::get_if<LocalRef>(target))
+    {
         _locals.insert_or_assign(local->local, std::move(definition));
+    }
     else if (auto const* const topLevel = std::get_if<TopLevelRef>(target))
+    {
+        auto const& binding = _file.bindings[std::to_underlying(topLevel->binding)];
+        if (binding.kind == BindingKind::Function)
+            _functionsByName.insert_or_assign(binding.name, topLevel->binding);
         _topLevel[std::to_underlying(topLevel->binding)] = std::move(definition);
+    }
 }
 
 Inferrer::Definition const* Inferrer::definitionOf(Target const& target) const
@@ -370,23 +371,16 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Field const& node, TermId
         return;
     }
     auto const base = infer(*node.base);
-    auto const kind = _unifier.kind(base);
-    if (kind == TermKind::Any)
+    if (node.access == syntax::FieldAccess::Optional)
     {
+        notSupported(expr.range, not_supported::OptionalFields);
         giveUp(expr, expected);
         return;
     }
-    auto const* const property = syntax::findRowIf(
-        Properties, [&](Property const& row) { return row.of == kind && row.name == node.name; });
-    if (property != nullptr && node.access == syntax::FieldAccess::Direct)
-    {
-        give(expr, expected, _unifier.part(base, property->part));
-        return;
-    }
-    notSupported(expr.range,
-                 node.access == syntax::FieldAccess::Direct ? not_supported::Fields
-                                                            : not_supported::OptionalFields);
-    giveUp(expr, expected);
+    if (auto const member = memberOf(expr, node, base))
+        give(expr, expected, *member);
+    else
+        giveUp(expr, expected);
 }
 
 void Inferrer::visit(syntax::Expr const& expr, syntax::Lambda const& node, TermId expected)

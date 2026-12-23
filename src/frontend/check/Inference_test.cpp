@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <format>
 #include <ranges>
@@ -234,22 +233,17 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
 /// Sources with something that is not handled yet, one for each row of the list and each other use.
 constexpr auto NotSupportedSources = std::to_array<std::string_view>({
     "let xs = [for x in [1] -> x]",
-    "let f x = { a = x }",
-    "let f x = { x with a = 1 }",
     "let f x =\n    match x with\n    | _ -> 1",
     "let f (r: result<i64, str>) = try r with | Error _ -> 0",
     "let f x = lazy x",
     "let f x = seq { yield x }",
     "let f () = (& git log)",
-    "type T = { a: i64 }",
-    "let f x = x.name",
     "let f (x: option<Error>) = x?.code",
     "let f x = Ok (x?)",
     "let f x = x ?| 1",
     "let f (Some x) = x",
     "let f [x] = x",
     "let f (x :: y) = x",
-    "let f { code; _ } = code",
     "let f (x as y) = x",
 });
 
@@ -300,13 +294,16 @@ TEST_CASE("Inference: a correct program has no errors")
         complete += result.diagnostics.empty() ? 1 : 0;
     }
     CAPTURE(complete);
-    CHECK(complete > 140);
+    CHECK(complete > 170);
 }
 
 TEST_CASE("Inference: the mistakes in the corpus are found")
 {
     constexpr auto Programs = std::to_array<std::string_view>({
+        "errors/ambiguous_field.endo",
         "errors/compare_functions.endo",
+        "errors/copied_datetime.endo",
+        "errors/datetime_by_hand.endo",
         "errors/generic_integer.endo",
         "errors/generic_number.endo",
         "errors/mixed_number_types.endo",
@@ -459,22 +456,18 @@ TEST_CASE("Inference: the time grows with the size of the file")
                                   index - 1);
         return source;
     };
-    auto const timeOf = [&](int count) {
+    auto const timeFor = [&](int count) {
         auto const source = program(count);
-        auto names = testing::resolved(source);
-        REQUIRE(names.diagnostics.empty());
-        auto diagnostics = Diagnostics { "t.endo" };
-        auto const start = std::chrono::steady_clock::now();
-        auto const file = infer(std::move(names.file), Catalogue::builtIn(), {}, diagnostics);
-        auto const time = std::chrono::steady_clock::now() - start;
-        CHECK_FALSE(diagnostics.hasErrors());
-        CHECK_FALSE(file.exports.empty());
-        return std::chrono::duration<double>(time).count();
+        return testing::timeOf([&] {
+            auto const result = inferred(source);
+            CHECK(result.diagnostics.empty());
+            CHECK_FALSE(result.file.exports.empty());
+        });
     };
     constexpr auto Count = 500;
     constexpr auto Factor = 4;
-    auto const small = std::min(timeOf(Count), timeOf(Count));
-    auto const large = timeOf(Count * Factor);
+    auto const small = timeFor(Count);
+    auto const large = timeFor(Count * Factor);
     CAPTURE(small, large);
     // Linear would be 4 times as long, quadratic 16 times.
     CHECK(large < small * Factor * 2.5);

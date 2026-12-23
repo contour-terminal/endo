@@ -20,6 +20,7 @@ namespace
 
 InferredTypes Inferrer::run() &&
 {
+    declareTypes();
     visitAll(_file.file.statements);
     for (auto const& [literal, type]: _numbers)
     {
@@ -82,8 +83,13 @@ void Inferrer::checkUnused(syntax::Expr const& expr)
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& module)
 {
-    if (auto const* const block = std::get_if<syntax::Block>(&module.body->node))
-        visitAll(block->statements);
+    auto const* const block = std::get_if<syntax::Block>(&module.body->node);
+    if (block == nullptr)
+        return;
+    auto const outside = _modulePath.size();
+    _modulePath += module.name.name + ".";
+    visitAll(block->statements);
+    _modulePath.resize(outside);
 }
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::While const& loop)

@@ -2,6 +2,7 @@
 #include <utility>
 
 #include <frontend/check/BuiltinSchemes.hpp>
+#include <frontend/check/DeclaredTypes.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Inferrer.hpp>
 #include <frontend/check/TypeErrors.hpp>
@@ -17,11 +18,13 @@ TypedFile infer(ResolvedFile file,
                 Diagnostics& diagnostics)
 {
     auto result = TypedFile { .resolved = std::move(file) };
+    auto declared = DeclaredTypes {};
     auto unifier = Unifier { [&](TypeName const& type, TypeLimit limit) {
-        return builtinTypeMeets(catalogue, type, limit);
+        return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
+                                            : declared.meets(type, limit);
     } };
     auto errors = TypeErrors { unifier };
-    auto const types = Inferrer { result.resolved, catalogue, unifier, errors }.run();
+    auto const types = Inferrer { result.resolved, catalogue, declared, unifier, errors }.run();
     writeTypes(result, types, unifier, errors);
     std::move(errors).moveTo(diagnostics);
     return result;

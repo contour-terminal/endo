@@ -235,6 +235,8 @@ namespace
             else if (!std::exchange(_hasTooLarge, true))
                 _errors.tooLarge(range);
 
+            if (auto const member = _inferred.members.find(node); member != _inferred.members.end())
+                _file.members.emplace(node, member->second);
             auto const arguments = _inferred.typeArguments.find(node);
             if (arguments == _inferred.typeArguments.end())
                 return;

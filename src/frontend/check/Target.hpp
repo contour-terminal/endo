@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -53,5 +54,12 @@ struct ConditionRef
 /// What a name refers to.
 using Target =
     std::variant<LocalRef, TopLevelRef, ImportRef, BuiltinRef, TypeRef, CaseRef, TryRef, ConditionRef>;
+
+/// A function that is written like a field of its argument: `xs.length` for `length xs`.
+struct MemberUse
+{
+    Target function;       ///< The function. Its type arguments are stored for the node of the Field.
+    uint32_t receiver = 0; ///< Which of its parameters takes the value in front of the dot.
+};
 
 } // namespace endo::frontend

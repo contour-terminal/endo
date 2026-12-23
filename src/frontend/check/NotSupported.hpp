@@ -23,8 +23,6 @@ inline constexpr auto NotSupportedNodes = std::tuple {
     // Expressions
     NotSupportedNode<syntax::ValueParameter> { "value parameters" },
     NotSupportedNode<syntax::Comprehension> { "comprehensions" },
-    NotSupportedNode<syntax::Record> { "records" },
-    NotSupportedNode<syntax::Update> { "records" },
     NotSupportedNode<syntax::Match> { "'match'" },
     NotSupportedNode<syntax::TryWith> { "'try'" },
     NotSupportedNode<syntax::TryFinally> { "'try'" },
@@ -35,11 +33,9 @@ inline constexpr auto NotSupportedNodes = std::tuple {
     NotSupportedNode<syntax::ConstructorPattern> { "patterns for cases" },
     NotSupportedNode<syntax::ListPattern> { "patterns for lists" },
     NotSupportedNode<syntax::ConsPattern> { "patterns for lists" },
-    NotSupportedNode<syntax::RecordPattern> { "patterns for records" },
     NotSupportedNode<syntax::OrPattern> { "patterns with '|'" },
     NotSupportedNode<syntax::AsPattern> { "patterns with 'as'" },
     // Statements
-    NotSupportedNode<syntax::TypeDecl> { "type declarations" },
     NotSupportedNode<syntax::PropertyDecl> { "properties" },
     NotSupportedNode<syntax::Yield> { "'yield'" },
     // Types
@@ -49,13 +45,12 @@ inline constexpr auto NotSupportedNodes = std::tuple {
 /// What else is not handled yet: one use of something that is handled otherwise.
 namespace not_supported
 {
-    inline constexpr auto Fields = std::string_view { "fields" };
     inline constexpr auto OptionalFields = std::string_view { "'?.'" };
     inline constexpr auto Propagate = std::string_view { "'?'" };
     inline constexpr auto Default = std::string_view { "'?|'" };
     inline constexpr auto LetUse = std::string_view { "'let use' and 'let manual'" };
     inline constexpr auto Imports = std::string_view { "names of other modules" };
-    inline constexpr auto OwnTypes = std::string_view { "values of declared types" };
+    inline constexpr auto OwnTypes = std::string_view { "unions and types with a condition" };
 } // namespace not_supported
 
 namespace detail

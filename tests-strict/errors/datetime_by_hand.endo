@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The fields of a DateTime depend on each other
+# expect-error: a DateTime cannot be put together by hand
+# mode: check
+
+uses console
+
+let start = { year = 2026; month = 2; day = 30; hour = 0; minute = 0; second = 0; epoch = 0 }
+
+println start

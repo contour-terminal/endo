@@ -17,6 +17,7 @@
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/BuiltinSchemes.hpp>
+#include <frontend/check/DeclaredTypes.hpp>
 #include <frontend/check/NotSupported.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/TypeErrors.hpp>
@@ -35,6 +36,8 @@ struct InferredTypes
     std::unordered_map<syntax::NodeId, std::vector<TermId>> typeArguments;
     /// The type of each name that a definition gives, by the node of its NamePattern.
     std::unordered_map<syntax::NodeId, InferredScheme> definitions;
+    /// The fields that are a function of a built-in type or of the file, by their nodes.
+    std::unordered_map<syntax::NodeId, MemberUse> members;
     /// The type variables whose definition has an error, so that it is no further one that they are not
     /// known.
     std::unordered_set<TermId> reported;
@@ -45,15 +48,21 @@ struct InferredTypes
 /// Every expression is visited once, with the type that is expected of it. That type can be unknown; then the
 /// visit makes it known. The parts of a file are in several source files: InferrerDefinition.cpp has
 /// definitions, patterns and types as written, InferrerStatement.cpp statements, InferrerExpr.cpp
-/// expressions, and InferrerOperator.cpp operators.
+/// expressions, InferrerOperator.cpp operators, InferrerTypeDecl.cpp type declarations, and
+/// InferrerRecord.cpp records and fields.
 class Inferrer
 {
   public:
     /// @param file The file.
     /// @param catalogue The built-in names.
+    /// @param declared Receives the types with a name.
     /// @param unifier Receives the types.
     /// @param errors Receives the errors.
-    Inferrer(ResolvedFile const& file, Catalogue const& catalogue, Unifier& unifier, TypeErrors& errors);
+    Inferrer(ResolvedFile const& file,
+             Catalogue const& catalogue,
+             DeclaredTypes& declared,
+             Unifier& unifier,
+             TypeErrors& errors);
 
     /// @return The types of the whole file.
     [[nodiscard]] InferredTypes run() &&;
@@ -155,6 +164,7 @@ class Inferrer
     void visit(syntax::Pattern const& pattern, syntax::NamePattern const& node, TermId type, Mutability);
     void visit(syntax::Pattern const& pattern, syntax::LiteralPattern const& node, TermId type, Mutability);
     void visit(syntax::Pattern const& pattern, syntax::TuplePattern const& node, TermId type, Mutability);
+    void visit(syntax::Pattern const& pattern, syntax::RecordPattern const& node, TermId type, Mutability);
     void visit(syntax::Pattern const& pattern, syntax::ErrorPattern const& node, TermId type, Mutability);
 
     template <NotSupported Node>
@@ -165,7 +175,87 @@ class Inferrer
     }
 
     // }}}
+    // {{{ Type declarations
+
+    /// Finds out what the types with a name are made of, before anything else is looked at.
+    void declareTypes();
+    void declareBuiltinRecords();
+    void declareRecord(syntax::TypeDecl const& type, syntax::RecordDecl const& record, TypeName const& name);
+    /// Makes the type variables of a declaration known until the end of the current _typeVariables.
+    std::vector<TermId> enterTypeParameters(syntax::TypeDecl const& type);
+    void reportUndeclared(syntax::TypeDecl const& type);
+
+    // }}}
+    // {{{ Records and fields
+
+    /// How the fields in braces are used.
+    enum class FieldUse : uint8_t
+    {
+        Literal, ///< All fields of a new record.
+        Copy,    ///< Those that a copy changes.
+        Pattern, ///< Those that a pattern looks at.
+    };
+
+    /// Finds the record type of some braces. What is wrong with it is reported.
+    /// @param range The braces.
+    /// @param fields The names in them.
+    /// @param known What is known about the type; a variable becomes the type that is found.
+    /// @param match Whether they must be all fields.
+    /// @return The type, or null after an error.
+    [[nodiscard]] DeclaredRecord const* recordFor(SourceRange range,
+                                                  std::span<std::string_view const> fields,
+                                                  TermId known,
+                                                  FieldMatch match,
+                                                  FieldUse use);
+    [[nodiscard]] DeclaredRecord const* recordWith(SourceRange range,
+                                                   std::span<std::string_view const> fields,
+                                                   FieldMatch match,
+                                                   FieldUse use);
+    /// Reports that several records have some fields.
+    void severalRecords(SourceRange range,
+                        std::span<DeclaredRecord const* const> records,
+                        std::string_view which);
+    /// Reports fields that are missing or repeated.
+    /// @return Whether there are none.
+    [[nodiscard]] bool checkFieldNames(SourceRange range,
+                                       DeclaredRecord const& record,
+                                       std::span<std::string_view const> fields,
+                                       FieldMatch match,
+                                       FieldUse use);
+    /// @return Whether a program can put values of a record type together; otherwise it has been reported.
+    [[nodiscard]] bool canBeBuilt(SourceRange range, DeclaredRecord const& record);
+    void checkFields(std::span<syntax::FieldInit const> fields, DeclaredRecord const& record, TermId type);
+    /// @return The type of a field in a value of a record type.
+    [[nodiscard]] TermId fieldOf(DeclaredField const& field, TermId record);
+    void noField(SourceRange range, TermId type, std::string_view name);
+
+    /// Finds the type of a field, of whatever kind it is.
+    /// @return It, or nothing after an error, which has been reported.
+    [[nodiscard]] std::optional<TermId> memberOf(syntax::Expr const& expr,
+                                                 syntax::Field const& node,
+                                                 TermId base);
+    [[nodiscard]] std::optional<TermId> tuplePart(syntax::Expr const& expr,
+                                                  syntax::Field const& node,
+                                                  TermId base);
+    /// Finds a function that can be written like a field of its argument.
+    /// @return The type of the call with this one argument, or nothing if there is none.
+    [[nodiscard]] std::optional<TermId> functionMember(syntax::Expr const& expr,
+                                                       std::string_view name,
+                                                       TermId base);
+    [[nodiscard]] std::optional<TermId> useMember(syntax::Expr const& expr,
+                                                  InferredScheme const& scheme,
+                                                  MemberUse member,
+                                                  TermId base);
+
+    // }}}
     // {{{ Types as written
+
+    /// What a type is read for.
+    enum class TypeUse : uint8_t
+    {
+        Check,   ///< Its errors are reported, and its conditions are looked at.
+        Declare, ///< It is a part of a declaration that is looked at again later.
+    };
 
     [[nodiscard]] TermId typeFrom(syntax::TypeExpr const& type);
     [[nodiscard]] TermId typeOr(syntax::TypePtr const& type, TermId otherwise);
@@ -194,6 +284,7 @@ class Inferrer
     void checkUnused(syntax::Expr const& expr);
     void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node);
     void visit(syntax::Stmt const& statement, syntax::Let const& let);
+    void visit(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void visit(syntax::Stmt const& statement, syntax::While const& loop);
     void visit(syntax::Stmt const& statement, syntax::For const& loop);
@@ -238,6 +329,8 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::Tuple const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::List const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Range const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Record const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Update const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Interpolation const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Unary const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
@@ -294,14 +387,20 @@ class Inferrer
     // }}}
 
     ResolvedFile const& _file;
+    Catalogue const& _catalogue;
+    DeclaredTypes& _declared;
     Unifier& _unifier;
     TypeErrors& _errors;
     BuiltinSchemes _builtins;
     InferredTypes _result;
+    TypeUse _typeUse = TypeUse::Check;                ///< What types are read for.
     uint32_t _level = 0;                              ///< How deep the current definition or statement is.
     Locals _locals;                                   ///< Those of the current function or `main`.
     std::vector<std::optional<Definition>> _topLevel; ///< By BindingId.
     std::vector<OpenUse> _openUses;
+    /// The functions at the top level that are defined so far, the last one of each name.
+    std::map<std::string, typedtree::BindingId, std::less<>> _functionsByName;
+    std::string _modulePath; ///< The inline modules around the current place, each with a dot behind it.
     /// The type variables that the definitions around the current place name, the innermost last.
     std::vector<std::map<std::string, TermId, std::less<>>> _typeVariables { 1 };
     std::vector<std::pair<std::string, TermId>> _conditionNames; ///< What ConditionRef refers to.

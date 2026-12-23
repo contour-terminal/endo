@@ -262,6 +262,10 @@ class Unifier
     /// @return Whether a type is a Variable or Rigid that is left open by a generic function.
     [[nodiscard]] bool isGeneric(TermId id) const;
 
+    /// @param limit Comparable, Ordered or FunctionFree.
+    /// @return Whether a type meets a limit, apart from its parts. One that is not known does.
+    [[nodiscard]] bool meetsItself(TermId id, TypeLimit limit) const;
+
     /// @return All different types in a type, itself included. Each one stands behind its parts, and
     /// otherwise
     ///         they are in the order in which they are written.

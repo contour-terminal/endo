@@ -43,6 +43,8 @@ struct TypedFile
     std::unordered_map<syntax::NodeId, std::vector<typedtree::TypeId>> typeArguments;
     /// The variables of each generic function or value, at the NamePattern that defines it.
     std::unordered_map<syntax::NodeId, Generics> generics;
+    /// The fields that stand for a function, such as `xs.length`, at the node of the Field.
+    std::unordered_map<syntax::NodeId, MemberUse> members;
     /// The types of what other files can use, by the names in ResolvedFile::bindings. A name is not there if
     /// its definition has an error.
     std::unordered_map<std::string, Scheme> exports;

@@ -195,9 +195,12 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
     auto const unit = primitive(Primitive::Unit);
     auto const* const target = targetOf(node.left->id);
     auto const* const definition = target == nullptr ? nullptr : definitionOf(*target);
-    auto const isField = target == nullptr && std::holds_alternative<syntax::Field>(node.left->node);
+    auto const* const field = target == nullptr ? std::get_if<syntax::Field>(&node.left->node) : nullptr;
     auto const left = infer(*node.left);
-    if (isField || (definition != nullptr && definition->mutability == Mutability::Mutable))
+    auto const isContent =
+        field != nullptr
+        && _unifier.kind(*_result.typeOf[std::to_underlying(field->base->id)]) == TermKind::Ref;
+    if (isContent || (definition != nullptr && definition->mutability == Mutability::Mutable))
     {
         check(*node.right, left);
         give(expr, expected, unit);
@@ -211,8 +214,13 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
         give(expr, expected, unit);
         return;
     }
-    _errors.report(
-        node.left->range, "this cannot be changed", "define it with 'let mut', or make it a 'ref'");
+    if (field != nullptr)
+        _errors.report(node.left->range,
+                       "a field cannot be changed",
+                       "make a copy with another value, as in { p with x = 1 }");
+    else
+        _errors.report(
+            node.left->range, "this cannot be changed", "define it with 'let mut', or make it a 'ref'");
     std::ignore = infer(*node.right);
     give(expr, expected, unit);
 }
