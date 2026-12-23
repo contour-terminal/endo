@@ -175,8 +175,8 @@ class PromptLines
         IsMissing,
     };
 
-    Result run(InputTrees& input, std::string_view source, Ending ending);
-    void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
+    Result run(InputTrees& input, frontend::PromptSource const& source, Ending ending);
+    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
     void show(Outcome const& outcome);
     [[nodiscard]] std::filesystem::path folder() const;
 

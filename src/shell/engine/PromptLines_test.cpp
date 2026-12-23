@@ -62,6 +62,7 @@ struct FakeLine
 {
     InputStatus status = InputStatus::Ready;
     std::vector<FakePart> parts;
+    std::vector<Diagnostic> diagnostics; ///< Besides the one that Faulty and Incomplete bring.
 };
 
 /// Gives out the trees that a test has made for each line, by the rules for `&&`, `||` and `;`.
@@ -108,7 +109,8 @@ class FakeTrees final: public PromptTrees
     class Input final: public InputTrees
     {
       public:
-        Input(FakeTrees& all, FakeLine const& line): _all { &all }, _line { &line }
+        Input(FakeTrees& all, FakeLine const& line):
+            _all { &all }, _line { &line }, _diagnostics { line.diagnostics }
         {
             if (line.status == InputStatus::Faulty || line.status == InputStatus::Incomplete)
                 _diagnostics.push_back(mistake("a mistake"));
@@ -260,4 +262,34 @@ TEST_CASE("PromptLines.what_does_not_run")
     CHECK(messages.take() == Texts { "a mistake in 'incomplete'" });
     CHECK(fixture.run({ { printingLastExitCode("one") } }).exitCode == 0);
     CHECK(around.output.take() == "1\n");
+}
+
+TEST_CASE("PromptLines.source_of_a_mistake")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    auto const in = [](std::string file) {
+        auto diagnostic = mistake("in " + file);
+        diagnostic.file = std::move(file);
+        return diagnostic;
+    };
+    trees.lines = { { "text",
+                      { .status = InputStatus::Faulty,
+                        .parts = {},
+                        .diagnostics = { in("folder/a.endo"), in("folder/module.endo") } } } };
+
+    // The text of a module is not known here, and that of the line would be wrong for it.
+    CHECK(lines.runLine("text").exitCode == 1);
+    CHECK(messages.take()
+          == Texts { "in folder/a.endo in ''", "in folder/module.endo in ''", "a mistake in 'text'" });
+
+    CHECK(lines
+              .runFile("text",
+                       std::filesystem::path { "folder" } / "a.endo",
+                       endo::frontend::SessionFile::Sourced,
+                       Layer::Prompt)
+              .exitCode
+          == 1);
+    CHECK(messages.take()
+          == Texts { "in folder/a.endo in 'text'", "in folder/module.endo in ''", "a mistake in 'text'" });
 }

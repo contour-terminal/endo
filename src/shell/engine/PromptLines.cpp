@@ -97,7 +97,7 @@ std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd)
 PromptLines::Result PromptLines::runLine(std::string source)
 {
     auto const input = _trees->readLine(source, folder());
-    return run(*input, source, Ending::CanFollow);
+    return run(*input, { .file = {}, .text = std::move(source) }, Ending::CanFollow);
 }
 
 PromptLines::Result PromptLines::runFile(std::string source,
@@ -106,17 +106,17 @@ PromptLines::Result PromptLines::runFile(std::string source,
                                          frontend::Layer layer)
 {
     auto const input = _trees->readFile(source, path, kind, layer);
-    return run(*input, source, Ending::IsMissing);
+    return run(*input, { .file = path.generic_string(), .text = std::move(source) }, Ending::IsMissing);
 }
 
 void PromptLines::refuseIncomplete(std::string source)
 {
     auto const input = _trees->readLine(source, folder());
-    show(input->diagnostics(), source);
+    show(input->diagnostics(), { .file = {}, .text = std::move(source) });
     _engine->setLastExitCode(EXIT_FAILURE);
 }
 
-PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source, Ending ending)
+PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource const& source, Ending ending)
 {
     auto const status = input.status();
     if (status == InputStatus::Incomplete && ending == Ending::CanFollow)
@@ -159,10 +159,15 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
     }
 }
 
-void PromptLines::show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source)
+void PromptLines::show(std::span<frontend::Diagnostic const> diagnostics,
+                       frontend::PromptSource const& source)
 {
+    // One can also be about an imported module, whose text is not known here.
     for (auto const& diagnostic: diagnostics)
-        _messages->show(diagnostic, source);
+    {
+        auto const isHere = diagnostic.file.empty() || diagnostic.file == source.file;
+        _messages->show(diagnostic, isHere ? std::string_view { source.text } : std::string_view {});
+    }
 }
 
 void PromptLines::show(Outcome const& outcome)
@@ -170,7 +175,10 @@ void PromptLines::show(Outcome const& outcome)
     if (outcome.message.empty())
         return;
     if (!outcome.place)
-        return _messages->show(outcome.message);
+    {
+        _messages->show(outcome.message);
+        return;
+    }
     auto const& place = *outcome.place;
     auto const source = _trees->sourceOf(place.session);
     _messages->show({ .severity = frontend::Severity::Error,
