@@ -59,6 +59,10 @@ struct WordMistake
 ///         another `]` closes the set, in the same word and the same part of a path.
 [[nodiscard]] bool isFirstInSet(std::string_view text, std::size_t index) noexcept;
 
+/// @param text A bare word.
+/// @return Whether it ends with a set that has only a `]`: `[]]`, `[!]]` or `[^]]`.
+[[nodiscard]] bool endsWithBracketSet(std::string_view text) noexcept;
+
 /// Looks for something in a bare word that a shell would read differently.
 /// @param text The word.
 /// @param position Where it stands.

@@ -109,7 +109,7 @@ bool Lowerer::canBeNew(syntax::Expr const& expr)
                                                                           : makesClosable(*value);
     };
     if (auto const* const callee = calleeOf(_file, expr))
-        return makesClosable(*callee) || std::ranges::any_of(argumentsOf(_file, expr), canGiveNew);
+        return makesClosable(*callee) || std::ranges::any_of(givenIn(_file, expr), canGiveNew);
     if (auto const* const list = std::get_if<syntax::Comprehension>(&expr.node);
         list != nullptr && canBeNew(*list->body))
         return true;
@@ -134,8 +134,7 @@ bool Lowerer::isTakenCareOf(syntax::Expr const& body, ClosedNames const& names) 
     };
     return anyExpr(body, [&](syntax::Expr const& expr) {
         auto const* const callee = calleeOf(_file, expr);
-        return callee != nullptr && isClosing(*callee)
-               && std::ranges::any_of(argumentsOf(_file, expr), isNamed);
+        return callee != nullptr && isClosing(*callee) && std::ranges::any_of(givenIn(_file, expr), isNamed);
     });
 }
 
@@ -218,7 +217,7 @@ void Lowerer::warnOfUnclosed(syntax::Expr const& expr)
             warn(field->base->id, field->base->range, "nothing closes this value", hintFor(*field->base));
         return;
     }
-    auto const arguments = argumentsOf(_file, expr);
+    auto const arguments = givenIn(_file, expr);
     auto const isClosed = [&](syntax::Expr const* argument) {
         return isClosing(*argument);
     };

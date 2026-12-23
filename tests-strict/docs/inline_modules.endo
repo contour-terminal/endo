@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Modules inside of a file
+# expect: 212.0
+# expect: HOT!
+# expect:
+# mode: check
+
+uses console
+
+module Celsius =
+    let private factor = 1.8
+    let toFahrenheit (degrees: f64): f64 = degrees * factor + 32.0
+
+module Text =
+    let shout (text: str): str = toUpper text + "!"
+
+println (Celsius.toFahrenheit 100.0)
+# => 212.0
+
+open Text
+
+println (shout "hot")
+# => HOT!

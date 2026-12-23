@@ -17,6 +17,10 @@ namespace endo::frontend::syntax
 /// @return A string of the language with this value.
 [[nodiscard]] std::string quotedText(std::string_view text);
 
+/// @param code A program.
+/// @return Whether it parses.
+[[nodiscard]] bool isCode(std::string code);
+
 /// How many bytes of a source a hint repeats at most.
 constexpr auto MaxRepeatedCode = std::size_t { 60 };
 
@@ -79,13 +83,31 @@ enum class Apostrophe : uint8_t
     Text,  ///< It is a character like others, as in `it's`.
 };
 
+/// What a comma at the end of a word is.
+enum class LastComma : uint8_t
+{
+    Text,      ///< It is a part of the word.
+    Separator, ///< It stands behind the command, as in `(& a $B, 1)`.
+};
+
 /// How to read a word.
 struct ShellWordContext
 {
     ShellWordRole role = ShellWordRole::Argument; ///< What it is.
     char closer = '\0';                           ///< The closing bracket that ends the command, if any.
+    LastComma lastComma = LastComma::Text;        ///< What a comma at its end is.
     Apostrophe apostrophe = Apostrophe::Quote;    ///< What an apostrophe is.
 };
+
+/// @param rest The source from some place in or behind a word on, up to the end of the line.
+/// @param context How the word is read.
+/// @return Whether the word ends there. A `\` at the end of the line ends it too.
+[[nodiscard]] bool endsWord(std::string_view rest, ShellWordContext const& context) noexcept;
+
+/// @param source The source from the start of a word on, up to the end of the line.
+/// @return Whether a backslash stands in a `{a,b}` or `[a-z]` of the word. Files have nothing for it, since
+///         no part of them can have quotes.
+[[nodiscard]] bool hasEscapeInPattern(std::string_view source) noexcept;
 
 /// What a part of a word is to a shell.
 enum class ShellPieceKind : uint8_t
@@ -131,8 +153,8 @@ struct ShellWord
 /// A command in `$(…)` or between backticks.
 struct ShellSubstitution
 {
-    std::string expression; ///< What files write instead, such as `(& date)?`; empty if there is no command.
-    bool isAlone = false;   ///< Whether its end is known, and no word goes on there.
+    std::string expression;  ///< What files write instead, such as `(& date)?`; empty if there is no command.
+    std::string_view behind; ///< The source behind it; empty if its end is not known.
 };
 
 /// Where a substitution stands.

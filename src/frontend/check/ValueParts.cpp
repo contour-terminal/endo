@@ -45,7 +45,7 @@ std::optional<std::set<typedtree::LocalId>> namesBuiltInto(TypedFile const& file
         auto const ofCall = [&](syntax::Expr const& function) {
             if (caseOf(file, function) == nullptr)
                 return false;
-            left.append_range(argumentsOf(file, next));
+            left.append_range(givenIn(file, next));
             return true;
         };
         auto const ofParts = [&](auto const& /*node*/) {
@@ -88,7 +88,7 @@ std::optional<std::set<typedtree::LocalId>> namesBuiltInto(TypedFile const& file
     return names;
 }
 
-std::vector<syntax::Expr const*> argumentsOf(TypedFile const& file, syntax::Expr const& call)
+std::vector<syntax::Expr const*> givenIn(TypedFile const& file, syntax::Expr const& call)
 {
     auto arguments = std::vector<syntax::Expr const*> {};
     // The calls and functions that are left. A function can have some of its arguments already.
@@ -143,9 +143,8 @@ std::vector<syntax::Expr const*> valuesIn(TypedFile const& file, syntax::Expr co
         return values;
     };
     auto const ofCall = [&](syntax::Expr const& function) {
-        return result == CallResult::MayBeArgument || caseOf(file, function) != nullptr
-                   ? argumentsOf(file, expr)
-                   : Values {};
+        return result == CallResult::MayBeArgument || caseOf(file, function) != nullptr ? givenIn(file, expr)
+                                                                                        : Values {};
     };
     return std::visit(
         Overloaded {

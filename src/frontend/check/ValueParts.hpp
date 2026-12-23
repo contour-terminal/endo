@@ -28,7 +28,7 @@ enum class CallResult : uint8_t
 /// @return What a call gives to a function, also behind a dot, in a pipe, or in a function that has some of
 /// its
 ///         arguments already.
-[[nodiscard]] std::vector<syntax::Expr const*> argumentsOf(TypedFile const& file, syntax::Expr const& call);
+[[nodiscard]] std::vector<syntax::Expr const*> givenIn(TypedFile const& file, syntax::Expr const& call);
 
 /// @param file The file of the expression.
 /// @param expr An expression.

@@ -698,6 +698,7 @@ TEST_CASE("Exhaustiveness: the programs of the corpus")
 {
     /// The programs with a mistake that this check finds; it finds none in the others.
     constexpr auto Wrong = std::to_array<WrongProgram>({
+        { .name = "docs/missing_case.endo", .message = "missing: Triangle _" },
         { .name = "errors/let_that_may_not_fit.endo", .message = "missing: []" },
         { .name = "errors/non_exhaustive_match.endo", .message = "missing: None" },
         { .name = "errors/ok_in_try.endo", .message = "'try' has no arm for 'Ok'" },

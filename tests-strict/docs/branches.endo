@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A condition that gives a value, and one that does something
+# expect: mild
+# expect: 2.5 degrees too warm
+# expect: no coat
+# expect: no hat
+# expect:
+# mode: check
+
+uses console
+
+let describe (temperature: f64): str =
+    if temperature < 0.0 then "freezing"
+    elif temperature < 25.0 then "mild"
+    else
+        let above = temperature - 25.0
+        $"{above} degrees too warm"
+
+println (describe 10.0)
+# => mild
+
+println (describe 27.5)
+# => 2.5 degrees too warm
+
+if describe 10.0 == "mild" then
+    println "no coat"
+    println "no hat"
+# => no coat
+# => no hat

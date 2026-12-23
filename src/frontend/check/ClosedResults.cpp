@@ -98,7 +98,7 @@ namespace
                 if (made == nullptr)
                     left.append_range(valuesIn(_file, next, CallResult::New));
                 else if (made->name == "Error")
-                    for (auto const* const argument: argumentsOf(_file, next))
+                    for (auto const* const argument: givenIn(_file, next))
                         checkValue(*argument);
             }
         }
