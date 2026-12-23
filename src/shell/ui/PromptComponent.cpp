@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 #include "Gradient.hpp"
@@ -50,6 +51,18 @@ using core::tui::operator""_rgb;
 
 namespace endo
 {
+
+namespace
+{
+    /// @param text The input.
+    /// @return Whether it has several lines, and nothing stands in the last one.
+    [[nodiscard]] bool isLastLineBlank(std::string_view text)
+    {
+        auto const lineBreak = text.rfind('\n');
+        return lineBreak != std::string_view::npos
+               && text.find_first_not_of(" \t", lineBreak + 1) == std::string_view::npos;
+    }
+} // namespace
 
 // ============================================================================
 // PromptTextDecorator implementation
@@ -90,7 +103,7 @@ auto PromptComponent::PromptTextDecorator::background(int displayCol) const
 // PromptComponent
 // ============================================================================
 
-PromptComponent::PromptComponent()
+PromptComponent::PromptComponent(LineLanguage& language): _language { language }
 {
     _inputField.setPrompt(""); // We handle prompt rendering ourselves
     initializeModules();
@@ -650,7 +663,7 @@ void PromptComponent::render(core::tui::Canvas& canvas)
     if (fullText != _highlightCacheText)
     {
         _highlightCacheText = std::string(fullText);
-        _highlightCacheMap = _language->coloursOf(fullText);
+        _highlightCacheMap = _language.coloursOf(fullText);
     }
 
     // Compute diagnostics and build per-grapheme error map
@@ -1120,7 +1133,7 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
                 core::tui::completer::Completer::findCommonPrefix(_completionPopup.items());
             if (!commonPrefix.empty())
             {
-                auto const word = _language->wordBefore(_inputField.text(), _inputField.cursor());
+                auto const word = _language.wordBefore(_inputField.text(), _inputField.cursor());
                 if (commonPrefix.size() > word.size())
                 {
                     insertCompletion(commonPrefix);
@@ -1291,6 +1304,14 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             _exitHintVisible = false;
             if (std::ranges::all_of(_inputField.text(), [](unsigned char c) { return std::isspace(c); }))
                 return Action::None;
+            // An empty last line says that nothing more comes.
+            if (!isLastLineBlank(_inputField.text())
+                && _language.isIncomplete(std::string { _inputField.text() }))
+            {
+                std::ignore = _inputField.processEvent(core::tui::KeyEvent {
+                    .key = core::tui::KeyCode::Enter, .modifiers = core::tui::Modifier::Shift });
+                return Action::Changed;
+            }
             return Action::Submit;
         case core::tui::InputFieldAction::Abort:
             _inputField.clearGhostText();
@@ -1386,7 +1407,7 @@ void PromptComponent::updateGhostText()
         return;
     }
 
-    if (!_language->canComplete())
+    if (!_language.canComplete())
     {
         _inputField.clearGhostText();
         return;
@@ -1394,23 +1415,23 @@ void PromptComponent::updateGhostText()
 
     core::tui::updateGhostText(
         _inputField, _suggestCacheText, _suggestCacheResult, [this](auto const& text, auto cursor) {
-            return _language->suggest(text, cursor);
+            return _language.suggest(text, cursor);
         });
 }
 
 void PromptComponent::triggerCompletion(bool forceShowPopup)
 {
-    if (!_language->canComplete())
+    if (!_language.canComplete())
         return;
 
     auto const text = _inputField.text();
     auto const cursor = _inputField.cursor();
 
     // Get completions
-    auto completions = _language->complete(text, cursor);
+    auto completions = _language.complete(text, cursor);
 
     // Capture any compilation errors from scripted completers
-    auto errors = _language->takeCompletionErrors();
+    auto errors = _language.takeCompletionErrors();
     if (!errors.empty())
         _pendingCompletionErrors = std::move(errors);
 
@@ -1459,7 +1480,7 @@ void PromptComponent::triggerCompletion(bool forceShowPopup)
 
         if (prefixMatches.size() > 1)
         {
-            auto const word = _language->wordBefore(text, cursor);
+            auto const word = _language.wordBefore(text, cursor);
             auto const commonPrefix = core::tui::completer::Completer::findCommonPrefix(prefixMatches);
             if (commonPrefix.size() > word.size())
             {
@@ -1489,7 +1510,7 @@ void PromptComponent::triggerCompletion(bool forceShowPopup)
 
 void PromptComponent::updateCompletionPopup()
 {
-    if (!_language->canComplete())
+    if (!_language.canComplete())
     {
         dismissPopup();
         return;
@@ -1499,10 +1520,10 @@ void PromptComponent::updateCompletionPopup()
     auto const cursor = _inputField.cursor();
 
     // Get filtered completions
-    auto completions = _language->complete(text, cursor);
+    auto completions = _language.complete(text, cursor);
 
     // Capture any compilation errors from scripted completers
-    auto errors = _language->takeCompletionErrors();
+    auto errors = _language.takeCompletionErrors();
     if (!errors.empty())
         _pendingCompletionErrors = std::move(errors);
 
@@ -1660,10 +1681,10 @@ void PromptComponent::flushDeferredUpdates()
 
 void PromptComponent::insertCompletion(std::string_view text)
 {
-    if (!_language->canComplete())
+    if (!_language.canComplete())
         return;
 
-    _inputField.setText(_language->inserted(_inputField.text(), _inputField.cursor(), text));
+    _inputField.setText(_language.inserted(_inputField.text(), _inputField.cursor(), text));
 }
 
 std::optional<core::tui::HoverResult> PromptComponent::onHover(int x, int y)
@@ -1690,7 +1711,7 @@ std::optional<core::tui::HoverResult> PromptComponent::onHover(int x, int y)
     if (sourcePos)
     {
         auto const text = std::string(_inputField.text());
-        if (auto description = _language->describe(text, *sourcePos))
+        if (auto description = _language.describe(text, *sourcePos))
         {
             return core::tui::HoverResult {
                 .text = std::move(*description),
@@ -1807,20 +1828,8 @@ std::optional<std::string> PromptComponent::getCommandAtColumn(int screenColumn)
     return std::string(text.substr(pos, cmdEndPos - pos));
 }
 
-void PromptComponent::setKnownFSharpNames(std::set<std::string> names)
+void PromptComponent::languageChanged()
 {
-    if (_coreVmLanguage.knownNames() == names)
-        return;
-
-    _coreVmLanguage.setKnownNames(std::move(names));
-    _diagnosticsContent.clear(); // Invalidate cache so diagnostics re-run with new names
-}
-
-void PromptComponent::setLanguage(LineLanguage& language)
-{
-    _language = &language;
-
-    // What was found out about the text came from another language.
     _highlightCacheText.clear();
     _highlightCacheMap.clear();
     _diagnosticsContent.clear();
@@ -1840,7 +1849,7 @@ void PromptComponent::updateDiagnostics()
             if (elapsed >= DiagnosticsDebounceMs)
             {
                 _diagnosticsPendingSince.reset();
-                _diagnostics = _language->mistakesIn(text);
+                _diagnostics = _language.mistakesIn(text);
             }
         }
         return;

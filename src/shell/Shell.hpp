@@ -53,6 +53,7 @@ struct AgentRunOptions;
 #include <shell/history/History.hpp>
 #include <shell/history/PersistentHistory.hpp>
 #include <shell/output/OutputDefinitionRegistry.hpp>
+#include <shell/ui/CoreVmLineLanguage.hpp>
 #include <shell/ui/Prompt.hpp>
 
 #include "Job.hpp"
@@ -309,7 +310,9 @@ class Shell final: public core::platform::SignalCallback
     /// Reports status of completed/stopped background jobs to the user.
     void reportJobStatus();
 
-    Prompt prompt;
+    CoreVmLineLanguage
+        _promptLanguage; ///< The language of the prompt; in front of it, since it is used there.
+    Prompt prompt { _promptLanguage };
     std::vector<ProcessGroup> processGroups;
     JobTable jobTable; ///< Table of background jobs
 

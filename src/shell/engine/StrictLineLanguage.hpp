@@ -106,6 +106,12 @@ class StrictLineLanguage final: public LineLanguage
 
     [[nodiscard]] std::vector<core::tui::HighlightCategory> coloursOf(std::string_view text) override;
     [[nodiscard]] std::vector<LineMistake> mistakesIn(std::string const& text) override;
+
+    [[nodiscard]] bool isIncomplete(std::string const& text) override
+    {
+        return _reader.look(text).status == frontend::InputStatus::Incomplete;
+    }
+
     [[nodiscard]] std::optional<std::string> describe(std::string const& text, TextPlace place) override;
 
     [[nodiscard]] bool canComplete() const override { return true; }

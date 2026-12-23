@@ -65,6 +65,11 @@ class LineLanguage
     /// @return The mistakes, in order. None for a line that is only not complete yet.
     [[nodiscard]] virtual std::vector<LineMistake> mistakesIn(std::string const& text) = 0;
 
+    /// @brief Tells whether Enter goes on with the line instead of running it.
+    /// @param text The line.
+    /// @return Whether more text is needed, as behind `let x =`.
+    [[nodiscard]] virtual bool isIncomplete(std::string const& text) = 0;
+
     /// @brief Describes what stands at a place.
     /// @param text The line.
     /// @param place The place.

@@ -2,7 +2,6 @@
 #pragma once
 
 #include <shell/ShellIntegrationSequences.hpp>
-#include <shell/ui/CoreVmLineLanguage.hpp>
 #include <shell/ui/LineLanguage.hpp>
 #include <shell/ui/PromptConfig.hpp>
 #include <shell/ui/PromptModule.hpp>
@@ -30,7 +29,6 @@
 namespace endo
 {
 
-class Completer;
 class CommandResolver;
 class GitModule;
 class History;
@@ -53,7 +51,8 @@ using PromptZoneSequenceFn = std::function<std::string(shellintegration::PromptZ
 class PromptComponent: public core::tui::Component
 {
   public:
-    PromptComponent();
+    /// @param language Knows the language of the line; must outlive this object.
+    explicit PromptComponent(LineLanguage& language);
     ~PromptComponent() override = default;
 
     // --- Component Interface ---
@@ -108,12 +107,9 @@ class PromptComponent: public core::tui::Component
     /// @brief Returns whether multiline mode is enabled.
     [[nodiscard]] bool isMultiline() const noexcept { return _inputField.isMultiline(); }
 
-    /// @brief Sets the completer for autocompletion.
-    void setCompleter(Completer* completer) { _coreVmLanguage.setCompleter(completer); }
-
-    /// @brief Sets who knows the language of the line. Without a call it is that of CoreVM.
-    /// @param language The language; must outlive its use here.
-    void setLanguage(LineLanguage& language);
+    /// @brief Says that the language has other names or another completer now, so that nothing that was found
+    /// out about the text before counts any more.
+    void languageChanged();
 
     /// @brief Function that produces the ghost-text suggestion suffix for the given input.
     /// @param text   The current input buffer.
@@ -188,13 +184,6 @@ class PromptComponent: public core::tui::Component
     {
         _inputField.setClipboardCallback(std::move(callback));
     }
-
-    /// @brief Sets externally known F# names for diagnostics suppression.
-    ///
-    /// These names (persisted functions/bindings from prior REPL prompts) will be
-    /// forwarded to collectDiagnostics() so they don't trigger "command not found".
-    /// @param names The set of known F# names.
-    void setKnownFSharpNames(std::set<std::string> names);
 
     /// @brief Sets the prompt configuration (layout, modules, separator, etc.).
     /// @param config The new prompt configuration.
@@ -316,9 +305,8 @@ class PromptComponent: public core::tui::Component
     core::tui::CommandPalettePopup _commandPalette;
     core::tui::FuzzyPickerPopup _fuzzyFileFinder;
     core::tui::CommandRegistry* _commandRegistry = nullptr;
-    CoreVmLineLanguage _coreVmLanguage;         ///< The language while CoreVM runs the prompt.
-    LineLanguage* _language = &_coreVmLanguage; ///< Who knows the language of the line; never null.
-    SuggestFn _suggestFn; ///< Optional injected ghost-text source; overrides _language when set.
+    LineLanguage& _language; ///< Knows the language of the line.
+    SuggestFn _suggestFn;    ///< Optional injected ghost-text source; overrides _language when set.
     PromptZoneSequenceFn _zoneSequences; ///< Source of the semantic prompt zone marks (none when empty).
     bool _newPromptPending = false;      ///< Next render marks the first prompt row `Start`.
     bool _terminalFocused = true;        ///< Terminal focus state for visual dimming.

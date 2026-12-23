@@ -21,15 +21,17 @@ class CoreVmLineLanguage final: public LineLanguage
     /// @param completer What completes; must outlive its use here. Null for none.
     void setCompleter(Completer* completer) noexcept { _completer = completer; }
 
-    /// @brief Sets the names that earlier commands have defined, which change with each command.
+    /// @brief Sets the names that earlier commands have defined, which change with each command. The prompt
+    /// has to be told, see PromptComponent::languageChanged().
     /// @param names The names.
     void setKnownNames(std::set<std::string> names) { _knownNames = std::move(names); }
 
-    /// @return The names that earlier commands have defined.
-    [[nodiscard]] std::set<std::string> const& knownNames() const noexcept { return _knownNames; }
-
     [[nodiscard]] std::vector<core::tui::HighlightCategory> coloursOf(std::string_view text) override;
     [[nodiscard]] std::vector<LineMistake> mistakesIn(std::string const& text) override;
+
+    /// Enter always runs the line.
+    [[nodiscard]] bool isIncomplete(std::string const& /*text*/) override { return false; }
+
     [[nodiscard]] std::optional<std::string> describe(std::string const& text, TextPlace place) override;
 
     [[nodiscard]] bool canComplete() const override { return _completer != nullptr; }

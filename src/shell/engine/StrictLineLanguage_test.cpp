@@ -142,6 +142,7 @@ TEST_CASE("StrictLineLanguage: mistakes of a line", "[strict-line]")
 
     prompt.reader.seen.status = InputStatus::Incomplete;
     CHECK(prompt.language.mistakesIn("a bc").empty());
+    CHECK(prompt.language.isIncomplete("a bc"));
 }
 
 TEST_CASE("StrictLineLanguage: names in an expression", "[strict-line]")
