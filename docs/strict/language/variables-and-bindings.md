@@ -104,6 +104,11 @@ println (first, second, third, name, age)
 A value that nothing uses is an error, so that a forgotten step is noticed. `ignore (f x)` drops it on purpose. That
 is also the only way to drop a `result`; `let _ = …` is not enough for one.
 
+A name that nothing uses is a warning: `'total' is never used`. This holds for names inside of functions, for
+`private` definitions, and for values at the top level of a script. Parameters, functions of a script, `let use` and
+`let export` are not reported, nor is a name that starts with `_`, such as `_total`. If the file has errors, these
+warnings are left out.
+
 ## Properties
 
 A property looks like a name, and runs a function each time it is read or written.
@@ -136,7 +141,7 @@ println celsius
 
 `let export NAME = value` defines a name and sets the environment variable for all programs that start later. The
 value is a text, a truth value or a number. After `let export mut NAME = …`, each `NAME <- …` sets the variable
-again. It is not available in modules.
+again. In a module, `let export` is an error.
 
 <!-- endo-no-check -->
 ```endo

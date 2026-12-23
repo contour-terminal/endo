@@ -99,8 +99,9 @@ value is put in: see [Texts](type-system.md#texts).
 `lazy`, `let`, `manual`, `match`, `mut`, `of`, `private`, `rec`, `ref`, `return`, `seq`, `then`, `true`, `try`,
 `type`, `unreachable`, `use`, `when`, `while`, `with`, `yield`
 
-These have a meaning only in certain places, and can be names elsewhere: `assert`, `assume`, `because`, `decreases`,
-`ensures`, `invariant`, `requires`, `result`, `self`, `uses`, `where`. To avoid confusion, choose other names.
+None of them can be the name of something. These have a meaning only in certain places, and can be names elsewhere:
+`assert`, `assume`, `because`, `decreases`, `ensures`, `invariant`, `requires`, `result`, `self`, `uses`, `where`.
+To avoid confusion, choose other names.
 
 ## Operators
 
