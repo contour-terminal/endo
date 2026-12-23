@@ -11,6 +11,8 @@ add_library(endo-frontend STATIC
     catalogue/LibraryFile.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
+    check/Checker.hpp
+    check/Checker.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
     check/CommandPlaces.hpp
@@ -69,6 +71,8 @@ add_library(endo-frontend STATIC
     check/NameReporter.cpp
     check/NameTable.hpp
     check/NameTable.cpp
+    check/NotChecked.hpp
+    check/NotChecked.cpp
     check/NotLowered.hpp
     check/NumberText.hpp
     check/NumberText.cpp
@@ -164,6 +168,7 @@ if(ENDO_TESTING)
         Diagnostic_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
+        check/Checker_test.cpp
         check/ClosestName_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
