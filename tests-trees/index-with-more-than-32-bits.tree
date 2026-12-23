@@ -1,6 +1,6 @@
 ; The lowest 32 bits of the index are 0.
 ; expect-failure: test.endo index @2:1-2:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 i64)

@@ -1,6 +1,6 @@
 ; The place is that of the second one.
 ; expect-compile-error: not supported yet: a module that exports two bindings named 'x' @2:1-2:9
-(tree 2 "Twice.endo" module
+(tree 3 "Twice.endo" module
   (types
     (0 i64)
     (1 unit))

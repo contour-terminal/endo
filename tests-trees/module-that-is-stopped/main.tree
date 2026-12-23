@@ -1,6 +1,6 @@
 ; Imports it, but uses nothing of it.
 ; expect-refused: test.endo: the module 'Stopped' did not complete
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 str)

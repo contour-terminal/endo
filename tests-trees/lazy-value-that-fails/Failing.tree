@@ -1,5 +1,5 @@
 ; Its value cannot be computed.
-(tree 2 "Failing.endo" module
+(tree 3 "Failing.endo" module
   (types
     (0 i64)
     (1 (lazy 0))

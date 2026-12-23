@@ -1,7 +1,7 @@
 ; The body runs each time it is forced, as it never comes to its end.
 ; expect-failure: Failing.endo divisionByZero @6:1-6:9
 ; expect: run
-(tree 2 "first.endo" script
+(tree 3 "first.endo" script
   (types
     (0 unit)
     (1 i64)

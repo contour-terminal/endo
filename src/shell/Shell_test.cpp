@@ -161,6 +161,19 @@ TEST_CASE("shell.outcome.signal_recorded")
     CHECK_FALSE(outcome.stopped);
 }
 
+TEST_CASE("shell.pipeline.last_program_cannot_start")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_pipeline" };
+    std::ofstream { directory / "script" } << "#!/nonexistent/interpreter\n";
+    std::filesystem::permissions(directory / "script", std::filesystem::perms::owner_all);
+
+    TestShell shell;
+    CHECK(shell(std::format("sh -c 'exit 0' | {}/script", directory.string())).exitCode == 1);
+    // Nothing of that pipeline is left for the next one.
+    CHECK(shell("sh -c 'echo next' | sort").exitCode == 0);
+    CHECK(shell.output().contains("next"));
+}
+
 TEST_CASE("shell.outcome.exit_139_is_not_a_crash")
 {
     TestShell shell;

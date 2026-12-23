@@ -1,0 +1,1 @@
+let upper (file: str) = & cat (file) | (toUpper) | sort

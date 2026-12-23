@@ -1,0 +1,2 @@
+uses process, env
+let export VERSION = (& git describe)?

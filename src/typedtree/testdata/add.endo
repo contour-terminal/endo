@@ -1,0 +1,2 @@
+uses process
+& git add --verbose *.cpp

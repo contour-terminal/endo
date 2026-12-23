@@ -160,6 +160,9 @@ class Facts
     /// @return The declaration of a named type; null for other types and unknown names.
     [[nodiscard]] TypeDecl const* declarationOf(TypeId id) const;
 
+    /// @return Whether a type is the built-in record `Error`.
+    [[nodiscard]] bool isBuiltinError(TypeId id) const;
+
     /// Takes the first parameters off a curried function type.
     /// @param type The function type.
     /// @param count The number of parameters.

@@ -1,6 +1,6 @@
 ; The type of a top-level value names the value and the place where it gets it.
 ; expect-compile-error: not supported yet: values of type FileHandle, such as the top-level value 'x' @1:1-1:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "builtin" "FileHandle"))
     (1 unit)

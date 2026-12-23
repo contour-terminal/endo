@@ -2,7 +2,7 @@
 ; interrupts: pressed
 ; expect: cleanup
 ; expect-cancelled: yes
-(tree 2 "Stopped.endo" module
+(tree 3 "Stopped.endo" module
   (types
     (0 unit)
     (1 bool)

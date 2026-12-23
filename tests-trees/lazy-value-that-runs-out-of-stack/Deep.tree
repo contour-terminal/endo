@@ -1,5 +1,5 @@
 ; Its value needs more stack than there is.
-(tree 2 "Deep.endo" module
+(tree 3 "Deep.endo" module
   (types
     (0 i64)
     (1 (fun 0 0))

@@ -14,7 +14,7 @@
 ; expect: 5
 ; expect: main
 ; expect: 0
-(tree 2 "main.endo" script
+(tree 3 "main.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

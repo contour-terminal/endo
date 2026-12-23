@@ -1,7 +1,7 @@
 ; A wrong proof: what happens shows that the check is gone.
 ; expect: 0
 ; proven: 0
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 u64)

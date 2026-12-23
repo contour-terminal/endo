@@ -2,7 +2,7 @@
 ; proven: 1
 ; expect-abandoned: null structure reference
 ; expect: 1
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 i64)

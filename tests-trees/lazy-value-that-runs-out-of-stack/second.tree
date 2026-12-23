@@ -1,6 +1,6 @@
 ; A trap in the body does not make the next program think that the body is still running.
 ; expect-abandoned: out of stack
-(tree 2 "second.endo" script
+(tree 3 "second.endo" script
   (types
     (0 unit)
     (1 i64)

@@ -7,7 +7,7 @@
 ; expect-error-output: test.endo:7:1: check failed during cleanup: divisionByZero
 ; expect-error-output: test.endo:7:1: check failed during cleanup: divisionByZero
 ; expect-failure: test.endo divisionByZero @7:1-7:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 i64)

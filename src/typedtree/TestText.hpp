@@ -18,8 +18,21 @@ namespace endo::typedtree::test
 {
 
 /// The trees in testdata/. Next to each stands the source it belongs to.
-constexpr auto GoldenFiles = std::to_array<std::string_view>(
-    { "inc", "Geometry", "shapes", "loops", "cleanup", "records", "gcd", "fizzbuzz" });
+constexpr auto GoldenFiles = std::to_array<std::string_view>({
+    "inc",
+    "Geometry",
+    "shapes",
+    "loops",
+    "cleanup",
+    "records",
+    "gcd",
+    "fizzbuzz",
+    "add",
+    "build",
+    "recent",
+    "version",
+    "upper",
+});
 
 /// @return The bytes of a file.
 inline std::string readFile(std::string const& path)
@@ -96,7 +109,7 @@ struct TextAround
     /// @return A script with a list of types and nothing else.
     [[nodiscard]] static std::string onlyTypes(std::string_view entries)
     {
-        return std::string { "(tree 2 \"t.endo\" script (types\n" }.append(entries).append(
+        return std::string { "(tree 3 \"t.endo\" script (types\n" }.append(entries).append(
             "\n) (uses) (main (notChecked) (cleanup)))");
     }
 
@@ -110,7 +123,7 @@ struct TextAround
   private:
     [[nodiscard]] std::string start() const
     {
-        return std::string { "(tree 2 \"t.endo\" script (types " }
+        return std::string { "(tree 3 \"t.endo\" script (types " }
             .append(types)
             .append(") (uses")
             .append(uses)

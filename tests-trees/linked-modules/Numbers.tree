@@ -1,6 +1,6 @@
 ; Exports values and functions. Runs once, before both files that import it.
 ; expect: Numbers
-(tree 2 "Numbers.endo" module
+(tree 3 "Numbers.endo" module
   (types
     (0 i64)
     (1 unit)

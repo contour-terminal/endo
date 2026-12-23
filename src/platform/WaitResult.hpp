@@ -11,6 +11,8 @@ struct WaitResult
     bool signaled = false; ///< Whether the process was terminated by a signal
     bool stopped = false;  ///< Whether the process was stopped (SIGTSTP/SIGSTOP)
     int signal = 0;        ///< Signal number if signaled or stopped is true
+    bool running = false;  ///< Whether nothing has changed yet; only with WaitFlag::NoHang. Any exit code is
+                           ///< possible, on Windows also -1, so none of them can say this.
 };
 
 } // namespace endo::platform
