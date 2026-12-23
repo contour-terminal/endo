@@ -147,6 +147,8 @@ add_library(endo-frontend STATIC
     prompt/PromptView.hpp
     prompt/PromptView.cpp
     prompt/PromptViewContents.hpp
+    prompt/SessionModules.hpp
+    prompt/SessionModules.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -262,6 +264,8 @@ if(ENDO_TESTING)
         prompt/PromptCheck_test.cpp
         prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
+        prompt/PromptTypes_test.cpp
+        prompt/TestFrontEnd.hpp
         prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp

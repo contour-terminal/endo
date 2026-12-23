@@ -24,6 +24,7 @@ struct CheckedPart
     /// What later commands can use, by the names of typedtree::exportNamesOf(). After an error it still has
     /// all names that the part would define, but without types. Never null.
     std::shared_ptr<ModuleInterface const> interface;
+    BroughtNames brought;                ///< What it imports and opens, also after an error.
     SessionUses uses;                    ///< What the tree holds on to.
     std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious.
 };
@@ -34,7 +35,9 @@ struct CheckedPart
 /// @param part What the part is, and the name of its tree.
 /// @param scope The names of earlier commands.
 /// @param catalogue The built-in functions and types.
-/// @param imported The modules that the part imports.
+/// @param imported The modules that the part imports. One that is missing there is no error here; its name
+/// then
+///                 stands for something that did not run.
 /// @return The tree, or why there is none.
 [[nodiscard]] CheckedPart checkPart(syntax::File file,
                                     std::string_view source,

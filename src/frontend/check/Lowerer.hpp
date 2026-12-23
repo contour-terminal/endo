@@ -47,11 +47,13 @@ class Lowerer
     /// @param imported The modules that the file imports; must outlive this object.
     /// @param diagnostics Receives what is not supported yet; must outlive this object.
     /// @param part See lower(); must outlive this object.
+    /// @param moduleName See lower().
     Lowerer(TypedFile const& file,
             Catalogue const& catalogue,
             ModuleExports const& imported,
             Diagnostics& diagnostics,
-            SessionPart const* part);
+            SessionPart const* part,
+            std::string moduleName);
 
     /// @return The tree; nothing if the file uses something that is not supported yet.
     [[nodiscard]] std::optional<typedtree::Tree> run() &&;

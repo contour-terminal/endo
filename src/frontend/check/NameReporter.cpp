@@ -402,8 +402,10 @@ void NameReporter::report(SourceRange range,
         return;
     switch (lookup.result)
     {
-        case LookupResult::Found:
-        case LookupResult::Lost: return;
+        case LookupResult::Found: return;
+        case LookupResult::Lost:
+            _lost.push_back({ .range = range, .name = joined(parts.first(lookup.used)) });
+            return;
         case LookupResult::Missing: reportMissing(range, parts, kinds, lookup); return;
         case LookupResult::Later:
             _errors.add(range,

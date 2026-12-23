@@ -5,6 +5,7 @@
 
 #include <frontend/check/DeclaredTypes.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Target.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
@@ -83,11 +84,12 @@ DeclaredRecord const* DeclaredTypes::findRecord(TypeName const& name) const
     return known == _records.end() ? nullptr : &known->second;
 }
 
-/// @return Whether it is a type of an earlier command that is not in scope any more. A value can still have
-/// it.
+/// @return Whether it is a type of an earlier command, or of a module that one has imported, that is not in
+/// scope any more. A value can still have it.
 bool DeclaredTypes::isHidden(TypeName const& name) const
 {
-    return _shown != nullptr && isSession(name.module) && !_shown->contains(name);
+    return _shown != nullptr && !name.module.empty() && name.module != BuiltinModule
+           && !_shown->contains(name);
 }
 
 std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::string_view const> fields,
