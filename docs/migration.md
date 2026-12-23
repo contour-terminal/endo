@@ -354,10 +354,11 @@ println (label 5)
 - An `i64` that gets too large, a negative exponent and `xs[i]` outside of the list end the program with a
   message, as a division by zero does. `checkedAdd` and its relatives give an option instead. `bigint` has no
   limit.
-- `-2 ** 2` is an error. Write `(-2) ** 2` or `-(2 ** 2)`.
+- `-2 ** 2` and `-x ** 2` are an error, since they can be read in two ways. Write `(-2) ** 2` or `-(2 ** 2)`.
 - `println 4.0` prints `4.0`, not `4`, also in `$"{x}"`. A text inside a record is printed with quotes, as inside
   a list before.
-- `[1, 2; 3]` is an error. Use either commas or semicolons in a list.
+- `[1, 2; 3]` is an error. Write `[1; 2; 3]`, or `[(1, 2); 3]` if the first element is a tuple. `[1, 2]` alone
+  stays a list of two numbers.
 
 ### Library
 
@@ -380,6 +381,8 @@ println (label 5)
 | `isReadable "file"`, also `isWritable` and `isExecutable` | they take the `mode` of a file that `ls` gives; for a path use `& test -r file` |
 
 `isReadable` with a path gave `true` even for a file that does not exist.
+
+`max`, `min` and `abs` are new. If a script has a function of its own for that, you can delete it.
 
 ### Functions
 
@@ -409,7 +412,8 @@ println (firstOf [1; 2])
   an option. Now you write `Some (…)` or `Ok (…)`, as in the example.
 - `return` is gone. The last expression is the result.
 - A name must be defined above its first use. A function that calls itself needs `let rec`.
-- `...rest` is the last parameter.
+- `...rest` must be the last parameter.
+- `ref` is a reserved word. Give a function, value or parameter of that name another one.
 - A function inside another one cannot change a `let mut` around it. Use a `ref`: `let total = ref 0`, then
   `total <- total.value + x`.
 - `exit` is allowed only at the top level of a script.
@@ -441,6 +445,9 @@ let update () =
   tuples and records. Use `sortBy`, as in `sortBy fst xs`.
 - A line with `|>` in the column of an `if` or `match` applies to all of it, see
   [above](#same-text-another-result). So do `&&` and `||`, which were an error there before.
+- A file from `let use` is closed at the end of its block. Giving it out of the block, for example as the result of
+  the function, is an error.
+- There are warnings for names that are never used, and for files that nobody closes. The program still runs.
 - Indentation uses spaces. A tab is an error.
 
 ### Effects
@@ -507,7 +514,7 @@ println (Helpers.shout "hello")
 ```
 
 - The types of an exported function must be written out. `let private` hides a definition from other files.
-- A module cannot have a `let export`.
+- A module cannot have a `let export`. Scripts and session files such as `init.endo` can.
 - A file cannot define a module with the name of one that it imports.
 
 A file sees only its own names, its imports and the library. It no longer sees what `init.endo` or the
