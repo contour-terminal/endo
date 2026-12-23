@@ -103,8 +103,8 @@ namespace
     /// A word of a command.
     struct WordPlace
     {
-        CommandPart part;  ///< What it is.
-        SourceRange start; ///< Where it starts.
+        CommandPart part = CommandPart::Argument; ///< What it is.
+        SourceRange start;                        ///< Where it starts.
     };
 
     /// @param command The command so far.
@@ -334,7 +334,8 @@ bool Parser::failForeignPart(CommandPart part, SourceRange const& start)
         return failInvalidToken();
     auto const source = _cursor.restOfLine(token.range);
     auto const argument = _cursor.restOfLine(start);
-    auto const offset = argument.size() - source.size();
+    // A string in the word can have begun on a line above. Then nothing is known about the word.
+    auto const offset = argument.size() - (start.line == token.range.line ? source.size() : 0);
     if (at(Token::DollarName) || at(Token::DollarBraceName))
         return failInvalidToken(variableHint(token, argument, offset, part, _layout.closer));
     if (at(Token::DollarRndOpen) || at(Token::Backtick))

@@ -459,6 +459,10 @@ TEST_CASE("Only the part of a word that needs quotes gets them", "[frontend][par
         { "& ls .../b\\ *c", "\"...\"/\"b \"*c" },
         { "& ls a\\ {1..3}", "\"a \"{1..3}" },
         { "& ls a\\ {...}", "\"a {...}\"" },
+        { "& ls a\\ {..b}", "\"a {..b}\"" },
+        { "& ls a\\ {b..}", "\"a {b..}\"" },
+        { "& ls a\\ [!b]", "\"a \"[!b]" },
+        { "(& rm a\\ b})", "\"a b}\"" },
         { "& ls a\\ \\~b*", "\"a ~b\"*" },
         { "& ls ~\\ x", "\"~ x\"" },
         { "& ls a\\ {b}", "\"a {b}\"" },
@@ -482,6 +486,7 @@ TEST_CASE("The hint for a word with a home directory in a value replaces it", "[
         { "& a X=/b\\ c:~/d", "write $\"X=/b c:{env \"HOME\" ?| \"default\"}/d\"" },
         { "& a X=~/b\\ *", "write $\"X={env \"HOME\" ?| \"default\"}/b \"*" },
         { "& a X=~bob/b\\ c", QuotePart },
+        { "& a X+=~/b\\ c", "write $\"X+={env \"HOME\" ?| \"default\"}/b c\"" },
         { "& a ~b\\ ob/$B/x",
           "write $\"~b ob/{B}/x\" for a value of this file, or $\"~b ob/{env \"B\" ?| \"default\"}/x\" for "
           "the environment" },
@@ -537,7 +542,7 @@ TEST_CASE("A reserved word is only the name of a variable of the environment", "
                                              "with",
                                              "while",
                                              "_") };
-    auto const value = "env \"" + name + "\" ?| \"default\"";
+    auto const value = "env \"" + name + R"(" ?| "default")";
     CAPTURE(name);
     // `end` is no word of the language.
     if (name != "end")
@@ -601,6 +606,8 @@ TEST_CASE("The hint for a variable covers the whole word", "[frontend][parser][c
         { "& a | (x)$DIR", "$\"…{}…\"" },
         { "& a $DIR\" old", "$\"…{}…\"" },
         { "& a $DIR$(x)", "$\"…{}…\"" },
+        { "& a ~bob$DIR", "$\"…{}…\"" },
+        { "& a \"b\nc\"$DIR", "$\"…{}…\"" },
         { "& a ~+/$DIR", "$\"…{}…\"" },
     }));
     auto const with = [&](std::string_view value) {
@@ -608,7 +615,7 @@ TEST_CASE("The hint for a variable covers the whole word", "[frontend][parser][c
         return result.replace(result.find("{}"), 2, value);
     };
     auto const hint = "write " + with("{DIR}") + " for a value of this file, or "
-                      + with("{env \"DIR\" ?| \"default\"}") + " for the environment";
+                      + with(R"({env "DIR" ?| "default"})") + " for the environment";
     if (!source.contains("~+"))
         checkAdvice({ .source = source, .hint = hint });
     CHECK(brokenHints(parsed(source)).empty());
@@ -617,7 +624,7 @@ TEST_CASE("The hint for a variable covers the whole word", "[frontend][parser][c
 TEST_CASE("Only an argument of its own is said to be passed as one", "[frontend][parser][command]")
 {
     constexpr auto Variable = std::string_view {
-        "write (B) for a value of this file, or (env \"B\" ?| \"default\") for the environment"
+        R"(write (B) for a value of this file, or (env "B" ?| "default") for the environment)"
     };
     auto const noted = std::string { Variable } + " (passed as one argument)";
     checkAdvice({ .source = "& a $B", .hint = noted });
@@ -739,6 +746,7 @@ TEST_CASE("An apostrophe in a word", "[frontend][parser][command]")
         { "& a 'q r''s", Unclosed },
         { "& a 'b''s", Unclosed },
         { "& a b'", Unclosed },
+        { "& a 'bc\nd''s", Unclosed },
         { "& a \"b\"'s", Unclosed },
     })));
 }
