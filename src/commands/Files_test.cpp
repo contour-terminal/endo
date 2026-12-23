@@ -509,3 +509,26 @@ TEST_CASE("find selects entries of a tree", "[commands]")
     CHECK(empty.output.contains("/x/empty\n"));
     CHECK_FALSE(empty.output.contains("top.cpp"));
 }
+
+TEST_CASE("find -empty does not follow links", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const current = core::testing::ScopedWorkingDirectory { directory.path() };
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.createDirectories("emptydir").has_value());
+    REQUIRE(files.writeFile("nothing", "").has_value());
+    auto error = std::error_code {};
+    std::filesystem::create_directory_symlink("emptydir", "to-directory", error);
+    if (error)
+        SKIP("cannot create links here");
+    std::filesystem::create_symlink("nothing", "to-file", error);
+    REQUIRE_FALSE(error);
+    auto services = Services {};
+    services.fileSystem = &files;
+
+    auto const found = runWith(services, { "find", ".", "-empty" });
+    CHECK(found.output.contains("emptydir"));
+    CHECK(found.output.contains("nothing"));
+    CHECK_FALSE(found.output.contains("to-directory"));
+    CHECK_FALSE(found.output.contains("to-file"));
+}

@@ -142,9 +142,9 @@ namespace
                      CoreVM::FieldInfo const* pathField,
                      CoreVM::Runner* runner)
     {
-        auto file = TableFile { .target = textInSlot(record, 6),
-                                .isDirectory = record.getSlot(4) != 0,
-                                .isSymlink = record.getSlot(5) != 0 };
+        auto file = TableFile { .isDirectory = record.getSlot(4) != 0, .isSymlink = record.getSlot(5) != 0 };
+        if (file.isSymlink)
+            file.target = textInSlot(record, 6);
         // Looked up by name rather than by slot literal: reordering FileInfo's hidden fields would otherwise
         // retarget every hyperlink to whatever landed at that slot. A record built before FileInfo carried a
         // path has none in it.
@@ -191,7 +191,7 @@ bool isListOfRecords(CoreVM::TypedObject* obj, CoreVM::Runner* runner)
     return true;
 }
 
-Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner)
+Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner, FilePaths filePaths)
 {
     auto table = Table {};
     auto fields = std::vector<CoreVM::FieldInfo> {};
@@ -208,13 +208,15 @@ Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner)
             for (auto const& field: fields)
                 table.columns.push_back({ .name = field.name, .kind = kindOf(field, record, runner) });
             areFiles = record.type->id == CoreVM::BuiltinTypeId::FileInfo;
-            pathField = areFiles ? record.type->getFieldByName("path") : nullptr;
+            if (areFiles && filePaths == FilePaths::Read)
+                pathField = record.type->getFieldByName("path");
         }
 
         auto& row = table.rows.emplace_back();
         for (auto const& field: fields)
             row.cells.push_back(fieldValueToString(record.getSlot(field.offset), field, runner));
-        if (areFiles)
+        // A list can hold records of other types too, which have no such slots.
+        if (areFiles && record.type->id == CoreVM::BuiltinTypeId::FileInfo)
             row.file = fileOf(record, pathField, runner);
         cur = reinterpret_cast<CoreVM::TypedObject*>(cur->getSlot(1));
     }

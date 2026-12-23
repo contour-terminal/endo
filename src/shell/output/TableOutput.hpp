@@ -23,6 +23,11 @@ struct ListingSettings
     bool hyperlinks = true;     ///< Whether names are links.
 };
 
+/// @param output Where a table goes.
+/// @param settings What the user has chosen.
+/// @return Whether writeTable() makes links there. Only then does it need TableFile::path.
+[[nodiscard]] bool linksFiles(core::platform::NativeHandle output, ListingSettings const& settings);
+
 /// Writes a table.
 /// @param tty Tells how wide the terminal is.
 /// @param output Where to write to. Only a terminal gets borders, colors, icons and links.

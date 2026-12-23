@@ -85,11 +85,6 @@ namespace
             return true;
         // Size and time cost a system call each, so ask only if the expression needs them.
         auto const needsSize = expression->requiresSize() && entry.isRegularFile;
-        // Asked of the file system the command was given, and only if needed: it lists the directory.
-        auto const isEmptyDirectory = expression->requiresEmptiness() && entry.isDirectory && !entry.isSymlink
-                                      && files.listDirectory(entry.path)
-                                             .transform([](auto const& entries) { return entries.empty(); })
-                                             .value_or(false);
         return expression->evaluate(find::FindEntry {
             .path = entry.path,
             .filename = entry.path.filename().string(),
@@ -99,7 +94,13 @@ namespace
                          ? files.lastWriteTime(entry.path).value_or(std::filesystem::file_time_type {})
                          : std::filesystem::file_time_type {},
             .depth = entry.depth,
-            .isEmptyDirectory = isEmptyDirectory,
+            // Asked of the file system the command was given. The whole directory is listed: a walk could
+            // stop at the first entry, but would show one that cannot be read as empty.
+            .isEmptyDirectory = find::DirectoryEmptiness { [&files, &entry] {
+                return files.listDirectory(entry.path)
+                    .transform([](auto const& entries) { return entries.empty(); })
+                    .value_or(false);
+            } },
         });
     }
 } // namespace

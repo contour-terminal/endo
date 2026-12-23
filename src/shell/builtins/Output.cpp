@@ -209,10 +209,11 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
         auto* obj = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(rawVal));
         if (obj->type->id == CoreVM::BuiltinTypeId::List && isListOfRecords(obj, runner))
         {
-            writeTable(_tty,
-                       outputFd,
-                       tableOfRecords(obj, runner),
-                       { .icons = _lsIcons, .directorySlash = _lsDirectorySlash, .hyperlinks = _hyperlinks });
+            auto const settings = ListingSettings { .icons = _lsIcons,
+                                                    .directorySlash = _lsDirectorySlash,
+                                                    .hyperlinks = _hyperlinks };
+            auto const filePaths = linksFiles(outputFd, settings) ? FilePaths::Read : FilePaths::Skip;
+            writeTable(_tty, outputFd, tableOfRecords(obj, runner, filePaths), settings);
             return;
         }
     }
