@@ -146,6 +146,14 @@ TEST_CASE("Lowering: braces with a mistake")
     CHECK(twice.contains("4:7-13: "));
 }
 
+TEST_CASE("Lowering: classes of characters do not exist in commands")
+{
+    CHECK(mistakesIn("let f () = & git *[[:alpha:]]x").starts_with("1:19-30: "));
+    CHECK(mistakesIn("let f () = & git [^_[:digit:]]").starts_with("1:18-31: "));
+    CHECK(mistakesIn("let f () = & git {a,b[[:alpha:]]}").starts_with("1:22-33: "));
+    checkParts({ { .source = "let f () = & git [:a]*", .parts = { R"((pattern (string "[:a]*")))" } } });
+}
+
 TEST_CASE("Lowering: redirects")
 {
     checkParts({

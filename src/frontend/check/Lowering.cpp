@@ -14,7 +14,7 @@ std::optional<typedtree::Tree> lower(TypedFile const& file,
                                      ModuleExports const& imported,
                                      Diagnostics& diagnostics)
 {
-    if (!areBracesCorrect(file.resolved.file, diagnostics))
+    if (!areWordsCorrect(file.resolved.file, diagnostics))
         return std::nullopt;
     return Lowerer { file, catalogue, imported, diagnostics }.run();
 }

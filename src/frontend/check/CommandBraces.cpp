@@ -16,7 +16,7 @@ namespace endo::frontend
 
 namespace
 {
-    using Words = std::vector<std::string>;
+    using Words = std::vector<PiecedWord>;
 
     /// What stands directly in a pair of braces, not in others inside of it.
     struct Pair
@@ -86,8 +86,9 @@ namespace
             return std::unexpected { BraceMistake::TooManyWords };
         auto const step = first <= last ? int64_t { 1 } : int64_t { -1 };
         return std::views::iota(std::size_t { 0 }, static_cast<std::size_t>(distance) + 1)
-               | std::views::transform(
-                   [&](std::size_t index) { return write(first + (static_cast<int64_t>(index) * step)); })
+               | std::views::transform([&](std::size_t index) {
+                     return PiecedWord { write(first + (static_cast<int64_t>(index) * step)) };
+                 })
                | std::ranges::to<std::vector>();
     }
 
@@ -122,7 +123,12 @@ namespace
         void append(char character)
         {
             for (auto& word: _current)
-                word += character;
+            {
+                if (_isBehindBraces || word.empty())
+                    word.emplace_back();
+                word.back() += character;
+            }
+            _isBehindBraces = false;
         }
 
         /// Puts each of some words behind each word since the last comma.
@@ -131,6 +137,7 @@ namespace
         {
             if (_current.size() * words.size() > MostWords)
                 return false;
+            _isBehindBraces = true;
             if (_current.size() == 1 && _current.front().empty())
             {
                 _current = std::move(words);
@@ -140,7 +147,7 @@ namespace
             all.reserve(_current.size() * words.size());
             for (auto const& start: _current)
                 for (auto const& end: words)
-                    all.push_back(start + end);
+                    std::ranges::copy(end, std::back_inserter(all.emplace_back(start)));
             _current = std::move(all);
             return true;
         }
@@ -151,7 +158,7 @@ namespace
             if (_finished.size() + _current.size() > MostWords)
                 return false;
             std::ranges::move(_current, std::back_inserter(_finished));
-            _current = Words { std::string {} };
+            _current = Words(1);
             return true;
         }
 
@@ -159,8 +166,9 @@ namespace
 
       private:
         std::size_t _closer;
-        Words _finished;                     ///< The words of the alternatives so far.
-        Words _current = { std::string {} }; ///< Those of the current one.
+        Words _finished;              ///< The words of the alternatives so far.
+        Words _current = Words(1);    ///< Those of the current one.
+        bool _isBehindBraces = false; ///< Whether the next character starts a new piece.
     };
 } // namespace
 

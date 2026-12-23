@@ -137,7 +137,11 @@ These built-ins are new in the catalogue. **(call: all)**
 
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any number of
   directories, except those whose name starts with `.`, and follows no symbolic links. `\` makes the next character ordinary. **(call)**
-- `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set, as in POSIX.
+- Only a part of the path that is exactly `**` is recursive; one of three stars or more means the same as `*`. The checker
+  writes `**` only if the source has it in one piece and without quotes: `*{*,b}` becomes `*` and `*b`, and in
+  `*$"{x}"*` the last star becomes `***`, so that an empty `x` does not make `**` of it.
+- `[!…]` matches every character that is not in the set. `[^…]` means the same to a reader of the tree; the checker writes
+  `[!…]`. Classes such as `[[:alpha:]]` do not exist and are an error of the checker. A `]` directly behind `[` or `[!` belongs to the set, as in POSIX.
   A `[` without a `]` that closes it is an ordinary character. A range such as `[a-z]` goes by code point on every system.
 - Not a valid pattern: a reversed range such as `[9-0]`, since `& rm [!9-0]*` would take every file; on Windows also a drive
   behind the first part, as in `a/D:/*`. Nothing starts, and the result is an `Error` with code 1. **(call)**

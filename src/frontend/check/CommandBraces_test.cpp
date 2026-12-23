@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
 
@@ -24,7 +25,10 @@ namespace
                    : std::format("wrong at {}, {} long", words.error().offset, words.error().length);
     auto all = std::string {};
     for (auto const& word: *words)
-        all += (all.empty() ? "" : " ") + (word.empty() ? "-" : word);
+    {
+        auto const whole = word | std::views::join | std::ranges::to<std::string>();
+        all += (all.empty() ? "" : " ") + (whole.empty() ? "-" : whole);
+    }
     return all;
 }
 
@@ -74,6 +78,13 @@ TEST_CASE("CommandBraces: alternatives and ranges")
         CHECK(expanded(row.text) == row.words);
     }
     CHECK(expandBraces("{1..10000}")->size() == MostWords);
+}
+
+TEST_CASE("CommandBraces: the pieces of a word")
+{
+    auto const words = expandBraces("{a*{*,}*b,**}");
+    REQUIRE(words);
+    CHECK(*words == std::vector<PiecedWord> { { "a*", "*", "*b" }, { "a*", "*b" }, { "**" } });
 }
 
 TEST_CASE("CommandBraces: many braces in each other")

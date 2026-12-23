@@ -52,22 +52,34 @@ struct ExpandedWords
     std::vector<ExpandedWord> words;    ///< The arguments, at least one.
 };
 
+/// What can be wrong with a word.
+enum class WordFault : uint8_t
+{
+    Range,          ///< `{a..b}` with something else than two integers or two letters.
+    TooManyWords,   ///< Its braces make more than MostWords.
+    CharacterClass, ///< It has a class of characters, such as `[[:alpha:]]`; these do not exist.
+};
+
 /// What is wrong with a word, and where.
 struct WordError
 {
-    BraceMistake mistake {}; ///< What is wrong.
-    SourceRange range;       ///< The wrong braces, or the whole word if it makes too many.
+    WordFault fault {}; ///< What is wrong.
+    SourceRange range;  ///< The wrong part, or the whole word if it makes too many.
 };
 
 /// Expands the braces of a word and joins its texts.
+///
+/// In a pattern, `**` looks into folders in folders if it is all of a part of the path, and three stars or
+/// more mean the same as one. So only a `**` that stands in one piece in the source is written as such:
+/// other stars that come together become one, and those that a value could bring together become three.
 /// @param word An argument of the kind Word, the name of a program or a target. It must outlive the result.
 /// @return Its arguments.
 [[nodiscard]] std::expected<ExpandedWords, WordError> expandWord(syntax::CommandArgument const& word);
 
-/// Reports the mistakes in the braces of all commands of a file.
+/// Reports the mistakes in the words of all commands of a file that expandWord() finds.
 /// @param file The file.
 /// @param diagnostics Receives them.
 /// @return Whether there are none.
-[[nodiscard]] bool areBracesCorrect(syntax::File const& file, Diagnostics& diagnostics);
+[[nodiscard]] bool areWordsCorrect(syntax::File const& file, Diagnostics& diagnostics);
 
 } // namespace endo::frontend

@@ -484,7 +484,9 @@ becomes two redirects with the same range.
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any
   number of directories and follows no symbolic links. It does not match a directory whose name starts with `.`; to
   reach into one, a pattern needs a part for it that starts with an ordinary `.`. `\` makes the next character ordinary.
-- `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set. A
+- Only a part of the path that is exactly `**` matches directories in directories. A part of three stars or more means
+  the same as `*`.
+- `[!…]` matches every character that is not in the set, and `[^…]` means the same. A `]` directly behind `[` or `[!` belongs to the set. A
   `[` without a `]` that closes it is an ordinary character. A range such as `[a-z]` goes by code point on every
   system.
 - A pattern is not valid if it has a reversed range such as `[9-0]`, or, on Windows, a drive behind the first part,

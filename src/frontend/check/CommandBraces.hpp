@@ -29,9 +29,13 @@ struct BraceError
     std::size_t length = 0;  ///< For Range: how long they are, in bytes.
 };
 
+/// A word that braces make, in the pieces in which its text stands in the source; none of them is empty. What
+/// comes together only by braces is not one piece, such as the two stars of `*{*,b}`.
+using PiecedWord = std::vector<std::string>;
+
 /// Expands `{a,b}` and `{1..3}`, also in each other, in the order in which a shell does it.
 /// @param text Braces with all that is in them; what stands around them is kept in each word.
 /// @return The words.
-[[nodiscard]] std::expected<std::vector<std::string>, BraceError> expandBraces(std::string_view text);
+[[nodiscard]] std::expected<std::vector<PiecedWord>, BraceError> expandBraces(std::string_view text);
 
 } // namespace endo::frontend
