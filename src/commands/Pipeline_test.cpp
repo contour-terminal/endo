@@ -1010,7 +1010,7 @@ TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
                             -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
             if (++spawned > working)
                 return std::unexpected(core::platform::PlatformError::ExecFailed);
-            return core::platform::ProcessId { spawned };
+            return static_cast<core::platform::ProcessId>(spawned);
         });
         auto fixture = Fixture {};
         auto jobs = Jobs { manager, nullptr };
