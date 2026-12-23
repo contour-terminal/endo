@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -77,12 +78,15 @@ TEST_CASE("natives.Text.replace")
     CHECK(natives::replace("aa", "b", "aaaxaa") == "baxb");
     CHECK(natives::replace("a", "aa", "aa") == "aaaa");
     CHECK(natives::replace("", "b", "a") == "a");
+    auto const large = std::string(std::size_t { 1 } << 20, 'a');
+    CHECK(natives::replace("a", large, large) == std::nullopt);
 }
 
 TEST_CASE("natives.Text.lists")
 {
     CHECK(natives::split(",", ",a,,b") == Texts { "", "a", "", "b" });
     CHECK(natives::split(",", "") == Texts { "" });
+    CHECK(natives::split("aa", "aaa") == Texts { "", "a" });
     CHECK(natives::split("", "ae\u0301") == Texts { "a", "e\u0301" });
     CHECK(natives::split("", "").empty());
 
@@ -91,7 +95,8 @@ TEST_CASE("natives.Text.lists")
     CHECK(natives::lines("").empty());
 
     CHECK(natives::join(", ", Texts { "a", "", "b" }) == "a, , b");
-    CHECK(natives::join(", ", {}).empty());
+    CHECK(natives::join(", ", {}) == "");
+    CHECK(natives::join(std::string(std::size_t { 1 } << 20, 'a'), Texts(3000)) == std::nullopt);
 
     CHECK(natives::bytes("aä") == Numbers { 0x61, 0xC3, 0xA4 });
     CHECK(natives::codepoints("a\U0001F600") == Numbers { 0x61, 0x1F600 });
@@ -114,6 +119,7 @@ TEST_CASE("natives.Text.parseI64")
 {
     CHECK(natives::parseI64("-9223372036854775808") == std::numeric_limits<int64_t>::min());
     CHECK(natives::parseI64("007") == 7);
+    CHECK(natives::parseI64("-9223372036854775809").error() == "the number does not fit in an i64");
     CHECK(natives::parseI64("9223372036854775808").error() == "the number does not fit in an i64");
     for (std::string_view const text: { "", "-", "+1", " 1", "1 ", "1.0" })
     {
@@ -169,6 +175,7 @@ TEST_CASE("natives.Text.formatNumber")
     CHECK(natives::formatNumber("", 1234) == "1234");
     CHECK(natives::formatNumber("·_", -123456) == "-123·_456");
     CHECK(natives::formatNumber(",", 0) == "0");
+    CHECK(natives::formatNumber(",", std::numeric_limits<int64_t>::min()) == "-9,223,372,036,854,775,808");
 }
 
 TEST_CASE("natives.Text.charRange")

@@ -31,7 +31,7 @@ TEST_CASE("natives.Markdown.conversions")
              Row { .markdown = "**a** *b* `*c*` d",
                    .html = "<p><strong>a</strong> <em>b</em> <code>*c*</code> d</p>\n",
                    .text = "a b *c* d" },
-             Row { .markdown = "a ** b", .html = "<p>a ** b</p>\n", .text = "a ** b" },
+             Row { .markdown = "2 ** 3 * 4", .html = "<p>2 ** 3 * 4</p>\n", .text = "2 ** 3 * 4" },
              Row { .markdown = "<b>&\n\na", .html = "<p><b>&</p>\n<p>a</p>\n", .text = "<b>&\n\na" },
              Row { .markdown = "", .html = "", .text = "" },
          })
@@ -47,4 +47,6 @@ TEST_CASE("natives.Markdown.render")
     CHECK(natives::renderMarkdown("# *a*", natives::Colors::No) == "# *a*\n");
     CHECK(natives::renderMarkdown("- *a*\n\n```\n*b*\n```", natives::Colors::Yes)
           == "\u2022 \033[3ma\033[23m\n\n\033[36m*b*\n\033[39m");
+    CHECK(natives::renderMarkdown("### a **b** c", natives::Colors::Yes)
+          == "\033[1ma \033[1mb\033[22m\033[1m c\033[22m\n");
 }

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <runtime/natives/Paths.hpp>
-#include <runtime/natives/Text.hpp>
 
 namespace endo::runtime::natives
 {
 
 namespace
 {
+    /// The length of `C:`. A server is longer.
+    constexpr auto DriveSize = std::size_t { 2 };
+
     /// The characters that separate the parts of a path.
     std::string_view separatorsOf(PathStyle style)
     {
@@ -28,7 +31,7 @@ namespace
     /// A path in its three pieces.
     struct Pieces
     {
-        std::string_view device; ///< On Windows `C:` or `\\server`, if there.
+        std::string_view device; ///< On Windows `C:` or `\\server\share`, if there.
         std::string_view root;   ///< The separators behind that.
         std::string_view parts;  ///< The rest, which does not start with a separator.
     };
@@ -36,7 +39,7 @@ namespace
     /// Whether @p device is a server and not a drive.
     bool isServer(std::string_view device)
     {
-        return !device.empty() && !device.ends_with(':');
+        return device.size() > DriveSize;
     }
 
     /// Where the first of @p characters is in @p text, or its size.
@@ -51,16 +54,50 @@ namespace
         auto deviceSize = std::size_t { 0 };
         if (style == PathStyle::Windows)
         {
-            if (path.size() >= 2 && isDriveLetter(path[0]) && path[1] == ':')
-                deviceSize = 2;
+            if (path.size() >= DriveSize && isDriveLetter(path[0]) && path[1] == ':')
+            {
+                deviceSize = DriveSize;
+            }
             else if (path.find_first_not_of(separators) == 2)
+            {
+                // The share belongs to the server, and so does the drive in `\\?\C:`.
                 deviceSize = findOrSize(path, separators, 2);
+                auto const share = path.find_first_not_of(separators, deviceSize);
+                if (share != std::string_view::npos)
+                    deviceSize = findOrSize(path, separators, share);
+            }
         }
         auto const behind = path.substr(deviceSize);
         auto const rootSize = std::min(behind.find_first_not_of(separators), behind.size());
         return Pieces { .device = path.substr(0, deviceSize),
                         .root = behind.substr(0, rootSize),
                         .parts = behind.substr(rootSize) };
+    }
+
+    /// The parts of @p text that are not empty.
+    std::vector<std::string_view> partsOf(PathStyle style, std::string_view text)
+    {
+        auto parts = std::vector<std::string_view> {};
+        while (!text.empty())
+        {
+            auto const part = text.substr(0, findOrSize(text, separatorsOf(style)));
+            text.remove_prefix(std::min(part.size() + 1, text.size()));
+            if (!part.empty())
+                parts.push_back(part);
+        }
+        return parts;
+    }
+
+    /// Appends @p parts to @p path, with separators between them.
+    void appendParts(PathStyle style, std::string& path, std::span<std::string_view const> parts)
+    {
+        auto separator = std::string_view {};
+        for (auto const& part: parts)
+        {
+            path += separator;
+            path += part;
+            separator = pathSeparator(style);
+        }
     }
 
     /// @p text without the separators at its end.
@@ -78,8 +115,11 @@ std::string pathJoin(PathStyle style, std::string_view first, std::string_view s
     if (first.empty() || !pieces.device.empty() || pathIsAbsolute(style, second))
         return std::string { second };
     // On Windows, a path from the root without a drive is on the drive of the first one.
-    auto result = std::string { pieces.root.empty() ? first : piecesOf(style, first).device };
-    if (pieces.root.empty() && !separatorsOf(style).contains(result.back()))
+    auto const device = piecesOf(style, first).device;
+    auto result = std::string { pieces.root.empty() ? first : device };
+    // `C:` is the current directory on this drive, and `C:\` would be its root.
+    auto const isOnlyDrive = first == device && !isServer(device);
+    if (pieces.root.empty() && !isOnlyDrive && !separatorsOf(style).contains(result.back()))
         result += pathSeparator(style);
     result += second;
     return result;
@@ -107,32 +147,33 @@ std::string pathNormalize(PathStyle style, std::string_view path)
 {
     if (path.empty())
         return {};
-    auto const separators = separatorsOf(style);
     auto const pieces = piecesOf(style, path);
-    auto kept = std::vector<std::string> {};
-    auto rest = pieces.parts;
-    while (!rest.empty())
+    auto kept = std::vector<std::string_view> {};
+    for (auto const& part: partsOf(style, pieces.parts))
     {
-        auto const part = rest.substr(0, findOrSize(rest, separators));
-        rest.remove_prefix(std::min(part.size() + 1, rest.size()));
-        if (part.empty() || part == ".")
+        if (part == ".")
             continue;
         if (part != "..")
-            kept.emplace_back(part);
+            kept.push_back(part);
         else if (!kept.empty() && kept.back() != "..")
             kept.pop_back();
         else if (pieces.root.empty())
-            kept.emplace_back(part);
+            kept.push_back(part);
     }
 
     auto const separator = pathSeparator(style);
-    auto result = std::string { pieces.device };
-    std::ranges::replace(result, '/', separator.front());
+    auto result = std::string {};
+    if (isServer(pieces.device))
+        result.append(separator).append(separator);
+    appendParts(style, result, partsOf(style, pieces.device));
     if (!pieces.root.empty())
         result += separator;
-    result += join(separator, kept);
-    if (!kept.empty() && separators.contains(path.back()))
+    appendParts(style, result, kept);
+    if (!kept.empty() && separatorsOf(style).contains(path.back()))
         result += separator;
+    // `a\..\C:\b` must not become an absolute path.
+    if (pieces.device.empty() && !piecesOf(style, result).device.empty())
+        result.insert(0, std::string { "." }.append(separator));
     return result.empty() ? "." : result;
 }
 

@@ -42,6 +42,11 @@ TEST_CASE("natives.Paths.join")
              JoinRow { .style = PathStyle::Windows, .first = "a", .second = "b", .expected = "a\\b" },
              JoinRow { .style = PathStyle::Windows, .first = "C:\\a", .second = "D:b", .expected = "D:b" },
              JoinRow { .style = PathStyle::Windows, .first = "C:\\a", .second = "\\b", .expected = "C:\\b" },
+             JoinRow { .style = PathStyle::Windows,
+                       .first = R"(\\server\share\a)",
+                       .second = "\\b",
+                       .expected = R"(\\server\share\b)" },
+             JoinRow { .style = PathStyle::Windows, .first = "C:", .second = "b", .expected = "C:b" },
          })
     {
         INFO(first << " and " << second);
@@ -62,7 +67,9 @@ TEST_CASE("natives.Paths.dirname")
              Row { .path = "/", .expected = "/" },
              Row { .style = PathStyle::Windows, .path = "C:\\a/b", .expected = "C:\\a" },
              Row { .style = PathStyle::Windows, .path = "C:\\a", .expected = "C:\\" },
-             Row { .style = PathStyle::Windows, .path = R"(\\server\a)", .expected = R"(\\server\)" },
+             Row { .style = PathStyle::Windows,
+                   .path = R"(\\server\share\a)",
+                   .expected = R"(\\server\share\)" },
          })
     {
         INFO(path);
@@ -99,7 +106,10 @@ TEST_CASE("natives.Paths.normalize")
              Row { .path = "", .expected = "" },
              Row { .path = "/", .expected = "/" },
              Row { .style = PathStyle::Windows, .path = "C:/a/../b/", .expected = "C:\\b\\" },
-             Row { .style = PathStyle::Windows, .path = "//server/a/../b", .expected = R"(\\server\b)" },
+             Row { .style = PathStyle::Windows,
+                   .path = "//server/share/../a",
+                   .expected = R"(\\server\share\a)" },
+             Row { .style = PathStyle::Windows, .path = "a/../C:/b", .expected = R"(.\C:\b)" },
          })
     {
         INFO(path);

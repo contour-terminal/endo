@@ -70,6 +70,8 @@ TEST_CASE("natives.Json.errors")
              Row { .path = ".a", .json = "1\0"sv, .expected = "the text is not JSON, as byte 2 shows" },
              Row {
                  .path = ".a", .json = R"(["\ud800"])", .expected = "the text is not JSON, as byte 9 shows" },
+             Row {
+                 .path = ".a", .json = R"(["\udc00"])", .expected = "the text is not JSON, as byte 8 shows" },
              Row { .path = ".a",
                    .json = "[1e309]",
                    .expected = "the text has a number too large for an f64, before byte 6" },

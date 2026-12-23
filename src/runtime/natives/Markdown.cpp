@@ -29,6 +29,7 @@ namespace
     {
         std::string_view open;
         std::string_view close;
+        std::string_view restore; ///< Of a line: turns its style on again behind an element within it.
     };
 
     /// Something that Markdown can express.
@@ -43,13 +44,14 @@ namespace
     constexpr auto LineElements = std::array {
         Element { .sign = "### ",
                   .html = { .open = "<h3>", .close = "</h3>" },
-                  .terminal = { .open = "\033[1m", .close = "\033[22m" } },
+                  .terminal = { .open = "\033[1m", .close = "\033[22m", .restore = "\033[1m" } },
         Element { .sign = "## ",
                   .html = { .open = "<h2>", .close = "</h2>" },
-                  .terminal = { .open = "\033[1;34m", .close = "\033[22;39m" } },
-        Element { .sign = "# ",
-                  .html = { .open = "<h1>", .close = "</h1>" },
-                  .terminal = { .open = "\033[1;4;34m", .close = "\033[22;24;39m" } },
+                  .terminal = { .open = "\033[1;34m", .close = "\033[22;39m", .restore = "\033[1;34m" } },
+        Element {
+            .sign = "# ",
+            .html = { .open = "<h1>", .close = "</h1>" },
+            .terminal = { .open = "\033[1;4;34m", .close = "\033[22;24;39m", .restore = "\033[1;4;34m" } },
         Element { .sign = "> ",
                   .html = { .open = "<blockquote>", .close = "</blockquote>" },
                   .terminal = { .open = "\033[90m\u2502\033[39m ", .close = "" } },
@@ -94,7 +96,8 @@ namespace
     }
 
     /// Converts bold, italic and code. They are not looked for within each other.
-    std::string convertInline(std::string_view line, Format format)
+    /// @p restore is what to put behind each of them.
+    std::string convertInline(std::string_view line, Format format, std::string_view restore)
     {
         constexpr auto Signs = std::string_view { "`*" };
         auto result = std::string {};
@@ -106,27 +109,23 @@ namespace
             if (line.empty())
                 break;
 
-            // Where the content of an element at the start of the line ends; there has to be some content.
-            auto const contentEnd = [line](Element const& element) {
-                return line.starts_with(element.sign) ? line.find(element.sign, element.sign.size() + 1)
-                                                      : std::string_view::npos;
-            };
             auto const elements = std::span { InlineElements };
-            auto const found = std::ranges::find_if(elements, [&](Element const& element) {
-                return contentEnd(element) != std::string_view::npos;
-            });
-            if (found == elements.end())
+            auto const& element = *std::ranges::find_if(
+                elements, [line](Element const& candidate) { return line.starts_with(candidate.sign); });
+            // There has to be some content between the two signs.
+            auto const end = line.find(element.sign, element.sign.size() + 1);
+            if (end == std::string_view::npos)
             {
-                result += line.front();
-                line.remove_prefix(1);
+                result += element.sign;
+                line.remove_prefix(element.sign.size());
                 continue;
             }
-            auto const end = contentEnd(*found);
-            auto const [open, close] = tagsOf(*found, format);
-            result += open;
-            result += line.substr(found->sign.size(), end - found->sign.size());
-            result += close;
-            line.remove_prefix(end + found->sign.size());
+            auto const tags = tagsOf(element, format);
+            result += tags.open;
+            result += line.substr(element.sign.size(), end - element.sign.size());
+            result += tags.close;
+            result += restore;
+            line.remove_prefix(end + element.sign.size());
         }
         return result;
     }
@@ -141,17 +140,19 @@ namespace
         auto const& element = *std::ranges::find_if(
             elements, [line](Element const& candidate) { return line.starts_with(candidate.sign); });
         auto const content = line.substr(element.sign.size());
-        auto const [open, close] = tagsOf(element, format);
+        auto const [open, close, restore] = tagsOf(element, format);
         // HTML has formatting only within paragraphs.
         auto const isPlain = format == Format::Html && !element.sign.empty();
-        return std::format(
-            "{}{}{}\n", open, isPlain ? std::string { content } : convertInline(content, format), close);
+        return std::format("{}{}{}\n",
+                           open,
+                           isPlain ? std::string { content } : convertInline(content, format, restore),
+                           close);
     }
 
     /// Converts a whole text. Each of its lines ends with a line feed.
     std::string convert(std::string_view markdown, Format format)
     {
-        auto const [open, close] = tagsOf(CodeBlock, format);
+        auto const [open, close, restore] = tagsOf(CodeBlock, format);
         auto result = std::string {};
         auto isInBlock = false;
         for (auto const& line: lines(markdown))
