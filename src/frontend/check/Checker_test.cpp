@@ -51,6 +51,11 @@ class Workspace
         return _checker.check(_files.readFile(path).value(), path);
     }
 
+    [[nodiscard]] ExaminedFile examine(std::string const& path)
+    {
+        return _checker.examine(_files.readFile(path).value(), path);
+    }
+
     [[nodiscard]] Checker const& checker() const noexcept { return _checker; }
 
   private:
@@ -451,6 +456,76 @@ TEST_CASE("Checker: resources that the program closes itself")
     REQUIRE(result.manualResources.size() == 1);
     CHECK(result.manualResources.front().line == 2);
     CHECK(result.manualResources.front().column == 5);
+}
+
+TEST_CASE("Checker: a file is examined without lowering")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Lib\nimport Mid\nlet x = Lib.good\nlet y: i64 = \"a\"\n" },
+        { .path = "/Mid.endo", .content = "import Lib\nlet n = Lib.good\n" },
+        { .path = "/Lib.endo", .content = "let good = 1\nlet wrong: i64 = \"a\"\n" },
+    } };
+    auto const linesOf = [](std::vector<Diagnostic> const& diagnostics) {
+        return diagnostics | std::views::transform([](Diagnostic const& each) { return each.range.line; })
+               | std::ranges::to<std::vector>();
+    };
+    auto const typeOfX = [](ExaminedFile const& file) {
+        auto const type = file.typed.exports.find("x");
+        return type == file.typed.exports.end() ? std::string {} : toString(type->second);
+    };
+    auto const checkModules = [&](ExaminedFile const& file) {
+        REQUIRE(file.modules.modules.size() == 2);
+        CHECK(file.imported.size() == 2);
+        CHECK(file.faultyModules == std::vector<std::string> { "/Lib.endo" });
+        auto const& lib = file.modules.modules.front();
+        CHECK(lib.path == "/Lib.endo");
+        CHECK(lib.source.starts_with("let good"));
+        CHECK(lib.file.statements.size() == 2);
+        auto const found = lib.diagnostics.all() | std::ranges::to<std::vector>();
+        CHECK(linesOf(found) == std::vector<uint32_t> { 2 });
+        CHECK(file.modules.modules.back().file.statements.size() == 2);
+        CHECK(file.modules.modules.back().diagnostics.all().empty());
+    };
+
+    auto const first = workspace.examine("/a.endo");
+    CHECK(linesOf(first.diagnostics) == std::vector<uint32_t> { 4 });
+    CHECK(first.name == "/a.endo");
+    CHECK(first.typed.resolved.file.statements.size() == 4);
+    CHECK(typeOfX(first) == "i64");
+    checkModules(first);
+    CHECK(workspace.checker().checkedModules() == 2);
+
+    // Only the file has changed, and only that is checked.
+    workspace.write("/a.endo", "import Lib\nimport Mid\nlet x = \"b\"\nlet z = (\n");
+    auto const second = workspace.examine("/a.endo");
+    CHECK(linesOf(second.diagnostics).size() == 1);
+    CHECK(typeOfX(second) == "str");
+    checkModules(second);
+    CHECK(workspace.checker().checkedModules() == 2);
+    CHECK(first.imported == second.imported);
+
+    // One module has changed, and what imports it is checked again too.
+    workspace.write("/Lib.endo", "let good = 2\n");
+    CHECK(workspace.examine("/a.endo").faultyModules.empty());
+    CHECK(workspace.checker().checkedModules() == 4);
+}
+
+TEST_CASE("Checker: to examine a file changes nothing for the results")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Lib\nimport Bad\nprintln Lib.n\n" },
+        { .path = "/b.endo", .content = "import Lib\nprintln Lib.n\n" },
+        { .path = "/Lib.endo", .content = "let n = 1\n" },
+        { .path = "/Bad.endo", .content = "let n: i64 = \"a\"\n" },
+    } };
+    CHECK(workspace.examine("/a.endo").faultyModules.size() == 1);
+    CHECK(summaryOf(workspace.check("/b.endo")) == "/b.endo tree\n/Lib.endo tree\n");
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo\n/Bad.endo\n  1: expected i64, got str\n");
+    // Each was examined, and checked once more for its tree; nothing after that.
+    CHECK(workspace.checker().checkedModules() == 4);
+    CHECK(workspace.examine("/a.endo").faultyModules.size() == 1);
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo again\n");
+    CHECK(workspace.checker().checkedModules() == 4);
 }
 
 TEST_CASE("Checker: every program of the corpus")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <ranges>
 #include <string_view>
 #include <tuple>
@@ -22,10 +23,8 @@ namespace endo::frontend
 namespace
 {
     /// @param source The text of a file.
-    /// @param file Its name.
-    /// @return The error for the first byte that is no UTF-8; none if there is no such byte. Nothing else is
-    ///         worth reporting then, since the file can be of any kind.
-    [[nodiscard]] std::vector<Diagnostic> encodingErrors(std::string_view source, std::string const& file)
+    /// @return The place of the first byte that is no UTF-8; nothing if there is none.
+    [[nodiscard]] std::optional<SourceRange> findWrongByte(std::string_view source)
     {
         auto rest = source;
         if (rest.starts_with(ByteOrderMark))
@@ -36,12 +35,8 @@ namespace
         {
             auto const character = firstCharacterOf(rest);
             if (character.value == ReplacementCharacter && character.length == 1)
-                return {
-                    { .severity = Severity::Error,
-                      .message = "this is not valid UTF-8",
-                      .file = file,
-                      .range = { .line = line, .column = column, .endLine = line, .endColumn = column + 1 },
-                      .hint = "save the file as UTF-8" }
+                return SourceRange {
+                    .line = line, .column = column, .endLine = line, .endColumn = column + 1
                 };
             rest.remove_prefix(character.length);
             ++column;
@@ -51,7 +46,13 @@ namespace
                 column = 1;
             }
         }
-        return {};
+        return std::nullopt;
+    }
+
+    /// @return A copy of what was reported.
+    [[nodiscard]] std::vector<Diagnostic> listOf(Diagnostics const& diagnostics)
+    {
+        return diagnostics.all() | std::ranges::to<std::vector>();
     }
 
     /// @return Whether there is an error among diagnostics.
@@ -106,30 +107,63 @@ Checker::~Checker()
 
 std::vector<CheckResult> Checker::check(std::string source, std::filesystem::path const& path)
 {
-    auto result = resultFor(pathForMessage(path), {}, std::move(source));
     auto ofModules = std::vector<CheckResult> {};
-    result.diagnostics = encodingErrors(result.source, result.file);
-    if (result.diagnostics.empty())
-    {
-        auto diagnostics = Diagnostics { result.file };
-        auto file = syntax::parse(result.source, result.file, diagnostics);
-        auto graph = loadImports(file, path, _modules, diagnostics);
-        auto modules = std::vector<ProgramModule> {};
-        for (auto& module: graph.modules)
-        {
-            auto checked = checkModule(std::move(module), modules, ofModules);
-            modules.push_back(std::move(checked));
-        }
-        runSteps(std::move(file),
-                 fileKindOf(path),
-                 importsOf(graph.imports, modules),
-                 std::move(diagnostics),
-                 result);
-    }
+    auto file =
+        examineWith(std::move(source),
+                    path,
+                    [&](ImportedModule const& module, TypedFile const& typed, Imports const& imports) {
+                        auto result = resultFor(typed.resolved.file.name, module.name, module.source);
+                        result.diagnostics = listOf(module.diagnostics);
+                        result.faultyModules.assign(imports.faulty.begin(), imports.faulty.end());
+                        complete(result, typed, imports.exports);
+                        auto const isFaulty = haveErrors(result.diagnostics);
+
+                        auto news = remember(module.path, result);
+                        if (result.reported == Reported::Again)
+                            result.diagnostics = std::move(news);
+                        if (result.reported == Reported::First || !result.diagnostics.empty())
+                            ofModules.push_back(std::move(result));
+                        return isFaulty;
+                    });
+
+    auto result = resultFor(std::move(file.name), {}, std::move(file.source));
+    result.diagnostics = std::move(file.diagnostics);
+    result.faultyModules = std::move(file.faultyModules);
+    complete(result, file.typed, file.imported);
     // All diagnostics stay: this file was asked for.
     std::ignore = remember(path.empty() ? path : _modules.canonical(path), result);
     ofModules.insert(ofModules.begin(), std::move(result));
     return ofModules;
+}
+
+ExaminedFile Checker::examine(std::string source, std::filesystem::path const& path)
+{
+    return examineWith(std::move(source), path, {});
+}
+
+ExaminedFile Checker::examineWith(std::string source,
+                                  std::filesystem::path const& path,
+                                  ModuleVisitor const& visit)
+{
+    auto const name = pathForMessage(path);
+    auto diagnostics = Diagnostics { name };
+    auto file = syntax::parse(source, name, diagnostics);
+    auto graph = loadImports(file, path, _modules, diagnostics);
+    auto modules = std::vector<ProgramModule> {};
+    for (auto& module: graph.modules)
+    {
+        auto checked = checkModule(module, modules, visit);
+        modules.push_back(std::move(checked));
+    }
+    auto imports = importsOf(graph.imports, modules);
+    auto typed = runSteps(std::move(file), source, fileKindOf(path), imports.exports, diagnostics);
+    return { .name = name,
+             .source = std::move(source),
+             .typed = std::move(typed),
+             .imported = std::move(imports.exports),
+             .modules = std::move(graph),
+             .diagnostics = listOf(diagnostics),
+             .faultyModules = imports.faulty | std::ranges::to<std::vector>() };
 }
 
 Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<ProgramModule> const& modules)
@@ -146,27 +180,32 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
 }
 
 TypedFile Checker::runSteps(syntax::File file,
+                            std::string_view source,
                             typedtree::FileKind kind,
-                            Imports const& imports,
-                            Diagnostics diagnostics,
-                            CheckResult& result) const
+                            ModuleExports const& imported,
+                            Diagnostics& diagnostics) const
 {
-    result.notChecked = findNotChecked(file, kind);
-    result.manualResources = findManualResources(file);
-    result.faultyModules.assign(imports.faulty.begin(), imports.faulty.end());
-
-    auto names = resolve(std::move(file), kind, _catalogue, imports.exports, diagnostics);
-    auto typed = infer(std::move(names), _catalogue, imports.exports, diagnostics);
+    auto const name = file.name;
+    auto names = resolve(std::move(file), kind, _catalogue, imported, diagnostics);
+    auto typed = infer(std::move(names), _catalogue, imported, diagnostics);
     checkExhaustiveness(typed, diagnostics);
     checkRules(typed, _catalogue, diagnostics);
-    result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
-    if (result.isCorrect())
-        addTree(typed, imports.exports, result);
+    if (auto const place = findWrongByte(source))
+    {
+        // Nothing else is worth reporting, since the file can be of any kind.
+        diagnostics = Diagnostics { name };
+        diagnostics.error(*place, "this is not valid UTF-8", "save the file as UTF-8");
+    }
     return typed;
 }
 
-void Checker::addTree(TypedFile const& file, ModuleExports const& imported, CheckResult& result) const
+void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const
 {
+    result.notChecked = findNotChecked(file.resolved.file, file.resolved.kind);
+    result.manualResources = findManualResources(file.resolved.file);
+    if (!result.isCorrect())
+        return;
+
     auto diagnostics = Diagnostics { result.file };
     result.tree = lower(file, _catalogue, imported, diagnostics);
     for (auto const& diagnostic: diagnostics.all())
@@ -182,56 +221,62 @@ void Checker::addTree(TypedFile const& file, ModuleExports const& imported, Chec
     assert(!result.tree || typedtree::validate(*result.tree).empty());
 }
 
-Checker::ProgramModule Checker::checkModule(ImportedModule module,
+Checker::ProgramModule Checker::checkModule(ImportedModule& module,
                                             std::vector<ProgramModule> const& modules,
-                                            std::vector<CheckResult>& results)
+                                            ModuleVisitor const& visit)
 {
     auto imports = importsOf(module.imports, modules);
-    auto const file = module.file.name;
-    auto const programModule = [&](std::shared_ptr<ModuleInterface const> interface, bool isFaulty) {
+    auto const programModule = [&](KnownModule const& known) {
         auto faulty = std::move(imports.faulty);
-        if (isFaulty)
-            faulty.insert(file);
-        return ProgramModule { .interface = std::move(interface), .faulty = std::move(faulty) };
+        if (known.isFaulty)
+            faulty.insert(module.file.name);
+        return ProgramModule { .interface = known.interface, .faulty = std::move(faulty) };
     };
 
-    auto loading = module.diagnostics.all() | std::ranges::to<std::vector>();
+    auto loading = listOf(module.diagnostics);
     auto& variants = _known[module.path];
-    auto const known = std::ranges::find_if(variants, [&](KnownModule const& variant) {
+    auto known = std::ranges::find_if(variants, [&](KnownModule const& variant) {
         return variant.name == module.name && variant.source == module.source
                && variant.imports == imports.exports && areEqual(variant.loading, loading);
     });
-    if (known != variants.end())
-        return programModule(known->interface, known->isFaulty);
-
-    auto result = resultFor(file, module.name, module.source);
-    auto interface = std::shared_ptr<ModuleInterface const> {};
-    result.diagnostics = encodingErrors(result.source, file);
-    if (result.diagnostics.empty())
+    if (known != variants.end() && (known->isReported || !visit))
     {
-        auto const typed = runSteps(std::move(module.file),
-                                    typedtree::FileKind::Module,
-                                    imports,
-                                    std::move(module.diagnostics),
-                                    result);
-        interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, module.name, imports.exports));
-        _interfaces.push_back(interface);
-        ++_checkedModules;
+        module.diagnostics = known->diagnostics;
+        return programModule(*known);
     }
-    auto const isFaulty = haveErrors(result.diagnostics);
-    variants.push_back({ .name = std::move(module.name),
-                         .source = std::move(module.source),
-                         .loading = std::move(loading),
-                         .imports = std::move(imports.exports),
-                         .interface = interface,
-                         .isFaulty = isFaulty });
 
-    auto news = remember(std::move(module.path), result);
-    if (result.reported == Reported::Again)
-        result.diagnostics = std::move(news);
-    if (result.reported == Reported::First || !result.diagnostics.empty())
-        results.push_back(std::move(result));
-    return programModule(std::move(interface), isFaulty);
+    auto typed = runSteps(std::move(module.file),
+                          module.source,
+                          typedtree::FileKind::Module,
+                          imports.exports,
+                          module.diagnostics);
+    ++_checkedModules;
+    if (known == variants.end())
+    {
+        auto interface = std::shared_ptr<ModuleInterface const> {};
+        if (!findWrongByte(module.source))
+        {
+            interface =
+                std::make_shared<ModuleInterface const>(interfaceOf(typed, module.name, imports.exports));
+            _interfaces.push_back(interface);
+        }
+        variants.push_back({ .name = module.name,
+                             .source = module.source,
+                             .loading = std::move(loading),
+                             .imports = imports.exports,
+                             .interface = std::move(interface),
+                             .diagnostics = module.diagnostics,
+                             .isFaulty = module.diagnostics.hasErrors(),
+                             .isReported = false });
+        known = std::prev(variants.end());
+    }
+    if (visit)
+    {
+        known->isFaulty = visit(module, typed, imports);
+        known->isReported = true;
+    }
+    module.file = std::move(typed.resolved.file);
+    return programModule(*known);
 }
 
 std::vector<Diagnostic> Checker::remember(std::filesystem::path path, CheckResult& result)
