@@ -339,8 +339,7 @@ TEST_CASE("Rules: the programs of the corpus")
             ++correct;
             continue;
         }
-        // Inference has follow-on errors for the words of this clause.
-        if (program.name != "errors/clause_behind_body.endo")
+        if (syntax::testing::valuesOf(program, "# expect-follow-on-error:").empty())
             CHECK(std::ranges::count(found, '\n') == 1);
         for (auto const& message: expected)
             CHECK(found.contains(message));

@@ -58,6 +58,10 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/unknown_member.endo",
     "errors/unknown_name.endo",
     "errors/use_before_definition.endo",
+    "module/inline_private_access_denied.endo",
+    "module/inline_private_qualified_access_denied.endo",
+    "module/open_selective_invalid_name.endo",
+    "module/open_selective_private_name.endo",
 });
 
 /// A source and what the resolver makes of it.
@@ -948,9 +952,7 @@ TEST_CASE("Resolver: every program of the corpus", "[frontend][resolver][corpus]
     auto source = FileModuleSource { files, {} };
     for (auto const& program: programs)
     {
-        // The last one holds several files in one, which endo-test takes apart.
-        if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty()
-            || !syntax::testing::valuesOf(program, "# aux-file:").empty())
+        if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
             continue;
         INFO(program.name);
         auto const text = messagesOf(program, source);
