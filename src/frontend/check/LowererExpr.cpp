@@ -131,6 +131,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::PlaceholderLambda const&
 {
     auto const type = typeOf(expr);
     return lambda(type, expr.range, [&] {
+        leaveOut(clausesOf({ .body = node.body.get() }));
         auto const* const function = typeAs<typedtree::FunctionType>(type);
         auto const parameter = function == nullptr ? _unit : function->parameter;
         auto const local = newLocal(parameter);

@@ -163,7 +163,7 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
                 if (ref.module == BuiltinModule)
                     return known(CallKind::Convert, 1);
                 // Whether the value fulfils the condition is not checked.
-                leaveOut(typedtree::ClauseKind::Where);
+                leaveOut({ typedtree::ClauseKind::Where });
                 return known(CallKind::Same, 1);
             },
             [&](ImportRef const& ref) {

@@ -11,6 +11,8 @@ add_library(endo-frontend STATIC
     catalogue/LibraryFile.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
+    check/ClauseFinder.hpp
+    check/ClauseFinder.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
     check/CommandPlaces.hpp
@@ -180,6 +182,7 @@ if(ENDO_TESTING)
         check/InferenceUnion_test.cpp
         check/Library_test.cpp
         check/LoweringData_test.cpp
+        check/LoweringClauses_test.cpp
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp

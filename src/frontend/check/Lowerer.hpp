@@ -17,6 +17,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/ClauseFinder.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
@@ -76,8 +77,8 @@ class Lowerer
     /// A function or lambda that is being lowered, or `main`.
     struct Frame
     {
-        std::set<LocalId> captures;                 ///< The locals from outside that it uses.
-        std::set<typedtree::ClauseKind> notChecked; ///< The clauses in it that are left out.
+        std::set<LocalId> captures; ///< The locals from outside that it uses.
+        ClauseKinds notChecked;     ///< The clauses in it that are left out.
     };
 
     /// Copies of a function or value that is generic and stands inside a function. In the tree a local has
@@ -165,16 +166,13 @@ class Lowerer
     /// Reports something and @return an expression that stands for it. There will be no tree.
     [[nodiscard]] ExprId lost(SourceRange range, std::string_view what);
 
-    void leaveOut(typedtree::ClauseKind kind) { _body.frames.back().notChecked.insert(kind); }
-
-    void leaveOut(syntax::Clauses const& clauses);
+    /// Notes that the current function has clauses without checks.
+    void leaveOut(ClauseKinds const& kinds);
     /// Notes that a value of a type is made whose condition is not checked, if it has one.
     /// @param caseName The case; empty for a record.
     void leaveOutConditionOf(TypeId type, std::string const& caseName = {});
     [[nodiscard]] static bool hasCondition(syntax::TypeExpr const& type);
-    /// Notes the condition of a type, if it has one.
-    void leaveOutCondition(syntax::TypePtr const& type);
-    [[nodiscard]] static std::vector<typedtree::ClauseKind> clausesOf(Frame const& frame);
+    [[nodiscard]] static std::vector<typedtree::ClauseKind> notCheckedIn(Frame const& frame);
 
     // }}}
     // {{{ LowererTop.cpp: the top level
@@ -318,7 +316,7 @@ class Lowerer
                                 syntax::Expr const& body,
                                 TypeId type,
                                 SourceRange range,
-                                syntax::Clauses const* clauses,
+                                syntax::Binding const* definition,
                                 syntax::TypePtr const& result);
 
     /// Which names of a pattern get a local, and the locals of those that are not locals in the source.

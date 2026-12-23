@@ -11,18 +11,6 @@
 namespace endo::frontend
 {
 
-namespace
-{
-    /// @return The `fun` that is the whole right side of a definition, or null.
-    [[nodiscard]] syntax::Lambda const* wholeLambda(syntax::Binding const& binding)
-    {
-        auto const* body = binding.body.get();
-        while (auto const* const paren = std::get_if<syntax::Paren>(&body->node))
-            body = paren->inner.get();
-        return binding.parameters.empty() ? std::get_if<syntax::Lambda>(&body->node) : nullptr;
-    }
-} // namespace
-
 void Lowerer::collectTopLevel(std::span<syntax::StmtPtr const> statements, std::string const& module)
 {
     for (auto const& statement: statements)
@@ -51,7 +39,8 @@ void Lowerer::collect(syntax::Let const& let)
             if (_file.resolved.bindings.at(number).kind != BindingKind::Function)
                 return;
             auto const* const whole = wholeLambda(binding);
-            auto const& parameters = whole == nullptr ? binding.parameters : whole->parameters;
+            auto const& parameters =
+                whole == nullptr ? binding.parameters : std::get<syntax::Lambda>(whole->node).parameters;
             info.arity = static_cast<uint32_t>(parameters.size());
             info.fixedArguments = fixedArgumentsOf(parameters);
         });
@@ -164,28 +153,31 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     auto outside = std::exchange(_body, {});
     _body.frames.emplace_back();
     auto const* const whole = wholeLambda(binding);
-    auto const& bodyExpr = whole == nullptr ? *binding.body : *whole->body;
-    leaveOut(binding.clauses);
-    leaveOutCondition(binding.type);
-    auto parameters = bindParameters(whole == nullptr ? binding.parameters : whole->parameters);
-    if (whole != nullptr)
-        leaveOutCondition(whole->type);
-    auto const body = functionBody(parameters, bodyExpr);
+    auto const* const function = whole == nullptr ? nullptr : &std::get<syntax::Lambda>(whole->node);
+    auto const parts = FunctionParts {
+        .parameters = function == nullptr ? binding.parameters : function->parameters,
+        .result = function == nullptr ? nullptr : function->type.get(),
+        .definition = &binding,
+        .body = function == nullptr ? binding.body.get() : function->body.get(),
+    };
+    leaveOut(clausesOf(parts));
+    auto parameters = bindParameters(parts.parameters);
+    auto const body = functionBody(parameters, *parts.body);
 
-    auto function = typedtree::Function { .params = std::move(parameters.params),
-                                          .body = body,
-                                          .captures = {},
-                                          .notChecked = clausesOf(_body.frames.front()),
-                                          .group = {} };
+    auto lowered = typedtree::Function { .params = std::move(parameters.params),
+                                         .body = body,
+                                         .captures = {},
+                                         .notChecked = notCheckedIn(_body.frames.front()),
+                                         .group = {} };
     if (let.recursion == syntax::Recursion::Recursive && let.bindings.size() > 1)
         if (auto const* const first = targetOf(let.bindings.front().target->id))
-            function.group = std::get<TopLevelRef>(*first).binding;
+            lowered.group = std::get<TopLevelRef>(*first).binding;
     auto const& known = _file.resolved.bindings.at(std::to_underlying(target.binding));
     _tree.addBinding({ .name = known.name,
                        .type = typeOf(binding.target->id),
                        .generics = genericsOf(binding.target->id),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
-                       .definition = std::move(function) });
+                       .definition = std::move(lowered) });
     _body = std::move(outside);
 }
 
@@ -205,8 +197,7 @@ void Lowerer::addTopValue(syntax::Let const& let, syntax::Pattern const& name)
 
 void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range)
 {
-    leaveOutCondition(binding.type);
-    auto const value = lower(*binding.body);
+    auto const value = rightSide(binding);
     auto const& target = *binding.target;
     auto const isExported = let.visibility == syntax::Visibility::Exported;
     auto const initialise = [&](syntax::Pattern const& name, ExprId content, SourceRange place) {

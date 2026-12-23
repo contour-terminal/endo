@@ -134,9 +134,14 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
                       *binding.body,
                       typeOf(binding.target->id),
                       functionRange(binding),
-                      &binding.clauses,
+                      &binding,
                       binding.type);
-    leaveOutCondition(binding.type);
+    if (auto const* const whole = wholeLambda(binding))
+    {
+        auto const& function = std::get<syntax::Lambda>(whole->node);
+        return lambda(
+            function.parameters, *function.body, typeOf(*whole), whole->range, &binding, function.type);
+    }
     return lower(*binding.body);
 }
 
@@ -293,6 +298,10 @@ Lowerer::Replacement Lowerer::enterCopy(GenericGroup const& group, std::span<Typ
 std::vector<ExprId> Lowerer::copiesOf(GenericGroup& group)
 {
     auto statements = std::vector<ExprId> {};
+    // Without a copy the tree has nothing of it, so its clauses are listed around it.
+    if (group.copies.empty())
+        for (auto const& binding: group.bindings)
+            leaveOut(allClausesIn(binding));
     auto next = std::size_t { 0 };
     // Lowering one can ask for more of a `let rec`.
     while (next < group.copies.size())
@@ -327,7 +336,6 @@ std::vector<ExprId> Lowerer::copiesOf(GenericGroup& group)
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& loop)
 {
-    leaveOut(loop.clauses);
     auto const condition = lower(*loop.condition);
     auto const body = lower(*loop.body);
     return add(typedtree::WhileExpr {}, _unit, statement.range, { condition, body });
@@ -335,7 +343,6 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& lo
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop)
 {
-    leaveOut(loop.clauses);
     auto const* source = loop.source.get();
     while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
         source = paren->inner.get();
@@ -400,13 +407,11 @@ std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Ope
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/)
 {
-    leaveOut(typedtree::ClauseKind::Assert);
     return std::nullopt;
 }
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/)
 {
-    leaveOut(typedtree::ClauseKind::Assume);
     return std::nullopt;
 }
 
