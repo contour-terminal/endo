@@ -138,7 +138,15 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
     if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
         return ofPrimitive(module, primitive->primitive);
     if (std::holds_alternative<typedtree::TypeVariable>(type))
-        return Representation { .layout = Generic, .value = GenericValue, .runtimeType = {} };
+        return GenericRepresentation;
+    if (std::holds_alternative<typedtree::FunctionType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("function")),
+                                .runtimeType = "function" };
+    if (std::holds_alternative<typedtree::RefType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("ref")),
+                                .runtimeType = "ref" };
     if (std::holds_alternative<typedtree::ListType>(type))
         return Representation { .layout = Object,
                                 .value = refOrNullTo(module.runtimeType("cell")),

@@ -43,6 +43,10 @@ struct Representation
     bool operator==(Representation const&) const = default;
 };
 
+/// How values of any type look in a generic position.
+inline constexpr auto GenericRepresentation =
+    Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
+
 /// Names the values of a type for messages.
 /// @param type The type.
 /// @return Such as "values of type list".

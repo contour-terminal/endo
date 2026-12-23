@@ -11,6 +11,8 @@ if(ENDO_TESTING)
         Countdown.hpp
         FunctionBuilder.cpp
         FunctionBuilder.hpp
+        FunctionValues.cpp
+        FunctionValues.hpp
         Lowering.cpp
         Lowering.hpp
         LoweringControl.cpp

@@ -289,6 +289,9 @@ constexpr auto Setups = std::to_array<Setup>({
 /// Both engines: the first two setups. Enough for trees that only compute.
 constexpr auto Engines = std::span { Setups }.first<2>();
 
+/// For trees that take minutes in the interpreter.
+constexpr auto CompiledOnly = std::span { Setups }.last<1>();
+
 /// A session with a host of its own.
 struct Machine
 {
@@ -617,6 +620,7 @@ struct Expectations
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
     std::vector<runtime::CtrlC> interrupts;       ///< `interrupts`: what TestHost::reset() takes.
     std::optional<std::size_t> questions;         ///< `expect-questions`: how often it asks for Ctrl-C.
+    std::span<Setup const> setups = Setups;       ///< `compiled-only`: without the interpreter.
     std::string compileError; ///< `expect-compile-error`: the message, and the range if any; else empty.
     ProofTable proofs;        ///< `proven`: the numbers of the proven marks.
 };
@@ -635,6 +639,8 @@ constexpr auto Directives = std::to_array<Directive>({
       .apply = [](Expectations& all, std::string const& text) { all.failure = text; } },
     { .name = "expect-abandoned",
       .apply = [](Expectations& all, std::string const& text) { all.abandoned = text; } },
+    { .name = "compiled-only",
+      .apply = [](Expectations& all, std::string const& /*text*/) { all.setups = CompiledOnly; } },
     { .name = "expect-compile-error",
       .apply = [](Expectations& all, std::string const& text) { all.compileError = text; } },
     { .name = "proven",
@@ -738,7 +744,7 @@ void runTreeFiles(fs::path const& path)
     }
     if (modules.empty())
         return;
-    for (auto const& setup: Setups)
+    for (auto const& setup: modules.front().second.setups)
     {
         auto& machine = machineFor(setup);
         for (auto const& [module, expected]: modules)

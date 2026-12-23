@@ -37,6 +37,16 @@
 ;; its descriptor says, and of that only the content. There can be several of one type, so do not compare their
 ;; identity.
 ;;
+;; A `ref` is a `$ref` with its content as an `eqref`.
+;;
+;; Functions. A function value is a `$function`: the number of its parameters, as many as its definition has, and
+;; its generic entry. What it captured follows in fields that only the entry knows. The generic entry takes the
+;; function value itself and then every argument as an `eqref`, also the value (), and returns an `eqref`. Up to
+;; 8 arguments stand on their own, and `$code_1` to `$code_8` are the types of such entries. If there are more,
+;; the entry is a `$code_many` and takes all of them in an array, which belongs to it.
+;; Whoever calls a function value compares the number of arguments first. If it is another than that of the
+;; parameters, it calls `apply_1` to `apply_8` or `apply_many`, which take the same as an entry.
+;;
 ;; Rule: whatever generated code catches, it throws on. Only `enter` ends an exception, and a cleanup's own one
 ;; is dropped only where another is under way, as above. This module relies on it: after an exception it
 ;; expects the program to end.
@@ -88,6 +98,31 @@
     (type $object (sub (struct (field $descriptor (ref $descriptor)))))
     ;; Gives the fields of an object with this descriptor, numbers in their boxes.
     (type $unpack (func (param (ref $object)) (result (ref $values)))))
+
+  ;; A mutable reference.
+  (type $ref (struct (field $content (mut eqref))))
+
+  ;; A function value.
+  (type $function (sub (struct
+    (field $arity i32)
+    (field $code (ref func)))))
+  ;; Its generic entry, by the number of arguments.
+  (type $code_1 (func (param (ref $function) eqref) (result eqref)))
+  (type $code_2 (func (param (ref $function) eqref eqref) (result eqref)))
+  (type $code_3 (func (param (ref $function) eqref eqref eqref) (result eqref)))
+  (type $code_4 (func (param (ref $function) eqref eqref eqref eqref) (result eqref)))
+  (type $code_5 (func (param (ref $function) eqref eqref eqref eqref eqref) (result eqref)))
+  (type $code_6 (func (param (ref $function) eqref eqref eqref eqref eqref eqref) (result eqref)))
+  (type $code_7 (func (param (ref $function) eqref eqref eqref eqref eqref eqref eqref) (result eqref)))
+  (type $code_8 (func (param (ref $function) eqref eqref eqref eqref eqref eqref eqref eqref) (result eqref)))
+  (type $arguments (array (mut eqref)))
+  (type $code_many (func (param (ref $function) (ref $arguments)) (result eqref)))
+  ;; A function that already has its first arguments.
+  (type $partial (sub final $function (struct
+    (field $arity i32)
+    (field $code (ref func))
+    (field $target (ref $function))
+    (field $given (ref $arguments)))))
 
   ;; Asks the host whether Ctrl-C was pressed. Parameter: InterruptPhase; result: InterruptAnswer.
   (import "host" "poll" (func $poll (param $phase i32) (result i32)))
@@ -464,6 +499,211 @@
     (global.set $countdown (local.get $rest))
     (struct.set $cell $tail (local.get $last) (local.get $right))
     (struct.get $cell $tail (local.get $before)))
+
+  ;; ---- Functions
+
+  ;; Counts for the next question for Ctrl-C.
+  (func $count
+    (global.set $countdown (i32.sub (global.get $countdown) (i32.const 1)))
+    (if (i32.eqz (global.get $countdown)) (then (call $check))))
+
+  ;; $count elements of $arguments from $start on.
+  (func $slice (param $arguments (ref $arguments)) (param $start i32) (param $count i32)
+    (result (ref $arguments))
+    (local $copy (ref $arguments))
+    (local.set $copy (array.new_default $arguments (local.get $count)))
+    (array.copy $arguments $arguments
+      (local.get $copy) (i32.const 0) (local.get $arguments) (local.get $start) (local.get $count))
+    (local.get $copy))
+
+  ;; Calls $callee with $arguments, which are as many as it has parameters.
+  (func $enter_function (param $callee (ref $function)) (param $arguments (ref $arguments)) (result eqref)
+    (local $code (ref func))
+    (local.set $code (struct.get $function $code (local.get $callee)))
+    (block $many
+      (block $8 (block $7 (block $6 (block $5 (block $4 (block $3 (block $2 (block $1
+        (br_table $many $1 $2 $3 $4 $5 $6 $7 $8 $many (struct.get $function $arity (local.get $callee))))
+      ;; 1
+      (return_call_ref $code_1
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (ref.cast (ref $code_1) (local.get $code))))
+      ;; 2
+      (return_call_ref $code_2
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (ref.cast (ref $code_2) (local.get $code))))
+      ;; 3
+      (return_call_ref $code_3
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (array.get $arguments (local.get $arguments) (i32.const 2))
+        (ref.cast (ref $code_3) (local.get $code))))
+      ;; 4
+      (return_call_ref $code_4
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (array.get $arguments (local.get $arguments) (i32.const 2))
+        (array.get $arguments (local.get $arguments) (i32.const 3))
+        (ref.cast (ref $code_4) (local.get $code))))
+      ;; 5
+      (return_call_ref $code_5
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (array.get $arguments (local.get $arguments) (i32.const 2))
+        (array.get $arguments (local.get $arguments) (i32.const 3))
+        (array.get $arguments (local.get $arguments) (i32.const 4))
+        (ref.cast (ref $code_5) (local.get $code))))
+      ;; 6
+      (return_call_ref $code_6
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (array.get $arguments (local.get $arguments) (i32.const 2))
+        (array.get $arguments (local.get $arguments) (i32.const 3))
+        (array.get $arguments (local.get $arguments) (i32.const 4))
+        (array.get $arguments (local.get $arguments) (i32.const 5))
+        (ref.cast (ref $code_6) (local.get $code))))
+      ;; 7
+      (return_call_ref $code_7
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (array.get $arguments (local.get $arguments) (i32.const 2))
+        (array.get $arguments (local.get $arguments) (i32.const 3))
+        (array.get $arguments (local.get $arguments) (i32.const 4))
+        (array.get $arguments (local.get $arguments) (i32.const 5))
+        (array.get $arguments (local.get $arguments) (i32.const 6))
+        (ref.cast (ref $code_7) (local.get $code))))
+      ;; 8
+      (return_call_ref $code_8
+        (local.get $callee)
+        (array.get $arguments (local.get $arguments) (i32.const 0))
+        (array.get $arguments (local.get $arguments) (i32.const 1))
+        (array.get $arguments (local.get $arguments) (i32.const 2))
+        (array.get $arguments (local.get $arguments) (i32.const 3))
+        (array.get $arguments (local.get $arguments) (i32.const 4))
+        (array.get $arguments (local.get $arguments) (i32.const 5))
+        (array.get $arguments (local.get $arguments) (i32.const 6))
+        (array.get $arguments (local.get $arguments) (i32.const 7))
+        (ref.cast (ref $code_8) (local.get $code))))
+    (return_call_ref $code_many
+      (local.get $callee) (local.get $arguments) (ref.cast (ref $code_many) (local.get $code))))
+
+  ;; Calls $callee with $arguments, however many it has parameters: with too few the result is a function that
+  ;; takes the rest, and with too many the result is called with the remaining ones.
+  (func $apply_many (export "apply_many") (type $code_many)
+    (param $callee (ref $function)) (param $arguments (ref $arguments)) (result eqref)
+    (local $arity i32) (local $given i32)
+    (loop $next
+      (call $count)
+      (local.set $arity (struct.get $function $arity (local.get $callee)))
+      (local.set $given (array.len (local.get $arguments)))
+      (if (i32.eq (local.get $given) (local.get $arity))
+        (then (return_call $enter_function (local.get $callee) (local.get $arguments))))
+      (if (i32.lt_u (local.get $given) (local.get $arity))
+        (then (return (call $partial (local.get $callee) (local.get $arguments)))))
+      (local.set $callee
+        (ref.cast (ref $function)
+          (call $enter_function
+            (local.get $callee)
+            (call $slice (local.get $arguments) (i32.const 0) (local.get $arity)))))
+      (local.set $arguments
+        (call $slice
+          (local.get $arguments)
+          (local.get $arity)
+          (i32.sub (local.get $given) (local.get $arity))))
+      (br $next))
+    (unreachable))
+  ;; The same for arguments that are not in an array.
+  (func $apply_1 (export "apply_1") (type $code_1)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 1 (local.get 1))))
+  (func $apply_2 (export "apply_2") (type $code_2)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 2 (local.get 1) (local.get 2))))
+  (func $apply_3 (export "apply_3") (type $code_3)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 3
+      (local.get 1) (local.get 2) (local.get 3))))
+  (func $apply_4 (export "apply_4") (type $code_4)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 4
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4))))
+  (func $apply_5 (export "apply_5") (type $code_5)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 5
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5))))
+  (func $apply_6 (export "apply_6") (type $code_6)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 6
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5) (local.get 6))))
+  (func $apply_7 (export "apply_7") (type $code_7)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 7
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5) (local.get 6) (local.get 7))))
+  (func $apply_8 (export "apply_8") (type $code_8)
+    (return_call $apply_many (local.get 0) (array.new_fixed $arguments 8
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5) (local.get 6) (local.get 7) (local.get 8))))
+
+  ;; The function that takes the rest of the parameters of $target. $given are fewer than it has.
+  (func $partial (export "partial") (param $target (ref $function)) (param $given (ref $arguments))
+    (result (ref $function))
+    (local $arity i32)
+    (local.set $arity
+      (i32.sub (struct.get $function $arity (local.get $target)) (array.len (local.get $given))))
+    (struct.new $partial
+      (local.get $arity)
+      (ref.as_non_null
+        (table.get $resume
+          (select (local.get $arity) (i32.const 0) (i32.le_u (local.get $arity) (i32.const 8)))))
+      (local.get $target)
+      (local.get $given)))
+
+  ;; The generic entries of a `$partial`, by the number of parameters; 0 stands for more than 8.
+  (table $resume funcref
+    (elem $resume_many $resume_1 $resume_2 $resume_3 $resume_4 $resume_5 $resume_6 $resume_7 $resume_8))
+  (func $resume_many (type $code_many)
+    (param $self (ref $function)) (param $rest (ref $arguments)) (result eqref)
+    (local $given (ref $arguments)) (local $count i32) (local $all (ref $arguments))
+    (call $count)
+    (local.set $given (struct.get $partial $given (ref.cast (ref $partial) (local.get $self))))
+    (local.set $count (array.len (local.get $given)))
+    (local.set $all
+      (array.new_default $arguments (i32.add (local.get $count) (array.len (local.get $rest)))))
+    (array.copy $arguments $arguments
+      (local.get $all) (i32.const 0) (local.get $given) (i32.const 0) (local.get $count))
+    (array.copy $arguments $arguments
+      (local.get $all) (local.get $count) (local.get $rest) (i32.const 0) (array.len (local.get $rest)))
+    (return_call $enter_function
+      (struct.get $partial $target (ref.cast (ref $partial) (local.get $self))) (local.get $all)))
+  (func $resume_1 (type $code_1)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 1 (local.get 1))))
+  (func $resume_2 (type $code_2)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 2 (local.get 1) (local.get 2))))
+  (func $resume_3 (type $code_3)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 3
+      (local.get 1) (local.get 2) (local.get 3))))
+  (func $resume_4 (type $code_4)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 4
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4))))
+  (func $resume_5 (type $code_5)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 5
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5))))
+  (func $resume_6 (type $code_6)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 6
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5) (local.get 6))))
+  (func $resume_7 (type $code_7)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 7
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5) (local.get 6) (local.get 7))))
+  (func $resume_8 (type $code_8)
+    (return_call $resume_many (local.get 0) (array.new_fixed $arguments 8
+      (local.get 1) (local.get 2) (local.get 3) (local.get 4)
+      (local.get 5) (local.get 6) (local.get 7) (local.get 8))))
 
   ;; ---- For the host
 

@@ -29,7 +29,7 @@ namespace
         auto& module = lowering.module();
         auto const id = topLevel.target.binding;
         if (std::holds_alternative<Function>(module.tree().binding(id).definition))
-            return notSupported("functions as values");
+            return pushFunctionValue(lowering, topLevel.target, {}, expr);
         return representationOf(module, expr.type).transform([&](Representation const& wanted) {
             auto const& storage = module.value(id);
             storage.read(lowering.code());

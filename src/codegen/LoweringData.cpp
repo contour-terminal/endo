@@ -28,8 +28,7 @@ namespace
     // ---- Lists
 
     /// How the elements of a list look in it.
-    constexpr auto Element =
-        Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
+    constexpr auto Element = GenericRepresentation;
 
     /// Replaces the cell on the stack with one of its fields.
     void readCell(Lowering& lowering, CellField field)
@@ -487,16 +486,45 @@ namespace
         });
     }
 
+    // ---- Refs
+
+    Lowered lowerNewRef(Lowering& lowering, Expr const& expr, NewRefExpr const& /*kind*/)
+    {
+        return lowering.lowerAs(expr.children[0], GenericRepresentation).transform([&] {
+            lowering.code().emit(StructNew, lowering.module().runtimeType("ref"));
+        });
+    }
+
+    Lowered lowerReadRef(Lowering& lowering, Expr const& expr, ReadRefExpr const& /*kind*/)
+    {
+        auto& module = lowering.module();
+        return representationOf(module, expr.type).and_then([&](Representation const& wanted) {
+            return lowering.lower(expr.children[0]).transform([&] {
+                lowering.code().emit(StructGet, module.runtimeType("ref"), 0);
+                changeRepresentation(module, lowering.code(), GenericRepresentation, wanted);
+            });
+        });
+    }
+
+    Lowered lowerWriteRef(Lowering& lowering, Expr const& expr, WriteRefExpr const& /*kind*/)
+    {
+        return lowering.lower(expr.children[0])
+            .and_then([&] { return lowering.lowerAs(expr.children[1], GenericRepresentation); })
+            .transform([&] { lowering.code().emit(StructSet, lowering.module().runtimeType("ref"), 0); });
+    }
+
     constexpr auto BuiltinRules = std::to_array<BuiltinRule>({
         { .name = "append", .lower = lowerAppend },
         { .name = "range", .lower = lowerRange },
     });
 
     constexpr auto Rules = std::array {
-        rule<ListExpr, lowerList>(),       rule<IndexExpr, lowerIndex>(),
-        rule<ForListExpr, lowerForList>(), rule<TupleExpr, lowerTuple>(),
-        rule<RecordExpr, lowerRecord>(),   rule<UpdateRecordExpr, lowerUpdateRecord>(),
-        rule<CaseExpr, lowerCase>(),       rule<FieldExpr, lowerField>(),
+        rule<ListExpr, lowerList>(),         rule<IndexExpr, lowerIndex>(),
+        rule<ForListExpr, lowerForList>(),   rule<TupleExpr, lowerTuple>(),
+        rule<RecordExpr, lowerRecord>(),     rule<UpdateRecordExpr, lowerUpdateRecord>(),
+        rule<CaseExpr, lowerCase>(),         rule<FieldExpr, lowerField>(),
+        rule<NewRefExpr, lowerNewRef>(),     rule<ReadRefExpr, lowerReadRef>(),
+        rule<WriteRefExpr, lowerWriteRef>(),
     };
 } // namespace
 
