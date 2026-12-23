@@ -24,9 +24,9 @@ enum class BraceMistake : uint8_t
 /// A mistake in braces.
 struct BraceError
 {
-    BraceMistake mistake;   ///< What is wrong.
-    std::size_t offset = 0; ///< For Range: where the wrong braces start in the text.
-    std::size_t length = 0; ///< For Range: how long they are, in bytes.
+    BraceMistake mistake {}; ///< What is wrong.
+    std::size_t offset = 0;  ///< For Range: where the wrong braces start in the text.
+    std::size_t length = 0;  ///< For Range: how long they are, in bytes.
 };
 
 /// Expands `{a,b}` and `{1..3}`, also in each other, in the order in which a shell does it.

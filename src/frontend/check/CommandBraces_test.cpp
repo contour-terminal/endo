@@ -78,8 +78,10 @@ TEST_CASE("CommandBraces: alternatives and ranges")
 
 TEST_CASE("CommandBraces: many braces in each other")
 {
-    auto nested = std::string { "a" };
-    for (auto const _: std::array<int, 5000> {})
-        nested = "{b," + nested + "}";
-    CHECK(expandBraces(nested)->size() == 5001);
+    auto const depth = std::size_t { 5000 };
+    auto nested = std::string {};
+    while (nested.size() < 3 * depth)
+        nested += "{b,";
+    nested += "a" + std::string(depth, '}');
+    CHECK(expandBraces(nested)->size() == depth + 1);
 }

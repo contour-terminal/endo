@@ -55,8 +55,8 @@ struct ExpandedWords
 /// What is wrong with a word, and where.
 struct WordError
 {
-    BraceMistake mistake; ///< What is wrong.
-    SourceRange range;    ///< The wrong braces, or the whole word if it makes too many.
+    BraceMistake mistake {}; ///< What is wrong.
+    SourceRange range;       ///< The wrong braces, or the whole word if it makes too many.
 };
 
 /// Expands the braces of a word and joins its texts.

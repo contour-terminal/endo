@@ -7,6 +7,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -31,6 +32,14 @@ namespace
                             diagnostic.range.endColumn,
                             diagnostic.message);
     return text;
+}
+
+/// Checks that the trees of some sources have the expected parts.
+void checkParts(std::vector<Sample> const& samples)
+{
+    auto const missing = missingParts(samples);
+    CAPTURE(missing);
+    CHECK(missing.empty());
 }
 
 } // namespace
@@ -69,8 +78,7 @@ TEST_CASE("Lowering: the words of commands")
               {
                   R"((program (callDirect (builtin "concat") (typeArgs) (local 0) (string "/grep")) (string "x")) (program (string "grep") (string "x")) (builtinCommand "grep" (string "x")) (program (callDirect (builtin "concat")",
               } },
-        })
-        == "");
+        });
 }
 
 TEST_CASE("Lowering: patterns for the names of files")
@@ -92,8 +100,7 @@ TEST_CASE("Lowering: patterns for the names of files")
             // A separator of Windows does not quote what follows it.
             { R"(let f () = & git C:\"*a"*)", { R"((pattern (string "C:\\\\\\*a*")))" } },
             { R"(let f () = & git C:\src\*.c)", { R"((pattern (string "C:\\src\\*.c")))" } },
-        })
-        == "");
+        });
 }
 
 TEST_CASE("Lowering: braces make several words")
@@ -122,8 +129,7 @@ let f (d: str) = & { A = g "v" } git (g "1") $"{g d}"{1,2} k (g "2") > $"{g d}")
             { R"(let g (x: str) = x
 let f () = & git $"{g "a"}"{1..1})",
               { R"((command print (program (string "git") (callDirect (builtin "concat") (typeArgs) (callDirect (topLevel 0))" } },
-        })
-        == "");
+        });
 }
 
 TEST_CASE("Lowering: braces with a mistake")
@@ -157,8 +163,7 @@ TEST_CASE("Lowering: redirects")
             { R"(let g (x: str) = x
 let f () = & git (g "1") > $"{g "2"}" (g "3"))",
               { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (command print (program (string "git") (local 1) (callDirect (topLevel 0) (typeArgs) (string "3")) (redirect output (local 2)))))" } },
-        })
-        == "");
+        });
     // Both redirects have the place of the one in the source.
     auto const both = treeOf("let f () = & git &> a");
     CHECK(both.contains("(redirect output @1:18-1:22"));
@@ -192,8 +197,7 @@ TEST_CASE("Lowering: functions between commands")
             // What stands behind the function is computed behind it.
             { "let g (x: str) = x\nlet f () = (& git a | (g) | git {1,2}$\"{g \"b\"}\")",
               { R"((block (cleanup) (let 2 "" (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (topLevel 0) (typeArgs) (local 1)))) (let 3 "" (callDirect (topLevel 0) (typeArgs) (string "b"))) (command capture (input (local 2)))" } },
-        })
-        == "");
+        });
 }
 
 TEST_CASE("Lowering: where the error of a command goes")
@@ -213,8 +217,7 @@ TEST_CASE("Lowering: where the error of a command goes")
               { R"((main (notChecked) (cleanup) (match (match (command capture)", "(exitWith function" } },
             { "let g (h: unit -> result<unit, Error>) = h\nlet r = g (fun () -> & git a)",
               { "(lambda (params (0 \"\" 0)) (captures) (notChecked) (command print" } },
-        })
-        == "");
+        });
 }
 
 TEST_CASE("Lowering: programs with commands have valid trees")
@@ -234,6 +237,8 @@ TEST_CASE("Lowering: programs with commands have valid trees")
         auto const result = lowered(source);
         CAPTURE(messages(result.diagnostics));
         REQUIRE(result.tree);
-        CHECK(mistakesOf(*result.tree) == "");
+        auto const mistakes = mistakesOf(*result.tree);
+        CAPTURE(mistakes);
+        CHECK(mistakes.empty());
     }
 }

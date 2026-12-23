@@ -156,12 +156,16 @@ namespace
         {
             switch (part.kind)
             {
-                case WordPartKind::Text: addToAll({ TextPiece { TextKind::Bare, part.text } }); break;
-                case WordPartKind::Glob: addToAll({ TextPiece { TextKind::Glob, part.text } }); break;
+                case WordPartKind::Text:
+                    addToAll({ TextPiece { .kind = TextKind::Bare, .text = part.text } });
+                    break;
+                case WordPartKind::Glob:
+                    addToAll({ TextPiece { .kind = TextKind::Glob, .text = part.text } });
+                    break;
                 case WordPartKind::Home: addToAll({ compute(HomeOf { part.text }) }); break;
                 case WordPartKind::Quoted:
                     if (auto const* const literal = std::get_if<syntax::StringLit>(&part.value->node))
-                        addToAll({ TextPiece { TextKind::Exact, literal->value } });
+                        addToAll({ TextPiece { .kind = TextKind::Exact, .text = literal->value } });
                     break;
                 case WordPartKind::Interpolated:
                     if (auto const* const text = std::get_if<syntax::Interpolation>(&part.value->node))
