@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -311,6 +312,7 @@ namespace
         rest.isFirstOnLine = false;
         rest.hasSpaceBefore = false;
         rest.hasTabInIndent = false;
+        rest.pathBefore.reset();
         token.range.endLine = token.range.line;
         token.range.endColumn = rest.range.column;
         return rest;
@@ -619,11 +621,10 @@ TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position) noex
         else if (canBeComment && (rest.starts_with('#') || rest.starts_with("//")))
         {
             auto const length = std::min(rest.find('\n'), rest.size());
-            if (position.line == _last.range.endLine && isPathInComment(rest.substr(0, length)))
-                _pathInComment = { .line = position.line,
-                                   .column = position.column,
-                                   .endLine = position.line,
-                                   .endColumn = position.column + 2 };
+            notePath({ .line = position.line,
+                       .column = position.column,
+                       .endLine = position.line,
+                       .endColumn = position.column + static_cast<uint32_t>(length) });
             // The column does not matter, since only the end of the line or file follows.
             position.offset += length;
             position.column = _lines[position.line - 1].length + 1;
@@ -922,8 +923,12 @@ uint32_t TokenCursor::layoutLineOf(SyntaxToken const& token) noexcept
     // Each comment is looked at once, since a line can have many.
     auto const& comments = _lexer.comments();
     for (auto const& comment: comments | std::views::drop(_comments.count))
+    {
         if (comment.style == CommentStyle::FSharp)
             noteComment(rangeOf(comment.location));
+        else
+            notePath(rangeOf(comment.location));
+    }
     _comments.count = comments.size();
     return token.range.line == _comments.endLine ? _comments.line : token.range.line;
 }
@@ -934,6 +939,24 @@ void TokenCursor::noteComment(SourceRange const& range) noexcept
     if (range.line != _comments.endLine)
         _comments.line = range.line;
     _comments.endLine = range.endLine;
+}
+
+/// Remembers a comment up to the end of the line if it could be a path. Of several, one behind a token counts
+/// first, and then the one that is furthest right.
+void TokenCursor::notePath(SourceRange const& range) noexcept
+{
+    if (!isPathInComment(restOfLine(range)))
+        return;
+    auto const line = range.line == _comments.endLine ? _comments.line : range.line;
+    auto const column = line > _last.range.endLine ? widthOfIndentation(textOf(line - 1)) + 1 : 0;
+    if (_pathInComment
+        && (_pathInComment->layoutColumn == 0 || (column != 0 && column <= _pathInComment->layoutColumn)))
+        return;
+    _pathInComment = { .range = { .line = range.line,
+                                  .column = range.column,
+                                  .endLine = range.line,
+                                  .endColumn = range.column + 2 },
+                       .layoutColumn = column };
 }
 
 void TokenCursor::place(SyntaxToken& token) noexcept
@@ -949,6 +972,7 @@ void TokenCursor::place(SyntaxToken& token) noexcept
     }
 
     auto const line = layoutLineOf(token);
+    token.pathBefore = std::exchange(_pathInComment, std::nullopt);
     token.isFirstOnLine = line > _last.range.endLine;
     token.lineColumn = _last.lineColumn;
     token.lineSerial = _last.lineSerial;

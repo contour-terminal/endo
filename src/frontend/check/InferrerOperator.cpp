@@ -199,9 +199,11 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
     auto const left = inferPlain(*node.left);
     auto const right = inferPlain(*node.right);
     if (auto const both = areMixedIntegers(left, right) ? std::optional { left } : _aliases.join(left, right))
+    {
         limit(expr,
               *both,
               node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
+    }
     else
     {
         auto const isSame = _unifier.unify(left, right);
@@ -212,7 +214,11 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
         _unifier.giveUp(left);
         _unifier.giveUp(right);
     }
-    give(expr, expected, primitive(Primitive::Bool));
+    // Behind a mistake, it may not be meant as a comparison: `n requires n > 0` is a clause.
+    if (_unifier.kind(_aliases.plain(left)) == TermKind::Any)
+        giveUp(expr, expected);
+    else
+        give(expr, expected, primitive(Primitive::Bool));
 }
 
 void Inferrer::logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)

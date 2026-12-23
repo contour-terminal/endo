@@ -593,6 +593,7 @@ class Inferrer
     void checkSplat(syntax::Expr const& list);
     void checkRedirect(syntax::Redirect const& redirect);
     void checkProgram(syntax::ProgramStage const& stage);
+    void checkChangeDirectory(syntax::ProgramStage const& stage);
     /// @return The type of the value that the function gives.
     [[nodiscard]] TermId checkFunctionStage(syntax::FunctionStage const& stage, StageUse use);
     /// Checks which commands can stand together.

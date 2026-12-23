@@ -66,12 +66,15 @@ namespace endo::frontend::syntax::testing
     constexpr auto Program = std::string_view { " program" };
     // A remark, not code.
     constexpr auto Note = std::string_view { " (passed as one argument)" };
-    if (hint.ends_with(Note))
-        hint.remove_suffix(Note.size());
     auto result = std::vector<std::string> {};
     auto isWordStart = true;
     while (!hint.empty())
     {
+        if (hint.starts_with(Note))
+        {
+            hint.remove_prefix(Note.size());
+            continue;
+        }
         auto const isCode =
             isWordStart
             && std::ranges::any_of(Starts, [&](std::string_view start) { return hint.starts_with(start); });
