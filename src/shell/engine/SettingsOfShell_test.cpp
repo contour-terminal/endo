@@ -107,7 +107,7 @@ struct PropertyPrompt
         return Engine::create(surroundings).value();
     }();
     KeptTexts messages;
-    PropertyFunctions functions { engine, messages, std::chrono::milliseconds { 200 } };
+    PropertyFunctions functions { engine, messages, std::chrono::milliseconds { 300 } };
     int lines = 0;
 
     /// Runs statements that can use `Prompt.set` and `Prompt.setFunction`.
@@ -121,20 +121,31 @@ struct PropertyPrompt
                           frontend::Layer::Prompt);
     }
 
-    /// Sets the indicator to a function.
+    /// Sets a property to a function.
     /// @param text What it returns.
     /// @param before What it does before that.
-    Outcome setIndicator(std::string_view text, std::string_view before = {})
+    Outcome setFunction(std::string_view name, std::string_view text, std::string_view before = {})
     {
         return run(std::format(
-            R"((callDirect (builtin "Prompt.setFunction") 0 @1:1-1:9 (typeArgs) (string "Prompt.indicator" 2 @1:1-1:9)
+            R"((callDirect (builtin "Prompt.setFunction") 0 @1:1-1:9 (typeArgs) (string "{}" 2 @1:1-1:9)
   (lambda 20 @1:1-1:9 (params (0 "" 0)) (captures) (notChecked)
     (block 2 @1:1-1:9 (cleanup) {} (string "{}" 2 @1:1-1:9)))))",
+            name,
             before,
             text));
     }
 
-    std::optional<std::string> indicator() { return functions.value("Prompt.indicator"); }
+    Outcome setIndicator(std::string_view text, std::string_view before = {})
+    {
+        return setFunction("Prompt.indicator", text, before);
+    }
+
+    /// The indicator of a new prompt.
+    std::optional<std::string> indicator()
+    {
+        functions.startPrompt();
+        return functions.value("Prompt.indicator");
+    }
 };
 
 } // namespace
@@ -359,9 +370,41 @@ TEST_CASE("PropertyFunctions.a_function_that_never_ends_is_given_up")
     // It would take longer than the limit if it was still called.
     auto const start = std::chrono::steady_clock::now();
     CHECK(prompt.indicator() == std::nullopt);
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds { 200 });
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds { 300 });
     CHECK(prompt.messages.all.size() == 1);
 
     CHECK(prompt.setIndicator("> ").kind == Outcome::Kind::Completed);
     CHECK(prompt.indicator() == "> ");
+}
+
+TEST_CASE("PropertyFunctions.a_slow_function_does_not_switch_off_the_others")
+{
+    auto prompt = PropertyPrompt {};
+    auto const color = [&] {
+        return prompt.functions.value("Prompt.colorPath");
+    };
+    // Whenever it is asked, the spacing becomes 0.
+    CHECK(prompt
+              .setFunction("Prompt.colorPath",
+                           "#111111",
+                           R"((callDirect (builtin "Prompt.set") 0 @1:1-1:9 (typeArgs 1)
+                               (string "Prompt.spacing" 2 @1:1-1:9) (int 0 1 @1:1-1:9)))")
+              .kind
+          == Outcome::Kind::Completed);
+    CHECK(color() == "#111111");
+    CHECK(prompt.settings.set("Prompt.spacing", int64_t { 1 }) == PropertyChange::Made);
+    CHECK(prompt.setIndicator("> ", EndlessLoop).kind == Outcome::Kind::Completed);
+    // The first one uses up all the time, so the other one shows what it gave before.
+    for ([[maybe_unused]] auto const& _: std::vector<int>(PropertyFunctions::MostTimeouts))
+    {
+        CHECK(prompt.indicator() == std::nullopt);
+        CHECK(color() == "#111111");
+        CHECK(prompt.settings.get("Prompt.spacing") == PropertyValue { int64_t { 1 } });
+    }
+    // Then the slow one is given up. The other one was never slow, and is asked again.
+    CHECK(prompt.indicator() == std::nullopt);
+    CHECK(color() == "#111111");
+    CHECK(prompt.settings.get("Prompt.spacing") == PropertyValue { int64_t { 0 } });
+    REQUIRE(prompt.messages.all.size() == 1);
+    CHECK(prompt.messages.all.front().starts_with("Prompt.indicator: "));
 }

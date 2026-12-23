@@ -307,26 +307,35 @@ std::optional<std::string> PropertyFunctions::value(std::string const& name)
         record = Record { .function = function };
     if (record.timeouts >= MostTimeouts)
         return std::nullopt;
+    if (_left <= std::chrono::milliseconds::zero())
+        return record.last;
 
-    auto result = _engine->callProperty(name, _limit);
+    auto const given = _left;
+    auto const start = std::chrono::steady_clock::now();
+    auto result = _engine->callProperty(name, given);
+    _left -= std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     if (result)
     {
         record.timeouts = 0;
-        auto text = *std::move(result);
-        if (text && text->empty())
-            text.reset();
-        return text;
+        record.last = *std::move(result);
+        if (record.last && record.last->empty())
+            record.last.reset();
+        return record.last;
     }
     auto const& outcome = result.error();
     // The user knows of their own Ctrl-C.
     if (outcome.kind == Outcome::Kind::Cancelled)
-        return std::nullopt;
-    record.timeouts = outcome.kind == Outcome::Kind::Abandoned ? record.timeouts + 1 : 0;
+        return record.last;
+    auto const wasTooLong = outcome.kind == Outcome::Kind::Abandoned;
+    if (wasTooLong && given < _budget / 2)
+        return record.last;
+    record.timeouts = wasTooLong ? record.timeouts + 1 : 0;
+    if (!wasTooLong)
+        record.last.reset();
     if (!std::exchange(record.wasTold, true))
-        _messages->show(std::format("{}: {}; the prompt uses its preset instead",
-                                    name,
-                                    outcome.message.empty() ? "the function failed" : outcome.message));
-    return std::nullopt;
+        _messages->show(
+            std::format("{}: {}", name, outcome.message.empty() ? "the function failed" : outcome.message));
+    return record.last;
 }
 
 } // namespace endo::engine

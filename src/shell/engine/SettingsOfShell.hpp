@@ -88,28 +88,38 @@ class SettingsOfShell final: public runtime::ShellProperties
     bool _hasChanged = true;
 };
 
-/// Calls the functions that programs have set as properties, for a prompt that is drawn.
+/// Calls the functions that programs have set as properties, for a prompt that is drawn. All functions of one
+/// prompt share a budget of time.
 ///
 /// Whatever goes wrong with one is told once, and again after another function was set.
 class PropertyFunctions
 {
   public:
     /// How often in a row a function may take too long. After that it is not called any more, since each
-    /// prompt would wait for it.
+    /// prompt would wait for it. It only counts if the function had at least half of the budget: else others
+    /// have used it up.
     static constexpr auto MostTimeouts = 3;
+
+    /// How long all functions of a prompt may take together.
+    static constexpr auto DefaultBudget = std::chrono::milliseconds { 2000 };
 
     /// @param engine Calls the functions; must outlive this object.
     /// @param messages Shows what goes wrong; must outlive this object.
-    /// @param limit How long a function may take.
-    PropertyFunctions(Engine& engine, PromptMessages& messages, std::chrono::milliseconds limit) noexcept:
-        _engine { &engine }, _messages { &messages }, _limit { limit }
+    /// @param budget How long all functions of a prompt may take together.
+    PropertyFunctions(Engine& engine,
+                      PromptMessages& messages,
+                      std::chrono::milliseconds budget = DefaultBudget) noexcept:
+        _engine { &engine }, _messages { &messages }, _budget { budget }, _left { budget }
     {
     }
 
+    /// Has to be called before each new prompt: its functions have the whole budget again.
+    void startPrompt() noexcept { _left = _budget; }
+
     /// Asks a function for its text.
     /// @param name The property, such as `Prompt.indicator`.
-    /// @return The text; nothing if no function is set, if it failed, or if the text is empty. Then what the
-    ///         preset says counts.
+    /// @return The text, or its last one if there was not enough time. Nothing if no function is set, if it
+    ///         failed or was given up, or if the text is empty. Then what the preset says counts.
     [[nodiscard]] std::optional<std::string> value(std::string const& name);
 
   private:
@@ -117,13 +127,15 @@ class PropertyFunctions
     struct Record
     {
         std::weak_ptr<void const> function; ///< Which one.
+        std::optional<std::string> last;    ///< What it gave when it was last asked, if it did.
         bool wasTold = false;               ///< Whether the user knows that it fails.
         int timeouts = 0;                   ///< How often in a row it has taken too long.
     };
 
-    Engine* _engine;           ///< Never null.
-    PromptMessages* _messages; ///< Never null.
-    std::chrono::milliseconds _limit;
+    Engine* _engine;                        ///< Never null.
+    PromptMessages* _messages;              ///< Never null.
+    std::chrono::milliseconds _budget;      ///< Of each prompt.
+    std::chrono::milliseconds _left;        ///< Of that, for the prompt that is drawn.
     std::map<std::string, Record> _records; ///< By the names of the properties.
 };
 
