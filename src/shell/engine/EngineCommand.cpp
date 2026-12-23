@@ -341,7 +341,13 @@ int runLines()
     auto shellExit = std::optional<int> {};
     auto feed = frontend::PromptFeed { frontEnd };
     auto const runWhatIsThere = [&] {
-        while (auto text = shellExit ? std::nullopt : feed.next())
+        auto const nextText = [&] {
+            auto text = feed.next();
+            if (auto const notice = feed.takeNotice())
+                messages.show(*notice);
+            return text;
+        };
+        while (auto text = shellExit ? std::nullopt : nextText())
         {
             auto const result = lines.runLine(*text);
             if (result.status == frontend::InputStatus::Incomplete)

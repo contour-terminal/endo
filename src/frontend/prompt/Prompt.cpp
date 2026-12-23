@@ -816,7 +816,7 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return syntax::seemsToGoOn(source, before.lastPart, line);
     // Behind another mistake, the end of the text can still be missing.
     if (before.end == LineEnd::Incomplete)
-        return true;
+        return !isEnded(source) || syntax::seemsToGoOn(source, before.lastPart, line);
     // The parser decides: the line belongs to the text if no part starts there.
     auto const lineCount = std::ranges::count(source, '\n') + 1;
     return std::cmp_less_equal(read(std::format("{}\n{}", source, line)).lastPart.line, lineCount);

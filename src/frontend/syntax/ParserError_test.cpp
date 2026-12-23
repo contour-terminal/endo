@@ -52,6 +52,8 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
         { "f xs@ys", 1, 3, "'xs@ys' is read as one word", "put spaces around the '@'" },
         { "f 5kg", 1, 4, "'kg' is not a unit", "KB" },
         { "f 0x", 1, 3, "the number '0x' is not complete", "" },
+        { "let x' = 1", 1, 6, "names cannot have a '", "write x2, or another name" },
+        { "let f a' = a' + 1", 1, 8, "names cannot have a '", "write a2, or another name" },
         { "f 'abc\ng", 1, 3, "the string that starts here is not closed", "" },
         { "f \"abc\ng", 1, 3, "the string that starts here is not closed", "" },
         { "f $\"abc{x}\ng", 1, 3, "the string that starts here is not closed", "" },

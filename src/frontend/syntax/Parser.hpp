@@ -458,6 +458,7 @@ class Parser
     void failTooDeep(SourceRange range);
     void failUnclosedString(SourceRange const& start, std::string_view hint = UnclosedStringHint);
     void failSingleQuotes();
+    [[nodiscard]] bool failPrime();
     [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
     void expectWord(Word word,

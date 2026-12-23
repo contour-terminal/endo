@@ -32,6 +32,10 @@ TEST_CASE("PromptRest: what is open at the end", "[frontend][prompt][rest]")
              "sort <<X | ! wc\na",
              "sort <<X \\\n  -r\na",
              "sort <<X\na\\\nX",
+             "! sort <<X (\n\na",
+             "! echo \"a (\n\n",
+             "! a &&\n\n",
+             "let x = echo it's",
              "echo $(cat <<X\na\nX",
              "let x = cat <<X",
              // Strings
@@ -41,6 +45,8 @@ TEST_CASE("PromptRest: what is open at the end", "[frontend][prompt][rest]")
              "! echo don't",
              "let f () = & echo 'a",
              "! echo $'a\\'",
+             "let s = $\"{a\"",
+             "let s = $\"{{{a \"}\" ",
              "echo # \" \n! echo \"",
              // Brackets
              "println (1 + ; echo b",
@@ -99,6 +105,16 @@ TEST_CASE("PromptRest: what is complete", "[frontend][prompt][rest]")
              "! echo \"a ' (\" 'b \" ('",
              "! echo \"$(echo \")\")\"",
              "! echo $'it\\'s'",
+             "let s = ) $\"{{\"",
+             "let s = ) $\"{a \"}\"} \\\" \"",
+             // An empty line ends what only lacks its end.
+             "! rm (*.txt\n",
+             "! rm (*.txt\n  \nb",
+             "for x in a; do\necho a\n\n",
+             "(* a\nb\n\nc",
+             "! ls (* a *) b",
+             "let x = ) (* don't *)",
+             "let f x' = ) x' + 1",
              "let f (x: 'a) = )",
              "let f (x: list<'a>, y: 'b) = )",
              "type T 'a = )",
@@ -152,4 +168,23 @@ TEST_CASE("PromptRest: a line that people type is open only if it is incomplete"
         if (line.expected != "incomplete")
             CHECK_FALSE(isOpenAtEnd(line.text));
     }
+}
+
+TEST_CASE("PromptRest: what is not closed", "[frontend][prompt][rest]")
+{
+    auto const unclosed = [](std::string_view source) {
+        auto const found = unclosedIn(source);
+        return found ? found->what + " " + std::to_string(found->line) + " " + found->problem
+                     : std::string {};
+    };
+    CHECK(unclosed("a\nb ( [") == "'(' 2 has no ')'");
+    CHECK(unclosed("a ( [ )") == "'[' 1 has no ']'");
+    CHECK(unclosed("a (\n\nb {") == "'(' 1 has no ')'");
+    CHECK(unclosed("a\n(* b") == "'(*' 2 has no '*)'");
+    CHECK(unclosed("if a; then if b; then c; fi") == "'then' 1 has no 'fi'");
+    CHECK(unclosed("a <<X <<'Y Z'\nX") == "here-document 1 has no line 'Y Z' at its end");
+    CHECK(unclosed("a <<X") == "here-document 1 has no line 'X' at its end");
+    CHECK(unclosed("a 'b").starts_with("quote ' 1"));
+    CHECK(unclosed("a &&").empty());
+    CHECK(unclosed("a (b) 'c' {}\n").empty());
 }

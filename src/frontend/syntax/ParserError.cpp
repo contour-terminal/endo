@@ -398,6 +398,32 @@ void Parser::failReservedAs()
         fail(peek().range, "'as' is a reserved word", "choose another name");
 }
 
+/// Fails if the current token starts with the `'` of a name such as `x'`, which F# has. The `'` in `don't` is
+/// something else.
+/// @return Whether it did.
+bool Parser::failPrime()
+{
+    // The words of commands are no names.
+    if (_cursor.mode() == ReadMode::Command)
+        return false;
+    auto const& token = peek();
+    auto const front = _cursor.previousRange();
+    auto const isTouching = front.endLine == token.range.line && front.endColumn == token.range.column;
+    if (!isTouching || front.line != front.endLine || _cursor.characterAt(token.range) != U'\'')
+        return false;
+    auto const name = simpleName(_cursor.restOfLine(front));
+    auto const behind = _cursor.restOfLine(token.range).substr(1);
+    if (name.empty() || (!behind.empty() && isNameByte(behind.front())))
+        return false;
+    fail({ .line = token.range.line,
+           .column = token.range.column,
+           .endLine = token.range.line,
+           .endColumn = token.range.column + 1 },
+         "names cannot have a '",
+         std::format("write {}2, or another name", shownCode(name)));
+    return true;
+}
+
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
 /// @param hint What to write instead, if more is known about it than its kind.
@@ -405,6 +431,8 @@ void Parser::failReservedAs()
 bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 {
     auto const& token = peek();
+    if (!hint && failPrime())
+        return true;
     // The prompt has these, so they only stand in the wrong place.
     if (_dialect == Dialect::Prompt && std::ranges::contains(ExpansionStarts, token.kind))
         return false;

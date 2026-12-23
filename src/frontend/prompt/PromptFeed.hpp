@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -27,7 +28,11 @@ class PromptFeed
 
     /// Adds a line.
     /// @param line The line, without its line break.
-    void add(std::string line) { _line = std::move(line); }
+    void add(std::string line)
+    {
+        _line = std::move(line);
+        ++_lineCount;
+    }
 
     /// Says that no line follows.
     void end() noexcept { _isAtEnd = true; }
@@ -35,6 +40,12 @@ class PromptFeed
     /// @return A text for PromptFrontEnd::readLine(), or nothing if more lines are needed. At the end, the
     ///         last text can be incomplete.
     [[nodiscard]] std::optional<std::string> next();
+
+    /// Has to be called after each next(), and shown before the text that it gave: nothing is dropped in
+    /// silence.
+    /// @return Which lines did not run since they belong to a refused one, and why; nothing if there is no
+    ///         news. The lines are counted from the first one that was added.
+    [[nodiscard]] std::optional<std::string> takeNotice() { return std::exchange(_notice, std::nullopt); }
 
   private:
     /// What the text so far waits for.
@@ -46,11 +57,18 @@ class PromptFeed
         Refused,    ///< It is faulty and was given out. What belongs to it is dropped.
     };
 
+    void refuse();
+    void endRefused();
+
     PromptFrontEnd const* _frontEnd;  ///< Never null.
     std::string _text;                ///< The lines so far that belong together.
     State _state {};                  ///< What they wait for.
     std::optional<std::string> _line; ///< The newest line, if it is not in the text yet.
     bool _isAtEnd = false;            ///< Whether no line follows.
+    std::size_t _lineCount = 0;       ///< How many lines were added.
+    std::size_t _firstLine = 0;       ///< The number of the first line of the text.
+    std::size_t _shownLines = 0;      ///< How many lines of a refused text its message is about.
+    std::optional<std::string> _notice;
 };
 
 } // namespace endo::frontend
