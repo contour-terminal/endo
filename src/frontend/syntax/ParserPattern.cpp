@@ -28,26 +28,18 @@ namespace
 
 } // namespace
 
-/// Reads a pattern. Loosest first, it can consist of `pattern as name`, `a | b`, `a, b` and `head :: tail`.
+/// Reads a pattern. Loosest first, it can consist of `a | b`, `a, b`, `pattern as name` and `head :: tail`.
 /// @param comma What a comma does.
 PatternPtr Parser::parsePattern(CommaMeaning comma)
 {
     auto const start = peek().range;
-    auto pattern = parseConsPattern();
+    auto pattern = parsePatternElement();
     if (comma == CommaMeaning::Tuple && at(Token::Comma))
         pattern = parseTuplePatternRest(start, std::move(pattern));
     // Behind a pattern stands a `->` or the like, so a `|` starts no arm there, not even on a new line.
     if (at(Token::Pipe) && continuesConstruct(peek()))
         pattern = parseAlternatives(start, std::move(pattern), comma);
-    if (!atWord(Word::As))
-        return pattern;
-
-    take();
-    if (!peek().isName() || isBoundary(peek()))
-        failExpected("a name after 'as'");
-    auto name = parseNamePattern();
-    return make<Pattern>(spanFrom(start),
-                         AsPattern { .pattern = std::move(pattern), .name = std::move(name) });
+    return pattern;
 }
 
 /// Reads the patterns behind the first one of `a | b`.
@@ -62,7 +54,7 @@ PatternPtr Parser::parseAlternatives(SourceRange const& start, PatternPtr first,
     {
         take();
         auto const alternativeStart = peek().range;
-        auto alternative = parseConsPattern();
+        auto alternative = parsePatternElement();
         if (comma == CommaMeaning::Tuple && at(Token::Comma))
             alternative = parseTuplePatternRest(alternativeStart, std::move(alternative));
         alternatives.push_back(std::move(alternative));
@@ -80,23 +72,48 @@ PatternPtr Parser::parseTuplePatternRest(SourceRange const& start, PatternPtr fi
     while (at(Token::Comma))
     {
         take();
-        elements.push_back(parseConsPattern());
+        elements.push_back(parsePatternElement());
     }
     return make<Pattern>(spanFrom(start), TuplePattern { .elements = std::move(elements) });
 }
 
-/// Reads a pattern, or `head :: tail`.
-PatternPtr Parser::parseConsPattern()
+/// Reads a pattern up to a `,` or `|`.
+PatternPtr Parser::parsePatternElement()
 {
     auto const start = peek().range;
-    auto head = parsePatternPrimary();
-    if (!at(Token::ColonColon) || isBoundary(peek()))
-        return head;
+    auto pattern = parsePatternPrimary();
+    if (at(Token::ColonColon) && !isBoundary(peek()))
+        pattern = parseConsPatternRest(start, std::move(pattern));
+    if (atWord(Word::As))
+        pattern = parseAsPatternRest(start, std::move(pattern));
+    return pattern;
+}
 
+/// Reads the rest of `a :: b :: rest` behind the first pattern.
+/// @param start Where the first pattern starts.
+/// @param first The first pattern.
+PatternPtr Parser::parseConsPatternRest(SourceRange const& start, PatternPtr first)
+{
     auto const nesting = Nesting { *this };
     take();
-    auto tail = parseConsPattern();
-    return make<Pattern>(spanFrom(start), ConsPattern { .head = std::move(head), .tail = std::move(tail) });
+    auto const tailStart = peek().range;
+    auto tail = parsePatternPrimary();
+    if (at(Token::ColonColon) && !isBoundary(peek()))
+        tail = parseConsPatternRest(tailStart, std::move(tail));
+    return make<Pattern>(spanFrom(start), ConsPattern { .head = std::move(first), .tail = std::move(tail) });
+}
+
+/// Reads the `as name` behind a pattern.
+/// @param start Where the pattern starts.
+/// @param pattern The pattern.
+PatternPtr Parser::parseAsPatternRest(SourceRange const& start, PatternPtr pattern)
+{
+    take();
+    if (!peek().isName() || isBoundary(peek()))
+        failExpected("a name after 'as'");
+    auto name = parseNamePattern();
+    return make<Pattern>(spanFrom(start),
+                         AsPattern { .pattern = std::move(pattern), .name = std::move(name) });
 }
 
 /// Reads a pattern without operators.

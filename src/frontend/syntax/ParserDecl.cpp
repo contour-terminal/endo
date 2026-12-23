@@ -14,13 +14,12 @@ namespace endo::frontend::syntax
 
 namespace
 {
-    /// What has to follow a word on the same line so that it starts a declaration.
-    enum class Follower : uint8_t
-    {
-        Anything, ///< The word is always one; also a line break can follow.
-        Name,
-        CapitalizedName,
-    };
+    /// Whether a kind of statement can stand in a module.
+    template <typename Node>
+    inline constexpr bool IsModuleMember =
+        std::is_same_v<Node, Let> || std::is_same_v<Node, PropertyDecl> || std::is_same_v<Node, TypeDecl>
+        || std::is_same_v<Node, ModuleDecl> || std::is_same_v<Node, ImportStmt>
+        || std::is_same_v<Node, OpenStmt> || std::is_same_v<Node, ErrorStmt>;
 } // namespace
 
 /// How the word that starts a declaration is read, and what has to follow it.
@@ -31,6 +30,15 @@ struct Parser::DeclarationRule
     Item (Parser::*parse)(); ///< Reads the declaration.
 };
 
+/// A word that starts no statement of its own in a file.
+struct Parser::MisplacedWord
+{
+    Word word;                ///< The word.
+    Follower follower;        ///< What has to follow; else the word is an ordinary name.
+    std::string_view message; ///< What is wrong.
+    std::string_view hint;    ///< What to do.
+};
+
 /// @return How the declaration at the current token is read, or null if there is none. Those that start
 ///         with `let` are not in the table.
 Parser::DeclarationRule const* Parser::findDeclaration()
@@ -38,28 +46,68 @@ Parser::DeclarationRule const* Parser::findDeclaration()
     static constexpr auto Rules = std::array {
         DeclarationRule {
             .word = Word::Type, .follower = Follower::Anything, .parse = &Parser::parseTypeDecl },
-        DeclarationRule { .word = Word::Import,
-                          .follower = Follower::CapitalizedName,
-                          .parse = &Parser::parseUnsupportedDeclaration },
-        DeclarationRule { .word = Word::Open,
-                          .follower = Follower::CapitalizedName,
-                          .parse = &Parser::parseUnsupportedDeclaration },
-        DeclarationRule { .word = Word::Module,
-                          .follower = Follower::CapitalizedName,
-                          .parse = &Parser::parseUnsupportedDeclaration },
         DeclarationRule {
-            .word = Word::Export, .follower = Follower::Name, .parse = &Parser::parseUnsupportedDeclaration },
+            .word = Word::Import, .follower = Follower::CapitalizedName, .parse = &Parser::parseImport },
         DeclarationRule {
-            .word = Word::Uses, .follower = Follower::Name, .parse = &Parser::parseUnsupportedDeclaration },
+            .word = Word::Open, .follower = Follower::CapitalizedName, .parse = &Parser::parseOpen },
+        DeclarationRule {
+            .word = Word::Module, .follower = Follower::CapitalizedName, .parse = &Parser::parseModuleDecl },
+        DeclarationRule {
+            .word = Word::Assert, .follower = Follower::Operand, .parse = &Parser::parseAssert },
+        DeclarationRule {
+            .word = Word::Assume, .follower = Follower::Operand, .parse = &Parser::parseAssume },
     };
 
     auto const* const rule = findRow(Rules, peek().word, &DeclarationRule::word);
-    if (rule == nullptr || rule->follower == Follower::Anything)
-        return rule;
+    return rule != nullptr && isFollowedBy(rule->follower) ? rule : nullptr;
+}
+
+/// @return Whether something stands behind the current token on the same line.
+bool Parser::isFollowedBy(Follower follower)
+{
+    if (follower == Follower::Anything)
+        return true;
     auto const& next = _cursor.next();
-    auto const isDeclaration = next.isName() && !next.isFirstOnLine
-                               && (rule->follower == Follower::Name || isCapitalized(next.text));
-    return isDeclaration ? rule : nullptr;
+    if (follower == Follower::Operand)
+        return startsOperand(next);
+    return next.isName() && !next.isFirstOnLine && (follower == Follower::Name || isCapitalized(next.text));
+}
+
+/// Fails if the current token starts something that cannot stand where a statement starts.
+void Parser::inspectStatementStart()
+{
+    static constexpr auto Words = std::array {
+        MisplacedWord { .word = Word::Export,
+                        .follower = Follower::Name,
+                        .message = "'export' is not available in files",
+                        .hint = "write: let export NAME = value" },
+        MisplacedWord { .word = Word::Uses,
+                        .follower = Follower::Name,
+                        .message = "the 'uses' line of a script stands before its first statement, in the "
+                                   "first column",
+                        .hint = "in a function, it stands in front of the '='" },
+        MisplacedWord { .word = Word::Requires,
+                        .follower = Follower::Operand,
+                        .message = "'requires' stands between the head of a function and its '='",
+                        .hint = "inside of a function, write: assert condition" },
+        MisplacedWord { .word = Word::Ensures,
+                        .follower = Follower::Operand,
+                        .message = "'ensures' stands between the head of a function and its '='",
+                        .hint = "inside of a function, write: assert condition" },
+        MisplacedWord { .word = Word::Invariant,
+                        .follower = Follower::Operand,
+                        .message = "'invariant' stands at the start of the body of a loop",
+                        .hint = "elsewhere, write: assert condition" },
+        MisplacedWord { .word = Word::Decreases,
+                        .follower = Follower::Operand,
+                        .message = "'decreases' stands in front of the '=' of a function, or at the start of "
+                                   "the body of a loop",
+                        .hint = {} },
+    };
+
+    auto const* const misplaced = findRow(Words, peek().word, &MisplacedWord::word);
+    if (misplaced != nullptr && isFollowedBy(misplaced->follower))
+        fail(peek().range, std::string { misplaced->message }, std::string { misplaced->hint });
 }
 
 Parser::Item Parser::parseDeclaration(DeclarationRule const& rule)
@@ -67,10 +115,107 @@ Parser::Item Parser::parseDeclaration(DeclarationRule const& rule)
     return (this->*rule.parse)();
 }
 
-Parser::Item Parser::parseUnsupportedDeclaration()
+/// `import Name`
+Parser::Item Parser::parseImport()
 {
-    failNotSupported(std::format("declarations with {}", describe(peek())));
-    return itemOf(make<Stmt>(spanFrom(peek().range), ErrorStmt {}));
+    auto const start = peek().range;
+    take();
+    auto module = parseModuleName();
+    return itemOf(make<Stmt>(spanFrom(start), ImportStmt { .module = std::move(module) }));
+}
+
+/// `open Name` or `open Name with (a, b)`
+Parser::Item Parser::parseOpen()
+{
+    auto const start = peek().range;
+    take();
+    auto statement = OpenStmt { .module = parseModuleName(), .names = {} };
+    if (peek().word == Word::With && !isBoundary(peek()))
+    {
+        take();
+        auto const opening = Opening { .text = "(", .range = peek().range };
+        if (!at(Token::RndOpen))
+            failExpected("names in parentheses", "write: open Math with (square, cube)");
+        auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsElement) };
+        do
+        {
+            take(); // the `(` or `,`
+            statement.names.push_back(parseIdentifier("a name"));
+        } while (at(Token::Comma));
+        expect(Token::RndClose, "to close", opening);
+    }
+    return itemOf(make<Stmt>(spanFrom(start), std::move(statement)));
+}
+
+/// `module Name =` and definitions below it
+Parser::Item Parser::parseModuleDecl()
+{
+    auto const nesting = Nesting { *this };
+    auto const opening = Opening { .text = "module", .range = peek().range };
+    take();
+    auto name = parseIdentifier("the name of the module");
+    expect(Token::Equal, "after the name in", opening);
+    auto body = parseBody("=", opening);
+    failOtherStatements(*body);
+    return itemOf(
+        make<Stmt>(spanFrom(opening.range), ModuleDecl { .name = std::move(name), .body = std::move(body) }));
+}
+
+/// Fails if something else than a definition stands in a module.
+/// @param body What stands in it.
+void Parser::failOtherStatements(Expr const& body)
+{
+    constexpr auto IsDefinition = [](StmtPtr const& statement) {
+        return std::visit([]<typename Node>(Node const& /*node*/) { return IsModuleMember<Node>; },
+                          statement->node);
+    };
+    auto const* const block = std::get_if<Block>(&body.node);
+    auto range = std::optional { body.range };
+    if (block != nullptr)
+    {
+        auto const other = std::ranges::find_if_not(block->statements, IsDefinition);
+        range = other != block->statements.end() ? std::optional { (*other)->range } : std::nullopt;
+    }
+    if (range)
+        fail(*range, "a module contains only definitions", "give the value a name with 'let'");
+}
+
+/// `assert condition`
+Parser::Item Parser::parseAssert()
+{
+    auto const start = peek().range;
+    take();
+    auto condition = parseOperators(Precedence::Pipe);
+    return itemOf(make<Stmt>(spanFrom(start), Assert { .condition = std::move(condition) }));
+}
+
+/// `assume condition because "reason"`
+Parser::Item Parser::parseAssume()
+{
+    static constexpr auto Hint = std::string_view { "write: assume condition because \"reason\"" };
+    auto const opening = Opening { .text = "assume", .range = peek().range };
+    take();
+    auto condition = ExprPtr {};
+    {
+        auto layout = _layout;
+        layout.terminator = Terminator::Because;
+        auto const scope = LayoutScope { *this, layout };
+        condition = parseOperators(Precedence::Pipe);
+    }
+    expectWord(Word::Because, "because", "after the condition of", opening, Hint);
+    if (!at(Token::String) && !at(Token::DblQuoteStart))
+        failExpected("a reason in quotes after 'because'", Hint);
+    auto reason = parsePrimary();
+    return itemOf(make<Stmt>(spanFrom(opening.range),
+                             Assume { .condition = std::move(condition), .reason = std::move(reason) }));
+}
+
+/// Reads the name of a module, which can have several parts.
+Identifier Parser::parseModuleName()
+{
+    auto const start = peek().range;
+    auto name = parseDottedName();
+    return { .range = spanFrom(start), .name = std::move(name) };
 }
 
 /// Reads a name.

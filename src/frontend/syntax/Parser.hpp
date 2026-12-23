@@ -304,7 +304,20 @@ class Parser
         Loop,
     };
 
-    /// How the word that starts a declaration is read, and what has to follow it.
+    /// What has to follow a word on the same line so that it is not an ordinary name.
+    enum class Follower : uint8_t
+    {
+        Anything, ///< The word is never a name; also a line break can follow.
+        Name,
+        CapitalizedName,
+        Operand, ///< An expression, see startsOperand().
+    };
+
+    /// A word that starts no statement of its own in a file.
+    struct MisplacedWord;
+
+    /// How the word that starts a declaration, or another statement whose word is also a name, is read,
+    /// and what has to follow it.
     struct DeclarationRule;
 
     // }}}
@@ -421,7 +434,9 @@ class Parser
                                                PatternPtr first,
                                                CommaMeaning comma);
     [[nodiscard]] PatternPtr parseTuplePatternRest(SourceRange const& start, PatternPtr first);
-    [[nodiscard]] PatternPtr parseConsPattern();
+    [[nodiscard]] PatternPtr parsePatternElement();
+    [[nodiscard]] PatternPtr parseConsPatternRest(SourceRange const& start, PatternPtr first);
+    [[nodiscard]] PatternPtr parseAsPatternRest(SourceRange const& start, PatternPtr pattern);
     [[nodiscard]] PatternPtr parsePatternPrimary();
     [[nodiscard]] PatternPtr parseNamePattern();
     [[nodiscard]] PatternPtr parseLiteralPattern();
@@ -458,7 +473,9 @@ class Parser
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
     void parseLetModifiers(Let& let);
+    void failExportedFunction(SourceRange range);
     [[nodiscard]] Binding parseBinding(Opening const& opening);
+    [[nodiscard]] StmtPtr parseProperty(Opening const& opening, Let const& modifiers);
     [[nodiscard]] std::vector<Parameter> parseParameters();
     [[nodiscard]] Parameter parseParameter();
     [[nodiscard]] static ClauseRule const* findClauseRule(SyntaxToken const& token,
@@ -472,7 +489,15 @@ class Parser
 
     [[nodiscard]] DeclarationRule const* findDeclaration();
     [[nodiscard]] Item parseDeclaration(DeclarationRule const& rule);
-    [[nodiscard]] Item parseUnsupportedDeclaration();
+    [[nodiscard]] bool isFollowedBy(Follower follower);
+    void inspectStatementStart();
+    [[nodiscard]] Identifier parseModuleName();
+    void failOtherStatements(Expr const& body);
+    [[nodiscard]] Item parseModuleDecl();
+    [[nodiscard]] Item parseImport();
+    [[nodiscard]] Item parseOpen();
+    [[nodiscard]] Item parseAssert();
+    [[nodiscard]] Item parseAssume();
     [[nodiscard]] Identifier parseIdentifier(std::string_view what);
     [[nodiscard]] Item parseTypeDecl();
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();

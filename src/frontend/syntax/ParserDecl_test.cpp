@@ -4,10 +4,15 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <string_view>
+#include <variant>
+
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
+using endo::frontend::SourceRange;
 using testing::outcome;
+using testing::parsed;
 using testing::Sample;
 
 namespace
@@ -18,6 +23,12 @@ void checkSample(Sample const& sample)
 {
     CAPTURE(sample.source);
     CHECK(outcome(sample.source) == sample.printed);
+}
+
+/// The text of one line of a source at a place.
+[[nodiscard]] std::string_view textAt(std::string_view line, SourceRange const& range)
+{
+    return line.substr(range.column - 1, range.endColumn - range.column);
 }
 
 } // namespace
@@ -49,8 +60,9 @@ TEST_CASE("Patterns", "[frontend][parser]")
         { "match x with\n| 1\n| 2 -> 1\n| _ -> 2", "(match x (arm (| 1 2) 1) (arm _ 2))" },
         { "match x with | 5 as n -> n", "(match x (arm (as 5 n) n))" },
         { "match x with | (a :: _) as all -> 1", "(match x (arm (as (:: a _) all) 1))" },
-        { "match x with | 1 | 2 as n -> n", "(match x (arm (as (| 1 2) n) n))" },
-        { "match x with | a, b as both -> 1", "(match x (arm (as (tuple a b) both) 1))" },
+        { "match x with | 1 | 2 as n -> n", "(match x (arm (| 1 (as 2 n)) n))" },
+        { "match x with | a, b as c -> 1", "(match x (arm (tuple a (as b c)) 1))" },
+        { "match x with | a :: _ as c, d -> 1", "(match x (arm (tuple (as (:: a _) c) d) 1))" },
         { "match x with | Math.Circle r -> 1", "(match x (arm (Math.Circle r) 1))" },
         { "match x with | () -> 1", "(match x (arm () 1))" },
         { "let { x; y } = p", "(let (record (x) (y)) p)" },
@@ -185,4 +197,156 @@ TEST_CASE("Definitions with clauses", "[frontend][parser]")
         { "while a do\n    invariant <- 3\n    b", "(while a (block (<- invariant 3) b))" },
         { "uses <- 1", "(<- uses 1)" },
     })));
+}
+
+TEST_CASE("Modules, imports and properties", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "module Math =\n    let private a = 1\n    type T = | A\n\n    let f x =\n        x\nf",
+          "(module Math (block (let private a 1) (type T (union (A))) (let f (x) x)))\nf" },
+        { "module A =\n    module B =\n        let x = 1\n    open B",
+          "(module A (block (module B (block (let x 1))) (open B)))" },
+        { "module A = let x = 1", "(module A (block (let x 1)))" },
+        { "import Math\nimport Tools.Text", "(import Math)\n(import Tools.Text)" },
+        { "open Math\nopen Math with (square, cube)", "(open Math)\n(open Math square cube)" },
+        // In front of a name that is not capitalized, or in another place, they are ordinary names.
+        { "module load", "(call module load)" },
+        { "open file", "(call open file)" },
+        { "f open Math", "(call f open Math)" },
+        { "let X with get () = a", "(property X (accessor get (()) a))" },
+        { "let private X with get (): i64 uses env = a",
+          "(property private X (accessor get (()) : i64 (uses env) a))" },
+        { "let X with get () = a and set (v) = a <- v",
+          "(property X (accessor get (()) a) (accessor set (v) (<- a v)))" },
+        { "let X with\n    get () =\n        let v = a\n        v\n    and set (v: i64) =\n        a <- v\n  "
+          "      b\nX",
+          "(property X (accessor get (()) (block (let v a) v)) (accessor set ((: v i64)) (block (<- a v) "
+          "b)))\nX" },
+        { "let X\n    with get () = a\n    and set v = a <- v",
+          "(property X (accessor get (()) a) (accessor set (v) (<- a v)))" },
+        { "let X with get () =\n    a\nand set (v) = b",
+          "(property X (accessor get (()) a) (accessor set (v) b))" },
+        { "let get = 1\nlet set x = get", "(let get 1)\n(let set (x) get)" },
+    })));
+}
+
+TEST_CASE("Statements for proofs", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "assert x > 0 && f x", "(assert (&& (> x 0) (call f x)))" },
+        { "assert(x)", "(assert x)" },
+        { "assert !x", "(assert (! x))" },
+        { "assume x > 0 because \"a\"", "(assume (> x 0) \"a\")" },
+        { "assume f x because 'a'", "(assume (call f x) \"a\")" },
+        { "assume if a then f b else g c\n    because \"a\"\nd",
+          "(assume (if a (call f b) (call g c)) \"a\")\nd" },
+        { "match x with | A -> assert b | B -> assume c because \"d\"",
+          "(match x (arm A (block (assert b))) (arm B (block (assume c \"d\"))))" },
+        { "match x with | None -> unreachable", "(match x (arm None (unreachable)))" },
+        { "let assert = 1\nassert\nassert <- 2\nassert[0]",
+          "(let assert 1)\nassert\n(<- assert 2)\n(index assert 0)" },
+        { "let because = f because assume", "(let because (call f because assume))" },
+        { "let unreachable = x.unreachable", "(let unreachable (. x unreachable))" },
+    })));
+}
+
+TEST_CASE("The programs of the specification have no mistakes", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { R"(let clampIndex (i: i64) (n: i64): i64
+    requires n > 0
+    ensures result >= 0 && result < n
+  = if i < 0 then 0 elif i >= n then n - 1 else i)",
+          "(let clampIndex ((: i i64) (: n i64)) : i64 (requires (> n 0)) "
+          "(ensures (&& (>= result 0) (< result n))) (if (< i 0) 0 (if (>= i n) (- n 1) i)))" },
+        { R"(let average (xs: list<i64>): option<i64>
+    requires xs != []
+  = match checkedSum xs with
+    | Some total -> Some (total / length xs)
+    | None -> None)",
+          "(let average ((: xs (list i64))) : (option i64) (requires (!= xs (list))) "
+          "(match (call checkedSum xs) (arm (Some total) (call Some (/ total (call length xs)))) "
+          "(arm None None)))" },
+        { R"(type Port = i64 where self >= 1 && self <= 65535
+
+type Vec<'a, 'n: bigint> = list<'a> where length self == 'n
+
+let at (xs: list<'a>) (i: i64 where i >= 0 && i < length xs): 'a = xs[i]
+let zipSame (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = unreachable)",
+          "(type Port i64 where (&& (>= self 1) (<= self 65535)))\n"
+          "(type Vec 'a (: 'n bigint) (list 'a) where (== (call length self) 'n))\n"
+          "(let at ((: xs (list 'a)) (: i (where i64 (&& (>= i 0) (< i (call length xs)))))) : 'a (index xs "
+          "i))\n"
+          "(let zipSame ((: xs (Vec 'a 'n)) (: ys (Vec 'b 'n))) : (Vec (tuple 'a 'b) 'n) (unreachable))" },
+        { R"(let rec lengthAppend (xs: list<'a>) (ys: list<'a>): unit
+    ensures length (xs @ ys) == length xs + length ys
+  = match xs with
+    | [] -> ()
+    | _ :: rest -> lengthAppend rest ys)",
+          "(let rec lengthAppend ((: xs (list 'a)) (: ys (list 'a))) : unit "
+          "(ensures (== (call length (@ xs ys)) (+ (call length xs) (call length ys)))) "
+          "(match xs (arm (list) ()) (arm (:: _ rest) (call lengthAppend rest ys))))" },
+        { R"(let loadConfig (path: str): result<Config, Error>
+    uses fs.read
+  = unreachable)",
+          "(let loadConfig ((: path str)) : (result Config Error) (uses fs.read) (unreachable))" },
+        { R"(let gcd (a: i64) (b: i64): i64
+    requires a > 0 && b >= 0
+    ensures result > 0
+  =
+    let mut x = a
+    let mut y = b
+    while y > 0 do
+        invariant x > 0 && y >= 0
+        decreases y
+        let next = x % y
+        x <- y
+        y <- next
+    x)",
+          "(let gcd ((: a i64) (: b i64)) : i64 (requires (&& (> a 0) (>= b 0))) (ensures (> result 0)) "
+          "(block (let mut x a) (let mut y b) (while (> y 0) (invariant (&& (> x 0) (>= y 0))) (decreases y) "
+          "(block (let next (% x y)) (<- x y) (<- y next))) x))" },
+    })));
+}
+
+TEST_CASE("Clauses, types and declarations have ranges of their own", "[frontend][parser]")
+{
+    constexpr auto Source = std::string_view { "let f (x: list<(i64 where self > 0)>): a -> (b, c) uses "
+                                               "fs.read, net requires x > 0 && y ensures g x = 1" };
+    auto const result = parsed(Source);
+    REQUIRE(result.diagnostics.empty());
+    auto const& binding = std::get<Let>(result.file.statements.front()->node).bindings.front();
+    CHECK(textAt(Source, binding.parameters.front().type->range) == "list<(i64 where self > 0)>");
+    auto const& list = std::get<NamedType>(binding.parameters.front().type->node);
+    CHECK(textAt(Source, list.arguments.front()->range) == "i64 where self > 0");
+    auto const& function = std::get<FunctionType>(binding.type->node);
+    CHECK(textAt(Source, binding.type->range) == "a -> (b, c) uses fs.read, net");
+    CHECK(textAt(Source, function.result->range) == "(b, c)");
+    REQUIRE(function.uses.has_value());
+    CHECK(textAt(Source, function.uses->range) == "uses fs.read, net");
+    CHECK(textAt(Source, function.uses->effects.front().range) == "fs.read");
+    REQUIRE(binding.clauses.conditions.size() == 2);
+    CHECK(textAt(Source, binding.clauses.conditions.front().range) == "requires x > 0 && y");
+    CHECK(textAt(Source, binding.clauses.conditions.front().condition->range) == "x > 0 && y");
+    CHECK(textAt(Source, binding.clauses.conditions.back().range) == "ensures g x");
+    CHECK(textAt(Source, binding.range) == Source.substr(4));
+}
+
+TEST_CASE("The parts of a type declaration have ranges of their own", "[frontend][parser]")
+{
+    constexpr auto Source =
+        std::string_view { "type T<'a, 'n: bigint> = | A of x: 'a * y: Vec<'a, ('n + 1)> | B where p self" };
+    auto const result = parsed(Source);
+    REQUIRE(result.diagnostics.empty());
+    auto const& statement = *result.file.statements.front();
+    CHECK(textAt(Source, statement.range) == Source);
+    auto const& declaration = std::get<TypeDecl>(statement.node);
+    CHECK(textAt(Source, declaration.name.range) == "T");
+    CHECK(textAt(Source, declaration.parameters.back().range) == "'n: bigint");
+    auto const& first = std::get<UnionDecl>(declaration.definition).cases.front();
+    CHECK(textAt(Source, first.range) == "| A of x: 'a * y: Vec<'a, ('n + 1)>");
+    CHECK(textAt(Source, first.parts.back().range) == "y: Vec<'a, ('n + 1)>");
+    auto const& vector = std::get<NamedType>(first.parts.back().type->node);
+    CHECK(textAt(Source, vector.arguments.back()->range) == "('n + 1)");
+    CHECK(textAt(Source, declaration.condition->range) == "p self");
 }

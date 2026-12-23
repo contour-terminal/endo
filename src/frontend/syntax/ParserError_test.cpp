@@ -131,6 +131,43 @@ try seq { yield 1; yield! rest } with
 try f >> g << h finally close ()
 let s = let t = 5 in t % 2
 )",
+    R"(uses fs.read, net
+
+import Tools.Text
+open Math with (square, cube)
+
+module Shapes =
+    type Shape<'a, 'n: bigint> =
+        | Circle of radius: f64
+        | Poly of list<(f64 where self > 0.0)> * Vec<('a, i64), ('n + 1)>
+        | Empty
+    type Range = { low: i64; high: i64 -> str } where self.low < 9
+    let private area { low; high = Some h; _ } = h
+let total = 1
+)",
+    R"(let rec at (xs: list<'a>) (i: i64 where i >= 0) (f: (x: 'a) -> str uses net): 'a
+    uses fs.read, env
+    requires i < length xs && forall (_ != "") xs
+    ensures result == 'n
+    decreases (xs, i)
+  = match xs, i with
+    | first :: _, 0 -> first
+    | [_; b] as all, 1 | _ :: (b :: all), 1 ->
+        assert length all > 1
+        assume b > 0 because "checked"
+        b
+    | { x = 'a' | 'b' }, _ -> unreachable
+)",
+    R"(let Counter with
+    get (): i64 = count
+    and set (v) =
+        while v > 0 do
+            invariant v >= 0
+            decreases v
+            count <- v
+let export HOME = 'x'
+'text' |> print
+)",
 });
 
 } // namespace
@@ -448,7 +485,6 @@ TEST_CASE("A character that changes the direction is found behind other mistakes
 TEST_CASE("What later stages of the parser read is reported as not supported", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
-        { "import Foo\nf", 1, 1, "declarations with 'import' are not supported yet", "" },
         { "& echo it's\nf", 1, 1, "commands are not supported yet", "" },
     })));
 }
@@ -578,6 +614,34 @@ TEST_CASE("Mistakes in definitions and clauses", "[frontend][parser]")
           "expected a statement behind the clauses at the start of the 'while' at 1:1",
           "" },
         { "uses\nf x = 1", 2, 5, "expected the end of the statement, but found '='", "" },
+    })));
+}
+
+TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "export X", 1, 1, "'export' is not available in files", "let export" },
+        { "let export f x = x", 1, 12, "functions cannot be exported to the environment", "" },
+        { "let export rec f = x", 1, 16, "functions cannot be exported to the environment", "" },
+        { "f x\nuses net\ng", 2, 1, "the 'uses' line of a script stands before its first statement", "" },
+        { " uses net\n g", 1, 2, "the 'uses' line of a script stands before its first statement", "" },
+        { "let f x =\n    requires x > 0\n    x", 2, 5, "'requires' stands between", "assert" },
+        { "while a do\n    b\n    invariant c", 3, 5, "'invariant' stands at the start of the body", "" },
+        { "module Math =\n    let a = 1\n    print a\nf", 3, 5, "a module contains only definitions", "" },
+        { "module Math = 1", 1, 15, "a module contains only definitions", "" },
+        { "module Math\nf", 1, 12, "expected '=' after the name in the 'module' at 1:1", "" },
+        { "module Math =\nf", 1, 14, "expected a body after the '=' of the 'module' at 1:1", "" },
+        { "open Math with a", 1, 16, "expected names in parentheses", "open Math with (square, cube)" },
+        { "open Math with ()", 1, 17, "expected a name, but found ')'", "" },
+        { "open Math with (a", 1, 18, "expected ')' to close the '(' at 1:16", "" },
+        { "let X with 1", 1, 12, "expected 'get' or 'set' in the property of the 'let' at 1:1", "" },
+        { "let X with get x = 1", 1, 12, "'get' has one parameter", "get ()" },
+        { "let X with set = 1", 1, 12, "'set' has one parameter", "set (v)" },
+        { "let X with get () = 1 and get () = 2", 1, 27, "the property already has a 'get'", "" },
+        { "let mut X with get () = 1", 1, 9, "a property cannot be 'mut'", "" },
+        { "assume x > 0", 1, 13, "expected 'because' after the condition of the 'assume' at 1:1", "reason" },
+        { "assume x because y", 1, 18, "expected a reason in quotes after 'because'", "" },
+        { "assert x = 1", 1, 10, "expected the end of the statement, but found '='", "" },
     })));
 }
 
@@ -764,6 +828,21 @@ TEST_CASE("Changed programs do no harm", "[frontend][parser]")
         "\n  || ",
         "\nelse ",
         " match x with | _ -> ",
+        "'a",
+        "<",
+        ">>",
+        ">=",
+        ": list<",
+        " where ",
+        " uses ",
+        "\n    requires ",
+        "\n        invariant ",
+        "type T = ",
+        "\nmodule M =\n",
+        " as ",
+        " of ",
+        " because ",
+        " assert ",
     });
     auto random = Random { .state = 20'261'223 };
     auto const below = [&](std::size_t bound) {

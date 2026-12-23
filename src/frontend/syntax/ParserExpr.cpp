@@ -558,7 +558,7 @@ ExprPtr Parser::parsePrimary()
     return errorExpr();
 }
 
-/// A name, or a `_`, which stands for the parameter of a function that is made later.
+/// A name, `unreachable`, or a `_`, which stands for the parameter of a function that is made later.
 ExprPtr Parser::parseName()
 {
     auto const range = peek().range;
@@ -574,6 +574,8 @@ ExprPtr Parser::parseName()
         return make<Expr>(spanFrom(range),
                           Call { .callee = std::move(callee), .arguments = std::move(arguments) });
     }
+    if (name == "unreachable")
+        return make<Expr>(range, Unreachable {});
     if (name != "_")
         return make<Expr>(range, Name { .name = std::move(name) });
     ++_placeholders.count;

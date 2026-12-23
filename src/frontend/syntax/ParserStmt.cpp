@@ -69,6 +69,7 @@ Parser::Item Parser::parseItem()
         return (this->*rule->parse)();
     if (auto const* const declaration = findDeclaration())
         return parseDeclaration(*declaration);
+    inspectStatementStart();
     return itemOf(parseExpr());
 }
 

@@ -63,6 +63,13 @@ namespace
         return isRepeated;
     }
 
+    /// @return Whether a pattern is `()`.
+    [[nodiscard]] bool isUnit(Pattern const& pattern) noexcept
+    {
+        auto const* const literal = std::get_if<LiteralPattern>(&pattern.node);
+        return literal != nullptr && std::holds_alternative<UnitLit>(literal->literal->node);
+    }
+
     /// The tokens behind a name that make it the start of a longer pattern.
     constexpr auto PatternOperators = std::array { Token::Comma, Token::ColonColon, Token::Pipe };
 
@@ -98,7 +105,7 @@ Parser::Item Parser::parseLetItem()
     auto const nesting = Nesting { *this };
     auto const opening = Opening { .text = "let", .range = peek().range };
     auto definition = parseLet();
-    if (!atWord(Word::In))
+    if (!atWord(Word::In) || !std::holds_alternative<Let>(definition->node))
         return itemOf(std::move(definition));
     take();
     auto body = parseBody("in", opening, BodyRole::Scope);
@@ -115,13 +122,55 @@ StmtPtr Parser::parseLet()
         .visibility = Visibility::Plain, .kind = LetKind::Plain, .recursion = Recursion::None, .bindings = {}
     };
     parseLetModifiers(let);
+    if (peek().isName() && _cursor.next().word == Word::With)
+        return parseProperty(opening, let);
     let.bindings.push_back(parseBinding(opening));
+    if (let.visibility == Visibility::Exported && !let.bindings.front().parameters.empty())
+        failExportedFunction(let.bindings.front().target->range);
     while (atWord(Word::And))
     {
         take();
         let.bindings.push_back(parseBinding(opening));
     }
     return make<Stmt>(spanFrom(opening.range), std::move(let));
+}
+
+/// Reads `name with get () = … and set (v) = …`.
+/// @param opening The `let`.
+/// @param modifiers The words behind it.
+StmtPtr Parser::parseProperty(Opening const& opening, Let const& modifiers)
+{
+    // One level more than for other definitions: a property in another one is two levels below it.
+    auto const nesting = Nesting { *this };
+    if (modifiers.kind != LetKind::Plain || modifiers.recursion != Recursion::None)
+        fail(peek().range, "a property cannot be 'mut', 'use', 'manual' or 'rec'");
+    auto property = PropertyDecl { .visibility = modifiers.visibility,
+                                   .name = parseIdentifier("a name"),
+                                   .accessors = {} };
+    do
+    {
+        take(); // the `with` or `and`
+        auto const accessor = Opening { .text = atWord(Word::Set) ? "set" : "get", .range = peek().range };
+        auto const kind = atWord(Word::Set) ? AccessorKind::Set : AccessorKind::Get;
+        if (!atWord(Word::Get) && !atWord(Word::Set))
+            failExpected("'get' or 'set'", "in the property of", opening);
+        if (std::ranges::contains(property.accessors, kind, &Accessor::kind))
+            fail(accessor.range, std::format("the property already has a '{}'", accessor.text));
+        auto function = parseBinding(accessor);
+        auto const& parameters = function.parameters;
+        if (parameters.size() != 1 || (kind == AccessorKind::Get && !isUnit(*parameters.front().pattern)))
+            fail(accessor.range,
+                 std::format("'{}' has one parameter", accessor.text),
+                 kind == AccessorKind::Get ? "write: get () = value" : "write: set (v) = …");
+        property.accessors.push_back({ .kind = kind, .function = std::move(function) });
+    } while (atWord(Word::And));
+    return make<Stmt>(spanFrom(opening.range), std::move(property));
+}
+
+/// Fails because an environment variable cannot be a function.
+void Parser::failExportedFunction(SourceRange range)
+{
+    fail(range, "functions cannot be exported to the environment", "remove 'export'");
 }
 
 /// Reads the words between `let` and the name.
@@ -144,6 +193,8 @@ void Parser::parseLetModifiers(Let& let)
         take();
         modifier = findModifier();
     }
+    if (let.visibility == Visibility::Exported && let.recursion == Recursion::Recursive)
+        failExportedFunction(peek().range);
     auto const* const removed = findRow(RemovedModifiers, peek().word, &RemovedModifier::word);
     if (removed != nullptr && (!peek().isName() || _cursor.next().kind == Token::Identifier))
         fail(peek().range, std::string { removed->message }, std::string { removed->hint });

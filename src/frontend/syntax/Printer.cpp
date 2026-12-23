@@ -350,6 +350,29 @@ namespace
             write(")");
         }
 
+        void write(ModuleDecl const& declaration) { list("module", declaration.name, declaration.body); }
+
+        void write(ImportStmt const& statement) { list("import", statement.module); }
+
+        void write(OpenStmt const& statement) { list("open", statement.module, statement.names); }
+
+        void write(Accessor const& accessor) { list("accessor", accessor.function); }
+
+        void write(PropertyDecl const& property)
+        {
+            auto const visibility = entryOf(VisibilityNames, property.visibility);
+            write("(property");
+            if (!visibility.empty())
+                sequenceBehind(visibility);
+            sequenceBehind(property.name);
+            sequenceBehind(property.accessors);
+            write(")");
+        }
+
+        void write(Assert const& statement) { list("assert", statement.condition); }
+
+        void write(Assume const& statement) { list("assume", statement.condition, statement.reason); }
+
         void write(ErrorStmt const& /*statement*/) { write("(error)"); }
 
       private:

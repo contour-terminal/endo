@@ -953,6 +953,71 @@ struct TypeDecl
         std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };
 };
 
+/// `module Name =` and definitions
+struct ModuleDecl
+{
+    Identifier name; ///< The name.
+    ExprPtr body;    ///< The Block with the definitions; of another kind only after an error.
+
+    static constexpr auto Children = std::tuple { &ModuleDecl::body };
+};
+
+/// `import Name`
+struct ImportStmt
+{
+    Identifier module; ///< The module.
+};
+
+/// `open Name` or `open Name with (a, b)`
+struct OpenStmt
+{
+    Identifier module;             ///< The module.
+    std::vector<Identifier> names; ///< What becomes visible; empty for everything.
+};
+
+/// What an accessor of a property does.
+enum class AccessorKind : uint8_t
+{
+    Get, ///< Computes the value.
+    Set, ///< Takes a new value.
+};
+
+/// `get () = …` or `set (v) = …`
+struct Accessor
+{
+    AccessorKind kind; ///< What it does.
+    Binding function;  ///< The function; its target is the word `get` or `set`. It has one parameter.
+
+    static constexpr auto Children = std::tuple { &Accessor::function };
+};
+
+/// `let name with get () = … and set (v) = …`
+struct PropertyDecl
+{
+    Visibility visibility;           ///< Where it can be seen.
+    Identifier name;                 ///< The name.
+    std::vector<Accessor> accessors; ///< One or both, as written.
+
+    static constexpr auto Children = std::tuple { &PropertyDecl::accessors };
+};
+
+/// `assert condition`, which has to be proven.
+struct Assert
+{
+    ExprPtr condition; ///< The condition.
+
+    static constexpr auto Children = std::tuple { &Assert::condition };
+};
+
+/// `assume condition because "reason"`, which is not proven.
+struct Assume
+{
+    ExprPtr condition; ///< The condition.
+    ExprPtr reason;    ///< The StringLit behind `because`.
+
+    static constexpr auto Children = std::tuple { &Assume::condition, &Assume::reason };
+};
+
 /// Stands where a statement could not be read. The error has been reported.
 struct ErrorStmt
 {
@@ -962,7 +1027,21 @@ struct ErrorStmt
 struct Stmt
 {
     /// All kinds of statements.
-    using Node = std::variant<ExprStmt, Let, While, For, Break, Continue, Yield, TypeDecl, ErrorStmt>;
+    using Node = std::variant<ExprStmt,
+                              Let,
+                              PropertyDecl,
+                              TypeDecl,
+                              ModuleDecl,
+                              ImportStmt,
+                              OpenStmt,
+                              While,
+                              For,
+                              Break,
+                              Continue,
+                              Yield,
+                              Assert,
+                              Assume,
+                              ErrorStmt>;
 
     NodeId id;         ///< Its number in the file.
     SourceRange range; ///< Where it stands, from its first to its last token.
