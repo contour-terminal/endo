@@ -840,9 +840,16 @@ TEST_CASE("Trees.initialisation_order")
     // D is imported twice. B stands before C in A's import lines, whatever the order of the files is.
     CHECK(names({ module("A", { "B", "C" }), module("C", { "D" }), module("D", {}), module("B", { "D" }) })
           == "DBCA");
+    // Nor if nothing but the import lines of A says it.
+    CHECK(names({ module("C", {}), module("B", {}), module("A", { "B", "C" }) }) == "BCA");
     CHECK(names({ module("A", { "B" }) }) == "the module 'B' is missing, which 'A.endo' imports");
     CHECK(names({ module("A", { "B" }), module("B", { "A" }) })
           == "the module 'A' imports itself, through 'B.endo'");
+    // Two scripts have the same name, none.
+    auto other = module("A", {});
+    other.file = "other/A.endo";
+    CHECK(names({ module("", {}), module("", {}), module("A", {}), other })
+          == "there are two modules named 'A': 'A.endo' and 'other/A.endo'");
 }
 
 TEST_CASE("Trees.a_hundred_modules")

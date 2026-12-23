@@ -214,6 +214,13 @@ namespace
             });
     }
 
+    /// The place of a top-level binding: the body of a function, or where a value gets its value.
+    std::optional<typedtree::SourceRange> placeOf(typedtree::Tree const& tree, typedtree::BindingId id)
+    {
+        auto const* const function = std::get_if<typedtree::Function>(&tree.binding(id).definition);
+        return function != nullptr ? tree.expr(function->body).range : initialisationOf(tree, id);
+    }
+
     /// Exports what other modules can import.
     Lowered exportBindings(ModuleContext& module)
     {
@@ -224,7 +231,8 @@ namespace
             // The tree's document does not say which of them another module would get.
             if (!binding.isPrivate && !names.insert(binding.name).second)
                 return notSupported(
-                    std::format("a module that exports two bindings named '{}'", binding.name));
+                    std::format("a module that exports two bindings named '{}'", binding.name),
+                    placeOf(module.tree(), id));
             if (auto exported = exportBinding(module, id); !exported)
                 return exported;
         }
