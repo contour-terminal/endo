@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <span>
 
 #include <codegen/Builtins.hpp>
 
@@ -26,8 +27,9 @@ namespace
 
 Builtin const* findBuiltin(std::string_view name) noexcept
 {
-    auto const row = std::ranges::lower_bound(Builtins, name, {}, &Builtin::name);
-    return row != Builtins.end() && row->name == name ? &*row : nullptr;
+    auto const rows = std::span { Builtins };
+    auto const row = std::ranges::lower_bound(rows, name, {}, &Builtin::name);
+    return row != rows.end() && row->name == name ? &*row : nullptr;
 }
 
 } // namespace endo::codegen

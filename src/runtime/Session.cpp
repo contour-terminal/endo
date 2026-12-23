@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <format>
 #include <map>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -58,8 +59,9 @@ namespace
     /// @return What users read about @p trap.
     std::string describeTrap(api::Trap const& trap)
     {
-        auto const row = std::ranges::find(TrapTexts, trap.code, &TrapText::code);
-        return row != TrapTexts.end() ? std::string { row->text } : api::specMessage(trap);
+        auto const rows = std::span { TrapTexts };
+        auto const row = std::ranges::find(rows, trap.code, &TrapText::code);
+        return row != rows.end() ? std::string { row->text } : api::specMessage(trap);
     }
 
     /// The part of a session that host functions refer to, so it never moves.

@@ -530,8 +530,9 @@ Expectations readExpectations(std::string const& text)
             || name.substr(2).find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != std::string_view::npos)
             continue;
         INFO(line);
-        auto const directive = std::ranges::find(Directives, name.substr(2), &Directive::name);
-        REQUIRE(directive != Directives.end());
+        auto const directives = std::span { Directives };
+        auto const directive = std::ranges::find(directives, name.substr(2), &Directive::name);
+        REQUIRE(directive != directives.end());
         directive->apply(expectations, line.substr(std::min(colon + 2, line.size())));
     }
     return expectations;

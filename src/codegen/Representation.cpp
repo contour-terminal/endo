@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -50,8 +51,9 @@ namespace
 
     Represented ofPrimitive(ModuleContext& module, Primitive primitive)
     {
-        auto const row = std::ranges::find(PrimitiveRows, primitive, &PrimitiveRow::primitive);
-        if (row == PrimitiveRows.end())
+        auto const rows = std::span { PrimitiveRows };
+        auto const row = std::ranges::find(rows, primitive, &PrimitiveRow::primitive);
+        if (row == rows.end())
             return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
         return Representation {
             .layout = row->layout,
