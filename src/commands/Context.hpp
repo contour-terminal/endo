@@ -72,6 +72,9 @@ struct Context
     /// Whether the command has to end soon. For a command that runs a program (`spawnsChild`) it says yes
     /// only once for each Ctrl-C, since every press is passed on to the program.
     std::function<bool()> const& stop;
+    /// Whether a command that runs a program has to end that by force if need be, and then itself. Empty
+    /// means never. Unlike @ref stop, it goes on saying yes.
+    std::function<bool()> mustEnd;
     ShellHooks const* shell = nullptr; ///< Set where there are jobs.
     /// The variables of the process, the same as @ref environment. Only `cd` sets some, and it fails without
     /// them.

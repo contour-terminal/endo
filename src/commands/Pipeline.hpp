@@ -120,12 +120,24 @@ struct StandardHandles
     core::platform::NativeHandle errors = core::platform::InvalidHandle; ///< Where all stages write errors.
 };
 
-/// What Ctrl-C asks for.
+/// What Ctrl-C asks for, or whoever else ends a pipeline.
 enum class Interrupt : std::uint8_t
 {
     None,    ///< It was not pressed.
     Noted,   ///< It was pressed.
     Abandon, ///< It was pressed again during cleanup: return at once.
+    /// Nobody waits for the pipeline any longer: end all stages, programs by force if need be, and return
+    /// Stopped once they have ended.
+    End,
+};
+
+/// In which process group a pipeline that is no job starts its programs.
+enum class ProgramGroup : std::uint8_t
+{
+    Shared, ///< In that of endo. A terminal sends Ctrl-C to both.
+    /// Each in one of its own, so that Interrupt::End also reaches what the program has started. Ctrl-C does
+    /// not get there, so `takeInterrupt` should answer a press with Interrupt::End.
+    Own,
 };
 
 /// What running a pipeline needs. Everything it refers to is used by several threads at once.
@@ -169,6 +181,8 @@ struct Services
     /// Job control, or null where there is none: in scripts, files and `endo -c`. With it, printed pipelines
     /// that contain a program become jobs, see Jobs.
     Jobs* jobs = nullptr;
+
+    ProgramGroup programGroup = ProgramGroup::Shared; ///< Where programs start that are no jobs.
 };
 
 /// Ctrl-C was pressed again during cleanup.

@@ -211,6 +211,7 @@ class Fixture
             .takeInterrupt = takeInterrupt,
             .noteInterrupt = noteInterrupt,
             .jobs = jobs,
+            .programGroup = programGroup,
         };
         if (startThread)
             services.startThread = startThread;
@@ -240,6 +241,7 @@ class Fixture
     };
     std::function<void()> noteInterrupt;
     Jobs* jobs = nullptr; ///< Without them, as in a script.
+    ProgramGroup programGroup = ProgramGroup::Shared;
     /// Called in the thread of each built-in command before it runs.
     std::function<void()> beforeCommand = [] {
     };
@@ -711,6 +713,40 @@ TEST_CASE("commands.Pipeline.interrupt.abandon")
     auto const start = std::chrono::steady_clock::now();
     CHECK(fixture.run({ program({ "wait", "4000" }), command("cat") }) == "abandoned");
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 3 });
+}
+
+TEST_CASE("commands.Pipeline.end")
+{
+    auto fixture = Fixture {};
+    auto const checkEnd = [&](std::vector<Stage> stages) {
+        auto const start = std::chrono::steady_clock::now();
+        auto const result = fixture.run(std::move(stages));
+        CHECK(result == "stopped");
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+    };
+    fixture.takeInterrupt = pressAt(3, Interrupt::End);
+    checkEnd({ program({ "wait", "30000" }), command("cat") });
+    if (Windows)
+        return;
+
+    // Also programs that do not want to end, and what they have started: a process that is left writes the
+    // file once the other one of its group is gone.
+    REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
+    fixture.programGroup = ProgramGroup::Own;
+    auto const script = std::format("trap '' TERM INT; echo x > '{}'; (sleep 3; echo x > '{}') & wait",
+                                    fixture.path("ready"),
+                                    fixture.path("left"));
+    for (auto const& stage:
+         { programNamed("sh", { "-c", script }), command("timeout", { "30", "sh", "-c", script }) })
+    {
+        fixture.write("ready", "");
+        fixture.takeInterrupt = [&] {
+            return fixture.read("ready").empty() ? Interrupt::None : Interrupt::End;
+        };
+        checkEnd({ stage });
+    }
+    std::this_thread::sleep_for(std::chrono::seconds { 3 });
+    CHECK(fixture.read("left") == "(no file)");
 }
 
 TEST_CASE("commands.Pipeline.interrupt.job")
