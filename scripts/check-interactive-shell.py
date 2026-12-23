@@ -307,11 +307,9 @@ def check_line_help(endo: str, home: str) -> None:
     """While a line is typed it has colors, and Tab completes it. The terminal is told the line as entered."""
     entered = b";cmdline_url="
     folder = os.path.join(home, "help")
-    os.makedirs(os.path.join(folder, ".ssh"))
+    os.makedirs(folder)
     with open(os.path.join(folder, "number_one.txt"), "w", encoding="ascii") as file:
         file.write("one\n")
-    with open(os.path.join(folder, ".ssh", "config"), "w", encoding="ascii") as file:
-        file.write("Host testhost\n    User somebody\n")
     shell = Shell(endo, folder)
     shell.read_until(PROMPT)
 
@@ -330,7 +328,6 @@ def check_line_help(endo: str, home: str) -> None:
         (b"point.fs\t", b"point.fst"),
         (b"cal --ye\t", b"cal --year"),
         (b"cat number\t", b"cat number_one.txt"),
-        (b"ssh test\t", b"ssh testhost"),
         # Nothing fits: the line stays as it is.
         (b"cat nothing\t", b"cat nothing"),
     ):

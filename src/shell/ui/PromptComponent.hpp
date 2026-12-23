@@ -504,6 +504,8 @@ class PromptComponent: public core::tui::Component
 
     // Double-Tab detection
     std::chrono::steady_clock::time_point _lastTabTime;
+    std::string
+        _textAfterTab; ///< The input behind the last Tab. If it is another now, the next is no second.
     // NOLINTNEXTLINE(readability-identifier-naming)
     static constexpr auto DoubleTabThreshold = std::chrono::milliseconds(400);
 
