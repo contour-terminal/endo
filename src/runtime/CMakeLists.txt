@@ -76,6 +76,8 @@ if(ENDO_TESTING)
     endif()
 
     add_library(endo-runtime STATIC
+        Bigint.cpp
+        Bigint.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
@@ -96,6 +98,7 @@ if(ENDO_TESTING)
 
     add_executable(test-endo-runtime
         test_main.cpp
+        Bigint_test.cpp
         Interrupts_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
