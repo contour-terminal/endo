@@ -255,7 +255,14 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
     auto const errorsBefore = _errors.count();
     auto const place = _result.commands.at(expr.id);
     for (auto const& variable: node.env)
-        check(*variable.value, primitive(Primitive::Str));
+    {
+        auto const type = infer(*variable.value);
+        // A parameter without a type is a text here.
+        if (auto const plain = _aliases.plain(type);
+            _unifier.kind(plain) == TermKind::Variable && !_unifier.isNumber(plain))
+            expect(plain, primitive(Primitive::Str));
+        checkTextual(variable.value->range, type, { .what = "the value of a variable", .hint = "" });
+    }
     checkPipeline(node);
     // What the last stage gives.
     auto value = primitive(Primitive::Str);

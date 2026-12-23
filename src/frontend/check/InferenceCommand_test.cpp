@@ -246,7 +246,12 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let f (x: list<i64>) = & a ...x",
       .expected = "1:31 expected list<str>, got list<i64> -> convert the elements with 'map toText'\n" },
     { .source = "let f (x: str) = & a ...x", .expected = "1:25 expected list<str>, got str\n" },
-    { .source = "& { A = 1 } a", .expected = "1:9 expected str, got i64 -> convert it with 'toText'\n" },
+    { .source = "& { A = 1; B = true; C = 2.5; D = \"x\" } a", .expected = "" },
+    { .source = "let f (b: bool) (n: u8): result<unit, Error> = & { A = b; B = n } a", .expected = "" },
+    { .source = "& { A = [1] } a",
+      .expected = "1:9 the value of a variable must be a text, a truth value or a number, got list<i64> -> "
+                  "convert it with 'toText'\n" },
+    { .source = "& set-user-var NAME value", .expected = "" },
     { .source = "& a > (5)", .expected = "1:8 expected str, got i64 -> convert it with 'toText'\n" },
     { .source = "& a > *.txt",
       .expected =

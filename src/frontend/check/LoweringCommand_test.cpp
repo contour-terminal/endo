@@ -81,6 +81,22 @@ TEST_CASE("Lowering: the words of commands")
     });
 }
 
+TEST_CASE("Lowering: the variables of a command are texts")
+{
+    checkParts({
+        { .source = "let f (n: i64) (b: bool) (s: str) = & { A = n; B = b; C = s } git",
+          .parts = { R"((set "A" (callDirect (builtin "toText") (typeArgs 0) (local 0))))",
+                     R"((set "B" (callDirect (builtin "toText")",
+                     R"((set "C" (local 2)))" } },
+        // Both commands get the same text.
+        { .source = "let f (n: i64) = & { A = n } git | (fun s -> s) | git",
+          .parts = { R"((let 1 "" (callDirect (builtin "toText") (typeArgs 0) (local 0))))",
+                     R"((set "A" (local 1)))" } },
+        { .source = "let f () = & set-user-var NAME value",
+          .parts = { R"((builtinCommand "set-user-var" (string "NAME") (string "value")))" } },
+    });
+}
+
 TEST_CASE("Lowering: patterns for the names of files")
 {
     checkParts({
