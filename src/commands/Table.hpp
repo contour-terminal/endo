@@ -8,6 +8,7 @@
 /// table from this one, and from that its completion and the entries for the language server.
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -56,6 +57,29 @@ enum class Availability : std::uint8_t
     StrictLanguage,
 };
 
+/// Says that the program of the system with the name of a command takes over if the command does not know one
+/// of its words, and which words it knows. All its options have to be in the table.
+struct SystemProgram
+{
+    /// Where words that are not options can stand.
+    enum class Operands : std::uint8_t
+    {
+        Anywhere,    ///< Also in front of options.
+        BehindFirst, ///< Behind the first one, everything is an operand.
+        None,        ///< The command takes none, so it does not know any.
+    };
+
+    /// What `-h` means to the command. All know `--help`.
+    enum class ShortHelp : std::uint8_t
+    {
+        Known,
+        Unknown,
+    };
+
+    Operands operands = Operands::Anywhere;
+    ShortHelp shortHelp = ShortHelp::Known;
+};
+
 /// All there is to know about a command.
 struct CommandDescription
 {
@@ -75,6 +99,9 @@ struct CommandDescription
     /// process of its own, so it never gets one.
     bool changesProcess = false;
     Availability availability = Availability::Everywhere; ///< Where it can be used.
+    /// When a program of the system takes over in a pipeline. Never for a command that changes files or ends
+    /// processes: who does that must not depend on an option.
+    std::optional<SystemProgram> systemProgram = std::nullopt;
 };
 
 /// @return All commands of this library, sorted by name.

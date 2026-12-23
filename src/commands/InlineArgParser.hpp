@@ -57,6 +57,13 @@ struct ParsedInlineArgs
 [[nodiscard]] ParsedInlineArgs parseInlineArgs(std::span<std::string const> args,
                                                std::span<InlineOptionDef const> options);
 
+/// @brief Finds the first word that a command does not know, by its row in the table.
+/// @param command The command; its `systemProgram` must be set.
+/// @param words Its arguments, without its name.
+/// @return The word, or std::nullopt if it knows all of them. Their values are not looked at.
+[[nodiscard]] std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
+                                                              std::span<std::string const> words);
+
 /// @brief Reads a number that takes up all of @p text.
 /// @param text Its digits, with a `-` in front if it is negative.
 /// @return The number, or std::nullopt if the text is anything else.

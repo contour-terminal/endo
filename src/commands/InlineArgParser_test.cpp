@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <commands/InlineArgParser.hpp>
@@ -442,4 +444,47 @@ TEST_CASE("InlineArgParser.endOfOptionsAt_records_marker_position")
         REQUIRE(parsed.endOfOptionsAt.has_value());
         CHECK(*parsed.endOfOptionsAt == 0);
     }
+}
+
+// ============================================================================
+// Words that a command does not know
+// ============================================================================
+
+TEST_CASE("InlineArgParser.findUnknownWord", "[argparser]")
+{
+    struct Example
+    {
+        std::vector<std::string> words;          ///< The name of the command first.
+        std::optional<std::string_view> unknown; ///< What it does not know.
+    };
+
+    auto const examples = std::vector<Example> {
+        { .words = { "ls" }, .unknown = std::nullopt },
+        { .words = { "ls", "a", "-l" }, .unknown = "-l" },
+        { .words = { "ls", "-", "--", "-l" }, .unknown = std::nullopt },
+        { .words = { "ls", "-h" }, .unknown = std::nullopt },
+        { .words = { "ps", "aux" }, .unknown = "aux" },
+        { .words = { "ps", "--", "a" }, .unknown = "a" },
+        { .words = { "head", "-n", "-5", "a" }, .unknown = std::nullopt },
+        { .words = { "head", "-20" }, .unknown = "-20" },
+        { .words = { "tail", "-n20" }, .unknown = "-n20" },
+        { .words = { "tail", "-n" }, .unknown = std::nullopt },
+        { .words = { "sort", "-rnk", "2" }, .unknown = std::nullopt },
+        { .words = { "sort", "-h" }, .unknown = "-h" },
+        { .words = { "sort", "--help" }, .unknown = std::nullopt },
+        { .words = { "cut", "-d:", "-f1" }, .unknown = "-d:" },
+        { .words = { "wc", "--lines" }, .unknown = "--lines" },
+        { .words = { "date", "+%Y" }, .unknown = std::nullopt },
+        { .words = { "date", "-Iseconds" }, .unknown = "-Iseconds" },
+        { .words = { "tr", "-d", "a", "-b" }, .unknown = std::nullopt },
+        { .words = { "tr", "-c", "a" }, .unknown = "-c" },
+    };
+    for (auto const& [words, unknown]: examples)
+    {
+        CAPTURE(words);
+        CHECK(findUnknownWord(*findCommand(words.front()), std::span { words }.subspan(1)) == unknown);
+    }
+    // Who changes files or ends processes must not depend on an option.
+    for (auto const* const name: { "rm", "mv", "cp", "kill", "pkill", "ln", "mkdir", "touch", "tee" })
+        CHECK_FALSE(findCommand(name)->systemProgram.has_value());
 }

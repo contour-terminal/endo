@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
 #include <string>
 
 #include <commands/InlineArgParser.hpp>
@@ -177,6 +178,72 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
     }
 
     return result;
+}
+
+namespace
+{
+    /// What an option of a command says about the word behind it.
+    enum class NextWord : std::uint8_t
+    {
+        Free,  ///< Nothing.
+        Value, ///< It is the value of the option.
+    };
+
+    /// @param word A word that begins with a dash and is longer than that.
+    /// @return What it says about the next word, or std::nullopt if the command does not know it.
+    std::optional<NextWord> readOption(std::string_view word, std::span<InlineOptionDef const> options)
+    {
+        auto const* option = static_cast<InlineOptionDef const*>(nullptr);
+        if (isShortOptions(word))
+        {
+            for (auto const letter: word.substr(1))
+            {
+                // None of these commands takes a value in the same word, as in `-n5`.
+                if (option != nullptr && option->takesValue)
+                    return std::nullopt;
+                option = findShortOption(letter, options);
+                if (option == nullptr)
+                    return std::nullopt;
+            }
+        }
+        else
+        {
+            option = findLongOption(word, options);
+        }
+        if (option == nullptr)
+            return std::nullopt;
+        return option->takesValue ? NextWord::Value : NextWord::Free;
+    }
+} // namespace
+
+std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
+                                                std::span<std::string const> words)
+{
+    auto const [operands, shortHelp] = command.systemProgram.value();
+    while (!words.empty())
+    {
+        auto const word = takeNext(words);
+        if (word == "--")
+            return operands == SystemProgram::Operands::None && !words.empty()
+                       ? std::optional { std::string_view { words.front() } }
+                       : std::nullopt;
+        if (word == "--help" || (word == "-h" && shortHelp == SystemProgram::ShortHelp::Known))
+            continue;
+        if (!word.starts_with('-') || word.size() == 1)
+        {
+            if (operands == SystemProgram::Operands::None)
+                return word;
+            if (operands == SystemProgram::Operands::BehindFirst)
+                return std::nullopt;
+            continue;
+        }
+        auto const next = readOption(word, command.options);
+        if (!next)
+            return word;
+        if (*next == NextWord::Value && !words.empty())
+            words = words.subspan(1);
+    }
+    return std::nullopt;
 }
 
 std::optional<int> parseNumber(std::string_view text) noexcept
