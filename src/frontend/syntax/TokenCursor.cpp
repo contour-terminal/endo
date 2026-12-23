@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
