@@ -1196,7 +1196,9 @@ namespace
     /// Does the work of a command of the prompt that is the only stage and writes to the standard output.
     PipelineResult runAlone(Stage const& stage, std::span<std::string const> arguments, Services& services)
     {
-        auto result = runPromptCommand(stage.name, arguments, services);
+        auto const place = core::platform::isTerminal(services.standard.output) ? OutputPlace::Terminal
+                                                                                : OutputPlace::Elsewhere;
+        auto result = runPromptCommand(stage.name, arguments, services, place);
         auto const* const text = std::get_if<std::string>(&result);
         if (text == nullptr)
             return result;
@@ -1256,7 +1258,7 @@ namespace
         if (!plan)
             return resultOf(std::move(plan.error()));
 
-        auto result = runPromptCommand(first.name, *arguments, services);
+        auto result = runPromptCommand(first.name, *arguments, services, OutputPlace::Elsewhere);
         auto* const text = std::get_if<std::string>(&result);
         if (text == nullptr)
             return result;

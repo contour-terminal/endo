@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/testing/InjectedShell.hpp>
+#include <shell/testing/RecordingTTY.hpp>
 
 #include <core/platform/SystemInfo.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
@@ -25,64 +26,12 @@
 #include "TTY.hpp"
 
 using namespace endo;
+using endo::testing::RecordingTTY;
 using namespace endo::shellintegration;
 using namespace std::string_view_literals;
 
 namespace
 {
-
-/// A TTY that records everything written to stdout.
-class RecordingTTY final: public TTY
-{
-  public:
-    explicit RecordingTTY(bool terminal): _terminal { terminal } {}
-
-    [[nodiscard]] core::platform::NativeHandle inputFd() const noexcept override
-    {
-        return core::platform::InvalidHandle;
-    }
-
-    [[nodiscard]] core::platform::NativeHandle outputFd() const noexcept override
-    {
-        return core::platform::InvalidHandle;
-    }
-
-    [[nodiscard]] core::platform::NativeHandle errorFd() const noexcept override
-    {
-        return core::platform::InvalidHandle;
-    }
-
-    [[nodiscard]] bool isTerminal() const noexcept override { return _terminal; }
-
-    [[nodiscard]] std::expected<TerminalSize, ShellError> getSize() const override { return TerminalSize {}; }
-
-    void setRawMode() override {}
-
-    void restoreMode() override {}
-
-    void setEchoEnabled(bool /*enabled*/) override {}
-
-    [[nodiscard]] std::optional<char> readCharWithTimeout(std::chrono::milliseconds /*timeout*/) override
-    {
-        return std::nullopt;
-    }
-
-    void writeToStdout(std::string_view str) const override { _output += str; }
-
-    void writeToStderr(std::string_view /*str*/) const override {}
-
-    [[nodiscard]] bool isStderrTerminal() const noexcept override { return _terminal; }
-
-    void writeToStdin(std::string_view /*str*/) const override {}
-
-    [[nodiscard]] std::string const& output() const noexcept { return _output; }
-
-    void clear() { _output.clear(); }
-
-  private:
-    bool _terminal;
-    mutable std::string _output;
-};
 
 using Entries = std::map<std::string, std::string, std::less<>>;
 

@@ -41,6 +41,7 @@
 #include <commands/Jobs.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/PromptCommands.hpp>
+#include <commands/SourceEnvironment.hpp>
 #include <commands/SystemText.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
@@ -883,16 +884,18 @@ namespace
 class NotingShell final: public PromptCommands
 {
   public:
-    [[nodiscard]] std::expected<std::string, CommandError> run(
-        PromptRequest request, std::span<std::string const> arguments) override
+    [[nodiscard]] std::expected<std::string, CommandError> run(PromptRequest request,
+                                                               std::span<std::string const> arguments,
+                                                               OutputPlace place) override
     {
         // In the order of PromptRequest.
-        constexpr auto Names = std::array { "history", "bind", "dirconfig", "source", "source-env" };
+        constexpr auto Names = std::array { "history", "bind", "dirconfig", "source" };
         auto text = std::string { Names.at(std::to_underlying(request)) };
         for (auto const& argument: arguments)
             text += " " + argument;
         if (arguments.size() == 1 && arguments.front() == "missing")
             return std::unexpected(CommandError { .code = 1, .message = "there is no 'missing'" });
+        CHECK(place == OutputPlace::Elsewhere);
         return text + "\n";
     }
 
@@ -923,9 +926,8 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         CHECK(fixture.read("file") == "bind\n");
         CHECK(fixture.run({ command("source", { "a" }) }, OutputMode::Print) == "ok: ");
         CHECK(fixture.run({ command(".", { "b" }) }, OutputMode::Print) == "ok: ");
-        CHECK(fixture.run({ command("source-env") }, OutputMode::Print) == "ok: ");
         CHECK(fixture.run({ command("dirconfig") }, OutputMode::Print) == "ok: ");
-        CHECK(fixture.read("output") == "source a\nsource b\nsource-env\ndirconfig\n");
+        CHECK(fixture.read("output") == "source a\nsource b\ndirconfig\n");
     }
     SECTION("their arguments can be patterns")
     {
@@ -998,6 +1000,90 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         CHECK(fixture.run({ command("wait", { "x" }) })
               == "2: wait: 'x' is not the number of a job; usage: wait [JOB...]");
     }
+}
+
+TEST_CASE("commands.SourceEnvironment.reports")
+{
+    auto const mark = std::format("\n{}\n", VariablesMark);
+    auto const report = [&](std::string_view before, std::string_view script, std::string_view after) {
+        return std::format("{0}0\n{1}{0}{2}{0}{3}{0}end", mark, before, script, after);
+    };
+    using namespace std::string_view_literals;
+    // A value with several lines, one that looks like a variable among them. What only describes the shell is
+    // left out.
+    CHECK(
+        readScriptReport(report("A=1\0GONE=x\0PWD=/a\0_=x\0"sv, "text\n", "3\nA=2\nB=3\0PWD=/b\0_=y\0C=\0"sv),
+                         VariableEnd::Nul)
+        == ScriptReport { .output = "text\n",
+                          .exitCode = 3,
+                          .changes = { { .name = "A", .value = "2\nB=3" },
+                                       { .name = "C", .value = "" },
+                                       { .name = "GONE", .value = std::nullopt } } });
+    // The marks in the output of the script are output.
+    CHECK(readScriptReport(report("", std::format("a{}b", mark), "0\n"), VariableEnd::Nul)
+          == ScriptReport { .output = std::format("a{}b", mark), .exitCode = 0, .changes = {} });
+    CHECK(readScriptReport("A=1\n", VariableEnd::Nul) == std::nullopt);
+    // As `set` of cmd.exe writes them.
+    auto lines = std::string { report("A=1\nSAME=x\n", "", "0\nA=2\nmore\nSAME=x\n") };
+    for (auto place = lines.find('\n'); place != std::string::npos; place = lines.find('\n', place + 2))
+        lines.insert(place, 1, '\r');
+    CHECK(
+        readScriptReport(lines, VariableEnd::LineFeed)
+        == ScriptReport { .output = "", .exitCode = 0, .changes = { { .name = "A", .value = "2\nmore" } } });
+}
+
+TEST_CASE("commands.Pipeline.sourceEnv")
+{
+    auto fixture = Fixture {};
+    auto shell = NotingShell {};
+    CHECK(fixture.run({ command("source-env", { "x.sh" }) })
+          == "126: source-env: only the prompt has this command");
+    fixture.promptCommands = &shell;
+    CHECK(fixture.run({ command("source-env") }).starts_with("2: source-env: too few arguments"));
+    CHECK(fixture.run({ command("source-env", { fixture.path("none.sh") }) })
+          == std::format("1: source-env: there is no file '{}'", fixture.path("none.sh")));
+    fixture.write("script.txt", "");
+    CHECK(fixture.run({ command("source-env", { fixture.path("script.txt") }) })
+          == std::format("1: source-env: '{}' is no script that can run here", fixture.path("script.txt")));
+
+    if (Windows)
+    {
+        fixture.write("set.cmd", "@set ADDED=%1\r\n@set REMOVED=\r\n@echo said\r\n@exit /b 3\r\n");
+        REQUIRE(fixture.environment.setAndExport("REMOVED", "1"));
+        CHECK(fixture.run({ command("source-env", { fixture.path("set.cmd"), "a" }) }).starts_with("3: "));
+        CHECK(fixture.environment.get("ADDED") == "a");
+        CHECK(fixture.environment.get("REMOVED") == std::nullopt);
+        return;
+    }
+    // The fixture finds only the programs of the tests.
+    auto const programs = fixture.environment.get("PATH").value_or("");
+    REQUIRE(fixture.environment.setAndExport("PATH", programs + ":/usr/local/bin:/usr/bin:/bin"));
+    // The programs get the variables of this process, so the script removes one of those.
+    REQUIRE(fixture.environment.setAndExport("HOME", "/home"));
+    REQUIRE(fixture.environment.setAndExport("KEPT", "it's"));
+    fixture.write("it's set.sh",
+                  "export LINES_OF='a\nB=2\n'\nexport \"FIRST=$1\" \"COUNT=$#\"\nunset HOME\n"
+                  "HIDDEN=1\ncd /\necho said\n");
+    CHECK(fixture.run({ command("source-env", { fixture.path("it's set.sh"), "a  b", "$HOME" }) })
+          == "ok: said");
+    CHECK(fixture.environment.get("LINES_OF") == "a\nB=2\n");
+    CHECK(fixture.environment.get("FIRST") == "a  b");
+    CHECK(fixture.environment.get("COUNT") == "2");
+    CHECK(fixture.environment.get("KEPT") == "it's");
+    for (auto const* const name: { "HOME", "HIDDEN", "B", "_", "__endo_name" })
+    {
+        CAPTURE(name);
+        CHECK(fixture.environment.get(name) == std::nullopt);
+    }
+    // One that fails has set its variables all the same.
+    fixture.write("fails.sh", "export FAILED=yes\nreturn 4\n");
+    CHECK(fixture.run({ command("source-env", { fixture.path("fails.sh") }) })
+          == std::format("4: source-env: '{0}' failed with exit code 4", fixture.path("fails.sh")));
+    CHECK(fixture.environment.get("FAILED") == "yes");
+    fixture.write("exits.sh", "export EXITED=yes\nexit 0\n");
+    CHECK(fixture.run({ command("source-env", { fixture.path("exits.sh") }) })
+              .contains("ended the shell it ran in"));
+    CHECK(fixture.environment.get("EXITED") == std::nullopt);
 }
 
 TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")

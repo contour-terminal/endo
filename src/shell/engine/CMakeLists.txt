@@ -3,12 +3,16 @@
 add_library(endo-engine STATIC
     Engine.cpp
     Engine.hpp
+    PromptCommandsOfShell.cpp
+    PromptCommandsOfShell.hpp
     PromptLines.cpp
     PromptLines.hpp
+    SettingsOfShell.cpp
+    SettingsOfShell.hpp
 )
 target_include_directories(endo-engine PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-engine
-    PUBLIC endo-commands endo-frontend endo-typedtree
+    PUBLIC endo-commands endo-frontend endo-shell-common endo-typedtree
     PRIVATE endo-codegen endo-runtime)
 enable_sanitizers(endo-engine)
 enable_clang_tidy(endo-engine)
@@ -17,7 +21,9 @@ if(ENDO_TESTING)
     add_executable(test-endo-engine
         ${CMAKE_SOURCE_DIR}/src/runtime/test_main.cpp
         Engine_test.cpp
+        PromptCommandsOfShell_test.cpp
         PromptLines_test.cpp
+        SettingsOfShell_test.cpp
         TestSurroundings.hpp
     )
     target_link_libraries(test-endo-engine endo-engine endo-codegen endo-runtime core::testing Catch2::Catch2)

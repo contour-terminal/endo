@@ -169,6 +169,10 @@ class Engine
     [[nodiscard]] std::expected<std::optional<std::string>, Outcome> callProperty(
         std::string_view name, std::chrono::milliseconds limit);
 
+    /// @param property The property, such as `Prompt.indicator`.
+    /// @return Which function is set as it, to tell it from another one; null if there is none.
+    [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
+
     /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
     /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is, and so
     /// do variables that a config has changed or removed.

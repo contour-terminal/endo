@@ -365,7 +365,9 @@ namespace
     {
       public:
         [[nodiscard]] std::expected<std::string, commands::CommandError> run(
-            commands::PromptRequest /*request*/, std::span<std::string const> /*arguments*/) override
+            commands::PromptRequest /*request*/,
+            std::span<std::string const> /*arguments*/,
+            commands::OutputPlace /*place*/) override
         {
             return std::unexpected { commands::CommandError {
                 .code = EXIT_FAILURE, .message = "this command needs the interactive shell" } };

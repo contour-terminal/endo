@@ -20,11 +20,17 @@ namespace endo::commands
 /// What only the shell can do.
 enum class PromptRequest : std::uint8_t
 {
-    History,           ///< `history`.
-    Bind,              ///< `bind`.
-    DirectoryConfig,   ///< `dirconfig`.
-    Source,            ///< `source` and `.`.
-    SourceEnvironment, ///< `source-env`.
+    History,         ///< `history`.
+    Bind,            ///< `bind`.
+    DirectoryConfig, ///< `dirconfig`.
+    Source,          ///< `source` and `.`.
+};
+
+/// Where what a command prints goes.
+enum class OutputPlace : std::uint8_t
+{
+    Elsewhere, ///< To a file, a program or a value: plain text.
+    Terminal,  ///< To a terminal, so it can have colors.
 };
 
 /// The part of the shell that the commands of the prompt need. Called on the thread that called run(), while
@@ -43,9 +49,11 @@ class PromptCommands
     /// Does what a command asks for.
     /// @param request The command.
     /// @param arguments Its arguments, without its name.
+    /// @param place Where the result goes.
     /// @return What it prints, with its line ends; or what is wrong.
-    [[nodiscard]] virtual std::expected<std::string, CommandError> run(
-        PromptRequest request, std::span<std::string const> arguments) = 0;
+    [[nodiscard]] virtual std::expected<std::string, CommandError> run(PromptRequest request,
+                                                                       std::span<std::string const> arguments,
+                                                                       OutputPlace place) = 0;
 
     /// Tells the terminal a variable, as `set-user-var` does. Does nothing without a terminal.
     /// @param name Its name: letters, digits, `_`, `.` and `-`, at least one.
@@ -61,9 +69,11 @@ class PromptCommands
 /// @param name Its name, for which isPromptCommand() is true.
 /// @param arguments Its arguments, without its name.
 /// @param services What it needs.
+/// @param place Where the result goes.
 /// @return What it prints, or how it ended; `fg` and `wait` end as the job does.
 [[nodiscard]] PipelineResult runPromptCommand(std::string_view name,
                                               std::span<std::string const> arguments,
-                                              Services& services);
+                                              Services& services,
+                                              OutputPlace place);
 
 } // namespace endo::commands

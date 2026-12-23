@@ -416,6 +416,13 @@ std::expected<std::optional<std::string>, Outcome> Engine::callProperty(std::str
     });
 }
 
+std::shared_ptr<void const> Engine::functionOf(std::string_view property) const
+{
+    auto const& functions = _state->session.shellFunctions();
+    auto const found = functions.find(property);
+    return found != functions.end() ? found->second : nullptr;
+}
+
 std::vector<ClosingFailure> Engine::leave(frontend::Layer layer)
 {
     return _state->leave(layer);

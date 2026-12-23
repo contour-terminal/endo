@@ -13,6 +13,7 @@
 #include <commands/InlineArgParser.hpp>
 #include <commands/Jobs.hpp>
 #include <commands/PromptCommands.hpp>
+#include <commands/SourceEnvironment.hpp>
 #include <platform/Streams.hpp>
 
 namespace endo::commands
@@ -38,7 +39,7 @@ namespace
         std::string_view name;
         std::string_view usage; ///< Its arguments, for messages.
         Count count;
-        PipelineResult (*run)(Row const&, Arguments, Services&);
+        PipelineResult (*run)(Row const&, Arguments, Services&, OutputPlace);
     };
 
     CommandError failure(Row const& row, std::int64_t code, std::string_view why)
@@ -72,7 +73,10 @@ namespace
         return std::format("[{}]{} ", job.number, Marks.at(std::to_underlying(job.mark)));
     }
 
-    PipelineResult runJobs(Row const& /*row*/, Arguments /*arguments*/, Services& services)
+    PipelineResult runJobs(Row const& /*row*/,
+                           Arguments /*arguments*/,
+                           Services& services,
+                           OutputPlace /*place*/)
     {
         constexpr auto States = std::array { "Running", "Stopped", "Done" }; // In the order of JobState.
         auto const* const jobs = services.jobs != nullptr ? services.jobs : services.listedJobs;
@@ -111,7 +115,7 @@ namespace
         return numbers.empty() ? std::nullopt : std::optional { numbers.front() };
     }
 
-    PipelineResult runFg(Row const& row, Arguments arguments, Services& services)
+    PipelineResult runFg(Row const& row, Arguments arguments, Services& services, OutputPlace /*place*/)
     {
         auto const numbers = jobsIn(row, arguments, services);
         if (!numbers)
@@ -124,7 +128,7 @@ namespace
         return services.jobs->continueInForeground(number, interruptsOf(services));
     }
 
-    PipelineResult runBg(Row const& row, Arguments arguments, Services& services)
+    PipelineResult runBg(Row const& row, Arguments arguments, Services& services, OutputPlace /*place*/)
     {
         auto const numbers = jobsIn(row, arguments, services);
         if (!numbers)
@@ -136,7 +140,7 @@ namespace
         return std::format("{}{}{}\n", titleOf(*job), job->text, job->text.ends_with('&') ? "" : " &");
     }
 
-    PipelineResult runWait(Row const& row, Arguments arguments, Services& services)
+    PipelineResult runWait(Row const& row, Arguments arguments, Services& services, OutputPlace /*place*/)
     {
         auto const numbers = jobsIn(row, arguments, services);
         if (!numbers)
@@ -166,7 +170,7 @@ namespace
         return failure(row, NotAvailable, "only the prompt has this command");
     }
 
-    PipelineResult runUnset(Row const& row, Arguments arguments, Services& services)
+    PipelineResult runUnset(Row const& row, Arguments arguments, Services& services, OutputPlace /*place*/)
     {
         if (services.promptCommands == nullptr)
             return noPrompt(row);
@@ -176,7 +180,10 @@ namespace
         return std::string {};
     }
 
-    PipelineResult runSetUserVar(Row const& row, Arguments arguments, Services& services)
+    PipelineResult runSetUserVar(Row const& row,
+                                 Arguments arguments,
+                                 Services& services,
+                                 OutputPlace /*place*/)
     {
         // `=` ends the name in the sequence for the terminal, and control bytes would end that.
         constexpr auto NameCharacters =
@@ -190,12 +197,20 @@ namespace
         return std::string {};
     }
 
+    PipelineResult runSourceEnv(Row const& row,
+                                Arguments arguments,
+                                Services& services,
+                                OutputPlace /*place*/)
+    {
+        return services.promptCommands == nullptr ? noPrompt(row) : takeEnvironmentOf(arguments, services);
+    }
+
     template <PromptRequest Request>
-    PipelineResult askShell(Row const& row, Arguments arguments, Services& services)
+    PipelineResult askShell(Row const& row, Arguments arguments, Services& services, OutputPlace place)
     {
         if (services.promptCommands == nullptr)
             return noPrompt(row);
-        auto text = services.promptCommands->run(Request, arguments);
+        auto text = services.promptCommands->run(Request, arguments, place);
         return text ? PipelineResult { *std::move(text) } : std::move(text).error();
     }
 
@@ -221,10 +236,7 @@ namespace
           .usage = "FILE",
           .count = { .least = 1, .most = 1 },
           .run = askShell<PromptRequest::Source> },
-        { .name = "source-env",
-          .usage = "[ARGUMENT...]",
-          .count = {},
-          .run = askShell<PromptRequest::SourceEnvironment> },
+        { .name = "source-env", .usage = "FILE [ARGUMENT...]", .count = { .least = 1 }, .run = runSourceEnv },
         { .name = "unset", .usage = "NAME...", .count = { .least = 1 }, .run = runUnset },
         { .name = "wait", .usage = "[JOB...]", .count = {}, .run = runWait },
     });
@@ -244,14 +256,15 @@ bool isPromptCommand(std::string_view name) noexcept
 
 PipelineResult runPromptCommand(std::string_view name,
                                 std::span<std::string const> arguments,
-                                Services& services)
+                                Services& services,
+                                OutputPlace place)
 {
     auto const& row = *findRow(name);
     if (arguments.size() < row.count.least)
         return wrongUsage(row, "too few arguments");
     if (arguments.size() > row.count.most)
         return wrongUsage(row, "too many arguments");
-    return row.run(row, arguments, services);
+    return row.run(row, arguments, services, place);
 }
 
 } // namespace endo::commands
