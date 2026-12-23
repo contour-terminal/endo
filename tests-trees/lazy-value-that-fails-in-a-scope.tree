@@ -1,0 +1,35 @@
+; A lazy value whose body has cleanup fails, and once more when the cleanup around it forces it again.
+; expect: cleanup of the lazy value
+; expect: cleanup of the lazy value
+; expect-error-output: test.endo:5:1: check failed during cleanup: divisionByZero
+; expect-failure: test.endo divisionByZero @5:1-5:9
+(tree 2 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (lazy 1))
+    (3 str)
+    (4 (var 0))
+    (5 (lazy 4))
+    (6 (fun 5 4))
+    (7 (fun 4 0)))
+  (uses
+    (builtin "force" (type 6) (arity 1) (generics ()))
+    (builtin "println" (type 7) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (block 0 @1:1-1:9 (cleanup)
+      (let 0 "z" 0 @2:1-2:9
+        (lazy 2 @3:1-3:9 (captures)
+          (tryFinally 1 @4:1-4:9
+            (arith mod 1 @5:1-5:9 (marks (0 divisionByZero))
+              (int 1 1 @6:1-6:9)
+              (int 0 1 @7:1-7:9))
+            (callDirect (builtin "println") 0 @8:1-8:9 (typeArgs 3)
+              (string "cleanup of the lazy value" 3 @9:1-9:9)))))
+      (tryFinally 0 @10:1-10:9
+        (callDirect (builtin "println") 0 @11:1-11:9 (typeArgs 1)
+          (callDirect (builtin "force") 1 @12:1-12:9 (typeArgs 1)
+            (local 0 2 @13:1-13:9)))
+        (callDirect (builtin "println") 0 @14:1-14:9 (typeArgs 1)
+          (callDirect (builtin "force") 1 @15:1-15:9 (typeArgs 1)
+            (local 0 2 @16:1-16:9)))))))

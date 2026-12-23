@@ -15,9 +15,12 @@
 ;;
 ;;   The body ended normally:      `begin_cleanup`, the cleanup, `end_cleanup`, `cleaned`.
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
+;;   An `exitWith` leaves `main`:  `leaving_main` with its value, then for each cleanup the same as if the body
+;;                                 had ended normally, and last `leave_main`.
+;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
 ;;                                 exception is thrown on.
-;;     If the cleanup throws:      its exception is printed and dropped; then the same.
+;;     If the cleanup throws:      its exception is dropped, and printed if it is a `failure`; then the same.
 ;;
 ;; An error value the cleanup returns is printed and dropped in every case.
 ;;
@@ -264,18 +267,33 @@
         (unreachable))
       (call $report_failure)))
 
-  ;; Prints what a closing function returned if it is an `Error`, and for `leave_main` also accepts an option.
+  ;; Whether an exception is an `exit`: 1 or 0.
+  (func (export "is_exit") (param $exception exnref) (result i32)
+    (block $other
+      (block $exit (result i32)
+        (try_table (catch $exit $exit) (catch_all $other)
+          (throw_ref (local.get $exception)))
+        (unreachable))
+      (return (i32.const 1)))
+    (i32.const 0))
+
+  ;; Prints what a closing function returned if it is an `Error`.
   (func $print_error (export "print_error") (param $result (ref $object)) (local $fields (ref $values))
     (if (i32.eqz (call $case_number (local.get $result))) (then (return)))
-    (local.set $fields (call $fields_of (local.get $result)))
+    (call $write_line (i32.const 1)
+      (array.get $values (call $fields_of (local.get $result)) (i32.const 0))))
+
+  ;; What `enter` prints to standard error when the program has ended, however it did: the content of the
+  ;; `Error` that left the top-level statements. Null if there is none.
+  (global $last_words (mut (ref null $string)) (ref.null $string))
+  ;; Notes that an `exitWith` leaves the top-level statements with $value, an `Error` or a `None`.
+  (func (export "leaving_main") (param $value (ref $object)) (local $fields (ref $values))
+    (local.set $fields (call $fields_of (local.get $value)))
     (if (array.len (local.get $fields))
       (then
-        (call $write_line (i32.const 1) (array.get $values (local.get $fields) (i32.const 0))))))
-
-  ;; Ends a program whose top-level statements were left with $value, an `Error` or a `None`.
-  (func (export "leave_main") (param $value (ref $object))
-    (call $print_error (local.get $value))
-    (throw $exit (i32.const 1)))
+        (global.set $last_words (call $line_of (array.get $values (local.get $fields) (i32.const 0)))))))
+  ;; Ends the program after that, once all cleanup has run.
+  (func (export "leave_main") (throw $exit (i32.const 1)))
 
   ;; The built-in exit. A code that no process can end with becomes 255.
   (func (export "exit_with") (param $code i64) (result eqref)
@@ -1265,12 +1283,15 @@
     (call $write_line (i32.const 0) (local.get $value)))
   ;; The same to a Stream.
   (func $write_line (param $stream i32) (param $value eqref)
+    (call $write (local.get $stream) (call $line_of (local.get $value))))
+  ;; Any value as text, and a line end.
+  (func $line_of (param $value eqref) (result (ref $string))
     (local $text (ref $string)) (local $length i32)
     (local.set $text (call $to_text (local.get $value)))
     (local.set $length (array.len (local.get $text)))
     (local.set $text (call $resized (local.get $text) (local.get $length) (i32.const 1)))
     (array.set $string (local.get $text) (local.get $length) (i32.const 10))
-    (call $write (local.get $stream) (local.get $text)))
+    (local.get $text))
 
   ;; ---- Lists
 
@@ -1760,12 +1781,27 @@
   ;; that was stopped.
   (func (export "enter") (param $program (ref $program)) (result i32 i32 i32)
     (local $first i32) (local $second i32)
+    (local $ending i32)
     ;; What an earlier program left behind. During a cleanup this is not the outermost call, and the program
     ;; that is cleaning up still needs both.
     (if (i32.eqz (global.get $cleaning))
       (then
         (global.set $stop_later (i32.const 0))
-        (global.set $cleanup_started (i32.const 0))))
+        (global.set $cleanup_started (i32.const 0))
+        (global.set $last_words (ref.null $string))))
+    (call $run (local.get $program))
+    (local.set $second)
+    (local.set $first)
+    (local.set $ending)
+    (if (i32.eqz (i32.or (global.get $cleaning) (ref.is_null (global.get $last_words))))
+      (then
+        (call $write (i32.const 1) (ref.as_non_null (global.get $last_words)))
+        (global.set $last_words (ref.null $string))))
+    (local.get $ending) (local.get $first) (local.get $second))
+
+  ;; Does so, but for what it prints itself.
+  (func $run (param $program (ref $program)) (result i32 i32 i32)
+    (local $first i32) (local $second i32)
     (block $on_foreign
       (block $on_cancelled
         (block $on_exit (result i32)
@@ -1789,5 +1825,6 @@
     (global.set $countdown (global.get $interval))
     (global.set $cleaning (i32.const 0))
     (global.set $stop_later (i32.const 0))
-    (global.set $cleanup_started (i32.const 0)))
+    (global.set $cleanup_started (i32.const 0))
+    (global.set $last_words (ref.null $string)))
 )
