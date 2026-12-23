@@ -50,8 +50,8 @@ struct InferredTypes
 /// visit makes it known. The parts of a file are in several source files: InferrerDefinition.cpp has
 /// definitions and types as written, InferrerPattern.cpp patterns, InferrerStatement.cpp statements,
 /// InferrerExpr.cpp expressions, InferrerBranch.cpp what has several branches, InferrerOperator.cpp
-/// operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp records and fields, and
-/// InferrerUnion.cpp unions and types with a condition.
+/// operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp records and fields,
+/// InferrerUnion.cpp unions and types with a condition, and InferrerExit.cpp what can fail.
 class Inferrer
 {
   public:
@@ -157,6 +157,8 @@ class Inferrer
     void finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type);
     [[nodiscard]] TermId parameterType(syntax::Parameter const& parameter);
     void checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result);
+    /// Checks a condition.
+    void checkClause(syntax::Expr const& condition);
     /// Checks a condition in which one more name is known.
     void checkCondition(syntax::Expr const& condition, std::string const& name, TermId type);
 
@@ -378,6 +380,8 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::Lambda const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::If const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Match const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::TryWith const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::TryFinally const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::LetIn const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Block const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Unreachable const& node, TermId expected);
@@ -443,6 +447,52 @@ class Inferrer
     void tooManyArguments(syntax::Call const& call, std::size_t taken, TermId type);
 
     // }}}
+    // {{{ What can fail
+
+    /// What a `?` leaves.
+    enum class ExitKind : uint8_t
+    {
+        Nothing,  ///< It is an error to use it here.
+        Function, ///< A function or lambda.
+        Try,      ///< The body of a `try … with`.
+        Script,   ///< The whole script, which then ends.
+    };
+
+    /// Where a `?` leads to.
+    struct Exit
+    {
+        ExitKind kind {};      ///< What it leaves.
+        TermId type {};        ///< What it must give: the result of the function, or what the `try` handles.
+        std::string_view name; ///< For Nothing: what is around it, for the message.
+    };
+
+    /// Runs a function in which a `?` leads to another place.
+    void within(Exit exit, std::function<void()> const& body);
+    void propagate(syntax::Expr const& expr, syntax::Unary const& node, TermId expected);
+    /// Finds the option or result whose value an operator takes out.
+    /// @param sign The operator.
+    /// @return Its type, or nothing after an error, which has been reported.
+    [[nodiscard]] std::optional<TermId> wrappedType(syntax::Expr const& operand,
+                                                    TermId type,
+                                                    std::string_view sign);
+    /// Makes the place where a `?` leads to take what it passes on.
+    /// @param wrapped The type of its operand.
+    /// @return Whether that is possible; otherwise it has been reported.
+    [[nodiscard]] bool leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit);
+    /// Adds the type of a value that is taken out of an expression to those of some branches.
+    void addValue(syntax::Expr const& expr, TermId value, Branches& branches);
+    /// Finds the value of the body of a `try`, and what its arms handle.
+    /// @param handled What a `?` in the body gives; a variable if there is none.
+    /// @param errorsBefore The number of errors in front of the body.
+    [[nodiscard]] TermId valueOfTry(syntax::Expr const& body,
+                                    TermId type,
+                                    TermId handled,
+                                    std::size_t errorsBefore);
+    void optionalField(syntax::Expr const& expr, syntax::Field const& node, TermId expected);
+    /// Checks that what `let use` or `let manual` defines is a value that must be closed.
+    void checkClosable(syntax::Let const& let, syntax::Pattern const& pattern, TermId type);
+
+    // }}}
     // {{{ Operators
 
     void arithmetic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
@@ -495,6 +545,7 @@ class Inferrer
 
     /// Those of the definitions around the current place, the innermost last.
     std::vector<TickNames> _tickNames { 1 };
+    std::vector<Exit> _exits; ///< Where a `?` leads to, the innermost place last.
     uint32_t _conditions = 0; ///< How many conditions of types and clauses are around the current place.
     std::vector<std::pair<std::string, TermId>> _conditionNames; ///< What ConditionRef refers to.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.

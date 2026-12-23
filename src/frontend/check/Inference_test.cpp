@@ -233,13 +233,9 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
 /// Sources with something that is not handled yet, one for each row of the list and each other use.
 constexpr auto NotSupportedSources = std::to_array<std::string_view>({
     "let xs = [for x in [1] -> x]",
-    "let f (r: result<i64, str>) = try r with | Error _ -> 0",
     "let f x = lazy x",
     "let f x = seq { yield x }",
     "let f () = (& git log)",
-    "let f (x: option<Error>) = x?.code",
-    "let f x = Ok (x?)",
-    "let f x = x ?| 1",
 });
 
 } // namespace
@@ -289,7 +285,7 @@ TEST_CASE("Inference: a correct program has no errors")
         complete += result.diagnostics.empty() ? 1 : 0;
     }
     CAPTURE(complete);
-    CHECK(complete > 260);
+    CHECK(complete > 280);
 }
 
 TEST_CASE("Inference: the mistakes in the corpus are found")

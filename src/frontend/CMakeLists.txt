@@ -26,6 +26,7 @@ add_library(endo-frontend STATIC
     check/Inferrer.hpp
     check/InferrerBranch.cpp
     check/InferrerDefinition.cpp
+    check/InferrerExit.cpp
     check/InferrerExpr.cpp
     check/InferrerOperator.cpp
     check/InferrerPattern.cpp
@@ -122,6 +123,7 @@ if(ENDO_TESTING)
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
         check/InferenceAlias_test.cpp
+        check/InferenceExit_test.cpp
         check/InferenceRecord_test.cpp
         check/InferenceUnion_test.cpp
         check/Modules_test.cpp

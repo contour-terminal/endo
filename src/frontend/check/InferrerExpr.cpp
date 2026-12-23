@@ -315,7 +315,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& 
     auto const type = _unifier.function(parameter, result);
     expect(expected, type);
     _placeholders.push_back(parameter);
-    check(*node.body, result);
+    within({ .kind = ExitKind::Function, .type = result }, [&] { check(*node.body, result); });
     _placeholders.pop_back();
     give(expr, expected, type);
 }
@@ -396,13 +396,12 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Field const& node, TermId
         use(expr, expected);
         return;
     }
-    auto const base = infer(*node.base);
     if (node.access == syntax::FieldAccess::Optional)
     {
-        notSupported(expr.range, not_supported::OptionalFields);
-        giveUp(expr, expected);
+        optionalField(expr, node, expected);
         return;
     }
+    auto const base = infer(*node.base);
     if (auto const member = memberOf(expr, node, base))
         give(expr, expected, *member);
     else
@@ -421,7 +420,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Lambda const& node, TermI
     expect(expected, type);
     for (auto const& [parameter, parameterTerm]: std::views::zip(node.parameters, parameters))
         bind(*parameter.pattern, parameterTerm);
-    check(*node.body, result);
+    within({ .kind = ExitKind::Function, .type = result }, [&] { check(*node.body, result); });
     give(expr, expected, type);
 }
 

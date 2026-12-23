@@ -51,11 +51,8 @@ namespace
 
 // {{{ Definitions
 
-void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
+void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Let const& let)
 {
-    if (let.kind == syntax::LetKind::Use || let.kind == syntax::LetKind::Manual)
-        notSupported(statement.range, not_supported::LetUse);
-
     auto const firstNumber = _unifier.numberCount();
     auto const firstOpenUse = _openUses.size();
     ++_level;
@@ -119,7 +116,11 @@ void Inferrer::inferBody(syntax::Binding const& binding, Head& head)
 {
     swapLocals(head);
     checkClauses(binding.clauses, head.result);
-    check(*binding.body, head.result);
+    if (binding.parameters.empty())
+        check(*binding.body, head.result);
+    else
+        within({ .kind = ExitKind::Function, .type = head.result },
+               [&] { check(*binding.body, head.result); });
     swapLocals(head);
 }
 
@@ -166,6 +167,8 @@ void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& patter
         type = _unifier.any();
     }
     _unifier.moveOut(type, _level);
+    if (let.kind == syntax::LetKind::Use || let.kind == syntax::LetKind::Manual)
+        checkClosable(let, pattern, type);
 
     auto const* const target = targetOf(pattern.id);
     auto const isTopLevel = target != nullptr && std::holds_alternative<TopLevelRef>(*target);
@@ -193,6 +196,7 @@ TermId Inferrer::parameterType(syntax::Parameter const& parameter)
 void Inferrer::checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result)
 {
     ++_conditions;
+    _exits.push_back({ .kind = ExitKind::Nothing, .name = "a condition" });
     for (auto const& clause: clauses.conditions)
     {
         if (clause.kind == syntax::ClauseKind::Decreases)
@@ -202,15 +206,22 @@ void Inferrer::checkClauses(syntax::Clauses const& clauses, std::optional<TermId
         else
             check(*clause.condition, primitive(Primitive::Bool));
     }
+    _exits.pop_back();
+    --_conditions;
+}
+
+void Inferrer::checkClause(syntax::Expr const& condition)
+{
+    ++_conditions;
+    within({ .kind = ExitKind::Nothing, .name = "a condition" },
+           [&] { check(condition, primitive(Primitive::Bool)); });
     --_conditions;
 }
 
 void Inferrer::checkCondition(syntax::Expr const& condition, std::string const& name, TermId type)
 {
-    ++_conditions;
     _conditionNames.emplace_back(name, type);
-    check(condition, primitive(Primitive::Bool));
-    --_conditions;
+    checkClause(condition);
     _conditionNames.pop_back();
 }
 
@@ -256,8 +267,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
         return _unifier.any(); // The declaration has been reported.
     auto const* const constructor =
         isOwn ? nullptr : syntax::findRow(TypeConstructorInfos, name->name, &TypeConstructorInfo::name);
-    auto const arity =
-        constructor != nullptr ? constructor->arity : (parameters == nullptr ? 0 : parameters->size());
+    auto const declaredArity = parameters == nullptr ? std::size_t { 0 } : parameters->size();
+    auto const arity = constructor == nullptr ? declaredArity : constructor->arity;
     if (node.arguments.size() != arity)
     {
         if (_typeUse == TypeUse::Check)
@@ -348,7 +359,8 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, syntax::Type
         if (_typeUse == TypeUse::Check)
         {
             ++_conditions;
-            check(*value->value, typeFrom(type));
+            within({ .kind = ExitKind::Nothing, .name = "a type" },
+                   [&] { check(*value->value, typeFrom(type)); });
             --_conditions;
         }
         return;

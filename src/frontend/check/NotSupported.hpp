@@ -22,8 +22,6 @@ struct NotSupportedNode
 inline constexpr auto NotSupportedNodes = std::tuple {
     // Expressions
     NotSupportedNode<syntax::Comprehension> { "comprehensions" },
-    NotSupportedNode<syntax::TryWith> { "'try'" },
-    NotSupportedNode<syntax::TryFinally> { "'try'" },
     NotSupportedNode<syntax::Lazy> { "'lazy'" },
     NotSupportedNode<syntax::Seq> { "'seq'" },
     NotSupportedNode<syntax::CommandExpr> { "commands" },
@@ -35,10 +33,6 @@ inline constexpr auto NotSupportedNodes = std::tuple {
 /// What else is not handled yet: one use of something that is handled otherwise.
 namespace not_supported
 {
-    inline constexpr auto OptionalFields = std::string_view { "'?.'" };
-    inline constexpr auto Propagate = std::string_view { "'?'" };
-    inline constexpr auto Default = std::string_view { "'?|'" };
-    inline constexpr auto LetUse = std::string_view { "'let use' and 'let manual'" };
     inline constexpr auto Imports = std::string_view { "names of other modules" };
 } // namespace not_supported
 

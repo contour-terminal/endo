@@ -96,10 +96,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Unary const& node, TermId
                 giveUp(expr, expected);
             return;
         }
-        case syntax::UnaryOp::Propagate:
-            notSupported(expr.range, not_supported::Propagate);
-            giveUp(expr, expected);
-            return;
+        case syntax::UnaryOp::Propagate: propagate(expr, node, expected); return;
     }
 }
 
@@ -157,9 +154,13 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
             giveUp(expr, expected);
             return;
         }
+        auto const errorsBefore = _errors.count();
         give(*node.left, text, left);
         give(*node.right, text, right);
-        give(expr, expected, text);
+        if (_errors.count() == errorsBefore)
+            give(expr, expected, text);
+        else
+            giveUp(expr, expected);
         return;
     }
 
@@ -285,12 +286,6 @@ void Inferrer::append(syntax::Expr const& expr, syntax::Binary const& node, Term
     auto const type = _unifier.make(TermKind::List, { elementOf(expected) });
     check(*node.left, type);
     checkRest(expr, node, type, expected);
-}
-
-void Inferrer::defaultValue(syntax::Expr const& expr, syntax::Binary const& /*node*/, TermId expected)
-{
-    notSupported(expr.range, not_supported::Default);
-    giveUp(expr, expected);
 }
 
 } // namespace endo::frontend

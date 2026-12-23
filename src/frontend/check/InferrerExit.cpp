@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <cstddef>
+#include <format>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+
+#include <frontend/check/Inferrer.hpp>
+
+/// What can fail: `?`, `?|`, `?.`, `try`, and values that must be closed.
+namespace endo::frontend
+{
+
+namespace
+{
+    using typedtree::Primitive;
+}
+
+void Inferrer::within(Exit exit, std::function<void()> const& body)
+{
+    _exits.push_back(exit);
+    body();
+    _exits.pop_back();
+}
+
+std::optional<TermId> Inferrer::wrappedType(syntax::Expr const& operand, TermId type, std::string_view sign)
+{
+    auto const kind = _unifier.kind(type);
+    if (kind == TermKind::Option || kind == TermKind::Result)
+        return type;
+    if (kind == TermKind::Any)
+        return std::nullopt;
+    if (kind == TermKind::Variable && !_unifier.isNumber(type))
+    {
+        _errors.report(valueOf(operand).range,
+                       "the type of this is not known",
+                       "add a type annotation, as in (x: option<i64>)");
+        return std::nullopt;
+    }
+    auto write = TermWriter { _unifier };
+    _errors.report(valueOf(operand).range,
+                   std::format("'{}' needs an option or a result, got {}", sign, write(type)));
+    return std::nullopt;
+}
+
+// {{{ `?`
+
+void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, TermId expected)
+{
+    auto const type = inferPlain(*node.operand);
+    auto const exit = _exits.back();
+    if (exit.kind == ExitKind::Nothing)
+    {
+        _errors.report(expr.range, std::format("'?' cannot be used in {}", exit.name), "use 'match'");
+        giveUp(expr, expected);
+        return;
+    }
+
+    // As the result of a function, the value must be wrapped again.
+    auto const isResult =
+        exit.kind == ExitKind::Function && _unifier.resolve(expected) == _unifier.resolve(exit.type);
+    auto const reportNotWrapped = [&](std::string_view example) {
+        _errors.report(expr.range,
+                       "'?' takes the value out, but the function must give an option or a result",
+                       std::format("write Ok or Some around it, as in {}", example));
+        giveUp(expr, expected);
+    };
+    if (isResult && _unifier.kind(type) == TermKind::Variable && !_unifier.isNumber(type))
+    {
+        reportNotWrapped("Ok (x?)");
+        return;
+    }
+    // What the function gives can tell what the operand is.
+    auto const target = _aliases.plain(exit.type);
+    if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Option)
+        expect(type, _unifier.make(TermKind::Option, { fresh() }));
+    if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Result)
+        expect(type, _unifier.make(TermKind::Result, { fresh(), _unifier.part(target, 1) }));
+    auto const wrapped = wrappedType(*node.operand, type, "?");
+    if (!wrapped || !leaveWith(expr, *wrapped, exit))
+    {
+        giveUp(expr, expected);
+        return;
+    }
+    auto const value = _unifier.part(*wrapped, 0);
+    if (isResult && !_aliases.fit(expected, value))
+    {
+        reportNotWrapped(_unifier.kind(*wrapped) == TermKind::Option ? "Some (x?)" : "Ok (x?)");
+        return;
+    }
+    give(expr, expected, value);
+}
+
+bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit)
+{
+    if (exit.kind == ExitKind::Script)
+        return true;
+    auto const isOption = _unifier.kind(wrapped) == TermKind::Option;
+    auto const needed = isOption ? _unifier.make(TermKind::Option, { fresh() })
+                                 : _unifier.make(TermKind::Result, { fresh(), _unifier.part(wrapped, 1) });
+    auto const target = _aliases.plain(exit.type);
+    if (_aliases.fit(target, needed))
+        return true;
+    auto write = TermWriter { _unifier };
+    auto const passed = isOption ? std::string { "None" }
+                                 : std::format("an error of the type {}", write(_unifier.part(wrapped, 1)));
+    _errors.report(expr.range,
+                   std::format("'?' passes {} on, but the {} {}",
+                               passed,
+                               exit.kind == ExitKind::Try ? "'try' handles" : "function gives",
+                               write(target)),
+                   "use 'match'");
+    return false;
+}
+
+// }}}
+// {{{ `?|` and `?.`
+
+void Inferrer::addValue(syntax::Expr const& expr, TermId value, Branches& branches)
+{
+    if (!branches.isExpected)
+    {
+        addBranch(valueOf(expr).range, value, branches);
+        return;
+    }
+    if (auto const isExpected = _aliases.fit(branches.type, value); !isExpected)
+    {
+        _errors.mismatch(valueOf(expr).range, branches.type, value, isExpected.error());
+        _unifier.giveUp(value);
+    }
+}
+
+void Inferrer::defaultValue(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const wrapped = wrappedType(*node.left, inferPlain(*node.left), "?|");
+    if (!wrapped)
+    {
+        std::ignore = infer(*node.right);
+        giveUp(expr, expected);
+        return;
+    }
+    auto branches = branchesOf(expected);
+    addValue(*node.left, _unifier.part(*wrapped, 0), branches);
+    checkBranch(*node.right, branches);
+    finishBranches(expr, expected, branches);
+}
+
+void Inferrer::optionalField(syntax::Expr const& expr, syntax::Field const& node, TermId expected)
+{
+    auto const base = inferPlain(*node.base);
+    auto const kind = _unifier.kind(base);
+    auto member = std::optional<TermId> {};
+    if (kind == TermKind::Option)
+    {
+        member = memberOf(expr, node, _unifier.part(base, 0));
+    }
+    else if (kind == TermKind::Variable || kind == TermKind::Any)
+    {
+        std::ignore = wrappedType(*node.base, base, "?.");
+    }
+    else
+    {
+        auto write = TermWriter { _unifier };
+        _errors.report(valueOf(*node.base).range, std::format("'?.' needs an option, got {}", write(base)));
+    }
+    if (!member)
+    {
+        giveUp(expr, expected);
+        return;
+    }
+    // A field that is an option itself is not wrapped once more, so that `a?.b?.c` works.
+    auto const type = _aliases.plain(*member);
+    give(expr,
+         expected,
+         _unifier.kind(type) == TermKind::Option ? type : _unifier.make(TermKind::Option, { type }));
+}
+
+// }}}
+// {{{ `try`
+
+void Inferrer::visit(syntax::Expr const& expr, syntax::TryWith const& node, TermId expected)
+{
+    auto const errorsBefore = _errors.count();
+    auto const handled = fresh();
+    auto type = TermId {};
+    within({ .kind = ExitKind::Try, .type = handled }, [&] { type = inferPlain(*node.body); });
+    auto const value = valueOfTry(*node.body, type, handled, errorsBefore);
+
+    auto branches = branchesOf(expected);
+    addValue(*node.body, value, branches);
+    checkArms(node.arms, handled, branches);
+    finishBranches(expr, expected, branches);
+}
+
+TermId Inferrer::valueOfTry(syntax::Expr const& body, TermId type, TermId handled, std::size_t errorsBefore)
+{
+    auto const kind = _unifier.kind(type);
+    auto const giveUpAll = [&] {
+        _unifier.giveUp(handled);
+        _unifier.giveUp(type);
+        return _unifier.any();
+    };
+    if (kind == TermKind::Option || kind == TermKind::Result)
+    {
+        if (_aliases.fit(handled, type))
+            return _unifier.part(type, 0);
+        auto write = TermWriter { _unifier };
+        _errors.report(
+            valueOf(body).range,
+            std::format("the 'try' handles {}, but its body gives {}", write(handled), write(type)));
+        return giveUpAll();
+    }
+    // Whether the value is taken out of an option or result must not depend on what follows.
+    if (kind == TermKind::Variable && !_unifier.isNumber(type))
+        std::ignore = wrappedType(body, type, "try");
+    if (_errors.count() > errorsBefore || kind == TermKind::Any)
+        return giveUpAll();
+    if (_unifier.kind(handled) == TermKind::Variable)
+    {
+        auto write = TermWriter { _unifier };
+        _errors.report(valueOf(body).range,
+                       std::format("nothing in this 'try' can fail; its type is {}", write(type)),
+                       "remove the 'try'");
+        return giveUpAll();
+    }
+    // The type of `Ok` or `Some` in what is handled is open if only a `?` gives it.
+    if (_unifier.kind(_unifier.part(handled, 0)) == TermKind::Variable)
+        expect(_unifier.part(handled, 0), type);
+    return type;
+}
+
+void Inferrer::visit(syntax::Expr const& /*expr*/, syntax::TryFinally const& node, TermId expected)
+{
+    check(*node.body, expected);
+    within({ .kind = ExitKind::Nothing, .name = "a 'finally' part" },
+           [&] { check(*node.cleanup, primitive(Primitive::Unit)); });
+}
+
+// }}}
+// {{{ Values that must be closed
+
+void Inferrer::checkClosable(syntax::Let const& let, syntax::Pattern const& pattern, TermId type)
+{
+    auto const isClosable = [&](TermId id) {
+        auto const plain = _aliases.plain(id);
+        if (_unifier.kind(plain) != TermKind::Named || _unifier.nameOf(plain).module != BuiltinModule)
+            return false;
+        auto const* const known = _catalogue.findType(_unifier.nameOf(plain).name);
+        return known != nullptr && !known->closedBy.empty();
+    };
+    auto const kind = _unifier.kind(type);
+    if (kind == TermKind::Any || isClosable(type))
+        return;
+    auto const isWrapped = kind == TermKind::Option || kind == TermKind::Result;
+    auto write = TermWriter { _unifier };
+    _errors.report(pattern.range,
+                   std::format("'let {}' is for a value that must be closed, and this is {}",
+                               let.kind == syntax::LetKind::Use ? "use" : "manual",
+                               write(type)),
+                   isWrapped && isClosable(_unifier.part(type, 0)) ? "take the value out with '?'"
+                                                                   : "write 'let'");
+    _unifier.giveUp(type);
+}
+
+// }}}
+
+} // namespace endo::frontend

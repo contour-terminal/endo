@@ -5,9 +5,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include <frontend/check/TestInference.hpp>
 
@@ -95,6 +98,11 @@ constexpr auto TypeSamples = std::to_array<Sample>({
     { .source = "let x = if c then Port 1 else 80", .expected = "i64" },
     { .source = "let x = if c then 80 else Port 1", .expected = "i64" },
     { .source = "let x =\n    match c with\n    | true -> Port 1\n    | false -> 80", .expected = "i64" },
+    { .source =
+          "type Two =\n    | A of Port\n    | B of i64\nlet f t =\n    match t with\n    | A n | B n -> n",
+      .expected = "Two -> i64" },
+    { .source = "let rec f n = if n == 0 then Port 1 else if n == 1 then f 0 else 80",
+      .expected = "i64 -> i64" },
     // Values as arguments of types
     { .source = "let zip (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = unreachable",
       .expected = "Vec<'a> -> Vec<'b> -> Vec<('a, 'b)>" },
@@ -121,6 +129,9 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let xs = [ref (Port 1); ref 1]", .expected = "expected ref<Port>, got ref<i64>" },
     { .source = "let same = Step (fun x -> x) == Step (fun x -> x)", .expected = "cannot be compared" },
     { .source = "let xs = [Port 1; \"a\"]", .expected = "expected Port, got str" },
+    { .source = "let f (c: Cell<Port>) = [c.content; ref 80]",
+      .expected = "expected ref<Port>, got ref<i64>" },
+    { .source = "let f g = (g (Port 1), g 80)", .expected = "expected Port, got i64" },
     // Declarations
     { .source = "type Loop = list<Loop> where true", .expected = "the type 'Loop' is made of itself" },
     { .source = "type One = list<Two> where true\ntype Two = option<One> where true",
@@ -168,4 +179,32 @@ TEST_CASE("Inference of types with a condition: expressions have the base type")
     auto const type = result.file.typeOf.at(let.bindings.front().body->id);
     CHECK(toString(Scheme { .types = result.file.types, .type = type, .variables = {} })
           == "option<ref<list<i64>>>");
+}
+
+TEST_CASE("Inference of types with a condition: the time grows with the size of the file")
+{
+    auto const sourceWith = [](std::size_t count) {
+        auto source = std::string { Types } + "let xs = [";
+        for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
+            source += "Port 1; 80; ";
+        source += "Port 2]\n";
+        // Each one is declared in front of the one that it is made of.
+        for (auto const index: std::views::iota(std::size_t { 0 }, count / 10))
+            source += std::format("type T{} = (T{}, T{}) where true\n", index, index + 1, index + 1);
+        return source
+               + std::format("type T{} = i64 where true\nlet f (x: T{}): i64 = 1\n", count / 10, count / 10);
+    };
+    auto const small = sourceWith(1000);
+    auto const large = sourceWith(4000);
+    REQUIRE(typeErrorsIn(large).empty());
+    CHECK(timeOf([&] { std::ignore = inferred(large); })
+          < 10 * timeOf([&] { std::ignore = inferred(small); }));
+}
+
+TEST_CASE("Inference of types with a condition: a base type that is too large is an error")
+{
+    auto source = std::string { "type T0 = i64 where true\n" };
+    for (auto const index: std::views::iota(1, 100))
+        source += std::format("type T{0} = (T{1}, T{1}) where true\n", index, index - 1);
+    CHECK_THAT(typeErrorsIn(source + "let f (x: T99) = x"), ContainsSubstring("too large"));
 }

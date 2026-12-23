@@ -20,6 +20,10 @@ namespace
 
 InferredTypes Inferrer::run() &&
 {
+    _exits.push_back(
+        _file.kind == typedtree::FileKind::Script
+            ? Exit { .kind = ExitKind::Script, .type = _unifier.any() }
+            : Exit { .kind = ExitKind::Nothing, .name = "a file that is no script, outside of functions" });
     declareTypes();
     visitAll(_file.file.statements);
     for (auto const& [literal, type]: _numbers)
@@ -131,13 +135,13 @@ void Inferrer::checkLoopBody(syntax::Clauses const& clauses, syntax::Expr const&
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Assert const& node)
 {
-    deeper([&] { check(*node.condition, primitive(Primitive::Bool)); });
+    deeper([&] { checkClause(*node.condition); });
 }
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Assume const& node)
 {
     deeper([&] {
-        check(*node.condition, primitive(Primitive::Bool));
+        checkClause(*node.condition);
         check(*node.reason, primitive(Primitive::Str));
     });
 }
