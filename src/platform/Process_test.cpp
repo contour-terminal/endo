@@ -118,6 +118,40 @@ TEST_CASE("PosixProcessManager.spawn_reports_that_the_program_did_not_start", "[
     CHECK(missing.error() == core::platform::PlatformError::ProgramNotFound);
 }
 
+namespace
+{
+
+/// Runs a script with `sh` and waits for it.
+WaitResult runShell(std::string const& script, SpawnConfig config = {})
+{
+    config.program = "/bin/sh";
+    config.arguments = { "-c", script };
+    auto& manager = PosixProcessManager::instance();
+    auto const pid = manager.spawn(config);
+    REQUIRE(pid.has_value());
+    auto const result = manager.wait(*pid);
+    REQUIRE(result.has_value());
+    return *result;
+}
+
+/// The content of a file.
+std::string contentOf(std::filesystem::path const& path)
+{
+    auto stream = std::ifstream { path };
+    return { std::istreambuf_iterator<char> { stream }, {} };
+}
+
+} // namespace
+
+TEST_CASE("PosixProcessManager.spawn_restores_SIGPIPE", "[platform]")
+{
+    auto* const previous = std::signal(SIGPIPE, SIG_IGN);
+    auto const result = runShell("kill -PIPE $$; exit 0");
+    std::signal(SIGPIPE, previous);
+    CHECK(result.signaled);
+    CHECK(result.signal == SIGPIPE);
+}
+
 #else
 
 namespace

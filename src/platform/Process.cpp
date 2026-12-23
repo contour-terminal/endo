@@ -175,6 +175,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         sigaddset(&mask, SIGTSTP);
         sigaddset(&mask, SIGCONT);
         sigaddset(&mask, SIGINT);
+        sigaddset(&mask, SIGPIPE);
         sigprocmask(SIG_UNBLOCK, &mask, nullptr);
 
         // Reset signals to default behavior.
@@ -182,10 +183,12 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         // SIGTSTP: Terminal stop (Ctrl+Z)
         // SIGTTIN: Background process reading from terminal
         // SIGTTOU: Background process writing to terminal
+        // SIGPIPE: Writing to a pipe that nobody reads, which ends the programs in front of `| head`
         signal(SIGINT, SIG_DFL);
         signal(SIGTSTP, SIG_DFL);
         signal(SIGTTIN, SIG_DFL);
         signal(SIGTTOU, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
 
         if (config.processGroup.has_value())
             setpgid(0, config.processGroup.value());
