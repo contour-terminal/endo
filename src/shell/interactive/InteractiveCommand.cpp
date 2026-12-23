@@ -9,6 +9,7 @@
 #include <shell/interactive/TerminalInputLine.hpp>
 
 #include <core/Clock.hpp>
+#include <core/platform/FileSystem.hpp>
 #include <core/platform/MachineId.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
@@ -21,6 +22,8 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <print>
 #include <random>
 #include <vector>
@@ -42,31 +45,48 @@ namespace
             return engine();
         };
     }
-} // namespace
 
-namespace
-{
+#if defined(_WIN32)
+    using NativeTTY = WindowsTTY;
+#else
+    using NativeTTY = RealTTY;
+#endif
+
+    /// The environment of a shell, with the variables that each one sets.
+    struct Surroundings
+    {
+        Surroundings()
+        {
+            // Somebody can have deleted the folder.
+            setShellVariables(*variables,
+                              commands::currentDirectory(*directory).value_or(std::filesystem::path {}));
+        }
+
+        core::platform::FileSystem const& files = core::platform::NativeFileSystem::instance();
+        std::unique_ptr<core::platform::ProcessEnvironment> variables =
+            core::platform::nativeProcessEnvironment();
+        std::unique_ptr<core::platform::WorkingDirectory> directory =
+            core::platform::nativeWorkingDirectory();
+        ShellIntegration integration { NativeTTY::instance(),
+                                       *variables,
+                                       ShellIntegration::Identity {
+                                           .user = core::platform::userName(*variables).value_or(""),
+                                           .hostName = core::platform::cachedHostName(),
+                                           .machineId = core::platform::readMachineId(files),
+                                           .pid = static_cast<int>(
+                                               platform::nativeSystemInformation().ownProcess()),
+                                       },
+                                       randomNumbers() };
+    };
+
     /// Runs the shell. All that it has opened is closed at the end.
     /// @param tty A terminal.
+    /// @param options What the user has chosen.
     /// @return The exit code of the shell.
-    int runOn(TTY& tty)
+    int runOn(TTY& tty, ShellOptions const& options)
     {
-        auto const& files = core::platform::NativeFileSystem::instance();
-        auto const variables = core::platform::nativeProcessEnvironment();
-        auto const directory = core::platform::nativeWorkingDirectory();
-        // Somebody can have deleted it.
-        setShellVariables(*variables,
-                          commands::currentDirectory(*directory).value_or(std::filesystem::path {}));
-        auto integration =
-            ShellIntegration { tty,
-                               *variables,
-                               ShellIntegration::Identity {
-                                   .user = core::platform::userName(*variables).value_or(""),
-                                   .hostName = core::platform::cachedHostName(),
-                                   .machineId = core::platform::readMachineId(files),
-                                   .pid = static_cast<int>(platform::nativeSystemInformation().ownProcess()),
-                               },
-                               randomNumbers() };
+        auto around = Surroundings {};
+        auto& [files, variables, directory, integration] = around;
         integration.setInteractive(true);
 
         // Ctrl-C before the other signals, which the input line takes. The session before the input line,
@@ -79,14 +99,16 @@ namespace
             .variables = *variables,
             .workingDirectory = *directory,
             .integration = integration,
-            .places = { .initFile = config.transform(
-                            [](auto const& folder) { return folder / "endo" / "init.endo"; }),
+            .places = { .initFile = options.profile == Profile::Used
+                                        ? config.transform([](auto const& folder) {
+                                              return folder / "endo" / "init.endo";
+                                          })
+                                        : std::nullopt,
                         .completerFolders = {},
                         .home = core::platform::homeDirectory(*variables) },
             // Looked up once, so that no config can change it.
             .trustFolder = config.value_or(std::filesystem::path {}) / "endo" / "trusted-configs",
-            .moduleFolders =
-                config ? std::vector { *config / "endo" / "modules" } : std::vector<std::filesystem::path> {},
+            .moduleFolders = options.moduleFolders,
         });
         if (!session)
         {
@@ -116,13 +138,9 @@ namespace
     }
 } // namespace
 
-int runInteractive()
+int runInteractive(ShellOptions const& options)
 {
-#if defined(_WIN32)
-    auto& tty = WindowsTTY::instance();
-#else
-    auto& tty = RealTTY::instance();
-#endif
+    auto& tty = NativeTTY::instance();
     if (!tty.isTerminal())
     {
         std::println(stderr, "endo: interactive mode requires a terminal.");
@@ -131,7 +149,7 @@ int runInteractive()
     auto exitCode = EXIT_FAILURE;
     try
     {
-        exitCode = runOn(tty);
+        exitCode = runOn(tty, options);
     }
     catch (std::exception const& error)
     {
@@ -141,6 +159,31 @@ int runInteractive()
     if (engine::hasHungUp())
         engine::endByHangUp();
     return exitCode;
+}
+
+int runText(std::string const& text, std::vector<std::string> const& arguments, ShellOptions const& options)
+{
+    auto around = Surroundings {};
+    auto const interrupts = engine::InterruptCatcher { engine::IgnoredInterrupt::StaysIgnored };
+    auto const session = PromptSession::create({
+        .tty = NativeTTY::instance(),
+        .variables = *around.variables,
+        .workingDirectory = *around.directory,
+        .integration = around.integration,
+        .use = PromptSession::Use::Text,
+        .arguments = arguments,
+        .places = {},
+        .trustFolder = {},
+        .moduleFolders = options.moduleFolders,
+    });
+    if (!session)
+    {
+        std::println(stderr, "endo: {}", session.error());
+        return EXIT_FAILURE;
+    }
+    auto const result = (*session)->run(text);
+    (*session)->end(TerminalState::Present);
+    return result.shellExit.value_or(result.outcome.status);
 }
 
 } // namespace endo::interactive

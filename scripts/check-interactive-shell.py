@@ -14,6 +14,7 @@ import os
 import select
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -201,6 +202,36 @@ def check_start(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_calls(endo: str, home: str) -> None:
+    """How else the shell can be started: with a text, or with a script on standard input."""
+    environment = {"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "ENDO_SHLVL": "4"}
+    script = 'println (env "ENDO_SHLVL")\nprintln (length args)\n'
+    hint = "endo -c"
+    for arguments, given, code, expected in (
+        (["-c", "let = 1"], "", 1, "stdin:1:"),
+        (["-lc", "let = 1"], "", 1, "stdin:1:"),
+        (["-l", "--login", "-i", "-c", "let = 1"], "", 1, "stdin:1:"),
+        ([], "", 0, ""),
+        ([], "ls -la\n", 1, hint),
+        ([], script, 0, 'Some "5"\n0\n'),
+        (["--check", "never.endo"], "", 1, "--check"),
+        (["-x"], "", 1, "Unknown option"),
+    ):
+        result = subprocess.run(
+            [endo, "--engine=isoline", *arguments],
+            input=given,
+            capture_output=True,
+            text=True,
+            env=environment,
+            cwd=home,
+            timeout=WAIT_SECONDS,
+            check=False,
+        )
+        shown = result.stdout + result.stderr
+        if result.returncode != code or expected not in shown or (hint in shown) != (expected == hint):
+            raise AssertionError(f"{arguments} with {given!r}: {result.returncode}, {shown!r}")
+
+
 def check_hang_up(endo: str, home: str, ignored: tuple[int, ...], ending: str) -> None:
     shell = Shell(endo, home, ignored)
     shell.read_until(PROMPT)
@@ -214,6 +245,7 @@ def main() -> int:
     endo = os.path.abspath(parser.parse_args().endo_path)
     with tempfile.TemporaryDirectory() as home:
         try:
+            check_calls(endo, home)
             check_lines(endo, home)
             check_deleted_folder(endo, home)
             check_stop(endo, home)

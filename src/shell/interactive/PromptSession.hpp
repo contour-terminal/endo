@@ -7,6 +7,7 @@
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -32,6 +33,13 @@ namespace endo::interactive
 class PromptSession final: public ShellSession
 {
   public:
+    /// Where the lines come from.
+    enum class Use : uint8_t
+    {
+        Typed, ///< A user types them.
+        Text,  ///< `endo -c`: no history, no files of the session, and no job can be stopped.
+    };
+
     /// What it works with; all of it must outlive the session.
     struct Parts
     {
@@ -39,6 +47,8 @@ class PromptSession final: public ShellSession
         core::platform::ProcessEnvironment& variables;      ///< The environment variables.
         core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
         ShellIntegration& integration;                      ///< What tells the terminal variables.
+        Use use = Use::Typed;                               ///< Where the lines come from.
+        std::vector<std::string> arguments = {};            ///< What programs see as `args`.
         engine::SessionPlaces places;                       ///< Where init.endo and the others are.
         std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
         std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.

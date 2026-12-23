@@ -81,15 +81,18 @@ namespace
 struct PromptSession::State
 {
     explicit State(Parts const& parts):
+        use { parts.use },
+        settings { core::tui::ColorScheme::Dark, parts.use == Use::Typed },
         tty { &parts.tty },
         variables { &parts.variables },
         directory { &parts.workingDirectory },
         integration { &parts.integration },
         sixel { parts.tty, parts.variables },
-        system { engine::surroundingsOf(parts.tty, sixel, parts.variables, parts.workingDirectory, {}) },
+        system { engine::surroundingsOf(
+            parts.tty, sixel, parts.variables, parts.workingDirectory, parts.arguments) },
         services { system.services() },
         host { services.standard },
-        jobTerminal { commands::nativeJobTerminal(services.standard.input) },
+        jobTerminal { use == Use::Typed ? commands::nativeJobTerminal(services.standard.input) : nullptr },
         jobs { services.processes, jobTerminal.get() },
         requests { services.files, services.workingDirectory },
         trust { services.files, parts.trustFolder },
@@ -213,12 +216,13 @@ struct PromptSession::State
         return *std::move(answer);
     }
 
+    Use use;
+    /// Dark until the terminal says something else, see setColorScheme().
+    engine::SettingsOfShell settings;
     TTY const* tty;                                    ///< Never null.
     core::platform::ProcessEnvironment* variables;     ///< Never null.
     core::platform::WorkingDirectory const* directory; ///< Never null.
     ShellIntegration* integration;                     ///< Never null.
-    /// Dark until the terminal says something else, see setColorScheme().
-    engine::SettingsOfShell settings { core::tui::ColorScheme::Dark, true };
     core::tui::KeyBindings bindings = core::tui::KeyBindings::defaults();
     TerminalSixelCapability sixel;
     program::System system;
@@ -280,7 +284,7 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
                          parts.workingDirectory,
                          state->messages,
                          state->requests,
-                         &*state->sessionFiles);
+                         parts.use == Use::Typed ? &*state->sessionFiles : nullptr);
     return std::unique_ptr<PromptSession> { new PromptSession { std::move(state) } };
 }
 
@@ -356,7 +360,8 @@ std::vector<std::string> PromptSession::takeNews()
 LineResult PromptSession::run(std::string const& line)
 {
     auto const isKept = _state->guarded(false, [&] {
-        return engine::keepLine(_state->history, line, *_state->directory, *_state->variables);
+        return _state->use == Use::Typed
+               && engine::keepLine(_state->history, line, *_state->directory, *_state->variables);
     });
     _state->lastExitCode = _state->guarded(EXIT_FAILURE, [&] { return _state->run(line); });
     if (isKept)

@@ -45,6 +45,7 @@
     #include <lsp/StrictLspServer.hpp>
 
     #include <core/platform/NativeFileSystem.hpp>
+    #include <core/platform/Types.hpp>
 
     #include <filesystem>
     #include <iostream>
@@ -103,6 +104,8 @@ struct ParsedArgs
     bool noProfile = false;                    ///< Skip loading init.endo profile.
     std::string_view outputFile;               ///< -o/--output: compile to .wasm/.wat instead of executing.
     bool optimizeOutput = false;               ///< -O: optimize the compiled output module.
+    bool isIsoline = false;                    ///< --engine=isoline: use the new engine.
+    bool readsLines = false;                   ///< --lines: hidden, runs the lines of standard input.
     bool wasmNoTailCall = false;               ///< Lower tail calls as plain calls (older WASM runtimes).
 };
 
@@ -134,6 +137,56 @@ std::optional<std::string_view> consumeOptionValue(std::string_view arg,
 
     return std::nullopt;
 }
+
+/// Tells whether an option is one that other programs give every shell, such as `-l`, `-i` or `-lc`.
+/// @param arg The option.
+/// @param last What it has to end with behind those letters.
+bool isOptionOfShells(std::string_view arg, std::string_view last = "")
+{
+    if (arg == "--login" && last.empty())
+        return true;
+    if (!arg.starts_with('-') || !arg.ends_with(last))
+        return false;
+    auto const letters = arg.substr(1, arg.size() - 1 - last.size());
+    return !letters.empty() && letters.find_first_not_of("il") == std::string_view::npos;
+}
+
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+/// Runs what the options ask for on Isoline.
+/// @param parsed The options.
+/// @return The exit code.
+int runOnIsoline(ParsedArgs const& parsed)
+{
+    // Above all, a file that is only to be checked must not run.
+    for (auto const& [option, isGiven]: { std::pair { "--check"sv, parsed.checkOnly },
+                                          std::pair { "--unused-detection"sv, parsed.unusedDetection },
+                                          std::pair { "-o"sv, !parsed.outputFile.empty() } })
+        if (isGiven)
+        {
+            std::println(stderr, "endo: '{}' does not work with --engine=isoline yet", option);
+            return EXIT_FAILURE;
+        }
+
+    auto const texts = [](std::vector<std::string_view> const& arguments) {
+        return arguments | std::ranges::to<std::vector<std::string>>();
+    };
+    auto const folders = endo::engine::withUserModules(
+        parsed.modulePaths | std::ranges::to<std::vector<std::filesystem::path>>());
+    auto const options = endo::interactive::ShellOptions {
+        .profile = parsed.noProfile ? endo::interactive::Profile::LeftOut : endo::interactive::Profile::Used,
+        .moduleFolders = folders,
+    };
+    if (parsed.readsLines)
+        return endo::engine::runLines();
+    if (!parsed.command.empty())
+        return endo::interactive::runText(std::string { parsed.command }, texts(parsed.commandArgs), options);
+    if (!parsed.scriptFile.empty())
+        return endo::engine::runFile(parsed.scriptFile, texts(parsed.scriptArgs), folders);
+    if (!core::platform::isTerminal(core::platform::standardInput()))
+        return endo::engine::runInput(texts(parsed.scriptArgs), folders);
+    return endo::interactive::runInteractive(options);
+}
+#endif
 
 ParsedArgs parseArguments(std::span<char const* const> args)
 {
@@ -211,7 +264,22 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         {
             result.wasmNoTailCall = true;
         }
-        else if (arg == "-c" && i + 1 < args.size())
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+        else if (arg == "--engine=isoline")
+        {
+            result.isIsoline = true;
+        }
+        else if (result.isIsoline && arg == "--lines")
+        {
+            result.readsLines = true;
+        }
+        else if (result.isIsoline && isOptionOfShells(arg))
+        {
+            // Nothing to do: endo has no files that only a login shell reads, and it knows by itself whether
+            // a user types.
+        }
+#endif
+        else if ((arg == "-c" || (result.isIsoline && isOptionOfShells(arg, "c"))) && i + 1 < args.size())
         {
             result.command = args[++i];
             // Remaining arguments become $1, $2, ... for the command
@@ -317,25 +385,6 @@ int main(int argc, char const* argv[])
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
         return endo::format::runFormatCommand(args.subspan(2));
-
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    // Handle `endo --engine=isoline FILE ARGUMENTS` and `--lines` before general argument parsing
-    if (args.size() == 3 && std::string_view(args[1]) == "--engine=isoline"sv
-        && std::string_view(args[2]) == "--lines"sv)
-        return endo::engine::runLines();
-    if (args.size() == 2 && std::string_view(args[1]) == "--engine=isoline"sv)
-        return endo::interactive::runInteractive();
-    if (args.size() >= 3 && std::string_view(args[1]) == "--engine=isoline"sv)
-    {
-        // Above all `--check FILE` must not run the file.
-        if (std::string_view(args[2]).starts_with('-'))
-        {
-            std::println(stderr, "endo: '{}' does not work with --engine=isoline yet", args[2]);
-            return EXIT_FAILURE;
-        }
-        return endo::engine::runFile(args[2], args.subspan(3));
-    }
-#endif
 
     // Handle `endo agent <subcommand>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "agent"sv)
@@ -443,6 +492,11 @@ int main(int argc, char const* argv[])
             server.setLogFile(*parsed.logFile);
         return server.run();
     }
+
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+    if (parsed.isIsoline)
+        return runOnIsoline(parsed);
+#endif
 
     // Validate --check requires -c or script file
     if (parsed.checkOnly && parsed.command.empty() && parsed.scriptFile.empty())
