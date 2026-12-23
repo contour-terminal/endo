@@ -2,13 +2,18 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
-#include <deque>
 #include <format>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
+#include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/prompt/TestFrontEnd.hpp>
 #include <typedtree/Text.hpp>
 
@@ -222,4 +227,280 @@ TEST_CASE("Session files: what counts after a failure", "[frontend][prompt][file
     CHECK(completer.runFile(source, SessionFile::Completer).empty());
     CHECK(completer.frontEnd.scope().names().empty());
     CHECK(completer.run("deploy a", { Failed }) == "1-9");
+}
+
+namespace
+{
+
+/// The files of a config at `/work/.local-env.endo`.
+struct TestConfig: TestFrontEnd
+{
+    TestConfig(): TestFrontEnd { .moduleFolders = { "/lib" }, .folder = "/work" } {}
+
+    /// @return The paths of configFiles(), after comparing them with what would run.
+    std::vector<std::string> needed()
+    {
+        auto const found = frontEnd.configFiles(Config);
+        REQUIRE(found.has_value());
+        auto const layer = frontEnd.openLayer();
+        auto const input =
+            frontEnd.readFile(found->front().text, Config, SessionFile::DirectoryConfig, layer);
+        CHECK(std::ranges::equal(*found, input.neededFiles(), [](auto const& left, auto const& right) {
+            return left.path == right.path && left.text == right.text;
+        }));
+        std::ignore = frontEnd.closeLayer(layer);
+        return *found
+               | std::views::transform([](NeededFile const& file) { return file.path.generic_string(); })
+               | std::ranges::to<std::vector>();
+    }
+
+    /// @return The names of the config, as `name: kind type`.
+    [[nodiscard]] std::vector<std::string> names() const
+    {
+        constexpr auto Kinds =
+            std::array { "function", "value", "property", "type", "module", "environment" };
+        auto const found = frontEnd.definedNames(frontEnd.configFiles(Config).value());
+        REQUIRE(found.has_value());
+        auto texts = std::vector<std::string> {};
+        for (auto const& each: *found)
+            texts.push_back(std::format("{}: {}{}{}",
+                                        each.name,
+                                        Kinds.at(std::to_underlying(each.kind)),
+                                        each.type.empty() ? "" : " ",
+                                        each.type));
+        return texts;
+    }
+
+    static constexpr auto Config = "/work/.local-env.endo";
+};
+
+using Texts = std::vector<std::string>;
+
+} // namespace
+
+TEST_CASE("Session files: the files of a config", "[frontend][prompt][files]")
+{
+    auto test = TestConfig {};
+    test.files.addFile("/lib/Json2.endo", "import Deep\nlet parse (x: str): str = Deep.id x\n");
+    test.files.addFile("/lib/Deep.endo", "let id (x: str): str = x\n");
+    test.files.addFile("/work/Tools.endo", "import Text\nlet build (x: str): str = Text.twice x\n");
+    test.files.addFile("/work/Text.endo", "let twice (x: str): str = x + x\n");
+    test.files.addFile(TestConfig::Config,
+                       "import Tools\nimport Json2\nlet a = Tools.build (Json2.parse \"x\")\n");
+    auto const expected = Texts { TestConfig::Config, "/work/Text.endo", "/work/Tools.endo" };
+    CHECK(test.needed() == expected);
+    // One that the shell keeps already belongs to it as well, with all that it needs.
+    CHECK(test.run("import Tools") == "1-13");
+    CHECK(test.needed() == expected);
+    test.files.addFile("/work/Text.endo", "let twice (x: str): str = x\n");
+    CHECK(test.needed() == expected);
+    CHECK(test.frontEnd.configFiles(TestConfig::Config)->at(1).text == "let twice (x: str): str = x + x\n");
+}
+
+TEST_CASE("Session files: what a config runs is what was read", "[frontend][prompt][files]")
+{
+    auto test = TestConfig {};
+    test.files.addFile("/work/Tools.endo", "let old (x: str): str = x\n");
+    auto const layer = test.frontEnd.openLayer();
+    auto input = test.frontEnd.readFile(
+        "import Tools\nlet a = Tools.old \"x\"\n", TestConfig::Config, SessionFile::DirectoryConfig, layer);
+    test.files.addFile("/work/Tools.endo", "let new (x: str): str = x\n");
+    auto const part = input.next(PartEnd::Succeeded, "/");
+    REQUIRE((part && *part));
+    REQUIRE((*part)->modules.size() == 1);
+    CHECK(endo::typedtree::toText((*part)->modules.front()).contains("old"));
+    CHECK((*part)->layer == layer);
+}
+
+TEST_CASE("Session files: looking at a config changes nothing", "[frontend][prompt][files]")
+{
+    auto test = TestConfig {};
+    test.files.addFile("/work/Tools.endo", "let old (x: str): str = x\n");
+    test.files.addFile(TestConfig::Config, "import Tools\nopen Tools\nlet a = 1\n");
+    auto const files = test.frontEnd.configFiles(TestConfig::Config).value();
+    // The names are those of these texts, whatever the files are now.
+    test.files.addFile("/work/Tools.endo", "let new (x: str): str = x\n");
+    auto const names = test.frontEnd.definedNames(files).value();
+    CHECK(std::ranges::contains(names, "old", &DefinedName::name));
+    CHECK_FALSE(std::ranges::contains(names, "new", &DefinedName::name));
+    CHECK(test.frontEnd.scope().names().empty());
+    CHECK(test.run("import Tools; Tools.new \"x\"") == "1-13, 15-28");
+    REQUIRE_FALSE(test.sessions.empty());
+    CHECK(test.sessions.front() == "session:1");
+    // Without its text, a module is missing, and nothing that needs it adds a name.
+    auto const alone = test.frontEnd.definedNames(std::span { files }.first(1)).value();
+    REQUIRE(alone.size() == 1);
+    CHECK(alone.front().name == "a");
+}
+
+TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
+{
+    auto test = TestConfig {};
+    test.files.addFile(
+        "/work/Tools.endo",
+        "let ls (x: str): str = x\nlet limit = 3\nlet private hidden = 1\ntype Row = { a: i64 }\n");
+    test.files.addFile(TestConfig::Config,
+                       "import Tools\n"
+                       "let ls ...a = & echo ...a\n"
+                       "let private k = 1\n"
+                       "let export A = \"x\"\n"
+                       "type P = { a: i64 }\n"
+                       "module M =\n    let inner = 1\n"
+                       "let wrong: i64 = \"x\"\n"
+                       "let needy = wrong\n"
+                       "let fs = [fun (x: i64) -> x]\n");
+    CHECK(test.names()
+          == Texts { "Tools: module",
+                     "ls: function list<str> -> result<unit, Error>",
+                     "A: value str",
+                     "A: environment",
+                     "P: type",
+                     "M: module",
+                     "fs: value list<i64 -> i64>" });
+
+    // What it opens can hide a command, too.
+    test.files.addFile(TestConfig::Config, "import Tools\nopen Tools\nlet z = limit\n");
+    CHECK(test.names()
+          == Texts {
+              "Tools: module", "Row: type", "limit: value i64", "ls: function str -> str", "z: value i64" });
+}
+
+TEST_CASE("Session files: a config cannot run other files", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    for (auto const* const line: { "& source \"a.endo\"\n", "let f () = & source \"a.endo\"\n" })
+    {
+        CAPTURE(line);
+        CHECK(test.runFile(line, SessionFile::DirectoryConfig).starts_with("nothing runs: "));
+        CHECK_FALSE(test.messages.empty());
+    }
+}
+
+TEST_CASE("Session files: layers", "[frontend][prompt][files]")
+{
+    auto test = TestFrontEnd {};
+    auto const load = [&](std::string const& source, Layer layer) {
+        auto input =
+            test.frontEnd.readFile(source, "/a/.local-env.endo", SessionFile::DirectoryConfig, layer);
+        auto part = input.next(PartEnd::Succeeded, "/");
+        REQUIRE((part && *part));
+        test.finish(**part, {});
+        std::ignore = input.next(PartEnd::Succeeded, "/");
+    };
+    CHECK(test.run("let x = 1") == "1-10");
+    auto const first = test.frontEnd.openLayer();
+    load("let x = true\n", first);
+    CHECK(test.typeOf("x") == "bool");
+    auto const second = test.frontEnd.openLayer();
+    load("let x = \"a\"\n", second);
+    CHECK(test.typeOf("x") == "str");
+    std::ignore = test.frontEnd.closeLayer(first);
+    CHECK(test.typeOf("x") == "str");
+    std::ignore = test.frontEnd.closeLayer(second);
+    CHECK(test.typeOf("x") == "i64");
+    auto const again = test.frontEnd.openLayer();
+    load("let x = true\n", again);
+    CHECK(test.typeOf("x") == "bool");
+    std::ignore = test.frontEnd.closeLayer(again);
+    CHECK(test.typeOf("x") == "i64");
+}
+
+TEST_CASE("Session files: links to modules", "[frontend][prompt][files]")
+{
+    constexpr auto Module = "let twice (x: str): str = x + x\n";
+    constexpr auto WithNeighbour = "import Near\nlet twice (x: str): str = Near.twice x\n";
+    auto const files = endo::frontend::testing::LinkedFileSystem {
+        { { "/else/Linked.endo", WithNeighbour },
+          { "/else/Near.endo", Module },
+          { "/real/Known.endo", Module },
+          { "/work/.local-env.endo", "import Linked\nimport Known\nlet a = Known.twice \"x\"\n" } },
+        { { .path = "/work/Linked.endo", .target = "/else/Linked.endo" },
+          { .path = "/lib/Known.endo", .target = "/real/Known.endo" } }
+    };
+    auto const frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, { "/lib" } };
+    auto const found = frontEnd.configFiles("/work/.local-env.endo");
+    REQUIRE(found.has_value());
+    auto const paths = *found
+                       | std::views::transform([](auto const& file) { return file.path.generic_string(); })
+                       | std::ranges::to<std::vector>();
+    CHECK(paths == Texts { "/work/.local-env.endo", "/else/Linked.endo", "/else/Near.endo" });
+}
+
+TEST_CASE("Session files: open", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    test.files.addFile("/home/Tools.endo", "let limit = 3\n");
+    CHECK(test.runFile("import Tools\n"
+                       "open Tools\n"
+                       "module M =\n"
+                       "    let inner = 1\n"
+                       "    let next (x: i64): i64 = x + inner\n"
+                       "    type Row = { a: i64 }\n"
+                       "    type Side = | Left | Right of i64\n"
+                       "    module Deep =\n"
+                       "        let word = \"a\"\n"
+                       "open M\n"
+                       "let own = next limit\n")
+              .empty());
+    CAPTURE(test.messages);
+    CHECK(test.messages.empty());
+    CHECK(test.typeOf("inner") == "i64");
+    CHECK(test.run("next limit") == "1-11");
+    CHECK(test.run("M.next own") == "1-11");
+    CHECK(test.run("Deep.word") == "1-10");
+    CHECK(test.run("let r: Row = { a = 1 }") == "1-23");
+    CHECK(test.run("let s = Right 1") == "1-16");
+    CHECK(test.typeOf("s").ends_with("Side"));
+}
+
+TEST_CASE("Session files: two properties of one name", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("let mut n = 0\n"
+                       "let p with get () = n and set (v: i64) = n <- v\n"
+                       "let p with get () = n + 1 and set (v: i64) = n <- v + 1\n")
+              .empty());
+    CAPTURE(test.messages);
+    CHECK(test.run("p <- 5") == "1-7");
+    REQUIRE(test.lastTree.has_value());
+    // The name under which the tree of the file exports it.
+    CHECK(endo::typedtree::toText(*test.lastTree).contains("\"p.set:2\""));
+    CHECK(test.typeOf("p") == "i64");
+}
+
+TEST_CASE("Session files: a layer that opens within a line", "[frontend][prompt][files]")
+{
+    constexpr auto Path = "/project/.local-env.endo";
+    auto test = TestFrontEnd {};
+    test.files.addFile(Path, "let build (n: i64): i64 = n\n");
+    // Runs `cd project && build 3`; what the second part is depends on the names that are there then.
+    auto const secondPart = [&](bool isConfigured) {
+        auto line = test.frontEnd.readLine("cd project && build 3", "/");
+        REQUIRE(line.status() == InputStatus::Ready);
+        auto const move = line.next(PartEnd::Succeeded, "/");
+        REQUIRE((move && *move));
+        // Looking at a config is possible while something runs.
+        auto const files = test.frontEnd.configFiles(Path);
+        REQUIRE(files.has_value());
+        CHECK(test.frontEnd.definedNames(*files).value().size() == 1);
+        test.finish(**move, {});
+        auto const layer = test.frontEnd.openLayer();
+        if (isConfigured)
+        {
+            auto config =
+                test.frontEnd.readFile(files->front().text, Path, SessionFile::DirectoryConfig, layer);
+            auto const part = config.next(PartEnd::Succeeded, "/project");
+            REQUIRE((part && *part));
+            test.finish(**part, {});
+        }
+        auto const build = line.next(PartEnd::Succeeded, "/project");
+        REQUIRE((build && *build));
+        auto text = endo::typedtree::toText((*build)->tree);
+        test.finish(**build, {});
+        std::ignore = line.next(PartEnd::Succeeded, "/project");
+        std::ignore = test.frontEnd.closeLayer(layer);
+        return text;
+    };
+    CHECK(secondPart(true).contains("(import "));
+    CHECK_FALSE(secondPart(false).contains("(import "));
 }

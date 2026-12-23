@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,12 @@ struct CheckedSessionFile
     SourceRange range; ///< From its first statement to its last one.
 };
 
+/// @param file A session file that was checked.
+/// @param catalogue The built-in functions and types.
+/// @return The names that it brings to the prompt, in the order of its text: those that it defines, without
+///         private ones, and what it imports and opens.
+[[nodiscard]] std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const& catalogue);
+
 /// Checks a session file. It sees neither the names of the prompt nor those of other session files.
 ///
 /// A name that a faulty statement defines means nothing from there on, also if an earlier statement has
@@ -45,11 +53,13 @@ struct CheckedSessionFile
 /// @param catalogue The built-in functions and types.
 /// @param modules Where its modules are; keeps the notices that were given.
 /// @param onMistake What a mistake means.
+/// @param texts See SessionModules::load().
 [[nodiscard]] CheckedSessionFile checkSessionFile(std::string const& source,
                                                   std::filesystem::path const& path,
                                                   std::string session,
                                                   Catalogue const& catalogue,
                                                   SessionModules& modules,
-                                                  OnMistake onMistake);
+                                                  OnMistake onMistake,
+                                                  std::optional<std::span<NeededFile const>> texts = {});
 
 } // namespace endo::frontend

@@ -101,6 +101,64 @@ namespace
         std::set<std::filesystem::path> _fromWorkingDirectory;
     };
 
+    /// Notes which modules another source finds in the module folders.
+    class WatchedSource final: public ModuleSource
+    {
+      public:
+        /// @param source Finds the modules; must outlive this object.
+        /// @param folders The module folders.
+        /// @param texts See SessionModules::load().
+        WatchedSource(ModuleSource& source,
+                      std::vector<std::filesystem::path> const& folders,
+                      std::optional<std::span<NeededFile const>> texts):
+            _source { source }, _texts { texts }
+        {
+            for (auto const& folder: folders)
+                _folders.push_back(source.canonical(folder));
+        }
+
+        /// @return Whether a module was only found in module folders.
+        [[nodiscard]] bool isFromModuleFolder(std::filesystem::path const& module) const
+        {
+            return !_others.contains(module);
+        }
+
+        [[nodiscard]] std::expected<LoadedModule, ImportError> load(
+            std::string_view moduleName, std::filesystem::path const& importer) override
+        {
+            auto loaded = _source.load(moduleName, importer);
+            auto const isBelow = [&](std::filesystem::path const& folder) {
+                return std::ranges::mismatch(folder, loaded->location).in1 == folder.end();
+            };
+            if (!loaded || std::ranges::any_of(_folders, isBelow))
+                return loaded;
+            _others.insert(loaded->path);
+            if (!_texts)
+                return loaded;
+            auto const text = std::ranges::find(*_texts, loaded->path, &NeededFile::path);
+            if (text == _texts->end())
+                return std::unexpected { ImportError { .message =
+                                                           std::format("there is no module '{}'", moduleName),
+                                                       .searched = {},
+                                                       .hint = {} } };
+            loaded->source = text->text;
+            return loaded;
+        }
+
+        [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override
+        {
+            return _source.canonical(path);
+        }
+
+        void forgetFiles() override { _source.forgetFiles(); }
+
+      private:
+        ModuleSource& _source;
+        std::vector<std::filesystem::path> _folders; ///< The canonical paths.
+        std::optional<std::span<NeededFile const>> _texts;
+        std::set<std::filesystem::path> _others; ///< The modules that were found somewhere else.
+    };
+
     /// @param graph The modules that a file imports.
     /// @param lines Its import lines.
     /// @return For each module the first line that leads to it.
@@ -265,9 +323,36 @@ void SessionModules::noteChanges(ImportedModule const& module, SourceRange const
     }
 }
 
+/// Adds the text of a module that was not found in a module folder. If it is kept, those that it needs were
+/// not looked for again.
+void SessionModules::addFilesOf(Module const& module,
+                                std::map<std::filesystem::path, std::string>& texts) const
+{
+    auto left = std::vector { &module };
+    auto seen = std::set<std::filesystem::path> {};
+    while (!left.empty())
+    {
+        auto const* const each = left.back();
+        left.pop_back();
+        if (!seen.insert(each->path).second)
+            continue;
+        if (!each->isFromModuleFolder)
+            texts.insert_or_assign(each->path, each->source);
+        for (auto const& need: each->needs)
+            if (auto const kept = _kept.find(need.path); kept != _kept.end())
+                left.push_back(&kept->second);
+    }
+}
+
+std::filesystem::path SessionModules::canonical(std::filesystem::path const& path) const
+{
+    return FileModuleSource { *_files, {} }.canonical(path);
+}
+
 SessionModules::Loaded SessionModules::load(syntax::File const& file,
                                             std::filesystem::path const& place,
-                                            ImportOrigin origin)
+                                            ImportOrigin origin,
+                                            std::optional<std::span<NeededFile const>> texts)
 {
     auto loaded = Loaded {};
     auto const lines = importLinesOf(file);
@@ -278,7 +363,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
     auto forLine = TypedLineSource { *_files, _folders, origin == ImportOrigin::Typed ? place : "" };
     auto forFile = FileModuleSource { *_files, _folders };
     auto const isTyped = origin == ImportOrigin::Typed;
-    auto& source = isTyped ? static_cast<ModuleSource&>(forLine) : forFile;
+    auto source = WatchedSource { isTyped ? static_cast<ModuleSource&>(forLine) : forFile, _folders, texts };
     auto const& path = isTyped ? forLine.line() : place;
     auto graph = ImportGraph {};
     do
@@ -305,6 +390,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
         {
             noteChanges(module, line, loaded);
             modules.push_back(kept->second);
+            modules.back().isFromModuleFolder = source.isFromModuleFolder(module.path);
             isFaulty.push_back(false);
             continue;
         }
@@ -321,6 +407,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             .source = module.source,
             .interface = sharedInterfaceOf(typed, module, imported),
             .needs = needsOf(module.imports, graph),
+            .isFromModuleFolder = source.isFromModuleFolder(module.path),
             .canChangeNames =
                 (tree && std::ranges::any_of(tree->usedCommands(), syntax::changesNames))
                 || std::ranges::any_of(module.imports | std::views::values,
@@ -335,8 +422,11 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
     }
 
     loaded.imported = exportsOf(graph.imports);
+    auto files = std::map<std::filesystem::path, std::string> {};
     for (auto const& module: modules)
-        loaded.files.push_back({ .path = module.path, .text = module.source });
+        addFilesOf(module, files);
+    for (auto& [each, text]: files)
+        loaded.files.push_back({ .path = each, .text = std::move(text) });
     for (auto const& line: lines)
     {
         auto const found = graph.imports.find(line.name);

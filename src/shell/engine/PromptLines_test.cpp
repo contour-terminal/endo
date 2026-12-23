@@ -211,12 +211,13 @@ struct RealPrompt
         return text;
     }
 
-    /// Runs `init.endo`.
+    /// Runs a session file.
     /// @return The same as run().
-    std::string runInit(std::string source)
+    std::string runFile(std::string source,
+                        endo::frontend::SessionFile kind = endo::frontend::SessionFile::Init,
+                        Layer layer = Layer::Prompt)
     {
-        auto const result = lines.runFile(
-            std::move(source), "/home/init.endo", endo::frontend::SessionFile::Init, Layer::Prompt);
+        auto const result = lines.runFile(std::move(source), "/home/init.endo", kind, layer);
         auto text = std::format("{} ", result.exitCode) + around.output.take();
         for (auto const& message: messages.take())
             text += message + "; ";
@@ -356,7 +357,7 @@ TEST_CASE("PromptLines.functions_with_words")
 TEST_CASE("PromptLines.init_file")
 {
     auto prompt = RealPrompt {};
-    CHECK(prompt.runInit("uses process, state, env, console\n"
+    CHECK(prompt.runFile("uses process, state, env, console\n"
                          "let private word = \"hello\"\n"
                          "let ll ...args = & echo ll ...args\n"
                          "let greet name = $\"{word} {name}\"\n"
@@ -387,7 +388,7 @@ TEST_CASE("PromptLines.init_file_with_mistakes")
     {
         CAPTURE(open);
         auto prompt = RealPrompt {};
-        auto const shown = prompt.runInit(
+        auto const shown = prompt.runFile(
             std::format("& echo before\n{}{}EOF\nfi\ndone\nlet after = 1\n& echo after\n", open, leaveTrace));
         CAPTURE(shown);
         CHECK(shown.starts_with("0 before\n"));
@@ -395,10 +396,34 @@ TEST_CASE("PromptLines.init_file_with_mistakes")
     }
     // The line does leave a trace if it runs.
     auto prompt = RealPrompt {};
-    auto const shown = prompt.runInit("let a: i64 = \"x\"\nlet b = a\n" + leaveTrace + "& echo after\n");
+    auto const shown = prompt.runFile("let a: i64 = \"x\"\nlet b = a\n" + leaveTrace + "& echo after\n");
     CAPTURE(shown);
     CHECK(shown.starts_with("0 after\n"));
     CHECK(shown.contains("this does not run, since the statement that brings 'a' has a mistake"));
     CHECK(std::filesystem::exists(trace));
     CHECK(prompt.run("a").contains("its definition had a mistake"));
+}
+
+TEST_CASE("PromptLines.names_of_session_files")
+{
+    using endo::frontend::SessionFile;
+    auto prompt = RealPrompt {};
+    CHECK(prompt.runFile("module M =\n"
+                         "    let next (x: i64): i64 = x + 1\n"
+                         "open M\n"
+                         "let mut n = 0\n"
+                         "let p with get () = n and set (v: i64) = n <- v\n"
+                         "let p with get () = n * 10 and set (v: i64) = n <- v + 1\n")
+          == "0 ");
+    CHECK(prompt.run("println (next 1 + M.next 2)") == "0 5\n");
+    CHECK(prompt.run("p <- 5; println p") == "0 60\n");
+
+    // A config belongs to its layer, and one that fails brings nothing.
+    auto const layer = prompt.frontEnd.openLayer();
+    CHECK(prompt.runFile("let hello ...a = & echo config ...a\n", SessionFile::DirectoryConfig, layer)
+          == "0 ");
+    CHECK(prompt.run("hello .a") == "0 config .a\n");
+    CHECK(prompt.runFile("let next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
+              .starts_with("127 "));
+    CHECK(prompt.run("println (next 1)") == "0 2\n");
 }

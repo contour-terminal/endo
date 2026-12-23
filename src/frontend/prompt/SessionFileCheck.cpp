@@ -59,6 +59,100 @@ namespace
         return syntax::isOpenAtEnd(closed);
     }
 
+    /// @param type A type as text.
+    /// @return Whether it is that of a function.
+    [[nodiscard]] bool isFunctionType(std::string_view type)
+    {
+        auto depth = 0;
+        for (auto const& [index, character]: std::views::enumerate(type))
+        {
+            auto const isArrow =
+                character == '>' && index > 0 && type[static_cast<std::size_t>(index) - 1] == '-';
+            if (isArrow && depth == 0)
+                return true;
+            if (character == '(' || character == '<')
+                ++depth;
+            else if (character == ')' || (character == '>' && !isArrow))
+                --depth;
+        }
+        return false;
+    }
+
+    /// @return What a name is for whoever decides about a config.
+    [[nodiscard]] DefinedKind kindOf(VisibleName const& name)
+    {
+        switch (name.kind)
+        {
+            case NameKind::Type: return DefinedKind::Type;
+            case NameKind::Module: return DefinedKind::Module;
+            default: return isFunctionType(name.type) ? DefinedKind::Function : DefinedKind::Value;
+        }
+    }
+
+    /// Makes names that a file opens usable for others: what refers to the file itself gets the name of its
+    /// session.
+    class NamePublisher
+    {
+      public:
+        /// @param file The file, whose names are meant; must outlive this object.
+        /// @param session The name of its tree.
+        NamePublisher(ResolvedFile const& file, std::string_view session):
+            _names { interfaceNamesOf(file) }, _session { session }
+        {
+        }
+
+        [[nodiscard]] std::shared_ptr<NameTable> published(NameTable const& table) const
+        {
+            auto result = std::make_shared<NameTable>(table.path(), table.origin());
+            if (table.isUnknown())
+                result->setUnknown();
+            for (auto const& [name, entries]: table.all())
+            {
+                auto kept = std::vector<NameEntry> {};
+                for (auto entry: entries)
+                {
+                    if (!publish(entry.target) || !publish(entry.setter))
+                        continue;
+                    if (entry.inside)
+                        entry.inside = published(*entry.inside);
+                    kept.push_back(std::move(entry));
+                }
+                if (!kept.empty())
+                    result->assign(name, std::move(kept));
+            }
+            return result;
+        }
+
+      private:
+        /// @return Whether others can use the name at all.
+        [[nodiscard]] bool publish(std::optional<Target>& target) const
+        {
+            if (!target)
+                return true;
+            auto const ofType = [&](TypeRef& type) {
+                if (type.module.empty())
+                    type.module = _session;
+            };
+            if (auto const* const own = std::get_if<typedtree::TopLevelRef>(&*target))
+            {
+                auto const& name = _names.at(std::to_underlying(own->binding));
+                if (!name)
+                    return false;
+                target = ImportRef { .module = std::string { _session }, .name = *name };
+            }
+            else if (auto* const type = std::get_if<TypeRef>(&*target))
+                ofType(*type);
+            else if (auto* const item = std::get_if<CaseRef>(&*target))
+                ofType(item->type);
+            else if (auto* const attempt = std::get_if<TryRef>(&*target))
+                ofType(attempt->type);
+            return true;
+        }
+
+        std::vector<std::optional<std::string>> _names; ///< Those of the bindings for others.
+        std::string_view _session;
+    };
+
     /// Checks a file again and again, each time without the statements that turned out to be faulty.
     class FileChecker
     {
@@ -67,13 +161,15 @@ namespace
                     std::filesystem::path const& path,
                     std::string session,
                     Catalogue const& catalogue,
-                    SessionModules& modules):
+                    SessionModules& modules,
+                    std::optional<std::span<NeededFile const>> texts):
             _lines { source },
             _path { path },
             _name { pathForMessage(path) },
             _part { .session = std::move(session) },
             _catalogue { catalogue },
-            _modules { modules }
+            _modules { modules },
+            _texts { texts }
         {
             auto diagnostics = Diagnostics { _name };
             auto const file = syntax::parse(source, _name, diagnostics);
@@ -273,7 +369,7 @@ namespace
                 if (_verdicts[static_cast<std::size_t>(index)] == Verdict::Runs)
                     runs.push_back(std::move(statement));
             file.statements = std::move(runs);
-            return _modules.load(file, _path, ImportOrigin::File);
+            return _modules.load(file, _path, ImportOrigin::File, _texts);
         }
 
         [[nodiscard]] Round checkOnce()
@@ -311,6 +407,9 @@ namespace
             });
             checked.brought = broughtBy(typed.resolved, imported);
             checked.brought.nameChangers = round.loaded.nameChangers;
+            if (checked.brought.opened)
+                checked.brought.opened =
+                    NamePublisher { typed.resolved, _part.session }.published(*checked.brought.opened);
             // Whoever calls this says why the names of faulty statements are not defined.
             checked.brought.failedImports.clear();
             auto interface = interfaceOf(typed, _part.session, imported);
@@ -323,6 +422,7 @@ namespace
                     || !round.loaded.nameChangers.empty())
                     checked.uses.nameChange = syntax::NameChange::Possible;
             }
+            checked.typed = std::move(typed);
             // A mistake that belongs to no statement does not go away.
             if (_isUnusable)
             {
@@ -469,14 +569,15 @@ namespace
         SessionPart _part;
         Catalogue const& _catalogue;
         SessionModules& _modules;
-        std::vector<SourceRange> _places;             ///< Where each statement stands.
-        std::vector<std::vector<std::string>> _names; ///< What each defines.
-        std::vector<std::string> _imports;            ///< The module that each imports, or nothing.
-        std::vector<Verdict> _verdicts;               ///< Whether each runs.
-        std::set<std::string> _missingModules;        ///< What cannot be opened, among other names.
-        std::vector<SourceRange> _unread;             ///< Mistakes in the syntax outside of statements.
-        std::vector<Diagnostic> _diagnostics;         ///< The errors.
-        std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
+        std::optional<std::span<NeededFile const>> _texts; ///< See SessionModules::load().
+        std::vector<SourceRange> _places;                  ///< Where each statement stands.
+        std::vector<std::vector<std::string>> _names;      ///< What each defines.
+        std::vector<std::string> _imports;                 ///< The module that each imports, or nothing.
+        std::vector<Verdict> _verdicts;                    ///< Whether each runs.
+        std::set<std::string> _missingModules;             ///< What cannot be opened, among other names.
+        std::vector<SourceRange> _unread;                  ///< Mistakes in the syntax outside of statements.
+        std::vector<Diagnostic> _diagnostics;              ///< The errors.
+        std::vector<Diagnostic> _swallowed;                ///< What faulty statements take along.
         bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
     };
 } // namespace
@@ -486,9 +587,54 @@ CheckedSessionFile checkSessionFile(std::string const& source,
                                     std::string session,
                                     Catalogue const& catalogue,
                                     SessionModules& modules,
-                                    OnMistake onMistake)
+                                    OnMistake onMistake,
+                                    std::optional<std::span<NeededFile const>> texts)
 {
-    return FileChecker { source, path, std::move(session), catalogue, modules }.check(onMistake);
+    return FileChecker { source, path, std::move(session), catalogue, modules, texts }.check(onMistake);
+}
+
+std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const& catalogue)
+{
+    if (!file.typed)
+        return {};
+    // What the prompt would see if there was nothing else.
+    auto scope = PromptScope { catalogue };
+    auto const values = file.interface->values | std::views::keys | std::ranges::to<std::vector>();
+    std::ignore = scope.define(file.interface, values, {}, Layer::Prompt, file.brought);
+    auto const visible = scope.names();
+
+    auto names = std::vector<DefinedName> {};
+    auto const add = [&](std::string_view name, std::optional<DefinedKind> kind = std::nullopt) {
+        for (auto const& each: visible)
+        {
+            if (each.name != name || each.kind == NameKind::Lost)
+                continue;
+            auto found = DefinedName { .name = each.name, .kind = kindOf(each), .type = each.type };
+            if (kind && found.kind != DefinedKind::Type && found.kind != DefinedKind::Module)
+                found.kind = *kind;
+            if (!std::ranges::contains(names, found))
+                names.push_back(std::move(found));
+        }
+    };
+    for (auto const& statement: file.typed->resolved.file.statements)
+    {
+        auto const* const let = std::get_if<syntax::Let>(&statement->node);
+        auto const isProperty = std::holds_alternative<syntax::PropertyDecl>(statement->node);
+        if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
+            add(std::string_view { import->module.name }.substr(0, import->module.name.find('.')));
+        if (std::holds_alternative<syntax::OpenStmt>(statement->node) && file.brought.opened)
+            for (auto const& name: file.brought.opened->all() | std::views::keys)
+                add(name);
+        if (std::holds_alternative<syntax::ErrorStmt>(statement->node))
+            continue;
+        for (auto const& name: syntax::namesDefinedBy(statement->node))
+        {
+            add(name, isProperty ? std::optional { DefinedKind::Property } : std::nullopt);
+            if (let != nullptr && let->visibility == syntax::Visibility::Exported)
+                names.push_back({ .name = name, .kind = DefinedKind::EnvironmentVariable, .type = {} });
+        }
+    }
+    return names;
 }
 
 } // namespace endo::frontend

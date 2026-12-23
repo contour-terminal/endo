@@ -21,6 +21,7 @@
 #include <frontend/prompt/PromptViewContents.hpp>
 #include <frontend/prompt/SessionFileCheck.hpp>
 #include <frontend/prompt/SessionModules.hpp>
+#include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/PromptRest.hpp>
@@ -31,8 +32,6 @@ namespace endo::frontend
 
 namespace
 {
-    constexpr std::string_view NotSupportedYet = "not supported yet";
-
     /// @return Whether a text has nothing but blanks and comments.
     [[nodiscard]] bool isEmptyInput(std::string_view source)
     {
@@ -425,9 +424,11 @@ namespace
     [[nodiscard]] std::string nameInInterface(std::string const& exported, ModuleInterface const& interface)
     {
         constexpr auto Setter = std::string_view { ".set" };
-        if (!interface.values.contains(exported) && exported.ends_with(Setter))
-            return exported.substr(0, exported.size() - Setter.size());
-        return exported;
+        auto const mark = std::min(exported.find(SessionMark), exported.size());
+        auto const written = std::string_view { exported }.substr(0, mark);
+        if (interface.values.contains(exported) || !written.ends_with(Setter))
+            return exported;
+        return std::string { written.substr(0, written.size() - Setter.size()) } + exported.substr(mark);
     }
 
     /// What the front end remembers from one input to the next. Its inputs share it.
@@ -873,14 +874,6 @@ struct PromptFrontEnd::Contents
 {
     core::platform::FileSystem const& files; ///< Where configs are read from.
     PromptMemory memory;                     ///< The names in scope, the modules, and what has run.
-
-    /// @return Why a config cannot be looked at.
-    [[nodiscard]] std::string whyNoConfig(std::filesystem::path const& path) const
-    {
-        auto const text = files.readFile(path);
-        return text ? std::string { NotSupportedYet }
-                    : std::format("cannot read '{}': {}", path.generic_string(), text.error());
-    }
 };
 
 PromptFrontEnd::PromptFrontEnd(Catalogue const& catalogue,
@@ -892,6 +885,18 @@ PromptFrontEnd::PromptFrontEnd(Catalogue const& catalogue,
 }
 
 PromptFrontEnd::~PromptFrontEnd() = default;
+
+namespace
+{
+    /// @return What the trust in a session file covers: itself, and its modules.
+    [[nodiscard]] std::vector<NeededFile> filesOf(std::filesystem::path path,
+                                                  std::string source,
+                                                  std::vector<NeededFile> modules)
+    {
+        modules.insert(modules.begin(), { .path = std::move(path), .text = std::move(source) });
+        return modules;
+    }
+} // namespace
 
 PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path const& folder)
 {
@@ -931,6 +936,7 @@ PromptInput PromptFrontEnd::readFile(std::string source,
     contents->diagnostics = std::move(file.checked.diagnostics);
     contents->diagnostics.append_range(file.loaded.notices);
     contents->leftOut = std::move(file.leftOut);
+    contents->neededFiles = filesOf(memory.modules.canonical(path), source, std::move(file.loaded.files));
     contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
     // A name of the user that is missing must not become a program. A config has no such say.
     if (kind == SessionFile::Init || kind == SessionFile::Sourced)
@@ -947,7 +953,14 @@ PromptInput PromptFrontEnd::readFile(std::string source,
 std::expected<std::vector<NeededFile>, std::string> PromptFrontEnd::configFiles(
     std::filesystem::path const& path) const
 {
-    return std::unexpected { _contents->whyNoConfig(path) };
+    auto source = _contents->files.readFile(path);
+    if (!source)
+        return std::unexpected { std::format("cannot read '{}': {}", pathForMessage(path), source.error()) };
+    auto modules = _contents->memory.modules;
+    auto diagnostics = Diagnostics { pathForMessage(path) };
+    auto const file = syntax::parse(*source, pathForMessage(path), diagnostics);
+    auto loaded = modules.load(file, path, ImportOrigin::File);
+    return filesOf(modules.canonical(path), *std::move(source), std::move(loaded.files));
 }
 
 std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedNames(
@@ -955,8 +968,17 @@ std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedName
 {
     if (files.empty())
         return std::unexpected { std::string { "there is no config to look at" } };
-    return std::unexpected { std::format("the names of '{}' are not supported yet",
-                                         files.front().path.generic_string()) };
+    auto const& memory = _contents->memory;
+    auto modules = memory.modules;
+    auto const& config = files.front();
+    auto const checked = checkSessionFile(config.text,
+                                          config.path,
+                                          "session:check-names",
+                                          memory.catalogue,
+                                          modules,
+                                          OnMistake::LeaveOut,
+                                          files.subspan(1));
+    return namesBroughtBy(checked.checked, memory.catalogue);
 }
 
 std::vector<ReleasedDefinition> PromptFrontEnd::finished(

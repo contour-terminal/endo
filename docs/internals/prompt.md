@@ -257,6 +257,12 @@ Messages in files that promise something of the first table "at the prompt" lose
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`. Nor does `$x` behind a `let export x` that did not run, although the environment still has the older value. Later lines see the older definition again.
 - **No definition is replaced by a program.** If a line has a mistake, or a definition in it fails, and nothing else defines the name, then a later use of the name is an error: `'clean' is not defined, since its definition had a mistake`. So `clean build` never runs a program `clean` then; `& clean build` does. A built-in command such as `ls` does not count as another definition, but a function of the library such as `println` does. Words that would not be a value or call of the name, such as `clean-all`, stay programs. A definition that was skipped, as in `which bat && let cat ...args = & bat ...args`, changes nothing.
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
+- **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
+  `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
+  can be its lines. Without an end, that is the rest of the file. A warning names the last line. A missing bracket
+  does not count, since the next statement starts in the first column all the same.
+- **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
+  hide a command, too.
 
 ### D8. Strict and lenient
 
