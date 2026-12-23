@@ -193,7 +193,7 @@ class EndoStrictLexer(RegexLexer):
         "fstring": [
             (r'[^"\\{}]+', String.Interpol),
             (r"\{\{|\}\}", String.Escape),
-            (r'\\["\\ntr$`{}]', String.Escape),
+            (r'\\(?:["\\ntr$`{}]|u\{[0-9a-fA-F]{1,6}\})', String.Escape),
             (r"\{", String.Interpol, "hole"),
             (r'"', String.Interpol, "#pop"),
             (r"[\\}]", String.Interpol),
@@ -202,7 +202,7 @@ class EndoStrictLexer(RegexLexer):
         # "text": nothing in it is replaced.
         "dqstring": [
             (r'[^"\\]+', String.Double),
-            (r'\\["\\ntr$`]', String.Escape),
+            (r'\\(?:["\\ntr$`]|u\{[0-9a-fA-F]{1,6}\})', String.Escape),
             (r'"', String.Double, "#pop"),
             (r"\\", String.Double),
         ],

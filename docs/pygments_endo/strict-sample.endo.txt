@@ -24,6 +24,7 @@ let never = false
 
 let private secret = 'literal \n $x'
 let export EDITOR = "a \"quoted\" \$dollar \t \r \\ \`"
+let scalar = "\u{41}" + $"\u{1F600} {counter}"
 let mut counter = 0x1F + 0o17 + 0b101 + 42 + 2.5 + 1e6 + 10KB + 5min + 250ms
 let greeting = $"Hello, {name}: {{literal}} {count + 1} {{}}"
 
