@@ -387,6 +387,22 @@ if(ENDO_TESTING)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:endo-test-program>")
     endforeach()
 
+    # Ctrl-C while that program runs. Windows sends the key only to a console, which these tests cannot make.
+    if(ENDO_ISOLINE_SHELL AND NOT WIN32)
+        add_executable(test-endo-ctrl-c ../runtime/test_main.cpp engine/CtrlC_test.cpp)
+        target_link_libraries(test-endo-ctrl-c endo-platform core::testing Catch2::Catch2)
+        target_compile_definitions(test-endo-ctrl-c PRIVATE
+            ENDO_PROGRAM="$<TARGET_FILE:endo-bin>"
+            ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
+        )
+        add_dependencies(test-endo-ctrl-c endo-bin endo-test-program)
+        add_test(NAME test-endo-ctrl-c COMMAND test-endo-ctrl-c)
+        set_tests_properties(test-endo-ctrl-c PROPERTIES TIMEOUT 300)
+        enable_sanitizers(test-endo-ctrl-c)
+        enable_clang_tidy(test-endo-ctrl-c)
+        enable_static_linking(test-endo-ctrl-c)
+    endif()
+
     # Documentation snippet validation test
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)

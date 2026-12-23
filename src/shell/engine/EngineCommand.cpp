@@ -77,13 +77,40 @@ namespace
     /// Whether Ctrl-C was pressed and nobody has asked yet. Set by a handler of signals, so it is global.
     constinit std::atomic<bool> wasPressed = false;
 
-    /// The handler of Ctrl-C while lines run.
+    /// The handler of Ctrl-C while programs run.
     void noteInterrupt(int signal)
     {
         // Windows forgets the handler with each press.
         std::ignore = std::signal(signal, noteInterrupt);
         wasPressed = true;
     }
+
+    /// Notes Ctrl-C for the programs of a session as long as it exists. Before and after that, the key ends
+    /// the process at once. There can only be one.
+    class InterruptCatcher
+    {
+      public:
+        InterruptCatcher(): _before { std::signal(SIGINT, SIG_IGN) }
+        {
+            // Whoever started endo may want it to go on, as sh does for `endo FILE &`.
+            if (_before != SIG_IGN)
+                std::ignore = std::signal(SIGINT, noteInterrupt);
+        }
+
+        ~InterruptCatcher()
+        {
+            if (_before != SIG_ERR)
+                std::ignore = std::signal(SIGINT, _before);
+        }
+
+        InterruptCatcher(InterruptCatcher const&) = delete;
+        InterruptCatcher(InterruptCatcher&&) = delete;
+        InterruptCatcher& operator=(InterruptCatcher const&) = delete;
+        InterruptCatcher& operator=(InterruptCatcher&&) = delete;
+
+      private:
+        void (*_before)(int); ///< What handled the signal before.
+    };
 
     /// Lets a program use the standard streams of this process. Output for anything but a terminal is
     /// collected and written in large pieces, but always before errors that come after it.
@@ -133,8 +160,7 @@ namespace
             return result;
         }
 
-        /// Reports a press only if noteInterrupt() handles the signal. Otherwise Ctrl-C ends the process at
-        /// once.
+        /// Reports a press only while there is an InterruptCatcher.
         [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
         {
             return wasPressed.exchange(false) ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
@@ -332,7 +358,10 @@ int runTreeFile(std::string_view path, std::span<char const* const> arguments)
     if (!session)
         return fail(session.error());
 
-    auto const ending = session->run(*std::move(module));
+    auto const ending = [&] {
+        auto const catcher = InterruptCatcher {};
+        return session->run(*std::move(module));
+    }();
     // What the program printed comes before why it failed.
     std::ignore = host.flush();
     return ending ? report(path, *ending) : fail(ending.error());
@@ -379,7 +408,7 @@ int runLines()
 {
     auto system = System { {} };
     auto services = system.services();
-    std::ignore = std::signal(SIGINT, noteInterrupt);
+    auto const catcher = InterruptCatcher {};
     services.noteInterrupt = [] {
         wasPressed = true;
     };
