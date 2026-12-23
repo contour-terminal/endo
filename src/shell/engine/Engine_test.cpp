@@ -63,29 +63,6 @@ struct Prompt
 /// The layer of a directory config.
 constexpr auto Config = Layer { 1 };
 
-/// A file that sets the variable OF_CONFIG and opens something, whose closing function prints `close` and the
-/// name.
-SessionText opening(std::string const& name)
-{
-    auto declarations = std::format(R"((record "session:{}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
-  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
-    (callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 2) (field "name" 2 @1:1-1:9 (local 0 18 @1:1-1:9))))
-  (value 1 "door" outlivesCommand (type 18) (generics)))",
-                                    name);
-    auto statements = std::format(R"((callDirect (builtin "Env.set") 0 @1:1-1:9 (typeArgs)
-    (string "OF_CONFIG" 2 @1:1-1:9) (string "1" 2 @1:1-1:9))
-  (initTopLevel 1 0 @1:1-1:9 (record ("name") 18 @1:1-1:9 (string "close {}" 2 @1:1-1:9))))",
-                                  name);
-    return { .name = name,
-             .file = ".local-env.endo",
-             .modules = {},
-             .records = {},
-             .uses = R"((builtin "Env.set" (type 9) (arity 2) (generics)))",
-             .declarations = std::move(declarations),
-             .cleanup = "(1 (topLevel 0))",
-             .statements = std::move(statements) };
-}
-
 /// A statement that sets a function for `Prompt.indicator`.
 /// @param text What the function returns.
 /// @param before What it does before that.
@@ -187,12 +164,26 @@ TEST_CASE("Engine.layers")
     CHECK(prompt.counted().empty());
     CHECK(prompt.around.output.take() == "close failing\n");
     CHECK_FALSE(variables.get("OF_CONFIG"));
+    CHECK(prompt.last.closing.empty());
 
     // At the end, the last layer comes first, and in it the last command.
     CHECK(prompt.run(sessionTree(opening("prompt-2"))) == "completed 0 ");
     CHECK(prompt.run(sessionTree(opening("config-3")), {}, Layer { 3 }) == "completed 0 ");
     CHECK(prompt.engine.leaveAll().empty());
     CHECK(prompt.around.output.take() == "close config-3\nclose prompt-2\nclose prompt\n");
+}
+
+TEST_CASE("Engine.failures_while_a_failed_config_is_left")
+{
+    auto prompt = Prompt {};
+    auto config = leavingOpenText("config", BrokenClosing);
+    config.statements += runProgram("exit 2");
+    CHECK(prompt.run(sessionTree(config), {}, Config) == "failed 2 ");
+    REQUIRE(prompt.last.closing.size() == 1);
+    CHECK(prompt.last.closing.front().message == "check failed: divisionByZero");
+    REQUIRE(prompt.last.closing.front().place.has_value());
+    CHECK(prompt.last.closing.front().place->session == "session:config");
+    CHECK(prompt.engine.lastExitCode() == 2);
 }
 
 TEST_CASE("Engine.interrupt")
@@ -484,26 +475,10 @@ TEST_CASE("Engine.variables_of_modules")
 
 TEST_CASE("Engine.interrupt_while_leaving")
 {
-    /// A command that leaves something open. Its closing function prints the name and then does something.
-    auto const leavingOpen = [](std::string const& name, std::string_view closing) {
-        auto text = opening(name);
-        text.declarations =
-            std::format(R"((record "session:{0}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
-  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
-    (block 0 @1:1-1:9 (cleanup) (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2) (string "{0}" 2 @1:1-1:9)) {1}))
-  (value 1 "door" outlivesCommand (type 18) (generics)))",
-                        name,
-                        closing);
-        return sessionTree(text);
-    };
     auto prompt = Prompt {};
     CHECK(prompt.run(leavingOpen("never", "(unit 0 @1:1-1:9)")) == "completed 0 ");
     CHECK(prompt.run(leavingOpen("endless", EndlessLoop)) == "completed 0 ");
-    CHECK(prompt.run(leavingOpen("broken", R"((callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 1)
-        (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9))))"),
-                     {},
-                     Config)
-          == "completed 0 ");
+    CHECK(prompt.run(leavingOpen("broken", BrokenClosing), {}, Config) == "completed 0 ");
     CHECK(prompt.run(leavingOpen("program", R"((match 0 @1:1-1:9 (command print 7 @1:1-1:9
         (program @1:1-1:9 (string "endo-test-program" 2 @1:1-1:9) (string "done" 2 @1:1-1:9)))
         (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))"),

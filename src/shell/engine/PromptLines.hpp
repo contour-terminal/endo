@@ -137,6 +137,8 @@ class PromptMessages
 /// or all of it.
 using LineReader = std::function<std::expected<std::string, commands::ReadError>()>;
 
+class PartFollower;
+
 /// Runs lines and session files, part by part.
 class PromptLines
 {
@@ -157,16 +159,19 @@ class PromptLines
     /// @param directory The working directory, which commands change between the parts.
     /// @param messages Shows what went wrong.
     /// @param requests What `source` asks for, which this object runs.
+    /// @param follower What to do after each part; null for nothing.
     PromptLines(Engine& engine,
                 PromptTrees& trees,
                 core::platform::WorkingDirectory const& directory,
                 PromptMessages& messages,
-                SourceRequests& requests) noexcept:
+                SourceRequests& requests,
+                PartFollower* follower = nullptr) noexcept:
         _engine { &engine },
         _trees { &trees },
         _directory { &directory },
         _messages { &messages },
-        _requests { &requests }
+        _requests { &requests },
+        _follower { follower }
     {
     }
 
@@ -174,7 +179,24 @@ class PromptLines
     /// @param source The line, or several that belong together.
     [[nodiscard]] Result runLine(std::string const& source);
 
-    /// Reads and runs a session file. One that is incomplete is shown as faulty.
+    /// Reads a session file and runs nothing. So what will run can be looked at first, see
+    /// InputTrees::neededFiles(). To drop the result has no effect.
+    /// @param source Its text.
+    /// @param path The file.
+    /// @param kind What kind of file it is.
+    /// @param layer What its definitions belong to.
+    /// @return What was read, for runRead(); must not outlive the PromptTrees of this object.
+    [[nodiscard]] std::unique_ptr<InputTrees> readFile(std::string const& source,
+                                                       std::filesystem::path const& path,
+                                                       frontend::SessionFile kind,
+                                                       frontend::Layer layer);
+
+    /// Runs exactly what readFile() has read. A file that is incomplete is shown as faulty.
+    /// @param input What was read; is used up.
+    /// @param source Its text, for messages.
+    [[nodiscard]] Result runRead(InputTrees& input, std::string_view source);
+
+    /// Both together: readFile() and runRead().
     /// @param source Its text.
     /// @param path The file.
     /// @param kind What kind of file it is.
@@ -219,6 +241,9 @@ class PromptLines
     /// @param result That of the part; gets that of the last file.
     void runRequested(Result& result);
 
+    /// Calls the follower, unless it is this that runs the part.
+    void follow(Result& result);
+
     void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
@@ -229,7 +254,30 @@ class PromptLines
     core::platform::WorkingDirectory const* _directory; ///< Never null.
     PromptMessages* _messages;                          ///< Never null.
     SourceRequests* _requests;                          ///< Never null.
-    int _depth = 0; ///< How many files are running that `source` asked for.
+    PartFollower* _follower;                            ///< Null if there is none.
+    int _depth = 0;            ///< How many files are running that `source` asked for.
+    bool _isFollowing = false; ///< Whether the follower is at work.
+};
+
+/// Does something after each part, such as to leave and enter directory configs once a part has changed the
+/// directory.
+class PartFollower
+{
+  public:
+    PartFollower() = default;
+    PartFollower(PartFollower const&) = delete;
+    PartFollower(PartFollower&&) = delete;
+    PartFollower& operator=(PartFollower const&) = delete;
+    PartFollower& operator=(PartFollower&&) = delete;
+    virtual ~PartFollower() = default;
+
+    /// Called after each part, however it ended, and after the files that `source` in it has asked for; also
+    /// for the parts of those files. Not called once the shell has to end, nor for what this function itself
+    /// runs. A Ctrl-C is not forgotten meanwhile.
+    /// @param lines Can run more, such as a config.
+    /// @param result How the part ended. What is changed here counts: with PartEnd::Stopped or a `shellExit`
+    ///               nothing of the line follows.
+    virtual void follow(PromptLines& lines, PromptLines::Result& result) = 0;
 };
 
 } // namespace endo::engine

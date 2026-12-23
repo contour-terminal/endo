@@ -118,8 +118,20 @@ PromptLines::Result PromptLines::runFile(std::string const& source,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
 {
-    auto const input = _trees->readFile(source, path, kind, layer);
-    return run(*input, source, Ending::IsMissing);
+    return runRead(*readFile(source, path, kind, layer), source);
+}
+
+std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
+                                                  std::filesystem::path const& path,
+                                                  frontend::SessionFile kind,
+                                                  frontend::Layer layer)
+{
+    return _trees->readFile(source, path, kind, layer);
+}
+
+PromptLines::Result PromptLines::runRead(InputTrees& input, std::string_view source)
+{
+    return run(input, source, Ending::IsMissing);
 }
 
 void PromptLines::refuseIncomplete(std::string const& source)
@@ -144,7 +156,7 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
     }
 
     // One from before was not meant for this line. One between two parts is meant for the second.
-    if (_depth == 0)
+    if (_depth == 0 && !_isFollowing)
         _engine->forgetInterrupt();
     auto result = Result { .status = status };
     while (true)
@@ -172,7 +184,19 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
             result.shellExit = outcome.exitCode;
         _engine->release(_trees->finished(session, outcome.counted, result.end));
         runRequested(result);
+        follow(result);
     }
+}
+
+void PromptLines::follow(Result& result)
+{
+    if (_follower == nullptr || _isFollowing || result.shellExit)
+        return;
+    _isFollowing = true;
+    _follower->follow(*this, result);
+    _isFollowing = false;
+    if (result.shellExit)
+        result.end = PartEnd::Stopped;
 }
 
 void PromptLines::runRequested(Result& result)

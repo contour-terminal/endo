@@ -190,6 +190,7 @@ struct Engine::State
     runtime::Session session;                        ///< What runs the programs.
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
     std::vector<LoadedModule> loadedModules;         ///< In the order they ran, so imported ones come first.
+    int lastExitCode = 0;                            ///< `$?`.
 
     /// See Engine::run(), without what is different for a directory config.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -397,7 +398,8 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
                                                         .environment = &surroundings.services.environment,
                                                         .session = std::move(session),
                                                         .layers = {},
-                                                        .loadedModules = {} }) };
+                                                        .loadedModules = {},
+                                                        .lastExitCode = 0 }) };
     });
 }
 
@@ -436,7 +438,13 @@ void Engine::forgetInterrupt()
 
 void Engine::setLastExitCode(int code) noexcept
 {
+    _state->lastExitCode = code;
     _state->session.setLastExitCode(code);
+}
+
+int Engine::lastExitCode() const noexcept
+{
+    return _state->lastExitCode;
 }
 
 void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)

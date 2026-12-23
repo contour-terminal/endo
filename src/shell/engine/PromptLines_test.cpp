@@ -66,6 +66,7 @@ struct FakePart
     std::shared_ptr<Tree> tree;  ///< Is given out once.
     std::function<Tree()> maker; ///< Used instead, if there is one.
     std::optional<PartEnd> after;
+    Layer layer = Layer::Prompt;
 };
 
 struct FakeLine
@@ -145,20 +146,20 @@ class FakeTrees final: public PromptTrees
                 if (part.after && part.after != previous)
                     continue;
                 if (part.maker)
-                    return partOf(part.maker());
+                    return partOf(part.maker(), part.layer);
                 if (!part.tree)
                     return std::unexpected { std::vector { mistake("a late mistake") } };
-                return partOf(std::move(*part.tree));
+                return partOf(std::move(*part.tree), part.layer);
             }
             return std::nullopt;
         }
 
       private:
-        [[nodiscard]] static PromptPart partOf(Tree tree)
+        [[nodiscard]] static PromptPart partOf(Tree tree, Layer layer)
         {
             auto session = std::string { tree.moduleName() };
             return { .session = std::move(session),
-                     .layer = Layer::Prompt,
+                     .layer = layer,
                      .range = {},
                      .tree = std::move(tree),
                      .modules = {},
@@ -211,6 +212,8 @@ struct Fixture
         auto next = input.begin();
         return lines.runInput(
             [&]() -> std::expected<std::string, endo::commands::ReadError> {
+                // Nothing that a line has written waits for the next one.
+                CHECK(around.host.isFlushed);
                 if (next != input.end())
                     return *next++;
                 if (!isReadable)
@@ -362,6 +365,7 @@ TEST_CASE("PromptLines.input")
     trees.lines["leave"].parts.emplace_back(treeFile("prompt-commands-that-fail/exit"));
 
     CHECK(fixture.runInput({ "\n", "if x\n", "y\r\n", "last" }) == 3);
+    CHECK(around.host.isFlushed);
     CHECK(around.output.take() == "joined\n");
     CHECK(messages.take().empty());
 
@@ -420,4 +424,127 @@ TEST_CASE("PromptLines.source")
     CHECK(fixture.run({ { runningBuiltin("h", "source", "loop.endo") } }).exitCode == 1);
     CHECK(count == 50);
     CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
+}
+
+TEST_CASE("PromptLines.failures_while_closing")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    // Those of a config that did not run to its end, and those at the end of the shell.
+    auto config = leavingOpenText("config", BrokenClosing);
+    config.statements += runProgram("exit 2");
+    auto part = FakePart { sessionTree(config) };
+    part.layer = Layer { 1 };
+    CHECK(fixture.run({ part }).exitCode == 2);
+    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:config'" });
+    CHECK(fixture.run({ { leavingOpen("line", BrokenClosing) } }).exitCode == 0);
+    CHECK(messages.take().empty());
+    lines.leaveAll();
+    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:line'" });
+}
+
+TEST_CASE("PromptLines.read_and_run")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    trees.lines["config"].parts.emplace_back(printing("config", "config"));
+    trees.lines["incomplete"].status = InputStatus::Incomplete;
+    auto const read = [&](std::string const& text) {
+        return lines.readFile(
+            text, "/config.endo", endo::frontend::SessionFile::DirectoryConfig, Layer { 1 });
+    };
+    auto const input = read("config");
+    CHECK(around.output.take().empty());
+    CHECK(lines.runRead(*input, "config").exitCode == 0);
+    CHECK(around.output.take() == "config\n");
+    CHECK(lines.runRead(*read("incomplete"), "incomplete").exitCode == 1);
+    CHECK(messages.take() == Texts { "a mistake in 'incomplete'" });
+}
+
+TEST_CASE("PromptLines.follower")
+{
+    /// Runs a file after each part, and counts the parts.
+    class Follower final: public PartFollower
+    {
+      public:
+        void follow(PromptLines& lines, PromptLines::Result& result) override
+        {
+            ++count;
+            if (action)
+                action(lines, result);
+        }
+
+        int count = 0;
+        std::function<void(PromptLines&, PromptLines::Result&)> action;
+    };
+
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, unused] = fixture;
+    REQUIRE(around.system.directory.changeDirectory(around.directory.path()));
+    auto follower = Follower {};
+    auto lines = PromptLines { engine, trees, around.system.directory, messages, around.requests, &follower };
+    auto names = 0;
+    auto const run = [&](std::vector<FakePart> parts) {
+        trees.lines.insert_or_assign("line", FakeLine { .parts = std::move(parts) });
+        return lines.runLine("line");
+    };
+    auto const next = [&](std::string_view text) {
+        return FakePart { printing(std::format("part-{}", ++names), text) };
+    };
+    trees.lines["config"].parts.emplace_back(
+        std::function<Tree()> { [&] { return printing(std::format("config-{}", ++names), "config"); } });
+    auto const runConfig = [](PromptLines& all) {
+        return all.runFile(
+            "config", "/config.endo", endo::frontend::SessionFile::DirectoryConfig, Layer { 1 });
+    };
+
+    // Also after a failure. What it runs has no follower, and the line goes on as the part has ended.
+    follower.action = [&](PromptLines& all, PromptLines::Result&) {
+        auto const code = engine.lastExitCode();
+        CHECK(runConfig(all).exitCode == 0);
+        engine.setLastExitCode(code);
+    };
+    CHECK(run({ { sessionTree({ .name = "fails", .statements = runProgram("exit 3") }) },
+                { printingLastExitCode("code"), PartEnd::Failed } })
+              .exitCode
+          == 0);
+    CHECK(follower.count == 2);
+    CHECK(around.output.take() == "config\n3\nconfig\n");
+
+    // After the files of `source`, and after their parts.
+    std::ofstream { around.directory / "file.endo" } << "file";
+    trees.lines["file"].parts.push_back(next("file"));
+    follower.count = 0;
+    CHECK(run({ { runningBuiltin("source", "source", "file.endo") } }).exitCode == 0);
+    CHECK(follower.count == 2);
+    CHECK(around.output.take() == "file\nconfig\nconfig\n");
+
+    // It can end the line or the shell, and does not run once the shell ends.
+    follower.action = [](PromptLines&, PromptLines::Result& result) {
+        result.end = PartEnd::Stopped;
+    };
+    CHECK_FALSE(run({ next("one"), next("never") }).shellExit);
+    follower.action = [](PromptLines&, PromptLines::Result& result) {
+        result.shellExit = 7;
+    };
+    CHECK(run({ next("two"), next("never") }).shellExit == 7);
+    CHECK(around.output.take() == "one\ntwo\n");
+    follower.count = 0;
+    CHECK(run({ { treeFile("prompt-commands-that-fail/exit") } }).shellExit == 1);
+    CHECK(follower.count == 0);
+
+    // A Ctrl-C between the part and what the follower runs is meant for that.
+    auto isPressed = false;
+    around.host.isPressed = [&] {
+        return std::exchange(isPressed, false);
+    };
+    trees.lines["endless"].parts.emplace_back(
+        sessionTree({ .name = "endless", .statements = std::string { EndlessLoop } }));
+    follower.action = [&](PromptLines& all, PromptLines::Result& result) {
+        isPressed = true;
+        result.end =
+            all.runFile("endless", "/e.endo", endo::frontend::SessionFile::DirectoryConfig, Layer { 1 }).end;
+    };
+    CHECK(run({ next("three"), next("never") }).end == PartEnd::Stopped);
+    CHECK(around.output.take() == "three\n");
 }

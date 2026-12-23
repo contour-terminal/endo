@@ -145,6 +145,9 @@ class Engine
     /// @param code The exit code.
     void setLastExitCode(int code) noexcept;
 
+    /// @return `$?`.
+    [[nodiscard]] int lastExitCode() const noexcept;
+
     /// Drops the values of definitions that no name reaches any more.
     /// @param definitions The definitions, as the front end names them.
     void release(std::span<frontend::ReleasedDefinition const> definitions);
