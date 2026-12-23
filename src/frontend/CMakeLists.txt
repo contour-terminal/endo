@@ -34,6 +34,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        syntax/ParserDecl_test.cpp
         syntax/ParserExpr_test.cpp
         syntax/ParserLayout_test.cpp
         syntax/ParserError_test.cpp

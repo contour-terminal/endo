@@ -460,10 +460,28 @@ TEST_CASE("What later stages of the parser read is reported as not supported", "
           "" },
         { "let export mut x = 1", 1, 5, "definitions with 'export' are not supported yet", "" },
         { "let global x = 1", 1, 5, "definitions with 'global' are not supported yet", "" },
-        { "match x with | a :: b -> 1", 1, 18, "patterns with '::' are not supported yet", "" },
-        { "match x with | [] -> 1", 1, 16, "patterns with '[' are not supported yet", "" },
-        { "let { x; y } = p", 1, 5, "patterns with '{' are not supported yet", "" },
         { "& echo it's\nf", 1, 1, "commands are not supported yet", "" },
+    })));
+}
+
+TEST_CASE("Mistakes in patterns", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "match x with | [a, b] -> 1",
+          1,
+          18,
+          "expected ']' to close the '[' at 1:16, but found ','",
+          "separated by ';'" },
+        { "match x with | [a; rest...] -> 1", 1, 24, "expected ']' to close", "first :: rest" },
+        { "match x with | [a -> 1", 1, 19, "expected ']' to close the '[' at 1:16", "" },
+        { "match x with | {} -> 1", 1, 17, "expected the name of a field, but found '}'", "" },
+        { "match x with | { a, b } -> 1", 1, 19, "expected '}' to close", "separated by ';'" },
+        { "match x with | { a: 1 } -> 1", 1, 19, "expected '}' to close", "name = pattern" },
+        { "match x with | { 1 } -> 1", 1, 18, "expected the name of a field, but found '1'", "" },
+        { "match x with | { if } -> 1", 1, 18, "expected the name of a field, but found 'if'", "" },
+        { "match x with | a :: -> 1", 1, 21, "expected a name or pattern, but found '->'", "" },
+        { "match x with | 1 | -> 1", 1, 20, "expected a name or pattern, but found '->'", "" },
+        { "match x with | 1 as 2 -> 1", 1, 21, "expected a name after 'as', but found '2'", "" },
     })));
 }
 

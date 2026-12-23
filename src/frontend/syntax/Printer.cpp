@@ -82,6 +82,24 @@ namespace
                 write(pattern.name);
         }
 
+        void write(ListPattern const& pattern) { list("list", pattern.elements); }
+
+        void write(ConsPattern const& pattern) { list("::", pattern.head, pattern.tail); }
+
+        void write(FieldPattern const& field) { list(field.name, field.pattern); }
+
+        void write(RecordPattern const& pattern)
+        {
+            if (pattern.others == OtherFields::Ignored)
+                list("record", pattern.fields, "_");
+            else
+                list("record", pattern.fields);
+        }
+
+        void write(OrPattern const& pattern) { list("|", pattern.alternatives); }
+
+        void write(AsPattern const& pattern) { list("as", pattern.pattern, pattern.name); }
+
         void write(ErrorPattern const& /*pattern*/) { write("(error)"); }
 
         void write(NumberLit const& literal)

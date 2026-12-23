@@ -112,6 +112,66 @@ struct ConstructorPattern
     static constexpr auto Children = std::tuple { &ConstructorPattern::argument };
 };
 
+/// Matches a list with as many elements as the pattern: `[a; b]`.
+struct ListPattern
+{
+    std::vector<PatternPtr> elements; ///< One for each element of the list; may be empty.
+
+    static constexpr auto Children = std::tuple { &ListPattern::elements };
+};
+
+/// Matches a list that is not empty: `head :: tail`.
+struct ConsPattern
+{
+    PatternPtr head; ///< Matches the first element.
+    PatternPtr tail; ///< Matches the list of the others.
+
+    static constexpr auto Children = std::tuple { &ConsPattern::head, &ConsPattern::tail };
+};
+
+/// `name = pattern` in the braces of a RecordPattern.
+struct FieldPattern
+{
+    SourceRange range;  ///< Where it stands.
+    std::string name;   ///< The name of the field.
+    PatternPtr pattern; ///< What its value is matched with; null for a bare `name`, which names the value.
+
+    static constexpr auto Children = std::tuple { &FieldPattern::pattern };
+};
+
+/// Whether a RecordPattern says that the record has other fields.
+enum class OtherFields : uint8_t
+{
+    Unmentioned, ///< `{ x; y }`
+    Ignored,     ///< `{ x; _ }`
+};
+
+/// Matches a record: `{ x; y = 0; _ }`.
+struct RecordPattern
+{
+    std::vector<FieldPattern> fields; ///< The fields as written.
+    OtherFields others;               ///< Whether there is a `_` among them.
+
+    static constexpr auto Children = std::tuple { &RecordPattern::fields };
+};
+
+/// Matches what one of several patterns matches: `a | b`.
+struct OrPattern
+{
+    std::vector<PatternPtr> alternatives; ///< At least two.
+
+    static constexpr auto Children = std::tuple { &OrPattern::alternatives };
+};
+
+/// Matches a pattern and names the whole value: `pattern as name`.
+struct AsPattern
+{
+    PatternPtr pattern; ///< What the value is matched with.
+    PatternPtr name;    ///< The NamePattern behind the `as`.
+
+    static constexpr auto Children = std::tuple { &AsPattern::pattern, &AsPattern::name };
+};
+
 /// Stands where a pattern could not be read. The error has been reported.
 struct ErrorPattern
 {
@@ -121,8 +181,17 @@ struct ErrorPattern
 struct Pattern
 {
     /// All kinds of patterns.
-    using Node = std::
-        variant<WildcardPattern, NamePattern, LiteralPattern, TuplePattern, ConstructorPattern, ErrorPattern>;
+    using Node = std::variant<WildcardPattern,
+                              NamePattern,
+                              LiteralPattern,
+                              TuplePattern,
+                              ConstructorPattern,
+                              ListPattern,
+                              ConsPattern,
+                              RecordPattern,
+                              OrPattern,
+                              AsPattern,
+                              ErrorPattern>;
 
     NodeId id;         ///< Its number in the file.
     SourceRange range; ///< Where it stands.

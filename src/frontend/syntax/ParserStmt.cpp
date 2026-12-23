@@ -57,6 +57,9 @@ namespace
         DeclarationStart { .word = Word::Uses, .follower = Follower::Name },
     };
 
+    /// The tokens behind a name that make it the start of a longer pattern.
+    constexpr auto PatternOperators = std::array { Token::Comma, Token::ColonColon, Token::Pipe };
+
     /// The words that start a clause between the head and the body of a function.
     constexpr auto ClauseWords = std::array { Word::Uses, Word::Requires, Word::Ensures, Word::Decreases };
 
@@ -283,7 +286,9 @@ Binding Parser::parseBinding(Opening const& opening)
 {
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
-    auto const isName = peek().isName() && !isBoundary(peek()) && _cursor.next().kind != Token::Comma;
+    auto const isName = peek().isName() && !isBoundary(peek())
+                        && !std::ranges::contains(PatternOperators, _cursor.next().kind)
+                        && _cursor.next().word != Word::As;
     auto target = isName ? parseNamePattern() : parsePattern();
     auto const isNamed = std::holds_alternative<NamePattern>(target->node);
     auto parameters = isNamed ? parseParameters() : std::vector<Parameter> {};

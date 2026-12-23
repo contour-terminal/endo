@@ -225,6 +225,13 @@ class Parser
         std::string_view hint;     ///< What to do if it is missing.
     };
 
+    /// What a comma behind a pattern does.
+    enum class CommaMeaning : uint8_t
+    {
+        EndsPattern, ///< It does not belong to the pattern.
+        Tuple,       ///< It separates the elements of a tuple, which needs no parentheses.
+    };
+
     /// Whether a pattern in parentheses can have a type, as a parameter can.
     enum class Annotation : uint8_t
     {
@@ -368,12 +375,19 @@ class Parser
     // }}}
     // {{{ Patterns (ParserPattern.cpp)
 
-    [[nodiscard]] PatternPtr parsePattern();
-    [[nodiscard]] PatternPtr parseSinglePattern();
+    [[nodiscard]] PatternPtr parsePattern(CommaMeaning comma = CommaMeaning::Tuple);
+    [[nodiscard]] PatternPtr parseAlternatives(SourceRange const& start,
+                                               PatternPtr first,
+                                               CommaMeaning comma);
+    [[nodiscard]] PatternPtr parseTuplePatternRest(SourceRange const& start, PatternPtr first);
+    [[nodiscard]] PatternPtr parseConsPattern();
     [[nodiscard]] PatternPtr parsePatternPrimary();
     [[nodiscard]] PatternPtr parseNamePattern();
     [[nodiscard]] PatternPtr parseLiteralPattern();
     [[nodiscard]] PatternPtr parseConstructorPattern();
+    [[nodiscard]] PatternPtr parseListPattern();
+    [[nodiscard]] PatternPtr parseRecordPattern();
+    [[nodiscard]] FieldPattern parseFieldPattern();
     [[nodiscard]] AnnotatedPattern parseParenPattern(Annotation annotation);
 
     // }}}
@@ -441,6 +455,7 @@ class Parser
     [[nodiscard]] ExprPtr parseRecord(SourceRange const& start);
     [[nodiscard]] ExprPtr parseBracedBlock(SourceRange const& start);
     [[nodiscard]] bool startsField();
+    [[nodiscard]] bool endField();
     [[nodiscard]] std::vector<FieldInit> parseFields(Opening const& opening);
     [[nodiscard]] bool startsBranch(Word word, uint32_t ifColumn) const noexcept;
     [[nodiscard]] ExprPtr parseIf();

@@ -13,11 +13,8 @@ namespace endo::frontend::syntax
 
 namespace
 {
-    /// The tokens besides names and `(` that a pattern starts with and that a later stage reads.
-    constexpr auto LaterPatternStarts = std::array { Token::BracketOpen, Token::BraceOpen };
-
-    /// The tokens that connect patterns and that a later stage reads.
-    constexpr auto LaterPatternOperators = std::array { Token::Pipe, Token::ColonColon };
+    /// The brackets that a pattern starts with.
+    constexpr auto PatternBrackets = std::array { Token::RndOpen, Token::BracketOpen, Token::BraceOpen };
 
     /// The tokens that belong to types and that a later stage reads.
     constexpr auto LaterTypeTokens = std::array { Token::Less,    Token::Arrow,     Token::Star,
@@ -40,32 +37,75 @@ namespace
     }
 } // namespace
 
-/// Reads a pattern, or several with commas between them, which are a tuple.
-PatternPtr Parser::parsePattern()
+/// Reads a pattern. Loosest first, it can consist of `pattern as name`, `a | b`, `a, b` and `head :: tail`.
+/// @param comma What a comma does.
+PatternPtr Parser::parsePattern(CommaMeaning comma)
 {
     auto const start = peek().range;
-    auto first = parseSinglePattern();
-    if (!at(Token::Comma))
-        return first;
+    auto pattern = parseConsPattern();
+    if (comma == CommaMeaning::Tuple && at(Token::Comma))
+        pattern = parseTuplePatternRest(start, std::move(pattern));
+    // Behind a pattern stands a `->` or the like, so a `|` starts no arm there, not even on a new line.
+    if (at(Token::Pipe) && continuesConstruct(peek()))
+        pattern = parseAlternatives(start, std::move(pattern), comma);
+    if (!atWord(Word::As))
+        return pattern;
 
+    take();
+    if (!peek().isName() || isBoundary(peek()))
+        failExpected("a name after 'as'");
+    auto name = parseNamePattern();
+    return make<Pattern>(spanFrom(start),
+                         AsPattern { .pattern = std::move(pattern), .name = std::move(name) });
+}
+
+/// Reads the patterns behind the first one of `a | b`.
+/// @param start Where the first one starts.
+/// @param first The first one.
+/// @param comma What a comma does.
+PatternPtr Parser::parseAlternatives(SourceRange const& start, PatternPtr first, CommaMeaning comma)
+{
+    auto alternatives = std::vector<PatternPtr> {};
+    alternatives.push_back(std::move(first));
+    while (at(Token::Pipe) && continuesConstruct(peek()))
+    {
+        take();
+        auto const alternativeStart = peek().range;
+        auto alternative = parseConsPattern();
+        if (comma == CommaMeaning::Tuple && at(Token::Comma))
+            alternative = parseTuplePatternRest(alternativeStart, std::move(alternative));
+        alternatives.push_back(std::move(alternative));
+    }
+    return make<Pattern>(spanFrom(start), OrPattern { .alternatives = std::move(alternatives) });
+}
+
+/// Reads the elements of a tuple behind the first one.
+/// @param start Where the first one starts.
+/// @param first The first one.
+PatternPtr Parser::parseTuplePatternRest(SourceRange const& start, PatternPtr first)
+{
     auto elements = std::vector<PatternPtr> {};
     elements.push_back(std::move(first));
     while (at(Token::Comma))
     {
         take();
-        elements.push_back(parseSinglePattern());
+        elements.push_back(parseConsPattern());
     }
     return make<Pattern>(spanFrom(start), TuplePattern { .elements = std::move(elements) });
 }
 
-/// Reads a pattern up to a comma.
-PatternPtr Parser::parseSinglePattern()
+/// Reads a pattern, or `head :: tail`.
+PatternPtr Parser::parseConsPattern()
 {
-    auto pattern = parsePatternPrimary();
-    auto const isOperator = std::ranges::contains(LaterPatternOperators, peek().kind) || atWord(Word::As);
-    if (isOperator && !peek().isFirstOnLine)
-        failNotSupported(std::format("patterns with {}", describe(peek())));
-    return pattern;
+    auto const start = peek().range;
+    auto head = parsePatternPrimary();
+    if (!at(Token::ColonColon) || isBoundary(peek()))
+        return head;
+
+    auto const nesting = Nesting { *this };
+    take();
+    auto tail = parseConsPattern();
+    return make<Pattern>(spanFrom(start), ConsPattern { .head = std::move(head), .tail = std::move(tail) });
 }
 
 /// Reads a pattern without operators.
@@ -79,13 +119,15 @@ PatternPtr Parser::parsePatternPrimary()
     {
         if (at(Token::RndOpen))
             return parseParenPattern(Annotation::Forbidden).pattern;
+        if (at(Token::BracketOpen))
+            return parseListPattern();
+        if (at(Token::BraceOpen))
+            return parseRecordPattern();
         if (startsLiteral(token))
             return parseLiteralPattern();
         if (token.isName())
             return isCapitalized(token.text) ? parseConstructorPattern() : parseNamePattern();
-        if (std::ranges::contains(LaterPatternStarts, token.kind))
-            failNotSupported(std::format("patterns with {}", describe(token)));
-        else if (token.word != Word::None)
+        if (token.word != Word::None)
             failExpected("a name",
                          std::format("{} is a word of the language; choose another name", describe(token)));
     }
@@ -127,9 +169,9 @@ PatternPtr Parser::parseConstructorPattern()
     }
 
     auto const& token = peek();
-    auto const hasArgument = !isBoundary(token)
-                             && (token.isName() || startsLiteral(token) || at(Token::RndOpen)
-                                 || std::ranges::contains(LaterPatternStarts, token.kind));
+    auto const hasArgument =
+        !isBoundary(token)
+        && (token.isName() || startsLiteral(token) || std::ranges::contains(PatternBrackets, token.kind));
     auto argument = hasArgument ? parsePatternPrimary() : PatternPtr {};
     return make<Pattern>(spanFrom(start),
                          ConstructorPattern { .name = std::move(name), .argument = std::move(argument) });
@@ -161,6 +203,82 @@ Parser::AnnotatedPattern Parser::parseParenPattern(Annotation annotation)
     if (std::holds_alternative<TuplePattern>(pattern->node) && !isAnnotated)
         pattern->range = spanFrom(opening.range);
     return { .pattern = std::move(pattern), .type = std::move(type) };
+}
+
+/// `[a; b]`
+PatternPtr Parser::parseListPattern()
+{
+    auto const opening = Opening { .text = "[", .range = peek().range };
+    auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsElement) };
+    take();
+    auto elements = std::vector<PatternPtr> {};
+    while (!at(Token::BracketClose) && !_failed)
+    {
+        elements.push_back(parsePattern(CommaMeaning::EndsPattern));
+        if (!at(Token::Semicolon))
+            break;
+        take();
+    }
+    expect(Token::BracketClose,
+           "to close",
+           opening,
+           at(Token::Comma)      ? "the elements of a list pattern are separated by ';'"
+           : at(Token::Ellipsis) ? "write 'first :: rest' to name the elements that are left"
+                                 : "");
+    return make<Pattern>(spanFrom(opening.range), ListPattern { .elements = std::move(elements) });
+}
+
+/// `{ x; y = pattern; _ }`
+PatternPtr Parser::parseRecordPattern()
+{
+    auto const opening = Opening { .text = "{", .range = peek().range };
+    auto const outside = LayoutScope { *this, bracketLayout(Semicolon::EndsElement) };
+    take();
+    auto record = RecordPattern { .fields = {}, .others = OtherFields::Unmentioned };
+    {
+        auto const scope = LayoutScope { *this, fieldLayout(Semicolon::EndsElement) };
+        while (!at(Token::BraceClose) && !_failed)
+        {
+            _layout.anchor = peek().serial;
+            if (at(Token::Identifier) && peek().text == "_")
+            {
+                record.others = OtherFields::Ignored;
+                take();
+            }
+            else
+            {
+                record.fields.push_back(parseFieldPattern());
+            }
+            if (!endField())
+                break;
+        }
+    }
+    if (record.fields.empty() && record.others == OtherFields::Unmentioned)
+        failExpected("the name of a field");
+    expect(Token::BraceClose,
+           "to close",
+           opening,
+           at(Token::Comma) ? "the fields of a record are separated by ';'"
+                            : "write a field as name, or as name = pattern");
+    return make<Pattern>(spanFrom(opening.range), std::move(record));
+}
+
+/// `x` or `x = pattern`
+FieldPattern Parser::parseFieldPattern()
+{
+    auto const start = peek().range;
+    auto name = peek().text;
+    // As in a record, a field can have the name of a keyword, but there is no variable of that name.
+    if (!at(Token::Identifier) || (!peek().isName() && _cursor.next().kind != Token::Equal))
+        failExpected("the name of a field");
+    take();
+    auto pattern = PatternPtr {};
+    if (at(Token::Equal))
+    {
+        take();
+        pattern = parsePattern(CommaMeaning::EndsPattern);
+    }
+    return { .range = spanFrom(start), .name = std::move(name), .pattern = std::move(pattern) };
 }
 
 /// Reads the `:` and the type behind it.

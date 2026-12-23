@@ -61,6 +61,16 @@ ExprPtr Parser::parseBracedBlock(SourceRange const& start)
                       Update { .base = std::move(first.expr), .fields = std::move(fields) });
 }
 
+/// Takes the `;` behind a field of a record, which a line break can replace.
+/// @return Whether another field can follow.
+bool Parser::endField()
+{
+    if (!at(Token::Semicolon))
+        return isBoundary(peek()) && !peek().startsDefinition();
+    take();
+    return true;
+}
+
 /// Reads fields up to the `}`, and takes it. They are separated by `;` or line breaks.
 std::vector<FieldInit> Parser::parseFields(Opening const& opening)
 {
@@ -86,9 +96,7 @@ std::vector<FieldInit> Parser::parseFields(Opening const& opening)
         }
         fields.push_back(
             FieldInit { .range = spanFrom(start), .name = std::move(name), .value = std::move(value) });
-        if (at(Token::Semicolon))
-            take();
-        else if (!isBoundary(peek()) || peek().startsDefinition())
+        if (!endField())
             break;
     }
     if (fields.empty())
