@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <format>
 #include <map>
@@ -22,6 +21,7 @@
 
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
+#include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestProgram.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -104,6 +104,7 @@ constexpr auto Text = std::string_view { "let trim x = x\n"
                      .source = "let Config = { port = 1 }\ntype Port = i64 where self > 0\nlet Dot = 1\n"
                                "let private hidden = 1\nmodule Tools =\n    let helper = 1\n" },
         TestModule { .name = "Tools.Text", .source = "let u = 1" },
+        TestModule { .name = "P", .source = "type S =\n    | Port of i64\n" },
         TestModule { .name = "O", .source = "module Option =\n    let own = 1\n" },
         TestModule { .name = "Q", .source = "module Option =\n    let other = 1\n" },
     };
@@ -509,6 +510,13 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
         { "type length = { a: i64 }\nlet x = length",
           "1:20 type builtin:i64, 2:5 top 0, 2:9 builtin length" },
         { "import E\nopen E\nlet x = Port 1", "3:5 top 0, 3:9 type E:Port" },
+        // A type that can be called counts like a value, so the innermost place decides.
+        { "import P\nopen P\ntype Port = i64 where self > 0\nlet x = Port 1",
+          "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 type :Port" },
+        { "import E\nopen E\ntype S =\n    | Port of i64\nlet x = Port 1",
+          "4:15 type builtin:i64, 5:5 top 0, 5:9 case :S.Port" },
+        { "import P\nopen P\ntype Port = { a: i64 }\nlet x = Port 1",
+          "3:18 type builtin:i64, 4:5 top 0, 4:9 case P:S.Port" },
         // 2: a case or type of its kind.
         { "import A\nopen A\nlet Here = 1\nlet f x =\n    match x with\n    | Here -> 1",
           "3:5 top 0, 4:5 top 1, 4:7 local 0, 5:11 local 0, 6:7 case A:Path.Here" },
@@ -933,9 +941,7 @@ TEST_CASE("Resolver: a large module is opened in many places in time", "[fronten
     CAPTURE(place);
     auto const timeFor = [&](std::size_t count) {
         auto const source = "module Big =\n" + repeated("    let n{0} = 1\n", count) + repeated(place, count);
-        auto const start = std::chrono::steady_clock::now();
-        std::ignore = resolved(source);
-        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+        return testing::timeOf([&] { std::ignore = resolved(source); });
     };
     constexpr auto Count = std::size_t { 1'000 };
     auto const once = timeFor(Count);
@@ -948,9 +954,9 @@ TEST_CASE("Resolver: many opened modules have a module of the same name", "[fron
         auto const source =
             repeated("module M{0} =\n    module In =\n        let a{0} = 1\nopen M{0}\n", count)
             + "println In.a0\n";
-        auto const start = std::chrono::steady_clock::now();
-        CHECK_THAT(errorsIn(source), ContainsSubstring("'In' is in more than one opened module"));
-        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+        return testing::timeOf([&] {
+            CHECK_THAT(errorsIn(source), ContainsSubstring("'In' is in more than one opened module"));
+        });
     };
     constexpr auto Count = std::size_t { 3'000 };
     auto const once = timeFor(Count);
@@ -984,9 +990,7 @@ TEST_CASE("Resolver: the time is in proportion to the size of the file", "[front
     auto const timeFor = [&](std::size_t count) {
         auto const source =
             std::string { large.start } + repeated(large.part, count) + std::string { large.end };
-        auto const start = std::chrono::steady_clock::now();
-        std::ignore = resolved(source);
-        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+        return testing::timeOf([&] { std::ignore = resolved(source); });
     };
     CAPTURE(large.part);
     constexpr auto Count = std::size_t { 5'000 };
