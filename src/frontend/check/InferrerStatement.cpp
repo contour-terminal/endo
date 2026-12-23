@@ -34,6 +34,16 @@ InferredTypes Inferrer::run() &&
                            ? "write a smaller number, or a type that is large enough, as in (x: bigint)"
                            : "write a smaller number");
     }
+
+    // Values with a condition do not differ from others when the program runs.
+    if (_declared.hasAliases())
+    {
+        for (auto& type: _result.typeOf)
+            type = type.transform([&](TermId known) { return _aliases.erased(known); });
+        for (auto& [node, arguments]: _result.typeArguments)
+            for (auto& argument: arguments)
+                argument = _aliases.erased(argument);
+    }
     return std::move(_result);
 }
 
@@ -103,7 +113,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::While const& loo
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::For const& loop)
 {
     deeper([&] {
-        auto const source = infer(*loop.source);
+        auto const source = inferPlain(*loop.source);
         auto const element = fresh();
         auto const isSequence = _unifier.kind(source) == TermKind::Seq;
         auto const expected = _unifier.make(isSequence ? TermKind::Seq : TermKind::List, { element });

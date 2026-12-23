@@ -55,7 +55,8 @@ Inferrer::Inferrer(ResolvedFile const& file,
     _declared { declared },
     _unifier { unifier },
     _errors { errors },
-    _builtins { catalogue, unifier }
+    _builtins { catalogue, unifier },
+    _aliases { declared, unifier }
 {
     _result.typeOf.resize(file.file.nodeCount);
     _topLevel.resize(file.bindings.size());
@@ -110,12 +111,13 @@ InferredScheme const* Inferrer::schemeOf(syntax::Expr const& expr, Target const&
     };
     return std::visit(Overloaded {
                           [&](BuiltinRef const& ref) { return _builtins.value(ref.name); },
-                          [&](CaseRef const& ref) {
-                              return ref.type.module == BuiltinModule ? _builtins.unionCase(ref.name)
-                                                                      : unsupported(not_supported::OwnTypes);
-                          },
+                          [&](CaseRef const& ref) { return caseScheme(ref); },
                           [&](TypeRef const& ref) { return schemeOfType(expr, ref); },
-                          [&](TryRef const& /*ref*/) { return unsupported(not_supported::OwnTypes); },
+                          [&](TryRef const& ref) -> InferredScheme const* {
+                              auto const* const alias =
+                                  _declared.findAlias({ .module = ref.type.module, .name = ref.type.name });
+                              return alias == nullptr ? nullptr : &alias->tryToMake;
+                          },
                           [&](ImportRef const& /*ref*/) { return unsupported(not_supported::Imports); },
                           // Without a definition: it had an error.
                           [&](auto const& ref) -> InferredScheme const* {
@@ -128,12 +130,13 @@ InferredScheme const* Inferrer::schemeOf(syntax::Expr const& expr, Target const&
 
 InferredScheme const* Inferrer::schemeOfType(syntax::Expr const& expr, TypeRef const& type)
 {
-    if (type.module != BuiltinModule)
-    {
-        notSupported(expr.range, not_supported::OwnTypes);
-        return nullptr;
-    }
-    auto const primitive = primitiveNamed(type.name);
+    if (auto const* const alias = _declared.findAlias({ .module = type.module, .name = type.name }))
+        return &alias->make;
+    auto const name = TypeName { .module = type.module, .name = type.name };
+    auto const isOwn = type.module != BuiltinModule;
+    if (isOwn && _declared.findRecord(name) == nullptr && _declared.findUnion(name) == nullptr)
+        return nullptr; // Its declaration has an error.
+    auto const primitive = isOwn ? std::nullopt : primitiveNamed(type.name);
     if (primitive && _unifier.isNumber(_unifier.primitive(*primitive)))
         return &_builtins.conversion(*primitive);
     _errors.report(expr.range,
@@ -180,9 +183,14 @@ void Inferrer::use(syntax::Expr const& expr, TermId expected)
 
 void Inferrer::give(syntax::Expr const& expr, TermId expected, TermId actual)
 {
-    auto const result = _unifier.unify(expected, actual);
+    auto const result = _aliases.fit(expected, actual);
     if (result)
         return;
+    if (reportMissingConversion(expr, expected, actual))
+    {
+        giveUp(expr, expected);
+        return;
+    }
 
     // Behind a `|>`, what is wrong is mostly the value in front of it.
     auto const piped = _pipedInto.find(expr.id);
@@ -192,7 +200,7 @@ void Inferrer::give(syntax::Expr const& expr, TermId expected, TermId actual)
     {
         auto const value = _unifier.part(expected, 0);
         auto const parameter = _unifier.part(actual, 0);
-        if (auto const fitting = _unifier.unify(parameter, value); !fitting)
+        if (auto const fitting = _aliases.fit(parameter, value); !fitting)
         {
             _errors.mismatch(*piped->second, parameter, value, fitting.error());
             _unifier.giveUp(actual);
@@ -276,6 +284,20 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Name const& /*node*/, Ter
     use(expr, expected);
 }
 
+void Inferrer::visit(syntax::Expr const& expr, syntax::ValueParameter const& node, TermId expected)
+{
+    for (auto const& known: _tickNames | std::views::reverse)
+        if (auto const value = known.values.find(node.name); value != known.values.end())
+        {
+            give(expr, expected, value->second);
+            return;
+        }
+    _errors.report(expr.range,
+                   std::format("the value '{} is not known here", node.name),
+                   "name it in the type of a parameter in front of this");
+    giveUp(expr, expected);
+}
+
 void Inferrer::visit(syntax::Expr const& expr, syntax::Placeholder const& /*node*/, TermId expected)
 {
     if (_placeholders.empty())
@@ -324,18 +346,22 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::List const& node, TermId 
         check(*node.elements.front(), expected);
         return;
     }
-    auto const element = fresh();
-    auto const type = _unifier.make(TermKind::List, { element });
-    expect(expected, type);
+    auto type = elementOf(expected);
     for (auto const& each: node.elements)
-        check(*each, element);
-    give(expr, expected, type);
+    {
+        auto const [both, actual] = inferNext(*each, type);
+        if (!both)
+            give(*each, type, actual);
+        else
+            type = *both;
+    }
+    give(expr, expected, _unifier.make(TermKind::List, { type }));
 }
 
 /// The type of a range is the list, not that of its bounds.
 void Inferrer::visit(syntax::Expr const& expr, syntax::Range const& node, TermId expected)
 {
-    auto element = infer(*node.first);
+    auto element = inferPlain(*node.first);
     auto const isText = _unifier.is(element, Primitive::Str) && !node.step;
     if (!isText)
     {
@@ -399,47 +425,6 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Lambda const& node, TermI
     give(expr, expected, type);
 }
 
-void Inferrer::visit(syntax::Expr const& expr, syntax::If const& node, TermId expected)
-{
-    if (!node.otherwise)
-    {
-        for (auto const& branch: node.branches)
-        {
-            check(*branch.condition, primitive(Primitive::Bool));
-            check(*branch.body, primitive(Primitive::Unit));
-        }
-        give(expr, expected, primitive(Primitive::Unit));
-        return;
-    }
-
-    // If a type is expected, each branch is wrong on its own; otherwise the first one decides.
-    auto const isExpected = _unifier.kind(expected) != TermKind::Variable;
-    auto isFirst = true;
-    auto const checkBranch = [&](syntax::Expr const& body) {
-        if (isExpected || std::exchange(isFirst, false))
-        {
-            check(body, expected);
-            return;
-        }
-        auto const type = infer(body);
-        if (auto const isSame = _unifier.unify(expected, type); !isSame)
-        {
-            auto write = TermWriter { _unifier };
-            _errors.report(
-                valueOf(body).range,
-                std::format("the branches have different types: {} and {}", write(expected), write(type)));
-            _unifier.giveUp(type);
-            giveUp(expr, expected);
-        }
-    };
-    for (auto const& branch: node.branches)
-    {
-        check(*branch.condition, primitive(Primitive::Bool));
-        checkBranch(*branch.body);
-    }
-    checkBranch(*node.otherwise);
-}
-
 void Inferrer::visit(syntax::Expr const& /*expr*/, syntax::LetIn const& node, TermId expected)
 {
     statement(*node.definition);
@@ -472,6 +457,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::ErrorExpr const& /*node*/
 
 std::optional<Inferrer::Step> Inferrer::stepOf(TermId type)
 {
+    type = _aliases.plain(type);
     auto const kind = _unifier.kind(type);
     if (kind == TermKind::Any)
         return Step { .parameter = _unifier.any(), .result = _unifier.any() };
@@ -524,9 +510,49 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Call const& node, TermId 
     // What is expected of the result can tell what the arguments are, as in `xs |> map (fun x -> …)`.
     if (_unifier.kind(expected) != TermKind::Variable)
         expect(expected, type);
-    for (auto const& [argument, parameter]: std::views::zip(node.arguments, parameters))
-        check(*argument, parameter);
+    checkArguments(node.arguments, parameters);
     give(expr, expected, type);
+}
+
+/// Several arguments can have the type that a type variable stands for, as in `max p 80`. If one of them has
+/// a type with a condition, the variable gets its type only when the others are known too.
+void Inferrer::checkArguments(std::span<syntax::ExprPtr const> arguments, std::span<TermId const> parameters)
+{
+    /// An argument whose type is known, but not yet that of the parameter.
+    struct Waiting
+    {
+        syntax::Expr const* argument;
+        TermId parameter;
+        TermId type;
+    };
+
+    auto waiting = std::vector<Waiting> {};
+    for (auto const& [argument, parameter]: std::views::zip(arguments, parameters))
+    {
+        if (!_declared.hasAliases() || _unifier.kind(parameter) != TermKind::Variable)
+        {
+            check(*argument, parameter);
+            continue;
+        }
+        auto const type = infer(*argument);
+        if (_aliases.isIn(type))
+            waiting.push_back({ .argument = argument.get(), .parameter = parameter, .type = type });
+        else
+            give(*argument, parameter, type);
+    }
+    for (auto const& first: waiting)
+    {
+        if (_unifier.kind(first.parameter) != TermKind::Variable)
+            continue;
+        auto common = std::optional { first.type };
+        for (auto const& other: waiting)
+            if (common && _unifier.resolve(other.parameter) == _unifier.resolve(first.parameter))
+                common = _aliases.join(*common, other.type);
+        if (common)
+            expect(first.parameter, *common);
+    }
+    for (auto const& each: waiting)
+        give(*each.argument, each.parameter, each.type);
 }
 
 void Inferrer::tooManyArguments(syntax::Call const& call, std::size_t taken, TermId type)

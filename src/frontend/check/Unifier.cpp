@@ -565,17 +565,23 @@ InferredScheme Unifier::generalise(TermId id, uint32_t level)
 
 InferredScheme Unifier::instantiate(InferredScheme const& scheme, uint32_t level)
 {
-    if (scheme.variables.empty())
-        return scheme;
-    auto result = InferredScheme {};
-    auto copies = std::unordered_map<TermId, TermId> {};
+    auto arguments = std::vector<TermId> {};
     for (auto const id: scheme.variables)
     {
         auto const state = stateOf(id);
-        auto const copy = variable(level, state.numbers, state.limits);
-        copies.emplace(id, copy);
-        result.variables.push_back(copy);
+        arguments.push_back(variable(level, state.numbers, state.limits));
     }
+    auto const type = apply(scheme, arguments);
+    return { .type = type, .variables = std::move(arguments) };
+}
+
+TermId Unifier::apply(InferredScheme const& scheme, std::span<TermId const> arguments)
+{
+    if (scheme.variables.empty())
+        return scheme.type;
+    auto copies = std::unordered_map<TermId, TermId> {};
+    for (auto const& [variable, argument]: std::views::zip(scheme.variables, arguments))
+        copies.emplace(variable, argument);
     for (auto const id: partsFirst(scheme.type, ClosedTypes::Whole))
     {
         auto const& term = _terms[index(id)];
@@ -591,8 +597,7 @@ InferredScheme Unifier::instantiate(InferredScheme const& scheme, uint32_t level
             copies.emplace(id, add({ .kind = term.kind, .detail = term.detail, .parts = std::move(parts) }));
     }
     auto const copy = copies.find(resolve(scheme.type));
-    result.type = copy == copies.end() ? scheme.type : copy->second;
-    return result;
+    return copy == copies.end() ? scheme.type : copy->second;
 }
 
 void Unifier::settleNumbers(std::size_t first, uint32_t level)

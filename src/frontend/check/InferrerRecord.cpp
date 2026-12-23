@@ -100,6 +100,7 @@ namespace
 DeclaredRecord const* Inferrer::recordFor(
     SourceRange range, std::span<std::string_view const> fields, TermId known, FieldMatch match, FieldUse use)
 {
+    known = _aliases.plain(known);
     auto const kind = _unifier.kind(known);
     if (kind == TermKind::Any)
         return nullptr;
@@ -210,7 +211,7 @@ bool Inferrer::checkFieldNames(SourceRange range,
 TermId Inferrer::fieldOf(DeclaredField const& field, TermId record)
 {
     auto const type = _unifier.instantiate(field.type, _level).type;
-    expect(_unifier.part(type, 0), record);
+    expect(_unifier.part(type, 0), _aliases.plain(record));
     return _unifier.part(type, 1);
 }
 
@@ -259,7 +260,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Record const& node, TermI
 
 void Inferrer::visit(syntax::Expr const& expr, syntax::Update const& node, TermId expected)
 {
-    auto const base = infer(*node.base);
+    auto const base = inferPlain(*node.base);
     if (_unifier.kind(base) == TermKind::Variable)
         expect(expected, base);
     auto const names = namesOf(node.fields);
@@ -344,6 +345,14 @@ std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field
         kind == TermKind::Named ? _declared.findRecord(_unifier.nameOf(base)) : nullptr;
     if (auto const* const field = record == nullptr ? nullptr : record->find(node.name))
         return fieldOf(*field, base);
+    auto const* const type = kind == TermKind::Named ? _declared.findUnion(_unifier.nameOf(base)) : nullptr;
+    auto const casesWith =
+        type == nullptr ? 0 : std::ranges::count_if(type->cases, [&](DeclaredCase const& each) {
+            return syntax::findRow(each.parts, std::string_view { node.name }, &DeclaredField::name)
+                   != nullptr;
+        });
+    if (type != nullptr && std::cmp_equal(casesWith, type->cases.size()))
+        return unionField(expr, *type, node.name, base);
     if (kind == TermKind::Tuple && node.name.front() >= '0' && node.name.front() <= '9')
         return tuplePart(expr, node, base);
     auto const isRow = [&](auto const& row) {
@@ -354,8 +363,12 @@ std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field
         return _unifier.part(base, property->part);
     if (syntax::findRowIf(CaseProperties, isRow) != nullptr)
         return primitive(Primitive::Bool);
-    if (auto const type = functionMember(expr, node.name, base))
-        return type;
+    if (auto const called = functionMember(expr, node.name, base))
+        return called;
+    if (auto const plain = _aliases.plain(base); plain != _unifier.resolve(base))
+        return memberOf(expr, node, plain);
+    if (type != nullptr && casesWith > 0)
+        return unionField(expr, *type, node.name, base);
     noField(expr.range, base, node.name);
     return std::nullopt;
 }

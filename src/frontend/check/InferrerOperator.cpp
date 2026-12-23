@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -88,7 +89,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Unary const& node, TermId
             give(expr, expected, primitive(Primitive::Bool));
             return;
         case syntax::UnaryOp::Negate: {
-            auto const type = infer(*node.operand);
+            auto const type = inferPlain(*node.operand);
             if (requireNumber(*node.operand, type, "-"))
                 give(expr, expected, type);
             else
@@ -120,7 +121,8 @@ bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::stri
 
 void Inferrer::wrongTextOperator(syntax::Expr const& expr, syntax::Binary const& node, std::string_view sign)
 {
-    auto const isLeftText = _unifier.is(*_result.typeOf[std::to_underlying(node.left->id)], Primitive::Str);
+    auto const isLeftText =
+        _unifier.is(_aliases.plain(*_result.typeOf[std::to_underlying(node.left->id)]), Primitive::Str);
     auto const& text = isLeftText ? *node.left : *node.right;
     auto const& other = isLeftText ? *node.right : *node.left;
     auto const isRepeat = node.op == syntax::BinaryOp::Multiply
@@ -131,11 +133,21 @@ void Inferrer::wrongTextOperator(syntax::Expr const& expr, syntax::Binary const&
                             : std::string {});
 }
 
+bool Inferrer::areMixedIntegers(TermId left, TermId right) const
+{
+    auto const isInteger = [&](TermId type) {
+        return _unifier.kind(type) == TermKind::Primitive && _unifier.isNumber(type)
+               && !_unifier.is(type, Primitive::F64) && !_unifier.is(type, Primitive::F32);
+    };
+    return _conditions > 0 && isInteger(left) && isInteger(right)
+           && _unifier.primitiveOf(left) != _unifier.primitiveOf(right);
+}
+
 void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
     auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
-    auto const left = infer(*node.left);
-    auto const right = infer(*node.right);
+    auto const left = inferPlain(*node.left);
+    auto const right = inferPlain(*node.right);
     auto const text = primitive(Primitive::Str);
     if (_unifier.is(left, Primitive::Str) || _unifier.is(right, Primitive::Str))
     {
@@ -159,6 +171,11 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         giveUp(expr, expected);
         return;
     }
+    if (areMixedIntegers(left, right))
+    {
+        give(expr, expected, primitive(Primitive::BigInt));
+        return;
+    }
     if (!_unifier.unify(left, right))
     {
         _errors.differentSides(expr, left, right);
@@ -171,12 +188,14 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
 void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
     using enum syntax::BinaryOp;
-    auto const left = infer(*node.left);
-    auto const right = infer(*node.right);
-    if (auto const isSame = _unifier.unify(left, right); isSame)
-        limit(
-            expr, left, node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
-    else if (isSame.error().kind == UnifyError::Kind::Mismatch)
+    auto const left = inferPlain(*node.left);
+    auto const right = inferPlain(*node.right);
+    if (auto const both = areMixedIntegers(left, right) ? std::optional { left } : _aliases.join(left, right))
+        limit(expr,
+              *both,
+              node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
+    else if (auto const isSame = _unifier.unify(left, right);
+             isSame || isSame.error().kind == UnifyError::Kind::Mismatch)
         _errors.differentSides(expr, left, right);
     else
         _errors.mismatch(*node.right, left, right, isSame.error());
@@ -208,7 +227,7 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
     }
 
     auto const content = fresh();
-    if (_unifier.unify(left, _unifier.make(TermKind::Ref, { content })))
+    if (_unifier.unify(_aliases.plain(left), _unifier.make(TermKind::Ref, { content })))
     {
         check(*node.right, content);
         give(expr, expected, unit);
@@ -248,21 +267,24 @@ void Inferrer::compose(syntax::Expr const& expr, syntax::Binary const& node, Ter
 
 void Inferrer::cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const element = fresh();
-    auto const type = _unifier.make(TermKind::List, { element });
-    expect(expected, type);
+    auto const element = elementOf(expected);
     check(*node.left, element);
-    check(*node.right, type);
-    give(expr, expected, type);
+    checkRest(expr, node, _unifier.make(TermKind::List, { element }), expected);
+}
+
+void Inferrer::checkRest(syntax::Expr const& expr, syntax::Binary const& node, TermId list, TermId expected)
+{
+    auto const [both, actual] = inferNext(*node.right, list);
+    if (!both)
+        give(*node.right, list, actual);
+    give(expr, expected, both.value_or(list));
 }
 
 void Inferrer::append(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const type = _unifier.make(TermKind::List, { fresh() });
-    expect(expected, type);
+    auto const type = _unifier.make(TermKind::List, { elementOf(expected) });
     check(*node.left, type);
-    check(*node.right, type);
-    give(expr, expected, type);
+    checkRest(expr, node, type, expected);
 }
 
 void Inferrer::defaultValue(syntax::Expr const& expr, syntax::Binary const& /*node*/, TermId expected)

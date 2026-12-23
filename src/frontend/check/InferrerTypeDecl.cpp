@@ -4,6 +4,7 @@
 #include <format>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,12 +36,19 @@ namespace
         }
     }
 
-    [[nodiscard]] std::size_t typeParameterCount(syntax::TypeDecl const& type)
+    /// Calls a function for each type that is written in a declaration.
+    template <typename Visit>
+    void forEachPart(syntax::TypeDecl const& type, Visit const& visit)
     {
-        return static_cast<std::size_t>(
-            std::ranges::count_if(type.parameters, [](syntax::TypeParameter const& parameter) {
-                return parameter.type == nullptr;
-            }));
+        if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
+            for (auto const& field: record->fields)
+                visit(*field.type);
+        if (auto const* const choice = std::get_if<syntax::UnionDecl>(&type.definition))
+            for (auto const& each: choice->cases)
+                for (auto const& part: each.parts)
+                    visit(*part.type);
+        if (auto const* const alias = std::get_if<syntax::AliasDecl>(&type.definition))
+            visit(*alias->type);
     }
 } // namespace
 
@@ -49,14 +57,21 @@ void Inferrer::declareTypes()
     declareBuiltinRecords();
     auto const& statements = _file.file.statements;
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
-        if (std::holds_alternative<syntax::RecordDecl>(type.definition))
-            _declared.addName(name, typeParameterCount(type));
+        _declared.addName(name, type.parameters | std::views::transform([](auto const& parameter) {
+                                    return parameter.type.get();
+                                }) | std::ranges::to<TypeParameters>());
     });
     _typeUse = TypeUse::Declare;
+    auto aliases = std::vector<std::pair<syntax::TypeDecl const*, DeclaredAlias>> {};
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
         if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
             declareRecord(type, *record, name);
+        if (auto const* const choice = std::get_if<syntax::UnionDecl>(&type.definition))
+            declareUnion(type, *choice, name);
+        if (auto const* const alias = std::get_if<syntax::AliasDecl>(&type.definition))
+            aliases.emplace_back(&type, aliasFrom(type, *alias, name));
     });
+    addAliases(std::move(aliases));
     _typeUse = TypeUse::Check;
     _declared.findLimits(_unifier);
 }
@@ -95,14 +110,115 @@ void Inferrer::declareBuiltinRecords()
 std::vector<TermId> Inferrer::enterTypeParameters(syntax::TypeDecl const& type)
 {
     auto variables = std::vector<TermId> {};
-    auto& known = _typeVariables.emplace_back();
+    auto& known = _tickNames.emplace_back();
     for (auto const& parameter: type.parameters)
-        if (!parameter.type)
+    {
+        if (parameter.type)
         {
-            variables.push_back(_unifier.rigid(_level, parameter.name));
-            known.insert_or_assign(parameter.name, variables.back());
+            known.values.insert_or_assign(parameter.name, typeFrom(*parameter.type));
+            continue;
         }
+        variables.push_back(_unifier.rigid(_level, parameter.name));
+        known.types.insert_or_assign(parameter.name, variables.back());
+    }
     return variables;
+}
+
+TermId Inferrer::partOf(TermId self, syntax::TypeExpr const& part)
+{
+    return _unifier.function(self, typeFrom(part));
+}
+
+void Inferrer::declareUnion(syntax::TypeDecl const& type,
+                            syntax::UnionDecl const& cases,
+                            TypeName const& name)
+{
+    /// The types of a case.
+    struct CaseTypes
+    {
+        std::vector<TermId> parts; ///< See DeclaredField::type.
+        TermId make;               ///< See DeclaredCase::make.
+    };
+
+    ++_level;
+    auto const self = _unifier.named(name, enterTypeParameters(type));
+    auto types = std::vector<CaseTypes> {};
+    for (auto const& each: cases.cases)
+    {
+        auto parts = std::vector<TermId> {};
+        for (auto const& part: each.parts)
+            parts.push_back(partOf(self, *part.type));
+        auto held = std::vector<TermId> {};
+        for (auto const part: parts)
+            held.push_back(_unifier.part(part, 1));
+        auto make = self;
+        if (!held.empty())
+            make = _unifier.function(
+                held.size() == 1 ? held.front() : _unifier.make(TermKind::Tuple, std::move(held)), self);
+        types.push_back({ .parts = std::move(parts), .make = make });
+    }
+    _tickNames.pop_back();
+    --_level;
+
+    auto declared = DeclaredUnion { .name = name, .cases = {} };
+    for (auto const& [each, caseTypes]: std::views::zip(cases.cases, types))
+    {
+        auto parts = std::vector<DeclaredField> {};
+        for (auto const& [part, partType]: std::views::zip(each.parts, caseTypes.parts))
+            parts.push_back({ .name = part.name, .type = _unifier.generalise(partType, _level) });
+        declared.cases.push_back({ .name = each.name.name,
+                                   .parts = std::move(parts),
+                                   .make = _unifier.generalise(caseTypes.make, _level) });
+    }
+    _declared.add(std::move(declared));
+}
+
+DeclaredAlias Inferrer::aliasFrom(syntax::TypeDecl const& type,
+                                  syntax::AliasDecl const& alias,
+                                  TypeName const& name)
+{
+    ++_level;
+    auto const self = _unifier.named(name, enterTypeParameters(type));
+    auto const base = partOf(self, *alias.type);
+    auto const value = _unifier.part(base, 1);
+    auto const make = _unifier.function(value, self);
+    auto const tryToMake = _unifier.function(value, _unifier.make(TermKind::Option, { self }));
+    _tickNames.pop_back();
+    --_level;
+    return { .name = name,
+             .base = _unifier.generalise(base, _level),
+             .make = _unifier.generalise(make, _level),
+             .tryToMake = _unifier.generalise(tryToMake, _level) };
+}
+
+void Inferrer::addAliases(std::vector<std::pair<syntax::TypeDecl const*, DeclaredAlias>> aliases)
+{
+    // One after the other is added, once all that it is made of are there. What is left goes round in
+    // circles.
+    auto known = std::set<TypeName> {};
+    for (auto const& [type, alias]: aliases)
+        known.insert(alias.name);
+    auto const isReady = [&](std::pair<syntax::TypeDecl const*, DeclaredAlias> const& each) {
+        return std::ranges::none_of(
+            _unifier.partsFirst(_unifier.part(each.second.base.type, 1)), [&](TermId part) {
+                return _unifier.kind(part) == TermKind::Named && known.contains(_unifier.nameOf(part));
+            });
+    };
+    while (!aliases.empty())
+    {
+        auto const next = std::ranges::find_if(aliases, isReady);
+        if (next != aliases.end())
+        {
+            known.erase(next->second.name);
+            _declared.add(std::move(next->second));
+            aliases.erase(next);
+            continue;
+        }
+        _errors.report(aliases.front().first->name.range,
+                       std::format("the type '{}' is made of itself", aliases.front().first->name.name),
+                       "use a union, whose cases can hold values of the same type");
+        return; // Without a declaration, a type is equal only to itself, and nothing looks into it.
+    }
 }
 
 void Inferrer::declareRecord(syntax::TypeDecl const& type,
@@ -114,8 +230,8 @@ void Inferrer::declareRecord(syntax::TypeDecl const& type,
     auto const self = _unifier.named(name, variables);
     auto types = std::vector<TermId> {};
     for (auto const& field: record.fields)
-        types.push_back(_unifier.function(self, typeFrom(*field.type)));
-    _typeVariables.pop_back();
+        types.push_back(partOf(self, *field.type));
+    _tickNames.pop_back();
     --_level;
 
     auto declared = DeclaredRecord {
@@ -126,40 +242,41 @@ void Inferrer::declareRecord(syntax::TypeDecl const& type,
     _declared.add(std::move(declared));
 }
 
-void Inferrer::visit(syntax::Stmt const& statement, syntax::TypeDecl const& type)
+void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& type)
 {
-    auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition);
-    if (record == nullptr)
-    {
-        notSupported(statement.range, not_supported::OwnTypes);
-        return;
-    }
-
     // The types are known from declareTypes(). This looks at their conditions, which can use the functions in
     // front of the declaration, and reports the errors.
     deeper([&] {
         auto const variables = enterTypeParameters(type);
-        auto const self = _unifier.named({ .module = {}, .name = _modulePath + type.name.name }, variables);
-        for (auto const& field: record->fields)
-            std::ignore = typeFrom(*field.type);
+        _result.reported.insert_range(variables);
+        auto self = _unifier.named({ .module = {}, .name = _modulePath + type.name.name }, variables);
+        forEachPart(type, [&](syntax::TypeExpr const& part) {
+            auto const partType = typeFrom(part);
+            if (std::holds_alternative<syntax::AliasDecl>(type.definition))
+                self = partType;
+        });
         if (type.condition)
             checkCondition(*type.condition, "self", self);
         reportUndeclared(type);
-        _typeVariables.pop_back();
+        _tickNames.pop_back();
     });
 }
 
 void Inferrer::reportUndeclared(syntax::TypeDecl const& type)
 {
-    auto const& known = _typeVariables.back();
-    for (auto const& [name, variable]: known)
-        if (!std::ranges::contains(type.parameters, name, &syntax::TypeParameter::name))
-        {
-            _errors.report(type.name.range,
-                           std::format("'{}' does not declare the type variable '{}", type.name.name, name),
-                           std::format("write type {}<'{}>", type.name.name, name));
-            return;
-        }
+    auto const report = [&](auto const& known, std::string_view what, std::string_view suffix) {
+        for (auto const& [name, variable]: known)
+            if (!std::ranges::contains(type.parameters, name, &syntax::TypeParameter::name))
+            {
+                _errors.report(type.name.range,
+                               std::format("'{}' does not declare the {} '{}", type.name.name, what, name),
+                               std::format("write type {}<'{}{}>", type.name.name, name, suffix));
+                return true;
+            }
+        return false;
+    };
+    if (!report(_tickNames.back().types, "type variable", ""))
+        std::ignore = report(_tickNames.back().values, "value", ": bigint");
 }
 
 } // namespace endo::frontend
