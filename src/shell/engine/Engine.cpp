@@ -181,7 +181,7 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
         return abandoned(module.error().message);
     if (auto loaded = load(modules); loaded.kind != Kind::Completed)
         return loaded;
-    auto const canStayOpen = module->session && module->session->hasCleanup;
+    auto const canStayOpen = module->session && !module->session->closedLater.empty();
     auto outcome = outcomeOf(session.run(*std::move(module)));
     outcome.counted = session.definitions().transform(
         [](auto const& numbers) { return numbers | std::ranges::to<std::vector>(); });
