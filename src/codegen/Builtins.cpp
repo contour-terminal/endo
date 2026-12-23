@@ -160,6 +160,8 @@ namespace
         { .name = "ls", .home = Host, .import = {}, .marks = {} },
         { .name = "map", .home = Library, .import = "map", .marks = {}, .module = PreludeModule },
         { .name = "markdown", .home = Host, .import = {}, .marks = {} },
+        { .name = "max", .home = Library, .import = "max", .marks = {}, .module = PreludeModule },
+        { .name = "min", .home = Library, .import = "min", .marks = {}, .module = PreludeModule },
         { .name = "not", .home = Library, .import = "not", .marks = {}, .module = PreludeModule },
         { .name = "nth", .home = Library, .import = "nth", .marks = {}, .module = PreludeModule },
         { .name = "parseF64", .home = Host, .import = {}, .marks = {} },
