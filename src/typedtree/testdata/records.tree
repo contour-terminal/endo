@@ -1,4 +1,4 @@
-(tree 2 "records.endo" script
+(tree 3 "records.endo" script
   (types
     (0 (named "builtin" "Size"))
     (1 bool)

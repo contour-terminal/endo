@@ -8,7 +8,7 @@
 ; expect: 1
 ; expect: 7
 ; expect: 8
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (var 0))
     (1 (var 1))

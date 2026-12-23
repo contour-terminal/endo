@@ -2,7 +2,7 @@
 ; expect: body
 ; expect: in the block
 ; expect: at the top level
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "Doors" "Door"))
     (1 unit)

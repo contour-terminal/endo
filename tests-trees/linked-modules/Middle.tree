@@ -1,6 +1,6 @@
 ; Uses another module, also in a tail call.
 ; expect: Middle
-(tree 2 "Middle.endo" module
+(tree 3 "Middle.endo" module
   (types
     (0 i64)
     (1 (fun 0 0))

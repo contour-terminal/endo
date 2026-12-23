@@ -2,7 +2,7 @@
 ; expect: body
 ; expect: after
 ; expect-error-output: { code = 2; message = "gone" }
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "" "Res"))
     (1 unit)

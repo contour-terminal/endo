@@ -2,7 +2,7 @@
 ; function. So 1024 iterations count to 4096.
 ; expect: 1023
 ; expect-questions: 4
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 i64)

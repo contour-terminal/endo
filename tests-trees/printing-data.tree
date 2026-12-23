@@ -17,7 +17,7 @@
 ; expect: [{ name = "ü€😀"; age = 1 }; { name = ""; age = 2 }]
 ; expect: { }
 ; expect: ["x"]!
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 str)
     (1 i64)

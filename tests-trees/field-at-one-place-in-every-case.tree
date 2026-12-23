@@ -1,7 +1,7 @@
 ; No case has to be told apart.
 ; expect: c
 ; expect: s
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 str)
     (1 f64)

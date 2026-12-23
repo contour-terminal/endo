@@ -3,7 +3,7 @@
 ; expect: cleanup of the lazy value
 ; expect-error-output: test.endo:5:1: check failed during cleanup: divisionByZero
 ; expect-failure: test.endo divisionByZero @5:1-5:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 i64)

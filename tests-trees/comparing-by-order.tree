@@ -12,7 +12,7 @@
 ; expect: false false false false
 ; expect: false true false true
 ; expect: true
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (var 0))
     (1 str)

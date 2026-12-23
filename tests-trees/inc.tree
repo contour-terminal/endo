@@ -1,6 +1,6 @@
 ; The example of docs/internals/typed-tree.md.
 ; expect: 42
-(tree 2 "inc.endo" script
+(tree 3 "inc.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

@@ -2,7 +2,7 @@
 ; expect: stuck
 ; expect-error-output: Doors.endo:11:1: check failed during cleanup: divisionByZero
 ; expect-failure: failing.endo divisionByZero @5:1-5:9
-(tree 2 "failing.endo" script
+(tree 3 "failing.endo" script
   (types
     (0 (named "Doors" "Door"))
     (1 unit)

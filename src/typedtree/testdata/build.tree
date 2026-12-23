@@ -1,0 +1,35 @@
+(tree 3 "build.endo" script
+  (types
+    (0 str)
+    (1 unit)
+    (2 (named "builtin" "Error"))
+    (3 (result 1 2))
+    (4 (fun 0 3))
+    (5 i64)
+    (6 (fun 0 0))
+    (7 (fun 0 6)))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 5)
+      (field "message" 0))
+    (builtin "Command.home" (type 6) (arity 1) (generics))
+    (builtin "concat" (type 7) (arity 2) (generics))
+    (command "head"))
+  (function 0 "build" (type 4) (arity 1) (generics) (params (0 "dir" 0)) (captures) (notChecked)
+    (command print 3 @1:24-1:85
+      (set "LANG" @1:28-1:38
+        (string "C" 0 @1:35-1:38))
+      (program @1:41-1:59
+        (string "make" 0 @1:41-1:45)
+        (string "-C" 0 @1:46-1:48)
+        (local 0 0 @1:50-1:53)
+        (redirect errorsToOutput @1:55-1:59))
+      (builtinCommand "head" @1:62-1:85
+        (string "-n" 0 @1:67-1:69)
+        (string "5" 0 @1:70-1:71)
+        (redirect output @1:72-1:85
+          (callDirect (builtin "concat") 0 @1:74-1:85 (typeArgs)
+            (callDirect (builtin "Command.home") 0 @1:74-1:85 (typeArgs)
+              (string "" 0 @1:74-1:85))
+            (string "/build.log" 0 @1:74-1:85))))))
+  (main (notChecked) (cleanup)))

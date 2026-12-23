@@ -1,0 +1,35 @@
+(tree 3 "version.endo" script
+  (types
+    (0 str)
+    (1 unit)
+    (2 (named "builtin" "Error"))
+    (3 (result 0 2))
+    (4 i64)
+    (5 (fun 0 1))
+    (6 (fun 0 5)))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 4)
+      (field "message" 0))
+    (builtin "Env.set" (type 6) (arity 2) (generics)))
+  (value 0 "VERSION" (type 0) (generics))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 1 @2:1-2:39
+      (match 0 @2:22-2:39
+        (command capture 3 @2:23-2:37
+          (program @2:25-2:37
+            (string "git" 0 @2:25-2:28)
+            (string "describe" 0 @2:29-2:37)))
+        (arm
+          (case "Ok" 3 @2:22-2:39
+            (bind 0 "" 0 @2:22-2:39))
+          (local 0 0 @2:22-2:39))
+        (arm
+          (case "Error" 3 @2:22-2:39
+            (bind 1 "" 2 @2:22-2:39))
+          (exitWith function 0 @2:22-2:39
+            (case "Error" 3 @2:22-2:39
+              (local 1 2 @2:22-2:39))))))
+    (callDirect (builtin "Env.set") 1 @2:1-2:39 (typeArgs)
+      (string "VERSION" 0 @2:1-2:39)
+      (topLevel 0 0 @2:1-2:39 (typeArgs)))))

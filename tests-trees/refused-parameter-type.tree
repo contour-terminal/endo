@@ -1,6 +1,6 @@
 ; What the compiler does not accept.
 ; expect-compile-error: not supported yet: values of type seq @1:1-1:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 i64)
     (1 (seq 0))
