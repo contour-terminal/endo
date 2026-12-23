@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
@@ -24,25 +27,35 @@ struct Lowered
 {
     std::optional<typedtree::Tree> tree;
     std::vector<Diagnostic> diagnostics;
-    bool isChecked = false; ///< Whether the source has no errors before the lowering.
+    /// Whether the source has no errors before the lowering, and all its imports are known.
+    bool isChecked = false;
 };
 
 /// Parses, resolves, infers and lowers a source.
 /// @param source The source.
 /// @param name The name of its file.
 /// @param kind What kind of file it is.
+/// @param imported The modules that it imports.
+/// @param catalogue The built-in functions.
 [[nodiscard]] inline Lowered lowered(std::string_view source,
                                      std::string name = "t.endo",
-                                     typedtree::FileKind kind = typedtree::FileKind::Script)
+                                     typedtree::FileKind kind = typedtree::FileKind::Script,
+                                     ModuleExports const& imported = {},
+                                     Catalogue const& catalogue = Catalogue::builtIn())
 {
     auto diagnostics = Diagnostics { name };
     auto parsed = syntax::parse(std::string { source }, std::move(name), diagnostics);
-    auto names = resolve(std::move(parsed), kind, Catalogue::builtIn(), {}, diagnostics);
-    auto const file = infer(std::move(names), Catalogue::builtIn(), {}, diagnostics);
+    auto names = resolve(std::move(parsed), kind, catalogue, imported, diagnostics);
+    auto const file = infer(std::move(names), catalogue, imported, diagnostics);
     auto result = Lowered {};
-    result.isChecked = !diagnostics.hasErrors();
+    auto const isKnown = [&](syntax::StmtPtr const& statement) {
+        auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
+        return import == nullptr || imported.contains(import->module.name);
+    };
+    result.isChecked =
+        !diagnostics.hasErrors() && std::ranges::all_of(file.resolved.file.statements, isKnown);
     if (result.isChecked)
-        result.tree = lower(file, Catalogue::builtIn(), diagnostics);
+        result.tree = lower(file, catalogue, imported, diagnostics);
     auto const all = diagnostics.all();
     result.diagnostics.assign(all.begin(), all.end());
     return result;
@@ -70,9 +83,11 @@ struct Lowered
 /// @return The text form of the tree of a source; or the messages, or what is wrong with the tree.
 [[nodiscard]] inline std::string treeOf(std::string_view source,
                                         std::string name = "t.endo",
-                                        typedtree::FileKind kind = typedtree::FileKind::Script)
+                                        typedtree::FileKind kind = typedtree::FileKind::Script,
+                                        ModuleExports const& imported = {},
+                                        Catalogue const& catalogue = Catalogue::builtIn())
 {
-    auto const result = lowered(source, std::move(name), kind);
+    auto const result = lowered(source, std::move(name), kind, imported, catalogue);
     if (!result.tree)
         return messages(result.diagnostics);
     auto const mistakes = mistakesOf(*result.tree);
@@ -119,6 +134,29 @@ struct Lowered
     for (auto const& each: words)
         shape += (shape.empty() ? "" : " ") + each;
     return shape;
+}
+
+/// A source, and parts that the shape of its tree has.
+struct Sample
+{
+    std::string_view source;
+    std::vector<std::string_view> parts;
+};
+
+/// Checks that the shape of the tree of each source has its parts.
+inline void checkSamples(std::vector<Sample> const& samples)
+{
+    for (auto const& sample: samples)
+    {
+        CAPTURE(sample.source);
+        auto const shape = shapeOf(sample.source);
+        CAPTURE(shape);
+        for (auto const part: sample.parts)
+        {
+            CAPTURE(part);
+            CHECK(shape.contains(part));
+        }
+    }
 }
 
 } // namespace endo::frontend::testing

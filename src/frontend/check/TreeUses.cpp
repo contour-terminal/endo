@@ -164,9 +164,67 @@ bool TreeUses::type(TypeId type)
         auto const& known = _tree.types()[next];
         std::ranges::copy(typedtree::partsOf(known), std::back_inserter(left));
         auto const* const named = std::get_if<typedtree::NamedType>(&known);
-        if (named != nullptr && named->module == BuiltinModule)
-            isComplete = declare(std::string { named->name }) && isComplete;
+        if (named == nullptr || named->module == _declarations.ownModule())
+            continue;
+        // The list of types can grow while the name is in use.
+        auto const name = TypeName { .module = named->module, .name = named->name };
+        isComplete =
+            (name.module == BuiltinModule ? declare(name.name) : declareImported(name)) && isComplete;
     }
+    return isComplete;
+}
+
+typedtree::UsedFunction const* TreeUses::import(ImportRef const& target)
+{
+    if (!_imports.contains(target))
+    {
+        auto const* const module = _declarations.findModule(target.module);
+        auto const& value = module->values.at(target.name);
+        auto const known =
+            value.type.and_then([&](Scheme const& scheme) { return _declarations.typeOf(scheme); });
+        if (!known || !type(*known))
+            return nullptr;
+        auto generics = value.type->variables
+                        | std::views::transform([](auto const& limits) { return genericFrom(limits); })
+                        | std::ranges::to<std::vector>();
+        _tree.useFunction({ .target = target,
+                            .type = *known,
+                            .arity = value.arity,
+                            .generics = std::move(generics),
+                            .marks = {} });
+        _imports.insert(target);
+    }
+    return _tree.findUsedFunction(target);
+}
+
+std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
+{
+    auto const* const named = std::get_if<typedtree::NamedType>(&_tree.types()[type]);
+    auto const* const known =
+        named == nullptr || named->module != BuiltinModule ? nullptr : _catalogue.findType(named->name);
+    if (known == nullptr || known->closedBy.empty())
+        return std::nullopt;
+    return typedtree::toTarget(function(known->closedBy).target);
+}
+
+bool TreeUses::declareImported(TypeName const& name)
+{
+    auto declaration = _declarations.declarationOf(name);
+    if (!declaration)
+        return false;
+    auto types = std::vector<TypeId> {};
+    auto const add = [&](std::vector<typedtree::Field> const& fields) {
+        std::ranges::copy(fields | std::views::transform(&typedtree::Field::type), std::back_inserter(types));
+    };
+    if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration->definition))
+        add(record->fields);
+    if (auto const* const declared = std::get_if<typedtree::UnionDecl>(&declaration->definition))
+        for (auto const& each: declared->cases)
+            add(each.fields);
+    _tree.useType(*std::move(declaration));
+    auto isComplete = true;
+    for (auto const each: types)
+        isComplete = type(each) && isComplete;
     return isComplete;
 }
 

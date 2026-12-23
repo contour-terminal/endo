@@ -96,16 +96,22 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr)
     if (auto const* const target = targetOf(inner.id))
         return functionOf(inner, *target);
     auto const member = _file.members.find(inner.id);
-    if (member == _file.members.end())
+    auto const* const field = std::get_if<syntax::Field>(&inner.node);
+    if (member == _file.members.end() || field == nullptr || field->access == syntax::FieldAccess::Optional)
         // A name without a target has an error, so it stands for nothing.
         return applicationOfValue(std::holds_alternative<syntax::Name>(inner.node) ? unitAt(inner.range)
                                                                                    : lower(inner));
 
     // The value in front of the `.` is one of the arguments.
-    auto const value = lower(*std::get<syntax::Field>(inner.node).base);
-    auto result = functionOf(inner, member->second.function);
-    result.receiver = member->second.receiver;
-    result.given.push_back({ .value = value, .slot = member->second.receiver });
+    auto const value = lower(*field->base);
+    return functionOf(inner, member->second, value);
+}
+
+Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, MemberUse const& member, ExprId value)
+{
+    auto result = functionOf(expr, member.function);
+    result.receiver = member.receiver;
+    result.given.push_back({ .value = value, .slot = member.receiver });
     return result;
 }
 
@@ -162,14 +168,36 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             [&](TypeRef const& ref) {
                 if (ref.module == BuiltinModule)
                     return known(CallKind::Convert, 1);
-                if (!ref.module.empty())
-                    return unknown(not_lowered::Imports);
                 // Whether the value fulfils the condition is not checked.
                 leaveOut(typedtree::ClauseKind::Where);
                 return known(CallKind::Same, 1);
             },
-            [&](ImportRef const& /*ref*/) { return unknown(not_lowered::Imports); },
-            [&](CaseRef const& /*ref*/) { return unknown(not_lowered::Cases); },
+            [&](ImportRef const& ref) {
+                auto const* const used = _uses.import(ref);
+                if (used == nullptr)
+                    return unknown(not_lowered::LargeTypes);
+                if (used->arity == 0)
+                    return applicationOfValue(add(
+                        typedtree::ImportExpr { .target = ref, .typeArguments = typeArgumentsOf(expr.id) },
+                        type,
+                        expr.range));
+                auto result = known(CallKind::Direct, used->arity);
+                result.target = ref;
+                result.typeArguments = typeArgumentsOf(expr.id);
+                result.fixedArguments =
+                    _declarations.findModule(ref.module)->values.at(ref.name).fixedArguments;
+                return result;
+            },
+            [&](CaseRef const& ref) {
+                auto const count = _declarations.partCountOf(ref);
+                leaveOutConditionOf(resultOf(type, count == 0 ? 0 : 1), ref.name);
+                if (count == 0)
+                    return applicationOfValue(add(typedtree::CaseExpr { ref.name }, type, expr.range));
+                auto result = known(CallKind::Case, 1);
+                result.caseName = ref.name;
+                result.caseParts = count;
+                return result;
+            },
             [&](TryRef const& /*ref*/) { return unknown(not_lowered::TryToMake); },
             // Only conditions have it, and these are not lowered.
             [&](ConditionRef const& /*ref*/) { return applicationOfValue(unitAt(expr.range)); },
@@ -266,6 +294,7 @@ ExprId Lowerer::fullCall(Application const& application,
         case CallKind::Marked: break;
         case CallKind::NewRef: return add(typedtree::NewRefExpr {}, type, range, std::move(arguments));
         case CallKind::Convert: return add(typedtree::ConvertExpr {}, type, range, std::move(arguments));
+        case CallKind::Case: return makeCase(application, arguments.front(), type, range);
         case CallKind::Same:
         case CallKind::Indirect: return arguments.front();
     }
@@ -275,6 +304,30 @@ ExprId Lowerer::fullCall(Application const& application,
                type,
                range,
                std::move(arguments));
+}
+
+ExprId Lowerer::makeCase(Application const& application, ExprId argument, TypeId type, SourceRange range)
+{
+    auto const make = [&](std::vector<ExprId> parts) {
+        return add(typedtree::CaseExpr { application.caseName }, type, range, std::move(parts));
+    };
+    if (application.caseParts == 1)
+        return make({ argument });
+    // The parts of a tuple that is written there need no tuple.
+    if (std::holds_alternative<typedtree::TupleExpr>(_tree.expr(argument).kind))
+        return make(std::vector { _tree.expr(argument).children });
+    auto const tuple = _tree.expr(argument).type;
+    auto const place = _tree.expr(argument).range;
+    auto patterns = std::vector<PatternId> {};
+    auto parts = std::vector<ExprId> {};
+    for (auto const element: std::vector { typeAs<typedtree::TupleType>(tuple)->elements })
+    {
+        auto const local = newLocal(element);
+        patterns.push_back(bindingOf(local, place));
+        parts.push_back(localAt(local, place));
+    }
+    auto const pattern = addPattern(typedtree::TuplePattern {}, tuple, place, std::move(patterns));
+    return takeApart(argument, pattern, make(std::move(parts)), range);
 }
 
 ExprId Lowerer::expand(Application const& application,
@@ -336,38 +389,42 @@ std::optional<std::vector<LocalId>> Lowerer::usesOfConstant(ExprId expr) const
     auto const nothing = [] {
         return Uses { std::vector<LocalId> {} };
     };
-    return std::visit(Overloaded {
-                          [&](typedtree::IntExpr const& /*node*/) { return nothing(); },
-                          [&](typedtree::FloatExpr const& /*node*/) { return nothing(); },
-                          [&](typedtree::StringExpr const& /*node*/) { return nothing(); },
-                          [&](typedtree::BoolExpr const& /*node*/) { return nothing(); },
-                          [&](typedtree::UnitExpr const& /*node*/) { return nothing(); },
-                          [&](typedtree::BuiltinExpr const& /*node*/) { return nothing(); },
-                          [&](typedtree::TopLevelExpr const& node) {
-                              return _topLevel.at(std::to_underlying(node.target.binding)).isMutable
-                                         ? Uses {}
-                                         : nothing();
-                          },
-                          [&](typedtree::LocalExpr const& node) {
-                              return _body.locals.at(std::to_underlying(node.local)).isMutable
-                                         ? Uses {}
-                                         : Uses { std::vector { node.local } };
-                          },
-                          [&](typedtree::LambdaExpr const& node) { return Uses { node.captures }; },
-                          [&](typedtree::PartialExpr const& /*node*/) {
-                              auto all = nothing();
-                              for (auto const child: known.children)
-                              {
-                                  auto const uses = usesOfConstant(child);
-                                  if (!uses)
-                                      return Uses {};
-                                  std::ranges::copy(*uses, std::back_inserter(*all));
-                              }
-                              return all;
-                          },
-                          [&](auto const& /*node*/) { return Uses {}; },
-                      },
-                      known.kind);
+    return std::visit(
+        Overloaded {
+            [&](typedtree::IntExpr const& /*node*/) { return nothing(); },
+            [&](typedtree::FloatExpr const& /*node*/) { return nothing(); },
+            [&](typedtree::StringExpr const& /*node*/) { return nothing(); },
+            [&](typedtree::BoolExpr const& /*node*/) { return nothing(); },
+            [&](typedtree::UnitExpr const& /*node*/) { return nothing(); },
+            [&](typedtree::BuiltinExpr const& /*node*/) { return nothing(); },
+            [&](typedtree::TopLevelExpr const& node) {
+                return _topLevel.at(std::to_underlying(node.target.binding)).isMutable ? Uses {} : nothing();
+            },
+            [&](typedtree::ImportExpr const& node) {
+                // A value of another module can be mutable there.
+                return _tree.findUsedFunction(node.target)->arity == 0 ? Uses {} : nothing();
+            },
+            [&](typedtree::LocalExpr const& node) {
+                return _body.locals.at(std::to_underlying(node.local)).isMutable
+                           ? Uses {}
+                           : Uses { std::vector { node.local } };
+            },
+            [&](typedtree::CaseExpr const& /*node*/) { return known.children.empty() ? nothing() : Uses {}; },
+            [&](typedtree::LambdaExpr const& node) { return Uses { node.captures }; },
+            [&](typedtree::PartialExpr const& /*node*/) {
+                auto all = nothing();
+                for (auto const child: known.children)
+                {
+                    auto const uses = usesOfConstant(child);
+                    if (!uses)
+                        return Uses {};
+                    std::ranges::copy(*uses, std::back_inserter(*all));
+                }
+                return all;
+            },
+            [&](auto const& /*node*/) { return Uses {}; },
+        },
+        known.kind);
 }
 
 void Lowerer::noteUses(ExprId expr)

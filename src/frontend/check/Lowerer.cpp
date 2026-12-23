@@ -30,26 +30,38 @@ namespace
         { .source = syntax::ClauseKind::Decreases, .tree = typedtree::ClauseKind::Decreases },
     });
 
-    [[nodiscard]] bool hasCondition(syntax::TypeExpr const& type)
+    /// @return The types of a file as they are in its tree: those that a module declares have its name.
+    [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
+                                                  std::string const& module)
     {
-        if (std::holds_alternative<syntax::ConditionedType>(type.node))
-            return true;
-        auto found = false;
-        syntax::forEachChild(type, [&](auto const& child) {
-            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::TypeExpr>)
-                found = found || hasCondition(child);
-        });
-        return found;
+        if (module.empty())
+            return types;
+        auto result = typedtree::TypeTable {};
+        for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+        {
+            auto type = types[TypeId { index }];
+            if (auto* const named = std::get_if<typedtree::NamedType>(&type);
+                named != nullptr && named->module.empty())
+                named->module = module;
+            // Each type keeps its number, since the parts stand in front of it in both tables.
+            std::ignore = result.intern(std::move(type));
+        }
+        return result;
     }
 } // namespace
 
-Lowerer::Lowerer(TypedFile const& file, Catalogue const& catalogue, Diagnostics& diagnostics):
+Lowerer::Lowerer(TypedFile const& file,
+                 Catalogue const& catalogue,
+                 ModuleExports const& imported,
+                 Diagnostics& diagnostics):
     _file { file },
     _diagnostics { diagnostics },
+    _imported { imported },
     _tree { file.resolved.file.name, file.resolved.kind },
-    _uses { catalogue, _tree }
+    _declarations { file, imported, _tree },
+    _uses { catalogue, _declarations, _tree }
 {
-    _tree.types() = file.types;
+    _tree.types() = withModule(file.types, _declarations.ownModule());
     _unit = primitive(Primitive::Unit);
     _topLevel.resize(file.resolved.bindings.size());
     _body.frames.emplace_back();
@@ -61,8 +73,9 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     lowerTop(_file.resolved.file.statements);
     if (!_reported.empty())
         return std::nullopt;
-    _tree.setMain(
-        { .statements = std::move(_main), .notChecked = clausesOf(_body.frames.front()), .cleanup = {} });
+    _tree.setMain({ .statements = std::move(_main),
+                    .notChecked = clausesOf(_body.frames.front()),
+                    .cleanup = std::move(_cleanup) });
     return std::move(_tree);
 }
 
@@ -196,6 +209,26 @@ void Lowerer::leaveOut(syntax::Clauses const& clauses)
 {
     for (auto const& clause: clauses.conditions)
         leaveOut(syntax::findRow(ClauseRows, clause.kind, &ClauseRow::source)->tree);
+}
+
+void Lowerer::leaveOutConditionOf(TypeId type, std::string const& caseName)
+{
+    auto const* const named = typeAs<typedtree::NamedType>(type);
+    if (named != nullptr && named->module == _declarations.ownModule()
+        && (_conditions.contains({ named->name, {} }) || _conditions.contains({ named->name, caseName })))
+        leaveOut(typedtree::ClauseKind::Where);
+}
+
+bool Lowerer::hasCondition(syntax::TypeExpr const& type)
+{
+    if (std::holds_alternative<syntax::ConditionedType>(type.node))
+        return true;
+    auto found = false;
+    syntax::forEachChild(type, [&](auto const& child) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::TypeExpr>)
+            found = found || hasCondition(child);
+    });
+    return found;
 }
 
 void Lowerer::leaveOutCondition(syntax::TypePtr const& type)

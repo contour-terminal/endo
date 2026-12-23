@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -24,28 +25,6 @@ namespace
 {
 
 constexpr auto NotSupportedYet = std::string_view { "not supported yet" };
-
-/// A source, and parts that the shape of its tree has.
-struct Sample
-{
-    std::string_view source;
-    std::vector<std::string_view> parts;
-};
-
-void checkSamples(std::vector<Sample> const& samples)
-{
-    for (auto const& sample: samples)
-    {
-        CAPTURE(sample.source);
-        auto const shape = shapeOf(sample.source);
-        CAPTURE(shape);
-        for (auto const part: sample.parts)
-        {
-            CAPTURE(part);
-            CHECK(shape.contains(part));
-        }
-    }
-}
 
 /// An expression, what its names are, and the marks of its node.
 struct MarkSample
@@ -153,13 +132,43 @@ TEST_CASE("Lowering: functions of larger files of the documentation")
 TEST_CASE("Lowering: the trees of the documentation")
 {
     auto const folder = std::filesystem::path { ENDO_TYPED_TREES_DIR };
+    auto const read = [&](std::string_view name, std::string_view extension) {
+        return syntax::testing::readFile(folder / std::format("{}.{}", name, extension));
+    };
+    auto const geometry = read("Geometry", "endo");
+    CHECK(treeOf(geometry, "Geometry.endo", typedtree::FileKind::Module) == read("Geometry", "tree"));
+    auto const modules = exportsOf({ { .name = "Geometry", .source = geometry } });
     for (auto const name: std::to_array<std::string_view>({ "inc", "gcd", "fizzbuzz" }))
     {
         CAPTURE(name);
         auto const file = std::format("{}.endo", name);
-        CHECK(treeOf(syntax::testing::readFile(folder / file), file)
-              == syntax::testing::readFile(folder / std::format("{}.tree", name)));
+        CHECK(treeOf(read(name, "endo"), file, typedtree::FileKind::Script, modules) == read(name, "tree"));
     }
+
+    auto const replaced = [](std::string text, std::string_view old, std::string_view with) {
+        auto const place = text.find(old);
+        REQUIRE(place != std::string::npos);
+        return text.replace(place, old.size(), with);
+    };
+
+    // Its source was written when 'File.readLine' gave an option.
+    auto files = embeddedLibraryFiles();
+    auto const natives = std::ranges::find(files, "Natives.endoi", &LibraryFile::name);
+    REQUIRE(natives != files.end());
+    natives->content =
+        replaced(natives->content, "FileHandle -> result<option<str>, str>", "FileHandle -> option<str>");
+    auto const catalogue = Catalogue::load(files);
+    REQUIRE(catalogue);
+    CHECK(treeOf(read("cleanup", "endo"), "cleanup.endo", typedtree::FileKind::Script, {}, *catalogue)
+          == read("cleanup", "tree"));
+
+    // This one has a pattern that leaves out a field without saying so, which the language does not allow.
+    // With a `_` in the same space, one name stands one column further left.
+    CHECK(treeOf(replaced(read("shapes", "endo"), "{ x = px }", "{x = px;_}"),
+                 "shapes.endo",
+                 typedtree::FileKind::Script,
+                 modules)
+          == replaced(read("shapes", "tree"), "@28:14-28:16", "@28:13-28:15"));
 }
 
 TEST_CASE("Lowering: the marks of each operation")
@@ -449,9 +458,8 @@ TEST_CASE("Lowering: less usual programs have valid trees")
 TEST_CASE("Lowering: what is not supported yet is reported once")
 {
     auto const samples = std::to_array<std::string_view>({
-        "type P = { x: i64 }\nlet p = { x = 1 }\nlet q = { x = 2 }",
-        "let x = Some 1",
-        "let f x =\n    match x with\n    | 1 -> 2\n    | _ -> 3",
+        "let port = tryPort 1\ntype Port = i64 where self > 0\nlet a = tryPort 1\nlet b = tryPort 2",
+        "let xs = lazy 1\nlet ys = lazy 2",
     });
     for (auto const source: samples)
     {
@@ -483,7 +491,7 @@ TEST_CASE("Lowering: the trees of the corpus are valid")
         CAPTURE(program.name);
         if (result.tree)
         {
-            CHECK(mistakesOf(*result.tree).empty());
+            CHECK(mistakesOf(*result.tree) == "");
             CHECK(result.diagnostics.empty());
             ++complete;
             continue;
@@ -523,7 +531,7 @@ TEST_CASE("Lowering: long files and long lists")
             CHECK(messages(file.diagnostics).empty());
             return timeOf([&] {
                 auto diagnostics = Diagnostics { "t.endo" };
-                CHECK(lower(file.file, Catalogue::builtIn(), diagnostics));
+                CHECK(lower(file.file, Catalogue::builtIn(), {}, diagnostics));
             });
         };
         constexpr auto Count = 1000;

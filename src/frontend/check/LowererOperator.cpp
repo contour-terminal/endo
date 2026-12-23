@@ -67,7 +67,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Unary const& node, Posit
             return add(typedtree::NotExpr {}, typeOf(expr), expr.range, { lower(*node.operand) });
         case syntax::UnaryOp::Propagate: break;
     }
-    return lost(expr.range, not_lowered::Propagation);
+    return valueOrExit(lower(*node.operand), expr.range);
 }
 
 ExprId Lowerer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, Position position)
@@ -118,9 +118,21 @@ ExprId Lowerer::append(syntax::Expr const& expr, syntax::Binary const& node, Pos
     return callBuiltin("append", { element }, { left, right }, type, expr.range, position);
 }
 
-ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& /*node*/, Position /*position*/)
+ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
-    return lost(expr.range, not_lowered::Default);
+    auto const wrapped = lower(*node.left);
+    auto const type = _tree.expr(wrapped).type;
+    auto const value = newLocal(*contentOf(type, WrappedCase::Value));
+    auto const isValue = casePattern(type, WrappedCase::Value, value, expr.range);
+    auto const isOther = casePattern(type, WrappedCase::Other, {}, expr.range);
+    auto const other = lower(*node.right, position);
+    return add(typedtree::MatchExpr { {
+                   { .pattern = isValue, .guard = {}, .body = localAt(value, expr.range) },
+                   { .pattern = isOther, .guard = {}, .body = other },
+               } },
+               typeOf(expr),
+               expr.range,
+               { wrapped });
 }
 
 ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)

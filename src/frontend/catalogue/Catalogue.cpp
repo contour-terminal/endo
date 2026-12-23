@@ -22,6 +22,7 @@
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/FileKind.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/RepeatedNames.hpp>
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -39,9 +40,6 @@ namespace
 
     /// The file whose names stand for themselves.
     constexpr auto PreludeName = std::string_view { "Prelude" };
-
-    /// The module of the built-in types in the typed tree.
-    constexpr auto BuiltinModule = std::string_view { "builtin" };
 
     /// The effects that `uses` can name.
     constexpr auto Effects = std::to_array<std::string_view>({
@@ -189,6 +187,15 @@ namespace
         return literal != nullptr && std::holds_alternative<syntax::UnitLit>(literal->literal->node);
     }
 
+    /// @param file The name of a file that is written in Endo.
+    /// @return What the names in it start with; may be empty.
+    [[nodiscard]] std::string_view moduleOf(std::string_view file)
+    {
+        if (file.ends_with(EndoExtension))
+            file.remove_suffix(EndoExtension.size());
+        return file == PreludeName ? std::string_view {} : file;
+    }
+
     /// Joins parts with dots, leaving out an empty prefix.
     [[nodiscard]] std::string qualified(std::string_view prefix, std::string_view name)
     {
@@ -200,6 +207,9 @@ namespace
 class Catalogue::Loader
 {
   public:
+    /// @param limits See Catalogue::load(); must outlive this object.
+    explicit Loader(FunctionLimits const& limits): _limits { limits } {}
+
     [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(std::span<LibraryFile const> files)
     {
         auto sources = std::vector<Source> {};
@@ -390,11 +400,7 @@ class Catalogue::Loader
             source.natives = syntax::parseNatives(file.content, file.name, source.diagnostics);
             return source;
         }
-        auto name = std::string_view { file.name };
-        if (name.ends_with(EndoExtension))
-            name.remove_suffix(EndoExtension.size());
-        if (name != PreludeName)
-            source.module = name;
+        source.module = moduleOf(file.name);
         source.statements = syntax::parse(file.content, file.name, source.diagnostics).statements;
         reportRepeatedNames(source.statements, source.diagnostics);
         return source;
@@ -642,6 +648,8 @@ class Catalogue::Loader
             takeName(source, binding.target->range, fullName);
             return;
         }
+        if (auto const limits = _limits.find(fullName); limits != _limits.end())
+            scheme.variables = limits->second;
         addFunction(source,
                     binding.target->range,
                     { .name = std::move(fullName),
@@ -672,7 +680,7 @@ class Catalogue::Loader
         auto type = statedType(signature, source, binding.type, binding.target->range, name);
         for (auto const parameter: parameters | std::views::reverse)
             type = signature.function(parameter, type);
-        // Inference finds the limits, from the body.
+        // The limits follow from the body.
         auto limits = std::vector<std::vector<TypeLimit>>(signature.variables().size());
         return std::move(signature).scheme(type, std::move(limits));
     }
@@ -707,21 +715,26 @@ class Catalogue::Loader
         syntax::TypeDecl const* declaration; ///< The declaration.
     };
 
+    FunctionLimits const& _limits;
     Catalogue _catalogue;
     std::vector<PendingType> _pending;
     std::set<std::string, std::less<>> _names; ///< The names of all functions, also of the private ones.
 };
 
-std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files)
+std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files,
+                                                                  FunctionLimits const& limits)
 {
-    return Loader {}.load(files);
+    return Loader { limits }.load(files);
+}
+
+std::string libraryNameOf(std::string_view file, std::string_view name)
+{
+    return qualified(moduleOf(file), name);
 }
 
 Catalogue const& Catalogue::builtIn()
 {
-    // The files are a part of the program and tested, so an error in them is one of the programmer.
-    static auto const catalogue = load(embeddedLibraryFiles()).value();
-    return catalogue;
+    return builtInLibrary().catalogue;
 }
 
 CatalogueFunction const* Catalogue::findFunction(std::string_view name) const

@@ -38,7 +38,8 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
                       syntax::Expr const* last,
                       SourceRange range,
                       TypeId type,
-                      Position position)
+                      Position position,
+                      std::vector<typedtree::LocalCleanup> cleanup)
 {
     if (last == nullptr && !statements.empty())
         if (auto const* const expr = std::get_if<syntax::ExprStmt>(&statements.back()->node))
@@ -47,7 +48,14 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
             statements = statements.first(statements.size() - 1);
         }
 
-    auto open = OpenBlock {};
+    // A call is no tail call if something is closed after it.
+    auto const isUse = [](syntax::StmtPtr const& statement) {
+        auto const* const let = std::get_if<syntax::Let>(&statement->node);
+        return let != nullptr && let->kind == syntax::LetKind::Use;
+    };
+    if (!cleanup.empty() || std::ranges::any_of(statements, isUse))
+        position = Position::Inner;
+    auto open = OpenBlock { .statements = {}, .groups = {}, .cleanup = std::move(cleanup) };
     for (auto const& statement: statements)
     {
         open.statements.emplace_back();
@@ -72,9 +80,32 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
     };
     if (all.empty() || isDefinition(all.back()))
         all.push_back(unitAt(range));
-    if (all.size() == 1)
+    if (all.size() == 1 && open.cleanup.empty())
         return all.front();
-    return add(typedtree::BlockExpr {}, type, range, std::move(all));
+    return add(typedtree::BlockExpr { std::move(open.cleanup) }, type, range, std::move(all));
+}
+
+ExprId Lowerer::closing(syntax::Expr const& expr,
+                        std::vector<typedtree::LocalCleanup> cleanup,
+                        Position position)
+{
+    if (cleanup.empty())
+        return lower(expr, position);
+    auto const* const statements = std::get_if<syntax::Block>(&expr.node);
+    return statements == nullptr
+               ? block({}, &expr, expr.range, typeOf(expr), position, std::move(cleanup))
+               : block(
+                     statements->statements, nullptr, expr.range, typeOf(expr), position, std::move(cleanup));
+}
+
+std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern)
+{
+    auto result = std::vector<typedtree::LocalCleanup> {};
+    for (auto const* const name: namesOf(pattern))
+        if (auto const close = _uses.closingFunctionOf(typeOf(name->id)))
+            result.push_back(
+                { .local = _body.names.at(std::get<LocalRef>(*targetOf(name->id)).local), .close = *close });
+    return result;
 }
 
 void Lowerer::local(syntax::Stmt const& statement, syntax::ExprStmt const& node, OpenBlock& block)
@@ -93,11 +124,6 @@ void Lowerer::local(syntax::Stmt const& statement, syntax::ExprStmt const& node,
 
 void Lowerer::local(syntax::Stmt const& statement, syntax::Let const& let, OpenBlock& block)
 {
-    if (let.kind == syntax::LetKind::Use)
-    {
-        notSupported(statement.range, not_lowered::Use);
-        return;
-    }
     auto const all = std::span { let.bindings };
     if (let.recursion == syntax::Recursion::Recursive)
     {
@@ -116,7 +142,13 @@ void Lowerer::local(syntax::Stmt const& statement, syntax::Let const& let, OpenB
             block.statements.emplace_back();
         auto const range = all.size() == 1 ? statement.range : all[index].range;
         if (!deferGeneric(all.subspan(index, 1), range, let.recursion, block))
-            letValue(let, all[index], range, block);
+        {
+            auto const local = letValue(let, all[index], range, block);
+            if (let.kind != syntax::LetKind::Use)
+                continue;
+            if (auto const close = _uses.closingFunctionOf(_body.locals.at(std::to_underlying(local)).type))
+                block.cleanup.push_back({ .local = local, .close = *close });
+        }
     }
 }
 
@@ -140,17 +172,16 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
     return lower(*binding.body);
 }
 
-void Lowerer::letValue(syntax::Let const& let,
-                       syntax::Binding const& binding,
-                       SourceRange range,
-                       OpenBlock& block)
+LocalId Lowerer::letValue(syntax::Let const& let,
+                          syntax::Binding const& binding,
+                          SourceRange range,
+                          OpenBlock& block)
 {
     auto const isMutable = let.kind == syntax::LetKind::Mutable;
     auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node);
     if (name == nullptr)
     {
-        letParts(let, binding, range, block);
-        return;
+        return letParts(let, binding, range, block);
     }
     auto const value = rightSide(binding);
     auto const local = bindDefinition(binding, isMutable);
@@ -158,43 +189,40 @@ void Lowerer::letValue(syntax::Let const& let,
                   _unit,
                   range,
                   { value }));
+    return local;
 }
 
-void Lowerer::letParts(syntax::Let const& let,
-                       syntax::Binding const& binding,
-                       SourceRange range,
-                       OpenBlock& block)
+LocalId Lowerer::letParts(syntax::Let const& let,
+                          syntax::Binding const& binding,
+                          SourceRange range,
+                          OpenBlock& block)
 {
     auto const value = rightSide(binding);
     auto const whole = newLocal(_tree.expr(value).type);
     block.add(add(typedtree::LetExpr { .local = whole, .name = {} }, _unit, range, { value }));
 
-    auto found = std::vector<syntax::Pattern const*> {};
-    syntax::forEachName(*binding.target, [&](syntax::Pattern const& name) { found.push_back(&name); });
+    auto const found = namesOf(*binding.target);
     if (found.size() > MaxPartNames)
     {
         notSupported(binding.target->range, not_lowered::LargePatterns);
-        return;
+        return whole;
     }
-    if (found.empty() && hasNames(*binding.target))
-        std::ignore = pattern(*binding.target); // It reports what is not supported.
     auto const isMutable = let.kind == syntax::LetKind::Mutable;
     for (auto const* const name: found)
     {
-        auto names = PatternNames { .areCopies = true, .only = name->id, .copies = {} };
+        auto const& text = std::get<syntax::NamePattern>(name->node).name;
+        auto names = PatternNames { .areCopies = true, .only = text, .copies = {}, .locals = {} };
         auto const parts = pattern(*binding.target, names);
-        if (names.copies.empty())
-            return; // The pattern is not supported.
         auto const part = localAt(names.copies.front().second, name->range);
         auto const content =
             takeApart(localAt(whole, binding.target->range), parts, part, binding.target->range);
-        block.add(add(typedtree::LetExpr { .local = bindName(*name, isMutable),
-                                           .name = std::get<syntax::NamePattern>(name->node).name,
-                                           .isMutable = isMutable },
-                      _unit,
-                      name->range,
-                      { content }));
+        block.add(add(
+            typedtree::LetExpr { .local = bindName(*name, isMutable), .name = text, .isMutable = isMutable },
+            _unit,
+            name->range,
+            { content }));
     }
+    return whole;
 }
 
 ExprId Lowerer::letRec(std::span<syntax::Binding const> bindings,
@@ -393,6 +421,11 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Continue const&
     return add(typedtree::ContinueExpr {}, _unit, statement.range);
 }
 
+std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::ImportStmt const& /*node*/)
+{
+    return std::nullopt; // See useModule().
+}
+
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::OpenStmt const& /*node*/)
 {
     return std::nullopt;
@@ -410,16 +443,9 @@ std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Ass
     return std::nullopt;
 }
 
-std::nullopt_t Lowerer::statement(syntax::Stmt const& statement, syntax::TypeDecl const& type)
+std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& /*type*/)
 {
-    std::visit(
-        [&]<typename Definition>(Definition const& /*definition*/) {
-            // Another name for a type leaves nothing: the types of the file do not mention it.
-            if constexpr (NotLowered<Definition>)
-                notSupported(statement.range, NotLoweredName<Definition>);
-        },
-        type.definition);
-    return std::nullopt;
+    return std::nullopt; // See declareType().
 }
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& /*node*/)
