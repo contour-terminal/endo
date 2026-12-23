@@ -499,7 +499,7 @@ struct Machine
     }
 
     Surroundings surroundings;
-    runtime::testing::TestLibrary system;
+    runtime::testing::TestLibrary system { &commands::testing::nativeProcesses() };
     TestHost host;
     bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
@@ -1189,6 +1189,21 @@ ExprId runProgram(Program& program, std::vector<std::string> const& arguments)
     return program.let(2, command);
 }
 
+/// Runs `endo-test-program` with `exec` and binds the result to a local.
+ExprId execProgram(Program& program, uint32_t local, TypeId error, std::vector<std::string> const& arguments)
+{
+    auto const texts = program.list(program.str);
+    auto const result = program.result(program.unit, error);
+    auto elements = std::vector<ExprId> {};
+    for (auto const& argument: arguments)
+        elements.push_back(program.text(argument));
+    auto const exec = program.use("exec", program.fun({ program.str, texts }, result), 2, {});
+    return program.let(
+        local,
+        program.callOf(
+            exec, result, { program.text(ENDO_TEST_PROGRAM), program.node(ListExpr {}, texts, elements) }));
+}
+
 } // namespace
 
 TEST_CASE("Trees.kept_functions")
@@ -1247,6 +1262,17 @@ TEST_CASE("Trees.kept_functions")
                    .errors = {},
                    .interrupts = {},
                    .limit = Short },
+             Row { .name = "exec",
+                   .build =
+                       [](Program& p) {
+                           auto const error = p.error();
+                           return std::vector { execProgram(p, 2, error, { "both" }),
+                                                execProgram(p, 3, error, { "wait", "30000" }) };
+                       },
+                   .ending = "limit reached",
+                   .errors = "errors\n",
+                   .interrupts = {},
+                   .limit = std::chrono::seconds { 2 } },
              Row { .name = "Ctrl-C in a loop",
                    .build = [](Program& p) { return std::vector { endlessLoop(p) }; },
                    .ending = "cancelled",
@@ -1261,6 +1287,7 @@ TEST_CASE("Trees.kept_functions")
     {
         INFO(setup.name << ": " << name);
         machine.reset();
+        machine.system.files.addExecutable(ENDO_TEST_PROGRAM);
         keepFunction(*machine.session, build);
         machine.host.reset(interrupts);
         auto const start = std::chrono::steady_clock::now();

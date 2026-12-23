@@ -182,7 +182,10 @@ class Session
     /// running a program: it can end in all the same ways, and the same must not be done while it runs.
     ///
     /// Nobody watches such a function, so nothing that it or its commands print gets out, and they have no
-    /// input and no job control. Ctrl-C ends it together with all programs that it has started.
+    /// input and no job control. Ctrl-C ends it together with all programs that it has started. If it is
+    /// stopped without its cleanup, the files that it has opened are closed, but no others.
+    ///
+    /// It may change the shell like any program: `cd`, `Env.set` and `clip` work.
     /// @tparam Result What it returns: a type that Values.hpp can read.
     /// @param function The function, of this session.
     /// @param limit How long it may take. Then it ends as after Ctrl-C, but with LimitReached, and its

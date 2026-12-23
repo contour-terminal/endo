@@ -304,7 +304,9 @@ struct Session::State
     [[nodiscard]] std::expected<void, std::string> resetRuntime();
 
     /// Makes the runtime module usable again after a call that failed, and says how that ended.
-    [[nodiscard]] std::expected<Ending, std::string> recoverFrom(api::CallError const& error);
+    /// @param firstFile Files with this number or a larger one are closed.
+    [[nodiscard]] std::expected<Ending, std::string> recoverFrom(api::CallError const& error,
+                                                                 natives::Files::Handle firstFile = 0);
 };
 
 std::expected<std::unique_ptr<Session::State>, std::string> Session::State::create(
@@ -580,6 +582,8 @@ std::expected<Ending, std::string> Session::State::callKept(
     auto const running = Setting { isRunning };
     if (auto const ready = prepare(limit); !ready)
         return std::unexpected { ready.error() };
+    // What was opened at the prompt has nothing to do with this call.
+    auto const firstFile = hostSide->library ? hostSide->library->files.nextHandle() : 0;
 
     auto const scope = api::RootScope { *store };
     try
@@ -595,7 +599,7 @@ std::expected<Ending, std::string> Session::State::callKept(
                         std::array { api::Value { function }, api::Value { makeBytes(*store, arguments) } },
                         results);
         if (!called)
-            return recoverFrom(called.error());
+            return recoverFrom(called.error(), firstFile);
         auto const number = [&](std::size_t index) {
             return static_cast<int32_t>(std::get<api::I32>(results.at(index)).bits);
         };
@@ -653,11 +657,12 @@ std::expected<void, std::string> Session::State::resetRuntime()
     return {};
 }
 
-std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error)
+std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error,
+                                                               natives::Files::Handle firstFile)
 {
     // No cleanup has run, so nobody else closes them.
     if (hostSide->library)
-        CloseFiles {}(hostSide->library.get());
+        hostSide->library->files.closeFrom(firstFile);
     if (auto const ready = resetRuntime(); !ready)
         return std::unexpected { ready.error() };
 

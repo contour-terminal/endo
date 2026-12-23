@@ -744,8 +744,27 @@ TEST_CASE("Library.open_files_live_on_in_a_session")
     CHECK(machine.run(reading) == "completed");
     CHECK(machine.host.output == "Ok Some \"one\"\n");
 
-    // After a trap no cleanup has run, so they are closed. The first file has the number 1.
+    // A kept function that traps closes only the file that it has opened itself, which has the number 2.
+    auto keeping = Program {};
+    auto const large = keeping.of("repeat", { keeping.integer("1099511627776"), keeping.text("a") });
+    auto const failing = keeping.lambda(
+        { Program::param(0, keeping.list(keeping.str)), Program::param(1, keeping.str) },
+        keeping.block({ keeping.let(2, keeping.of("File.open", { keeping.text("file"), keeping.text("r") })),
+                        keeping.let(3, large),
+                        keeping.listOf(keeping.typeOf("Completion"), {}) }));
+    keeping.statements = { keeping.of("Completion.register", { keeping.text("fails"), failing }) };
+    REQUIRE(machine.run(keeping) == "completed");
+    auto const trapped =
+        machine.session.call<std::vector<natives::Completion>>(*machine.session.completer("fails"),
+                                                               std::chrono::seconds { 10 },
+                                                               std::vector<std::string> {},
+                                                               std::string {});
+    REQUIRE(trapped.has_value());
+    CHECK(text(trapped->ending) == "out of memory");
     CHECK(machine.system.library.files.readLine(1));
+    CHECK_FALSE(machine.system.library.files.readLine(2));
+
+    // After any other program that traps, all are closed.
     auto trapping = Program {};
     trapping.print(trapping.of("repeat", { trapping.integer("1099511627776"), trapping.text("a") }));
     REQUIRE(machine.run(trapping) == "out of memory");
