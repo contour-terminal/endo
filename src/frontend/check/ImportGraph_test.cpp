@@ -357,6 +357,38 @@ TEST_CASE("ImportGraph: modules around links", "[frontend][modules]")
         CHECK(orderOf(program) == "Text Real");
         CHECK(importsOf(program, program.graph.imports) == "Link=Real Real=Real Text=Text");
     }
+    SECTION("a file next to a link does not replace the one next to the real file")
+    {
+        auto const program =
+            load(LinkedFileSystem { { { .path = "/proj/deploy.endo", .content = "import Tools" },
+                                      { .path = "/proj/Tools.endo", .content = "let right = 1" },
+                                      { .path = "/bin/Tools.endo", .content = "let wrong = 1" } },
+                                    { { .path = "/bin/deploy", .target = "/proj/deploy.endo" } } },
+                 "/bin/deploy");
+        CHECK(reported(program).empty());
+        CHECK(orderOf(program) == "Tools");
+        CHECK(program.graph.modules.at(0).source == "let right = 1");
+    }
+    SECTION("a linked module uses its real neighbour, whatever the order of the imports")
+    {
+        for (auto const* const source: { "import Link\nimport Text", "import Text\nimport Link" })
+        {
+            INFO(source);
+            auto const program =
+                load(LinkedFileSystem { { { .path = "/p/a.endo", .content = source },
+                                          { .path = "/p/Text.endo", .content = "let near = 1" },
+                                          { .path = "/p/Sub/Real.endo", .content = "import Text" },
+                                          { .path = "/p/Sub/Text.endo", .content = "let real = 1" } },
+                                        { { .path = "/p/Link.endo", .target = "/p/Sub/Real.endo" } } },
+                     "/p/a.endo");
+            CHECK(reported(program).empty());
+            auto const& modules = program.graph.modules;
+            REQUIRE(modules.size() == 3);
+            CHECK(modules.at(program.graph.imports.at("Text")).source == "let near = 1");
+            auto const& link = modules.at(program.graph.imports.at("Link"));
+            CHECK(modules.at(link.imports.at("Text")).source == "let real = 1");
+        }
+    }
     SECTION("the neighbours of a linked module do not take a name")
     {
         // The two Text.endo are different files. Which one comes first makes no difference.
