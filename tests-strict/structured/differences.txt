@@ -1,0 +1,17 @@
+ls_drop_1: strings in a list print with quotes
+ls_filter_and_map: strings in a list print with quotes
+ls_filter_bool_field_isDir: strings in a list print with quotes
+ls_filter_by_mtime_month: strings in a list print with quotes
+ls_filter_executable: strings in a list print with quotes
+ls_filter_sortBy_map: strings in a list print with quotes
+ls_map_name: strings in a list print with quotes
+ls_pipeline_with_let: strings in a list print with quotes
+ls_reverse: strings in a list print with quotes
+ls_size_compare: strings in a list print with quotes
+ls_sortBy_size: strings in a list print with quotes
+ls_take_2: strings in a list print with quotes
+ps_filter_and_map: strings in a list print with quotes
+ps_filter_reverse_map: strings in a list print with quotes
+ps_filter_sortBy_map: strings in a list print with quotes
+ps_map_command: strings in a list print with quotes
+ps_map_users: strings in a list print with quotes

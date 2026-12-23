@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: drop first process, map to pids
+# expect: [42; 100]
+# mode: check
+
+uses console, env
+
+print (ps () |> drop 1 |> map (_.pid))

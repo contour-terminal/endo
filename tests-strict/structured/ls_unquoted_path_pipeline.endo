@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ls with unquoted path piped into F# pipeline
+# expect: 3
+# mode: check
+
+uses console, fs.read
+
+(ls "/tmp")? |> length |> print

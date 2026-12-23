@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Map to extract commands
+# expect: ["/sbin/init"; "firefox"; "vim"]
+# mode: check
+
+uses console, env
+
+let cmds = ps () |> map (_.command)
+
+print cmds

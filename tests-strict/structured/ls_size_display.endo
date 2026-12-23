@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Display formatted Size values from ls
+# expect: [4 KB; 42 B; 256 B]
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> map (_.size))

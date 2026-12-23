@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ls with quoted string path should route through F# path
+# expect-nonempty
+# mode: check
+
+uses console, fs.read
+
+println ((ls ".")?)

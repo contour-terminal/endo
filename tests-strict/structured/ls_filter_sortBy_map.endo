@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 3-stage pipeline: filter size > 0, sortBy size, map to name
+# expect: ["hello.txt"; "script.sh"; "docs"]
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> filter (_.size > 0B)
+    |> sortBy (_.size)
+    |> map (_.name))

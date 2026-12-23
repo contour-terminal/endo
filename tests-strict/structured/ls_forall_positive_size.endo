@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: all sizes are > 0
+# expect: true
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> forall (_.size > 0B))

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Extract isDir from first element (docs is a directory)
+# expect: true
+# mode: check
+
+uses console, fs.read
+
+match head (ls ".")? with
+| Some f -> print f.isDir
+| None -> print "empty"

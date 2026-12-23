@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: toText as a direct call
+# mode: check
+
+uses console, env
+
+let r = toText (ps ())
+
+print r
