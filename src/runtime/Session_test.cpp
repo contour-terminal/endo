@@ -204,10 +204,9 @@ SessionOptions eachWay()
 /// A session; skips the test where its engine cannot run on this machine.
 Session createOrSkip(SessionOptions const& options, Host& host)
 {
-    auto engine = api::Engine { testing::configFor(options.engine == EngineKind::Compiled
-                                                       ? api::ExecutionEngine::Compiled
-                                                       : api::ExecutionEngine::Interpreter) };
-    std::ignore = testing::loadOrSkip(engine, runtimeModule());
+    std::ignore =
+        testing::runtimeOrSkip(options.engine == EngineKind::Compiled ? api::ExecutionEngine::Compiled
+                                                                      : api::ExecutionEngine::Interpreter);
 
     auto session = Session::create(options, host);
     INFO((session ? std::string {} : session.error()));
@@ -231,6 +230,7 @@ std::string text(std::expected<Ending, std::string> const& ending)
                                                  failure.range.endLine,
                                                  failure.range.endColumn);
                           },
+                          [](RuntimeFailure const& failure) { return "failure: " + failure.message; },
                           [](Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](Cancelled const&) { return std::string { "cancelled" }; },
                           [](Abandoned const& abandoned) { return "abandoned: " + abandoned.reason; },

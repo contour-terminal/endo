@@ -1,0 +1,21 @@
+; The result of a function that ends with concat.
+; expect: x!
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 (fun 0 0))
+    (2 unit)
+    (3 (fun 0 1))
+    (4 (var 0))
+    (5 (fun 4 2)))
+  (uses
+    (builtin "concat" (type 3) (arity 2) (generics))
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (function 0 "f" (type 1) (arity 1) (generics) (params (0 "s" 0)) (captures) (notChecked)
+    (callDirect (builtin "concat") 0 @3:1-3:9 tail (typeArgs)
+      (local 0 0 @1:1-1:9)
+      (string "!" 0 @2:1-2:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @6:1-6:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @5:1-5:9 (typeArgs)
+        (string "x" 0 @4:1-4:9)))))

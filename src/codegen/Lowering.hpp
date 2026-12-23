@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <map>
@@ -16,8 +17,12 @@
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
+#include <codegen/Countdown.hpp>
+#include <codegen/Exits.hpp>
 #include <codegen/FunctionBuilder.hpp>
+#include <codegen/FunctionValues.hpp>
 #include <codegen/ModuleBuilder.hpp>
+#include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
 #include <codegen/RuntimeTypes.hpp>
 #include <typedtree/Tree.hpp>
@@ -31,6 +36,10 @@
 ///
 /// To compile a built-in in place, give it the home InPlace in Builtins.cpp, write a LowerFunction for its
 /// call and add a BuiltinRule to the table of the group, such as numberBuiltins().
+///
+/// Code that calls, throws or returns goes through Lowering::call() and Lowering::fail(), or through
+/// Lowering::countdown() where neither fits: a loop around it may hold the countdown to the next question for
+/// Ctrl-C in a local.
 
 namespace endo::codegen
 {
@@ -45,13 +54,46 @@ using Lowered = std::expected<void, CompileError>;
 [[nodiscard]] std::unexpected<CompileError> notSupported(
     std::string_view what, std::optional<typedtree::SourceRange> range = std::nullopt);
 
+/// Refuses a function or file if checks of clauses are missing from the tree.
+/// @param what The function or file, for the message.
+/// @param clauses The clauses.
+/// @param range The place of the function, if there is one.
+/// @return Nothing, or the error.
+[[nodiscard]] Lowered requireChecked(std::string_view what,
+                                     std::span<typedtree::ClauseKind const> clauses,
+                                     std::optional<typedtree::SourceRange> range);
+
+/// Pushes the value that a WebAssembly local of a type starts with.
+/// @param code The code under construction.
+/// @param type The type; no reference that cannot be null.
+void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type);
+
+class ModuleContext;
+
 /// A function that generated code can call directly.
 struct CallTarget
 {
-    FunctionRef function;                   ///< The function.
+    FunctionRef function {};                ///< The function.
     std::vector<Representation> parameters; ///< What it takes. Those of layout Nothing are not passed.
     Representation result;                  ///< What it returns.
 };
+
+/// The WebAssembly type of a function.
+/// @param parameters What it takes.
+/// @param result What it returns.
+/// @return The type.
+[[nodiscard]] wasm::FuncType signatureOf(std::span<Representation const> parameters,
+                                         Representation const& result);
+
+/// How a function that another module or the runtime module implements is called.
+/// @param module The module under construction.
+/// @param used The function, as the tree lists it.
+/// @return What it takes and returns, still without the function; or the error that a type is not supported
+///         yet.
+[[nodiscard]] std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
+                                                                  typedtree::UsedFunction const& used);
+
+class LocalStorage;
 
 /// The module under construction, with what all its functions share.
 class ModuleContext
@@ -110,6 +152,33 @@ class ModuleContext
     /// @return The function in the module.
     [[nodiscard]] CallTarget const& function(typedtree::BindingId binding) const;
 
+    /// Adds the global of a top-level value, which starts as zero or null. The validator makes sure that
+    /// nobody reads it before its `initTopLevel` has run.
+    /// @param binding The value in the tree.
+    /// @param representation How it looks.
+    void declareValue(typedtree::BindingId binding, Representation const& representation);
+
+    /// @param binding A top-level value given to declareValue().
+    /// @return Where it lives.
+    [[nodiscard]] LocalStorage const& value(typedtree::BindingId binding) const;
+
+    /// Finds the bytes of a string literal, which equal literals share.
+    /// @param text The literal.
+    /// @return The data segment that holds it and nothing else.
+    [[nodiscard]] DataRef literalData(std::string const& text);
+
+    /// Finds the global that keeps the string of a literal once it was made, for all equal literals. It
+    /// starts as null.
+    /// @param text The literal.
+    /// @return The global, a `(ref null $string)`.
+    [[nodiscard]] GlobalRef literalGlobal(std::string const& text);
+
+    /// @return The descriptors of the module.
+    [[nodiscard]] Objects& objects() noexcept { return _objects; }
+
+    /// @return The function values of the module that capture nothing.
+    [[nodiscard]] FunctionValues& functionValues() noexcept { return _functionValues; }
+
   private:
     /// The references looked up so far, by name.
     template <typename Reference>
@@ -124,6 +193,11 @@ class ModuleContext
     Known<GlobalRef> _globals;
     Known<TagRef> _tags;
     std::map<typedtree::BindingId, CallTarget> _declared;
+    std::map<typedtree::BindingId, LocalStorage> _values;
+    Known<DataRef> _literalData;
+    Known<GlobalRef> _literalGlobals;
+    Objects _objects;
+    FunctionValues _functionValues;
 };
 
 /// Where a local or a top-level value of the source lives. All lowering reads and writes through this, so
@@ -158,9 +232,17 @@ class LocalStorage
     /// @return The representation.
     [[nodiscard]] Representation const& representation() const noexcept { return _representation; }
 
+    /// The global it lives in.
+    /// @return The global; nothing if it lives elsewhere or nowhere.
+    [[nodiscard]] std::optional<GlobalRef> global() const noexcept;
+
     /// Pushes the value.
     /// @param code The function under construction.
     void read(FunctionBuilder& code) const;
+
+    /// Pushes whether a global was written yet, as an `i32`.
+    /// @param code The function under construction.
+    void readIsSet(FunctionBuilder& code) const;
 
     /// Sets the value.
     /// @param code The function under construction.
@@ -173,6 +255,27 @@ class LocalStorage
     Representation _representation;
 };
 
+/// Where `break` and `continue` go.
+struct LoopLabels
+{
+    Label end;  ///< Behind the loop.
+    Label next; ///< Where the next iteration starts.
+};
+
+/// The same, with the cleanup on the way.
+struct LoopTargets
+{
+    JumpTarget end;  ///< Behind the loop.
+    JumpTarget next; ///< Where the next iteration starts.
+};
+
+/// What the body of a function is in the source.
+enum class BodyKind : uint8_t
+{
+    Function, ///< The body of a function or a lambda, or code that the compiler invented.
+    Main,     ///< The top-level statements.
+};
+
 /// Compiles the body of one function. A lowered expression leaves its value on the operand stack, in the
 /// representation of its type.
 class Lowering
@@ -182,7 +285,11 @@ class Lowering
     /// @param module The module under construction.
     /// @param code The function under construction.
     /// @param result What the function returns.
-    Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept;
+    /// @param kind What the body is.
+    Lowering(ModuleContext& module,
+             FunctionBuilder& code,
+             Representation const& result,
+             BodyKind kind = BodyKind::Function) noexcept;
 
     /// @return The module under construction.
     [[nodiscard]] ModuleContext& module() noexcept { return _module; }
@@ -193,14 +300,27 @@ class Lowering
     /// @return What the function returns.
     [[nodiscard]] Representation const& result() const noexcept { return _result; }
 
-    /// @param id An expression of the tree.
-    /// @return The expression.
-    [[nodiscard]] typedtree::Expr const& expr(typedtree::ExprId id) const { return _module.tree().expr(id); }
+    /// @return What the body is.
+    [[nodiscard]] BodyKind kind() const noexcept { return _kind; }
+
+    /// @param id An expression of the tree, or one made by invent().
+    /// @return The expression. Valid as long as this object.
+    [[nodiscard]] typedtree::Expr const& expr(typedtree::ExprId id) const;
+
+    /// Makes an expression that the tree does not have, to write its code with the rules for those it has.
+    /// @param expr The expression. The validator does not see it, so it has to obey all rules.
+    /// @return Its id, which only this object knows.
+    [[nodiscard]] typedtree::ExprId invent(typedtree::Expr expr);
 
     /// Writes the code of an expression.
     /// @param id The expression.
     /// @return Nothing, or why it cannot be compiled.
     [[nodiscard]] Lowered lower(typedtree::ExprId id);
+
+    /// Writes the code of an expression that need not be one of the tree.
+    /// @param node The expression.
+    /// @return Nothing, or why it cannot be compiled.
+    [[nodiscard]] Lowered lower(typedtree::Expr const& node);
 
     /// Writes the code of several expressions, in their order.
     /// @param ids The expressions.
@@ -218,9 +338,47 @@ class Lowering
     /// @param storage Where it lives.
     void bind(typedtree::LocalId local, LocalStorage const& storage);
 
+    /// Adds a local of the source to the function and makes it known. One that bind() has given a place, such
+    /// as in the frame of a sequence, keeps it.
+    /// @param local The local.
+    /// @param name Its name; empty for one that the checker invented.
+    /// @param representation How its values look.
+    /// @return Where it lives. It has to be written before it is read.
+    LocalStorage const& declareLocal(typedtree::LocalId local,
+                                     std::string_view name,
+                                     Representation const& representation);
+
     /// @param local A local given to bind().
     /// @return Where it lives.
     [[nodiscard]] LocalStorage const& storageOf(typedtree::LocalId local) const;
+
+    /// The countdown to the next question for Ctrl-C. Everything that calls or leaves goes through it.
+    /// @return It.
+    [[nodiscard]] Countdown& countdown() noexcept { return _countdown; }
+
+    /// The ways out of scopes and of the function.
+    /// @return Them.
+    [[nodiscard]] Exits& exits() noexcept { return _exits; }
+
+    /// Writes a call of a function whose arguments are on the stack.
+    /// @param function The function.
+    /// @param position Whether its result is to be returned at once.
+    void call(FunctionRef function, typedtree::CallPosition position = typedtree::CallPosition::Inner);
+
+    /// Writes the body of a loop, in which `break` and `continue` refer to that loop.
+    /// @param labels Where they go.
+    /// @param body The body.
+    /// @return Nothing, or why it cannot be compiled.
+    [[nodiscard]] Lowered lowerLoopBody(LoopLabels const& labels, typedtree::ExprId body);
+
+    /// As above, for a body that is not one expression.
+    /// @param labels Where they go.
+    /// @param writeBody Writes the body.
+    /// @return What @p writeBody returned.
+    [[nodiscard]] Lowered lowerLoopBody(LoopLabels const& labels, std::function<Lowered()> const& writeBody);
+
+    /// @return Where `break` and `continue` go at this place.
+    [[nodiscard]] LoopTargets const& innermostLoop() const;
 
     /// Finds the mark of a node that has to be checked.
     /// @param expr The node, which has to have such a mark.
@@ -251,7 +409,12 @@ class Lowering
     ModuleContext& _module;
     FunctionBuilder& _code;
     Representation _result;
+    BodyKind _kind;
+    Countdown _countdown;
+    Exits _exits;
     std::map<typedtree::LocalId, LocalStorage> _locals;
+    std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
+    std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 };
 
 /// Writes the code of one kind of node.
@@ -264,6 +427,14 @@ struct LoweringRule
     LowerFunction lower; ///< Writes its code.
 };
 
+/// The position of one kind of node in typedtree::ExprKind.
+/// @tparam Node The kind.
+template <typename Node>
+inline constexpr auto KindPosition = []<std::size_t... Positions>(std::index_sequence<Positions...>) {
+    return ((std::is_same_v<Node, std::variant_alternative_t<Positions, typedtree::ExprKind>> ? Positions : 0)
+            + ...);
+}(std::make_index_sequence<std::variant_size_v<typedtree::ExprKind>> {});
+
 /// Makes the rule for one kind of node.
 /// @tparam Node The kind, one of typedtree::ExprKind.
 /// @tparam Function Writes its code. Gets the lowering of the function, the expression and its kind.
@@ -271,12 +442,7 @@ struct LoweringRule
 template <typename Node, Lowered (*Function)(Lowering&, typedtree::Expr const&, Node const&)>
 [[nodiscard]] constexpr LoweringRule rule()
 {
-    constexpr auto Position = []<std::size_t... Positions>(std::index_sequence<Positions...>) {
-        return (
-            (std::is_same_v<Node, std::variant_alternative_t<Positions, typedtree::ExprKind>> ? Positions : 0)
-            + ...);
-    }(std::make_index_sequence<std::variant_size_v<typedtree::ExprKind>> {});
-    return { .kind = Position, .lower = [](Lowering& lowering, typedtree::Expr const& expr) {
+    return { .kind = KindPosition<Node>, .lower = [](Lowering& lowering, typedtree::Expr const& expr) {
                 return Function(lowering, expr, std::get<Node>(expr.kind));
             } };
 }
@@ -299,6 +465,67 @@ struct BuiltinRule
 [[nodiscard]] std::span<BuiltinRule const> numberBuiltins() noexcept;
 /// @return The rules for locals and control flow.
 [[nodiscard]] std::span<LoweringRule const> controlRules() noexcept;
+/// @return The rules for literals of strings.
+[[nodiscard]] std::span<LoweringRule const> stringRules() noexcept;
+/// @return The rules for built-ins that compute with strings.
+[[nodiscard]] std::span<BuiltinRule const> stringBuiltins() noexcept;
+/// Writes the arms of a `tryWith`, which are those of a `match`.
+/// @param lowering The function under construction.
+/// @param arms The arms.
+/// @param pushValue Pushes the value caught.
+/// @param result How the values of the arms look.
+/// @param done Where an arm goes with its value. Control does not get behind the arms.
+/// @return Nothing, or why they cannot be compiled.
+[[nodiscard]] Lowered lowerHandlers(Lowering& lowering,
+                                    std::span<typedtree::Arm const> arms,
+                                    std::function<void()> const& pushValue,
+                                    Representation const& result,
+                                    Label done);
+/// Closes a resource, and prints the error if there is one.
+/// @param lowering The function under construction.
+/// @param close The closing function of its type.
+/// @param resource An expression whose value is the resource.
+/// @param range The place for the code and for messages.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered closeResource(Lowering& lowering,
+                                    typedtree::Target const& close,
+                                    typedtree::ExprKind resource,
+                                    typedtree::SourceRange range);
+/// @return The rules for blocks, for cleanup and for early exits.
+[[nodiscard]] std::span<LoweringRule const> cleanupRules() noexcept;
+/// @return The rules for `match`.
+[[nodiscard]] std::span<LoweringRule const> patternRules() noexcept;
+/// Writes the body of an arm.
+using LowerBody = std::function<Lowered(typedtree::ExprId)>;
+/// Lowers a `match` whose arms may do something else than to leave their value.
+/// @param lowering The function under construction.
+/// @param expr The `match`.
+/// @param writeBody Writes the body of an arm, in the representation of the whole. If empty, that is done as
+///                  for any expression.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered lowerMatchWith(Lowering& lowering,
+                                     typedtree::Expr const& expr,
+                                     LowerBody const& writeBody);
+/// @return The rules for loops.
+[[nodiscard]] std::span<LoweringRule const> loopRules() noexcept;
+/// @return The rules for lists, tuples, records and unions.
+[[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
+/// @return The rules for built-ins that build lists.
+[[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
+/// Compares the two strings on the stack.
+/// @param lowering The function under construction.
+/// @param op How to compare them.
+void emitStringComparison(Lowering& lowering, typedtree::CompareOp op);
+/// Pushes the value of a function that has a name in the tree.
+/// @param lowering The function under construction.
+/// @param target The function.
+/// @param arguments The types of the first arguments, if some are given.
+/// @param expr The expression with the value, or with what the function becomes with the first arguments.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered pushFunctionValue(Lowering& lowering,
+                                        typedtree::Target const& target,
+                                        std::vector<typedtree::TypeId> arguments,
+                                        typedtree::Expr const& expr);
 /// @return The rules for calls and function values.
 [[nodiscard]] std::span<LoweringRule const> functionRules() noexcept;
 

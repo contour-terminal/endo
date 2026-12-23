@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <variant>
 
 #include <codegen/Lowering.hpp>
+#include <codegen/Numbers.hpp>
 
 namespace endo::codegen
 {
@@ -20,68 +22,10 @@ using wasm::Opcode;
 
 namespace
 {
-    // ---- How each number type is computed
-
-    /// What generated code computes a number type with. Integers of at most 32 bits are kept as `i32`,
-    /// extended by their sign or by zeros.
-    enum class Machine : uint8_t
-    {
-        SmallSigned,
-        SmallUnsigned,
-        I64,
-        U64,
-        F32,
-        F64,
-    };
-    constexpr auto MachineCount = std::size_t { std::to_underlying(Machine::F64) } + 1;
-
-    /// The instructions of one Machine.
-    struct MachineInfo
-    {
-        wasm::ValueType value {};            ///< The WebAssembly type.
-        std::array<Opcode, 6> comparison {}; ///< By CompareOp.
-        /// By ArithOp, as far as there is an instruction. Of integers it ignores that a result may not fit.
-        std::array<std::optional<Opcode>, 6> arithmetic {};
-        std::optional<Opcode> shiftLeft;  ///< Of integers; ignores that bits may leave the type.
-        std::optional<Opcode> shiftRight; ///< Of integers; keeps the sign of a signed one.
-    };
-
-    static_assert(std::to_underlying(CompareOp::Ge) + 1 == 6 && std::to_underlying(ArithOp::Pow) + 1 == 6);
-
     using enum Opcode;
 
     /// Where a table has no instruction.
     constexpr auto None = std::optional<Opcode> {};
-
-    /// By Machine.
-    constexpr auto Machines = std::array<MachineInfo, MachineCount> { {
-        { .value = wasm::I32,
-          .comparison = { I32Eq, I32Ne, I32LtS, I32LeS, I32GtS, I32GeS },
-          .arithmetic = { I32Add, I32Sub, I32Mul, I32DivS, I32RemS, None },
-          .shiftLeft = I32Shl,
-          .shiftRight = I32ShrS },
-        { .value = wasm::I32,
-          .comparison = { I32Eq, I32Ne, I32LtU, I32LeU, I32GtU, I32GeU },
-          .arithmetic = { I32Add, I32Sub, I32Mul, I32DivU, I32RemU, None },
-          .shiftLeft = I32Shl,
-          .shiftRight = I32ShrU },
-        { .value = wasm::I64,
-          .comparison = { I64Eq, I64Ne, I64LtS, I64LeS, I64GtS, I64GeS },
-          .arithmetic = { I64Add, I64Sub, I64Mul, I64DivS, I64RemS, None },
-          .shiftLeft = I64Shl,
-          .shiftRight = I64ShrS },
-        { .value = wasm::I64,
-          .comparison = { I64Eq, I64Ne, I64LtU, I64LeU, I64GtU, I64GeU },
-          .arithmetic = { I64Add, I64Sub, I64Mul, I64DivU, I64RemU, None },
-          .shiftLeft = I64Shl,
-          .shiftRight = I64ShrU },
-        { .value = wasm::F32,
-          .comparison = { F32Eq, F32Ne, F32Lt, F32Le, F32Gt, F32Ge },
-          .arithmetic = { F32Add, F32Sub, F32Mul, F32Div, None, None } },
-        { .value = wasm::F64,
-          .comparison = { F64Eq, F64Ne, F64Lt, F64Le, F64Gt, F64Ge },
-          .arithmetic = { F64Add, F64Sub, F64Mul, F64Div, None, None } },
-    } };
 
     /// The instruction that converts a number, by the Machine of its type and that of the new one; none if it
     /// stays as it is. A number that does not fit gives a wrong one or a trap.
@@ -94,86 +38,7 @@ namespace
         { I32TruncF64S, I32TruncF64U, I64TruncF64S, I64TruncF64U, F32DemoteF64, None },
     } };
 
-    /// A number type of a fixed size, or `bool`.
-    struct Number
-    {
-        std::string_view name; ///< Its name.
-        Machine machine;       ///< What computes it.
-        uint8_t bits;          ///< How many bits it has.
-        int64_t least;         ///< The smallest value of an integer type.
-        uint64_t most;         ///< The largest value of an integer type.
-
-        [[nodiscard]] MachineInfo const& info() const { return Machines.at(std::to_underlying(machine)); }
-
-        [[nodiscard]] bool isFloat() const { return machine == Machine::F32 || machine == Machine::F64; }
-
-        [[nodiscard]] bool isSmall() const
-        {
-            return machine == Machine::SmallSigned || machine == Machine::SmallUnsigned;
-        }
-
-        [[nodiscard]] bool isSigned() const
-        {
-            return machine == Machine::SmallSigned || machine == Machine::I64;
-        }
-    };
-
-    /// The number that a type of the tree is.
-    /// @return The number; or nothing if it is none of a fixed size.
-    std::optional<Number> numberOf(Lowering& lowering, TypeId type)
-    {
-        auto const* const primitive = std::get_if<PrimitiveType>(&lowering.module().tree().types()[type]);
-        if (primitive == nullptr)
-            return std::nullopt;
-        auto const& info = primitiveInfo(primitive->primitive);
-        auto const isWide = info.bits == 64;
-        auto const unusedBits = 64U - info.bits;
-        auto number = Number { .name = info.name, .machine = {}, .bits = info.bits, .least = 0, .most = 0 };
-        switch (info.numberClass)
-        {
-            case NumberClass::Signed:
-                number.machine = isWide ? Machine::I64 : Machine::SmallSigned;
-                number.most = std::numeric_limits<uint64_t>::max() >> (unusedBits + 1);
-                number.least = -static_cast<int64_t>(number.most) - 1;
-                return number;
-            case NumberClass::Unsigned:
-                number.machine = isWide ? Machine::U64 : Machine::SmallUnsigned;
-                number.most = std::numeric_limits<uint64_t>::max() >> unusedBits;
-                return number;
-            case NumberClass::Float: number.machine = isWide ? Machine::F64 : Machine::F32; return number;
-            case NumberClass::BigInt: return std::nullopt;
-            case NumberClass::None: break;
-        }
-        if (primitive->primitive != Primitive::Bool)
-            return std::nullopt;
-        number.machine = Machine::SmallUnsigned;
-        number.most = 1;
-        return number;
-    }
-
-    /// The number type of an operation of the tree.
-    /// @return The type; or the error that it is not supported yet.
-    std::expected<Number, CompileError> requireNumber(Lowering& lowering, TypeId type)
-    {
-        // Gives the error for a type without a representation.
-        return representationOf(lowering.module(), type).transform([&](Representation const&) {
-            auto const number = numberOf(lowering, type);
-            if (!number)
-                throw BuilderMisuse { "an operation on numbers has another type" };
-            return *number;
-        });
-    }
-
     // ---- Pieces of code
-
-    /// Pushes an integer as a value of @p number.
-    void pushInteger(FunctionBuilder& code, Number const& number, int64_t value)
-    {
-        if (number.isSmall())
-            code.constI32(static_cast<int32_t>(value));
-        else
-            code.constI64(value);
-    }
 
     /// Pushes a float as a value of @p number.
     void pushFloat(FunctionBuilder& code, Number const& number, double value)
@@ -182,12 +47,6 @@ namespace
             code.constF32(static_cast<float>(value));
         else
             code.constF64(value);
-    }
-
-    /// Compares the two values of @p number on the stack.
-    void emitComparison(FunctionBuilder& code, Number const& number, CompareOp op)
-    {
-        code.emit(number.info().comparison.at(std::to_underlying(op)));
     }
 
     /// Converts the value on the stack, which has to fit.
@@ -284,10 +143,9 @@ namespace
             return;
         }
         auto const value = number.info().value;
-        lowering.code().emit(Call,
-                             lowering.module().hostFunction(
-                                 std::format("{}_{}", op == ArithOp::Mod ? "mod" : "pow", number.name),
-                                 { .params = { value, value }, .results = { value } }));
+        lowering.call(lowering.module().hostFunction(
+            std::format("{}_{}", op == ArithOp::Mod ? "mod" : "pow", number.name),
+            { .params = { value, value }, .results = { value } }));
     }
 
     /// `add`, `sub` and `mul` of integers of at most 32 bits, checked: the exact result fits into 64 bits.
@@ -302,8 +160,7 @@ namespace
             code.emit(LocalGet, right);
             emitConversion(code, number.machine, Machine::I64);
         }
-        code.emit(
-            Machines.at(std::to_underlying(Machine::I64)).arithmetic.at(std::to_underlying(op)).value());
+        code.emit(machineInfo(Machine::I64).arithmetic.at(std::to_underlying(op)).value());
         code.emit(LocalSet, result);
         lowering.failIf(expr, MarkKind::Overflow, [&] {
             code.emit(LocalGet, result);
@@ -341,8 +198,8 @@ namespace
             if (op == ArithOp::Mul)
             {
                 operands.push(code);
-                code.emit(Call,
-                          lowering.module().runtimeFunction(std::format("mul_overflows_{}", number.name)));
+                lowering.call(
+                    lowering.module().runtimeFunction(std::format("mul_overflows_{}", number.name)));
             }
             else if (!number.isSigned())
             {
@@ -418,7 +275,7 @@ namespace
         emitConversion(code, number.machine, wide);
         code.emit(LocalGet, operands.right);
         emitConversion(code, number.machine, wide);
-        code.emit(Call, lowering.module().runtimeFunction(wide == Machine::U64 ? "pow_u64" : "pow_i64"));
+        lowering.call(lowering.module().runtimeFunction(wide == Machine::U64 ? "pow_u64" : "pow_i64"));
         auto const overflows = code.temporary(wasm::I32);
         auto const result = code.temporary(wasm::I64);
         code.emit(LocalSet, overflows);
@@ -474,6 +331,28 @@ namespace
 
     // ---- Comparison and logic
 
+    /// The answers of `order_values` in runtime.wat for which each operator holds, by CompareOp;
+    /// Eq and Ne do not use it.
+    constexpr auto OrdersThatHold = std::array { 0b000, 0b000, 0b001, 0b011, 0b100, 0b110 };
+
+    /// Compares two values of any type, which stand on the stack as GenericValue.
+    void emitGenericComparison(Lowering& lowering, CompareOp op)
+    {
+        auto& code = lowering.code();
+        if (op == CompareOp::Eq || op == CompareOp::Ne)
+        {
+            lowering.call(lowering.module().runtimeFunction("equal_values"));
+            if (op == CompareOp::Ne)
+                code.emit(I32Eqz);
+            return;
+        }
+        lowering.call(lowering.module().runtimeFunction("order_values"));
+        code.constI32(OrdersThatHold.at(std::to_underlying(op)));
+        code.emit(I32And);
+        code.constI32(0);
+        code.emit(I32Ne);
+    }
+
     Lowered lowerCompare(Lowering& lowering, Expr const& expr, CompareExpr const& compare)
     {
         auto const type = lowering.expr(expr.children.front()).type;
@@ -481,15 +360,19 @@ namespace
             .and_then([&](Representation const& representation) -> Lowered {
                 auto const number = numberOf(lowering, type);
                 auto const isUnit = representation.layout == Layout::Nothing;
-                if (!number && !isUnit)
-                    return notSupported(
-                        std::format("comparing {}", describeValues(lowering.module().tree().types()[type])));
+                auto const isString =
+                    lowering.module().tree().types()[type] == Type { PrimitiveType { Primitive::Str } };
+                // Objects and lists look the same in a generic position.
                 return lowering.lowerAll(expr.children).transform([&] {
                     if (number)
                         emitComparison(lowering.code(), *number, compare.op);
-                    else
+                    else if (isString)
+                        emitStringComparison(lowering, compare.op);
+                    else if (isUnit)
                         // There is only one value.
                         lowering.code().constI32(compare.op == CompareOp::Eq ? 1 : 0);
+                    else
+                        emitGenericComparison(lowering, compare.op);
                 });
             });
     }
@@ -610,7 +493,7 @@ namespace
     template <std::optional<Opcode> MachineInfo::* Shift>
     Lowered lowerShift(Lowering& lowering, Expr const& expr)
     {
-        return requireNumber(lowering, expr.type).and_then([&](Number const& number) {
+        return requireInteger(lowering, expr.type).and_then([&](Number const& number) {
             return lowering.lowerAll(expr.children).transform([&] {
                 auto& code = lowering.code();
                 auto const amount = code.temporary(wasm::I64);
@@ -641,6 +524,19 @@ namespace
         rule<NotExpr, lowerNot>(),         rule<ConvertExpr, lowerConvert>(),
     };
 } // namespace
+
+std::optional<uint64_t> literalBits(Number const& number, ExprKind const& kind)
+{
+    if (auto const* const integer = std::get_if<IntExpr>(&kind))
+        return static_cast<uint64_t>(number.isSigned() ? parsed<int64_t>(integer->value)
+                                                       : parsed<uint64_t>(integer->value));
+    if (auto const* const boolean = std::get_if<BoolExpr>(&kind))
+        return boolean->value ? 1 : 0;
+    if (auto const* const real = std::get_if<FloatExpr>(&kind))
+        return number.machine == Machine::F32 ? std::bit_cast<uint32_t>(static_cast<float>(real->value))
+                                              : std::bit_cast<uint64_t>(real->value);
+    return std::nullopt;
+}
 
 std::span<LoweringRule const> numberRules() noexcept
 {

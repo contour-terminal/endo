@@ -32,6 +32,8 @@ struct HostServices
     Host& host;                 ///< The session's surroundings.
     Interrupts& interrupts;     ///< The rules for Ctrl-C.
     std::string& complaint;     ///< Why a host function failed; see hostFailure().
+    /// Describes a failed check by the number of its module and of its mark there: place and kind.
+    std::function<std::string(int32_t module, int32_t mark)> const& describeFailure;
 };
 
 /// A function that programs import from the module `host`.
@@ -47,6 +49,7 @@ struct HostFunction
 ///
 /// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
+/// - `report_failure (module i32, mark i32)` prints a check that failed during cleanup to Stream::Error.
 /// - floatFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();

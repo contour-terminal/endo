@@ -1,0 +1,139 @@
+; Numbers are in it as they are, everything else as in a generic position.
+; expect: -128
+; expect: -32768
+; expect: -2147483648
+; expect: -9223372036854775808
+; expect: 255
+; expect: 65535
+; expect: 4294967295
+; expect: 18446744073709551615
+; expect: 0.1
+; expect: -0.0
+; expect: true
+; expect: ü
+; expect: ()
+; expect: 2
+; expect: 0
+; expect: 1
+(tree 3 "test.endo" script
+  (types
+    (0 i8)
+    (1 i16)
+    (2 i32)
+    (3 i64)
+    (4 u8)
+    (5 u16)
+    (6 u32)
+    (7 u64)
+    (8 f32)
+    (9 f64)
+    (10 bool)
+    (11 str)
+    (12 unit)
+    (13 (list 3))
+    (14 (list 11))
+    (15 (named "" "All"))
+    (16 (option 15))
+    (17 (var 0))
+    (18 (fun 17 17))
+    (19 (fun 17 12))
+    (20 (list 17))
+    (21 (fun 20 3))
+    (22 (list 16)))
+  (uses
+    (builtin "length" (type 21) (arity 1) (generics ()))
+    (builtin "println" (type 19) (arity 1) (generics ())))
+  (record "" "All" 0
+    (field "fi8" 0)
+    (field "fi16" 1)
+    (field "fi32" 2)
+    (field "fi64" 3)
+    (field "fu8" 4)
+    (field "fu16" 5)
+    (field "fu32" 6)
+    (field "fu64" 7)
+    (field "ff32" 8)
+    (field "ff64" 9)
+    (field "fbool" 10)
+    (field "fstr" 11)
+    (field "funit" 12)
+    (field "flist" 13)
+    (field "fnone" 14)
+    (field "fself" 16))
+  (function 0 "identity" (type 18) (arity 1) (generics ()) (params (0 "x" 17)) (captures) (notChecked)
+    (local 0 17 @1:1-1:9))
+  (main (notChecked) (cleanup)
+    (block 12 @2:1-2:9 (cleanup)
+      (let 0 "all" 12 @3:1-3:9
+        (callDirect (topLevel 0) 15 @4:1-4:9 (typeArgs 15)
+          (record ("fi8" "fi16" "fi32" "fi64" "fu8" "fu16" "fu32" "fu64" "ff32" "ff64" "fbool" "fstr" "funit" "flist" "fnone" "fself") 15 @5:1-5:9
+            (int -128 0 @6:1-6:9)
+            (int -32768 1 @7:1-7:9)
+            (int -2147483648 2 @8:1-8:9)
+            (int -9223372036854775808 3 @9:1-9:9)
+            (int 255 4 @10:1-10:9)
+            (int 65535 5 @11:1-11:9)
+            (int 4294967295 6 @12:1-12:9)
+            (int 18446744073709551615 7 @13:1-13:9)
+            (float 0.1 8 @14:1-14:9)
+            (float -0.0 9 @15:1-15:9)
+            (bool true 10 @16:1-16:9)
+            (string "ü" 11 @17:1-17:9)
+            (unit 12 @18:1-18:9)
+            (list 13 @19:1-19:9
+              (int 1 3 @20:1-20:9)
+              (int 2 3 @21:1-21:9))
+            (list 14 @22:1-22:9)
+            (case "None" 16 @23:1-23:9))))
+      (callDirect (builtin "println") 12 @24:1-24:9 (typeArgs 0)
+        (field "fi8" 0 @25:1-25:9
+          (local 0 15 @26:1-26:9)))
+      (callDirect (builtin "println") 12 @27:1-27:9 (typeArgs 1)
+        (field "fi16" 1 @28:1-28:9
+          (local 0 15 @29:1-29:9)))
+      (callDirect (builtin "println") 12 @30:1-30:9 (typeArgs 2)
+        (field "fi32" 2 @31:1-31:9
+          (local 0 15 @32:1-32:9)))
+      (callDirect (builtin "println") 12 @33:1-33:9 (typeArgs 3)
+        (field "fi64" 3 @34:1-34:9
+          (local 0 15 @35:1-35:9)))
+      (callDirect (builtin "println") 12 @36:1-36:9 (typeArgs 4)
+        (field "fu8" 4 @37:1-37:9
+          (local 0 15 @38:1-38:9)))
+      (callDirect (builtin "println") 12 @39:1-39:9 (typeArgs 5)
+        (field "fu16" 5 @40:1-40:9
+          (local 0 15 @41:1-41:9)))
+      (callDirect (builtin "println") 12 @42:1-42:9 (typeArgs 6)
+        (field "fu32" 6 @43:1-43:9
+          (local 0 15 @44:1-44:9)))
+      (callDirect (builtin "println") 12 @45:1-45:9 (typeArgs 7)
+        (field "fu64" 7 @46:1-46:9
+          (local 0 15 @47:1-47:9)))
+      (callDirect (builtin "println") 12 @48:1-48:9 (typeArgs 8)
+        (field "ff32" 8 @49:1-49:9
+          (local 0 15 @50:1-50:9)))
+      (callDirect (builtin "println") 12 @51:1-51:9 (typeArgs 9)
+        (field "ff64" 9 @52:1-52:9
+          (local 0 15 @53:1-53:9)))
+      (callDirect (builtin "println") 12 @54:1-54:9 (typeArgs 10)
+        (field "fbool" 10 @55:1-55:9
+          (local 0 15 @56:1-56:9)))
+      (callDirect (builtin "println") 12 @57:1-57:9 (typeArgs 11)
+        (field "fstr" 11 @58:1-58:9
+          (local 0 15 @59:1-59:9)))
+      (callDirect (builtin "println") 12 @60:1-60:9 (typeArgs 12)
+        (field "funit" 12 @61:1-61:9
+          (local 0 15 @62:1-62:9)))
+      (callDirect (builtin "println") 12 @63:1-63:9 (typeArgs 3)
+        (callDirect (builtin "length") 3 @64:1-64:9 (typeArgs 3)
+          (field "flist" 13 @65:1-65:9
+            (local 0 15 @66:1-66:9))))
+      (callDirect (builtin "println") 12 @67:1-67:9 (typeArgs 3)
+        (callDirect (builtin "length") 3 @68:1-68:9 (typeArgs 11)
+          (field "fnone" 14 @69:1-69:9
+            (local 0 15 @70:1-70:9))))
+      (callDirect (builtin "println") 12 @71:1-71:9 (typeArgs 3)
+        (callDirect (builtin "length") 3 @72:1-72:9 (typeArgs 16)
+          (list 22 @73:1-73:9
+            (field "fself" 16 @74:1-74:9
+              (local 0 15 @75:1-75:9))))))))

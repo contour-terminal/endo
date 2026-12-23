@@ -1,0 +1,29 @@
+; No case has to be told apart.
+; expect: c
+; expect: s
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 f64)
+    (2 unit)
+    (3 (named "" "Shape"))
+    (4 (list 3))
+    (5 (var 0))
+    (6 (fun 5 2)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (union "" "Shape" 0
+    (case "Circle" (field "name" 0) (field "radius" 1))
+    (case "Square" (field "name" 0) (field "side" 1)))
+  (main (notChecked) (cleanup)
+    (forList 0 "shape" 2 @1:1-1:9
+      (list 4 @2:1-2:9
+        (case "Circle" 3 @3:1-3:9
+          (string "c" 0 @4:1-4:9)
+          (float 1.5 1 @5:1-5:9))
+        (case "Square" 3 @6:1-6:9
+          (string "s" 0 @7:1-7:9)
+          (float 2.5 1 @8:1-8:9)))
+      (callDirect (builtin "println") 2 @9:1-9:9 (typeArgs 0)
+        (field "name" 0 @10:1-10:9
+          (local 0 3 @11:1-11:9))))))

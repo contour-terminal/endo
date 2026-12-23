@@ -1,0 +1,58 @@
+; C and G have the same struct, but the field at another place.
+; expect: 1
+; expect: 2
+; expect: 3
+; expect: 4
+; expect: 5
+; expect: 6
+; expect: 7
+(tree 3 "test.endo" script
+  (types
+    (0 i64)
+    (1 str)
+    (2 (named "" "Item"))
+    (3 (fun 2 0))
+    (4 unit)
+    (5 (list 2))
+    (6 (var 0))
+    (7 (fun 6 4)))
+  (uses
+    (builtin "println" (type 7) (arity 1) (generics ())))
+  (union "" "Item" 0
+    (case "A" (field "size" 0) (field "x" 1))
+    (case "B" (field "x" 1) (field "size" 0))
+    (case "C" (field "" 0) (field "size" 0))
+    (case "D" (field "size" 0) (field "" 1))
+    (case "E" (field "size" 0))
+    (case "F" (field "" 0) (field "size" 0) (field "" 0))
+    (case "G" (field "size" 0) (field "" 0)))
+  (function 0 "sizeOf" (type 3) (arity 1) (generics) (params (0 "item" 2)) (captures) (notChecked)
+    (field "size" 0 @1:1-1:9
+      (local 0 2 @2:1-2:9)))
+  (main (notChecked) (cleanup)
+    (forList 0 "item" 4 @3:1-3:9
+      (list 5 @4:1-4:9
+        (case "A" 2 @5:1-5:9
+          (int 1 0 @6:1-6:9)
+          (string "" 1 @7:1-7:9))
+        (case "B" 2 @8:1-8:9
+          (string "" 1 @9:1-9:9)
+          (int 2 0 @10:1-10:9))
+        (case "C" 2 @11:1-11:9
+          (int -1 0 @12:1-12:9)
+          (int 3 0 @13:1-13:9))
+        (case "D" 2 @14:1-14:9
+          (int 4 0 @15:1-15:9)
+          (string "" 1 @16:1-16:9))
+        (case "E" 2 @17:1-17:9
+          (int 5 0 @18:1-18:9))
+        (case "F" 2 @19:1-19:9
+          (int -1 0 @20:1-20:9)
+          (int 6 0 @21:1-21:9)
+          (int -1 0 @22:1-22:9))
+        (case "G" 2 @23:1-23:9
+          (int 7 0 @24:1-24:9)
+          (int -1 0 @25:1-25:9)))
+      (callDirect (builtin "println") 4 @26:1-26:9 (typeArgs 0)
+        (callDirect (topLevel 0) 0 @27:1-27:9 (typeArgs)
+          (local 0 2 @28:1-28:9))))))

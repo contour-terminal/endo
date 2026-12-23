@@ -14,8 +14,7 @@ namespace endo::codegen
 enum class BuiltinHome : uint8_t
 {
     /// In runtime.wat. Its implementation takes the arguments in the representation of their declared types,
-    /// so a generic one takes boxes. If the built-in has marks, the number of the calling module follows, and
-    /// then for each mark its number, or ProvenMark.
+    /// so a generic one takes boxes. It cannot have marks.
     RuntimeModule,
     /// Nowhere: the code generator writes its code where it is called, with the function that a table of
     /// BuiltinRule in Lowering*.cpp has for it. That function knows the types of the arguments, so nothing is
@@ -31,9 +30,6 @@ struct Builtin
     std::string_view import;                    ///< What it is exported as there; empty for InPlace.
     std::span<typedtree::MarkKind const> marks; ///< The marks that a call carries.
 };
-
-/// What stands for the number of a mark whose check is to be left out.
-inline constexpr auto ProvenMark = int32_t { -1 };
 
 /// Finds a built-in.
 /// @param name Its name in the catalogue.
