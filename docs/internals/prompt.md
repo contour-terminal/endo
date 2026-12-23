@@ -93,7 +93,7 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 2 | something from the first table in D5 | an error with the replacement |
 | 3 | `&` | a command, as in files |
 | 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable`, `private` | that construct |
-| 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import X` with only capitalized parts; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
+| 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import`, which is an error unless capitalized names follow; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
 | 6 | `export`, `exit`, or `NAME=` directly followed by the value | see D4 |
 | 7 | `true` or `false` alone | see D1 |
 | 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and values in scope, with operators between them, if it stands alone or an expression goes on behind it. With anything else behind it, as in `gcc-13 a.c` with a value `gcc`, it is an error that shows `& gcc-13 a.c` and `gcc - 13`. With a `/` in the word, only numbers make a value. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |

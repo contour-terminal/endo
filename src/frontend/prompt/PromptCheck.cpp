@@ -172,8 +172,8 @@ namespace
                           std::string_view source)
     {
         // An unknown name with arguments behind it is taken for a command.
-        constexpr auto Starts =
-            std::to_array<std::string_view>({ "unknown name '", "commands in files start with '&'" });
+        constexpr auto Starts = std::to_array<std::string_view>(
+            { "unknown name '", "unknown module '", "commands in files start with '&'" });
         for (auto& diagnostic: diagnostics)
         {
             if (std::ranges::none_of(Starts,

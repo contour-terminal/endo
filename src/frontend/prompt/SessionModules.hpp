@@ -109,8 +109,8 @@ class SessionModules
     /// @param modules The names of the modules, all from one call of giveOut().
     void forget(std::span<std::string const> modules);
 
-    /// @param name The name of a module in the whole program.
-    /// @return The module, if it was given out; else null.
+    /// @param name The name of a module in the whole program, or its file as messages show it.
+    /// @return The module as it was given out last, also if it could not be run; else null.
     [[nodiscard]] Module const* find(std::string_view name) const;
 
     /// Takes over which notices a copy of this object has given, so that they are not given again.

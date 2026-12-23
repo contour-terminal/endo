@@ -530,8 +530,12 @@ namespace
 
         [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const
         {
-            auto const found = _sources.find(session);
-            return found == _sources.end() ? std::nullopt : std::optional { *found->second };
+            if (auto const found = _sources.find(session); found != _sources.end())
+                return *found->second;
+            auto const* const module = modules.find(session);
+            return module == nullptr ? std::nullopt
+                                     : std::optional { PromptSource { .file = pathForMessage(module->path),
+                                                                      .text = module->source } };
         }
 
         Catalogue const& catalogue; ///< The built-in functions and types.

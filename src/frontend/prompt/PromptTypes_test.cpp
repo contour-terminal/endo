@@ -186,7 +186,8 @@ TEST_CASE("PromptTypes: a module whose import was refused", "[frontend][prompt][
     auto test = TextFrontEnd {};
     // `open Text` would open a file with the program of that name, and `Text.twice` would be a program.
     auto const checkUndefined = [&](std::string const& why) {
-        for (auto const* const line: { "open Text", "Text.twice \"a\"", "Text.first |> println" })
+        for (auto const* const line:
+             { "open Text", "Text.twice \"a\"", "Text.first |> println", "println Text.first" })
         {
             CAPTURE(line);
             checkError(test.run(line), why);
@@ -196,22 +197,64 @@ TEST_CASE("PromptTypes: a module whose import was refused", "[frontend][prompt][
     {
         test.files.addFile("/work/Text.endo", "let other: str = 1\n");
         checkError(test.run("import Text"), "expected str, got i64");
-        checkUndefined("its definition had a mistake");
+        checkUndefined("its definition or import had a mistake");
         test.files.addFile("/work/Text.endo", TextModule);
         CHECK(test.run("import Text; open Text") == "1-12, 14-23");
     }
     SECTION("its line has a mistake")
     {
         checkError(test.run("import Text; let x: str = 1"), "expected str, got i64");
-        checkUndefined("the line that defines it had a mistake");
+        checkUndefined("the line that defines or imports it had a mistake");
         checkError(test.run("let x: str = ; import Text"), "line: ");
-        checkUndefined("the line that defines it had a mistake");
+        checkUndefined("the line that defines or imports it had a mistake");
     }
     SECTION("its tree could not run")
     {
         CHECK(test.run("import Text", { Lost }) == "1-12");
-        checkUndefined("its definition failed");
+        checkUndefined("its definition or import failed");
     }
+}
+
+TEST_CASE("PromptTypes: an import that names no module is no program", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    for (auto const* const line: { "import text", "import \"Text.endo\"", "import Text.endo", "import" })
+    {
+        CAPTURE(line);
+        CHECK(test.run(line) == "line: 'import' needs the name of a module");
+        auto const input = test.frontEnd.readLine(line, "/work");
+        CHECK_THAT(input.diagnostics().front().hint,
+                   ContainsSubstring("write import Text ") && ContainsSubstring(std::string { "& " } + line));
+    }
+    CHECK(test.run("& import text") == "1-14");
+}
+
+TEST_CASE("PromptTypes: the text of a module that ran", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    CHECK_FALSE(test.frontEnd.sourceOf("Text").has_value());
+    CHECK(test.run("import Text", { Lost }) == "1-12");
+    test.files.addFile("/work/Text.endo", "let other = 1\n");
+    auto const source = test.frontEnd.sourceOf("Text");
+    REQUIRE(source.has_value());
+    CHECK(source->text == TextModule);
+    CHECK(source->file == "/work/Text.endo");
+    // A failure in a module only knows the file.
+    auto const byFile = test.frontEnd.sourceOf("/work/Text.endo");
+    REQUIRE(byFile.has_value());
+    CHECK(byFile->text == TextModule);
+}
+
+TEST_CASE("PromptTypes: types of two modules with one name", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    test.files.addFile("/other/Text.endo", TextModule);
+    test.files.addFile("/other/Show.endo", "import Text\nlet show (l: Text.Line): str = l.text\n");
+    CHECK(test.run("import Text") == "1-12");
+    test.folder = "/other";
+    CHECK(test.run("import Show") == "1-12");
+    CHECK(test.run("Show.show Text.first")
+          == "line: expected Text.Line of '/other/Text.endo', got Text.Line of '/work/Text.endo'");
 }
 
 TEST_CASE("PromptTypes: the part around a place knows modules", "[frontend][prompt][types]")

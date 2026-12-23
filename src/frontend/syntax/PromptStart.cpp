@@ -98,13 +98,20 @@ namespace
                && withoutBlanks(rest.substr(name.size())).starts_with('=');
     }
 
-    /// `import Tools.Text`; `import screenshot.png` is a program.
+    /// `import Tools.Text`
     [[nodiscard]] bool isImport(Start const& start)
     {
         auto const name = wordOf(behindWord(start));
         return hasWord(start, "import") && !name.empty() && dottedName(name) == name
                && std::ranges::all_of(name | std::views::split('.'),
                                       [](auto part) { return isCapitalized(std::string_view { part }); });
+    }
+
+    /// `import lower`, `import "Text.endo"`. Never the program of this name: that of ImageMagick writes the
+    /// file that it is given, so a slip would overwrite a module.
+    [[nodiscard]] bool isWrongImport(Start const& start)
+    {
+        return hasWord(start, "import") && !isImport(start);
     }
 
     /// `open Text` with a module `Text` in scope; `open Documents` is a program.
@@ -594,6 +601,10 @@ namespace
         rule(isSequence, StartKind::Construct),
         rule(isModuleDefinition, StartKind::Construct),
         rule(isImport, StartKind::Construct),
+        { .matches = isWrongImport,
+          .kind = StartKind::Ambiguous,
+          .message = "'import' needs the name of a module",
+          .hint = importHint },
         rule(isOpen, StartKind::Construct),
         rule(isExport, StartKind::Export),
         rule(isExit, StartKind::Exit),

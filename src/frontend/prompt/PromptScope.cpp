@@ -411,19 +411,27 @@ std::string_view PromptScope::whyUndefined(std::string_view name) const
     {
         UndefinedReason reason {};
         std::string_view text;
+        std::string_view capitalText; ///< For a name that can also be that of a module.
     };
 
     static constexpr auto Texts = std::to_array<ReasonText>({
-        { .reason = UndefinedReason::Mistake, .text = "its definition had a mistake" },
-        { .reason = UndefinedReason::LineMistake, .text = "the line that defines it had a mistake" },
-        { .reason = UndefinedReason::Failure, .text = "its definition failed" },
+        { .reason = UndefinedReason::Mistake,
+          .text = "its definition had a mistake",
+          .capitalText = "its definition or import had a mistake" },
+        { .reason = UndefinedReason::LineMistake,
+          .text = "the line that defines it had a mistake",
+          .capitalText = "the line that defines or imports it had a mistake" },
+        { .reason = UndefinedReason::Failure,
+          .text = "its definition failed",
+          .capitalText = "its definition or import failed" },
     });
     auto const found = _undefined.find(name);
     if (found == _undefined.end())
         return {};
     if (auto const meanings = _meanings.find(name); meanings != _meanings.end() && !meanings->second.empty())
         return {};
-    return syntax::findRow(Texts, found->second.reason, &ReasonText::reason)->text;
+    auto const& row = *syntax::findRow(Texts, found->second.reason, &ReasonText::reason);
+    return syntax::isCapitalized(name) ? row.capitalText : row.text;
 }
 
 /// @param entry A meaning of the library.

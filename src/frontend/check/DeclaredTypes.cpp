@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <format>
 #include <iterator>
+#include <ranges>
 #include <utility>
 
 #include <frontend/check/DeclaredTypes.hpp>
@@ -102,6 +104,11 @@ std::string DeclaredTypes::textOf(TypeName const& name) const
         return text.substr(std::min(text.find_first_not_of("./"), text.size()));
     };
     auto text = written(name);
+    auto const isShared = std::ranges::any_of(_parameters | std::views::keys, [&](TypeName const& other) {
+        return other != name && written(other) == text;
+    });
+    if (auto const file = _files.find(name.module); isShared && file != _files.end() && !file->second.empty())
+        return std::format("{} of '{}'", text, file->second);
     return isHidden(name) && std::ranges::contains(*_shown, text, written) ? text + " (defined earlier)"
                                                                            : text;
 }

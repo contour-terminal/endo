@@ -53,6 +53,7 @@ void Inferrer::declareImported(ModuleInterface const& module, TypeOrigin origin)
                })
                | std::ranges::to<std::vector>();
     };
+    _declared.addFile(module.name, module.file);
     for (auto const& [name, type]: module.types)
     {
         if (!type.parts)

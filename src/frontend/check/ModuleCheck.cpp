@@ -100,9 +100,10 @@ std::shared_ptr<ModuleInterface const> sharedInterfaceOf(TypedFile const& file,
                                                          ImportedModule const& module,
                                                          ModuleExports const& imported)
 {
-    return std::make_shared<ModuleInterface const>(readabilityOf(module.source) == Readable::Yes
-                                                       ? interfaceOf(file, module.name, imported)
-                                                       : ModuleInterface {});
+    auto interface = readabilityOf(module.source) == Readable::Yes ? interfaceOf(file, module.name, imported)
+                                                                   : ModuleInterface {};
+    interface.file = pathForMessage(module.path);
+    return std::make_shared<ModuleInterface const>(std::move(interface));
 }
 
 void completeResult(CheckResult& result,

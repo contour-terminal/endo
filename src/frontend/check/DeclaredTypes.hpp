@@ -98,8 +98,12 @@ class DeclaredTypes
     ///              hidden.
     explicit DeclaredTypes(std::set<TypeName> const* shown = nullptr): _shown { shown } {}
 
-    /// @return The name of a type for a message. If one in scope is written the same, an older one is called
-    ///         `P (defined earlier)`.
+    /// Notes the file of a module, for textOf().
+    void addFile(std::string const& module, std::string file) { _files.emplace(module, std::move(file)); }
+
+    /// @return The name of a type for a message. If another type is written the same, that of a module has
+    /// its
+    ///         file behind it, and an older one of an earlier command is called `P (defined earlier)`.
     [[nodiscard]] std::string textOf(TypeName const& name) const;
 
     /// Adds the name of a type, so that others can mention it. A second call replaces the parameters.
@@ -163,6 +167,7 @@ class DeclaredTypes
 
     std::set<TypeName> const* _shown;
     std::map<TypeName, TypeParameters> _parameters;
+    std::map<std::string, std::string> _files; ///< By the name of the module.
     std::map<TypeName, DeclaredUnion> _unions;
     std::map<TypeName, DeclaredAlias> _aliases;
     /// What each type holds, each as the type of a function that takes a value of the type and returns it.
