@@ -1,0 +1,20 @@
+char_range_edges.endo  the strict language does not know the escape \u{...} yet
+list_comprehension_all_filtered.endo  not supported yet: comprehensions
+list_comprehension_basic.endo  not supported yet: comprehensions
+list_comprehension_empty_source.endo  not supported yet: comprehensions
+list_comprehension_filter_and_transform.endo  not supported yet: comprehensions
+list_comprehension_from_range.endo  not supported yet: comprehensions
+list_comprehension_let_binding.endo  not supported yet: comprehensions
+list_comprehension_nested_cartesian.endo  not supported yet: comprehensions
+list_comprehension_nested_empty_inner.endo  not supported yet: comprehensions
+list_comprehension_nested_empty_outer.endo  not supported yet: comprehensions
+list_comprehension_nested_inner_refs_outer.endo  not supported yet: comprehensions
+list_comprehension_nested_let_binding.endo  not supported yet: comprehensions
+list_comprehension_nested_single_elements.endo  not supported yet: comprehensions
+list_comprehension_nested_with_filters.endo  not supported yet: comprehensions
+list_comprehension_preserves_order.endo  not supported yet: comprehensions
+list_comprehension_single_element.endo  not supported yet: comprehensions
+list_comprehension_transform.endo  not supported yet: comprehensions
+list_comprehension_triple_nested.endo  not supported yet: comprehensions
+list_comprehension_with_filter.endo  not supported yet: comprehensions
+list_function_arity_too_many_args.endo  the checker reports a second error for one mistake

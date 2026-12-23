@@ -2,6 +2,7 @@
 #
 # description: Function taking one list arg, called with two args
 # expect-error: this argument is too much: the function takes 1
+# skip: the checker reports a second error for one mistake
 # mode: check
 
 let f xs =

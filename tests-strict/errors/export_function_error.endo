@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: let export with function definition is disallowed
-# expect-error: functions cannot be exported
+# expect-parse-error: functions cannot be exported
 # mode: check
 
 uses console

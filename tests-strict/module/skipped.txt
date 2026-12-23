@@ -1,0 +1,6 @@
+file_import_and_call.endo  not supported yet: the directive 'aux-file'
+file_private_call_denied.endo  not supported yet: the directive 'aux-file'
+loader_circular_dependency.endo  not supported yet: the directive 'aux-file'
+loader_compilation.endo  not supported yet: the directive 'aux-file'
+signature_matching.endo  not supported yet: the directive 'aux-file'
+signature_mismatch.endo  not supported yet: the directive 'aux-file'

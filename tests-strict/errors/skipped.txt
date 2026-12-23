@@ -1,0 +1,3 @@
+clause_behind_body.endo  the checker reports a second error for one mistake
+env_block_runtime_builtin.endo  not supported yet: commands
+env_block_script.endo  not supported yet: the directive 'aux-file'

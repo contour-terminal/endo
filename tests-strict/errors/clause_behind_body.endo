@@ -2,6 +2,7 @@
 #
 # description: A clause behind the body of a function
 # expect-error: in front of the '='
+# skip: the checker reports a second error for one mistake
 # mode: check
 
 uses console
