@@ -550,7 +550,9 @@ namespace
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
+                {
                     _result.targets.emplace(node.id, *target);
+                }
                 else if (std::ranges::contains(_open, parts.front(), &OpenDefinition::name))
                 {
                     _errors.add(node.range,
@@ -558,11 +560,13 @@ namespace
                                 std::format("'{}' is assigned in its own definition", parts.front()));
                 }
                 else
+                {
                     _errors.add(node.range,
                                 parts.front(),
                                 std::format("the property '{}' has no '{}'",
                                             found.entry->path,
                                             isAssigned ? "set" : "get"));
+                }
             }
             else if (auto const type =
                          found.result == LookupResult::Missing ? typeOfTry(parts) : std::nullopt)
