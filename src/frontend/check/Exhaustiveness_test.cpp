@@ -174,6 +174,13 @@ constexpr auto UnreachableSamples = std::to_array<UnreachableSample>({
     return std::format("{}let f (s: {}) =\n    match s with\n    {}\n", Types, type, arms);
 }
 
+/// A program of the corpus.
+struct WrongProgram
+{
+    std::string_view name;
+    std::string_view message; ///< A part of what is reported for it.
+};
+
 /// Where the arms of matchOn() start.
 constexpr auto ArmColumn = std::size_t { 5 };
 
@@ -519,6 +526,12 @@ TEST_CASE("Exhaustiveness: the deepest patterns")
 
 TEST_CASE("Exhaustiveness: the programs of the corpus")
 {
+    /// The programs with a mistake that this check finds; it finds none in the others.
+    constexpr auto Wrong = std::to_array<WrongProgram>({
+        { .name = "errors/let_that_may_not_fit.endo", .message = "missing: []" },
+        { .name = "errors/non_exhaustive_match.endo", .message = "missing: None" },
+        { .name = "errors/ok_in_try.endo", .message = "'try' has no arm for 'Ok'" },
+    });
     auto checked = std::size_t { 0 };
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
@@ -531,10 +544,11 @@ TEST_CASE("Exhaustiveness: the programs of the corpus")
         auto const all = diagnostics.all();
         auto const found = messages({ all.begin(), all.end() });
         ++checked;
-        if (program.name == "errors/non_exhaustive_match.endo")
-            CHECK(found.contains("missing: None"));
-        else
-            CHECK(found.empty());
+        auto const expected =
+            std::ranges::find(Wrong, std::string_view { program.name }, &WrongProgram::name);
+        CHECK(found.empty() == (expected == Wrong.end()));
+        if (expected != Wrong.end())
+            CHECK(found.contains(expected->message));
     }
     CHECK(checked > 280);
 }

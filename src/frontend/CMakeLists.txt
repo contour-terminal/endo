@@ -66,6 +66,17 @@ add_library(endo-frontend STATIC
     check/RepeatedNames.cpp
     check/Resolver.hpp
     check/Resolver.cpp
+    check/RuleCaptures.cpp
+    check/RuleExports.cpp
+    check/RuleParts.hpp
+    check/RulePlaces.cpp
+    check/RuleRecursiveTypes.cpp
+    check/RuleResources.cpp
+    check/RuleUnused.cpp
+    check/RuleWalk.hpp
+    check/RuleYields.cpp
+    check/Rules.hpp
+    check/Rules.cpp
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
@@ -150,6 +161,7 @@ if(ENDO_TESTING)
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
+        check/Rules_test.cpp
         check/Unifier_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp

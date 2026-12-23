@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A break that leaves a finally
+# expect-error: 'break' cannot leave a 'finally'
+# mode: check
+
+uses console
+
+for name in ["a"; "b"] do
+    try println name
+    finally
+        println "done"
+        break

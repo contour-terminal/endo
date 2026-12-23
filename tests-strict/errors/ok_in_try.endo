@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A try with an arm for the value that it gives itself
+# expect-error: 'try' has no arm for 'Ok'
+# mode: check
+
+uses console
+
+let half (x: i64): result<i64, str> =
+    if x % 2 == 0 then Ok (x / 2)
+    else Error "not even"
+
+let value =
+    try half 5 with
+    | Ok x -> x
+    | Error _ -> 0
+
+println value

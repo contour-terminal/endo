@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A type that takes itself in a function
+# expect-error: refers to itself in a function's argument
+# mode: check
+
+uses console
+
+type Handler =
+    | Handler of (Handler -> i64)
+    | Nothing
+
+let handler = Nothing
+
+match handler with
+| Handler _ -> println "handler"
+| Nothing -> println "nothing"
