@@ -1,0 +1,118 @@
+---
+title: The Strict Language
+description: What the strict language is, and what can be done with it today.
+---
+
+# The Strict Language
+
+Endo is getting a new language for its files. It is statically typed, looks much like F#, and has commands as in a
+shell. "Strict" means that a file with a mistake in its types does not start at all: every error is reported before
+anything runs.
+
+!!! warning "Files can be checked, not run yet"
+
+    `endo check FILE` checks a program in this language. Running one comes with the switch, when Endo moves to this
+    language as a whole. Until then, `endo FILE` runs the language of today, which is a different one. These pages
+    describe what `endo check` accepts now, and say where something is missing.
+
+## A First Program
+
+<!-- tests-strict/docs/average.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let average (xs: list<i64>): option<i64> =
+    match xs with
+    | [] -> None
+    | _ ->
+        match checkedSum xs with
+        | Some total -> Some (total / length xs)
+        | None -> None
+
+println (average [10; 20; 60])
+# => Some 30
+
+println (average [])
+# => None
+```
+
+- `uses console` says what the program does outside of itself: it writes to the terminal.
+- `average` takes a list of whole numbers and gives an `option`: `Some` with the average, or `None`.
+- `checkedSum` gives `None` if the sum does not fit in an `i64`.
+- `match` looks at each possible form of a value.
+- A line with `# =>` is a comment. On these pages it shows what the line above it prints.
+
+`endo check average.endo` says:
+
+```text
+ok: 1 file, no errors
+not verified: 2 places still need a proof
+not checked yet: 1 clause
+```
+
+The first line means that names and types are right. The other two are about what `endo check` cannot tell yet: that
+the division cannot go wrong, and that the `uses` line is complete. [Checking files](check.md) explains each line.
+
+## An Error
+
+This program forgets a case:
+
+<!-- tests-strict/docs/missing_case.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+type Shape =
+    | Circle of radius: f64
+    | Square of side: f64
+    | Triangle of base: f64 * height: f64
+
+let area (shape: Shape): f64 =
+    match shape with
+    | Circle radius -> 3.14159 * radius * radius
+    | Square side -> side * side
+
+println (area (Square 2.0))
+```
+
+`endo check` rejects it with exit status 1:
+
+```text
+error: not every value has an arm, missing: Triangle _
+  --> missing_case.endo:9:11
+  |     match shape with
+              ^^^^^
+  fix: write an arm for it: | Triangle _ -> …
+```
+
+An error names the file, the line and the column, and shows the place. Most errors also have a line `fix:` with a
+proposal.
+
+## What Is Checked
+
+| | Today |
+|---|---|
+| names, types, sizes of numbers | checked; a mistake is an error |
+| a `match` covers every case | checked; a missing case is an error |
+| a `result` is not ignored | checked; an ignored one is an error |
+| whole numbers stay in range, no division by zero, `xs[i]` exists | not checked. When the program runs, such a place is tested, and the program stops with a message if the test fails |
+| `uses` | read, not checked |
+| `requires`, `ensures`, `where` and other [contracts](types.md#types-with-a-condition) | read, not checked. A program that has one will not run at first |
+
+It is planned that `endo check` proves the last three kinds, or rejects the program. Nothing is proven today.
+
+## The Prompt
+
+These pages are about files. The prompt will have the same types and the same names for numbers, but commands need
+no `&` there, and nobody has to write `uses`. The [shell overview](../shell/index.md) shows both side by side.
+
+## Pages
+
+- [Types](types.md): numbers, texts, records, unions, options and results, conditions
+- [Files and modules](files.md): kinds of files, imports, and which of today's features files keep
+- [Commands in files](commands.md): programs, pipelines, file name patterns, redirects, exit codes
+- [Checking files](check.md): `endo check`, its options and its output
+
+Pages about functions, pattern matching, errors, properties, sequences and the standard library are still to be
+written. Until then, the [examples](../examples/index.md) show most of it.

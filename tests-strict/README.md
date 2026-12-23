@@ -19,6 +19,8 @@ the list in `Resolver_test.cpp`. Nothing runs them yet.
   `# expect-parse-error:` if the parser does. The messages of the checker are those of the
   [plan](../docs/superpowers/plans/2026-12-22-strict-front-end-1-1.md), Tasks 10 to 12.
 - Declare the effects of the top-level code with `uses`.
+- The files in `docs/` are the samples of the pages in `docs/strict/language/`, which show everything behind the
+  directives. Change both together. A line with `# =>` there repeats an `# expect:` line.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
   exceptions. `examples/file_io.endo` and `stdlib/file_read_line.endo` write a file to `/tmp` and delete it again.

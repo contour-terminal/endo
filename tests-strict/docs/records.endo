@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A record type
+# expect: { name = "Alice"; age = 31 }
+# expect: ("Alice", false)
+# expect: Alice is 30
+# expect:
+# mode: check
+
+uses console
+
+type Person = { name: str; age: i64 }
+
+let alice = { name = "Alice"; age = 30 }
+let older = { alice with age = 31 }
+
+println older
+# => { name = "Alice"; age = 31 }
+
+println (alice.name, alice == older)
+# => ("Alice", false)
+
+let describe (person: Person): str = $"{person.name} is {person.age}"
+
+println (describe alice)
+# => Alice is 30
