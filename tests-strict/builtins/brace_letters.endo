@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: braces make a range of letters, up or down
+# expect: a b c d e
+# expect: e d c b a
+# expect:
+# mode: check
+
+uses console
+
+& echo {a..e}
+& echo {e..a}

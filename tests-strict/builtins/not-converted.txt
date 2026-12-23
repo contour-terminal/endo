@@ -1,0 +1,27 @@
+exec_with_tuple_pattern_match_ir.endo: pipes one exec call into another, which files have no form for: a program held in a value cannot be a stage
+fetch_match_on_result.endo: only fetches from the network when it runs
+fetch_question_mark_operator.endo: only fetches from the network when it runs
+fetch_single_arg.endo: only fetches from the network when it runs
+fetch_two_args.endo: fetch takes only the URL; there is no form with headers
+formatNumber_locale_aware.endo: formatNumber always takes the separator; there is no form that asks the locale
+formatNumber_locale_pipeline.endo: formatNumber always takes the separator; there is no form that asks the locale
+formatNumber_locale_small.endo: formatNumber always takes the separator; there is no form that asks the locale
+rand_no_args.endo: rand always takes the two bounds
+rand_wrong_arity.endo: rand with one argument is a partial application, which is no mistake
+set-user-var-bad-name.endo: set-user-var is only a command of the prompt
+set-user-var-empty-name.endo: set-user-var is only a command of the prompt
+set-user-var-help.endo: set-user-var is only a command of the prompt
+set-user-var-name-with-semicolon.endo: set-user-var is only a command of the prompt
+set-user-var-name-with-space.endo: set-user-var is only a command of the prompt
+set-user-var-usage.endo: set-user-var is only a command of the prompt
+set_arity_enforced.endo: set is only a command of the prompt
+toBool_float_nonzero.endo: only a bool is a condition; numbers and strings have no truth value
+toBool_float_zero.endo: only a bool is a condition; numbers and strings have no truth value
+toBool_not_float.endo: only a bool is a condition; numbers and strings have no truth value
+toBool_not_string.endo: only a bool is a condition; numbers and strings have no truth value
+toBool_string_empty.endo: only a bool is a condition; numbers and strings have no truth value
+toBool_string_nonempty.endo: only a bool is a condition; numbers and strings have no truth value
+unit_fn_implicit_call_basic.endo: calling a function without '()' is only for the prompt
+unit_fn_implicit_call_closure.endo: calling a function without '()' is only for the prompt
+unit_fn_implicit_call_pipeline.endo: calling a function without '()' is only for the prompt
+unit_fn_implicit_call_reeval.endo: calling a function without '()' is only for the prompt

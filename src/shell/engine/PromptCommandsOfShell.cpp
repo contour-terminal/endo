@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/PromptCommandsOfShell.hpp>
 #include <shell/history/RequiredPaths.hpp>
+#include <shell/output/TableFormatter.hpp>
 #include <shell/ui/PromptCommandHelp.hpp>
 
 #include <core/platform/PathUtils.hpp>
@@ -47,27 +48,6 @@ namespace
                && (directory.size() == place.size() || directory[place.size()] == '/');
     }
 
-    /// A table of two columns as text, as today's shell prints it.
-    std::string plainTable(runtime::Table const& table)
-    {
-        auto lines = std::vector<std::pair<std::string, std::string>> {
-            { table.columns.front().name, table.columns.back().name },
-        };
-        for (auto const& row: table.rows)
-            lines.emplace_back(row.cells.front(), row.cells.back());
-        auto const widthOf = [&](auto column) {
-            return std::ranges::max(lines | std::views::transform(column)
-                                    | std::views::transform([](auto const& cell) { return cell.size(); }));
-        };
-        auto const first = widthOf([](auto const& line) { return line.first; });
-        auto const second = widthOf([](auto const& line) { return line.second; });
-        auto text = std::string {};
-        for (auto const& line: lines)
-            std::format_to(
-                std::back_inserter(text), "{:<{}}  {:<{}}\n", line.first, first, line.second, second);
-        return text;
-    }
-
     /// The working directory as the history stores it; empty if it was deleted.
     std::string storedDirectory(core::platform::WorkingDirectory const& directory, std::string const& home)
     {
@@ -91,7 +71,7 @@ std::expected<std::string, CommandError> PromptCommandsOfShell::run(PromptReques
             return _parts.directoryConfig
                        ? _parts.directoryConfig(arguments)
                        : Result { failure("dirconfig: there are no directory configs here", NotAvailable) };
-        case PromptRequest::Source: return source(arguments.front());
+        case PromptRequest::Source: return _parts.sources.add(arguments.front());
     }
     return failure("there is no such command", NotAvailable);
 }
@@ -227,28 +207,10 @@ PromptCommandsOfShell::Result PromptCommandsOfShell::listBindings(OutputPlace pl
     for (auto const& [chord, action]: _parts.bindings.bindings())
         table.rows.push_back(
             { .cells = { chord.toString(), std::string { core::tui::editActionToString(action) } } });
-    if (table.rows.empty())
-        return std::string { "[]\n" };
     if (place != OutputPlace::Terminal || _parts.display == nullptr)
-        return plainTable(table);
+        return formatTable(table, { .style = TableStyle::Plain, .useColor = false });
     // Nobody is there to read the rest if it cannot be written.
     std::ignore = _parts.display->table(table);
-    return std::string {};
-}
-
-PromptCommandsOfShell::Result PromptCommandsOfShell::source(std::string const& file)
-{
-    auto path = commands::toSystemPath(file);
-    if (path && path->is_relative())
-    {
-        auto const directory = commands::currentDirectory(_parts.workingDirectory);
-        if (!directory)
-            return failure(std::format("source: {}", directory.error()));
-        path = *directory / *path;
-    }
-    if (!path || !_parts.files.isRegularFile(*path))
-        return failure(std::format("source: there is no file '{}'", file));
-    _sources.push_back(*std::move(path));
     return std::string {};
 }
 

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <shell/ShellIntegration.hpp>
+#include <shell/engine/SourceRequests.hpp>
 #include <shell/history/PersistentHistory.hpp>
 
 #include <core/Environment.hpp>
@@ -10,14 +11,13 @@
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 #include <core/tui/KeyBindings.hpp>
 
+#include <cstddef>
 #include <expected>
-#include <filesystem>
 #include <functional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include <commands/CommandError.hpp>
 #include <commands/PromptCommands.hpp>
@@ -43,7 +43,8 @@ struct PromptCommandParts
     PersistentHistory& history;                               ///< The lines that were typed.
     core::tui::KeyBindings& bindings;                         ///< The keys of the input line.
     ShellIntegration const& integration;                      ///< What tells the terminal variables.
-    core::platform::FileSystem const& files;                  ///< For the files that lines and `source` name.
+    SourceRequests& sources;                                  ///< Notes what `source` asks for.
+    core::platform::FileSystem const& files;                  ///< For the files that lines name.
     core::platform::WorkingDirectory const& workingDirectory; ///< Where relative paths start.
     core::Environment const& environment;                     ///< Where the home directory is.
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Knows the language of the lines.
@@ -67,10 +68,6 @@ class PromptCommandsOfShell final: public commands::PromptCommands
 
     void setUserVariable(std::string_view name, std::string_view value) override;
 
-    /// @return The files that `source` has asked for since the last call, as absolute paths, in this order.
-    ///         They run once the part that asked for them has ended.
-    [[nodiscard]] std::vector<std::filesystem::path> takeSources() { return std::exchange(_sources, {}); }
-
   private:
     using Result = std::expected<std::string, commands::CommandError>;
 
@@ -78,14 +75,12 @@ class PromptCommandsOfShell final: public commands::PromptCommands
     [[nodiscard]] Result searchHistory(std::span<std::string const> arguments, commands::OutputPlace place);
     [[nodiscard]] Result bind(std::span<std::string const> arguments, commands::OutputPlace place);
     [[nodiscard]] Result listBindings(commands::OutputPlace place) const;
-    [[nodiscard]] Result source(std::string const& file);
     [[nodiscard]] Result help(std::string_view markdown, commands::OutputPlace place) const;
     [[nodiscard]] std::string lastLines(std::size_t count, commands::OutputPlace place) const;
     [[nodiscard]] std::string colored(std::string const& line) const;
     [[nodiscard]] bool hasColors(commands::OutputPlace place) const;
 
     PromptCommandParts _parts;
-    std::vector<std::filesystem::path> _sources;
 };
 
 /// Keeps a typed line, with the directory it was typed in and the files it names. One that begins with a

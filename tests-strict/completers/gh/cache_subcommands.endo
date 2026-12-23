@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GH completer: cache subcommands
+# expect: delete
+# expect: list
+# expect:
+# source-file: tests-strict/completers/gh.endo
+# mode: check
+
+uses console
+
+gh_complete ["cache"] "" |> each (println _.text)

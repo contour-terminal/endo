@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/PromptCommandsOfShell.hpp>
+#include <shell/engine/SourceRequests.hpp>
 #include <shell/testing/InjectedShell.hpp>
 #include <shell/testing/RecordingTTY.hpp>
 
@@ -57,11 +58,13 @@ TEST_CASE("engine.same_as_before")
         auto expected = request == History ? terminal.output() : noTerminal.output();
         std::erase(expected, '\r');
 
+        auto sources = endo::engine::SourceRequests { files, directory };
         auto const highlighters = core::tui::SyntaxHighlighterRegistry {};
         auto const integration = endo::ShellIntegration { terminal, environment, {}, [] { return 1; } };
         auto commands = endo::engine::PromptCommandsOfShell { { .history = history,
                                                                 .bindings = bindings,
                                                                 .integration = integration,
+                                                                .sources = sources,
                                                                 .files = files,
                                                                 .workingDirectory = directory,
                                                                 .environment = environment,

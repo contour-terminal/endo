@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ShellIntegration.hpp>
 #include <shell/engine/PromptCommandsOfShell.hpp>
+#include <shell/engine/SourceRequests.hpp>
 #include <shell/history/PersistentHistory.hpp>
 #include <shell/testing/RecordingTTY.hpp>
 
@@ -77,10 +78,12 @@ struct Parts
     testing::RecordingTTY terminal { true };
     ShellIntegration integration { terminal, environment, {}, [] { return 1; } };
     core::tui::SyntaxHighlighterRegistry highlighters;
+    SourceRequests sources { files, directory };
     NotingDisplay display;
     PromptCommandsOfShell commands { { .history = history,
                                        .bindings = bindings,
                                        .integration = integration,
+                                       .sources = sources,
                                        .files = files,
                                        .workingDirectory = directory,
                                        .environment = environment,
@@ -165,22 +168,13 @@ TEST_CASE("PromptCommandsOfShell.bind")
     CHECK(parts.run(Bind, { "--help" }).starts_with("# bind\n"));
 }
 
-TEST_CASE("PromptCommandsOfShell.source")
-{
-    auto parts = Parts {};
-    using enum PromptRequest;
-    CHECK(parts.run(Source, { "config.endo" }).empty());
-    CHECK(parts.run(Source, { "/home/a/there" }).empty());
-    CHECK(parts.run(Source, { "none.endo" }) == "1: source: there is no file 'none.endo'");
-    CHECK(parts.run(Source, { "/home/a/project" }) == "1: source: there is no file '/home/a/project'");
-    CHECK(parts.commands.takeSources()
-          == std::vector<std::filesystem::path> { "/home/a/project/config.endo", "/home/a/there" });
-    CHECK(parts.commands.takeSources().empty());
-}
-
 TEST_CASE("PromptCommandsOfShell.what_others_do")
 {
     auto parts = Parts {};
+    CHECK(parts.run(PromptRequest::Source, { "config.endo" }).empty());
+    auto const sources = parts.sources.take();
+    REQUIRE(sources.size() == 1);
+    CHECK(sources.front().path == "/home/a/project/config.endo");
     CHECK(parts.run(PromptRequest::DirectoryConfig, { "allow", "x" }) == "dirconfig got 2\n");
     parts.commands.setUserVariable("NAME", "bar");
     CHECK(parts.terminal.output().contains("\033]1337;SetUserVar=NAME=YmFy\033\\"));

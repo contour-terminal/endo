@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: tr -d deletes characters
+# expect: hll wrld
+# mode: check
+
+uses console, process
+
+& echo "hello world" | tr -d "eo"

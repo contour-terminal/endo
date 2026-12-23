@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Closure capturing from enclosing scope
+# expect: 15
+# expect:
+# mode: check
+
+uses console
+
+let x: bigint = 10
+
+let addx (y: bigint) = x + y
+
+println (addx 5)

@@ -127,8 +127,10 @@ class Engine
     /// leaves nothing open and nothing defined: what it has opened is closed, its new variables are unset,
     /// and none of its definitions counts. Variables that it has changed or removed stay so.
     /// @param tree The tree, of kind session.
-    /// @param modules The modules it needs. Those that ran to their end before are not run again. A directory
-    ///                config gets the variables back that they had set, also if they are not given here.
+    /// @param modules The modules it needs. Those that ran to their end before are not run again. But if
+    /// leaving
+    ///                a config has unset variables that they had set, those are set again, also if the
+    ///                modules are not given here.
     /// @param layer What its resources and variables belong to.
     /// @return How it ended; if a module did not run to its end, how that ended.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -142,6 +144,9 @@ class Engine
     /// Sets `$?` for the next trees, for what fails without the engine, such as a line with a mistake.
     /// @param code The exit code.
     void setLastExitCode(int code) noexcept;
+
+    /// @return `$?`.
+    [[nodiscard]] int lastExitCode() const noexcept;
 
     /// Drops the values of definitions that no name reaches any more.
     /// @param definitions The definitions, as the front end names them.
@@ -174,8 +179,9 @@ class Engine
     [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
 
     /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
-    /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is, and so
-    /// do variables that a config has changed or removed.
+    /// has added, and puts back the functions of properties and those for completion that it has replaced.
+    /// `$?` stays as it is, and so do variables that a config has changed or removed, and properties that are
+    /// no functions.
     ///
     /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
     /// not closed any more.

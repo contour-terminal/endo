@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Identity function with type annotation compiles as function (UCALL/URET)
+# expect: 42
+# mode: check
+
+uses console
+
+let id (x: i64) = x
+
+print (id 42)

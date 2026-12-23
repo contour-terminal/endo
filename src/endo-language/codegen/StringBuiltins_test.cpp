@@ -96,6 +96,29 @@ print ("   " |> trim |> length)
 )") == "0");
 }
 
+TEST_CASE("length.of_a_string", "[fsharp][builtin][string]")
+{
+    // "length" is the list's function; given a string it must not walk the string as a list.
+    CHECK(executeSourceAndGetOutput(R"(
+print (length "abc")
+)") == "3");
+    CHECK(executeSourceAndGetOutput(R"(
+print ("noël" |> length)
+)") == "4");
+}
+
+TEST_CASE("list_functions.refuse_a_string", "[fsharp][builtin][string]")
+{
+    for (auto const* source: { R"(print (head "abc"))",
+                               R"(print ("abc" |> tail))",
+                               R"(print (isEmpty "abc"))",
+                               R"(print ("abc" |> last))" })
+    {
+        INFO(source);
+        CHECK(generatesIRWithError(source, "needs a list"));
+    }
+}
+
 // =================================================================================================
 // toLower / toUpper — pipeline
 // =================================================================================================

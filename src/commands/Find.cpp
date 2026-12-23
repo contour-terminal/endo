@@ -94,6 +94,13 @@ namespace
                          ? files.lastWriteTime(entry.path).value_or(std::filesystem::file_time_type {})
                          : std::filesystem::file_time_type {},
             .depth = entry.depth,
+            // Asked of the file system the command was given. The whole directory is listed: a walk could
+            // stop at the first entry, but would show one that cannot be read as empty.
+            .isEmptyDirectory = find::DirectoryEmptiness { [&files, &entry] {
+                return files.listDirectory(entry.path)
+                    .transform([](auto const& entries) { return entries.empty(); })
+                    .value_or(false);
+            } },
         });
     }
 } // namespace

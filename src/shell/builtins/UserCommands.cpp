@@ -2,7 +2,7 @@
 #include <shell/Shell.hpp>
 #include <shell/builtins/WhichDescriptor.hpp>
 #include <shell/commands/BindCommand.hpp>
-#include <shell/output/TableFormatter.hpp>
+#include <shell/output/CoreVMTable.hpp>
 #include <shell/ui/PromptCommandHelp.hpp>
 #include <shell/util/CommandResolver.hpp>
 
@@ -44,7 +44,7 @@ void Shell::builtinBind(CoreVM::Params& context)
         TableConfig config;
         config.style = useColor ? TableStyle::Bordered : TableStyle::Plain;
         config.useColor = useColor;
-        _tty.writeToStdout(formatRecordTable(list, _runner, config));
+        _tty.writeToStdout(formatTable(tableOfRecords(list, _runner), config));
 
         _exitCode = 0;
         context.setResult(static_cast<CoreVM::CoreNumber>(0));
@@ -97,7 +97,7 @@ void Shell::builtinBind(CoreVM::Params& context)
         TableConfig config;
         config.style = useColor ? TableStyle::Bordered : TableStyle::Plain;
         config.useColor = useColor;
-        _tty.writeToStdout(formatRecordTable(list, _runner, config));
+        _tty.writeToStdout(formatTable(tableOfRecords(list, _runner), config));
 
         _exitCode = 0;
         context.setResult(static_cast<CoreVM::CoreNumber>(0));

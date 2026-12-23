@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: IR generation succeeds for piped exec
+# mode: check
+# only-on: posix
+
+uses console, process
+
+& "/bin/echo" "hello" | "/bin/cat"

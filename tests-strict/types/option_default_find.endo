@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: find returns Option — ?| provides fallback
+# expect: -1
+# mode: check
+
+uses console
+
+print (find (_ > 10) [1; 2; 3] ?| -1)

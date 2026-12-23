@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Read-only computed property (getter only)
+# expect: hello
+# mode: check
+
+uses console
+
+let Greeting with get () = "hello"
+
+print Greeting

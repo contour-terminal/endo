@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Top-level ? on None exits with code 1
+# expect-exit: 1
+# mode: check
+
+let missing: option<i64> = None
+let x = missing?

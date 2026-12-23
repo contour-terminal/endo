@@ -22,6 +22,7 @@
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
 #include <runtime/Interrupts.hpp>
+#include <runtime/SharedModule.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -218,6 +219,11 @@ class Session
     ///         of the module or of the host, not of the user's program.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
 
+    /// The same for a module that other sessions use too. It is loaded only once for all of them.
+    /// @param module The module.
+    /// @return How its program ended; or why it could not be run.
+    [[nodiscard]] std::expected<Ending, std::string> run(SharedModule const& module);
+
     /// Says which definitions of a prompt command count once it has ended: the exported values that got their
     /// value, and the exported functions that can use only such values.
     /// @return Their numbers in the tree given to run() last, in ascending order; nothing if that was not a
@@ -268,6 +274,14 @@ class Session
     /// program runs.
     /// @param functions Some that shellFunctions() of this session returned.
     void setShellFunctions(ShellFunctions functions) noexcept;
+
+    /// @return The functions that programs have set to complete the arguments of commands, by command. As
+    ///         shellFunctions().
+    [[nodiscard]] ShellFunctions const& completers() const noexcept;
+
+    /// Replaces all of them. As setShellFunctions().
+    /// @param functions Some that completers() of this session returned.
+    void setCompleters(ShellFunctions functions) noexcept;
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.
