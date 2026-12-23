@@ -19,6 +19,8 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -134,6 +136,11 @@ struct Services
     ClosedPipeRule closedPipeRule = nativeClosedPipeRule();               ///< When a stage has not failed.
     std::size_t captureLimit = 0x7FFF'FFFF;                               ///< The most bytes to capture.
 
+    /// Starts a thread, or throws std::system_error as std::thread does.
+    std::function<std::thread(std::function<void()> run)> startThread = [](std::function<void()> run) {
+        return std::thread { std::move(run) };
+    };
+
     /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
     /// cleanup. Must not be empty.
     std::function<Interrupt()> takeInterrupt;
@@ -158,7 +165,8 @@ using PipelineResult = std::variant<std::string, CommandError, Stopped, Abandone
 
 /// Runs a pipeline and waits for all of its stages.
 ///
-/// What the caller has buffered for the standard output has to be written before. If a pattern matches
+/// The process has to have called ignoreClosedPipes() before. What the caller has buffered for the standard
+/// output has to be written before. If a pattern matches
 /// nothing, a program is not found, or a file of a redirect cannot be opened, nothing starts.
 /// @param pipeline What to run.
 /// @param services What it needs.

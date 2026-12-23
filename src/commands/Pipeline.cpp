@@ -149,7 +149,16 @@ namespace
         CommandDescription const* command = nullptr; ///< Null for a program.
         std::filesystem::path program;               ///< The file of a program.
         Streams streams;                             ///< Where it reads and writes.
-        bool writesToPipe = false;                   ///< Whether the next stage reads its output or errors.
+        bool isInputConnected = false;               ///< Whether it reads what the stage before it writes.
+
+        /// Whether its output goes to the next stage, or for the last one to the standard output of endo.
+        /// Nobody has to read all of that, so it is no failure if it is closed.
+        bool isOutputConnected = false;
+        bool areErrorsConnected = false;  ///< The same for its errors, as after `2>&1`.
+        bool areErrorsRedirected = false; ///< Whether its errors do not go to the standard error of endo.
+
+        /// Whether the next stage reads its output or errors.
+        bool writesToPipe = false;
     };
 
     /// Each of these ends the pipeline before it has begun.
@@ -378,13 +387,18 @@ namespace
         for (auto const index: std::views::iota(std::size_t { 0 }, plan.stages.size()))
         {
             auto& stage = plan.stages[index];
-            auto const pipe = stage.streams.output;
+            auto const [input, output, errors] = stage.streams;
             if (auto applied =
                     applyRedirects(pipeline.stages[index].redirects, stage.streams, services.processes);
                 !applied)
                 return std::unexpected(std::move(applied.error()));
-            stage.writesToPipe = index + 1 < plan.stages.size()
-                                 && (stage.streams.output == pipe || stage.streams.errors == pipe);
+            auto const isLast = index + 1 == plan.stages.size();
+            auto const isRead = !isLast || pipeline.mode == OutputMode::Print;
+            stage.isInputConnected = index > 0 && stage.streams.input == input;
+            stage.isOutputConnected = isRead && stage.streams.output == output;
+            stage.areErrorsConnected = isRead && stage.streams.errors == output;
+            stage.areErrorsRedirected = stage.streams.errors != errors;
+            stage.writesToPipe = !isLast && (stage.isOutputConnected || stage.areErrorsConnected);
         }
         return plan;
     }
@@ -538,13 +552,36 @@ namespace
         return ending;
     }
 
-    /// The thread of a program. It owns all it uses.
-    void runProgramThread(std::shared_ptr<State> const& state,
-                          std::size_t index,
-                          PreparedStage stage,
-                          platform::EnvironmentOverlay const& variables)
+    /// What a write of a built-in command means for the pipeline.
+    enum class WriteOutcome : std::uint8_t
     {
-        state->note(index, runProgram(*state, index, stage, variables));
+        Fine,      ///< Everything is written, or nobody has to know that it is not.
+        NotNeeded, ///< Whoever read it wants no more.
+        Lost,      ///< It cannot be written.
+    };
+
+    WriteOutcome outcomeOf(platform::WriteResult result, bool isConnected)
+    {
+        if (result == platform::WriteResult::Complete)
+            return WriteOutcome::Fine;
+        return result == platform::WriteResult::Closed && isConnected ? WriteOutcome::NotNeeded
+                                                                      : WriteOutcome::Lost;
+    }
+
+    /// What the end of a built-in command means.
+    Ending endingOfCommand(PreparedStage const& stage, Context const& context, int exitCode)
+    {
+        auto const output = outcomeOf(context.written, stage.isOutputConnected);
+        // There is nowhere left to tell that the standard error of endo is gone.
+        auto const errors = stage.areErrorsRedirected
+                                ? outcomeOf(context.writtenErrors, stage.areErrorsConnected)
+                                : WriteOutcome::Fine;
+        if (output == WriteOutcome::Lost || errors == WriteOutcome::Lost)
+            return failed(exitCode != 0 ? toErrorCode(exitCode) : 1,
+                          std::format("'{}' could not write its output", stage.name));
+        if (exitCode == 0 || output == WriteOutcome::NotNeeded || errors == WriteOutcome::NotNeeded)
+            return {};
+        return failedWithCode(stage.name, exitCode);
     }
 
     /// One pipeline while it runs.
@@ -559,15 +596,16 @@ namespace
       private:
         using Lock = std::unique_lock<std::mutex>;
 
-        void start();
+        /// Starts everything, or nothing if the input or the output cannot be handled.
+        [[nodiscard]] std::expected<void, CommandError> start();
+
+        /// @throws std::system_error if the system has no more threads.
         void startStream(void (Run::*run)(SharedStream const&), SharedStream stream);
         void startStage(std::size_t index);
 
         void feedInput(SharedStream const& writer);
         void readOutput(SharedStream const& reader);
 
-        /// The thread of a built-in command.
-        void runCommandThread(std::size_t index, PreparedStage const& stage);
         [[nodiscard]] Ending runCommand(PreparedStage const& stage);
 
         /// Waits until the output is read as well.
@@ -616,11 +654,12 @@ namespace
 
     PipelineResult Run::execute()
     {
-        start();
+        auto const started = start();
         auto stopped = std::optional<PipelineResult> {};
         {
             auto lock = Lock { _state->mutex };
-            stopped = wait(lock);
+            if (started)
+                stopped = wait(lock);
             if (_state->isTooLarge)
                 endStages(lock);
             endThreads(lock);
@@ -636,43 +675,48 @@ namespace
             else
                 thread.join();
         }
+        if (!started)
+            return started.error();
         return stopped ? *std::move(stopped) : result();
     }
 
-    void Run::start()
+    std::expected<void, CommandError> Run::start()
     {
-        // These come first: if they cannot start, their ends of the pipes are closed, and nobody waits for
-        // them.
-        if (_plan.inputWriter)
-            startStream(&Run::feedInput, std::exchange(_plan.inputWriter, nullptr));
-        if (_plan.capturedOutput)
-            startStream(&Run::readOutput, std::exchange(_plan.capturedOutput, nullptr));
+        // These come first, since no stage may start if nobody handles its input or output.
+        try
+        {
+            if (_plan.inputWriter)
+                startStream(&Run::feedInput, std::exchange(_plan.inputWriter, nullptr));
+            if (_plan.capturedOutput)
+                startStream(&Run::readOutput, std::exchange(_plan.capturedOutput, nullptr));
+        }
+        catch (std::system_error const& error)
+        {
+            _plan = {};
+            return std::unexpected(CommandError {
+                .code = NotStarted,
+                .message =
+                    toValidUtf8(std::format("cannot start the commands: {}", error.code().message())) });
+        }
         for (auto const index: std::views::iota(std::size_t { 0 }, _plan.stages.size()))
             startStage(index);
+        return {};
     }
 
     void Run::startStream(void (Run::*run)(SharedStream const&), SharedStream stream)
     {
         auto const lock = std::scoped_lock { _state->mutex };
-        try
-        {
-            _streamThreads.emplace_back([this, run, own = std::move(stream)]() mutable {
-                (this->*run)(own);
-                own.reset();
-                {
-                    auto const endLock = std::scoped_lock { _state->mutex };
-                    --_state->runningStreams;
-                    ++_state->changes;
-                }
-                _state->hasChanged.notify_all();
-            });
-            ++_state->runningStreams;
-        }
-        catch (std::system_error const&)
-        {
-            // As if the memory was too small for the output.
-            _state->isTooLarge = true;
-        }
+        _streamThreads.push_back(_services->startThread([this, run, own = std::move(stream)]() mutable {
+            (this->*run)(own);
+            own.reset();
+            {
+                auto const endLock = std::scoped_lock { _state->mutex };
+                --_state->runningStreams;
+                ++_state->changes;
+            }
+            _state->hasChanged.notify_all();
+        }));
+        ++_state->runningStreams;
     }
 
     void Run::startStage(std::size_t index)
@@ -683,12 +727,20 @@ namespace
         {
             if (stage.command == nullptr)
             {
-                _programThreads.emplace_back(
-                    runProgramThread, _state, index, std::move(stage), _pipeline->variables);
+                _programThreads.push_back(
+                    _services->startThread([state = _state,
+                                            index,
+                                            own = std::move(stage),
+                                            variables = _pipeline->variables]() mutable {
+                        state->note(index, runProgram(*state, index, own, variables));
+                    }));
             }
             else
             {
-                _commandThreads.emplace_back(&Run::runCommandThread, this, index, std::move(stage));
+                _commandThreads.push_back(_services->startThread([this, index, own = std::move(stage)] {
+                    // Before the streams are closed: the stage in front of it then ends after it.
+                    _state->note(index, runCommand(own));
+                }));
                 _commands.push_back(index);
             }
         }
@@ -726,12 +778,6 @@ namespace
         _state->isTooLarge = _state->isTooLarge || isTooLarge;
     }
 
-    void Run::runCommandThread(std::size_t index, PreparedStage const& stage)
-    {
-        // Before the streams are closed: the stage in front of it then ends after it.
-        _state->note(index, runCommand(stage));
-    }
-
     Ending Run::runCommand(PreparedStage const& stage)
     {
         // The commands expect their name first.
@@ -766,25 +812,17 @@ namespace
 
             // A command that was told to stop can end with any error, since its reading or writing was cut
             // short.
-            if (context.written == platform::WriteResult::Stopped
-                || (_isStopping() && (exitCode != 0 || context.written == platform::WriteResult::Failed)))
+            if (_isStopping()
+                && (exitCode != 0 || context.written != platform::WriteResult::Complete
+                    || context.writtenErrors != platform::WriteResult::Complete))
             {
                 auto ending = failedWithCode(stage.name, StoppedExitCode);
                 ending.wasInterrupted = true;
                 return ending;
             }
-            auto ending = Ending {};
-            if (context.written == platform::WriteResult::Failed)
-            {
-                ending = failed(exitCode != 0 ? toErrorCode(exitCode) : 1,
-                                std::format("'{}' could not write its output", stage.name));
-            }
-            else if (context.written == platform::WriteResult::Complete && exitCode != 0)
-            {
-                ending = failedWithCode(stage.name, exitCode);
-            }
+            auto ending = endingOfCommand(stage, context, exitCode);
             ending.wasInterrupted = exitCode == StoppedExitCode;
-            ending.hasReadInput = context.reader && context.reader->hasEnded();
+            ending.hasReadInput = stage.isInputConnected && context.reader && context.reader->hasEnded();
             return ending;
         }
         catch (std::exception const& error)
@@ -927,7 +965,6 @@ namespace
 
 PipelineResult run(Pipeline const& pipeline, Services& services)
 {
-    auto const guard = ClosedPipeGuard {};
     auto plan = prepare(pipeline, services);
     if (!plan)
         return std::visit(

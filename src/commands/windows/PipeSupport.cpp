@@ -14,13 +14,10 @@ ClosedPipeRule nativeClosedPipeRule() noexcept
     return ClosedPipeRule::Order;
 }
 
-struct ClosedPipeGuard::Previous
+void ignoreClosedPipes() noexcept
 {
-};
-
-ClosedPipeGuard::ClosedPipeGuard() = default;
-
-ClosedPipeGuard::~ClosedPipeGuard() = default;
+    // Nothing ends a process for that here.
+}
 
 void wakeThread(std::thread& thread)
 {

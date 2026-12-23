@@ -9,6 +9,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#if !defined(_WIN32)
+    #include <sys/stat.h>
+
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
+
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -23,6 +30,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -152,7 +160,10 @@ std::string describe(PipelineResult const& result)
 class Fixture
 {
   public:
-    Fixture(): input { open("input", "") }, output { open("output", "") }, errors { open("errors", "") } {}
+    Fixture(): input { open("input", "") }, output { open("output", "") }, errors { open("errors", "") }
+    {
+        ignoreClosedPipes();
+    }
 
     ~Fixture()
     {
@@ -183,7 +194,8 @@ class Fixture
             .system = endo::platform::nativeSystemInformation(),
             .highlighters = _highlighters,
             .makeClipboard =
-                [] {
+                [this] {
+                    beforeCommand();
                     return core::tui::ClipboardWriter { [] -> core::tui::TerminalChannelResult {
                                                            return std::unexpected(
                                                                core::tui::TerminalChannelError::NoTerminal);
@@ -196,6 +208,8 @@ class Fixture
             .captureLimit = captureLimit,
             .takeInterrupt = takeInterrupt,
         };
+        if (startThread)
+            services.startThread = startThread;
         return describe(endo::commands::run(pipeline, services));
     }
 
@@ -220,6 +234,10 @@ class Fixture
     std::function<Interrupt()> takeInterrupt = [] {
         return Interrupt::None;
     };
+    /// Called in the thread of each built-in command before it runs.
+    std::function<void()> beforeCommand = [] {
+    };
+    std::function<std::thread(std::function<void()>)> startThread; ///< If not the usual way.
     ClosedPipeRule closedPipeRule = nativeClosedPipeRule();
     std::size_t captureLimit = 1'000'000;
     NativeHandle input;
@@ -358,6 +376,22 @@ TEST_CASE("commands.Pipeline.nothingStarts")
     CHECK(fixture.run(Pipeline { .variables = { { "A", zero } }, .stages = { ran } })
           == "126: cannot set 'A': its value contains the code point 0");
     CHECK(fixture.read("kept") == "old");
+
+    // Without a thread for the input, nobody would write it.
+    fixture.startThread = [](std::function<void()> const&) -> std::thread {
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    };
+    CHECK(fixture.run(Pipeline { .input = "x", .stages = { ran } })
+              .starts_with("126: cannot start the commands: "));
+    fixture.startThread = nullptr;
+
+    // Files that were opened before the one that fails stay as they are.
+    CHECK(fixture
+              .run({ ran,
+                     command("echo", {}, output(kept)),
+                     command("echo", {}, output(fixture.path("missing/file"))) })
+              .starts_with("126: "));
+    CHECK(fixture.read("kept").empty());
     CHECK(fixture.read("ran") == "(no file)");
 }
 
@@ -388,6 +422,12 @@ TEST_CASE("commands.Pipeline.redirects")
     CHECK(both({ { .kind = Output, .target = file }, { .kind = ErrorsToOutput } })
           == "ok: |output\nerrors\n");
     CHECK(both({ { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }) == "ok: errors|output\n");
+    // Only the errors go into the pipe.
+    CHECK(
+        fixture.run({ program({ "both" }, { { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }),
+                      command("tee", { fixture.path("read") }) })
+        == "ok: errors");
+    CHECK(fixture.read("read") == "errors\n");
 
     fixture.write("file", "content\n");
     CHECK(fixture.run(
@@ -421,7 +461,7 @@ TEST_CASE("commands.Pipeline.nobodyReads")
 
     // Windows only knows which stage ended first. Whoever does not write into the pipe is not excused.
     fixture.closedPipeRule = ClosedPipeRule::Order;
-    CHECK(fixture.run({ program({ "endless" }), program({ "x" }) }) == "ok: [x]");
+    CHECK(fixture.run({ program({ "endless" }), command("head", { "-n", "1" }) }) == "ok: y");
     CHECK(fixture.run({ program({ "exit", "3" }), command("cat") }) == "3: 'P' failed with exit code 3");
 
     // The standard output of endo is closed.
@@ -448,6 +488,38 @@ TEST_CASE("commands.Pipeline.cannotWrite")
           == "1: 'echo' could not write its output");
     nativeProcesses().closeHandle(std::exchange(fixture.output, previous));
 }
+
+TEST_CASE("commands.Pipeline.errorsThatNobodyReads")
+{
+    // The command writes its message once the next stage has ended.
+    auto fixture = Fixture {};
+    fixture.beforeCommand = [] {
+        std::this_thread::sleep_for(std::chrono::milliseconds { 500 });
+    };
+    CHECK(fixture.run(
+              { command("cat", { fixture.path("missing") }, { { .kind = RedirectKind::ErrorsToOutput } }),
+                program({ "exit", "0" }) })
+          == "ok: ");
+}
+
+#if !defined(_WIN32)
+
+TEST_CASE("commands.Pipeline.namedPipeThatNobodyReads")
+{
+    auto fixture = Fixture {};
+    auto const path = fixture.path("fifo");
+    REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+    auto reader = open(path.c_str(), O_RDONLY | O_NONBLOCK);
+    REQUIRE(reader >= 0);
+    // The reader goes away after the command has opened the pipe, and before it writes.
+    fixture.beforeCommand = [&] {
+        close(reader);
+    };
+    CHECK(fixture.run({ command("echo", { "x" }, { { .target = path } }) })
+          == "1: 'echo' could not write its output");
+}
+
+#endif
 
 TEST_CASE("commands.Pipeline.programThatDoesNotStart")
 {

@@ -5,10 +5,7 @@
 /// @brief What systems do differently when nobody reads a pipe. The implementations are in posix/ and
 /// windows/.
 
-#include <core/platform/Types.hpp>
-
 #include <cstdint>
-#include <memory>
 #include <thread>
 
 namespace endo::commands
@@ -24,22 +21,10 @@ enum class ClosedPipeRule : std::uint8_t
 /// @return The rule of the system this runs on.
 [[nodiscard]] ClosedPipeRule nativeClosedPipeRule() noexcept;
 
-/// While it lives, this process gets an error when it writes to a pipe that nobody reads, and goes on. On
-/// POSIX the signal `SIGPIPE` would end it otherwise.
-class ClosedPipeGuard
-{
-  public:
-    ClosedPipeGuard();
-    ~ClosedPipeGuard();
-    ClosedPipeGuard(ClosedPipeGuard const&) = delete;
-    ClosedPipeGuard(ClosedPipeGuard&&) = delete;
-    ClosedPipeGuard& operator=(ClosedPipeGuard const&) = delete;
-    ClosedPipeGuard& operator=(ClosedPipeGuard&&) = delete;
-
-  private:
-    struct Previous;                     ///< What the system did before.
-    std::unique_ptr<Previous> _previous; ///< Null where nothing was changed.
-};
+/// Makes writing to a pipe that nobody reads an error for this process. On POSIX the signal `SIGPIPE` would
+/// end it otherwise. This holds for the whole process and from now on, so the program itself has to decide
+/// it, before it runs the first pipeline. Programs that platform::ProcessManager starts still get the signal.
+void ignoreClosedPipes() noexcept;
 
 /// Ends the read or write that a thread is waiting in, so that it asks whether to stop. Does nothing where
 /// nobody waits without asking. Has to be repeated until the thread has ended, since it may just be about to

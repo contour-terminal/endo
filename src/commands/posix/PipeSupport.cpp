@@ -11,22 +11,9 @@ ClosedPipeRule nativeClosedPipeRule() noexcept
     return ClosedPipeRule::Signal;
 }
 
-struct ClosedPipeGuard::Previous
+void ignoreClosedPipes() noexcept
 {
-    struct sigaction action {}; ///< What was set for `SIGPIPE`.
-};
-
-ClosedPipeGuard::ClosedPipeGuard(): _previous { std::make_unique<Previous>() }
-{
-    struct sigaction ignore {};
-    ignore.sa_handler = SIG_IGN;
-    sigemptyset(&ignore.sa_mask);
-    sigaction(SIGPIPE, &ignore, &_previous->action);
-}
-
-ClosedPipeGuard::~ClosedPipeGuard()
-{
-    sigaction(SIGPIPE, &_previous->action, nullptr);
+    std::signal(SIGPIPE, SIG_IGN);
 }
 
 void wakeThread(std::thread& /*thread*/)
