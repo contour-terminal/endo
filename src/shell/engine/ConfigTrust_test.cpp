@@ -60,6 +60,10 @@ TEST_CASE("ConfigTrust.paths")
     std::filesystem::create_directories(root / "real");
     std::ofstream { root / "real" / "config" } << "text";
     CHECK(configPath(files, directory / "real" / "." / "config") == root / "real" / "config");
+    // The name of the file with the decision depends on each character, so there is one spelling only. A
+    // comparison of paths would take `/` and `\` for the same.
+    CHECK(configPath(files, (directory / "real" / "config").generic_string()).native()
+          == (root / "real" / "config").native());
 #if !defined(_WIN32)
     std::filesystem::create_directories(root / "other");
     std::filesystem::create_directory_symlink(root / "real", root / "same");

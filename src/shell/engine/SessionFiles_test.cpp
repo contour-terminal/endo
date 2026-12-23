@@ -352,11 +352,15 @@ struct Fixture
     /// allowed.
     void allowedBefore(std::filesystem::path const& folder, std::string_view text)
     {
-        auto const config = root / folder / DirectoryConfigName;
-        write(config, text);
+        write(folder / DirectoryConfigName, text);
+        // The decision counts only for the path as `dirconfig allow` writes it. On Windows, `root / folder`
+        // has slashes of both kinds.
+        auto const config = configPath(files, root / folder / DirectoryConfigName);
         auto const needed = trees.configFiles(config).value();
         REQUIRE(
-            trust.keep(config, { .hash = hashOf(root / folder, needed), .decision = TrustDecision::Allowed })
+            trust
+                .keep(config,
+                      { .hash = hashOf(config.parent_path(), needed), .decision = TrustDecision::Allowed })
                 .has_value());
     }
 
