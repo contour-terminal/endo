@@ -290,3 +290,26 @@ TEST_CASE("Writing to a full pipe can be stopped", "[commands]")
           == std::pair { 130, WriteResult::Stopped });
 }
 #endif
+
+TEST_CASE("echo joins its arguments and knows escapes", "[commands]")
+{
+    auto services = Services {};
+    struct Row
+    {
+        Arguments arguments;
+        std::string_view output;
+    };
+    for (auto const& [arguments, output]: std::initializer_list<Row> {
+             { .arguments = { "echo" }, .output = "\n" },
+             { .arguments = { "echo", "hello" }, .output = "hello\n" },
+             { .arguments = { "echo", "hello", "world" }, .output = "hello world\n" },
+             { .arguments = { "echo", "-e", R"(a\tb\tc)" }, .output = "a\tb\tc\n" },
+             { .arguments = { "echo", "-e", R"(a\nb)" }, .output = "a\nb\n" },
+             { .arguments = { "echo", "-ne", R"(a\tb)" }, .output = "a\tb" },
+             { .arguments = { "echo", "-en", R"(a\nb)" }, .output = "a\nb" },
+         })
+    {
+        CAPTURE(arguments);
+        CHECK(runWith(services, arguments) == Outcome { .output = std::string { output } });
+    }
+}
