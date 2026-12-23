@@ -79,7 +79,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Result)
         expect(type, _unifier.make(TermKind::Result, { fresh(), _unifier.part(target, 1) }));
     auto const wrapped = wrappedType(*node.operand, type, "?");
-    if (!wrapped || !leaveWith(expr, *wrapped, exit, { .what = "'?'", .hint = "use 'match'" }))
+    if (!wrapped || !leaveWith(expr, *wrapped, exit, { .what = "'?'", .hint = "use 'match'", .result = {} }))
     {
         _exits.back().use = ExitUse::Reported;
         giveUp(expr, expected);
@@ -127,10 +127,22 @@ bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& e
     auto const needed = isOption ? _unifier.make(TermKind::Option, { fresh() })
                                  : _unifier.make(TermKind::Result, { fresh(), _unifier.part(wrapped, 1) });
     auto const target = _aliases.plain(exit.type);
+    auto write = TermWriter { _unifier };
+    if (target != _unifier.resolve(exit.type))
+    {
+        // The function promises more than an option or a result, and nothing would check it.
+        use = ExitUse::Reported;
+        _errors.report(
+            expr.range,
+            std::format("{} cannot give a value of the type '{}', its condition has to be checked",
+                        leaving.what,
+                        write(exit.type)),
+            std::format("{}, with {} (…) around each result", leaving.hint, _unifier.nameOf(exit.type).name));
+        return false;
+    }
     if (_aliases.fit(target, needed))
         return true;
     use = ExitUse::Reported;
-    auto write = TermWriter { _unifier };
     auto const passed = isOption ? std::string { "None" }
                                  : std::format("an error of the type {}", write(_unifier.part(wrapped, 1)));
     _errors.report(expr.range,
@@ -139,7 +151,7 @@ bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& e
                                passed,
                                exit.kind == ExitKind::Try ? "'try' handles" : "function gives",
                                write(target)),
-                   std::string { leaving.hint });
+                   std::format("{}{}", leaving.result, leaving.hint));
     return false;
 }
 

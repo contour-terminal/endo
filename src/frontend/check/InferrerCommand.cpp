@@ -325,10 +325,11 @@ void Inferrer::leaveOnFailure(syntax::Expr const& expr, TermId expected, TermId 
         giveUp(expr, expected);
         return;
     }
-    auto const hint = exit.kind == ExitKind::Try
-                          ? std::string { MatchInstead }
-                          : std::format("let the function give a result, or {}", MatchInstead);
-    if (leaveWith(expr, printed, exit, { .what = "a failing command", .hint = hint }))
+    auto const result = exit.kind == ExitKind::Try
+                            ? std::string_view {}
+                            : std::string_view { "let the function give a result, or " };
+    if (leaveWith(
+            expr, printed, exit, { .what = "a failing command", .hint = MatchInstead, .result = result }))
         give(expr, expected, primitive(Primitive::Unit));
     else
         giveUp(expr, expected);

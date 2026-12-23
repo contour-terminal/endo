@@ -531,8 +531,9 @@ class Inferrer
     /// What passes a failure on, for the message if that is not possible.
     struct Leaving
     {
-        std::string_view what; ///< It.
-        std::string_view hint; ///< What to write instead.
+        std::string_view what;   ///< It.
+        std::string_view hint;   ///< What to write instead.
+        std::string_view result; ///< How to change the function instead, in front of the hint; can be empty.
     };
 
     /// Makes the place where a `?` leads to take what it passes on.
