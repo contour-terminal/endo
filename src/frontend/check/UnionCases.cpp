@@ -32,7 +32,7 @@ namespace
     }
 } // namespace
 
-UnionCases::UnionCases(ResolvedFile const& file, ModuleExports const& imported)
+UnionCases::UnionCases(ResolvedFile const& file, Catalogue const& catalogue, ModuleExports const& imported)
 {
     auto own = Unions {};
     forEachType(file.file.statements, [&](std::string name, syntax::TypeDecl const& type) {
@@ -62,6 +62,24 @@ UnionCases::UnionCases(ResolvedFile const& file, ModuleExports const& imported)
             unions.emplace_back(TypeRef { .module = module->name, .name = typeName }, std::move(cases));
         }
         add(std::move(unions), name + ".");
+    }
+
+    // Nothing but the type can stand in front of these cases, see CaseScope::InType. So their names never
+    // mean another case, and they are not in `_names`.
+    for (auto const& type: catalogue.types())
+    {
+        auto const* const declaration = type.declaration == nullptr
+                                            ? nullptr
+                                            : std::get_if<syntax::UnionDecl>(&type.declaration->definition);
+        if (declaration == nullptr)
+            continue;
+        auto cases = std::vector<UnionCase> {};
+        for (auto const& each: declaration->cases)
+            cases.push_back({ .name = each.name.name,
+                              .content = contentOf(each.parts.size()),
+                              .clearName = std::format("{}.{}", type.name, each.name.name) });
+        _unions.emplace(TypeRef { .module = std::string { BuiltinModule }, .name = type.name },
+                        std::move(cases));
     }
 
     // The types of the language cannot stand in front of a case. What is missing is looked for in this order,

@@ -831,7 +831,7 @@ TEST_CASE("Checker: every program of the corpus")
     for (auto const& program: programs)
     {
         CAPTURE(program.name);
-        auto const results = checker.check(program.source, "/" + program.name);
+        auto const results = checker.check(program.source, "/" / syntax::testing::pathOf(program));
         auto const& result = results.front();
 
         auto const hasMistake =
@@ -914,4 +914,42 @@ TEST_CASE("Checker: a long chain of modules")
     CHECK(std::ranges::count_if(results, [](auto const& result) { return !result.diagnostics.empty(); })
           == 1);
     CHECK(results.front().faultyModules.size() == 1);
+}
+
+TEST_CASE("Checker: the path of a file tells what it can do with the shell's properties",
+          "[frontend][checker][properties]")
+{
+    auto const set = std::string { "Prompt.spacing <- 0" };
+    auto files =
+        Workspace { { FileEntry { .path = "/c/init.endo", .content = set },
+                      FileEntry { .path = "/c/completers/a.endo", .content = set },
+                      FileEntry { .path = "/c/completers/b.endo", .content = "let x = Prompt.spacing" },
+                      FileEntry { .path = "/c/script.endo", .content = set } } };
+    auto const messagesOf = [&](std::string const& path) {
+        auto const results = files.check(path);
+        REQUIRE(results.size() == 1);
+        CHECK(results.front().tree.has_value() == results.front().diagnostics.empty());
+        return testing::messages(results.front().diagnostics);
+    };
+    CHECK(messagesOf("/c/init.endo").empty());
+    CHECK(messagesOf("/c/completers/a.endo")
+          == "1:1 a completer cannot set 'Prompt.spacing' -> set it in init.endo\n");
+    CHECK(messagesOf("/c/completers/b.endo").empty());
+    CHECK(
+        messagesOf("/c/script.endo")
+        == "1:1 'Prompt.spacing' belongs to the shell and can only be used in init.endo -> move it there\n");
+}
+
+TEST_CASE("Checker: a 'match' on a property needs all cases", "[frontend][checker][properties]")
+{
+    auto files = Workspace { { FileEntry {
+        .path = "/c/init.endo",
+        .content =
+            "open Prompt\nmatch layout with\n| Layout.Boxed -> ()\n| Prompt.Layout.TwoLine -> ()" } } };
+    auto const results = files.check("/c/init.endo");
+    REQUIRE(results.size() == 1);
+    auto const text = testing::messages(results.front().diagnostics);
+    CAPTURE(text);
+    CHECK(text.contains("missing: "));
+    CHECK(text.contains("Layout.SingleLine"));
 }

@@ -49,6 +49,7 @@ Some directives mean something else here, or are only here:
 | `# mock-which: NAME=PATH` | With at least one of them, a search by name finds only these programs. |
 | `# mock-env: NAME=VALUE` | Set in addition to `PATH`, also for the programs that the test starts. Without one for `HOME`, the home directory is an empty one of the test. |
 | `# only-on: posix` | Skipped on Windows, or with `windows` everywhere else. The skip lists do not have such a test. |
+| `# session-file: KIND` | The test counts as a file of the user's session: `init` as `init.endo`, `directory-config` as `.local-env.endo`, and `completer` as a file in a folder `completers`. Without it, a test is a script. |
 | `# aux-file: NAME` | A file in the working directory, which is deleted after the test. The main file imports modules from there. |
 | `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
 | `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |

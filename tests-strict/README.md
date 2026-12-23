@@ -29,6 +29,8 @@ files, so `endo format` skips the folder in CI.
   --write-skipped` writes the lists anew. Look at the difference before you commit it: a new line can also mean that
   something broke.
 - Declare the effects of the top-level code with `uses`.
+- A test is a script. With `# session-file: init`, `directory-config` or `completer` it counts as a file of the
+  user's session, which can use the properties of the shell.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
   exceptions. A test runs in an empty folder of its own, where it can write files.

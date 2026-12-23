@@ -11,7 +11,7 @@
 namespace endo::frontend::syntax
 {
 
-/// `val name<'a: limit> : type marks kind, kind`
+/// `val private name<'a: limit> : type marks kind, kind`
 struct NativeValue
 {
     SourceRange range;                     ///< Where it stands.
@@ -19,6 +19,7 @@ struct NativeValue
     std::vector<TypeParameter> parameters; ///< The type variables that are limited, with the limit as type.
     TypePtr type;                          ///< The type; a FunctionType for a function.
     std::vector<Identifier> marks;         ///< The kinds of marks that a call has.
+    Visibility visibility {};              ///< With `private`, programs cannot use it.
 };
 
 /// `type Name closed by function`

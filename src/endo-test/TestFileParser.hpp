@@ -69,6 +69,10 @@ struct TestFile
     /// External source files to load as session prompts before the test source.
     /// Paths are relative to the project source root (ENDO_SOURCE_DIR).
     std::vector<std::string> sourceFiles;
+
+    /// In the isoline mode, the kind of file of the user's session that the test counts as: init,
+    /// directory-config or completer. Without one it is a script.
+    std::optional<std::string> sessionFile;
 };
 
 /// Parses an .endo test file into its metadata directives and source code.

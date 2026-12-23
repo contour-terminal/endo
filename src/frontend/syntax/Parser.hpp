@@ -576,6 +576,7 @@ class Parser
     [[nodiscard]] Item parseAssume();
     [[nodiscard]] Identifier parseIdentifier(std::string_view what);
     [[nodiscard]] Item parseTypeDecl();
+    [[nodiscard]] Item parseTypeDecl(Opening const& opening, Identifier name);
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();
     [[nodiscard]] UnionDecl parseUnionDecl();
@@ -588,6 +589,7 @@ class Parser
     void parseNativeItem(NativesFile& file);
     [[nodiscard]] NativeValue parseNativeValue();
     [[nodiscard]] ClosedType parseClosedType();
+    [[nodiscard]] StmtPtr parseNativeType();
     [[nodiscard]] Identifier parseMemberName(std::string_view what);
 
     // }}}

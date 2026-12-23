@@ -171,12 +171,14 @@ class Checker
     /// @param file The file.
     /// @param source Its text.
     /// @param kind What kind of file it is.
+    /// @param access What it can do with the properties of the shell.
     /// @param imported What it imports.
     /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
     /// @return The file with its types.
     [[nodiscard]] TypedFile runSteps(syntax::File file,
                                      std::string_view source,
                                      typedtree::FileKind kind,
+                                     PropertyAccess access,
                                      ModuleExports const& imported,
                                      Diagnostics& diagnostics) const;
 
