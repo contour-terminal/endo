@@ -1,0 +1,1 @@
+let recent ...args = (& git log ...args | (lines))

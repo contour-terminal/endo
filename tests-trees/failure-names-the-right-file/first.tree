@@ -1,6 +1,6 @@
 ; Two files with the same mark number in one session.
 ; expect-failure: first.endo unreachable @1:1-1:9
-(tree 2 "first.endo" script
+(tree 3 "first.endo" script
   (types
     (0 unit)
     (1 i64)

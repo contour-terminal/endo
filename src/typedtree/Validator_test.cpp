@@ -290,6 +290,7 @@ TEST_CASE("Validator.child_counts_of_every_kind")
         { .kind = ExprKind { TryFinallyExpr {} }, .name = "tryFinally", .least = 2, .most = 2 },
         { .kind = ExprKind { ExitWithExpr {} }, .name = "exitWith", .least = 1, .most = 1 },
         { .kind = ExprKind { UnreachableExpr {} }, .name = "unreachable", .least = 0, .most = 0 },
+        { .kind = ExprKind { CommandExpr {} }, .name = "command", .least = 0, .most = 0 },
         { .kind = PatternKind { WildcardPattern {} }, .name = "pattern wildcard", .least = 0, .most = 0 },
         { .kind = PatternKind { BindPattern {} }, .name = "pattern bind", .least = 0, .most = 0 },
         { .kind = PatternKind { LiteralPattern {} }, .name = "pattern literal", .least = 0, .most = 0 },
@@ -726,6 +727,13 @@ TEST_CASE("Validator.accepts_every_kind_of_expression")
               { t.lambda({ TestTree::param(7, t.i64) }, again, { LocalId { 6 } }) }),
         ignore(t, t.local(6, recursive)),
     }));
+    auto stage = CommandStage {
+        .runs = ExternalProgram { t.text() }, .range = TestTree::Range, .arguments = {}, .redirects = {}
+    };
+    auto command = CommandExpr {
+        .mode = CommandMode::Print, .variables = {}, .input = {}, .stages = { std::move(stage) }
+    };
+    statements.push_back(ignore(t, t.add(std::move(command), t.result(t.unit, error))));
     t.main(statements);
     CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 

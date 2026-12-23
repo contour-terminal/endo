@@ -156,6 +156,9 @@ namespace
             std::ranges::for_each(expr.marks, [&](MarkId mark) { checkMark(mark, expr); });
             std::ranges::for_each(expr.children, [&](ExprId child) { enter(child); });
 
+            if (auto const* command = std::get_if<CommandExpr>(&expr.kind))
+                checkCommand(*command);
+
             auto const hasArms = std::holds_alternative<MatchExpr>(expr.kind)
                                  || std::holds_alternative<TryWithExpr>(expr.kind);
             if (hasArms && armsOf(expr).empty())
@@ -166,6 +169,31 @@ namespace
                 if (arm.guard)
                     enter(*arm.guard);
                 enter(arm.body);
+            }
+        }
+
+        void checkCommand(CommandExpr const& command)
+        {
+            if (command.stages.empty())
+                report("command has no stages");
+            std::ranges::for_each(operandsOf(command), [&](ExprId operand) { enter(operand); });
+
+            auto const checkRange = [&](std::string_view name, SourceRange const& range) {
+                if (!isValidRange(range))
+                    report(std::format("{} has an invalid range", name));
+            };
+            for (auto const& variable: command.variables)
+                checkRange("set", variable.range);
+            if (command.input)
+                checkRange("input", command.input->range);
+            for (auto const& stage: command.stages)
+            {
+                checkRange("a stage of command", stage.range);
+                for (auto const& argument: stage.arguments)
+                    if (argument.pattern)
+                        checkRange("pattern", argument.pattern->range);
+                for (auto const& redirect: stage.redirects)
+                    checkRange("redirect", redirect.range);
             }
         }
 
