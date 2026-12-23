@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -178,6 +179,19 @@ TEST_CASE("Mistakes in commands", "[frontend][parser][command]")
         { "& ls //", 1, 6, "'//' starts a comment" },
         { "& //*", 1, 3, "'//' starts a comment" },
         { "& a > b //*", 1, 9, "'//' starts a comment" },
+        { "& a | (f) //x\n    | (g)", 1, 11, "'//' starts a comment" },
+        { "& a | //x\n    (f)", 1, 7, "'//' starts a comment" },
+        { "& //x\n    { A = \"b\" } c", 1, 3, "'//' starts a comment" },
+        { "& { //x\n    A = \"b\" } c", 1, 5, "'//' starts a comment" },
+        { "& { A = //x\n    \"b\" } c", 1, 9, "'//' starts a comment" },
+        { "& { A = //x }", 1, 9, "'//' starts a comment" },
+        { "let x = 1\n& { A = x//y\n  } c", 2, 10, "'//' starts a comment" },
+        { "& { A = \"b\"; //x\n    B = \"c\" } c", 1, 14, "'//' starts a comment" },
+        { "& { A = \"b\" } //x\n    c", 1, 15, "'//' starts a comment" },
+        { "& a (b) //x\n    c", 1, 9, "'//' starts a comment" },
+        { "& a ...b //x\n    c", 1, 10, "'//' starts a comment" },
+        { "& a <<< //x\n    c", 1, 5, "'<<<' is only available at the prompt" },
+        { "& a (* c\n   d *) //x", 2, 9, "'//' starts a comment" },
         { "& a | (f) //*", 1, 11, "'//' starts a comment" },
         { "& echo a }", 1, 10, "'}' in quotes" },
         { "& echo a]b", 1, 9, "']' in quotes" },
@@ -311,6 +325,18 @@ TEST_CASE("A comma behind a command in brackets is an error", "[frontend][parser
     })));
     CHECK(outcome("& a b, c") == "(command (run a b, c))");
     CHECK(outcome("(& a b,c)") == "(command (run a b,c))");
+}
+
+TEST_CASE("A path behind a redirect is no comment", "[frontend][parser][command]")
+{
+    auto const* const operation = GENERATE("<", ">", ">>", "2>", "2>>", "&>", "&>>", "2>&1 >");
+    auto const* const below = GENERATE("\n    keep.txt", "\nkeep.txt", "");
+    auto const start = std::format("& echo a {} ", operation);
+    auto const source = std::format("{}//srv/out{}", start, below);
+    checkMistake({ .source = source,
+                   .line = 1,
+                   .column = static_cast<uint32_t>(start.size()) + 1,
+                   .message = "put a path that starts with it in quotes" });
 }
 
 TEST_CASE("The hint for a word in front of a backslash at the end of a line", "[frontend][parser][command]")

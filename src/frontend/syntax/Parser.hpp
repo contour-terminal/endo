@@ -597,7 +597,7 @@ class Parser
     [[nodiscard]] static std::string textHint(std::string_view function, std::string_view text);
     [[nodiscard]] std::string addressHint() const;
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
-    void checkComment();
+    void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void checkProgramName();
@@ -697,6 +697,7 @@ class Parser
     std::string _fileName;
     Diagnostics& _diagnostics;
     SyntaxToken _end;                                ///< What peek() returns after an error.
+    std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.
     std::optional<SourceRange> _lastError;           ///< Where the last error was reported.

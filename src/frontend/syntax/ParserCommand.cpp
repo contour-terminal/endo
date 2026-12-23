@@ -159,6 +159,8 @@ ExprPtr Parser::parseCommand()
 
     auto command = CommandExpr {};
     auto opener = std::string_view { "&" };
+    // What stands behind the `&` decides how it is read.
+    checkComment(_cursor.next());
     if (_cursor.next().kind == Token::BraceOpen)
     {
         take();
@@ -200,7 +202,6 @@ void Parser::endCommand(CommandExpr const& command)
 {
     if (_failed)
         return;
-    checkComment();
     auto const& token = peek();
     auto const isCloser = std::ranges::contains(Closers, token.kind);
     // In a shell, the bracket would be a part of the word. On a line of its own it can only be another one.
@@ -221,11 +222,14 @@ void Parser::endCommand(CommandExpr const& command)
     readFirst();
 }
 
-/// Fails if a comment behind the last word was probably meant as a path.
-void Parser::checkComment()
+/// Fails if a comment in a command was probably meant as a path. Each token of a command is checked when it
+/// becomes the current one, so no place that reads a word can forget it.
+/// @param token The token behind the comment.
+void Parser::checkComment(SyntaxToken const& token)
 {
-    if (auto const comment = _cursor.pathInComment())
-        fail(*comment,
+    auto const& comment = token.pathBefore;
+    if (comment && comment->layoutColumn == 0)
+        fail(comment->range,
              "'//' starts a comment",
              "put a path that starts with it in quotes, or a space behind the '//'");
 }
@@ -234,10 +238,13 @@ void Parser::checkComment()
 std::vector<EnvBinding> Parser::parseEnvironment()
 {
     auto const opening = Opening { .text = "{", .range = peek().range };
+    auto const outside = std::exchange(_environmentColumn, _layout.column);
     take();
+    auto fields = parseFields(opening);
+    _environmentColumn = outside;
     auto bindings = std::vector<EnvBinding> {};
     auto names = std::unordered_set<std::string> {};
-    for (auto& field: parseFields(opening))
+    for (auto& field: fields)
     {
         if (!isVariableName(field.name))
             fail(field.range,
@@ -267,7 +274,6 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         .arguments = {},
         .redirects = {}
     };
-    checkComment();
     auto const isMissing = isBoundary(peek()) || !std::ranges::contains(ArgumentStarts, peek().kind);
     if (at(Token::Ampersand) && !isBoundary(peek()))
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
@@ -288,7 +294,6 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     stage.kind = kindOf(stage.program);
     while (!_failed && !isBoundary(peek()))
     {
-        checkComment();
         if (startsRedirect())
             stage.redirects.push_back(parseRedirect());
         else if (std::ranges::contains(ArgumentStarts, peek().kind))
