@@ -132,6 +132,14 @@ add_library(endo-frontend STATIC
     check/Unifier.cpp
     check/UnionCases.hpp
     check/UnionCases.cpp
+    prompt/Prompt.hpp
+    prompt/Prompt.cpp
+    prompt/PromptScope.hpp
+    prompt/PromptScope.cpp
+    prompt/PromptTypes.hpp
+    prompt/PromptView.hpp
+    prompt/PromptView.cpp
+    prompt/PromptViewContents.hpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -161,6 +169,7 @@ add_library(endo-frontend STATIC
     syntax/Table.hpp
     syntax/TokenCursor.hpp
     syntax/TokenCursor.cpp
+    syntax/WordScope.hpp
 )
 
 target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer core::platform PRIVATE core::base unicode::unicode)
@@ -220,6 +229,7 @@ if(ENDO_TESTING)
         check/Resolver_test.cpp
         check/Rules_test.cpp
         check/Unifier_test.cpp
+        prompt/Prompt_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserComment_test.cpp

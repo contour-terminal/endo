@@ -201,6 +201,10 @@ class Shell
             {
                 pipeline.mode = OutputMode::Capture;
             }
+            else if (option == "prompt")
+            {
+                // What follows is a command of PromptCommands.hpp and not one of run().
+            }
             else if (option == "script")
             {
                 jobs = nullptr;

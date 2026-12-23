@@ -28,13 +28,19 @@
 namespace endo::runtime::testing
 {
 
-/// Describes every entry as a file of 1536 bytes.
+/// Describes every entry as a file of 1536 bytes, except those with the names `folder` and `link`.
 class FakeEntryReader final: public natives::EntryReader
 {
   public:
     [[nodiscard]] std::expected<natives::EntryStatus, std::error_code> read(
-        std::filesystem::path const& /*path*/) const override
+        std::filesystem::path const& path) const override
     {
+        if (path.filename() == "folder")
+            return natives::EntryStatus { .mode = 0755, .mtime = 1'700'000'000, .isDir = true };
+        if (path.filename() == "link")
+            return natives::EntryStatus {
+                .mode = 0777, .mtime = 1'700'000'000, .isSymlink = true, .target = "file"
+            };
         return natives::EntryStatus { .size = 1536, .mode = 0644, .mtime = 1'700'000'000 };
     }
 };
@@ -144,6 +150,9 @@ struct TestLibrary
         files.addDirectory("/w");
         files.setCurrentPath("/w");
         files.addFile("/w/file", "one\ntwo\n");
+        files.addDirectory("/look");
+        files.addFile("/look/folder", "");
+        files.addFile("/look/link", "");
         files.addExecutable("/bin/tool");
         REQUIRE(variables.set("PATH", "/bin"));
     }

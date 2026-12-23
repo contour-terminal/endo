@@ -83,6 +83,10 @@ if(ENDO_USE_ISOLINE)
         BigintFunctions.hpp
         CommandFunctions.cpp
         CommandFunctions.hpp
+        PromptFunctions.cpp
+        PromptFunctions.hpp
+        ShellProperties.hpp
+        ValueDisplay.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp

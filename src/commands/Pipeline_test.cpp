@@ -40,6 +40,7 @@
 
 #include <commands/Jobs.hpp>
 #include <commands/Pipeline.hpp>
+#include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
@@ -212,6 +213,7 @@ class Fixture
             .readerIsGone = [this] { ++timesWithoutReader; },
             .noteInterrupt = noteInterrupt,
             .jobs = jobs,
+            .promptCommands = promptCommands,
             .programGroup = programGroup,
         };
         if (startThread)
@@ -242,6 +244,7 @@ class Fixture
     };
     std::function<void()> noteInterrupt;
     Jobs* jobs = nullptr; ///< Without them, as in a script.
+    PromptCommands* promptCommands = nullptr;
     ProgramGroup programGroup = ProgramGroup::Shared;
     /// Called in the thread of each built-in command before it runs.
     std::function<void()> beforeCommand = [] {
@@ -434,6 +437,8 @@ TEST_CASE("commands.Pipeline.redirects")
     CHECK(both({ { .kind = Output, .target = file }, { .kind = ErrorsToOutput } })
           == "ok: |output\nerrors\n");
     CHECK(both({ { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }) == "ok: errors|output\n");
+    CHECK(both({ { .kind = Errors, .target = file }, { .kind = OutputToErrors } })
+          == "ok: |output\nerrors\n");
     // Only the errors go into the pipe.
     CHECK(
         fixture.run({ program({ "both" }, { { .kind = ErrorsToOutput }, { .kind = Output, .target = file } }),
@@ -869,4 +874,151 @@ TEST_CASE("commands.Pipeline.waitForJobAfterKill")
                                               .note = {} };
     CHECK(describe(jobs.wait(1, interrupts)) == "143: 'P' was ended by signal 15");
     release();
+}
+
+namespace
+{
+
+/// Notes what the commands of the prompt ask for.
+class NotingShell final: public PromptCommands
+{
+  public:
+    [[nodiscard]] std::expected<std::string, CommandError> run(
+        PromptRequest request, std::span<std::string const> arguments) override
+    {
+        // In the order of PromptRequest.
+        constexpr auto Names = std::array { "history", "bind", "dirconfig", "source", "source-env" };
+        auto text = std::string { Names.at(std::to_underlying(request)) };
+        for (auto const& argument: arguments)
+            text += " " + argument;
+        if (arguments.size() == 1 && arguments.front() == "missing")
+            return std::unexpected(CommandError { .code = 1, .message = "there is no 'missing'" });
+        return text + "\n";
+    }
+
+    void setUserVariable(std::string_view name, std::string_view value) override
+    {
+        variable = std::format("{}={}", name, value);
+    }
+
+    std::string variable;
+};
+
+} // namespace
+
+TEST_CASE("commands.Pipeline.commandsOfThePrompt")
+{
+    auto fixture = Fixture {};
+    auto shell = NotingShell {};
+    CHECK(fixture.run({ command("history") }) == "126: history: only the prompt has this command");
+    fixture.promptCommands = &shell;
+
+    SECTION("their output goes where that of other commands goes")
+    {
+        CHECK(fixture.run({ command("history", { "3" }) }) == "ok: history 3");
+        CHECK(fixture.run({ command("history", { "3" }), program({ "copy" }) }) == "ok: history 3");
+        CHECK(fixture.run({ command(
+                  "bind", {}, { { .kind = RedirectKind::Output, .target = fixture.path("file") } }) })
+              == "ok: ");
+        CHECK(fixture.read("file") == "bind\n");
+        CHECK(fixture.run({ command("source", { "a" }) }, OutputMode::Print) == "ok: ");
+        CHECK(fixture.run({ command(".", { "b" }) }, OutputMode::Print) == "ok: ");
+        CHECK(fixture.run({ command("source-env") }, OutputMode::Print) == "ok: ");
+        CHECK(fixture.run({ command("dirconfig") }, OutputMode::Print) == "ok: ");
+        CHECK(fixture.read("output") == "source a\nsource b\nsource-env\ndirconfig\n");
+    }
+    SECTION("their arguments can be patterns")
+    {
+        fixture.write("x.endo", "");
+        auto stage = command("source");
+        stage.arguments.push_back(pattern("*.endo"));
+        CHECK(fixture.run({ stage }) == "ok: source x.endo");
+        stage.arguments.front() = pattern("*.none");
+        CHECK(fixture.run({ stage }).starts_with("1: "));
+    }
+    SECTION("what they refuse")
+    {
+        CHECK(fixture.run({ command("source", { "missing" }), program({ "copy" }) })
+              == "1: there is no 'missing'");
+        CHECK(fixture.run({ command("source") }) == "2: source: too few arguments; usage: source FILE");
+        CHECK(fixture.run({ command("jobs", { "1" }) }) == "2: jobs: too many arguments; usage: jobs ");
+        CHECK(fixture.run({ program({ "x" }), command("jobs") })
+              == "126: 'jobs' can only be the first command");
+        CHECK(fixture.run(Pipeline { .stages = { command("jobs") }, .placement = Placement::Background })
+              == "126: 'jobs' cannot run in the background");
+    }
+    SECTION("they have no effect if the rest cannot start")
+    {
+        REQUIRE(fixture.environment.set("A", "1"));
+        CHECK(fixture
+                  .run({ command(
+                           "unset",
+                           { "A" },
+                           { { .kind = RedirectKind::Output, .target = fixture.path("no/such/file") } }) },
+                       OutputMode::Print)
+                  .starts_with("126: cannot open "));
+        CHECK(fixture.run({ command("unset", { "A" }), programNamed("nosuchprogram") }).starts_with("127: "));
+        CHECK(fixture.environment.get("A") == "1");
+    }
+    SECTION("variables")
+    {
+        REQUIRE(fixture.environment.set("A", "1"));
+        REQUIRE(fixture.environment.set("B", "2"));
+        CHECK(fixture.run({ command("unset", { "A", "B", "C" }) }) == "ok: ");
+        CHECK(!fixture.environment.get("A"));
+        CHECK(!fixture.environment.get("B"));
+        CHECK(fixture.run({ command("set-user-var", { "a.b", "some text" }) }) == "ok: ");
+        CHECK(shell.variable == "a.b=some text");
+        CHECK(fixture.run({ command("set-user-var", { "a=b", "" }) }).starts_with("2: set-user-var: "));
+    }
+    SECTION("jobs")
+    {
+        CHECK(fixture.run({ command("jobs") }) == "ok: ");
+        CHECK(fixture.run({ command("wait") }) == "126: wait: there is no job control here");
+        auto jobs = Jobs { nativeProcesses(), nullptr };
+        fixture.jobs = &jobs;
+        auto background =
+            Pipeline { .stages = { program({ "exit", "3" }) }, .placement = Placement::Background };
+        background.text = "first";
+        CHECK(fixture.run(background) == "ok: ");
+        background.text = "second";
+        background.stages = { program({ "wait", "300" }) };
+        CHECK(fixture.run(background) == "ok: ");
+        CHECK(fixture.run({ command("wait", { "%1" }) }) == "3: 'P' failed with exit code 3");
+        CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
+        CHECK(fixture.run({ command("fg", { "9" }) }).starts_with("1: "));
+        // One that does not exist is not passed over, but the others are waited for.
+        background.text = "third";
+        background.stages = { program({ "exit", "0" }) };
+        CHECK(fixture.run(background) == "ok: ");
+        CHECK(fixture.run({ command("wait", { "9", "3", "8" }) }) == "1: there is no job 9");
+        CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
+        CHECK(fixture.run({ command("bg") }) == "1: job 2 is not stopped");
+        CHECK(fixture.run({ command("wait") }) == "ok: ");
+        CHECK(fixture.run({ command("wait", { "x" }) })
+              == "2: wait: 'x' is not the number of a job; usage: wait [JOB...]");
+    }
+}
+
+TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
+{
+    // As for a program that was built for another processor. The threads that wait can outlive the test.
+    static auto manager = endo::platform::testing::MockProcessManager {};
+    for (auto const working: { 0, 1 })
+    {
+        manager.onSpawn([working, spawned = 0](auto const&) mutable
+                            -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
+            if (++spawned > working)
+                return std::unexpected(core::platform::PlatformError::ExecFailed);
+            return core::platform::ProcessId { spawned };
+        });
+        auto fixture = Fixture {};
+        auto jobs = Jobs { manager, nullptr };
+        fixture.jobs = &jobs;
+        CHECK(fixture.run(Pipeline { .stages = { program({ "x" }), program({ "copy" }) },
+                                     .placement = Placement::Background })
+              == "126: cannot start 'P': exec failed");
+        // What has started runs on as a job.
+        CHECK(jobs.list().size() == static_cast<std::size_t>(working));
+    }
 }

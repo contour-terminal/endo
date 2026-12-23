@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <format>
 #include <iterator>
+#include <map>
+#include <ranges>
 #include <tuple>
 #include <type_traits>
 
@@ -103,8 +106,66 @@ Target toTarget(ExternalRef const& reference)
     return std::visit([](auto const& target) { return Target { target }; }, reference);
 }
 
-Tree::Tree(std::string fileName, FileKind kind): _fileName { std::move(fileName) }, _kind { kind }
+bool isSessionName(std::string_view module) noexcept
 {
+    constexpr auto Prefix = std::string_view { "session:" };
+    return module.size() > Prefix.size() && module.starts_with(Prefix);
+}
+
+bool isPromptBuiltin(std::string_view builtin) noexcept
+{
+    return builtin.starts_with("Prompt.");
+}
+
+bool isPromptCommand(std::string_view command) noexcept
+{
+    constexpr auto Commands = std::to_array<std::string_view>({ ".",
+                                                                "bg",
+                                                                "bind",
+                                                                "dirconfig",
+                                                                "fg",
+                                                                "history",
+                                                                "jobs",
+                                                                "set-user-var",
+                                                                "source",
+                                                                "source-env",
+                                                                "unset",
+                                                                "wait" });
+    return std::ranges::contains(Commands, command);
+}
+
+std::vector<std::optional<std::string>> exportNamesOf(Tree const& tree)
+{
+    auto const isSession = tree.kind() == FileKind::Session;
+    auto names = std::vector<std::optional<std::string>>(tree.bindings().size());
+    if (tree.moduleName().empty())
+        return names;
+    auto seen = std::map<std::string_view, uint32_t> {};
+    for (auto const& [name, binding]: std::views::zip(names, tree.bindings()))
+    {
+        if (binding.isPrivate || (isSession && !binding.outlivesCommand))
+            continue;
+        auto const count = ++seen[binding.name];
+        name = isSession && count > 1 ? std::format("{}:{}", binding.name, count) : binding.name;
+    }
+    return names;
+}
+
+Tree::Tree(std::string fileName, FileKind kind, std::string sessionName):
+    _fileName { std::move(fileName) }, _kind { kind }, _sessionName { std::move(sessionName) }
+{
+}
+
+std::string_view Tree::moduleName() const noexcept
+{
+    if (_kind != FileKind::Module)
+        return _sessionName;
+    auto name = std::string_view { _fileName };
+    name.remove_prefix(name.find_last_of("/\\") + 1);
+    constexpr auto Extension = std::string_view { ".endo" };
+    if (name.ends_with(Extension))
+        name.remove_suffix(Extension.size());
+    return name;
 }
 
 ExprId Tree::addExpr(Expr expr)

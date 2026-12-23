@@ -17,7 +17,8 @@
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
 ;;   An `exitWith` leaves `main`:  `leaving_main` with its value, or `leaving_main_from` for an `Error` with
 ;;                                 the built-in record; then for each cleanup the same as if the body
-;;                                 had ended normally, and last `leave_main`.
+;;                                 had ended normally, and last `leave_main`, or `leave_loaded` in a
+;;                                 module or session, whose shell goes on.
 ;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
 ;;                                 exception is thrown on.
@@ -190,6 +191,18 @@
   ;; Asks the host whether Ctrl-C was pressed. Parameter: InterruptPhase; result: InterruptAnswer.
   (import "host" "poll" (func $poll (param $phase i32) (result i32)))
 
+  ;; Shows a value of the prompt, given as text.
+  (import "host" "prompt_show_text" (func $show_text (param $text (ref array))))
+  ;; A float as a cell of a table has it: with one digit behind the point.
+  (import "host" "prompt_format_cell" (func $format_cell (param f64) (result (ref array))))
+  ;; Whether somebody shows tables: 1 or 0.
+  (import "host" "prompt_shows_tables" (func $shows_tables (result i32)))
+  ;; Shows a table by the numbers of the module and of the table there. $files is null, or the list if it is one
+  ;; of files. Result: InterruptAnswer.
+  (import "host" "prompt_show_table"
+    (func $host_show_table
+      (param $module i32) (param $table i32) (param $cells (ref array)) (param $files (ref null struct))
+      (param $phase i32) (result i32)))
   ;; Writes text, an array of i8, to a Stream.
   (import "host" "write" (func $write (param $stream i32) (param $text (ref array))))
   ;; Prints, to standard error, the check of a module and mark that failed during cleanup.
@@ -237,6 +250,14 @@
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
   (tag $exit (export "exit") (param i32))
+  ;; An `exitWith` left the top-level statements of a session. The exit code.
+  (tag $failed (param i32))
+
+  ;; What stands in a global for a value that the shell has released, where null is a value: see readKept() in
+  ;; ../../codegen. Elsewhere it is null.
+  (global $released (export "released") (ref $cell) (struct.new $cell (ref.null eq) (ref.null $cell)))
+  ;; Says that such a value was read.
+  (func (export "value_released") (throw $failure (i32.const -1) (i32.const 1)))
   ;; The program was stopped by Ctrl-C. Generated code never throws it anew. A host function that calls back
   ;; does so with callBack() in ../HostFunctions.hpp, which lets this exception pass.
   (tag $cancelled (export "cancelled"))
@@ -342,8 +363,8 @@
     (call $write_line (i32.const 1)
       (array.get $values (call $fields_of (local.get $result)) (i32.const 0))))
 
-  ;; What `enter` prints to standard error when the program has ended, however it did: the text of the `Error`
-  ;; that left the top-level statements. Null if there is none.
+  ;; The text of the `Error` that left the top-level statements. Null if there is none. The host fetches it when
+  ;; the program has ended, however it did, and prints it if nobody else shows it.
   (global $last_words (mut (ref null $string)) (ref.null $string))
   ;; The exit code after an `Error` or a `None` left them.
   (global $last_code (mut i32) (i32.const 1))
@@ -371,6 +392,12 @@
     (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
   (func (export "leave_main") (throw $exit (global.get $last_code)))
+  ;; The same for a module or a session: whoever has loaded it decides what follows.
+  (func (export "leave_loaded") (throw $failed (global.get $last_code)))
+  ;; For the host, after each `enter` that returned: the text, with a line feed at its end, or null.
+  (func (export "take_last_words") (result (ref null $string))
+    (global.get $last_words)
+    (global.set $last_words (ref.null $string)))
 
   ;; The built-in exit.
   (func (export "exit_with") (param $code i64) (result eqref)
@@ -1407,6 +1434,73 @@
       (br $next))
     (unreachable))
 
+  ;; ---- Values shown by the prompt
+
+  ;; Shows any value as text: as println, but a string in quotes.
+  (func $show (export "show") (param $value eqref)
+    (call $show_text
+      (if (result (ref $string)) (ref.test (ref $string) (local.get $value))
+        (then (call $quoted (ref.cast (ref $string) (local.get $value))))
+        (else (call $to_text (local.get $value))))))
+  ;; A value as a cell of a table.
+  (func $cell_text (param $value eqref) (result (ref $string))
+    (if (ref.test (ref $box_f64) (local.get $value))
+      (then (return (ref.cast (ref $string)
+        (call $format_cell (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $value))))))))
+    (if (ref.test (ref $box_f32) (local.get $value))
+      (then (return (ref.cast (ref $string)
+        (call $format_cell
+          (f64.promote_f32 (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $value)))))))))
+    (call $to_text (local.get $value)))
+  ;; The cells of a table, row by row: the first $columns fields of each object in $list.
+  (func $table_cells (param $list (ref null $cell)) (param $columns i32) (result (ref $arguments))
+    (local $cells (ref $arguments)) (local $cell (ref null $cell)) (local $next i32)
+    (local $fields (ref $values)) (local $column i32)
+    (local.set $cell (local.get $list))
+    (block $counted
+      (loop $row
+        (br_if $counted (ref.is_null (local.get $cell)))
+        (call $count)
+        (local.set $next (i32.add (local.get $next) (local.get $columns)))
+        (local.set $cell (struct.get $cell $tail (local.get $cell)))
+        (br $row)))
+    (local.set $cells (array.new_default $arguments (local.get $next)))
+    (local.set $next (i32.const 0))
+    (local.set $cell (local.get $list))
+    (block $done
+      (loop $row
+        (br_if $done (ref.is_null (local.get $cell)))
+        (local.set $fields
+          (call $fields_of (ref.cast (ref $object) (struct.get $cell $head (local.get $cell)))))
+        (local.set $column (i32.const 0))
+        (loop $field
+          (call $count)
+          (array.set $arguments (local.get $cells) (local.get $next)
+            (call $cell_text (array.get $values (local.get $fields) (local.get $column))))
+          (local.set $next (i32.add (local.get $next) (i32.const 1)))
+          (local.set $column (i32.add (local.get $column) (i32.const 1)))
+          (br_if $field (i32.lt_u (local.get $column) (local.get $columns))))
+        (local.set $cell (struct.get $cell $tail (local.get $cell)))
+        (br $row)))
+    (local.get $cells))
+
+  ;; Shows a list of objects as a table, or as text if nobody shows tables.
+  (func (export "show_table")
+    (param $list (ref null $cell)) (param $module i32) (param $table i32) (param $columns i32) (param $has_files i32)
+    (local $phase i32)
+    (if (i32.eqz (call $shows_tables))
+      (then
+        (call $show (local.get $list))
+        (return)))
+    (local.set $phase (call $phase))
+    (call $obey
+      (call $host_show_table
+        (local.get $module) (local.get $table)
+        (call $table_cells (local.get $list) (local.get $columns))
+        (select (result (ref null $cell)) (local.get $list) (ref.null $cell) (local.get $has_files))
+        (local.get $phase))
+      (local.get $phase)))
+
   ;; The built-in println: writes any value as text, and a line end, to standard output, in one go.
   (func (export "println") (param $value eqref)
     (call $write_line (i32.const 0) (local.get $value)))
@@ -2262,6 +2356,7 @@
   ;;   2 Exit        exit code       0
   ;;   3 Cancelled   0               0
   ;;   4 Foreign     0               0             an exception this module does not define
+  ;;   5 Failed      exit code       0             see `leave_loaded` and `take_last_words`
   ;;
   ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
   ;;
@@ -2282,29 +2377,28 @@
     (local.set $second)
     (local.set $first)
     (local.set $ending)
-    (if (i32.eqz (i32.or (global.get $cleaning) (ref.is_null (global.get $last_words))))
-      (then
-        (call $write (i32.const 1) (ref.as_non_null (global.get $last_words)))
-        (global.set $last_words (ref.null $string))))
     (local.get $ending) (local.get $first) (local.get $second))
 
-  ;; Does so, but for what it prints itself.
+  ;; Does so, but keeps what an earlier program left behind.
   (func $run (param $program (ref $program)) (result i32 i32 i32)
     (local $first i32) (local $second i32)
     (block $on_foreign
       (block $on_cancelled
-        (block $on_exit (result i32)
-          (block $on_failure (result i32 i32)
-            (try_table
-              (catch $failure $on_failure) (catch $exit $on_exit) (catch $cancelled $on_cancelled)
-              (catch_all $on_foreign)
-              (call_ref $program (local.get $program)))
-            (return (i32.const 0) (i32.const 0) (i32.const 0)))
-          (local.set $second)
+        (block $on_failed (result i32)
+          (block $on_exit (result i32)
+            (block $on_failure (result i32 i32)
+              (try_table
+                (catch $failure $on_failure) (catch $exit $on_exit) (catch $cancelled $on_cancelled)
+                (catch $failed $on_failed) (catch_all $on_foreign)
+                (call_ref $program (local.get $program)))
+              (return (i32.const 0) (i32.const 0) (i32.const 0)))
+            (local.set $second)
+            (local.set $first)
+            (return (i32.const 1) (local.get $first) (local.get $second)))
           (local.set $first)
-          (return (i32.const 1) (local.get $first) (local.get $second)))
+          (return (i32.const 2) (local.get $first) (i32.const 0)))
         (local.set $first)
-        (return (i32.const 2) (local.get $first) (i32.const 0)))
+        (return (i32.const 5) (local.get $first) (i32.const 0)))
       (return (i32.const 3) (i32.const 0) (i32.const 0)))
     (i32.const 4) (i32.const 0) (i32.const 0))
 
