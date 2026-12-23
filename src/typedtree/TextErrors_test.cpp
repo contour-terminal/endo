@@ -147,7 +147,7 @@ TEST_CASE("TextErrors.around_the_tree")
         },
         {
             .rule = "a session with the name of a module",
-            .text = "(tree 4 \"\" session \"Geometry\"",
+            .text = R"((tree 4 "" session "Geometry")",
             .message = "the name of a session has to start with 'session:'",
             .line = 1,
             .column = 20,
