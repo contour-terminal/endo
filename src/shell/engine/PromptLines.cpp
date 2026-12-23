@@ -97,9 +97,9 @@ namespace
         }
 
         [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-            std::filesystem::path const& path) const override
+            std::span<frontend::NeededFile const> files) const override
         {
-            return _frontEnd->definedNames(path);
+            return _frontEnd->definedNames(files);
         }
 
       private:
@@ -176,7 +176,11 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
 
     // One from before was not meant for this line. One between two parts is meant for the second.
     if (_depth == 0 && !_isFollowing)
+    {
         _engine->forgetInterrupt();
+        // Such as from the function that makes the prompt. Nobody has typed that.
+        std::ignore = _requests->take();
+    }
     auto result = Result { .status = status };
     while (true)
     {

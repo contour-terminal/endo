@@ -54,8 +54,8 @@ struct SessionPlaces
 ///
 /// Directory configs are those in the working directory and above. They run from the outermost to the
 /// innermost and are left in the reverse order. One runs only if the user has allowed exactly its text and
-/// the texts of the modules that come from its folder: the texts that are compared are those that run. Of a
-/// config about which there is no decision, nothing is read.
+/// the texts of its modules, apart from those in the shell's own folders: the texts that are compared are
+/// those that run. Of a config about which there is no decision, nothing is read.
 ///
 /// Everything that is shown here is free of control characters.
 class SessionFiles final: public PartFollower
@@ -169,9 +169,15 @@ class SessionFiles final: public PartFollower
     [[nodiscard]] Answer list() const;
     [[nodiscard]] Answer reload();
 
-    /// @return The hash of a config as it is on the disk; or what is wrong.
-    [[nodiscard]] std::expected<ConfigHash, commands::CommandError> hashOnDisk(
+    /// @return A config and the modules that it needs, as they are now; or what is wrong.
+    [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, commands::CommandError> filesOf(
         std::filesystem::path const& config) const;
+
+    /// Keeps a decision about these texts, and lets the next follow() act on it.
+    [[nodiscard]] std::expected<void, commands::CommandError> decide(
+        std::filesystem::path const& config,
+        std::span<frontend::NeededFile const> files,
+        TrustDecision decision);
 
     /// @return The config that an argument of `dirconfig` means, that of the working directory without one.
     [[nodiscard]] std::expected<std::filesystem::path, commands::CommandError> configOf(

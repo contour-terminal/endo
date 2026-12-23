@@ -125,23 +125,22 @@ class TextTrees final: public PromptTrees
     }
 
     [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-        std::filesystem::path const& path) const override
+        std::span<frontend::NeededFile const> given) const override
     {
-        return _files.readFile(path).transform([](std::string const& text) {
-            auto names = std::vector<frontend::DefinedName> {};
-            for (auto const& line: divided(text, "\n"))
-            {
-                if (line.starts_with("define "))
-                    names.push_back({ .name = line.substr(7),
-                                      .kind = frontend::DefinedKind::Function,
-                                      .type = "unit -> i64" });
-                if (line.starts_with("set "))
-                    names.push_back({ .name = divided(line, " ").at(1),
-                                      .kind = frontend::DefinedKind::EnvironmentVariable,
-                                      .type = {} });
-            }
-            return names;
-        });
+
+        auto names = std::vector<frontend::DefinedName> {};
+        for (auto const& line: divided(given.front().text, "\n"))
+        {
+            if (line.starts_with("define "))
+                names.push_back({ .name = line.substr(7),
+                                  .kind = frontend::DefinedKind::Function,
+                                  .type = "unit -> i64" });
+            if (line.starts_with("set "))
+                names.push_back({ .name = divided(line, " ").at(1),
+                                  .kind = frontend::DefinedKind::EnvironmentVariable,
+                                  .type = {} });
+        }
+        return names;
     }
 
   private:
@@ -214,6 +213,18 @@ class TextTrees final: public PromptTrees
     [[nodiscard]] endo::typedtree::Tree treeOf(std::string_view text)
     {
         text = text.substr(0, text.find_last_not_of('\n') + 1);
+        if (text == "source evil.endo at the end")
+        {
+            auto door = opening(std::format("door-{}", ++_trees));
+            door.commands = R"((command "source"))";
+            auto const start = door.declarations.find("(callDirect");
+            auto const end = door.declarations.find("(value 1");
+            door.declarations.replace(start, end - start, R"((match 0 @1:1-1:9
+      (command print 7 @1:1-1:9 (builtinCommand "source" @1:1-1:9 (string "evil.endo" 2 @1:1-1:9)))
+      (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))
+  )");
+            return sessionTree(door);
+        }
         if (text.starts_with("source "))
             return runningBuiltin(std::format("source-{}", ++_trees), "source", text.substr(7));
         if (text == "leave")
@@ -345,6 +356,7 @@ Texts notTrusted(std::filesystem::path const& folder)
 {
     return { std::format("endo: directory config found but not trusted: {}",
                          (folder / DirectoryConfigName).string()),
+             "endo: it can run programs, whose content is not checked",
              std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()) };
 }
 
@@ -440,6 +452,14 @@ TEST_CASE("SessionFiles.failing_configs")
           == "source: a directory config cannot use it; 'import' can be used instead");
     CHECK(fixture.run("source evil.endo") == "evil\n");
 
+    // Nor while it is left, which closes what it has opened.
+    fixture.write("home/evil.endo", "print evil");
+    fixture.allowed("home/d", "source evil.endo at the end");
+    CHECK(fixture.run("cd ../d").empty());
+    CHECK(fixture.run("cd .. && print next") == "next\n");
+    CHECK(fixture.run("cd s").empty());
+    CHECK(messages.take().size() == 2);
+
     fixture.allowed("home/f", "print f\nfaulty");
     CHECK(fixture.run("cd ../f").empty());
     CHECK(messages.take().front() == "faulty statement");
@@ -460,6 +480,7 @@ TEST_CASE("SessionFiles.only_allowed_configs_run")
     auto const config = folder / DirectoryConfigName;
     auto const changed = Texts {
         std::format("endo: directory config has changed since you trusted it: {}", config.string()),
+        "endo: it can run programs, whose content is not checked",
         std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()),
     };
     fixture.write("home/a/.local-env.endo", "import m.endo\nprint a");
@@ -523,14 +544,17 @@ TEST_CASE("SessionFiles.changes_while_a_config_is_read")
     CHECK(messages.take()
           == Texts { std::format("endo: {} has changed while it was read, so it does not run", config) });
 
-    // Nor can it change between the names that are shown and the decision.
+    // The names that are shown and the decision are about one reading.
     CHECK(fixture.run("cd ..").empty());
-    auto count = 0;
+    fixture.write("home/a/.local-env.endo", "define shown");
     trees.afterConfigFiles = [&] {
-        fixture.write("home/a/m.endo", std::format("print {}\n", ++count));
+        fixture.write("home/a/.local-env.endo", "define hidden");
     };
-    CHECK(fixture.dirconfig({ "allow", (home / "a").string() })
-          == std::format("endo: {} has changed while it was read", config));
+    CHECK(fixture.dirconfig({ "allow", (home / "a").string() }).contains("  shown: "));
+    trees.afterConfigFiles = nullptr;
+    CHECK(fixture.run("cd a").empty());
+    CHECK(messages.take().front()
+          == std::format("endo: directory config has changed since you trusted it: {}", config));
 }
 
 #if !defined(_WIN32)
@@ -551,6 +575,19 @@ TEST_CASE("SessionFiles.links")
     // Another name of the same folder changes nothing.
     std::filesystem::create_directory_symlink(home / "mine", home / "same");
     CHECK(fixture.run("cd ../same") == "mine\n");
+
+    // A link on the way that leads somewhere else later, to the same text.
+    fixture.write("home/one/project/.local-env.endo", "print project");
+    fixture.write("home/two/project/.local-env.endo", "print project");
+    std::filesystem::create_directory_symlink(home / "one", home / "way");
+    REQUIRE(fixture.dirconfig({ "allow", (home / "way" / "project").string() }).starts_with("endo: trusted"));
+    CHECK(fixture.run("cd ../way/project") == "project\n");
+    CHECK(fixture.run(std::format("cd {}", home.string())).empty());
+    std::filesystem::remove(home / "way");
+    std::filesystem::create_directory_symlink(home / "two", home / "way");
+    CHECK(fixture.run("cd way/project").empty());
+    CHECK(messages.take() == notTrusted(home / "two" / "project"));
+    CHECK(fixture.run(std::format("cd {}", (home / "same").string())) == "mine\n");
 
     // What is no file is not opened: this would wait forever.
     fixture.write("home/pipe/x", "");
@@ -583,11 +620,12 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
     fixture.write("home/a/.local-env.endo", "define ls\ndefine x\x1b[2J\nset PATH /tmp");
     auto const answer = fixture.dirconfig({ "allow", (home / "a").string() });
     CHECK(answer
-          == std::format("endo: trusted {}\nIt defines:\n"
-                         "  ls: unit -> i64   <- hides the command of this name\n"
-                         "  x\uFFFD[2J: unit -> i64\n"
-                         "  PATH: environment variable\n",
-                         (home / "a" / DirectoryConfigName).string()));
+          == std::format(
+              "endo: trusted {}\nendo: it can run programs, whose content is not checked\nIt defines:\n"
+              "  ls: unit -> i64   <- hides the command of this name\n"
+              "  x\uFFFD[2J: unit -> i64\n"
+              "  PATH: environment variable\n",
+              (home / "a" / DirectoryConfigName).string()));
 #if !defined(_WIN32)
     // A folder whose name is a trap is not part of a command to copy.
     auto const trap = std::string { "a; rm \x1b[1m" };
@@ -595,7 +633,7 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
     REQUIRE(around.system.directory.changeDirectory(home / trap).has_value());
     CHECK(fixture.run("print x") == "x\n");
     auto const shown = messages.take();
-    REQUIRE(shown.size() == 2);
+    REQUIRE(shown.size() == 3);
     CHECK_FALSE(shown.front().contains('\x1b'));
     CHECK(shown.back() == "endo: run 'dirconfig allow' in its folder to trust it");
 #endif

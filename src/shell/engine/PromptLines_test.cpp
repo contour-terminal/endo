@@ -130,7 +130,7 @@ class FakeTrees final: public PromptTrees
     }
 
     [[nodiscard]] std::expected<std::vector<endo::frontend::DefinedName>, std::string> definedNames(
-        std::filesystem::path const& /*path*/) const override
+        std::span<endo::frontend::NeededFile const> /*files*/) const override
     {
         return {};
     }
@@ -436,6 +436,11 @@ TEST_CASE("PromptLines.source")
               .shellExit
           == 1);
     CHECK(around.output.take().empty());
+
+    // What was asked for outside of a line does not run.
+    REQUIRE(around.requests.add("outer.endo").has_value());
+    CHECK(fixture.run({ { printing("alone", "alone") } }).exitCode == 0);
+    CHECK(around.output.take() == "alone\n");
 
     // One that runs itself comes to an end.
     auto count = 0;

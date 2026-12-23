@@ -76,6 +76,30 @@ namespace
         std::unreachable();
     }
 
+    /// Said with each question about the trust, as the hash covers only what the config is made of.
+    constexpr std::string_view WhatIsNotChecked = "it can run programs, whose content is not checked";
+
+    /// Refuses `source` while code of a config runs: the hash does not cover what it would run, and its names
+    /// would stay when the config is left.
+    class SourceRefused
+    {
+      public:
+        explicit SourceRefused(SourceRequests& requests): _requests { &requests }
+        {
+            requests.setRefusal("a directory config cannot use it; 'import' can be used instead");
+        }
+
+        ~SourceRefused() { _requests->setRefusal(std::nullopt); }
+
+        SourceRefused(SourceRefused const&) = delete;
+        SourceRefused(SourceRefused&&) = delete;
+        SourceRefused& operator=(SourceRefused const&) = delete;
+        SourceRefused& operator=(SourceRefused&&) = delete;
+
+      private:
+        SourceRequests* _requests;
+    };
+
     /// Sets a flag, and puts it back at the end.
     class ScopedFlag
     {
@@ -269,6 +293,8 @@ void SessionFiles::leave(PromptLines& lines, Config const& config)
 {
     if (!config.layer)
         return;
+    // Its closing functions run here.
+    auto const refused = SourceRefused { _parts.requests };
     lines.show(_parts.engine.leave(*config.layer));
     _parts.engine.release(_parts.trees.closeLayer(*config.layer));
 }
@@ -309,6 +335,7 @@ std::optional<std::string> SessionFiles::allowedText(std::filesystem::path const
         say(std::format("endo: directory config {}: {}",
                         hasChanged ? "has changed since you trusted it" : "found but not trusted",
                         shown(config)));
+        say(std::format("endo: {}", WhatIsNotChecked));
         say(std::format("endo: {}", howToAllow(config)));
     }
     return std::nullopt;
@@ -335,10 +362,10 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
         say(std::format("endo: {} has changed while it was read, so it does not run", shown(config.path)));
         return std::nullopt;
     }
-    // The hash does not cover what it would run, and its names would stay when the config is left.
-    _parts.requests.setRefusal("a directory config cannot use it; 'import' can be used instead");
-    auto const result = lines.runRead(*input, *text);
-    _parts.requests.setRefusal(std::nullopt);
+    auto const result = [&] {
+        auto const refused = SourceRefused { _parts.requests };
+        return lines.runRead(*input, *text);
+    }();
     if (result.end == PartEnd::Succeeded)
     {
         config.layer = layer;
@@ -454,47 +481,52 @@ std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
     return configPath(_parts.files, path);
 }
 
-std::expected<ConfigHash, CommandError> SessionFiles::hashOnDisk(std::filesystem::path const& config) const
+std::expected<std::vector<frontend::NeededFile>, CommandError> SessionFiles::filesOf(
+    std::filesystem::path const& config) const
 {
     if (!_parts.files.isRegularFile(config))
         return mistake(std::format("endo: config file not found: {}", shown(config)));
-    auto const files = _parts.trees.configFiles(config);
+    auto files = _parts.trees.configFiles(config);
     if (!files || files->empty())
         return mistake(std::format("endo: error reading {}{}",
                                    shown(config),
                                    files ? "" : std::format(": {}", frontend::printable(files.error()))));
-    return hashOf(config.parent_path(), *files);
+    return *std::move(files);
+}
+
+std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path const& config,
+                                                       std::span<frontend::NeededFile const> files,
+                                                       TrustDecision decision)
+{
+    return _parts.trust.keep(config, { .hash = hashOf(config.parent_path(), files), .decision = decision })
+        .transform([&] { _redecided.push_back({ .path = config, .mention = Mention::Yes }); })
+        .transform_error([](std::string const& reason) {
+            return CommandError { .code = EXIT_FAILURE,
+                                  .message = std::format("endo: cannot keep the decision: {}",
+                                                         frontend::printable(reason)) };
+        });
 }
 
 SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config)
 {
-    auto const hash = hashOnDisk(config);
-    if (!hash)
-        return std::unexpected { hash.error() };
-    auto const names = _parts.trees.definedNames(config);
-    if (!names)
-        return mistake(
-            std::format("endo: error reading {}: {}", shown(config), frontend::printable(names.error())));
-    // The names must be those of the text that is trusted.
-    if (hashOnDisk(config) != hash)
-        return mistake(std::format("endo: {} has changed while it was read", shown(config)));
-    if (auto const kept = _parts.trust.keep(config, { .hash = *hash, .decision = TrustDecision::Allowed });
-        !kept)
-        return mistake(std::format("endo: cannot keep the decision: {}", frontend::printable(kept.error())));
-    _redecided.push_back({ .path = config, .mention = Mention::Yes });
-    return std::format("endo: trusted {}\n{}", shown(config), describe(*names));
+    return filesOf(config).and_then([&](auto const& files) -> Answer {
+        // The names are those of exactly the texts that are trusted.
+        auto const names = _parts.trees.definedNames(files);
+        if (!names)
+            return mistake(
+                std::format("endo: error reading {}: {}", shown(config), frontend::printable(names.error())));
+        return decide(config, files, TrustDecision::Allowed).transform([&] {
+            return std::format(
+                "endo: trusted {}\nendo: {}\n{}", shown(config), WhatIsNotChecked, describe(*names));
+        });
+    });
 }
 
 SessionFiles::Answer SessionFiles::deny(std::filesystem::path const& config)
 {
-    auto const hash = hashOnDisk(config);
-    if (!hash)
-        return std::unexpected { hash.error() };
-    if (auto const kept = _parts.trust.keep(config, { .hash = *hash, .decision = TrustDecision::Denied });
-        !kept)
-        return mistake(std::format("endo: cannot keep the decision: {}", frontend::printable(kept.error())));
-    _redecided.push_back({ .path = config, .mention = Mention::Yes });
-    return std::format("endo: denied {}\n", shown(config));
+    return filesOf(config)
+        .and_then([&](auto const& files) { return decide(config, files, TrustDecision::Denied); })
+        .transform([&] { return std::format("endo: denied {}\n", shown(config)); });
 }
 
 SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)

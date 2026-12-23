@@ -120,10 +120,10 @@ class PromptTrees
     [[nodiscard]] virtual std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
         std::filesystem::path const& path) const = 0;
 
-    /// @param path A directory config.
-    /// @return The names that it brings to the prompt; or why it cannot be read.
+    /// @param files What configFiles() gave for a directory config; nothing of it is read again.
+    /// @return The names that it brings to the prompt; or why they are not known.
     [[nodiscard]] virtual std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-        std::filesystem::path const& path) const = 0;
+        std::span<frontend::NeededFile const> files) const = 0;
 };
 
 /// @param frontEnd The front end; must outlive the result.
