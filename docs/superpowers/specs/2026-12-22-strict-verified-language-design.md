@@ -193,9 +193,9 @@ so its function needs `uses fs.read, env` (`env` for `HOME`).
   `& { NAME = value } cmd` stay. Here-documents, process substitution, `&&`, `||`, `$?` and
   background jobs are prompt-only. **(call)**
 
-**Built-ins.** `cd`, `rm`, `cp`, `ls`, `ps` and the rest are also available as typed functions in
-files. Either way they have their own effects: deleting a file needs `uses fs.write`, not
-`uses process`. Structured output recognition of commands such as `docker ps` is prompt-only until
+**Built-ins.** `cd`, `rm`, `cp` and the other built-in commands are commands in files too, written with `&`. A typed
+function exists only where the library declares one, such as `ls`, `ps` or `File.delete`. Either way they have their own
+effects: deleting a file needs `uses fs.write`, not `uses process`. Structured output recognition of commands such as `docker ps` is prompt-only until
 typed functions replace it. `exit n` is allowed only in a script's top-level code. **(call: the last
 two sentences)**
 
