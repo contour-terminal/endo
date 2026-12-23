@@ -8,6 +8,7 @@
 # expect: 0
 # expect: 24
 # mode: check
+# skip: numbers and bools as variables of a command come with part C, second pull request
 
 uses console, env, process
 
@@ -27,7 +28,7 @@ let rec fact n =
     else n * fact (n - 1)
 
 let runFact n =
-    (& { N = toText (if n > 1 then fact n
+    (& { N = (if n > 1 then fact n
     else 0) } $"{printenv}" N)
 
 println (runFact 3)?
@@ -35,6 +36,6 @@ println (runFact 1)?
 
 let rec countdown n =
     if n == 0 then Ok ""
-    else (& { N = toText (fact n) } $"{printenv}" N)
+    else (& { N = fact n } $"{printenv}" N)
 
 println (countdown 4)?

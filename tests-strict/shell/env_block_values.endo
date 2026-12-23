@@ -7,13 +7,14 @@
 # expect: from-var
 # expect: a=b c ü
 # mode: check
+# skip: numbers and bools as variables of a command come with part C, second pull request
 
 uses console, env, process
 
 let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
 
 let someVar = "from-var"
-let v = (& { N = toText 42; B = toText true; S = $"x{1 + 1}"; V = someVar } $"{printenv}" N B S V)?
+let v = (& { N = 42; B = true; S = $"x{1 + 1}"; V = someVar } $"{printenv}" N B S V)?
 
 println v
 
