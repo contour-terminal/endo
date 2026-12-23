@@ -68,7 +68,7 @@ namespace
         {
             auto const& name = type.name.name;
             auto const path = names.path().empty() ? name : std::format("{}.{}", names.path(), name);
-            names.addType(name, { .module = {}, .name = path }, casesOf(&type), useOf(&type));
+            names.addType(name, { .module = {}, .name = path }, casesOf(&type), useOf(&type), &type);
         }
 
         void add(syntax::ImportStmt const& import, NameTable& names) const

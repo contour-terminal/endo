@@ -383,9 +383,20 @@ namespace
         {
             for (auto const& parameter: parameters)
             {
-                walk(parameter.type);
+                walkOwnType(parameter);
                 bindLocals(*parameter.pattern);
             }
+        }
+
+        /// Visits the type of a parameter. Its conditions can use the name of the parameter in place of
+        /// `self`.
+        void walkOwnType(syntax::Parameter const& parameter)
+        {
+            _locals.enter();
+            if (auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node))
+                _locals.bind(name->name, ConditionRef { name->name });
+            walk(parameter.type);
+            _locals.leave();
         }
 
         void walkClauses(syntax::Clauses const& clauses)
@@ -601,7 +612,58 @@ namespace
         void visit(syntax::TypeExpr const& type, syntax::NamedType const& named)
         {
             refer(type.id, type.range, named.name, TypeKinds);
-            walkChildren(named);
+            auto const found = find(partsOf(named.name), TypeKinds);
+            auto const* const entry = found.result == LookupResult::Found ? found.entry : nullptr;
+            for (auto const index: std::views::iota(std::size_t { 0 }, named.arguments.size()))
+            {
+                auto const& argument = named.arguments[index];
+                auto const* const name = std::get_if<syntax::NamedType>(&argument->node);
+                if (name != nullptr && name->arguments.empty() && isValueArgument(entry, index, name->name))
+                    referValueArgument(*argument, name->name);
+                else
+                    walk(argument);
+            }
+        }
+
+        /// The parser reads the `n` of `Vec<i64, n>` as the name of a type.
+        /// @param type The type in front of the arguments; null if it is not known.
+        /// @param index The position of the argument.
+        /// @param name What stands there.
+        /// @return Whether the name is that of a value.
+        [[nodiscard]] bool isValueArgument(NameEntry const* type,
+                                           std::size_t index,
+                                           std::string_view name) const
+        {
+            if (type != nullptr && type->declaration != nullptr)
+            {
+                auto const& parameters = type->declaration->parameters;
+                return index < parameters.size() && parameters[index].type != nullptr;
+            }
+            // Types of the language have no parameters for values. Of an imported type it is not known.
+            if (type != nullptr && std::get<TypeRef>(*type->target).module == BuiltinModule)
+                return false;
+            auto const parts = partsOf(name);
+            return find(parts, TypeKinds).result != LookupResult::Found
+                   && (_locals.find(parts.front()) != nullptr
+                       || find(parts, ValueKinds).result == LookupResult::Found);
+        }
+
+        /// Notes what the name of a value refers to that is an argument of a type.
+        void referValueArgument(syntax::TypeExpr const& argument, std::string_view name)
+        {
+            auto const parts = partsOf(name);
+            if (auto const* const local = _locals.find(parts.front()))
+            {
+                _result.targets.emplace(argument.id, *local);
+                return;
+            }
+            auto const found = find(parts, ValueKinds);
+            auto const target =
+                found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;
+            if (target)
+                _result.targets.emplace(argument.id, *target);
+            else
+                _reporter.report(argument.range, parts, ValueKinds, found, _open);
         }
 
         void visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType const& function)
@@ -609,9 +671,9 @@ namespace
             _locals.enter();
             for (auto const& parameter: function.parameters)
             {
-                walk(parameter.type);
                 if (!parameter.name.empty())
                     _locals.bind(parameter.name, ConditionRef { parameter.name });
+                walk(parameter.type);
             }
             walk(function.result);
             _locals.leave();

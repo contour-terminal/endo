@@ -44,6 +44,8 @@ struct NameEntry
     syntax::Visibility visibility {}; ///< Where it can be seen.
     /// The members of a module, or the cases of a union; null for all others.
     std::shared_ptr<NameTable> inside;
+    /// The declaration of a type; null if it is not known, as for an imported one.
+    syntax::TypeDecl const* declaration = nullptr;
 };
 
 /// Whether a type can be used as a function.
@@ -99,7 +101,11 @@ class NameTable
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
     /// Adds a type and its cases, also as names of their own.
-    void addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases, TypeUse use);
+    void addType(std::string_view name,
+                 TypeRef const& type,
+                 std::span<std::string const> cases,
+                 TypeUse use,
+                 syntax::TypeDecl const* declaration = nullptr);
 
     /// Adds all names of another table.
     void addAll(NameTable const& other);

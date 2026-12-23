@@ -145,7 +145,8 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
 void NameTable::addType(std::string_view name,
                         TypeRef const& type,
                         std::span<std::string const> cases,
-                        TypeUse use)
+                        TypeUse use,
+                        syntax::TypeDecl const* declaration)
 {
     auto inside = cases.empty() ? nullptr : std::make_shared<NameTable>(pathOf(name));
     for (auto const& item: cases)
@@ -156,7 +157,8 @@ void NameTable::addType(std::string_view name,
     }
     if (use == TypeUse::Callable)
         add(name, { .kind = NameKind::Conversion, .target = type });
-    add(name, { .kind = NameKind::Type, .target = type, .inside = std::move(inside) });
+    add(name,
+        { .kind = NameKind::Type, .target = type, .inside = std::move(inside), .declaration = declaration });
 }
 
 void NameTable::addAll(NameTable const& other)

@@ -361,7 +361,7 @@ TEST_CASE("Resolver: a name ends with its scope", "[frontend][resolver]")
                  "let f zz = 1\nlet g = zz",
                  "let f p =\n    let g zz = 1\n    zz",
                  "let f (p: i64 where zz > 0) (zz: i64) = 1",
-                 "let f (zz: i64 where zz > 0) = 1",
+                 "let f (p: i64 where p > 0): (i64 where zz > 0) = p",
                  "let f (g: (zz: i64) -> i64) = zz",
                  "if true then\n    let zz = 1\n    println zz\nprintln zz");
     CAPTURE(source);
@@ -590,6 +590,57 @@ TEST_CASE("Resolver: a file that is imported under two names", "[frontend][resol
     CHECK(errorsWith("open Text\nopen Tools.Text\n").empty());
     CHECK(errorsWith("open Text\nopen Tools.Text with (trim, T)\n").empty());
     CHECK(errorsWith("open Text\nopen Text.Inner\nopen Tools.Text.Inner\n").empty());
+}
+
+TEST_CASE("Resolver: a parameter in the condition of its own type", "[frontend][resolver]")
+{
+    auto const sample = GENERATE(values<Sample>({
+        { "let f (i: i64 where i >= 0) = i",
+          "1:5 top 0, 1:8 local 0, 1:11 type builtin:i64, 1:21 condition i, 1:31 local 0" },
+        // It hides an outer name, and the parameters in front of it are known as well.
+        { "let i = 1\nlet f n (i: i64 where i < n) = i",
+          "1:5 top 0, 2:5 top 1, 2:7 local 0, 2:10 local 1, 2:13 type builtin:i64, 2:23 condition i, "
+          "2:27 local 0, 2:32 local 1" },
+        { "let f = fun (i: i64 where i >= 0) -> i",
+          "1:5 top 0, 1:14 local 0, 1:17 type builtin:i64, 1:27 condition i, 1:38 local 0" },
+        { "let g (h: (i: i64 where i >= 0) -> i64) = h",
+          "1:5 top 0, 1:8 local 0, 1:15 type builtin:i64, 1:25 condition i, 1:36 type builtin:i64, 1:43 "
+          "local 0" },
+    }));
+    CAPTURE(sample.source);
+    CHECK_THAT(targetsIn(sample.source), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: a name as a value argument of a type", "[frontend][resolver]")
+{
+    constexpr auto Vec = std::string_view { "type Vec<'a, 'n: i64> = { items: list<'a> }\nlet size = 3\n" };
+    auto const modules = std::vector { TestModule { .name = "Math", .source = Vec } };
+    auto const found = GENERATE(values<Sample>({
+        { "let f (n: i64) (v: Vec<i64, n>) = 1",
+          "3:5 top 1, 3:8 local 0, 3:11 type builtin:i64, 3:17 local 1, 3:20 type :Vec, 3:24 type "
+          "builtin:i64, "
+          "3:29 local 0" },
+        { "let f (v: Vec<i64, size>) = 1",
+          "3:5 top 1, 3:8 local 0, 3:11 type :Vec, 3:15 type builtin:i64, 3:20 top 0" },
+        // The place in the declaration decides, also if there is a type of that name.
+        { "type size = { a: i64 }\nlet f (v: Vec<size, size>) = 1",
+          "3:18 type builtin:i64, 4:5 top 1, 4:8 local 0, 4:11 type :Vec, 4:15 type :size, 4:21 top 0" },
+        { "import Math\nlet f (v: Math.Vec<i64, Math.size>) = 1",
+          "4:5 top 1, 4:8 local 0, 4:11 type Math:Vec, 4:20 type builtin:i64, 4:25 import Math:size" },
+    }));
+    CAPTURE(found.source);
+    CHECK_THAT(targetsIn(std::string { Vec } + std::string { found.source }, modules),
+               ContainsSubstring(std::string { found.expected }));
+
+    auto const failed = GENERATE(values<Sample>({
+        { "let f (v: Vec<i64, siez>) = 1", "3:20 unknown name 'siez' -> did you mean 'size'?\n" },
+        { "let f (v: Vec<size, 3>) = 1", "3:15 unknown type 'size' -> did you mean 'Size'?\n" },
+        { "let f (v: list<size>) = 1", "3:16 unknown type 'size' -> did you mean 'Size'?\n" },
+        { "let f (v: Vce<i64, size>) = 1", "3:11 unknown type 'Vce' -> did you mean 'Vec'?\n" },
+    }));
+    CAPTURE(failed.source);
+    CHECK_THAT(errorsIn(std::string { Vec } + std::string { failed.source }),
+               Equals(std::string { failed.expected }));
 }
 
 TEST_CASE("Resolver: many modules are open", "[frontend][resolver]")
