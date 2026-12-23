@@ -37,6 +37,7 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
     /// What it works with; all of it must outlive this object.
     struct Parts
     {
+        LineLanguage& language;                                   ///< Knows the language of the lines.
         ShellIntegration const& integration;                      ///< Marks the parts of the prompt.
         core::platform::ProcessEnvironment const& environment;    ///< For the user, their home and `PATH`.
         core::platform::WorkingDirectory const& workingDirectory; ///< For the names of files.

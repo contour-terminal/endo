@@ -29,7 +29,8 @@ TerminalInputLine::Signals::~Signals()
     SignalHandler::restore();
 }
 
-TerminalInputLine::TerminalInputLine(Parts const& parts): _parts { parts }, _signals { *this }
+TerminalInputLine::TerminalInputLine(Parts const& parts):
+    _parts { parts }, _signals { *this }, _prompt { parts.language }
 {
     _prompt.setEnvironmentProvider(&_parts.environment);
     _prompt.setWorkingDirectory(&_parts.workingDirectory);

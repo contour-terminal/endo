@@ -246,6 +246,11 @@ void Layouter::layout(Name const& node, Expr const& /*expr*/)
     _out.write(node.name);
 }
 
+void Layouter::layout(BuiltinName const& node, Expr const& /*expr*/)
+{
+    _out.write(node.name);
+}
+
 void Layouter::layout(ValueParameter const& node, Expr const& /*expr*/)
 {
     _out.write("'" + node.name);

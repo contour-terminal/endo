@@ -6,6 +6,7 @@
 #include <shell/interactive/InteractiveShell.hpp>
 #include <shell/interactive/PromptSession.hpp>
 #include <shell/interactive/TerminalInputLine.hpp>
+#include <shell/ui/LineLanguage.hpp>
 
 #include <core/Clock.hpp>
 #include <core/platform/MachineId.hpp>
@@ -18,8 +19,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <print>
 #include <random>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <platform/SystemInformation.hpp>
 
@@ -37,6 +43,60 @@ namespace
             return engine();
         };
     }
+
+    /// Stands in for the strict language until the session gives the prompt its names: a line is only text.
+    class PlainLines final: public LineLanguage
+    {
+      public:
+        [[nodiscard]] std::vector<core::tui::HighlightCategory> coloursOf(std::string_view text) override
+        {
+            // At least one for each grapheme cluster, and all are the same.
+            return std::vector(text.size(), core::tui::HighlightCategory::Default);
+        }
+
+        [[nodiscard]] std::vector<LineMistake> mistakesIn(std::string const& /*text*/) override { return {}; }
+
+        [[nodiscard]] bool isIncomplete(std::string const& /*text*/) override { return false; }
+
+        [[nodiscard]] std::optional<std::string> describe(std::string const& /*text*/,
+                                                          TextPlace /*place*/) override
+        {
+            return std::nullopt;
+        }
+
+        [[nodiscard]] bool canComplete() const override { return false; }
+
+        [[nodiscard]] std::vector<core::tui::completer::CompletionItem> complete(
+            std::string_view /*text*/, std::size_t /*cursor*/) override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::optional<std::string> suggest(std::string_view /*text*/,
+                                                         std::size_t /*cursor*/) override
+        {
+            return std::nullopt;
+        }
+
+        [[nodiscard]] std::string wordBefore(std::string_view /*text*/, std::size_t /*cursor*/) override
+        {
+            return {};
+        }
+
+        [[nodiscard]] EditedLine inserted(std::string_view text,
+                                          std::size_t cursor,
+                                          std::string_view /*candidate*/) override
+        {
+            return { .text = std::string { text }, .cursor = cursor };
+        }
+
+        [[nodiscard]] std::set<std::string> const& builtinCommandNames() const override { return _noNames; }
+
+        [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return {}; }
+
+      private:
+        std::set<std::string> _noNames;
+    };
 } // namespace
 
 int runInteractive()
@@ -70,7 +130,9 @@ int runInteractive()
     // In this order: Ctrl-C before the other signals; the terminal, which init.endo can set up, before the
     // session.
     auto const catcher = engine::InterruptCatcher { engine::IgnoredInterrupt::IsCaught };
-    auto input = TerminalInputLine { { .integration = integration,
+    auto language = PlainLines {};
+    auto input = TerminalInputLine { { .language = language,
+                                       .integration = integration,
                                        .environment = *variables,
                                        .workingDirectory = *directory,
                                        .files = files } };
