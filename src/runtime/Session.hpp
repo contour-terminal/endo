@@ -245,6 +245,10 @@ class Session
     /// @return How the session runs programs.
     [[nodiscard]] EngineKind engine() const noexcept;
 
+    /// @return Why the session interprets although no engine was asked for: why it could not compile. Empty
+    ///         if it compiles, or if the interpreter was asked for. Valid as long as the session.
+    [[nodiscard]] std::string_view interpretedBecause() const noexcept;
+
   private:
     struct State;
 

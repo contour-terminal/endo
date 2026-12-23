@@ -256,6 +256,8 @@ if(ENDO_ISOLINE_SHELL)
     target_sources(endo-shell PRIVATE engine/Engine.hpp engine/Engine.cpp)
     target_link_libraries(endo-shell PRIVATE endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
+    set_property(SOURCE engine/Engine.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+                 ENDO_ISOLINE_COMMIT="${_endo_isoline_short_commit}")
 endif()
 
 # C++23 std::stacktrace may require -lstdc++exp (GCC/Clang with libstdc++)

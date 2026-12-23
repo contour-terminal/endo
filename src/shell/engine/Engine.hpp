@@ -2,6 +2,7 @@
 #pragma once
 
 #include <span>
+#include <string>
 #include <string_view>
 
 /// @file Engine.hpp
@@ -24,5 +25,11 @@ namespace endo::engine
 ///         if it was stopped because nobody reads its output any more, and
 ///         1 in every other case.
 [[nodiscard]] int runFile(std::string_view path, std::span<char const* const> arguments);
+
+/// How strict programs run on this machine, found by starting a session as a program would: a line of
+/// `endo --version`, such as `Engine: Isoline 29830117c9a4, compiled`. Where the machine refuses to compile,
+/// the line ends with `interpreted: <why>`; where nothing can run, with `unavailable: <why>`.
+/// @return The line, without a line end.
+[[nodiscard]] std::string describeEngine();
 
 } // namespace endo::engine

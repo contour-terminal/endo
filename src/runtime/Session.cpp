@@ -246,6 +246,8 @@ namespace
 struct Session::State
 {
     EngineKind kind;
+    /// Why the session interprets although no engine was asked for; empty if it does not.
+    std::string interpretedBecause {};
     api::Engine engine;
     api::ThreadPreparation thread; ///< Holds for the thread that created the session.
     std::unique_ptr<api::HeapMemoryAllocator> allocator;
@@ -716,8 +718,12 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
         if (options.engine)
             return State::create(*options.engine, options, host).transform(asSession);
         return State::create(EngineKind::Compiled, options, host)
-            .or_else(
-                [&](std::string const&) { return State::create(EngineKind::Interpreter, options, host); })
+            .or_else([&](std::string const& reason) {
+                return State::create(EngineKind::Interpreter, options, host).transform([&](auto state) {
+                    state->interpretedBecause = reason;
+                    return state;
+                });
+            })
             .transform(asSession);
     }
     catch (std::bad_alloc const&)
@@ -783,6 +789,11 @@ std::expected<Session::KeptEnding, std::string> Session::callKept(
 EngineKind Session::engine() const noexcept
 {
     return _state->kind;
+}
+
+std::string_view Session::interpretedBecause() const noexcept
+{
+    return _state->interpretedBecause;
 }
 
 } // namespace endo::runtime

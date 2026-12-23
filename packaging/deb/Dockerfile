@@ -123,6 +123,7 @@ RUN set -eux; \
     test -f /usr/share/doc/endo/LICENSE.txt; \
     if [ "${ENDO_ISOLINE_SHELL}" = ON ]; then \
         test -f /usr/share/doc/endo/isoline/NOTICE; \
+        endo --version | grep -E '^Engine: Isoline [0-9a-f]+, compiled$'; \
         printf 'uses console\n\nprintln (6 * 7)\n' > /tmp/installed.endo; \
         test "$(endo --engine=isoline /tmp/installed.endo)" = "42"; \
     fi

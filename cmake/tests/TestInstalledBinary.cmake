@@ -10,8 +10,7 @@
 # "error while loading shared libraries" -- a failure no other test sees.
 #
 # With Isoline in endo it also runs a program on it, which has to load the runtime module and the library that
-# are part of the executable: `--version` needs neither. It does not show which engine ran the program: endo
-# falls back to the interpreter, without a word, where it cannot compile.
+# are part of the executable, and it has to say in `--version` that it compiles.
 #
 # Run via:
 #   cmake -DBUILD_DIR=<dir> [-DCONFIG=<cfg>] [-DISOLINE_SHELL=ON] -P cmake/tests/TestInstalledBinary.cmake
@@ -60,6 +59,12 @@ if(NOT _stdout)
 endif()
 
 if(ISOLINE_SHELL)
+    # endo interprets without a word where it cannot compile, so that a package which never compiles would
+    # pass every other test. Every platform that there is a package for compiles.
+    if(NOT _stdout MATCHES "Engine: Isoline [0-9a-f]+, compiled")
+        message(FATAL_ERROR "installed-binary: endo does not compile here:\n${_stdout}")
+    endif()
+
     set(_program "${_prefix}/installed.endo")
     file(WRITE "${_program}" "uses console\n\nprintln (6 * 7)\n")
     execute_process(
