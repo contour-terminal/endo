@@ -123,6 +123,9 @@ none and its whole right side is a `fun`, whose parameters then count; otherwise
 or mutable; only values can be mutable. A binding marked `private` is not exported. A binding also has
 `outlivesCommand`, which is false in every file and used by the prompt later. A binding of an inline module is a
 top-level binding named `Module.name`.
+In a tree of kind `module`, each name occurs once among the top-level bindings, private ones included, so an import
+always means one binding. In a script or session, a later binding can have the name of an earlier one; a program
+then means the later one, and each keeps its number. The validator does not check this.
 
 ### Declarations
 
