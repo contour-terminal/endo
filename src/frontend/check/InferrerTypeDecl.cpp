@@ -71,7 +71,7 @@ void Inferrer::declareTypes()
     auto const& statements = _file.file.statements;
     auto declarations = std::set<syntax::TypeDecl const*> {};
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
-        // The first of two types with one name counts, as in DeclaredTypes::add().
+        // Of two types with one name, only the first one counts.
         if (_declared.parametersOf(name) == nullptr)
         {
             declarations.insert(&type);
@@ -91,6 +91,8 @@ void Inferrer::declareTypes()
     });
     auto aliases = std::vector<std::pair<syntax::TypeDecl const*, DeclaredAlias>> {};
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        if (!declarations.contains(&type))
+            return;
         if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
             declareRecord(type, *record, name);
         if (auto const* const choice = std::get_if<syntax::UnionDecl>(&type.definition))

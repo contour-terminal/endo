@@ -115,9 +115,8 @@ bool Inferrer::reportEnd(syntax::Expr const& expr, TermId expected, TermId actua
     else if (actualKind != TermKind::Option && actualKind != TermKind::Result)
         hint = std::format("end with {} (…)", wrapper);
     auto write = TermWriter { _unifier };
-    _errors.report(valueOf(expr).range,
-                   std::format("expected {}, got {}", write(expected), write(actual)),
-                   std::move(hint));
+    _errors.report(
+        valueOf(expr).range, write.format("expected {}, got {}", expected, actual), std::move(hint));
     exit.use = ExitUse::Reported;
     return true;
 }
@@ -277,9 +276,8 @@ TermId Inferrer::valueOfTry(syntax::Expr const& body, TermId type, TermId handle
         if (_aliases.fit(handled, type))
             return _unifier.part(type, 0);
         auto write = TermWriter { _unifier };
-        _errors.report(
-            valueOf(body).range,
-            std::format("the 'try' handles {}, but its body gives {}", write(handled), write(type)));
+        _errors.report(valueOf(body).range,
+                       write.format("the 'try' handles {}, but its body gives {}", handled, type));
         return giveUpAll();
     }
     // Whether the value is taken out of an option or result must not depend on what follows.

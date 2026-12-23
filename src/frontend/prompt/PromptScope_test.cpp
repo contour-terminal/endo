@@ -107,7 +107,7 @@ struct Sessions
 template <typename Build>
 [[nodiscard]] SessionUses usesIn(Build const& build)
 {
-    auto t = TestTree { FileKind::Session, "" };
+    auto t = TestTree { FileKind::Session, "", "session:9" };
     build(t);
     return usesOf(t.tree);
 }
@@ -271,7 +271,7 @@ TEST_CASE("PromptScope: values, cases, types and modules hide what they replace"
     // A type and a value can have the same name.
     sessions.add("session:4", "type point = { a: i64 }");
     sessions.add("session:5", "let point = 1");
-    CHECK(sessions.check("let f (p: point) = p.a") == "session:4.point -> i64");
+    CHECK(sessions.check("let f (p: point) = p.a") == "point -> i64");
     CHECK(sessions.targetOf("point") == Target { ImportRef { .module = "session:5", .name = "point" } });
 
     sessions.add("session:6", "module Inner =\n    let a = 1\n    let b = 2");

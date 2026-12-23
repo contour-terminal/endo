@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: _.pid desugars to fun __x -> __x.pid
+# expect: [1; 42; 100]
+# mock-system: structured
+# mode: check
+
+uses console, env
+
+let pids = ps () |> map _.pid
+
+print pids

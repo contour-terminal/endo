@@ -1,0 +1,26 @@
+; Both can be used.
+; expect: first
+; expect: second
+(tree 4 "" session "session:stop-use"
+  (types
+    (0 (named "session:trap" "Door"))
+    (1 (named "session:cancel" "Door"))
+    (2 unit)
+    (3 str)
+    (4 (var 0))
+    (5 (fun 4 2)))
+  (uses
+    (record "session:cancel" "Door" 0 (closedBy (import "session:cancel" "close"))
+      (field "name" 3))
+    (record "session:trap" "Door" 0 (closedBy (import "session:trap" "close"))
+      (field "name" 3))
+    (builtin "println" (type 5) (arity 1) (generics ()))
+    (import "session:cancel" "second" (type 1) (arity 0) (generics))
+    (import "session:trap" "first" (type 0) (arity 0) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @1:1-1:9 (typeArgs 3)
+      (field "name" 3 @2:1-2:9
+        (import "session:trap" "first" 0 @3:1-3:9 (typeArgs))))
+    (callDirect (builtin "println") 2 @4:1-4:9 (typeArgs 3)
+      (field "name" 3 @5:1-5:9
+        (import "session:cancel" "second" 1 @6:1-6:9 (typeArgs))))))

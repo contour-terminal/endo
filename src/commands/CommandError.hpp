@@ -12,6 +12,8 @@ struct CommandError
 {
     int64_t code = 1;    ///< The exit code, or what stands for one.
     std::string message; ///< What to tell the user.
+    /// Whether this is only the exit code of something that ran. That has normally said itself what is wrong.
+    bool hasSpoken = false;
 
     /// Whether two are equal.
     [[nodiscard]] bool operator==(CommandError const&) const = default;

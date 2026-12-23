@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Pipeline with placeholder lambda
+# expect: 6
+# mode: check
+
+uses console
+
+print (5 |> (_ + 1))

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: IR generation for various variadic + splat patterns
+# expect: x a
+# mode: check
+
+uses console
+
+let run x ...args = & echo x ...args
+
+(run "test" "a")?

@@ -36,9 +36,10 @@ bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type)
 void checkRules(TypedFile const& file,
                 Catalogue const& catalogue,
                 ModuleExports const& imported,
-                Diagnostics& diagnostics)
+                Diagnostics& diagnostics,
+                SessionPart const* part)
 {
-    auto const input = RuleInput { .file = file, .catalogue = catalogue, .imported = imported };
+    auto const input = RuleInput { .file = file, .catalogue = catalogue, .imported = imported, .part = part };
     auto reports = Reports {};
     for (auto const rule: Rules)
         rule(input, reports);

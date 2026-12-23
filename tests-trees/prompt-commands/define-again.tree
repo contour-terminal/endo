@@ -1,0 +1,40 @@
+; Defines `x` again, twice, and a type with the name of an earlier one. The older function still sees the old `x`.
+; expect: 41
+; expect: { name = "p" }
+; expect: { x = 3 }
+; expect-definitions: 0 1
+(tree 4 "" session "session:again"
+  (types
+    (0 i64)
+    (1 unit)
+    (2 str)
+    (3 (fun 0 0))
+    (4 (named "session:again" "Point"))
+    (5 (named "session:define" "Point"))
+    (6 (fun 0 5))
+    (7 (var 0))
+    (8 (fun 7 1)))
+  (uses
+    (record "session:define" "Point" 0
+      (field "x" 0))
+    (builtin "println" (type 8) (arity 1) (generics ()))
+    (import "session:define" "addX" (type 3) (arity 1) (generics))
+    (import "session:define" "pointAt" (type 6) (arity 1) (generics)))
+  (record "session:again" "Point" 0
+    (field "name" 2))
+  (value 0 "x" outlivesCommand (type 0) (generics))
+  (value 1 "x" outlivesCommand (type 2) (generics))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 1 @1:1-1:9
+      (int 100 0 @2:1-2:9))
+    (initTopLevel 1 1 @3:1-3:9
+      (string "hundred" 2 @4:1-4:9))
+    (callDirect (builtin "println") 1 @5:1-5:9 (typeArgs 0)
+      (callDirect (import "session:define" "addX") 0 @6:1-6:9 (typeArgs)
+        (int 1 0 @7:1-7:9)))
+    (callDirect (builtin "println") 1 @8:1-8:9 (typeArgs 4)
+      (record ("name") 4 @9:1-9:9
+        (string "p" 2 @10:1-10:9)))
+    (callDirect (builtin "println") 1 @11:1-11:9 (typeArgs 5)
+      (callDirect (import "session:define" "pointAt") 5 @12:1-12:9 (typeArgs)
+        (int 3 0 @13:1-13:9)))))

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iterator>
+#include <ranges>
+#include <span>
+#include <string>
+#include <utility>
+#include <variant>
+
+#include <frontend/Utf8.hpp>
+#include <frontend/check/Exhaustiveness.hpp>
+#include <frontend/check/Inference.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/NotChecked.hpp>
+#include <frontend/check/Resolver.hpp>
+#include <frontend/check/Rules.hpp>
+#include <frontend/prompt/PromptCheck.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    /// @return The text at a place, up to the end of its first line if there are several.
+    [[nodiscard]] std::string_view textAt(std::string_view source, SourceRange const& place)
+    {
+        // Finds a character by its line and column, which count from 1.
+        auto const offsetOf = [&](uint32_t line, uint32_t column) {
+            auto rest = source;
+            for ([[maybe_unused]] auto const skipped: std::views::iota(uint32_t { 1 }, line))
+                rest.remove_prefix(std::min(rest.find('\n'), rest.size() - 1) + 1);
+            for ([[maybe_unused]] auto const skipped: std::views::iota(uint32_t { 1 }, column))
+                rest.remove_prefix(rest.empty() ? std::size_t { 0 } : firstCharacterOf(rest).length);
+            return source.size() - rest.size();
+        };
+        if (source.empty() || place.line != place.endLine)
+            return {};
+        auto const start = offsetOf(place.line, place.column);
+        return source.substr(start, offsetOf(place.endLine, place.endColumn) - start);
+    }
+
+    [[nodiscard]] syntax::Expr const* expressionOf(syntax::File const& file)
+    {
+        auto const* const line = file.statements.size() == 1
+                                     ? std::get_if<syntax::ExprStmt>(&file.statements.front()->node)
+                                     : nullptr;
+        return line == nullptr ? nullptr : line->expr.get();
+    }
+
+    /// @return What to write instead of `x > 3 && println "big"`; empty if it is something else that is
+    /// wrong.
+    [[nodiscard]] std::string hintForCondition(TypedFile const& file,
+                                               std::string_view source,
+                                               SourceRange const& place)
+    {
+        auto const* const expr = expressionOf(file.resolved.file);
+        auto const* const both = expr == nullptr ? nullptr : std::get_if<syntax::Binary>(&expr->node);
+        if (both == nullptr || (both->op != syntax::BinaryOp::And && both->op != syntax::BinaryOp::Or)
+            || both->right->range != place)
+            return {};
+        auto const condition = textAt(source, both->left->range);
+        auto const action = textAt(source, both->right->range);
+        if (condition.empty() || action.empty())
+            return {};
+        return both->op == syntax::BinaryOp::And ? std::format("if {} then {}", condition, action)
+                                                 : std::format("if not ({}) then {}", condition, action);
+    }
+
+    /// @param message A message about a type that is not known, which ends with what is known of it.
+    /// @return That type, with `i64` for what is missing.
+    [[nodiscard]] std::string exampleOfType(std::string_view message)
+    {
+        constexpr auto Before = std::string_view { "only that it is " };
+        auto const start = message.find(Before);
+        if (start == std::string_view::npos)
+            return "TYPE";
+        auto example = std::string {};
+        auto rest = message.substr(start + Before.size());
+        while (!rest.empty())
+        {
+            auto const isVariable = rest.front() == '\'';
+            auto const length =
+                isVariable
+                    ? std::min(rest.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789", 1), rest.size())
+                    : std::size_t { 1 };
+            example += isVariable ? std::string_view { "i64" } : rest.substr(0, length);
+            rest.remove_prefix(length);
+        }
+        return example;
+    }
+
+    /// @return How to write the type of `let mut xs = []`; empty if something else is wrong.
+    [[nodiscard]] std::string hintForType(TypedFile const& file, Diagnostic const& unknown)
+    {
+        auto const& statements = file.resolved.file.statements;
+        auto const* const let =
+            statements.size() == 1 ? std::get_if<syntax::Let>(&statements.front()->node) : nullptr;
+        if (let == nullptr || let->bindings.size() != 1)
+            return {};
+        auto const& binding = let->bindings.front();
+        auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node);
+        if (name == nullptr || !binding.parameters.empty()
+            || (binding.target->range != unknown.range && binding.body->range != unknown.range))
+            return {};
+        return std::format("write its type, as in let {}{}: {} = …",
+                           let->kind == syntax::LetKind::Mutable ? "mut " : "",
+                           name->name,
+                           exampleOfType(unknown.message));
+    }
+
+    /// Replaces hints for files by those that fit to a line.
+    void sharpen(std::vector<Diagnostic>& diagnostics, TypedFile const& file, std::string_view source)
+    {
+        for (auto& diagnostic: diagnostics)
+        {
+            auto hint = std::string {};
+            if (diagnostic.message == "expected bool, got unit")
+                hint = hintForCondition(file, source, diagnostic.range);
+            else if (diagnostic.message.starts_with(UnknownTypeMessage))
+                hint = hintForType(file, diagnostic);
+            if (!hint.empty())
+                diagnostic.hint = std::move(hint);
+        }
+    }
+
+    /// Reports what a typed line cannot have, but a file can.
+    void checkTyped(syntax::File const& file, Diagnostics& diagnostics)
+    {
+        auto const isPrivate = [](auto const& node) {
+            if constexpr (requires { node.visibility; })
+                return node.visibility == syntax::Visibility::Private;
+            else
+                return false;
+        };
+        for (auto const& statement: file.statements)
+            if (std::visit(isPrivate, statement->node))
+                diagnostics.error(statement->range, "'private' has no meaning at the prompt", "leave it out");
+        for (auto const& entry: findNotChecked(file, typedtree::FileKind::Session))
+            diagnostics.notSupported(entry.range, std::format("'{}' is not supported yet", entry.what));
+    }
+
+    /// Reports what has no effect yet: the next line would not see the names of the module.
+    void checkModules(syntax::File const& file, ModuleExports const& imported, Diagnostics& diagnostics)
+    {
+        for (auto const& statement: file.statements)
+        {
+            auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
+            if (import != nullptr && !imported.contains(import->module.name))
+                diagnostics.notSupported(statement->range, "'import' is not supported yet at the prompt");
+            if (std::holds_alternative<syntax::OpenStmt>(statement->node))
+                diagnostics.notSupported(statement->range, "'open' is not supported yet at the prompt");
+        }
+    }
+} // namespace
+
+CheckedPart checkPart(syntax::File file,
+                      std::string_view source,
+                      SessionPart const& part,
+                      PromptScope const& scope,
+                      Catalogue const& catalogue,
+                      ModuleExports const& imported)
+{
+    auto diagnostics = Diagnostics { file.name };
+    if (file.name.empty())
+        checkTyped(file, diagnostics);
+    checkModules(file, imported, diagnostics);
+    auto names = resolve(
+        std::move(file), typedtree::FileKind::Session, catalogue, imported, diagnostics, &scope.table());
+    auto known = scope.exportsFor(names);
+    known.insert(imported.begin(), imported.end());
+    auto const typed = infer(std::move(names), catalogue, known, diagnostics);
+    checkExhaustiveness(typed, known, diagnostics);
+    checkRules(typed, catalogue, known, diagnostics, &part);
+
+    auto result = CheckedPart {};
+    if (!diagnostics.hasErrors())
+        result.tree = lower(typed, catalogue, known, diagnostics, &part);
+    result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
+    sharpen(result.diagnostics, typed, source);
+    if (diagnostics.hasErrors())
+        result.tree.reset();
+    if (!result.tree)
+        return result;
+    result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, known));
+    result.uses = usesOf(*result.tree);
+    return result;
+}
+
+} // namespace endo::frontend

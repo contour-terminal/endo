@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Tuples and their parts
+# expect: ("Ann", 30, "Ann", 30)
+# expect:
+# mode: check
+
+uses console
+
+let pair = ("Ann", 30)
+let (name, age) = pair
+
+println (name, age, pair.fst, snd pair)
+# => ("Ann", 30, "Ann", 30)

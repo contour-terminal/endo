@@ -1,0 +1,6 @@
+; close-before: session:trap
+; expect: close first
+(tree 4 "" session "session:stop-after-trap"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

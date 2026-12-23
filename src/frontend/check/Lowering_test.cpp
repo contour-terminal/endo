@@ -14,8 +14,10 @@
 
 #include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
+#include <typedtree/TestTree.hpp>
 
 using namespace endo;
 using namespace endo::frontend;
@@ -378,6 +380,12 @@ TEST_CASE("Lowering: what is not supported yet is reported once")
 {
     auto const samples = std::to_array<std::string_view>({
         "let port = tryPort 1\ntype Port = i64 where self > 0\nlet a = tryPort 1\nlet b = tryPort 2",
+        // What stands for it is no option.
+        "type Port = i64 where self > 0\nlet a = (tryPort 1)?",
+        "type Port = i64 where self > 0\nlet p = Port 1\nlet a = tryPort 1 ?| p",
+        "type P = (i64, i64) where fst self > 0\nlet a = (tryP (1, 2))?.fst",
+        "type P = (i64, i64) where fst self > 0\ntype S = | R of i64 * i64\n"
+        "let f () = Some (R ((tryP (1, 2))?))",
     });
     for (auto const source: samples)
     {
@@ -505,4 +513,49 @@ TEST_CASE("Lowering: write the trees of the corpus", "[.][write-trees]")
         file << text << typedtree::toText(*result.tree);
         CHECK(file.good());
     }
+}
+
+TEST_CASE("Lowering: a wrong tree is an error and not the end of the program")
+{
+    using namespace typedtree;
+    auto t = typedtree::test::TestTree {};
+    auto const sum = [&](ExprId left, ExprId right) {
+        return t.add(ArithExpr { ArithOp::Add }, t.i64, { left, right }, { MarkKind::Overflow });
+    };
+    auto const part = sum(t.integer("1"), t.integer("2"));
+
+    SECTION("an expression with a mark is used twice")
+    {
+        t.tree.setMain({ .statements = { t.block({ t.let(0, sum(part, part)), t.nothing() }) },
+                         .notChecked = {},
+                         .cleanup = {} });
+        auto diagnostics = Diagnostics { "t.endo" };
+        CHECK(!finishTree(std::move(t.tree), diagnostics));
+        REQUIRE(diagnostics.all().size() == 1);
+        auto const& error = diagnostics.all().front();
+        CHECK(error.severity == Severity::Error);
+        CHECK(error.message.starts_with("internal error: the typed tree is wrong: expression "));
+        CHECK(error.cause == DiagnosticCause::Program);
+    }
+    SECTION("a correct one gets its numbers")
+    {
+        auto const whole = sum(part, t.integer("3"));
+        t.tree.setMain(
+            { .statements = { t.block({ t.let(0, whole), t.nothing() }) }, .notChecked = {}, .cleanup = {} });
+        auto diagnostics = Diagnostics { "t.endo" };
+        auto const tree = finishTree(std::move(t.tree), diagnostics);
+        CAPTURE(messages({ diagnostics.all().begin(), diagnostics.all().end() }));
+        CHECK(diagnostics.all().empty());
+        REQUIRE(tree);
+        CHECK(tree->expr(whole).marks == std::vector { MarkId { 0 } });
+    }
+}
+
+TEST_CASE("Lowering: what is not supported yet is no mistake of the program")
+{
+    auto const result = lowered(sourceBeyondALimit());
+    CHECK(result.isChecked);
+    CHECK(!result.tree);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().cause == DiagnosticCause::NotSupported);
 }

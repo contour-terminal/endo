@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Bare call same prompt
+# expect: 42
+# mode: check
+
+uses console
+
+let f x = print x
+
+f 42

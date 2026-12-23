@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +25,9 @@ enum class ScriptRule : std::uint8_t
     RunByEndo, ///< It only has to exist, since endo runs it.
 };
 
+/// Programs by their names.
+using ProgramTable = std::map<std::string, std::filesystem::path, std::less<>>;
+
 /// How a system recognizes programs. The default is a POSIX system.
 struct ProgramRules
 {
@@ -33,6 +38,10 @@ struct ProgramRules
     std::span<std::string_view const> endings;
 
     ScriptRule scripts = ScriptRule::Program; ///< What holds for files that end with `.endo`.
+
+    /// If set, the only programs that a search by name finds, whatever is in PATH. For tests. Must outlive
+    /// the rules.
+    ProgramTable const* known = nullptr;
 };
 
 /// The rules of Windows.

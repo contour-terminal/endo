@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GH completer: gist subcommands
+# expect: clone
+# expect: create
+# expect: delete
+# expect: edit
+# expect: list
+# expect: rename
+# expect: view
+# expect:
+# source-file: tests-strict/completers/gh.endo
+# mode: check
+
+uses console
+
+gh_complete ["gist"] "" |> each (println _.text)

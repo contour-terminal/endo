@@ -1,0 +1,12 @@
+# description: Module with both value bindings and functions
+# expect: 15
+# mode: check
+
+uses console
+
+module Utils =
+    let offset: bigint = 10
+    let add (x: bigint): bigint = x + offset
+
+
+print (Utils.add 5)

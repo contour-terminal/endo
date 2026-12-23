@@ -123,6 +123,10 @@ namespace
 
         if (builtin->home == BuiltinHome::InPlace)
             return builtinInPlace(builtin->name)(lowering, expr);
+        if (builtin->home == BuiltinHome::Library)
+            return importFunction(module, *builtin, *used, position).and_then([&](CallTarget const& target) {
+                return lowerCall(lowering, expr, position, target);
+            });
         return signatureOf(module, *used).and_then([&](CallTarget target) {
             if (builtin->home == BuiltinHome::Host)
                 return lowerHostCall(lowering, expr, builtin->name, target);
@@ -233,7 +237,10 @@ namespace
             return pushFunctionValue(lowering, import.target, {}, expr);
         return importValue(module, import.target).and_then([&](LocalStorage const& storage) {
             return representationOf(module, expr.type).transform([&](Representation const& wanted) {
-                storage.read(lowering.code());
+                if (isSessionName(import.target.module))
+                    readKept(lowering, storage);
+                else
+                    storage.read(lowering.code());
                 changeRepresentation(module, lowering.code(), storage.representation(), wanted);
             });
         });
@@ -381,9 +388,7 @@ namespace
     {
         auto& module = lowering.module();
         auto const& lambda = std::get<LambdaExpr>(expr.kind);
-        if (auto checked = requireChecked(
-                std::format("a lambda in '{}'", lowering.code().name()), lambda.notChecked, expr.range);
-            !checked)
+        if (auto checked = requireChecked(lambda.notChecked, expr.range); !checked)
             return std::unexpected { std::move(checked).error() };
 
         auto closure = Closure { .entry = {},
@@ -548,6 +553,13 @@ Lowered pushFunctionValue(Lowering& lowering,
         lowering.code().emit(GlobalGet, importFunctionValue(module, *import));
         return {};
     }
+    if (auto const* const reference = std::get_if<BuiltinRef>(&target))
+        if (auto const* const builtin = findBuiltin(reference->name);
+            builtin != nullptr && builtin->home == BuiltinHome::Library)
+        {
+            lowering.code().emit(GlobalGet, importFunctionValue(module, *builtin));
+            return {};
+        }
     return knownFunction(module, target, std::move(arguments), expr.type)
         .and_then(
             [&](KnownFunction const& function) { return module.functionValues().of(function, expr.range); })

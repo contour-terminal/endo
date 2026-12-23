@@ -1,0 +1,9 @@
+; A check fails while the last one is closed. The one before is closed all the same.
+; close-before: session:stuck
+; expect-close: failure of divisionByZero in , line 17
+; expect: close stuck
+; expect: close good
+(tree 4 "" session "session:after-stuck"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

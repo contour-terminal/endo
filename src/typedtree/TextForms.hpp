@@ -26,8 +26,10 @@
 namespace endo::typedtree::text
 {
 
-/// The version of docs/internals/typed-tree.md that the text form follows.
+/// The versions of docs/internals/typed-tree.md that the text form follows. A session has the
+/// later one, every other tree the earlier one.
 constexpr auto Version = uint32_t { 3 };
+constexpr auto SessionVersion = uint32_t { 4 };
 
 // {{{ words
 
@@ -65,8 +67,8 @@ static_assert(WordsOf<CommandMode>.size() == std::to_underlying(CommandMode::Cap
 
 template <>
 inline constexpr auto WordsOf<RedirectKind> = std::to_array<std::string_view>(
-    { "input", "output", "appendOutput", "errors", "appendErrors", "errorsToOutput" });
-static_assert(WordsOf<RedirectKind>.size() == std::to_underlying(RedirectKind::ErrorsToOutput) + 1);
+    { "input", "output", "appendOutput", "errors", "appendErrors", "errorsToOutput", "outputToErrors" });
+static_assert(WordsOf<RedirectKind>.size() == std::to_underlying(RedirectKind::OutputToErrors) + 1);
 
 /// The number of values of an enum that has words.
 template <typename Enum>
@@ -374,7 +376,8 @@ template <>
 inline constexpr auto FormOf<ExitWithExpr> = form(std::tuple { Plain { &ExitWithExpr::target } });
 /// The variables, the input and the stages follow.
 template <>
-inline constexpr auto FormOf<CommandExpr> = form(std::tuple { Plain { &CommandExpr::mode } });
+inline constexpr auto FormOf<CommandExpr> = form(std::tuple {
+    Plain { &CommandExpr::mode }, Flag { .word = "background", .member = &CommandExpr::placement } });
 
 // The parts of a `command`. The expressions in them follow.
 
@@ -485,6 +488,7 @@ inline constexpr auto FormOf<TypeDecl> = form(std::tuple {
 /// The reference is part of the name of the form.
 template <>
 inline constexpr auto FormOf<UsedFunction> = form(std::tuple {
+    Flag { .word = "mutable", .member = &UsedFunction::isMutable },
     Clause { .name = "type", .member = &UsedFunction::type },
     Clause { .name = "arity", .member = &UsedFunction::arity },
     Clause { .name = "generics", .member = &UsedFunction::generics },

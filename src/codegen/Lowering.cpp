@@ -34,7 +34,7 @@ namespace
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups =
-        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins };
+        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins, promptBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
@@ -83,11 +83,11 @@ namespace
 std::unexpected<CompileError> notSupported(std::string_view what, std::optional<typedtree::SourceRange> range)
 {
     return std::unexpected { CompileError { .message = std::format("not supported yet: {}", what),
-                                            .range = range } };
+                                            .range = range,
+                                            .kind = CompileErrorKind::NotSupported } };
 }
 
-Lowered requireChecked(std::string_view what,
-                       std::span<typedtree::ClauseKind const> clauses,
+Lowered requireChecked(std::span<typedtree::ClauseKind const> clauses,
                        std::optional<typedtree::SourceRange> range)
 {
     if (clauses.empty())
@@ -95,9 +95,7 @@ Lowered requireChecked(std::string_view what,
     auto names = std::string {};
     for (auto const clause: clauses)
         names += std::format("{}{}", names.empty() ? "" : ", ", ClauseNames.at(std::to_underlying(clause)));
-    return std::unexpected { CompileError {
-        .message = std::format("{} has clauses that are not checked yet: {}", what, names),
-        .range = range } };
+    return notSupported(std::format("the clauses {}", names), range);
 }
 
 void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type)
@@ -208,6 +206,12 @@ uint32_t ModuleContext::addCommand(CommandDescription command)
 {
     _commands.push_back(std::move(command));
     return static_cast<uint32_t>(_commands.size() - 1);
+}
+
+uint32_t ModuleContext::addTable(TableDescription table)
+{
+    _tables.push_back(std::move(table));
+    return static_cast<uint32_t>(_tables.size() - 1);
 }
 
 void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)

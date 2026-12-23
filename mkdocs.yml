@@ -37,6 +37,9 @@ theme:
   icon:
     repo: fontawesome/brands/github
 
+# The pages in the strict language are not published yet; the switch removes this line.
+exclude_docs: strict/
+
 markdown_extensions:
   - admonition
   - pymdownx.highlight:

@@ -44,6 +44,7 @@ namespace
         };
         return {
             .mode = command.mode,
+            .placement = command.placement,
             .variables = command.variables | std::views::transform(&CommandVariable::name)
                          | std::ranges::to<std::vector>(),
             .input = command.input ? InputSource::Operand : InputSource::Inherited,

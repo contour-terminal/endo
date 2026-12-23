@@ -33,8 +33,7 @@ namespace
     {
         switch (form)
         {
-            // `main` is what the program of a module is exported as.
-            case ExportForm::Plain: return name == "main" ? "main#plain" : std::string { name };
+            case ExportForm::Plain: return plainExportName(name);
             case ExportForm::Generic: return std::format("{}#generic", name);
             case ExportForm::Object: return std::format("{}#object", name);
         }
@@ -61,7 +60,10 @@ namespace
         return code.ref();
     }
 
-    Lowered exportFunction(ModuleContext& module, BindingId id, Function const& function)
+    Lowered exportFunction(ModuleContext& module,
+                           BindingId id,
+                           std::string_view plainName,
+                           Function const& function)
     {
         auto const& tree = module.tree();
         auto const& binding = tree.binding(id);
@@ -75,7 +77,7 @@ namespace
         for (auto const& [form, result]: { std::pair { ExportForm::Plain, *plain },
                                            std::pair { ExportForm::Generic, GenericRepresentation } })
         {
-            auto const name = exportName(binding.name, form);
+            auto const name = exportName(plainName, form);
             module.builder().exportAs(name,
                                       result == target.result
                                           ? target.function
@@ -85,7 +87,7 @@ namespace
             .and_then(
                 [&](KnownFunction const& known) { return module.functionValues().of(known, body.range); })
             .transform([&](GlobalRef value) {
-                module.builder().exportAs(exportName(binding.name, ExportForm::Object), value);
+                module.builder().exportAs(exportName(plainName, ExportForm::Object), value);
             });
     }
 
@@ -97,18 +99,44 @@ namespace
             throw BuilderMisuse { std::format("the import '{}' is not listed", reference.name) };
         return *used;
     }
+
+    /// Imports the function @p name of the module @p from, to call it.
+    std::expected<CallTarget, CompileError> importAs(ModuleContext& module,
+                                                     std::string_view from,
+                                                     std::string_view name,
+                                                     UsedFunction const& used,
+                                                     CallPosition position)
+    {
+        return signatureOf(module, used).transform([&](CallTarget target) {
+            auto const isTail = position == CallPosition::Tail;
+            if (isTail)
+                target.result = GenericRepresentation;
+            target.function = module.builder().importFunction(
+                from,
+                exportName(name, isTail ? ExportForm::Generic : ExportForm::Plain),
+                module.builder().internType(signatureOf(target.parameters, target.result)));
+            return target;
+        });
+    }
+
+    /// Imports the function @p name of the module @p from as a value.
+    GlobalRef importObject(ModuleContext& module, std::string_view from, std::string_view name)
+    {
+        return module.builder().importGlobal(
+            from,
+            exportName(name, ExportForm::Object),
+            wasm::GlobalType { .type = refTo(module.runtimeType("function")) });
+    }
 } // namespace
 
-Lowered exportBinding(ModuleContext& module, BindingId id)
+Lowered exportBinding(ModuleContext& module, BindingId id, std::string_view name)
 {
     auto const& binding = module.tree().binding(id);
-    if (binding.isPrivate)
-        return {};
     if (auto const* const function = std::get_if<Function>(&binding.definition))
-        return exportFunction(module, id, *function);
+        return exportFunction(module, id, name, *function);
     // The value () is nowhere, and whoever imports it knows that.
     if (auto const global = module.value(id).global())
-        module.builder().exportAs(exportName(binding.name, ExportForm::Plain), *global);
+        module.builder().exportAs(exportName(name, ExportForm::Plain), *global);
     return {};
 }
 
@@ -116,23 +144,25 @@ std::expected<CallTarget, CompileError> importFunction(ModuleContext& module,
                                                        ImportRef const& reference,
                                                        CallPosition position)
 {
-    return signatureOf(module, usedFunction(module, reference)).transform([&](CallTarget target) {
-        auto const isTail = position == CallPosition::Tail;
-        if (isTail)
-            target.result = GenericRepresentation;
-        target.function = module.builder().importFunction(
-            reference.module,
-            exportName(reference.name, isTail ? ExportForm::Generic : ExportForm::Plain),
-            module.builder().internType(signatureOf(target.parameters, target.result)));
-        return target;
-    });
+    return importAs(module, reference.module, reference.name, usedFunction(module, reference), position);
+}
+
+std::expected<CallTarget, CompileError> importFunction(ModuleContext& module,
+                                                       Builtin const& builtin,
+                                                       UsedFunction const& used,
+                                                       CallPosition position)
+{
+    return importAs(module, builtin.module, builtin.import, used, position);
 }
 
 GlobalRef importFunctionValue(ModuleContext& module, ImportRef const& reference)
 {
-    return module.builder().importGlobal(reference.module,
-                                         exportName(reference.name, ExportForm::Object),
-                                         wasm::GlobalType { .type = refTo(module.runtimeType("function")) });
+    return importObject(module, reference.module, reference.name);
+}
+
+GlobalRef importFunctionValue(ModuleContext& module, Builtin const& builtin)
+{
+    return importObject(module, builtin.module, builtin.import);
 }
 
 std::expected<LocalStorage, CompileError> importValue(ModuleContext& module, ImportRef const& reference)

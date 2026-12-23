@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A command prints, or gives its output
+# expect: to the terminal
+# expect: Ok "into a name"
+# expect: [only the text]
+# expect:
+# mode: check
+
+uses console
+
+& echo "to the terminal"
+# => to the terminal
+
+let output = (& echo "into a name")
+println output
+# => Ok "into a name"
+
+let text = (& echo "only the text")?
+println $"[{text}]"
+# => [only the text]

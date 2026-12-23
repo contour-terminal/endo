@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: FString interpolation after match with wildcard payload
+# expect: first
+# expect: value: 42
+# expect:
+# mode: check
+
+uses console
+
+let one: result<i64, str> = Ok 1
+
+match one with
+| Ok _ -> println "first"
+| Error _ -> println "error"
+
+let x = 42
+
+println $"value: {x}"

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <ranges>
 #include <utility>
 
@@ -197,7 +198,8 @@ typedtree::UsedFunction const* TreeUses::import(ImportRef const& target)
                             .type = *known,
                             .arity = value.arity,
                             .generics = std::move(generics),
-                            .marks = {} });
+                            .marks = {},
+                            .isMutable = value.isMutable });
         _imports.insert(target);
     }
     return _tree.findUsedFunction(target);

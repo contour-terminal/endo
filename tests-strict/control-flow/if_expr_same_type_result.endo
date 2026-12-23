@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: If expr same type result
+# mode: check
+
+let x =
+    if true then Ok 1
+    else Error "fail"
+
+ignore x

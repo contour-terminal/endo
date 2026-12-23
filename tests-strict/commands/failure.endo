@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A failing command leaves the function, the 'try' or the arm around it
+# expect: before
+# expect: function 127
+# expect: try 1
+# expect: result 1
+# mode: check
+
+uses process, console
+
+let run (): result<unit, Error> =
+    println "before"
+    & no-such-program-of-endo
+    println "not reached"
+    Ok ()
+
+match run () with
+| Ok _ -> println "ok"
+| Error e -> println $"function {e.code}"
+
+try
+    & cat no-such-file-of-endo 2> /dev/null
+    println "not reached"
+with
+| Error e -> println $"try {e.code}"
+
+match (& cat no-such-file-of-endo 2> /dev/null | (toUpper)) with
+| Ok _ -> println "ok"
+| Error e -> println $"result {e.code}"

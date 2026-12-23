@@ -11,7 +11,7 @@
 
 uses console, fs.read, fs.write
 
-let path = "/tmp/endo_file_read_line.txt"
+let path = "endo_file_read_line.txt"
 
 File.writeAll path "one\r\n\ntwo" |> ignore
 

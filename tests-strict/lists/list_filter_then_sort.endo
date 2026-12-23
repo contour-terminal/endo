@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List filter then sort
+# expect: [3; 4; 5; 8]
+# mode: check
+
+uses console
+
+print ([5; 3; 8; 1; 4] |> filter (_ > 2) |> sort)

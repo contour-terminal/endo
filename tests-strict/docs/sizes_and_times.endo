@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Sizes and times
+# expect: (10 MB, 10485760)
+# expect: (1m 30s, 90000)
+# expect: (1.5 KB, 20 KB, 2.5 KB, 1h 30m)
+# expect: (3 KB, 5s)
+# expect:
+# mode: check
+
+uses console
+
+let limit = 10MB
+let pause = 1min + 30s
+
+println (limit, limit.bytes)
+# => (10 MB, 10485760)
+
+println (pause, pause.milliseconds)
+# => (1m 30s, 90000)
+
+println (1536B, 10KB * 2, 10KB / 4, 1.5h)
+# => (1.5 KB, 20 KB, 2.5 KB, 1h 30m)
+
+println (Size.fromKB 3, TimeSpan.fromSeconds 5)
+# => (3 KB, 5s)

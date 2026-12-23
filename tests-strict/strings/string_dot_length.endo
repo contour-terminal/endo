@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String dot length
+# expect: 5
+# mode: check
+
+uses console
+
+let s = "hello"
+
+print s.grapheme_length
