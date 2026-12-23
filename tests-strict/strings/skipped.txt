@@ -1,1 +1,0 @@
-string_lines_shell_capture.endo  not supported yet: commands

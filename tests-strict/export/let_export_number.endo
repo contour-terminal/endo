@@ -2,7 +2,6 @@
 #
 # description: let export binds value and exports as environment variable
 # expect: 42
-# skip: 'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
 # mode: check
 
 uses console, env

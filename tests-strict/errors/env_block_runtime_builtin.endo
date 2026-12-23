@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: An environment block on a program named at runtime that turns out to be an inline builtin is rejected and the builtin does not run
-# expect: environment block applies only to external programs; 'echo' runs inside the shell
+# description: A name that is only known at run time is always that of a program, never of a built-in command, so an environment block fits it
+# expect: hi
 # expect: after
-# expect-exit: 1
 # mode: check
+# only-on: posix
 
 uses console
 

@@ -1,5 +1,17 @@
-unit_let_binding.endo: the unit value prints as "()", not as 0
-unit_print.endo: the unit value prints as "()", not as 0
+cp_recursive: the folder of the test in place of /test
 exec_in_match_arm: the old test ran no program; the twin states what it prints
 exec_ir_generation: the old test ran no program; the twin states what it prints
+exec_pipeline_ir_generation: the old test ran no program; the twin states what it prints
+exec_three_stage_pipeline_ir: the old test ran no program; the twin states what it prints
 exec_with_which: the old test ran no program; the twin states what it prints
+find_name_filter: the folder of the test in place of /test
+find_recursive_sorted: the folder of the test in place of /test
+find_type_dir: the folder of the test in place of /test
+grep_recursive: the folder of the test in place of /test
+grep_recursive_skip_binary: the folder of the test in place of /test
+rm_recursive: the folder of the test in place of /test
+rm_recursive_verbose: the folder of the test in place of /test
+uniq_count: `# expect:` leaves out the blanks at the start of a line, so the twin compares them with an expression
+unit_let_binding.endo: the unit value prints as "()", not as 0
+unit_print.endo: the unit value prints as "()", not as 0
+which_variadic_works: the folder of the test in place of /test

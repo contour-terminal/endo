@@ -72,7 +72,9 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-test PRIVATE endo-program core::testing core::tui Catch2::Catch2)
     target_compile_definitions(test-endo-test PRIVATE
-        ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+        ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        ENDO_TEST_PRINTENV_PATH="$<TARGET_FILE:endo-test-printenv>")
+    add_dependencies(test-endo-test endo-test-printenv)
     add_test(NAME test-endo-test COMMAND test-endo-test)
     enable_sanitizers(test-endo-test)
     enable_clang_tidy(test-endo-test)

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: IR generation succeeds for three-stage pipeline
+# expect: HELLO
 # mode: check
 # only-on: posix
 
 uses console, process
 
-& "/bin/echo" "hello" | "/bin/tr" "a-z" "A-Z" | "/bin/cat"
+& "/bin/echo" "hello" | "/usr/bin/tr" "a-z" "A-Z" | "/bin/cat"

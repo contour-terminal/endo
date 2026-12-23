@@ -304,6 +304,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Shell_test.cpp
         CheckCommand_test.cpp
+        FormatCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp

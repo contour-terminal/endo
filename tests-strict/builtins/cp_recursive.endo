@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: cp -r copies a directory tree via the streaming walk
-# expect: /test/dst
-# expect: /test/dst/a.txt
-# expect: /test/dst/sub
-# expect: /test/dst/sub/b.txt
+# expect: dst
+# expect: dst/a.txt
+# expect: dst/sub
+# expect: dst/sub/b.txt
 # mode: check
 
 # aux-file: src/a.txt
@@ -14,5 +14,5 @@ beta
 # main-file:
 uses console, process, fs.read, fs.write
 
-& cp -r /test/src /test/dst
-& find /test/dst | sort
+& cp -r src dst
+& find dst | sort
