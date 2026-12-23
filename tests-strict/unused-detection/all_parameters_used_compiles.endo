@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: All function parameters used compiles successfully
+# expect: 3
+# mode: check
+
+uses console
+
+let f (x: i64) (y: i64) = x + y
+
+print (f 1 2)

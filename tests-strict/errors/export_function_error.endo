@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: let export with function definition is disallowed
+# expect-error: functions cannot be exported
+# mode: check
+
+uses console
+
+let export f x = x + 1
+println (f 1)

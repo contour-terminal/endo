@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Variable captured by closure is considered used
+# expect: 43
+# mode: check
+
+uses console
+
+let x = 42
+
+let f (y: i64): i64 = x + y
+
+print (f 1)

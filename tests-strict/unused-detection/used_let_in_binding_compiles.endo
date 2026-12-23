@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Used let-in binding inside function compiles successfully
+# expect: 6
+# mode: check
+
+uses console
+
+let f (x: i64): i64 = let y = 5 in (x + y)
+
+print (f 1)

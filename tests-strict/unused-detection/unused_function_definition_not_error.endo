@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unused function definition is not an error
+# mode: check
+
+let f (x: i64): i64 = x + 1
