@@ -16,17 +16,17 @@ namespace endo::codegen
 /// The place in the source that an instruction was compiled from.
 struct SourcePosition
 {
-    uint32_t function;            ///< The index of the function.
-    uint32_t instruction;         ///< The number of the instruction within the function.
+    uint32_t function = 0;        ///< The index of the function.
+    uint32_t instruction = 0;     ///< The number of the instruction within the function.
     typedtree::SourceRange range; ///< The place.
 };
 
 /// The name of a local in the source.
 struct LocalName
 {
-    uint32_t function; ///< The index of the function.
-    uint32_t local;    ///< The index of the local within the function.
-    std::string name;  ///< Its name.
+    uint32_t function = 0; ///< The index of the function.
+    uint32_t local = 0;    ///< The index of the local within the function.
+    std::string name;      ///< Its name.
 };
 
 /// A file, or a command typed at the prompt, as a WebAssembly module.

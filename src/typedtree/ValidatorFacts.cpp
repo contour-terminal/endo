@@ -138,7 +138,7 @@ namespace
     /// Tells whether a written integer is a value of a type.
     struct IntegerRange
     {
-        Primitive type;
+        Primitive type {};
         bool (*contains)(std::string_view text);
     };
 
@@ -168,8 +168,8 @@ namespace
     {
         if (!std::isfinite(value))
             return true;
-        return std::abs(value) <= double { std::numeric_limits<float>::max() }
-               && double { static_cast<float>(value) } == value;
+        return std::abs(value) <= static_cast<double>(std::numeric_limits<float>::max())
+               && static_cast<double>(static_cast<float>(value)) == value;
     }
 } // namespace
 

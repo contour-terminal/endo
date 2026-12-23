@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <functional>
 #include <initializer_list>
@@ -484,7 +485,7 @@ TEST_CASE("Validator.as_binds_the_whole_value")
     auto t = TestTree {};
     auto const whole = t.pattern(AsPattern { .local = LocalId { 1 }, .name = "p" }, t.i64, { t.any(t.i64) });
     t.inFunction(t.matchOf(t.integer(), { { .pattern = whole, .body = t.local(1, t.i64) } }, t.i64));
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.locals_of_a_pattern_are_closed_in_the_order_of_the_text")

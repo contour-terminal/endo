@@ -456,8 +456,20 @@ The version of this document is 1. `kind` is `script`, `module` or `session`. `t
 always written, also when empty, and so are the `notChecked` and `cleanup` clauses of `main`. Everywhere else in
 a tree, a type is its id.
 
-The entries of `uses` stand in this order: modules, types, built-ins, imports. Within each of these groups
-they keep the order that the tree has them in.
+**Orders.** Three lists have one written order, whatever order the tree has them in:
+
+- `captures`: ascending by the written number.
+- `notChecked`: `requires ensures where decreases invariant assert assume`, each kind at most once.
+- `uses`: modules, types, built-ins, imports. Modules stand in the order of the `import` lines. Types, built-ins
+  and imports are each sorted by module, then name, compared by bytes.
+
+A reader accepts the entries of `captures` and `notChecked`, and the entries within the types, built-ins and
+imports of `uses`, in any order. The modules keep the order they stand in. The groups of `uses` themselves must
+stand in the order modules, types, built-ins, imports, also when reading.
+
+**Accepted text.** A reader takes at most 16 MiB of UTF-8 with at most 1,000 levels of nested parentheses.
+Lines end with a line feed, or a carriage return and a line feed. A byte order mark is an error, and so is,
+outside comments, a tab or a carriage return without a line feed. Comments must be valid UTF-8 too.
 
 **Tokens** are `(`, `)`, words, numbers, strings and ranges, separated by spaces or line breaks. Strings use the
 escapes `\n \t \r \" \\ \u{…}`; control characters are U+0000 to U+001F and U+007F to U+009F; `;` outside a
@@ -480,8 +492,8 @@ is written as it is printed.
 **Numbering.** The writer numbers types, locals, bindings and marks anew, each from 0:
 
 - Types in the order in which functions, then `main`, first mention them, with parts before wholes, then
-  those only mentioned in `uses`, then those only mentioned in type declarations. A value's declaration
-  counts among the functions.
+  those only mentioned in `uses`, in the sorted order of `uses`, then those only mentioned in type
+  declarations. A value's declaration counts among the functions.
 - Locals per top-level function, and in `main`, in the order of the places that bind them in the text.
 - Bindings in the order of their declarations.
 - Marks as described under [Marks](#marks).

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <functional>
 #include <initializer_list>
@@ -203,7 +204,7 @@ TEST_CASE("Validator.a_function_and_main_number_their_locals_apart")
     t.function("a", { TestTree::param(0, t.i64) }, t.integer());
     t.function("b", { TestTree::param(0, t.str) }, t.local(0, t.str));
     t.main({ t.block({ t.let(0, t.integer()), t.nothing() }) });
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.assignments")
@@ -413,7 +414,7 @@ TEST_CASE("Validator.letRec_captures")
     };
     SECTION("complete")
     {
-        CHECK(build({ even }) == Messages {});
+        CHECK_THAT(build({ even }), Catch::Matchers::IsEmpty());
     }
     SECTION("missing")
     {
@@ -738,7 +739,7 @@ TEST_CASE("Validator.exitWith_in_main")
         t.add(
             IfExpr {}, t.unit, { t.flag(), t.add(ExitWithExpr {}, t.unit, { text }), leave(t, {}, t.unit) }),
     });
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     t.main({ t.add(ExitWithExpr {}, t.unit, { t.integer() }) });
     CHECK(t.messages() == Messages { "child 1 of exitWith has type i64, expected an option or a result" });
 }
@@ -910,8 +911,8 @@ TEST_CASE("Validator.places_that_can_yield")
         },
     }));
     INFO(place.name);
-    CHECK(messagesWith(place, yieldOne) == Messages {});
-    CHECK(messagesWith(place, yieldAllOfNothing) == Messages {});
+    CHECK_THAT(messagesWith(place, yieldOne), Catch::Matchers::IsEmpty());
+    CHECK_THAT(messagesWith(place, yieldAllOfNothing), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.places_that_cannot_yield")
@@ -1028,7 +1029,7 @@ TEST_CASE("Validator.yield_in_an_inner_seq")
     // The operand of a yieldAll cannot yield for the outer seq, but a seq there has a body of its own.
     auto t = TestTree {};
     t.inFunction(seqOf(t, t.add(YieldAllExpr {}, t.unit, { seqOf(t, yieldOne(t)) })));
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 // }}}
@@ -1164,7 +1165,7 @@ TEST_CASE("Validator.tail_calls_where_the_interface_leaves_it_open")
     {
         t.inFunction(t.add(ExitWithExpr {}, t.option(t.i64), { again(t.option(t.i64)) }));
     }
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.tail_calls_and_cleanup")
@@ -1201,12 +1202,12 @@ TEST_CASE("Validator.a_tail_call_as_the_value_of_exitWith")
     SECTION("without cleanup")
     {
         t.inFunction(leaveWithCall(maybe));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("where a call that stays could not be one")
     {
         t.inFunction(t.block({ t.let(1, leaveWithCall(maybe)), t.add(CaseExpr { "None" }, maybe) }));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("under cleanup of a block")
     {
@@ -1229,7 +1230,7 @@ TEST_CASE("Validator.a_tail_call_as_the_value_of_exitWith")
         auto const lambda = t.lambda({ TestTree::param(2, t.i64) }, leaveWithCall(maybe));
         t.inFunction(t.block({ t.let(1, t.open()), t.let(3, lambda), t.integer() },
                              { { .local = LocalId { 1 }, .close = BuiltinRef { "close" } } }));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("in main")
     {
@@ -1257,7 +1258,7 @@ TEST_CASE("Validator.tail_calls_in_main_and_seq")
         auto const lambda =
             t.lambda({ TestTree::param(1, t.i64) }, t.tailCall(print, t.unit, { t.integer() }));
         t.main({ t.block({ t.let(2, lambda), t.nothing() }) });
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
 }
 
@@ -1277,7 +1278,7 @@ TEST_CASE("Validator.functions_refer_to_earlier_bindings")
     {
         define(0);
         define(0);
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("a later one")
     {
@@ -1289,7 +1290,7 @@ TEST_CASE("Validator.functions_refer_to_earlier_bindings")
     {
         define(1, BindingId { 0 });
         define(0, BindingId { 0 });
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("a later one of another group")
     {
@@ -1342,7 +1343,7 @@ TEST_CASE("Validator.functions_refer_to_earlier_bindings")
         auto const a = t.value("a", t.i64);
         t.function("g", { TestTree::param(0, t.i64) }, t.topLevel(a, t.i64));
         t.main({ t.init(a, t.integer()) });
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("initTopLevel in a function")
     {
@@ -1580,7 +1581,7 @@ TEST_CASE("Validator.closing_functions_run_after_the_values_they_can_read")
     SECTION("all are initialised when there is something to close")
     {
         t.main({ t.init(a, t.integer()), initFile() }, cleanup);
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("main can end before one is initialised")
     {

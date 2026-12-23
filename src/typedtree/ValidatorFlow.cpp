@@ -21,18 +21,18 @@ namespace
     /// A local of the function or `main` being checked.
     struct LocalInfo
     {
-        TypeId type;
-        bool isMutable;
-        bool isInScope;
-        std::size_t body;            ///< The body it was bound in; an index into the bodies.
+        TypeId type {};
+        bool isMutable {};
+        bool isInScope {};
+        std::size_t body {};         ///< The body it was bound in; an index into the bodies.
         std::optional<ExprId> owner; ///< The block that can close it.
-        std::size_t position;        ///< Its place in the order of binding.
+        std::size_t position {};     ///< Its place in the order of binding.
     };
 
     /// What binds a local.
     struct Binder
     {
-        ExprId where;                ///< The expression that binds it, for messages.
+        ExprId where {};             ///< The expression that binds it, for messages.
         std::size_t body = 0;        ///< The body it stands in; an index into the bodies.
         std::optional<ExprId> owner; ///< The block that can close the local.
         bool isMutable = false;      ///< Whether the local can be assigned to.
@@ -54,16 +54,16 @@ namespace
     /// A `tryWith` of the function being checked.
     struct TryInfo
     {
-        TypeId catches;
-        std::size_t barrier; ///< The barrier around it.
-        TryPart part;        ///< Where the walk is; only its body can exit to it.
+        TypeId catches {};
+        std::size_t barrier {}; ///< The barrier around it.
+        TryPart part;           ///< Where the walk is; only its body can exit to it.
     };
 
     /// A function, `main` or a lambda: what `exitWith` can refer to.
     struct Frame
     {
         std::optional<TypeId> result; ///< Its result type; empty for `main`.
-        std::size_t barrier;          ///< The barrier around its body.
+        std::size_t barrier {};       ///< The barrier around its body.
         std::unordered_map<TryId, TryInfo> tries;
     };
 
@@ -86,7 +86,7 @@ namespace
     /// An expression whose children are being visited.
     struct Visit
     {
-        ExprId id;
+        ExprId id {};
         Context context;
         std::vector<Slot> slots;
         std::size_t next = 0;               ///< The next slot to visit.

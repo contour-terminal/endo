@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -22,6 +23,11 @@
 
 using namespace endo::typedtree;
 using namespace endo::typedtree::test;
+
+std::string endo::typedtree::test::readGolden(std::string_view name)
+{
+    return readFile(std::string { ENDO_TYPEDTREE_TESTDATA "/" }.append(name).append(".tree"));
+}
 
 namespace
 {
@@ -248,7 +254,7 @@ TEST_CASE("Text.the_writer_numbers_types_locals_and_marks")
       (local 1 0 @1:1-1:2)))
   (main (notChecked) (cleanup)))
 )" };
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     CHECK(toText(t.tree) == expected);
     CHECK(toText(t.tree) == expected);
     CHECK(toText(read(expected)) == expected);
@@ -260,7 +266,7 @@ TEST_CASE("Text.the_writer_numbers_locals_for_each_function")
     t.function("f", { TestTree::param(7, t.i64) }, t.local(7, t.i64));
     t.function("g", { TestTree::param(3, t.i64), TestTree::param(7, t.i64) }, t.local(7, t.i64));
     t.main({ t.block({ t.let(9, t.integer()), t.let(7, t.local(9, t.i64)), t.nothing() }) });
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     CHECK(written.contains("(params (0 \"x\" 0))"));
     CHECK(written.contains("(params (0 \"x\" 0) (1 \"x\" 0))"));
@@ -273,31 +279,173 @@ TEST_CASE("Text.the_writer_sorts_uses")
 {
     auto t = TestTree {};
     t.tree.useFunction(
-        { .target = ImportRef { .module = "M", .name = "b" }, .type = t.i64, .generics = {}, .marks = {} });
-    t.builtin("z", t.fun({ t.i64 }, t.i64), 1, {}, { MarkKind::Overflow, MarkKind::NegativeExponent });
+        { .target = ImportRef { .module = "N", .name = "a" }, .type = t.i64, .generics = {}, .marks = {} });
     t.tree.useFunction(
-        { .target = ImportRef { .module = "M", .name = "a" }, .type = t.i64, .generics = {}, .marks = {} });
+        { .target = ImportRef { .module = "M", .name = "é" }, .type = t.str, .generics = {}, .marks = {} });
+    t.builtin("z", t.fun({ t.i64 }, t.i64), 1, {}, { MarkKind::Overflow, MarkKind::NegativeExponent });
+    t.tree.useFunction({ .target = ImportRef { .module = "M", .name = "z" },
+                         .type = t.boolean,
+                         .generics = {},
+                         .marks = {} });
     t.builtin("y", t.variable(0), 0, { { Constraint::Comparable, Constraint::FunctionFree } });
+    t.tree.useType({ .module = "b", .name = "A", .definition = OpaqueDecl {} });
     t.error();
+    t.tree.useType({ .module = "Z", .name = "T", .definition = OpaqueDecl {} });
+    t.tree.useModule("N");
     t.tree.useModule("M");
-    t.tree.useModule("A");
+    // Modules stand as the `import` lines do. The rest is sorted by module and name, compared by bytes,
+    // and the types of these entries are numbered in that order.
     auto const expected = std::string_view { R"((tree 1 "test.endo" script
   (types
-    (0 i64)
-    (1 (fun 0 0))
-    (2 (var 0)))
+    (0 (var 0))
+    (1 i64)
+    (2 (fun 1 1))
+    (3 bool)
+    (4 str))
   (uses
+    (module "N")
     (module "M")
-    (module "A")
+    (opaque "Z" "T" 0)
+    (opaque "b" "A" 0)
     (opaque "builtin" "Error" 0)
-    (builtin "z" (type 1) (arity 1) (generics) (marks overflow negativeExponent))
-    (builtin "y" (type 2) (arity 0) (generics (comparable functionFree)))
-    (import "M" "b" (type 0) (arity 0) (generics))
-    (import "M" "a" (type 0) (arity 0) (generics)))
+    (builtin "y" (type 0) (arity 0) (generics (comparable functionFree)))
+    (builtin "z" (type 2) (arity 1) (generics) (marks overflow negativeExponent))
+    (import "M" "z" (type 3) (arity 0) (generics))
+    (import "M" "é" (type 4) (arity 0) (generics))
+    (import "N" "a" (type 1) (arity 0) (generics)))
   (main (notChecked) (cleanup)))
 )" };
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     CHECK(toText(t.tree) == expected);
     CHECK(toText(read(expected)) == expected);
+
+    // The reader takes the entries of a group in any order.
+    auto const first = std::string_view { "    (import \"M\" \"z\" (type 3) (arity 0) (generics))\n" };
+    auto const second = std::string_view { "    (import \"M\" \"é\" (type 4) (arity 0) (generics))\n" };
+    auto const swapped = replaced(expected,
+                                  std::string { first } + std::string { second },
+                                  std::string { second } + std::string { first });
+    REQUIRE(swapped != expected);
+    CHECK(toText(read(swapped)) == expected);
+}
+
+TEST_CASE("Text.the_writer_numbers_locals_mentioned_before_they_are_bound")
+{
+    auto t = TestTree {};
+    t.file();
+    auto const recursive = t.fun({ t.i64 }, t.i64);
+    // Each lambda of the group captures the other; the first one does so before the other is bound.
+    auto const calling = [&](uint32_t parameter, uint32_t other) {
+        auto const body =
+            t.block({ t.let(parameter + 1, t.local(other, recursive)), t.local(parameter, t.i64) });
+        return t.lambda({ TestTree::param(parameter, t.i64) }, body, { LocalId { other } });
+    };
+    auto const group = t.add(
+        LetRecExpr { { { .local = LocalId { 60 }, .name = "a" }, { .local = LocalId { 50 }, .name = "b" } } },
+        t.unit,
+        { calling(70, 50), calling(80, 60) });
+    // The cleanup of a block stands before the `let` that binds what it closes.
+    auto const block = t.block({ t.let(40, t.open()), group, t.local(0, t.i64) },
+                               { { .local = LocalId { 40 }, .close = BuiltinRef { "close" } } });
+    t.function("f", { TestTree::param(0, t.i64) }, block);
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    auto const written = toText(t.tree);
+    CHECK(written.contains("(cleanup (1 (builtin \"close\")))"));
+    CHECK(written.contains("(let 1 \"v\""));
+    CHECK(written.contains("(rec 2 \"a\""));
+    CHECK(written.contains("(rec 5 \"b\""));
+    CHECK(written.contains("(captures 5)"));
+    CHECK(written.contains("(captures 2)"));
+    CHECK(toText(read(written)) == written);
+}
+
+TEST_CASE("Text.a_local_bound_again_by_another_alternative_keeps_its_number")
+{
+    auto t = TestTree {};
+    auto const either = t.pattern(OrPattern {}, t.i64, { t.bind(30, t.i64), t.bind(30, t.i64) });
+    auto const body = t.block({ t.let(20, t.local(30, t.i64)), t.local(20, t.i64) });
+    t.inFunction(t.matchOf(t.local(0, t.i64), { { .pattern = either, .guard = {}, .body = body } }, t.i64));
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    auto const written = toText(t.tree);
+    CHECK(written.contains("(bind 1 \"p\" 0 @1:1-1:2)\n          (bind 1 \"p\" 0 @1:1-1:2))"));
+    CHECK(written.contains("(let 2 \"v\""));
+    CHECK(toText(read(written)) == written);
+}
+
+TEST_CASE("Text.the_writer_keeps_the_numbers_of_tryWith")
+{
+    auto t = TestTree {};
+    auto const guarded = [&](uint32_t number) {
+        return t.add(
+            TryWithExpr {
+                .number = TryId { number },
+                .catches = t.option(t.str),
+                .arms = { { .pattern = t.any(t.option(t.str)), .guard = {}, .body = t.integer() } },
+            },
+            t.i64,
+            { t.add(
+                ExitWithExpr { TryId { number } }, t.i64, { t.add(CaseExpr { "None" }, t.option(t.str)) }) });
+    };
+    auto const first = guarded(7);
+    auto const second = guarded(3);
+    t.inFunction(t.add(ArithExpr { ArithOp::Add }, t.i64, { first, second }, { MarkKind::Overflow }));
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    auto const written = toText(t.tree);
+    CHECK(written.contains("(tryWith 7 "));
+    CHECK(written.contains("(exitWith (try 7) "));
+    CHECK(written.contains("(tryWith 3 "));
+    CHECK(written.contains("(exitWith (try 3) "));
+    CHECK(toText(read(written)) == written);
+}
+
+TEST_CASE("Text.the_writer_orders_captures_and_unchecked_clauses")
+{
+    auto t = TestTree {};
+    auto const unordered = std::vector { ClauseKind::Assume, ClauseKind::Where, ClauseKind::Requires };
+    auto const sum = t.add(
+        ArithExpr { ArithOp::Add }, t.i64, { t.local(0, t.i64), t.local(5, t.i64) }, { MarkKind::Overflow });
+    auto const lambda = t.add(LambdaExpr { .params = { TestTree::param(9, t.i64) },
+                                           .captures = { LocalId { 5 }, LocalId { 0 } },
+                                           .notChecked = unordered },
+                              t.fun({ t.i64 }, t.i64),
+                              { sum });
+    t.tree.addBinding(
+        { .name = "f",
+          .type = t.fun({ t.i64 }, t.unit),
+          .generics = {},
+          .definition = Function { .params = { TestTree::param(0, t.i64) },
+                                   .body = t.block({ t.let(5, t.integer()), t.let(6, lambda), t.nothing() }),
+                                   .captures = {},
+                                   .notChecked = unordered,
+                                   .group = {} } });
+    t.tree.setMain({ .statements = {}, .notChecked = unordered, .cleanup = {} });
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    auto const written = toText(t.tree);
+    auto const clauses = std::string { R"((notChecked "requires" "where" "assume"))" };
+    CHECK(written.contains("(captures 0 1) " + clauses));
+    CHECK(written.contains("(params (0 \"x\" 0)) (captures) " + clauses));
+    CHECK(written.contains("(main " + clauses + " (cleanup))"));
+
+    // The reader takes both lists in any order.
+    auto const shuffled = replaced(replaced(written, "(captures 0 1)", "(captures 1 0)"),
+                                   clauses,
+                                   R"((notChecked "assume" "requires" "where"))");
+    REQUIRE(shuffled != written);
+    CHECK(toText(read(shuffled)) == written);
+}
+
+TEST_CASE("Text.a_text_has_at_most_16_MiB")
+{
+    constexpr auto Limit = std::size_t { 16 } * 1024 * 1024;
+    auto const golden = readGolden("inc");
+    auto const padded = golden + ';' + std::string(Limit - golden.size() - 1, 'x');
+    CHECK(toText(read(padded)) == golden);
+
+    auto const errors = errorsOf(padded + 'x');
+    REQUIRE(errors.size() == 1);
+    CHECK(errors.front().message == "text is larger than 16 MiB");
+    CHECK(errors.front().line == 1);
+    CHECK(errors.front().column == 1);
 }
 
 TEST_CASE("Text.flags_of_bindings")
@@ -358,7 +506,7 @@ TEST_CASE("Text.literals")
         arm(IntExpr { "123456789012345678901234567890" }, t.bigint),
         arm(FloatExpr { 0.5 }, t.f64),
         arm(FloatExpr { 1e300 }, t.f64),
-        arm(FloatExpr { double { 0.1F } }, t.f32),
+        arm(FloatExpr { static_cast<double>(0.1F) }, t.f32),
         arm(FloatExpr { std::numeric_limits<double>::infinity() }, t.f32),
         arm(FloatExpr { -std::numeric_limits<double>::infinity() }, t.f64),
         arm(FloatExpr { std::numeric_limits<double>::quiet_NaN() }, t.f64),
@@ -367,7 +515,7 @@ TEST_CASE("Text.literals")
         arm(BoolExpr { false }, t.boolean),
         arm(UnitExpr {}, t.unit),
     });
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     for (auto const* const literal: {
              "-5",

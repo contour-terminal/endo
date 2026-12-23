@@ -5,6 +5,8 @@
 #include <functional>
 #include <iterator>
 #include <ranges>
+#include <span>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -22,13 +24,13 @@ namespace
     /// Something still to be written, inside a form or behind it.
     struct GuardOf
     {
-        ExprId condition;
+        ExprId condition {};
     };
 
     struct LambdaOf
     {
         RecName const* name;
-        ExprId lambda;
+        ExprId lambda {};
     };
 
     struct EndOfForm
@@ -194,6 +196,27 @@ namespace
                 write(item);
         }
 
+        /// The captures, which stand in the order of their written numbers. A local is mentioned in them
+        /// only after the first pass has given it its number, or in that pass, whose text is dropped.
+        void writeContent(std::vector<LocalId> const& captures)
+        {
+            auto numbers = std::vector<uint32_t> {};
+            std::ranges::transform(
+                captures, std::back_inserter(numbers), [this](LocalId id) { return numberOf(id); });
+            std::ranges::sort(numbers);
+            for (auto const number: numbers)
+                write(number);
+        }
+
+        /// The kinds of unchecked clauses, which stand in the order of their enumerators.
+        void writeContent(std::vector<ClauseKind> const& kinds)
+        {
+            auto ordered = kinds;
+            std::ranges::sort(ordered);
+            for (auto const kind: ordered)
+                write(kind);
+        }
+
         template <typename Item>
         void writeContent(std::optional<Item> const& item)
         {
@@ -209,17 +232,20 @@ namespace
         // }}}
         // {{{ how things look, by their type
 
+        /// @return The new number of a local; its old one as long as no place that binds it was written.
+        [[nodiscard]] uint32_t numberOf(LocalId id) const
+        {
+            auto const number = _locals.find(id);
+            return number == _locals.end() ? std::to_underlying(id) : number->second;
+        }
+
         void write(uint32_t number) { token(std::to_string(number)); }
 
         void write(BindingId id) { write(std::to_underlying(id)); }
 
         void write(TryId id) { write(std::to_underlying(id)); }
 
-        void write(LocalId id)
-        {
-            auto const number = _locals.find(id);
-            write(number == _locals.end() ? std::to_underlying(id) : number->second);
-        }
+        void write(LocalId id) { write(numberOf(id)); }
 
         void write(TypeId id) { write(numberOf(id)); }
 
@@ -479,6 +505,9 @@ namespace
             });
         }
 
+        /// Modules stand as the `import` lines do; types, built-ins and imports are each sorted by module
+        /// and name, compared by bytes. So the types that only these entries mention are numbered in that
+        /// order.
         void writeUses()
         {
             openLine("uses");
@@ -488,8 +517,11 @@ namespace
                 write(module);
                 closeLine();
             }
-            for (auto const& type: _tree.usedTypes())
-                writeTypeDecl(type);
+            auto const nameOfType = [](TypeDecl const* decl) {
+                return std::tie(decl->module, decl->name);
+            };
+            for (auto const* type: sorted(_tree.usedTypes(), nameOfType))
+                writeTypeDecl(*type);
             writeUsedFunctions<BuiltinRef>();
             writeUsedFunctions<ImportRef>();
             closeLine();
@@ -499,16 +531,30 @@ namespace
         template <typename Reference>
         void writeUsedFunctions()
         {
-            for (auto const& used: _tree.usedFunctions())
+            // References of one kind compare by module, then name.
+            auto const referenceOf = [](UsedFunction const* used) -> ExternalRef const& {
+                return used->target;
+            };
+            for (auto const* used: sorted(_tree.usedFunctions(), referenceOf))
             {
-                auto const* const target = std::get_if<Reference>(&used.target);
+                auto const* const target = std::get_if<Reference>(&used->target);
                 if (!target)
                     continue;
                 openLine(NameOf<Reference>);
                 writeParts(*target);
-                writeParts(used);
+                writeParts(*used);
                 closeLine();
             }
+        }
+
+        /// @return The items ordered by the key of each.
+        template <typename Item, typename Key>
+        static std::vector<Item const*> sorted(std::span<Item const> items, Key key)
+        {
+            auto result = std::vector<Item const*> {};
+            std::ranges::transform(items, std::back_inserter(result), [](Item const& item) { return &item; });
+            std::ranges::sort(result, std::ranges::less {}, key);
+            return result;
         }
 
         void writeTypeDecl(TypeDecl const& decl)

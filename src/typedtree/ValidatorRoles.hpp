@@ -96,9 +96,9 @@ enum class YieldRule : uint8_t
 /// What a role means.
 struct RoleRule
 {
-    Role role;
-    TailRule tail;
-    Evaluation evaluation;
+    Role role {};
+    TailRule tail {};
+    Evaluation evaluation {};
     LoopRule loop = LoopRule::Keep;
     UnwindRule unwind = UnwindRule::Keep;
     ScopeRule scope = ScopeRule::Keep;
@@ -113,8 +113,8 @@ struct RoleRule
 /// A child in the order of evaluation, including the guards and bodies of arms.
 struct Slot
 {
-    ExprId expr;
-    Role role;
+    ExprId expr {};
+    Role role {};
     Arm const* firstOf = nullptr; ///< The arm whose pattern is matched before this child.
 };
 

@@ -19,11 +19,13 @@ namespace endo::typedtree
 struct TextError
 {
     std::string message; ///< What is wrong.
-    uint32_t line;       ///< The line it is wrong at, counted from 1.
-    uint32_t column;     ///< The column it is wrong at, counted from 1 in Unicode characters.
+    uint32_t line {};    ///< The line it is wrong at, counted from 1.
+    uint32_t column {};  ///< The column it is wrong at, counted from 1 in Unicode characters.
 };
 
-/// Writes a tree. Trees that differ only in how types, locals and marks are numbered give the same text.
+/// Writes a tree. Trees that differ only in how types, locals and marks are numbered, or in the order of
+/// `captures`, `notChecked` and the entries within the types, built-ins and imports of `uses`, give the same
+/// text. The modules of `uses` keep the order the tree has them in, that of the `import` lines.
 /// @param tree A tree in which validate() finds nothing. It is not changed.
 /// @return The text form, ending with a line feed.
 [[nodiscard]] std::string toText(Tree const& tree);
