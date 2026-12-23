@@ -2,6 +2,7 @@
 #include <core/Overloaded.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <format>
 #include <iterator>
@@ -101,6 +102,32 @@ namespace
                               fieldCount);
     }
 
+    /// The module of the types that belong to the language.
+    constexpr auto BuiltinModule = std::string_view { "builtin" };
+
+    /// A built-in record that is printed in a way of its own.
+    struct SpecialRecord
+    {
+        std::string_view name; ///< Its name.
+        ObjectKind kind {};    ///< What its descriptor says.
+    };
+
+    constexpr auto SpecialRecords = std::to_array<SpecialRecord>({
+        { .name = "Size", .kind = ObjectKind::Size },
+        { .name = "TimeSpan", .kind = ObjectKind::TimeSpan },
+        { .name = "DateTime", .kind = ObjectKind::DateTime },
+        { .name = "FileMode", .kind = ObjectKind::FileMode },
+        { .name = "Markdown", .kind = ObjectKind::Markdown },
+    });
+
+    /// What the descriptor of a record says.
+    ObjectKind kindOfRecord(TypeDecl const& declaration)
+    {
+        auto const rows = std::span { SpecialRecords };
+        auto const row = std::ranges::find(rows, declaration.name, &SpecialRecord::name);
+        return declaration.module == BuiltinModule && row != rows.end() ? row->kind : ObjectKind::Record;
+    }
+
     /// The forms of a declared type.
     std::vector<ObjectForm> formsOf(ModuleContext& module, TypeDecl const& declaration)
     {
@@ -119,7 +146,7 @@ namespace
         auto forms = std::vector<ObjectForm> {};
         std::visit(core::Overloaded {
                        [&](RecordDecl const& record) {
-                           forms.push_back(form(ObjectKind::Record, {}, 0, record.fields));
+                           forms.push_back(form(kindOfRecord(declaration), {}, 0, record.fields));
                        },
                        [&](UnionDecl const& alternatives) {
                            for (auto const& alternative: alternatives.cases)
@@ -203,7 +230,8 @@ std::expected<GlobalRef, CompileError> Objects::descriptor(ObjectForm const& for
         return declaration.module == form.module && declaration.name == form.typeName;
     };
     auto global = GlobalRef {};
-    if (!form.module)
+    // A built-in type has a descriptor in every module that needs one, as nobody declares it.
+    if (!form.module || *form.module == BuiltinModule)
     {
         global = define(form);
     }
@@ -212,9 +240,9 @@ std::expected<GlobalRef, CompileError> Objects::descriptor(ObjectForm const& for
         global = define(form);
         _module.builder().exportAs(descriptorName(form), global);
     }
-    else if (form.module->empty() || *form.module == "builtin")
+    else if (form.module->empty())
     {
-        // Neither the library nor an earlier command of the prompt is a module to import from yet.
+        // An earlier command of the prompt is no module to import from yet.
         return notSupported(
             std::format("building values of type {}, which the file does not declare", form.typeName));
     }

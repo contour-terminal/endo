@@ -331,25 +331,48 @@ namespace
 
     // ---- Comparison and logic
 
+    /// The answers of `order_values` in runtime.wat for which each operator holds, by CompareOp;
+    /// Eq and Ne do not use it.
+    constexpr auto OrdersThatHold = std::array { 0b000, 0b000, 0b001, 0b011, 0b100, 0b110 };
+
+    /// Compares two values of any type, which stand on the stack as GenericValue.
+    void emitGenericComparison(Lowering& lowering, CompareOp op)
+    {
+        auto& code = lowering.code();
+        if (op == CompareOp::Eq || op == CompareOp::Ne)
+        {
+            lowering.call(lowering.module().runtimeFunction("equal_values"));
+            if (op == CompareOp::Ne)
+                code.emit(I32Eqz);
+            return;
+        }
+        lowering.call(lowering.module().runtimeFunction("order_values"));
+        code.constI32(OrdersThatHold.at(std::to_underlying(op)));
+        code.emit(I32And);
+        code.constI32(0);
+        code.emit(I32Ne);
+    }
+
     Lowered lowerCompare(Lowering& lowering, Expr const& expr, CompareExpr const& compare)
     {
         auto const type = lowering.expr(expr.children.front()).type;
         return representationOf(lowering.module(), type)
             .and_then([&](Representation const& representation) -> Lowered {
-                auto const& types = lowering.module().tree().types();
                 auto const number = numberOf(lowering, type);
                 auto const isUnit = representation.layout == Layout::Nothing;
-                auto const isString = types[type] == Type { PrimitiveType { Primitive::Str } };
-                if (!number && !isUnit && !isString)
-                    return notSupported(std::format("comparing {}", describeValues(types[type])));
+                auto const isString =
+                    lowering.module().tree().types()[type] == Type { PrimitiveType { Primitive::Str } };
+                // Objects and lists look the same in a generic position.
                 return lowering.lowerAll(expr.children).transform([&] {
                     if (number)
                         emitComparison(lowering.code(), *number, compare.op);
                     else if (isString)
                         emitStringComparison(lowering, compare.op);
-                    else
+                    else if (isUnit)
                         // There is only one value.
                         lowering.code().constI32(compare.op == CompareOp::Eq ? 1 : 0);
+                    else
+                        emitGenericComparison(lowering, compare.op);
                 });
             });
     }

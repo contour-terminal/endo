@@ -141,6 +141,11 @@
     ;; Cleanup or Running
     (call $ask (select (i32.const 2) (i32.const 0) (global.get $cleaning))))
 
+  ;; Counts for the next question for Ctrl-C.
+  (func $count
+    (global.set $countdown (i32.sub (global.get $countdown) (i32.const 1)))
+    (if (i32.eqz (global.get $countdown)) (then (call $check))))
+
   ;; Starts the cleanup of a body that ended normally.
   (func $begin_cleanup (export "begin_cleanup")
     (global.set $cleanup_started (i32.const 1))
@@ -262,8 +267,6 @@
   ;; The value ().
   (global (export "unit") (ref $unit) (struct.new $unit))
 
-  (data $words "truefalse()")
-
   ;; The digits of the unsigned number $value, after a `-` if $negative is 1.
   (func $digits (param $value i64) (param $negative i32) (result (ref $string))
     (local $rest i64) (local $length i32) (local $text (ref $string))
@@ -299,7 +302,7 @@
     (local.get $copy))
 
   ;; A string of $length zeros, to be filled at once. More bytes than an array can have are out of memory.
-  (func (export "new_string") (param $length i64) (result (ref $string))
+  (func $new_string (export "new_string") (param $length i64) (result (ref $string))
     (array.new_default $string
       (select
         (i32.wrap_i64 (local.get $length))
@@ -307,7 +310,7 @@
         (i64.le_u (local.get $length) (i64.const 0xffffffff)))))
 
   ;; How $left and $right compare by their bytes: below 0, 0 or above 0 if $left is less, equal or greater.
-  (func (export "compare_strings") (param $left (ref $string)) (param $right (ref $string)) (result i32)
+  (func $compare_strings (export "compare_strings") (param $left (ref $string)) (param $right (ref $string)) (result i32)
     (local $index i32) (local $common i32) (local $difference i32)
     (local.set $common
       (select
@@ -330,7 +333,7 @@
       (i32.gt_u (array.len (local.get $right)) (local.get $common))))
 
   ;; Whether $left and $right have the same bytes: 1 or 0.
-  (func (export "equal_strings") (param $left (ref $string)) (param $right (ref $string)) (result i32)
+  (func $equal_strings (export "equal_strings") (param $left (ref $string)) (param $right (ref $string)) (result i32)
     (local $index i32)
     (if (ref.eq (local.get $left) (local.get $right)) (then (return (i32.const 1))))
     (local.set $index (array.len (local.get $left)))
@@ -361,13 +364,365 @@
         (br $next)))
     (i64.extend_i32_u (local.get $count)))
 
-  ;; The built-in toText: any value as text, a string as it is.
-  (func $to_text (export "to_text") (param $value eqref) (result (ref $string))
+  ;; The pieces that printed values are made of.
+  (global $t_true (ref $string) (array.new_fixed $string 4 (i32.const 116) (i32.const 114) (i32.const 117) (i32.const 101))) ;; true
+  (global $t_false (ref $string) (array.new_fixed $string 5 (i32.const 102) (i32.const 97) (i32.const 108) (i32.const 115) (i32.const 101))) ;; false
+  (global $t_unit (ref $string) (array.new_fixed $string 2 (i32.const 40) (i32.const 41))) ;; ()
+  (global $t_d (ref $string) (array.new_fixed $string 1 (i32.const 100))) ;; d
+  (global $t_h (ref $string) (array.new_fixed $string 1 (i32.const 104))) ;; h
+  (global $t_m (ref $string) (array.new_fixed $string 1 (i32.const 109))) ;; m
+  (global $t_s (ref $string) (array.new_fixed $string 1 (i32.const 115))) ;; s
+  (global $t_ms (ref $string) (array.new_fixed $string 2 (i32.const 109) (i32.const 115))) ;; ms
+  (global $t_b (ref $string) (array.new_fixed $string 2 (i32.const 32) (i32.const 66))) ;;  B
+  (global $t_kb (ref $string) (array.new_fixed $string 3 (i32.const 32) (i32.const 75) (i32.const 66))) ;;  KB
+  (global $t_mb (ref $string) (array.new_fixed $string 3 (i32.const 32) (i32.const 77) (i32.const 66))) ;;  MB
+  (global $t_gb (ref $string) (array.new_fixed $string 3 (i32.const 32) (i32.const 71) (i32.const 66))) ;;  GB
+  (global $t_tb (ref $string) (array.new_fixed $string 3 (i32.const 32) (i32.const 84) (i32.const 66))) ;;  TB
+  (global $t_empty_list (ref $string) (array.new_fixed $string 2 (i32.const 91) (i32.const 93))) ;; []
+  (global $t_open_list (ref $string) (array.new_fixed $string 1 (i32.const 91))) ;; [
+  (global $t_close_list (ref $string) (array.new_fixed $string 1 (i32.const 93))) ;; ]
+  (global $t_open (ref $string) (array.new_fixed $string 1 (i32.const 40))) ;; (
+  (global $t_close (ref $string) (array.new_fixed $string 1 (i32.const 41))) ;; )
+  (global $t_open_record (ref $string) (array.new_fixed $string 2 (i32.const 123) (i32.const 32))) ;; { 
+  (global $t_close_record (ref $string) (array.new_fixed $string 2 (i32.const 32) (i32.const 125))) ;;  }
+  (global $t_space (ref $string) (array.new_fixed $string 1 (i32.const 32))) ;;  
+  (global $t_close_brace (ref $string) (array.new_fixed $string 1 (i32.const 125))) ;; }
+  (global $t_comma (ref $string) (array.new_fixed $string 2 (i32.const 44) (i32.const 32))) ;; , 
+  (global $t_semicolon (ref $string) (array.new_fixed $string 2 (i32.const 59) (i32.const 32))) ;; ; 
+  (global $t_equals (ref $string) (array.new_fixed $string 3 (i32.const 32) (i32.const 61) (i32.const 32))) ;;  = 
+
+  ;; Text that grows.
+  (type $buffer (struct
+    (field $text (mut (ref $string)))
+    (field $length (mut i32))))
+  (func $new_buffer (result (ref $buffer))
+    (struct.new $buffer (array.new_default $string (i32.const 32)) (i32.const 0)))
+  (func $append_text (param $buffer (ref $buffer)) (param $text (ref $string))
+    (local $length i32) (local $needed i64) (local $larger (ref $string))
+    (local.set $length (struct.get $buffer $length (local.get $buffer)))
+    ;; In 64 bits, as this can be more than an array can have.
+    (local.set $needed
+      (i64.add
+        (i64.extend_i32_u (local.get $length))
+        (i64.extend_i32_u (array.len (local.get $text)))))
+    (if (i64.gt_u
+          (local.get $needed)
+          (i64.extend_i32_u (array.len (struct.get $buffer $text (local.get $buffer)))))
+      (then
+        (local.set $larger (call $new_string (i64.mul (local.get $needed) (i64.const 2))))
+        (array.copy $string $string
+          (local.get $larger) (i32.const 0)
+          (struct.get $buffer $text (local.get $buffer)) (i32.const 0) (local.get $length))
+        (struct.set $buffer $text (local.get $buffer) (local.get $larger))))
+    (array.copy $string $string
+      (struct.get $buffer $text (local.get $buffer)) (local.get $length)
+      (local.get $text) (i32.const 0) (array.len (local.get $text)))
+    (struct.set $buffer $length (local.get $buffer) (i32.wrap_i64 (local.get $needed))))
+  (func $append_byte (param $buffer (ref $buffer)) (param $byte i32)
+    (call $append_text (local.get $buffer) (array.new_fixed $string 1 (local.get $byte))))
+  ;; What $buffer holds.
+  (func $text_of (param $buffer (ref $buffer)) (result (ref $string))
+    (call $resized
+      (struct.get $buffer $text (local.get $buffer))
+      (struct.get $buffer $length (local.get $buffer))
+      (i32.const 0)))
+
+  ;; The escape of the control character $code: \u{...} with as few digits as possible. $code is below 256.
+  (func $append_code (param $buffer (ref $buffer)) (param $code i32)
+    (local $digit i32) (local $shift i32)
+    (call $append_byte (local.get $buffer) (i32.const 92)) ;; \
+    (call $append_byte (local.get $buffer) (i32.const 117)) ;; u
+    (call $append_byte (local.get $buffer) (i32.const 123)) ;; {
+    (local.set $shift (select (i32.const 4) (i32.const 0) (i32.ge_u (local.get $code) (i32.const 16))))
+    (loop $next
+      (local.set $digit
+        (i32.and (i32.shr_u (local.get $code) (local.get $shift)) (i32.const 15)))
+      (call $append_byte (local.get $buffer)
+        (i32.add
+          (local.get $digit)
+          ;; 0 or, for the digits from 10 on, a
+          (select (i32.const 48) (i32.const 87) (i32.lt_u (local.get $digit) (i32.const 10)))))
+      (if (local.get $shift)
+        (then
+          (local.set $shift (i32.const 0))
+          (br $next))))
+    (call $append_byte (local.get $buffer) (i32.const 125))) ;; }
+
+  ;; $text in quotes and with escapes.
+  (func $quoted (param $text (ref $string)) (result (ref $string))
+    (local $buffer (ref $buffer)) (local $index i32) (local $byte i32) (local $escape i32)
+    (local.set $buffer (struct.new $buffer
+      (call $new_string
+        (i64.add (i64.extend_i32_u (array.len (local.get $text))) (i64.const 2)))
+      (i32.const 0)))
+    (call $append_byte (local.get $buffer) (i32.const 34))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (array.len (local.get $text))))
+        (local.set $byte (array.get_u $string (local.get $text) (local.get $index)))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (local.set $escape (i32.const 0))
+        (if (i32.or
+              (i32.eq (local.get $byte) (i32.const 34)) (i32.eq (local.get $byte) (i32.const 92)))
+          (then (local.set $escape (local.get $byte))))
+        (if (i32.eq (local.get $byte) (i32.const 10)) (then (local.set $escape (i32.const 110)))) ;; n
+        (if (i32.eq (local.get $byte) (i32.const 9)) (then (local.set $escape (i32.const 116)))) ;; t
+        (if (i32.eq (local.get $byte) (i32.const 13)) (then (local.set $escape (i32.const 114)))) ;; r
+        (if (local.get $escape)
+          (then
+            (call $append_byte (local.get $buffer) (i32.const 92))
+            (call $append_byte (local.get $buffer) (local.get $escape))
+            (br $next)))
+        (if (i32.or
+              (i32.lt_u (local.get $byte) (i32.const 32)) (i32.eq (local.get $byte) (i32.const 127)))
+          (then
+            (call $append_code (local.get $buffer) (local.get $byte))
+            (br $next)))
+        ;; U+0080 to U+009F are C2 80 to C2 9F. A string is valid UTF-8, so a byte follows.
+        (if (i32.eq (local.get $byte) (i32.const 0xc2))
+          (then
+            (if (i32.lt_u (array.get_u $string (local.get $text) (local.get $index)) (i32.const 0xa0))
+              (then
+                (call $append_code
+                  (local.get $buffer) (array.get_u $string (local.get $text) (local.get $index)))
+                (local.set $index (i32.add (local.get $index) (i32.const 1)))
+                (br $next)))))
+        (call $append_byte (local.get $buffer) (local.get $byte))
+        (br $next)))
+    (call $append_byte (local.get $buffer) (i32.const 34))
+    (call $text_of (local.get $buffer)))
+
+  ;; The number in field $field of an object, which is an i64.
+  (func $number_in (param $object (ref $object)) (param $field i32) (result i64)
+    (call $integer_in (array.get $values (call $fields_of (local.get $object)) (local.get $field))))
+  (func $fields_of (param $object (ref $object)) (result (ref $values))
+    (call_ref $unpack
+      (local.get $object)
+      (struct.get $descriptor $unpack (struct.get $object $descriptor (local.get $object)))))
+
+  ;; A Size of $bytes bytes, with at most one digit after the point.
+  (func $size_text (param $bytes i64) (result (ref $string))
+    (local $buffer (ref $buffer)) (local $unit i64) (local $name (ref $string)) (local $tenths i64)
+    (local.set $buffer (call $new_buffer))
+    (local.set $unit (i64.const 1))
+    (local.set $name (global.get $t_b))
+    (if (i64.ge_s (local.get $bytes) (i64.const 0x400))
+      (then (local.set $unit (i64.const 0x400)) (local.set $name (global.get $t_kb))))
+    (if (i64.ge_s (local.get $bytes) (i64.const 0x100000))
+      (then (local.set $unit (i64.const 0x100000)) (local.set $name (global.get $t_mb))))
+    (if (i64.ge_s (local.get $bytes) (i64.const 0x40000000))
+      (then (local.set $unit (i64.const 0x40000000)) (local.set $name (global.get $t_gb))))
+    (if (i64.ge_s (local.get $bytes) (i64.const 0x10000000000))
+      (then (local.set $unit (i64.const 0x10000000000)) (local.set $name (global.get $t_tb))))
+    (call $append_text (local.get $buffer)
+      (call $signed_digits (i64.div_s (local.get $bytes) (local.get $unit))))
+    (local.set $tenths
+      (i64.div_s
+        (i64.mul (i64.rem_s (local.get $bytes) (local.get $unit)) (i64.const 10))
+        (local.get $unit)))
+    (if (i64.ne (local.get $tenths) (i64.const 0))
+      (then
+        (call $append_byte (local.get $buffer) (i32.const 46))
+        (call $append_text (local.get $buffer) (call $signed_digits (local.get $tenths)))))
+    (call $append_text (local.get $buffer) (local.get $name))
+    (call $text_of (local.get $buffer)))
+
+  ;; Appends how often $unit is in $rest, and its name, unless it is not in it at all; result: what is left.
+  (func $append_unit
+    (param $buffer (ref $buffer)) (param $rest i64) (param $unit i64) (param $name (ref $string))
+    (result i64)
+    (local $length i32)
+    (if (i64.ge_u (local.get $rest) (local.get $unit))
+      (then
+        (local.set $length (struct.get $buffer $length (local.get $buffer)))
+        ;; A space after another unit, but not after the sign.
+        (if (local.get $length)
+          (then
+            (if (i32.ne
+                  (array.get_u $string
+                    (struct.get $buffer $text (local.get $buffer))
+                    (i32.sub (local.get $length) (i32.const 1)))
+                  (i32.const 45))
+              (then (call $append_text (local.get $buffer) (global.get $t_space))))))
+        (call $append_text (local.get $buffer)
+          (call $digits (i64.div_u (local.get $rest) (local.get $unit)) (i32.const 0)))
+        (call $append_text (local.get $buffer) (local.get $name))))
+    (i64.rem_u (local.get $rest) (local.get $unit)))
+
+  ;; A TimeSpan of $rest milliseconds.
+  (func $time_span_text (param $rest i64) (result (ref $string))
+    (local $buffer (ref $buffer))
+    (local.set $buffer (call $new_buffer))
+    (if (i64.eqz (local.get $rest))
+      (then
+        (call $append_byte (local.get $buffer) (i32.const 48))
+        (call $append_text (local.get $buffer) (global.get $t_ms))))
+    (if (i64.lt_s (local.get $rest) (i64.const 0))
+      (then
+        (call $append_byte (local.get $buffer) (i32.const 45))
+        ;; The smallest number stays as it is, which is right as an unsigned one.
+        (local.set $rest (i64.sub (i64.const 0) (local.get $rest)))))
+    (local.set $rest
+      (call $append_unit
+        (local.get $buffer) (local.get $rest) (i64.const 86400000) (global.get $t_d)))
+    (local.set $rest
+      (call $append_unit
+        (local.get $buffer) (local.get $rest) (i64.const 3600000) (global.get $t_h)))
+    (local.set $rest
+      (call $append_unit
+        (local.get $buffer) (local.get $rest) (i64.const 60000) (global.get $t_m)))
+    (local.set $rest
+      (call $append_unit
+        (local.get $buffer) (local.get $rest) (i64.const 1000) (global.get $t_s)))
+    (drop
+      (call $append_unit (local.get $buffer) (local.get $rest) (i64.const 1) (global.get $t_ms)))
+    (call $text_of (local.get $buffer)))
+
+  ;; Appends $value, which is not negative, with at least $width digits.
+  (func $append_padded (param $buffer (ref $buffer)) (param $value i64) (param $width i32)
+    (local $digits (ref $string))
+    (local.set $digits (call $digits (local.get $value) (i32.const 0)))
+    (if (i32.lt_u (array.len (local.get $digits)) (local.get $width))
+      (then
+        (call $append_text (local.get $buffer)
+          (array.new $string
+            (i32.const 48) (i32.sub (local.get $width) (array.len (local.get $digits)))))))
+    (call $append_text (local.get $buffer) (local.get $digits)))
+
+  ;; $left divided by $right, which is positive, rounded down.
+  (func $divided_down (param $left i64) (param $right i64) (result i64)
+    (i64.sub
+      (i64.div_s (local.get $left) (local.get $right))
+      (i64.extend_i32_u
+        (i64.lt_s (i64.rem_s (local.get $left) (local.get $right)) (i64.const 0)))))
+
+  ;; The DateTime $epoch, in seconds since 1970-01-01 00:00:00 UTC, as YYYY-MM-DD HH:MM:SS.
+  ;;
+  ;; The calendar is that of https://howardhinnant.github.io/date_algorithms.html#civil_from_days: years that
+  ;; start in March have their leap day at the end, and an era of 400 years always has 146097 days.
+  (func $date_time_text (param $epoch i64) (result (ref $string))
+    (local $buffer (ref $buffer)) (local $second i64) (local $era i64) (local $day i64) (local $year i64)
+    (local $month i64)
+    (local.set $buffer (call $new_buffer))
+    (local.set $day (call $divided_down (local.get $epoch) (i64.const 86400)))
+    (local.set $second (i64.sub (local.get $epoch) (i64.mul (local.get $day) (i64.const 86400))))
+    ;; From 0000-03-01 on.
+    (local.set $day (i64.add (local.get $day) (i64.const 719468)))
+    (local.set $era (call $divided_down (local.get $day) (i64.const 146097)))
+    (local.set $day (i64.sub (local.get $day) (i64.mul (local.get $era) (i64.const 146097))))
+    ;; The year of the era, then the day of the year.
+    (local.set $year
+      (i64.div_u
+        (i64.sub
+          (i64.add
+            (i64.sub (local.get $day) (i64.div_u (local.get $day) (i64.const 1460)))
+            (i64.div_u (local.get $day) (i64.const 36524)))
+          (i64.div_u (local.get $day) (i64.const 146096)))
+        (i64.const 365)))
+    (local.set $day
+      (i64.sub
+        (local.get $day)
+        (i64.sub
+          (i64.add
+            (i64.mul (local.get $year) (i64.const 365)) (i64.div_u (local.get $year) (i64.const 4)))
+          (i64.div_u (local.get $year) (i64.const 100)))))
+    ;; The month from March, 0 to 11.
+    (local.set $month
+      (i64.div_u
+        (i64.add (i64.mul (local.get $day) (i64.const 5)) (i64.const 2)) (i64.const 153)))
+    (local.set $day
+      (i64.add
+        (i64.sub
+          (local.get $day)
+          (i64.div_u
+            (i64.add (i64.mul (local.get $month) (i64.const 153)) (i64.const 2)) (i64.const 5)))
+        (i64.const 1)))
+    (local.set $month
+      (i64.add
+        (local.get $month)
+        (select (i64.const 3) (i64.const -9) (i64.lt_u (local.get $month) (i64.const 10)))))
+    (local.set $year
+      (i64.add
+        (i64.add (local.get $year) (i64.mul (local.get $era) (i64.const 400)))
+        (i64.extend_i32_u (i64.le_u (local.get $month) (i64.const 2)))))
+
+    (if (i64.lt_s (local.get $year) (i64.const 0))
+      (then
+        (call $append_byte (local.get $buffer) (i32.const 45))
+        (local.set $year (i64.sub (i64.const 0) (local.get $year)))))
+    (call $append_padded (local.get $buffer) (local.get $year) (i32.const 4))
+    (call $append_byte (local.get $buffer) (i32.const 45))
+    (call $append_padded (local.get $buffer) (local.get $month) (i32.const 2))
+    (call $append_byte (local.get $buffer) (i32.const 45))
+    (call $append_padded (local.get $buffer) (local.get $day) (i32.const 2))
+    (call $append_byte (local.get $buffer) (i32.const 32))
+    (call $append_padded
+      (local.get $buffer) (i64.div_u (local.get $second) (i64.const 3600)) (i32.const 2))
+    (call $append_byte (local.get $buffer) (i32.const 58))
+    (call $append_padded
+      (local.get $buffer)
+      (i64.rem_u (i64.div_u (local.get $second) (i64.const 60)) (i64.const 60))
+      (i32.const 2))
+    (call $append_byte (local.get $buffer) (i32.const 58))
+    (call $append_padded
+      (local.get $buffer) (i64.rem_u (local.get $second) (i64.const 60)) (i32.const 2))
+    (call $text_of (local.get $buffer)))
+
+  ;; The lowest nine bits of a FileMode: rwx for owner, group and others.
+  (func $file_mode_text (param $bits i64) (result (ref $string))
+    (local $text (ref $string)) (local $index i32)
+    ;; Filled with `-`.
+    (local.set $text (array.new $string (i32.const 45) (i32.const 9)))
+    (loop $next
+      (if (i64.ne
+            (i64.and
+              (i64.shr_u (local.get $bits) (i64.extend_i32_u (i32.sub (i32.const 8) (local.get $index))))
+              (i64.const 1))
+            (i64.const 0))
+        (then
+          (array.set $string (local.get $text) (local.get $index)
+            ;; r, w or x
+            (select
+              (select
+                (i32.const 119)
+                (i32.const 120)
+                (i32.eq (i32.rem_u (local.get $index) (i32.const 3)) (i32.const 1)))
+              (i32.const 114)
+              (i32.rem_u (local.get $index) (i32.const 3))))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br_if $next (i32.lt_u (local.get $index) (i32.const 9))))
+    (local.get $text))
+
+  ;; A built-in record that is printed in a way of its own; null for every other object.
+  (func $special_text (param $object (ref $object)) (result (ref null $string))
+    (block $other
+      (block $markdown
+        (block $file_mode
+          (block $date_time
+            (block $time_span
+              (block $size
+                (br_table $other $other $other $size $time_span $date_time $file_mode $markdown $other
+                  (struct.get $descriptor $kind
+                    (struct.get $object $descriptor (local.get $object)))))
+              (return (call $size_text (call $number_in (local.get $object) (i32.const 0)))))
+            (return (call $time_span_text (call $number_in (local.get $object) (i32.const 0)))))
+          ;; Its field `epoch`.
+          (return (call $date_time_text (call $number_in (local.get $object) (i32.const 6)))))
+        (return (call $file_mode_text (call $number_in (local.get $object) (i32.const 0)))))
+      (return
+        (ref.cast (ref $string)
+          (array.get $values (call $fields_of (local.get $object)) (i32.const 0)))))
+    (ref.null $string))
+
+  ;; The text of a value without parts of its own, as inside another value; null for every other value.
+  (func $simple_text (param $value eqref) (result (ref null $string))
     (local $buffer (ref $string))
-    (if (ref.test (ref $string) (local.get $value))
-      (then (return (ref.cast (ref $string) (local.get $value)))))
-    (if (i32.or (ref.test (ref $box_signed) (local.get $value)) (ref.test (ref $box_i64) (local.get $value)))
+    (if (i32.or (ref.test (ref $box_i64) (local.get $value)) (ref.test (ref $box_signed) (local.get $value)))
       (then (return (call $signed_digits (call $integer_in (local.get $value))))))
+    (if (ref.test (ref $string) (local.get $value))
+      (then (return (call $quoted (ref.cast (ref $string) (local.get $value))))))
+    (if (ref.test (ref $object) (local.get $value))
+      (then (return (call $special_text (ref.cast (ref $object) (local.get $value))))))
     (if (i32.or
           (ref.test (ref $box_unsigned) (local.get $value)) (ref.test (ref $box_u64) (local.get $value)))
       (then (return (call $digits (call $integer_in (local.get $value)) (i32.const 0)))))
@@ -375,21 +730,167 @@
       (then
         (return
           (if (result (ref $string)) (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $value)))
-            (then (array.new_data $string $words (i32.const 0) (i32.const 4)))
-            (else (array.new_data $string $words (i32.const 4) (i32.const 5)))))))
-    (if (ref.test (ref $unit) (local.get $value))
-      (then (return (array.new_data $string $words (i32.const 9) (i32.const 2)))))
+            (then (global.get $t_true))
+            (else (global.get $t_false))))))
+    (if (ref.test (ref $unit) (local.get $value)) (then (return (global.get $t_unit))))
     (local.set $buffer (array.new_default $string (i32.const 32)))
-    (call $resized
-      (local.get $buffer)
-      (if (result i32) (ref.test (ref $box_f32) (local.get $value))
-        (then
-          (call $format_f32
-            (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $value))) (local.get $buffer)))
-        (else
-          (call $format_f64
-            (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $value))) (local.get $buffer))))
-      (i32.const 0)))
+    (if (ref.test (ref $box_f32) (local.get $value))
+      (then
+        (return
+          (call $resized
+            (local.get $buffer)
+            (call $format_f32
+              (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $value))) (local.get $buffer))
+            (i32.const 0)))))
+    (if (ref.test (ref $box_f64) (local.get $value))
+      (then
+        (return
+          (call $resized
+            (local.get $buffer)
+            (call $format_f64
+              (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $value))) (local.get $buffer))
+            (i32.const 0)))))
+    ;; Here is the place for `<function>`, once there is a type for functions, and for `<Name>`, `<lazy>` and
+    ;; `<seq>`.
+    (ref.null $string))
+
+  ;; What is still to be printed, one after the other. This is the stack of $to_text: nothing here may
+  ;; recurse, as values can be nested deeper than calls.
+  (type $task (struct
+    (field $value eqref)
+    ;; 0  a value, as inside another one
+    ;; 1  a $string to be written as it is
+    ;; 2  the elements of a list that follow others, and its end
+    ;; 3  all elements of a list, and its end
+    (field $mode i32)
+    (field $next (ref null $task))))
+  (func $write_later (param $text (ref $string)) (param $next (ref null $task)) (result (ref $task))
+    (struct.new $task (local.get $text) (i32.const 1) (local.get $next)))
+
+  ;; Begins to print an object: writes to $buffer what comes before its fields. Result: the tasks for the rest
+  ;; of it, followed by $tasks.
+  (func $begin_object
+    (param $buffer (ref $buffer)) (param $object (ref $object)) (param $tasks (ref null $task))
+    (result (ref null $task))
+    (local $descriptor (ref $descriptor)) (local $fields (ref $values)) (local $index i32)
+    (local $kind i32) (local $separator (ref $string))
+    (local.set $descriptor (struct.get $object $descriptor (local.get $object)))
+    (local.set $kind (struct.get $descriptor $kind (local.get $descriptor)))
+    (local.set $fields (call $fields_of (local.get $object)))
+    (local.set $index (array.len (local.get $fields)))
+    ;; Case
+    (if (i32.eq (local.get $kind) (i32.const 2))
+      (then
+        (call $append_text (local.get $buffer) (struct.get $descriptor $case_name (local.get $descriptor)))
+        (if (i32.eqz (local.get $index)) (then (return (local.get $tasks))))
+        (call $append_text (local.get $buffer) (global.get $t_space))
+        (if (i32.eq (local.get $index) (i32.const 1))
+          (then
+            (return
+              (struct.new $task
+                (array.get $values (local.get $fields) (i32.const 0)) (i32.const 0) (local.get $tasks)))))))
+    (local.set $separator (global.get $t_comma))
+    ;; Record
+    (if (i32.eq (local.get $kind) (i32.const 1))
+      (then
+        (call $append_text (local.get $buffer) (global.get $t_open_record))
+        (local.set $separator (global.get $t_semicolon))
+        (local.set $tasks
+          (call $write_later
+            ;; `{ }` has only one space.
+            (if (result (ref $string)) (local.get $index)
+              (then (global.get $t_close_record))
+              (else (global.get $t_close_brace)))
+            (local.get $tasks))))
+      (else
+        (call $append_text (local.get $buffer) (global.get $t_open))
+        (local.set $tasks (call $write_later (global.get $t_close) (local.get $tasks)))))
+    ;; The last field is put on the stack first.
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $index)))
+        (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+        (local.set $tasks
+          (struct.new $task
+            (array.get $values (local.get $fields) (local.get $index)) (i32.const 0) (local.get $tasks)))
+        (if (i32.eq (local.get $kind) (i32.const 1))
+          (then
+            (local.set $tasks (call $write_later (global.get $t_equals) (local.get $tasks)))
+            (local.set $tasks
+              (call $write_later
+                (array.get $strings
+                  (struct.get $descriptor $field_names (local.get $descriptor)) (local.get $index))
+                (local.get $tasks)))))
+        (if (local.get $index)
+          (then (local.set $tasks (call $write_later (local.get $separator) (local.get $tasks)))))
+        (br $next)))
+    (local.get $tasks))
+
+  ;; The built-in toText: any value as text, a string as it is.
+  (func $to_text (export "to_text") (param $value eqref) (result (ref $string))
+    (local $simple (ref null $string)) (local $buffer (ref $buffer)) (local $mode i32)
+    (local $tasks (ref null $task)) (local $cell (ref $cell))
+    (if (ref.test (ref $string) (local.get $value))
+      (then (return (ref.cast (ref $string) (local.get $value)))))
+    (local.set $simple (call $simple_text (local.get $value)))
+    (if (i32.eqz (ref.is_null (local.get $simple)))
+      (then (return (ref.as_non_null (local.get $simple)))))
+    (local.set $buffer (call $new_buffer))
+    (loop $next
+      (call $count)
+      (block $done
+        ;; The elements of a list.
+        (if (i32.ge_u (local.get $mode) (i32.const 2))
+          (then
+            (if (ref.is_null (local.get $value))
+              (then
+                (call $append_text (local.get $buffer) (global.get $t_close_list))
+                (br $done)))
+            (local.set $cell (ref.cast (ref $cell) (local.get $value)))
+            (if (i32.eq (local.get $mode) (i32.const 2))
+              (then (call $append_text (local.get $buffer) (global.get $t_semicolon))))
+            (local.set $simple (call $simple_text (struct.get $cell $head (local.get $cell))))
+            (if (ref.is_null (local.get $simple))
+              (then
+                (local.set $tasks
+                  (struct.new $task
+                    (struct.get $cell $tail (local.get $cell)) (i32.const 2) (local.get $tasks)))
+                (local.set $value (struct.get $cell $head (local.get $cell)))
+                (local.set $mode (i32.const 0)))
+              (else
+                (call $append_text (local.get $buffer) (ref.as_non_null (local.get $simple)))
+                (local.set $value (struct.get $cell $tail (local.get $cell)))
+                (local.set $mode (i32.const 2))))
+            (br $next)))
+        (if (i32.eq (local.get $mode) (i32.const 1))
+          (then
+            (call $append_text (local.get $buffer) (ref.cast (ref $string) (local.get $value)))
+            (br $done)))
+        ;; A value.
+        (if (ref.is_null (local.get $value))
+          (then
+            (call $append_text (local.get $buffer) (global.get $t_empty_list))
+            (br $done)))
+        (if (ref.test (ref $cell) (local.get $value))
+          (then
+            (call $append_text (local.get $buffer) (global.get $t_open_list))
+            (local.set $mode (i32.const 3))
+            (br $next)))
+        (local.set $simple (call $simple_text (local.get $value)))
+        (if (i32.eqz (ref.is_null (local.get $simple)))
+          (then
+            (call $append_text (local.get $buffer) (ref.as_non_null (local.get $simple)))
+            (br $done)))
+        ;; This traps for a value of a kind that nobody has taught this module to print.
+        (local.set $tasks
+          (call $begin_object
+            (local.get $buffer) (ref.cast (ref $object) (local.get $value)) (local.get $tasks))))
+      (if (ref.is_null (local.get $tasks)) (then (return (call $text_of (local.get $buffer)))))
+      (local.set $value (struct.get $task $value (local.get $tasks)))
+      (local.set $mode (struct.get $task $mode (local.get $tasks)))
+      (local.set $tasks (struct.get $task $next (local.get $tasks)))
+      (br $next))
+    (unreachable))
 
   ;; The built-in println: writes any value as text, and a line end, to standard output, in one go.
   (func (export "println") (param $value eqref)
@@ -464,6 +965,165 @@
     (global.set $countdown (local.get $rest))
     (struct.set $cell $tail (local.get $last) (local.get $right))
     (struct.get $cell $tail (local.get $before)))
+
+  ;; ---- Comparing any values
+  ;;
+  ;; There is no shortcut for the same object twice: nan inside makes a value unequal to itself.
+
+  ;; Whether two values of one type without parts of their own are equal: 1 or 0; 2 if they have parts.
+  (func $equal_simple (param $left eqref) (param $right eqref) (result i32)
+    (if (i32.or
+          (i32.or
+            (ref.test (ref $box_i64) (local.get $left)) (ref.test (ref $box_signed) (local.get $left)))
+          (i32.or
+            (ref.test (ref $box_u64) (local.get $left)) (ref.test (ref $box_unsigned) (local.get $left))))
+      (then
+        (return
+          (i64.eq (call $integer_in (local.get $left)) (call $integer_in (local.get $right))))))
+    (if (ref.test (ref $string) (local.get $left))
+      (then
+        (return
+          (call $equal_strings
+            (ref.cast (ref $string) (local.get $left)) (ref.cast (ref $string) (local.get $right))))))
+    (if (ref.test (ref $box_f64) (local.get $left))
+      (then
+        (return
+          (f64.eq
+            (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $left)))
+            (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $right)))))))
+    (if (ref.test (ref $box_f32) (local.get $left))
+      (then
+        (return
+          (f32.eq
+            (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $left)))
+            (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $right)))))))
+    (if (ref.test (ref $box_bool) (local.get $left))
+      (then
+        (return
+          (i32.eq
+            (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $left)))
+            (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $right)))))))
+    (select (i32.const 1) (i32.const 2) (ref.test (ref $unit) (local.get $left))))
+
+  ;; Two values still to be compared. This is the stack of `equal_values`, which may not recurse either.
+  (type $pair (struct
+    (field $left eqref)
+    (field $right eqref)
+    (field $next (ref null $pair))))
+
+  ;; Whether two values of one type are equal: 1 or 0.
+  (func (export "equal_values") (param $left eqref) (param $right eqref) (result i32)
+    (local $equal i32) (local $pairs (ref null $pair)) (local $index i32)
+    (local $left_fields (ref $values)) (local $right_fields (ref $values))
+    (loop $next
+      (block $done
+        (local.set $equal (call $equal_simple (local.get $left) (local.get $right)))
+        (if (i32.eqz (local.get $equal)) (then (return (i32.const 0))))
+        (br_if $done (i32.eq (local.get $equal) (i32.const 1)))
+        (call $count)
+        ;; Lists.
+        (if (i32.or (ref.is_null (local.get $left)) (ref.is_null (local.get $right)))
+          (then
+            (br_if $done (i32.and (ref.is_null (local.get $left)) (ref.is_null (local.get $right))))
+            (return (i32.const 0))))
+        (if (ref.test (ref $cell) (local.get $left))
+          (then
+            (local.set $pairs
+              (struct.new $pair
+                (struct.get $cell $tail (ref.cast (ref $cell) (local.get $left)))
+                (struct.get $cell $tail (ref.cast (ref $cell) (local.get $right)))
+                (local.get $pairs)))
+            (local.set $left (struct.get $cell $head (ref.cast (ref $cell) (local.get $left))))
+            (local.set $right (struct.get $cell $head (ref.cast (ref $cell) (local.get $right))))
+            (br $next)))
+        ;; Objects. This traps for a value of a kind that nobody has taught this module to compare.
+        (if (i32.ne
+              (call $case_number (ref.cast (ref $object) (local.get $left)))
+              (call $case_number (ref.cast (ref $object) (local.get $right))))
+          (then (return (i32.const 0))))
+        (local.set $left_fields (call $fields_of (ref.cast (ref $object) (local.get $left))))
+        (local.set $right_fields (call $fields_of (ref.cast (ref $object) (local.get $right))))
+        (local.set $index (array.len (local.get $left_fields)))
+        (loop $field
+          (if (local.get $index)
+            (then
+              (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+              (local.set $pairs
+                (struct.new $pair
+                  (array.get $values (local.get $left_fields) (local.get $index))
+                  (array.get $values (local.get $right_fields) (local.get $index))
+                  (local.get $pairs)))
+              (br $field)))))
+      (if (ref.is_null (local.get $pairs)) (then (return (i32.const 1))))
+      (local.set $left (struct.get $pair $left (local.get $pairs)))
+      (local.set $right (struct.get $pair $right (local.get $pairs)))
+      (local.set $pairs (struct.get $pair $next (local.get $pairs)))
+      (br $next))
+    (unreachable))
+  (func $case_number (param $object (ref $object)) (result i32)
+    (struct.get $descriptor $case_number (struct.get $object $descriptor (local.get $object))))
+
+  ;; How two values of one ordered type compare: 1 less, 2 equal, 4 greater, 0 none of them, as with nan.
+  (func (export "order_values") (param $left eqref) (param $right eqref) (result i32)
+    (local $field i32) (local $difference i32)
+    (if (ref.test (ref $string) (local.get $left))
+      (then
+        (local.set $difference
+          (call $compare_strings
+            (ref.cast (ref $string) (local.get $left)) (ref.cast (ref $string) (local.get $right))))
+        (return
+          (call $order_bits
+            (i32.lt_s (local.get $difference) (i32.const 0))
+            (i32.eqz (local.get $difference))
+            (i32.gt_s (local.get $difference) (i32.const 0))))))
+    (if (ref.test (ref $object) (local.get $left))
+      (then
+        ;; A DateTime goes by its field `epoch`, a Size and a TimeSpan by their only one.
+        (local.set $field
+          (select (i32.const 6) (i32.const 0)
+            (i32.eq
+              (struct.get $descriptor $kind
+                (struct.get $object $descriptor (ref.cast (ref $object) (local.get $left))))
+              (i32.const 5))))
+        (return
+          (call $order_signed
+            (call $number_in (ref.cast (ref $object) (local.get $left)) (local.get $field))
+            (call $number_in (ref.cast (ref $object) (local.get $right)) (local.get $field))))))
+    (if (ref.test (ref $box_f64) (local.get $left))
+      (then
+        (return
+          (call $order_floats
+            (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $left)))
+            (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $right)))))))
+    (if (ref.test (ref $box_f32) (local.get $left))
+      (then
+        (return
+          (call $order_floats
+            (f64.promote_f32 (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $left))))
+            (f64.promote_f32 (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $right))))))))
+    (if (ref.test (ref $box_u64) (local.get $left))
+      (then
+        ;; With the highest bit turned, unsigned numbers are in the order of signed ones.
+        (return
+          (call $order_signed
+            (i64.xor (call $integer_in (local.get $left)) (i64.const 0x8000000000000000))
+            (i64.xor (call $integer_in (local.get $right)) (i64.const 0x8000000000000000))))))
+    (call $order_signed (call $integer_in (local.get $left)) (call $integer_in (local.get $right))))
+  (func $order_bits (param $less i32) (param $equal i32) (param $greater i32) (result i32)
+    (i32.or
+      (local.get $less)
+      (i32.or
+        (i32.shl (local.get $equal) (i32.const 1)) (i32.shl (local.get $greater) (i32.const 2)))))
+  (func $order_signed (param $left i64) (param $right i64) (result i32)
+    (call $order_bits
+      (i64.lt_s (local.get $left) (local.get $right))
+      (i64.eq (local.get $left) (local.get $right))
+      (i64.gt_s (local.get $left) (local.get $right))))
+  (func $order_floats (param $left f64) (param $right f64) (result i32)
+    (call $order_bits
+      (f64.lt (local.get $left) (local.get $right))
+      (f64.eq (local.get $left) (local.get $right))
+      (f64.gt (local.get $left) (local.get $right))))
 
   ;; ---- For the host
 

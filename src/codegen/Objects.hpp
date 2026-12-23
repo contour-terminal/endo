@@ -96,7 +96,7 @@ class Objects
     [[nodiscard]] std::expected<void, CompileError> defineDeclared();
 
     /// Finds the descriptor of a form: from the module that declares the type, or one of this module's own
-    /// for a type that none declares.
+    /// for a type that none declares, such as a built-in one.
     /// @param form The form.
     /// @return A constant global; or the error that it is not supported yet.
     [[nodiscard]] std::expected<GlobalRef, CompileError> descriptor(ObjectForm const& form);
