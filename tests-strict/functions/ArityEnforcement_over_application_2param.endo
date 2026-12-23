@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 2-param function called with 3 args must fail
+# expect-error: this argument is too much: the function takes 2
+# mode: check
+
+uses console
+
+let add (x: i64) (y: i64): i64 = x + y
+
+add 1 2 3

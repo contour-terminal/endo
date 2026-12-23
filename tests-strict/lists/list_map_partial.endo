@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List map partial
+# expect: [2; 4; 6]
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+let doubleAll = map (fun (x: bigint) -> x * 2)
+
+print (doubleAll numbers)

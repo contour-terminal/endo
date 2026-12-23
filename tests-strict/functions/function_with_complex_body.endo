@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Function with complex expression body
+# mode: check
+
+uses console
+
+let compute (x: bigint) (y: bigint) = x * x + y * y
+
+let r = compute 3 4

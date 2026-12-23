@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Clock.hpp>
 #include <core/Overloaded.hpp>
 #include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
@@ -36,6 +37,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -240,6 +242,9 @@ class Surroundings
         for (auto const& entry: fs::directory_iterator { _work })
             fs::remove_all(entry.path());
     }
+
+    /// @return The absolute path of a file, which clean() deletes.
+    [[nodiscard]] fs::path pathOf(std::string_view name) const { return _work / name; }
 
     /// Writes what the program printed to where commands write.
     void append(std::string const& output, std::string const& errors) const
@@ -474,6 +479,29 @@ CompiledModule compiled(Program& program)
     return *std::move(module);
 }
 
+/// The time of the system. It can stand still until a file is there, so that a time limit begins only then.
+class HeldClock final: public core::IClock
+{
+  public:
+    /// Lets the time stand still from now on.
+    /// @param file Until this file is there; empty to let it go on at once.
+    void holdUntil(fs::path file)
+    {
+        _start = core::defaultSteadyClock().now();
+        _file = std::move(file);
+    }
+
+    [[nodiscard]] core::SteadyTimePoint now() const noexcept override
+    {
+        auto error = std::error_code {};
+        return _file.empty() || fs::exists(_file, error) ? core::defaultSteadyClock().now() : _start;
+    }
+
+  private:
+    fs::path _file;
+    core::SteadyTimePoint _start;
+};
+
 /// One way to run trees.
 struct Setup
 {
@@ -588,6 +616,7 @@ struct Machine
                 .engine = setup.engine,
                 .collectGarbage = setup.collectGarbage,
                 .library = &system.library,
+                .clock = &clock,
                 .commands = surroundings.services(),
                 .properties = &properties,
                 .display = &display,
@@ -639,6 +668,7 @@ struct Machine
     TestHost host;
     TestProperties properties { host };
     TestDisplay display { host };
+    HeldClock clock;         ///< Measures the time limit of calls.
     bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
 };
@@ -1408,13 +1438,15 @@ TEST_CASE("Trees.kept_functions")
         std::string errors;
         std::vector<runtime::CtrlC> interrupts;
         std::chrono::milliseconds limit { 10'000 };
+        fs::path start; ///< The limit begins once this file is there; empty for at once.
     };
 
     using enum runtime::CtrlC;
     constexpr auto Short = std::chrono::milliseconds { 100 };
     auto const setup = GENERATE(from_range(Setups));
     auto& machine = machineFor(setup);
-    for (auto const& [name, build, expected, errors, interrupts, limit]: {
+    auto const secondRuns = machine.surroundings.pathOf("secondRuns");
+    for (auto const& [name, build, expected, errors, interrupts, limit, limitStart]: {
              Row { .name = "prints, also by a command",
                    .build =
                        [](Program& p) {
@@ -1456,15 +1488,18 @@ TEST_CASE("Trees.kept_functions")
                    .limit = Short },
              Row { .name = "exec",
                    .build =
-                       [](Program& p) {
+                       [&](Program& p) {
                            auto const error = p.error();
+                           auto const file = commands::fromSystemPath(secondRuns);
                            return std::vector { execProgram(p, 2, error, { "both" }),
-                                                execProgram(p, 3, error, { "wait", "30000" }) };
+                                                execProgram(p, 3, error, { "wait", "30000", file }) };
                        },
                    .ending = "limit reached",
                    .errors = "errors\n",
                    .interrupts = {},
-                   .limit = std::chrono::seconds { 2 } },
+                   .limit = Short,
+                   // On a busy computer, the first program alone can take longer than any limit.
+                   .start = secondRuns },
              Row { .name = "Ctrl-C in a loop",
                    .build = [](Program& p) { return std::vector { endlessLoop(p) }; },
                    .ending = "cancelled",
@@ -1482,8 +1517,10 @@ TEST_CASE("Trees.kept_functions")
         machine.system.files.addExecutable(ENDO_TEST_PROGRAM);
         keepFunction(*machine.session, build);
         machine.host.reset(interrupts);
+        machine.clock.holdUntil(limitStart);
         auto const start = std::chrono::steady_clock::now();
         auto const result = callFunction(*machine.session, limit);
+        machine.clock.holdUntil({});
         CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 8 });
         CHECK(describe(result.ending) == expected);
         CHECK(result.errors == errors);

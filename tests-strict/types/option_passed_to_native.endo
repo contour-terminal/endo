@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Passing Option directly to native call should produce a type error
+# expect-error: expected str, got option<str>
+# mode: check
+
+let found = File.exists (env "HOME" + "/repo")

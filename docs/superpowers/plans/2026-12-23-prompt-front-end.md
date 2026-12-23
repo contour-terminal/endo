@@ -1121,6 +1121,7 @@ The names in the table are no functions of the catalogue: `findFunction("Prompt.
 | `prompt_color_background` | `Prompt.colorBackground` | `str` | Plain |
 | `prompt_color_X` for `path git_clean git_dirty git_staged indicator indicator_error exit_code duration hostname username separator badge badge_text clock` | `Prompt.colorPath`, `Prompt.colorGitClean`, … | `unit -> str` | Function |
 
+<!-- endo-no-check -->
 ```endo
 type Prompt.Preset = MinimalArrow | LambdaClean | OpencodeBar | Powerline | Transient | Dashboard | BoxedModule | GradientGlow | ContextAdaptive | EndoSignature
 type Prompt.Layout = SingleLine | TwoLine | Boxed | Powerline
@@ -1130,6 +1131,7 @@ type Prompt.Transient = Off | Minimal | Arrow
 
 The order of the cases is part of the agreement, since the engine hands over their numbers. A new case comes last.
 
+<!-- endo-no-check -->
 ```endo
 val Shell.bind : str -> str -> result<unit, Error> uses state
 val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read

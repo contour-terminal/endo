@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unused let-in binding inside function produces an error
+# expect-error: is defined but never used
+# skip: the checker does not report a binding that is never used
+# mode: check
+
+uses console
+
+let f (x: i64): i64 = let y = 5 in x
+
+print (f 1)

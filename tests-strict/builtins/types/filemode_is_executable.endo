@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: FileMode.isExecutable property
+# expect: true
+# mode: check
+
+uses console
+
+let m = FileMode.fromBits 493
+
+print m.isExecutable

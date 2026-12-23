@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 #include <tuple>
@@ -142,4 +143,19 @@ TEST_CASE("Scripts and session files can fail at the top level, modules cannot")
     CHECK(failingIn(Script).empty());
     CHECK(failingIn(Session).empty());
     CHECK(failingIn(Module) == "1:9 '?' cannot be used in a module, outside of functions -> use 'match'\n");
+}
+
+TEST_CASE("A property that is not complete is an error of the parser only")
+{
+    for (auto const* const source: { "let size with get",
+                                     "let size with set",
+                                     "let size with get () = 1 and set",
+                                     "let size with set = ()",
+                                     "let size with" })
+    {
+        CAPTURE(source);
+        auto const reported = typeErrorsIn(source);
+        CAPTURE(reported);
+        CHECK(std::ranges::count(reported, '\n') == 1);
+    }
 }

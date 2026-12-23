@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List fold empty
+# expect: 42
+# mode: check
+
+uses console
+
+print (fold 42 (fun (acc: bigint) x -> acc + x) [])

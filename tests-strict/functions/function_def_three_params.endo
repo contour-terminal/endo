@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Three-parameter function
+# mode: check
+
+uses console
+
+let add3 (x: bigint) (y: bigint) (z: bigint) = x + y + z

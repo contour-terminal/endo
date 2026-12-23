@@ -18,6 +18,7 @@
 #include <variant>
 #include <vector>
 
+#include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <codegen/FunctionValues.hpp>
 #include <codegen/Linking.hpp>
@@ -57,9 +58,7 @@ namespace
         auto const& tree = module.tree();
         auto const& body = tree.expr(function.body);
         auto const& name = tree.binding(id).name;
-        if (auto checked =
-                requireChecked(std::format("the function '{}'", name), function.notChecked, body.range);
-            !checked)
+        if (auto checked = requireChecked(function.notChecked, body.range); !checked)
             return std::unexpected { std::move(checked).error() };
 
         auto const at = [&](CompileError error) {
@@ -282,8 +281,7 @@ namespace
     Lowered define(ModuleContext& module)
     {
         auto const& tree = module.tree();
-        if (auto checked = requireChecked("the top level of the file", tree.main().notChecked, std::nullopt);
-            !checked)
+        if (auto checked = requireChecked(tree.main().notChecked, std::nullopt); !checked)
             return checked;
 
         if (auto defined = module.objects().defineDeclared(); !defined)
@@ -313,6 +311,20 @@ namespace
         if (auto exported = exportBindings(module); !exported)
             return exported;
         return defineMain(module);
+    }
+
+    /// The modules that have to run before a file: first those of the library, then those it imports.
+    std::vector<std::string> importsOf(typedtree::Tree const& tree)
+    {
+        auto library = std::set<std::string_view> {};
+        for (auto const& used: tree.usedFunctions())
+            if (auto const* const reference = std::get_if<typedtree::BuiltinRef>(&used.target))
+                if (auto const* const builtin = findBuiltin(reference->name);
+                    builtin != nullptr && builtin->home == BuiltinHome::Library)
+                    library.insert(builtin->module);
+        auto imports = std::vector<std::string> { library.begin(), library.end() };
+        imports.append_range(tree.usedModules());
+        return imports;
     }
 
     /// Exports the values that end with a session, so that whoever runs it can let go of what they hold.
@@ -365,7 +377,7 @@ namespace
         auto compiled = CompiledModule {
             .name = std::string { tree.moduleName() },
             .file = tree.fileName(),
-            .imports = tree.usedModules() | std::ranges::to<std::vector>(),
+            .imports = importsOf(tree),
             .bytes = wasm::encodeModule(builder.finish()),
             .positions = {},
             .localNames = {},
@@ -444,6 +456,14 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
     {
         return defect(error.what());
     }
+}
+
+std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree)
+{
+    return compile(tree, {}).transform([&](CompiledModule module) {
+        module.name = libraryModuleOf(tree.fileName());
+        return module;
+    });
 }
 
 } // namespace endo::codegen

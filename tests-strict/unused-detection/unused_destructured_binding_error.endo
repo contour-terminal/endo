@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unused destructured binding produces an error
+# expect-error: is defined but never used
+# skip: the checker does not report a binding that is never used
+# mode: check
+
+uses console
+
+let (x, y) = (1, 2)
+
+print x

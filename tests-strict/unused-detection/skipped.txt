@@ -1,0 +1,5 @@
+underscore_prefix_no_suppress.endo  the checker does not report a binding that is never used
+unused_destructured_binding_error.endo  the checker does not report a binding that is never used
+unused_function_parameter_error.endo  the checker does not report a binding that is never used
+unused_let_binding_error.endo  the checker does not report a binding that is never used
+unused_let_in_binding_error.endo  the checker does not report a binding that is never used

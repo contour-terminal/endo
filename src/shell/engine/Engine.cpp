@@ -19,6 +19,8 @@
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
+#include <program/Library.hpp>
+#include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/Session.hpp>
@@ -145,6 +147,10 @@ struct Engine::State
     /// @return Completed; or how the first one ended that did not run to its end.
     [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
 
+    /// Runs the modules of the library that compiled modules use and that are not loaded.
+    /// @return As load().
+    [[nodiscard]] Outcome loadLibrary(std::span<codegen::CompiledModule const> users);
+
     /// @return All variables with their values.
     [[nodiscard]] std::map<std::string, std::string> variables() const;
 
@@ -163,6 +169,18 @@ struct Engine::State
     [[nodiscard]] Outcome leave(frontend::Layer layer);
 };
 
+Outcome Engine::State::loadLibrary(std::span<codegen::CompiledModule const> users)
+{
+    auto const library = program::libraryOf(users, program::LibraryCompiler::instance());
+    if (!library)
+        return abandoned(library.error());
+    for (auto const& module: *library)
+        if (!session.isLoaded(module->compiled().name))
+            if (auto outcome = outcomeOf(session.run(*module)); outcome.kind != Kind::Completed)
+                return outcome;
+    return {};
+}
+
 Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
 {
     auto const isLoaded = [this](std::string_view name) {
@@ -178,6 +196,8 @@ Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
             return abandoned(std::format("{}: {}", tree.fileName(), module.error().message));
         compiled.push_back(*std::move(module));
     }
+    if (auto library = loadLibrary(compiled); library.kind != Kind::Completed)
+        return library;
     auto const order = runtime::initialisationOrder(compiled, isLoaded);
     if (!order)
         return abandoned(order.error());
@@ -226,6 +246,8 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
     auto module = codegen::compile(tree, {});
     if (!module)
         return abandoned(module.error().message);
+    if (auto library = loadLibrary({ &*module, 1 }); library.kind != Kind::Completed)
+        return library;
     if (auto loaded = load(modules); loaded.kind != Kind::Completed)
         return loaded;
     if (layer != frontend::Layer::Prompt)

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: TypeAnnotation function params and return
+# expect: 7
+# mode: check
+
+uses console
+
+let add (x: bigint) (y: bigint): bigint = x + y
+
+print (add 3 4)

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ? inside let-in expression
+# expect: 12
+# mode: check
+
+uses console
+
+let inc (x: bigint) = Some (x + 1)
+let f x = Some (let v = (inc x)? in v * 2)
+
+let r =
+    match (f 5) with
+    | Some n -> n
+    | None -> 0
+
+print r

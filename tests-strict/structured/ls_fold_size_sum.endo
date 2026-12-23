@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: fold to sum all sizes: 4096 + 42 + 256 = 4394
+# expect: 4394
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> fold 0 (fun acc f -> saturatingAdd acc f.size.bytes))

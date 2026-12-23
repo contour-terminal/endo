@@ -1,0 +1,10 @@
+# description: contains checks substring
+# expect: true
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+println (contains "ell" "hello")
+println (contains "xyz" "hello")

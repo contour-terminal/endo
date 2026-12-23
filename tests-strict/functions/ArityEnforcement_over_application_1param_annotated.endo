@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Annotated 1-param function called with 2 args must fail
+# expect-error: this argument is too much: the function takes 1
+# mode: check
+
+uses console
+
+let f (x: i64): i64 = x + 1
+
+f 3 4

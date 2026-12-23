@@ -29,19 +29,26 @@ namespace
     constexpr auto EmptyList = std::string_view { "[]" };
     constexpr auto Cons = std::string_view { "::" };
 
+    /// @return A shape that is written in the same way everywhere.
+    [[nodiscard]] UnionCase fixedCase(std::string_view name, CaseContent content)
+    {
+        return { .name = std::string { name },
+                 .content = content,
+                 .clearName = std::string { name },
+                 .isShared = false };
+    }
+
     [[nodiscard]] std::span<UnionCase const> listCases()
     {
         static auto const cases =
-            std::array { UnionCase { .name = std::string { EmptyList }, .content = CaseContent::Nothing },
-                         UnionCase { .name = std::string { Cons }, .content = CaseContent::Value } };
+            std::array { fixedCase(EmptyList, CaseContent::Nothing), fixedCase(Cons, CaseContent::Value) };
         return cases;
     }
 
     [[nodiscard]] std::span<UnionCase const> boolCases()
     {
         static auto const cases =
-            std::array { UnionCase { .name = "true", .content = CaseContent::Nothing },
-                         UnionCase { .name = "false", .content = CaseContent::Nothing } };
+            std::array { fixedCase("true", CaseContent::Nothing), fixedCase("false", CaseContent::Nothing) };
         return cases;
     }
 
@@ -62,9 +69,13 @@ namespace
 
     [[nodiscard]] PatternShape shapeOfLiteral(syntax::Expr const& literal, typedtree::Type const* type)
     {
-        auto shape = PatternShape {
-            .family = ShapeFamily::Literal, .key = {}, .prefix = {}, .cases = {}, .values = {}, .parts = {}
-        };
+        auto shape = PatternShape { .family = ShapeFamily::Literal,
+                                    .key = {},
+                                    .prefix = {},
+
+                                    .cases = {},
+                                    .values = {},
+                                    .parts = {} };
         if (auto const* const truth = std::get_if<syntax::BoolLit>(&literal.node))
         {
             shape.family = ShapeFamily::Cases;
@@ -134,9 +145,10 @@ namespace
             auto parts = std::vector<ShapePart> {};
             if (node.argument)
                 parts.push_back({ .name = {}, .cell = { .pattern = node.argument.get(), .element = 0 } });
+            auto const prefix = std::string { node.name.substr(0, node.name.rfind('.') + 1) };
             return PatternShape { .family = ShapeFamily::Cases,
                                   .key = ref->name,
-                                  .prefix = node.name.substr(0, node.name.rfind('.') + 1),
+                                  .prefix = prefix,
                                   .cases = unions.find(ref->type),
                                   .values = {},
                                   .parts = std::move(parts) };
@@ -170,6 +182,7 @@ namespace
             return { .family = ShapeFamily::Single,
                      .key = {},
                      .prefix = {},
+
                      .cases = {},
                      .values = {},
                      .parts = std::move(parts) };
@@ -183,6 +196,7 @@ namespace
             return { .family = ShapeFamily::Cases,
                      .key = std::string { key },
                      .prefix = {},
+
                      .cases = listCases(),
                      .values = {},
                      .parts = std::move(parts) };
@@ -268,8 +282,6 @@ namespace
             if (ref == nullptr || !isTypeOfUnion(type, ref->type))
                 return PatternState::HasError;
             auto const cases = unions.find(ref->type);
-            if (cases.empty())
-                return PatternState::UnknownUnion;
             auto const known = std::ranges::find(cases, ref->name, &UnionCase::name);
             return soundIf(known != cases.end()
                            && (known->content == CaseContent::Value) == (node.argument != nullptr));
@@ -316,9 +328,8 @@ PatternState stateOf(syntax::Pattern const& pattern, TypedFile const& file, Unio
                             pattern.node);
     syntax::forEachChild(pattern, [&](auto const& child) {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
-            if (state != PatternState::HasError)
-                if (auto const inside = stateOf(child, file, unions); inside != PatternState::Sound)
-                    state = inside;
+            if (state == PatternState::Sound)
+                state = stateOf(child, file, unions);
     });
     return state;
 }

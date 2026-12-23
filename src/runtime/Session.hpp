@@ -21,6 +21,7 @@
 #include <isoline/api/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/SharedModule.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -216,6 +217,11 @@ class Session
     /// @return How the program ended; or why it could not be run, or not be run properly. That is the fault
     ///         of the module or of the host, not of the user's program.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// The same for a module that other sessions use too. It is loaded only once for all of them.
+    /// @param module The module.
+    /// @return How its program ended; or why it could not be run.
+    [[nodiscard]] std::expected<Ending, std::string> run(SharedModule const& module);
 
     /// Says which definitions of a prompt command count once it has ended: the exported values that got their
     /// value, and the exported functions that can use only such values.

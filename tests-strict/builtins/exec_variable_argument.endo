@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Variable arguments
+# expect: hello
+# expect: 
+# mode: check
+
+uses process
+
+let arg = "hello"
+(exec "/bin/echo" [arg])?

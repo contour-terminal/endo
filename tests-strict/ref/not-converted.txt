@@ -1,0 +1,2 @@
+ref_pattern_error: expects an error for matching a `ref` with `_`; the strict language has no such rule
+ref_value_assign_error: expects a syntax error for `r.value <- 42`, which the strict parser reads

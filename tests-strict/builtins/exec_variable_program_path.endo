@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Variable program path
+# expect: hi
+# expect: 
+# mode: check
+
+uses process
+
+let p = "/bin/echo"
+(exec p ["hi"])?

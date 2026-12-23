@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: IR generation succeeds for exec
+# expect: hello
+# mode: check
+
+uses process
+
+(exec "/bin/echo" ["hello"])?
