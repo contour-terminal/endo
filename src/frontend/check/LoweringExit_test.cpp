@@ -231,6 +231,66 @@ TEST_CASE("Lowering: two names of one value close it once")
     });
 }
 
+TEST_CASE("Lowering: a name in the subject owns a handle only if its type can hold one")
+{
+    constexpr auto Types = std::string_view { "type Fail = { why: str }\n"
+                                              "type R<'a> = { x: 'a; h: result<FileHandle, str> }\n"
+                                              "type Tree = | Leaf of i64 | Node of list<Tree>\n"
+                                              "type Files = | Nothing | More of FileHandle * Files\n"
+                                              "type Box<'a> = { inner: option<'a> }\n"
+                                              "let setup (): result<unit, Fail> = unreachable\n"
+                                              "let make (): result<FileHandle, Fail> = unreachable\n"
+                                              "let openIt (): result<FileHandle, str> = unreachable\n" };
+
+    struct Row
+    {
+        std::string_view parameters;
+        std::string_view body;
+        bool isClosed;
+    };
+
+    auto const rows = std::to_array<Row>({
+        { .parameters = "()",
+          .body =
+              "match (match setup () with | Ok () -> make () | Error e -> Error e) with | Ok h -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(xs: list<i64>)",
+          .body = "match { x = xs; h = openIt () } with | { x = _; h = Ok h } -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(xs: list<i64>)",
+          .body = "match Some (xs, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(t: Tree)",
+          .body = "match Some (t, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(b: Box<list<i64>>)",
+          .body = "match Some (b, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        // These can hold one, so the name may be its owner.
+        { .parameters = "(b: Box<FileHandle>)",
+          .body = "match Some b with | Some { inner = Some h } -> 1 | _ -> 0",
+          .isClosed = false },
+        { .parameters = "(fs: Files)",
+          .body = "match Some fs with | Some (More (h, _)) -> 1 | _ -> 0",
+          .isClosed = false },
+        { .parameters = "(r: R<i64>)",
+          .body = "match [r] with | [{ x = _; h = Ok h }] -> 1 | _ -> 0",
+          .isClosed = false },
+        // Nothing is known about a type parameter.
+        { .parameters = "(x: 'a)",
+          .body = "match Some (x, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = false },
+    });
+    for (auto const& [parameters, body, isClosed]: rows)
+    {
+        CAPTURE(parameters, body);
+        auto const shape = shapeOf(std::format("{}let f {}: i64 =\n    {}", Types, parameters, body));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains("(block (cleanup (") == isClosed);
+    }
+}
+
 TEST_CASE("Lowering: an arm closes only what is new")
 {
     constexpr auto Closed = std::string_view { R"((block (cleanup ()" };

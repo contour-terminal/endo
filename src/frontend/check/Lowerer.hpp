@@ -242,6 +242,10 @@ class Lowerer
     void addCleanup(syntax::Pattern const& pattern,
                     syntax::Expr const& subject,
                     std::vector<typedtree::LocalCleanup>& cleanup);
+    /// @param type A type whose declarations are in the tree.
+    /// @return Whether a value of it can have one in it that must be closed. Nothing is known about a type
+    ///         variable, so it counts.
+    [[nodiscard]] bool canHoldClosable(TypeId type);
     /// @return Whether the value of an expression, or a part of it, belongs to a name, which outlives the
     /// arms
     ///         of a `match` on it.
@@ -718,7 +722,8 @@ class Lowerer
     TreeDeclarations _declarations;
     TreeUses _uses;
     std::map<std::string, TypeConditions>
-        _conditions; ///< Those of the types of the file, by the name in the tree.
+        _conditions;                         ///< Those of the types of the file, by the name in the tree.
+    std::map<TypeId, bool> _canHoldClosable; ///< The answers of canHoldClosable().
     TypeId _unit;
     std::vector<TopLevelInfo> _topLevel;             ///< By the number of the binding.
     Body _body;                                      ///< What the current function has.
