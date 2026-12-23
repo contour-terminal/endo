@@ -2,6 +2,9 @@
 # docs/internals/typed-tree.md describes it. It must not depend on CoreVM.
 
 add_library(endo-typedtree STATIC
+    EnumSet.hpp
+    Effects.hpp
+    Effects.cpp
     Types.hpp
     Types.cpp
     Tree.hpp
@@ -49,6 +52,7 @@ if(ENDO_TESTING)
         TestText.hpp
         TestTree.hpp
         Commands_test.cpp
+        Effects_test.cpp
         Tables_test.cpp
         Text_test.cpp
         TextErrors_test.cpp
