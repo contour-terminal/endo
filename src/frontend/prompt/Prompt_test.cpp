@@ -294,6 +294,14 @@ TEST_CASE("Prompt: whether a line belongs to the text above it", "[frontend][pro
         CAPTURE(line);
         CHECK_FALSE(belongs(Choice, line));
     }
+    for (auto const* const line: { "]", "}", "= 1" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(belongs(Choice, line));
+    }
+    // Only that line is wrong.
+    CHECK(test.frontEnd.look("if true then\n  & echo a\n)").diagnostics().front().range.line == 3);
+    CHECK(belongs("let y = (\n  if true then 1\n  else\n    2", ")"));
     CHECK(belongs("match 1 with\n| 1 -> 2", "| _ -> 3"));
     CHECK(belongs("let rec f (x: i64): i64 =\n  x", "and g (x: i64): i64 = f x"));
     CHECK(belongs("try\n  1", "with"));
