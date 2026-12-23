@@ -705,6 +705,9 @@ namespace
                              natives::CommandError { .code = code, .message = std::move(message) } };
     }
 
+    /// The only one that a script can use too.
+    constexpr auto UserVariableCommand = std::string_view { "set-user-var" };
+
     /// Does what a command of the prompt does. Prints what that prints.
     /// @param function The native function, for messages.
     Stoppable<ShellResult> askShell(Call& call,
@@ -714,8 +717,10 @@ namespace
     {
         auto const* const known = call.commands();
         // A function that draws the prompt cannot change the shell.
-        if (known == nullptr || known->promptCommands == nullptr
-            || call.host().mode() == SessionHost::Mode::Detached)
+        auto const isPossible = known != nullptr
+                                && (known->promptCommands != nullptr
+                                    || (command == UserVariableCommand && known->setUserVariable));
+        if (!isPossible || call.host().mode() == SessionHost::Mode::Detached)
             return { shellError(commands::NotStarted, std::format("{}: there is no shell here", function)) };
         auto services = *known;
         services.takeInterrupt = [stop = call.stop()] {
@@ -766,7 +771,8 @@ namespace
 
     Stoppable<ShellResult> setUserVariable(Call& call, Text name, Text value)
     {
-        return askShell(call, "Shell.setUserVariable", "set-user-var", { string { name }, string { value } });
+        return askShell(
+            call, "Shell.setUserVariable", UserVariableCommand, { string { name }, string { value } });
     }
 } // namespace
 

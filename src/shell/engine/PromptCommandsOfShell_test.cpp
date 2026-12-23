@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ShellIntegration.hpp>
+#include <shell/UserVariable.hpp>
 #include <shell/engine/PromptCommandsOfShell.hpp>
 #include <shell/engine/SourceRequests.hpp>
 #include <shell/history/PersistentHistory.hpp>
@@ -178,4 +179,12 @@ TEST_CASE("PromptCommandsOfShell.what_others_do")
     CHECK(parts.run(PromptRequest::DirectoryConfig, { "allow", "x" }) == "dirconfig got 2\n");
     parts.commands.setUserVariable("NAME", "bar");
     CHECK(parts.terminal.output().contains("\033]1337;SetUserVar=NAME=YmFy\033\\"));
+}
+
+TEST_CASE("UserVariable.text")
+{
+    auto environment = core::platform::testing::TestProcessEnvironment {};
+    CHECK(userVariableText(environment, "NAME", "bar") == "\033]1337;SetUserVar=NAME=YmFy\033\\");
+    REQUIRE(environment.set("TMUX", "/tmp/tmux,1,0"));
+    CHECK(userVariableText(environment, "NAME", "bar").starts_with("\033Ptmux;"));
 }

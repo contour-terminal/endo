@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <shell/UserVariable.hpp>
+
 #include <http/HttpClient.hpp>
 
 #include <core/Random.hpp>
@@ -98,6 +100,10 @@ commands::Services System::services()
         .standard = _surroundings.standard,
         .programRules = rules,
         .takeInterrupt = {},
+        .setUserVariable =
+            [this](std::string_view name, std::string_view value) {
+                writeUserVariable(_surroundings.standard.output, _surroundings.variables, name, value);
+            },
     };
 }
 

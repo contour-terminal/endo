@@ -216,6 +216,7 @@ class Fixture
             .noteInterrupt = noteInterrupt,
             .jobs = jobs,
             .promptCommands = promptCommands,
+            .setUserVariable = setUserVariable,
             .programGroup = programGroup,
         };
         if (startThread)
@@ -247,6 +248,7 @@ class Fixture
     std::function<void()> noteInterrupt;
     Jobs* jobs = nullptr; ///< Without them, as in a script.
     PromptCommands* promptCommands = nullptr;
+    std::function<void(std::string_view, std::string_view)> setUserVariable; ///< Services::setUserVariable.
     ProgramGroup programGroup = ProgramGroup::Shared;
     /// Called in the thread of each built-in command before it runs.
     std::function<void()> beforeCommand = [] {
@@ -915,6 +917,16 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
     auto fixture = Fixture {};
     auto shell = NotingShell {};
     CHECK(fixture.run({ command("history") }) == "126: history: only the prompt has this command");
+    // A script can tell the terminal variables, and nothing else.
+    CHECK(fixture.run({ command("set-user-var", { "a", "b" }) })
+          == "126: set-user-var: only the prompt has this command");
+    auto variable = std::string {};
+    fixture.setUserVariable = [&](std::string_view name, std::string_view value) {
+        variable = std::format("{}={}", name, value);
+    };
+    CHECK(fixture.run({ command("set-user-var", { "a", "b" }) }) == "ok: ");
+    CHECK(variable == "a=b");
+    CHECK(fixture.run({ command("unset", { "A" }) }) == "126: unset: only the prompt has this command");
     fixture.promptCommands = &shell;
 
     SECTION("their output goes where that of other commands goes")

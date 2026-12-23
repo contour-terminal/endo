@@ -188,12 +188,15 @@ namespace
         // `=` ends the name in the sequence for the terminal, and control bytes would end that.
         constexpr auto NameCharacters =
             std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-" };
-        if (services.promptCommands == nullptr)
+        if (services.promptCommands == nullptr && !services.setUserVariable)
             return noPrompt(row);
         auto const& name = arguments[0];
         if (name.empty() || name.find_first_not_of(NameCharacters) != std::string::npos)
             return wrongUsage(row, "a NAME has only letters, digits, '_', '.' and '-', and at least one");
-        services.promptCommands->setUserVariable(name, arguments[1]);
+        if (services.promptCommands != nullptr)
+            services.promptCommands->setUserVariable(name, arguments[1]);
+        else
+            services.setUserVariable(name, arguments[1]);
         return std::string {};
     }
 

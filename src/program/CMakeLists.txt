@@ -17,7 +17,8 @@ if(ENDO_USE_ISOLINE)
         System.hpp
     )
     target_include_directories(endo-program PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-program PUBLIC endo-library-compiler endo-codegen endo-frontend endo-runtime)
+    target_link_libraries(endo-program PUBLIC endo-library-compiler endo-codegen endo-frontend endo-runtime
+        PRIVATE endo-shell-common)
     if(CMAKE_CROSSCOMPILING)
         # The tool compiles only for the machine it runs on, so endo compiles the library when it needs it.
         set(embedded "${CMAKE_CURRENT_BINARY_DIR}/library.not_embedded.cpp")
