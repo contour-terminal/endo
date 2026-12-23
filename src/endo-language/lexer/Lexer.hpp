@@ -450,7 +450,7 @@ class Lexer
     [[nodiscard]] std::vector<CommentTrivia> const& comments() const noexcept { return _comments; }
 
   private:
-    [[nodiscard]] bool eof() const noexcept { return _currentChar == char32_t(-1); }
+    [[nodiscard]] bool eof() const noexcept { return _currentChar == static_cast<char32_t>(-1); }
 
     [[nodiscard]] char32_t currentChar() const noexcept { return _currentChar; }
 
