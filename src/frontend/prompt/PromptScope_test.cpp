@@ -8,6 +8,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -174,6 +175,28 @@ TEST_CASE("PromptScope: '$NAME' behind 'let export'", "[frontend][prompt][scope]
     CHECK_THAT(typed("echo $name"), ContainsSubstring("(call env \"name\")"));
 }
 
+TEST_CASE("PromptScope: names that only other shells have", "[frontend][prompt][scope][dropped]")
+{
+    auto sessions = Sessions {};
+    auto const errorsOf = [&](std::string_view text) {
+        auto diagnostics = Diagnostics { "" };
+        std::ignore = parseLine(std::string { text }, sessions.scope, diagnostics);
+        auto const all = diagnostics.all();
+        return messages({ all.begin(), all.end() });
+    };
+    for (auto const* const text:
+         { "umask 077", "alias a=b", "set -e", "type git", "ls | umask", "& umask 077" })
+    {
+        CAPTURE(text);
+        CHECK_THAT(errorsOf(text), ContainsSubstring("is a command of other shells"));
+    }
+    CHECK_THAT(errorsOf("kill $UID"), ContainsSubstring("only other shells set '$UID'"));
+    // A name of the user comes first.
+    sessions.add("session:1", "let umask (first: str) = first");
+    CHECK(errorsOf("umask \"077\"").empty());
+    CHECK_THAT(errorsOf("alias a=b"), ContainsSubstring("is a command of other shells"));
+}
+
 TEST_CASE("PromptScope: layers", "[frontend][prompt][scope]")
 {
     auto sessions = Sessions {};
@@ -294,9 +317,9 @@ TEST_CASE("PromptScope: what a name can be used for", "[frontend][prompt][scope]
              { .name = "Circle", .kind = WordKind::Function, .origin = WordOrigin::User },
              { .name = "Inner", .kind = WordKind::Module, .origin = WordOrigin::User },
              { .name = "Inner.f", .kind = WordKind::Function, .origin = WordOrigin::User },
-             { .name = "n.a", .kind = WordKind::Unknown, .origin = WordOrigin::User },
-             { .name = "Inner.g", .kind = WordKind::Unknown, .origin = WordOrigin::User },
-             { .name = "nothing", .kind = WordKind::Unknown, .origin = WordOrigin::User },
+             { .name = "n.a", .kind = WordKind::Unknown, .origin = WordOrigin::Nobody },
+             { .name = "Inner.g", .kind = WordKind::Unknown, .origin = WordOrigin::Nobody },
+             { .name = "nothing", .kind = WordKind::Unknown, .origin = WordOrigin::Nobody },
              { .name = "println", .kind = WordKind::Function, .origin = WordOrigin::Library },
              { .name = "ps", .kind = WordKind::UnitFunction, .origin = WordOrigin::Library },
              { .name = "File.readAll", .kind = WordKind::Function, .origin = WordOrigin::Library },
@@ -310,8 +333,7 @@ TEST_CASE("PromptScope: what a name can be used for", "[frontend][prompt][scope]
         CAPTURE(name);
         auto const meaning = sessions.scope.meaningOf(name);
         CHECK(meaning.kind == kind);
-        if (kind != WordKind::Unknown)
-            CHECK(meaning.origin == origin);
+        CHECK(meaning.origin == origin);
     }
     sessions.add("session:2", "let println x = x + 1");
     CHECK(sessions.scope.meaningOf("println").origin == WordOrigin::User);

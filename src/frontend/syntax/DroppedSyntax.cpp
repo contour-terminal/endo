@@ -188,12 +188,14 @@ namespace
         return std::string { shownCode(simpleName(text)) };
     }
 
-    /// `{ a; b; }`; `{ x = 1; y = 2 }` is a record.
+    /// `{ echo a; echo b; }`, with a built-in command in front; `{ x = 1; y = 2 }` is a record, and
+    /// `{ println "a"; x; }` a block.
     [[nodiscard]] bool isGroup(std::string_view text)
     {
         auto const inside = text.substr(1);
         auto const separator = findOutside(inside, [](std::string_view rest) { return rest.front() == ';'; });
         return startsWithBlank(inside) && separator < inside.size()
+               && findBuiltinCommand(wordOf(withoutBlanks(inside))) != nullptr
                && !inside.substr(0, separator).contains('=')
                && findOutside(
                       inside,
@@ -226,8 +228,18 @@ namespace
     [[nodiscard]] std::string appended(std::string_view text)
     {
         auto const name = simpleName(text);
-        auto const value = wordOf(text.substr(name.size() + 2));
-        return std::format("{}=${}{}", shownCode(name), shownCode(name), shownCode(value));
+        auto const behind = partOf(text.substr(name.size() + 2));
+        auto const value = behind.substr(
+            0, findOutside(behind, [](std::string_view rest) { return Blanks.contains(rest.front()); }));
+        // `$NAMEfoo` would be another variable.
+        auto const isTouched = !value.empty() && isNameByte(value.front());
+        auto const variable =
+            isTouched ? std::format("{{{}}}", shownCode(name)) : std::string { shownCode(name) };
+        auto const line = std::format("{}=${}{}", shownCode(name), variable, shownCode(value));
+        if (value.empty() || !std::ranges::all_of(value, isDigit))
+            return line;
+        return std::format(
+            "{}, or {} <- {} + {} for a value of Endo", line, shownCode(name), shownCode(name), value);
     }
 
     /// `name=(a b c)`
@@ -259,14 +271,14 @@ namespace
         return std::string { shownCode(simpleName(text.substr(1))) };
     }
 
-    /// `open-json file as Type`
+    /// `open-json file as Type`; `open-webui serve --x as y` is a program.
     [[nodiscard]] bool hasType(std::string_view text)
     {
-        return findInPart(text,
-                          [](std::string_view rest) {
-                              return Blanks.contains(rest.front()) && startsWithWord(rest.substr(1), "as");
-                          })
-               < partOf(text).size();
+        constexpr auto Readers = std::to_array<std::string_view>({ "open-csv", "open-json" });
+        return std::ranges::contains(Readers, wordOf(text))
+               && findInPart(text, [](std::string_view rest) {
+                      return Blanks.contains(rest.front()) && startsWithWord(rest.substr(1), "as");
+                  }) < partOf(text).size();
     }
 
     [[nodiscard]] std::string betweenBackticks(std::string_view text)
@@ -310,15 +322,15 @@ namespace
                      .hint = "write the command, then '||' and what to run if it fails" } },
         { .entry = { .start = "if ",
                      .message = "'; then' is not used",
-                     .hint = "write if … then …, without ';' and without 'fi'" },
+                     .hint = "write if … then & cmd, without ';' and without 'fi'" },
           .matches = hasThen },
         { .entry = { .start = "for ",
                      .message = "'; do' is not used",
-                     .hint = R"(write for x in ["a"; "b"] do …, without ';' and without 'done')" },
+                     .hint = R"(write for x in ["a"; "b"] do & cmd, without ';' and without 'done')" },
           .matches = hasDo },
         { .entry = { .start = "while ",
                      .message = "'; do' is not used",
-                     .hint = "write while … do …, without ';' and without 'done'" },
+                     .hint = "write while … do & cmd, without ';' and without 'done'" },
           .matches = hasDo },
         { .entry = { .start = "case ",
                      .message = "'case' is not a construct of Endo",
@@ -326,12 +338,12 @@ namespace
           .matches = hasIn },
         { .entry = { .start = "function ",
                      .message = "'function' is not a construct of Endo",
-                     .hint = "write let {} () = …" },
+                     .hint = "write let {} () = & cmd" },
           .matches = hasFunctionName,
           .subject = nameBehindFunction },
         { .entry = { .start = "",
                      .message = "'{}() { … }' does not define a function",
-                     .hint = "write let {} () = …" },
+                     .hint = "write let {} () = & cmd" },
           .matches = isShellFunction,
           .subject = leadingName },
         { .entry = { .start = "{",
