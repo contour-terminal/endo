@@ -306,6 +306,9 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
                                        node.arguments.size() == 1 ? "is" : "are"));
         return _unifier.any();
     }
+    if (constructor != nullptr && constructor->kind == TermKind::Ref
+        && !checkContent(type.range, arguments.front()))
+        return _unifier.any();
     if (constructor != nullptr)
         return _unifier.make(constructor->kind, std::move(arguments));
     if (auto const known = !isBuiltin ? std::nullopt : primitiveNamed(name->name))

@@ -57,7 +57,7 @@ class LocalNames
 
   private:
     std::unordered_map<std::string_view, std::vector<Target>> _locals; ///< By name, the innermost last.
-    std::vector<std::string_view> _names;                             ///< In the order of bind().
+    std::vector<std::string_view> _names;                              ///< In the order of bind().
     std::vector<std::size_t> _scopes; ///< The number of names in front of each open scope.
 };
 

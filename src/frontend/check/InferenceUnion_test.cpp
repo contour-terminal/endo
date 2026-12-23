@@ -164,3 +164,69 @@ TEST_CASE("Inference of unions: a limit is found through other types")
                             "let f (x: A) y = x == y"),
                ContainsSubstring("values of the type A cannot be compared"));
 }
+
+TEST_CASE("Inference of unions: a case can be written with its type or module")
+{
+    constexpr auto Declarations =
+        std::string_view { "module M =\n    type Inner =\n        | One of i64\n        | Two of i64 * str\n"
+                           "        | Three\n"
+                           "type One = | Only of i64\ntype Two = | Both of i64 * str\n" };
+    auto const sample = GENERATE(from_range(std::to_array<Sample>({
+        // match
+        { .source =
+              "let f s =\n    match s with\n    | M.One n -> n\n    | M.Two (n, _) -> n\n    | M.Three -> 0",
+          .expected = "M.Inner -> i64" },
+        { .source = "let f s =\n    match s with\n    | M.Inner.One n | M.Inner.Two (n, _) -> n\n    | "
+                    "M.Inner.Three -> 0",
+          .expected = "M.Inner -> i64" },
+        { .source = "let f s =\n    match s with\n    | One.Only n as all -> (n, all)",
+          .expected = "One -> (i64, One)" },
+        { .source = "let f s =\n    match s with\n    | [One.Only n] -> n\n    | One.Only n :: _ -> n\n    | "
+                    "_ -> 0",
+          .expected = "list<One> -> i64" },
+        // Parameters, let, lambdas and for
+        { .source = "let f (One.Only n) = n", .expected = "One -> i64" },
+        { .source = "let f (Two.Both (n, s)) = (s, n)", .expected = "Two -> (str, i64)" },
+        { .source = "let f x =\n    let (One.Only n) = x\n    n", .expected = "One -> i64" },
+        { .source = "let f x =\n    let (Two.Both (_, s)) = x\n    s", .expected = "Two -> str" },
+        { .source = "let f = fun (One.Only n) -> n", .expected = "One -> i64" },
+        { .source = "let f = fun (Two.Both (_, s)) -> s", .expected = "Two -> str" },
+        { .source = "let f xs =\n    for One.Only n in xs do\n        println (n + 1)",
+          .expected = "list<One> -> unit" },
+        { .source = "let f xs =\n    for Two.Both (n, _) in xs do\n        println (n + 1)",
+          .expected = "list<Two> -> unit" },
+        // try
+        { .source = "let f (r: result<i64, One>) = try r with | Error (One.Only n) -> n",
+          .expected = "result<i64, One> -> i64" },
+    })));
+    CAPTURE(sample.source);
+    CHECK(lastType(std::format("{}{}", Declarations, sample.source)) == sample.expected);
+}
+
+TEST_CASE("Inference of unions: errors in a case with its type")
+{
+    CHECK_THAT(typeErrorsIn("type T = | A of i64 * i64\nlet f (T.A x) = 1"),
+               ContainsSubstring("the case 'T.A' holds 2 values -> write T.A (a, b)"));
+    CHECK_THAT(typeErrorsIn("type T = | A of i64\nlet f (T.A) = 1"),
+               ContainsSubstring("the case 'T.A' holds a value -> write T.A _"));
+}
+
+TEST_CASE("Inference of unions: a definition in the type of a value parameter")
+{
+    // It adds a list of names with a tick while those around it are being read. How deep the second use is
+    // decides whether the lists move.
+    auto const declaration =
+        std::string { "type I<'n: bigint> = i64 where true\n"
+                      "type V<'a, 'n: I<(1 + (let x: bigint = 1 in x))>> = list<'a> where true\n" };
+    CHECK(typeErrorsIn(declaration + "let f (v: V<i64, 'k>) = 1").empty());
+    CHECK(typeErrorsIn(declaration
+                       + "let f () =\n    let g () =\n        let h (v: V<i64, 'k>) = 1\n        h\n    g")
+              .empty());
+}
+
+TEST_CASE("Inference of unions: a mistake in the type of a value parameter is reported once")
+{
+    CHECK(typeErrorsIn("type I<'n: bigint> = i64 where true\ntype V<'n: I<(1 == 1)>> = i64 where true\n"
+                       "let f (v: V<'k>) = 1")
+          == "2:15 expected bigint, got bool\n");
+}
