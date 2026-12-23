@@ -1,7 +1,7 @@
 ; The first check holds, and the second fails: its mark is named.
 ; expect: 2
 ; expect-failure: test.endo overflow @7:1-7:9
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

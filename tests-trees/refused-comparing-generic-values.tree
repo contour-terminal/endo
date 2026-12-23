@@ -1,6 +1,6 @@
 ; What the compiler does not accept.
 ; expect-compile-error: not supported yet: comparing values of a type variable @1:14-1:19
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 (var 0))
     (1 bool)

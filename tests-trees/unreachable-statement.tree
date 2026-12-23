@@ -1,6 +1,6 @@
 ; Nothing runs after a statement that fails.
 ; expect-failure: test.endo unreachable @1:1-1:9
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

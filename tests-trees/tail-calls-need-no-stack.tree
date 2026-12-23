@@ -1,6 +1,6 @@
 ; countdown n = n = 0 or countdown (n - 1)
 ; expect: true
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 bool)
