@@ -69,10 +69,9 @@ namespace
 
     [[nodiscard]] Touch touchOf(SourceRange const& range, SourcePosition position) noexcept
     {
-        auto const end = SourcePosition { .line = range.endLine, .column = range.endColumn };
-        if (position < SourcePosition { .line = range.line, .column = range.column } || position > end)
+        if (position < startOf(range) || position > endOf(range))
             return Touch::None;
-        return position == end ? Touch::End : Touch::Covered;
+        return position == endOf(range) ? Touch::End : Touch::Covered;
     }
 
     /// Finds the node at a place among those that stand side by side.
@@ -362,14 +361,14 @@ std::vector<NodeRef> Analysis::nodesAt(SourcePosition position) const
 NameAt const* Analysis::nameAt(SourcePosition position) const
 {
     auto const& names = _data->names.names;
-    auto const startOf = [](NameAt const& name) {
-        return SourcePosition { .line = name.range.line, .column = name.range.column };
+    auto const start = [](NameAt const& name) {
+        return startOf(name.range);
     };
     // Names do not overlap, so the last one that starts here or before is the only one that can count.
-    auto const behind = std::ranges::upper_bound(names, position, {}, startOf);
+    auto const behind = std::ranges::upper_bound(names, position, {}, start);
     if (behind == names.begin() || touchOf(std::prev(behind)->range, position) == Touch::None)
         return nullptr;
-    return &*std::ranges::lower_bound(names, startOf(*std::prev(behind)), {}, startOf);
+    return &*std::ranges::lower_bound(names, start(*std::prev(behind)), {}, start);
 }
 
 std::span<NameAt const> Analysis::names() const noexcept

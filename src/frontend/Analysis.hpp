@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -15,6 +14,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/KeptModules.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
@@ -37,15 +37,6 @@
 /// text has none either.
 namespace endo::frontend
 {
-
-/// A place between two characters: the one in front of the character with this line and column.
-struct SourcePosition
-{
-    uint32_t line = 1; ///< Counted from 1.
-    uint32_t column =
-        1; ///< Counted from 1, in code points; one past the last character is the end of a line.
-    auto operator<=>(SourcePosition const&) const = default;
-};
 
 /// A node of the syntax tree. The pointers are never null.
 using NodeRef =

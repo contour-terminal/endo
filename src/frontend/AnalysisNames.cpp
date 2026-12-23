@@ -52,16 +52,6 @@ namespace
         return count;
     }
 
-    [[nodiscard]] SourcePosition startOf(SourceRange const& range) noexcept
-    {
-        return { .line = range.line, .column = range.column };
-    }
-
-    [[nodiscard]] SourcePosition endOf(SourceRange const& range) noexcept
-    {
-        return { .line = range.endLine, .column = range.endColumn };
-    }
-
     [[nodiscard]] SourceRange rangeBetween(SourcePosition start, SourcePosition end) noexcept
     {
         end = std::max(start, end);
