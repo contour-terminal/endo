@@ -1,0 +1,23 @@
+; A check fails after the first definition. `getA` counts, since `a` has its value; `getB` does not. The message has no
+; file, as the command was typed.
+; expect-failure:  divisionByZero @6:1-6:9
+; expect-definitions: 0 1
+(tree 4 "" session "session:check"
+  (types
+    (0 i64)
+    (1 unit)
+    (2 (fun 1 0)))
+  (uses)
+  (value 0 "a" outlivesCommand (type 0) (generics))
+  (function 1 "getA" outlivesCommand (type 2) (arity 1) (generics) (params (0 "" 1)) (captures) (notChecked)
+    (topLevel 0 0 @1:1-1:9 (typeArgs)))
+  (value 2 "b" outlivesCommand (type 0) (generics))
+  (function 3 "getB" outlivesCommand (type 2) (arity 1) (generics) (params (0 "" 1)) (captures) (notChecked)
+    (topLevel 2 0 @2:1-2:9 (typeArgs)))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 1 @3:1-3:9
+      (int 5 0 @4:1-4:9))
+    (initTopLevel 2 1 @5:1-5:9
+      (arith mod 0 @6:1-6:9 (marks (0 divisionByZero))
+        (int 1 0 @7:1-7:9)
+        (int 0 0 @8:1-8:9)))))

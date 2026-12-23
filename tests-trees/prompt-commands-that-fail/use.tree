@@ -1,0 +1,16 @@
+; What was defined before the failure can be used.
+; expect: 5
+(tree 4 "" session "session:check-use"
+  (types
+    (0 i64)
+    (1 unit)
+    (2 (fun 1 0))
+    (3 (var 0))
+    (4 (fun 3 1)))
+  (uses
+    (builtin "println" (type 4) (arity 1) (generics ()))
+    (import "session:check" "getA" (type 2) (arity 1) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @1:1-1:9 (typeArgs 0)
+      (callDirect (import "session:check" "getA") 0 @2:1-2:9 (typeArgs)
+        (unit 1 @3:1-3:9)))))

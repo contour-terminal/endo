@@ -27,6 +27,9 @@ enum class EndingKind : uint8_t
     Exit = 2,      ///< It threw `exit`; the first result is the exit code.
     Cancelled = 3, ///< It threw `cancelled`, because of Ctrl-C.
     Foreign = 4,   ///< It threw an exception the runtime module does not define.
+    /// An `exitWith` left the top-level statements of a session; the first result is the exit code, and
+    /// `take_last_words` has the text.
+    Failed = 5,
 };
 
 /// The module number in a `failure` that the runtime module throws itself.

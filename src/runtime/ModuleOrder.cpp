@@ -14,7 +14,7 @@ namespace endo::runtime
 {
 
 std::expected<std::vector<std::size_t>, std::string> initialisationOrder(
-    std::span<codegen::CompiledModule const> modules)
+    std::span<codegen::CompiledModule const> modules, std::function<bool(std::string_view)> const& isLoaded)
 {
     /// How far a module is.
     enum class Progress : uint8_t
@@ -53,6 +53,9 @@ std::expected<std::vector<std::size_t>, std::string> initialisationOrder(
     auto progress = std::vector(modules.size(), Progress::Waiting);
     // Not recursive, so that the length of a chain of imports does not matter.
     auto visits = std::vector<Visit> {};
+    for (auto const position: positions)
+        if (isLoaded(modules[position].name))
+            progress[position] = Progress::Placed;
     auto const enter = [&](std::size_t module) {
         progress[module] = Progress::Entered;
         visits.push_back({ .module = module });
@@ -79,6 +82,8 @@ std::expected<std::vector<std::size_t>, std::string> initialisationOrder(
                 continue;
             }
             auto const& name = importer.imports[visit.next++];
+            if (isLoaded(name))
+                continue;
             auto const found = byName.find(name);
             if (found == byName.end())
                 return std::unexpected { std::format(

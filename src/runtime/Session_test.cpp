@@ -233,6 +233,9 @@ std::string text(std::expected<Ending, std::string> const& ending)
                                                  failure.range.endColumn);
                           },
                           [](RuntimeFailure const& failure) { return "failure: " + failure.message; },
+                          [](endo::runtime::Failed const& failed) {
+                              return std::format("failed {}: {}", failed.code, failed.message);
+                          },
                           [](Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](Cancelled const&) { return std::string { "cancelled" }; },
                           [](Abandoned const& abandoned) { return "abandoned: " + abandoned.reason; },

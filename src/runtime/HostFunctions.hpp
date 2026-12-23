@@ -56,9 +56,10 @@ struct HostServices
     std::string& complaint;     ///< Why a host function failed; see hostFailure().
     /// Describes a failed check by the number of its module and of its mark there: place and kind.
     std::function<std::string(int32_t module, int32_t mark)> const& describeFailure;
-    RuntimeCalls const& calls; ///< The functions to call back.
-    KeptFunctions& completers; ///< The functions that complete arguments, by command.
-    natives::Library* library; ///< The system; null if the session has none.
+    RuntimeCalls const& calls;      ///< The functions to call back.
+    KeptFunctions& completers;      ///< The functions that complete arguments, by command.
+    std::vector<uint32_t>& defined; ///< The top-level values that got their value in this run, by number.
+    natives::Library* library;      ///< The system; null if the session has none.
     /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
     /// none.
     std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> const& findCommand;
@@ -80,6 +81,7 @@ struct HostFunction
 /// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
 /// - `report_failure (module i32, mark i32)` prints a check that failed during cleanup to Stream::Error.
+/// - `defined (binding i32)` notes that a top-level value of a session got its value.
 /// - floatFunctions(), bigintFunctions() and commandFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();

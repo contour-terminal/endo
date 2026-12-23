@@ -7,6 +7,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -45,6 +46,15 @@ struct RuntimeFailure
     bool operator==(RuntimeFailure const&) const = default;
 };
 
+/// An `Error` or a `None` left the top-level statements of a session with a name. The command failed, and the
+/// shell goes on. In every other tree this is an Exited, and the program has printed the message.
+struct Failed
+{
+    int code;            ///< The exit code.
+    std::string message; ///< What a script would have printed, without the line end; can be empty.
+    bool operator==(Failed const&) const = default;
+};
+
 /// The program ended itself.
 struct Exited
 {
@@ -67,7 +77,7 @@ struct Abandoned
 };
 
 /// How a program ended.
-using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, Abandoned>;
+using Ending = std::variant<Completed, Failure, RuntimeFailure, Failed, Exited, Cancelled, Abandoned>;
 
 /// How a call of a kept function ended.
 /// @tparam Result What it returns.
@@ -153,12 +163,31 @@ class Session
     /// Later modules can import from this one if it has a name and its program ran to its end. If that ended
     /// in another way, the name stays free, so that the module can be run again once it is corrected.
     ///
+    /// That is different for a prompt command, a session with a name: later ones can import from it however
+    /// it ended, but only what definitions() lists. What outlives it stays open until close().
+    ///
     /// The session stays usable whatever happens. A host must not call this while a program runs.
     /// @param module The module. Its name must not be that of an earlier one, nor `runtime`, `host` or
     ///               `module`.
     /// @return How the program ended; or why it could not be run, or not be run properly. That is the fault
     ///         of the module or of the host, not of the user's program.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// Says which definitions of a prompt command count once it has ended: the exported values that got their
+    /// value, and the exported functions that can use only such values.
+    /// @return Their numbers in the tree given to run() last, in ascending order; empty if that was something
+    ///         else, or could not be run. Valid until the next program or call.
+    [[nodiscard]] std::span<typedtree::BindingId const> definitions() const noexcept;
+
+    /// @param name The name of a module or prompt command.
+    /// @return Whether later ones can import from it.
+    [[nodiscard]] bool isLoaded(std::string_view name) const;
+
+    /// Closes what outlives a prompt command, the last first. This is like running a program. The session
+    /// does not do it by itself, not even when it is destroyed.
+    /// @param name The name of the prompt command.
+    /// @return As run() does; Completed if nothing is open, also if this was called before.
+    [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.

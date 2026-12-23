@@ -398,6 +398,9 @@ std::string describe(runtime::Ending const& ending)
                                                  failure.range.line);
                           },
                           [](runtime::RuntimeFailure const& failure) { return failure.message; },
+                          [](runtime::Failed const& failed) {
+                              return std::format("failed {}: {}", failed.code, failed.message);
+                          },
                           [](runtime::Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
                           [](runtime::Abandoned const& abandoned) { return abandoned.reason; },
@@ -798,6 +801,10 @@ struct Expectations
     std::optional<int> exitCode; ///< `expect-exit`: the code the program ends itself with.
     std::optional<std::string> failure;   ///< `expect-failure`: file, kind of mark and range, or a message.
     std::optional<std::string> abandoned; ///< `expect-abandoned`: the reason, a trap.
+    std::optional<std::string> failed;    ///< `expect-failed`: exit code and message of a prompt command.
+    std::vector<uint32_t> definitions;    ///< `expect-definitions`: what counts after a prompt command.
+    std::string
+        closeBefore; ///< `close-before`: the prompt command whose resources are closed first; or empty.
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
     std::vector<runtime::CtrlC> interrupts;       ///< `interrupts`: what TestHost::reset() takes.
     std::optional<std::size_t> questions;         ///< `expect-questions`: how often it asks for Ctrl-C.
@@ -824,6 +831,13 @@ constexpr auto Directives = std::to_array<Directive>({
       .apply = [](Expectations& all, std::string const& text) { all.exitCode = wordsOf<int>(text).at(0); } },
     { .name = "expect-failure",
       .apply = [](Expectations& all, std::string const& text) { all.failure = text; } },
+    { .name = "expect-failed",
+      .apply = [](Expectations& all, std::string const& text) { all.failed = text; } },
+    { .name = "expect-definitions",
+      .apply = [](Expectations& all,
+                  std::string const& text) { all.definitions = wordsOf<uint32_t>(text); } },
+    { .name = "close-before",
+      .apply = [](Expectations& all, std::string const& text) { all.closeBefore = text; } },
     { .name = "expect-abandoned",
       .apply = [](Expectations& all, std::string const& text) { all.abandoned = text; } },
     { .name = "compiled-only",
@@ -949,6 +963,8 @@ void runTreeFiles(fs::path const& path)
             auto const& expected = expectations[position];
             INFO(setup.name << ": " << module.file);
             machine.reset(expected.interrupts);
+            if (!expected.closeBefore.empty())
+                CHECK(machine.session->close(expected.closeBefore) == runtime::Ending { Completed {} });
             auto const ending = machine.runWithCommands(module);
             INFO((ending ? describe(*ending) : ending.error()));
             CHECK((ending ? std::string {} : ending.error()) == expected.refusal);
@@ -968,6 +984,14 @@ void runTreeFiles(fs::path const& path)
             if (auto const* const stopped = std::get_if<runtime::Abandoned>(&*ending))
                 abandoned = stopped->reason;
             CHECK(abandoned == expected.abandoned);
+            auto failed = std::optional<std::string> {};
+            if (auto const* const left = std::get_if<runtime::Failed>(&*ending))
+                failed = std::format("{} {}", left->code, left->message);
+            CHECK(failed == expected.failed);
+            CHECK((machine.session->definitions()
+                   | std::views::transform([](BindingId id) { return std::to_underlying(id); })
+                   | std::ranges::to<std::vector>())
+                  == expected.definitions);
             auto exitCode = std::optional<int> {};
             if (auto const* const exited = std::get_if<runtime::Exited>(&*ending))
                 exitCode = exited->code;
@@ -975,7 +999,8 @@ void runTreeFiles(fs::path const& path)
             auto const isCancelled = std::holds_alternative<runtime::Cancelled>(*ending);
             CHECK(isCancelled == (expected.cancellation == Cancellation::Yes));
             CHECK(std::holds_alternative<Completed>(*ending)
-                  == (!expected.failure && !expected.abandoned && !exitCode && !isCancelled));
+                  == (!expected.failure && !expected.abandoned && !expected.failed && !exitCode
+                      && !isCancelled));
             if (expected.questions)
                 CHECK(machine.host.questions == *expected.questions);
         }
@@ -1148,6 +1173,12 @@ TEST_CASE("Trees.initialisation_order")
     other.file = "other/A.endo";
     CHECK(names({ module("", {}), module("", {}), module("A", {}), other })
           == "there are two modules named 'A': 'A.endo' and 'other/A.endo'");
+
+    // What the session has already is left out, given or not.
+    auto const later = std::array { module("C", { "D" }), module("A", { "B", "C" }) };
+    auto const order = runtime::initialisationOrder(
+        later, [](std::string_view name) { return name == "B" || name == "C" || name == "D"; });
+    CHECK(order == std::vector<std::size_t> { 1 });
 }
 
 TEST_CASE("Trees.a_hundred_modules")

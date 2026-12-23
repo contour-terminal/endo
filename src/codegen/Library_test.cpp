@@ -420,6 +420,9 @@ std::string text(std::expected<runtime::Ending, std::string> const& ending)
                           [](runtime::Completed const&) { return std::string { "completed" }; },
                           [](runtime::Failure const& it) { return std::string { toString(it.kind) }; },
                           [](runtime::RuntimeFailure const& it) { return it.message; },
+                          [](runtime::Failed const& failed) {
+                              return std::format("failed {}: {}", failed.code, failed.message);
+                          },
                           [](runtime::Exited const& it) { return std::format("exit {}", it.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
                           [](runtime::Abandoned const& it) { return it.reason; },

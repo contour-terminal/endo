@@ -190,6 +190,11 @@ namespace
                                   std::println(stderr, "{}: check failed: {}", file, failure.message);
                                   return EXIT_FAILURE;
                               },
+                              [&](runtime::Failed const& failed) {
+                                  if (!failed.message.empty())
+                                      std::println(stderr, "{}", failed.message);
+                                  return failed.code;
+                              },
                               [](runtime::Exited const& exited) { return exited.code; },
                               [](runtime::Cancelled const&) { return CancelledExitCode; },
                               [&](runtime::Abandoned const& abandoned) {

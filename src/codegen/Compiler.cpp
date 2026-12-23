@@ -34,16 +34,6 @@ namespace endo::codegen
 
 namespace
 {
-    /// The name of the module that the file @p fileName declares: without directories and `.endo`.
-    std::string moduleNameOf(std::string_view fileName)
-    {
-        fileName.remove_prefix(fileName.find_last_of("/\\") + 1);
-        constexpr auto Extension = std::string_view { ".endo" };
-        if (fileName.ends_with(Extension))
-            fileName.remove_suffix(Extension.size());
-        return std::string { fileName };
-    }
-
     /// A top-level function whose body is still to be written.
     struct PendingFunction
     {
@@ -168,20 +158,34 @@ namespace
         });
     }
 
-    /// Writes the function that runs the top-level statements.
-    Lowered defineMain(ModuleContext& module)
+    /// Whether what @p resource closes stays open when the program has ended.
+    bool outlivesProgram(typedtree::Tree const& tree, typedtree::BindingCleanup const& resource)
     {
-        auto const& main = module.tree().main();
+        return !tree.sessionName().empty() && tree.binding(resource.binding).outlivesCommand;
+    }
+
+    /// Writes a function without parameters that runs top-level statements and closes top-level values.
+    /// @param module The module under construction.
+    /// @param name What to export it as.
+    /// @param statements The statements.
+    /// @param cleanup What to close, in the order of binding.
+    Lowered defineProgram(ModuleContext& module,
+                          std::string_view name,
+                          std::span<typedtree::ExprId const> statements,
+                          std::span<typedtree::BindingCleanup const> cleanup)
+    {
         auto& builder = module.builder();
-        auto& code = builder.addFunction(module.runtimeType("program"), "main");
-        builder.exportAs("main", code.ref());
-        if (!main.statements.empty())
-            code.at(module.tree().expr(main.statements.back()).range);
+        auto& code = builder.addFunction(module.runtimeType("program"), name);
+        builder.exportAs(name, code.ref());
+        // Without statements there is nothing to close either: a value gets its value in one of them.
+        auto const& all = module.tree().main().statements;
+        auto const range = all.empty() ? typedtree::SourceRange {} : module.tree().expr(all.back()).range;
+        code.at(range);
         auto lowering = Lowering { module, code, Representation {}, BodyKind::Main };
         // A value can get its value deep in a statement, so each scope starts at the first one and asks at
         // its end whether there is something to close. The last value is closed first.
-        auto body = std::function<Lowered()> { [&] { return lowering.lowerAll(main.statements); } };
-        for (auto const& resource: main.cleanup | std::views::reverse)
+        auto body = std::function<Lowered()> { [&] { return lowering.lowerAll(statements); } };
+        for (auto const& resource: cleanup | std::views::reverse)
             body = [&, inner = std::move(body)] {
                 return lowering.exits().withCleanup(
                     Representation {},
@@ -192,13 +196,28 @@ namespace
                                                    resource.close,
                                                    typedtree::TopLevelExpr { .target = { resource.binding },
                                                                              .typeArguments = {} },
-                                                   module.tree().expr(main.statements.back()).range);
+                                                   range);
                           },
                       .pushIsNeeded = [&] { module.value(resource.binding).readIsSet(code); } });
             };
         return body().transform([&] {
             if (code.ranges().empty())
                 code.leaveEmpty();
+        });
+    }
+
+    /// Writes the function that runs the top-level statements, and for a session the one that closes what
+    /// outlives it.
+    Lowered defineMain(ModuleContext& module)
+    {
+        auto const& tree = module.tree();
+        auto const& main = tree.main();
+        auto atTheEnd = std::vector<typedtree::BindingCleanup> {};
+        auto later = std::vector<typedtree::BindingCleanup> {};
+        for (auto const& resource: main.cleanup)
+            (outlivesProgram(tree, resource) ? later : atTheEnd).push_back(resource);
+        return defineProgram(module, "main", main.statements, atTheEnd).and_then([&] {
+            return later.empty() ? Lowered {} : defineProgram(module, SessionCleanupName, {}, later);
         });
     }
 
@@ -242,16 +261,18 @@ namespace
     /// Exports what other modules can import.
     Lowered exportBindings(ModuleContext& module)
     {
-        auto names = std::set<std::string_view> {};
-        for (auto const& [index, binding]: std::views::enumerate(module.tree().bindings()))
+        auto const names = typedtree::exportNamesOf(module.tree());
+        auto seen = std::set<std::string_view> {};
+        for (auto const& [index, name]: std::views::enumerate(names))
         {
+            if (!name)
+                continue;
             auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
             // The tree's document does not say which of them another module would get.
-            if (!binding.isPrivate && !names.insert(binding.name).second)
-                return notSupported(
-                    std::format("a module that exports two bindings named '{}'", binding.name),
-                    placeOf(module.tree(), id));
-            if (auto exported = exportBinding(module, id); !exported)
+            if (!seen.insert(*name).second)
+                return notSupported(std::format("a module that exports two bindings named '{}'", *name),
+                                    placeOf(module.tree(), id));
+            if (auto exported = exportBinding(module, id, *name); !exported)
                 return exported;
         }
         return {};
@@ -289,20 +310,35 @@ namespace
         for (auto const& function: pending)
             if (auto defined = defineFunction(module, function); !defined)
                 return defined;
-        if (tree.kind() == typedtree::FileKind::Module)
-            if (auto exported = exportBindings(module); !exported)
-                return exported;
+        if (auto exported = exportBindings(module); !exported)
+            return exported;
         return defineMain(module);
+    }
+
+    /// What only a session with a name has; nothing for every other tree.
+    std::optional<SessionParts> sessionPartsOf(typedtree::Tree const& tree)
+    {
+        if (tree.sessionName().empty())
+            return std::nullopt;
+        auto const names = typedtree::exportNamesOf(tree);
+        auto parts = SessionParts {};
+        for (auto const& [binding, name]: std::views::zip(tree.bindings(), names))
+            parts.bindings.push_back({ .kind = std::holds_alternative<typedtree::Value>(binding.definition)
+                                                   ? SessionBinding::Kind::Value
+                                                   : SessionBinding::Kind::Function,
+                                       .isExported = name.has_value() });
+        parts.hasCleanup = std::ranges::any_of(
+            tree.main().cleanup, [&](auto const& resource) { return outlivesProgram(tree, resource); });
+        return parts;
     }
 
     /// Assembles the module and what the session needs to know about it.
     CompiledModule assemble(typedtree::Tree const& tree,
-                            std::string name,
                             ModuleBuilder& builder,
                             std::vector<CommandDescription> commands)
     {
         auto compiled = CompiledModule {
-            .name = std::move(name),
+            .name = std::string { tree.moduleName() },
             .file = tree.fileName(),
             .imports = tree.usedModules() | std::ranges::to<std::vector>(),
             .bytes = wasm::encodeModule(builder.finish()),
@@ -310,6 +346,7 @@ namespace
             .localNames = {},
             .marks = tree.marks() | std::ranges::to<std::vector>(),
             .commands = std::move(commands),
+            .session = sessionPartsOf(tree),
         };
         for (auto const& function: builder.functions())
         {
@@ -368,12 +405,10 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
         auto const& types = runtimeTypes();
         if (!types)
             return defect(types.error());
-        auto name =
-            tree.kind() == typedtree::FileKind::Module ? moduleNameOf(tree.fileName()) : std::string {};
-        auto builder = ModuleBuilder { name.empty() ? tree.fileName() : name };
+        auto const name = tree.moduleName();
+        auto builder = ModuleBuilder { name.empty() ? std::string_view { tree.fileName() } : name };
         auto module = ModuleContext { tree, proofs, *types, builder };
-        return define(module).transform(
-            [&] { return assemble(tree, std::move(name), builder, module.takeCommands()); });
+        return define(module).transform([&] { return assemble(tree, builder, module.takeCommands()); });
     }
     catch (std::bad_alloc const&)
     {

@@ -17,7 +17,8 @@
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
 ;;   An `exitWith` leaves `main`:  `leaving_main` with its value, or `leaving_main_from` for an `Error` with
 ;;                                 the built-in record; then for each cleanup the same as if the body
-;;                                 had ended normally, and last `leave_main`.
+;;                                 had ended normally, and last `leave_main`, or `leave_session` in a
+;;                                 session, whose shell goes on.
 ;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
 ;;                                 exception is thrown on.
@@ -237,6 +238,8 @@
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
   (tag $exit (export "exit") (param i32))
+  ;; An `exitWith` left the top-level statements of a session. The exit code.
+  (tag $failed (param i32))
   ;; The program was stopped by Ctrl-C. Generated code never throws it anew. A host function that calls back
   ;; does so with callBack() in ../HostFunctions.hpp, which lets this exception pass.
   (tag $cancelled (export "cancelled"))
@@ -371,6 +374,12 @@
     (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
   (func (export "leave_main") (throw $exit (global.get $last_code)))
+  ;; The same for a session. The text is not printed: `take_last_words` gives it to the host.
+  (func (export "leave_session") (throw $failed (global.get $last_code)))
+  ;; For the host, after `enter` said that the program failed: the text, with a line feed at its end, or null.
+  (func (export "take_last_words") (result (ref null $string))
+    (global.get $last_words)
+    (global.set $last_words (ref.null $string)))
 
   ;; The built-in exit.
   (func (export "exit_with") (param $code i64) (result eqref)
@@ -2262,6 +2271,7 @@
   ;;   2 Exit        exit code       0
   ;;   3 Cancelled   0               0
   ;;   4 Foreign     0               0             an exception this module does not define
+  ;;   5 Failed      exit code       0             see `leave_session` and `take_last_words`
   ;;
   ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
   ;;
@@ -2282,7 +2292,8 @@
     (local.set $second)
     (local.set $first)
     (local.set $ending)
-    (if (i32.eqz (i32.or (global.get $cleaning) (ref.is_null (global.get $last_words))))
+    (if (i32.eqz (i32.or (i32.eq (local.get $ending) (i32.const 5))
+                         (i32.or (global.get $cleaning) (ref.is_null (global.get $last_words)))))
       (then
         (call $write (i32.const 1) (ref.as_non_null (global.get $last_words)))
         (global.set $last_words (ref.null $string))))
@@ -2293,18 +2304,21 @@
     (local $first i32) (local $second i32)
     (block $on_foreign
       (block $on_cancelled
-        (block $on_exit (result i32)
-          (block $on_failure (result i32 i32)
-            (try_table
-              (catch $failure $on_failure) (catch $exit $on_exit) (catch $cancelled $on_cancelled)
-              (catch_all $on_foreign)
-              (call_ref $program (local.get $program)))
-            (return (i32.const 0) (i32.const 0) (i32.const 0)))
-          (local.set $second)
+        (block $on_failed (result i32)
+          (block $on_exit (result i32)
+            (block $on_failure (result i32 i32)
+              (try_table
+                (catch $failure $on_failure) (catch $exit $on_exit) (catch $cancelled $on_cancelled)
+                (catch $failed $on_failed) (catch_all $on_foreign)
+                (call_ref $program (local.get $program)))
+              (return (i32.const 0) (i32.const 0) (i32.const 0)))
+            (local.set $second)
+            (local.set $first)
+            (return (i32.const 1) (local.get $first) (local.get $second)))
           (local.set $first)
-          (return (i32.const 1) (local.get $first) (local.get $second)))
+          (return (i32.const 2) (local.get $first) (i32.const 0)))
         (local.set $first)
-        (return (i32.const 2) (local.get $first) (i32.const 0)))
+        (return (i32.const 5) (local.get $first) (i32.const 0)))
       (return (i32.const 3) (i32.const 0) (i32.const 0)))
     (i32.const 4) (i32.const 0) (i32.const 0))
 

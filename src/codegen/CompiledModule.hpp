@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <typedtree/Tree.hpp>
@@ -63,10 +64,36 @@ struct CommandDescription
     std::vector<StageDescription> stages; ///< One or more stages.
 };
 
+/// A top-level binding of a session, as far as it matters to what counts once the session has ended.
+struct SessionBinding
+{
+    /// What the binding is.
+    enum class Kind : uint8_t
+    {
+        Value,    ///< Counts if it got its value.
+        Function, ///< Counts if every value before it got its value.
+    };
+
+    Kind kind {};            ///< What it is.
+    bool isExported = false; ///< Whether later sessions can import it.
+};
+
+/// The name that a module exports the function as that closes what outlives its session. No name in the
+/// source has a `#`.
+inline constexpr auto SessionCleanupName = std::string_view { "main#cleanup" };
+
+/// What only a session with a name has: one that later sessions can import from.
+struct SessionParts
+{
+    std::vector<SessionBinding> bindings; ///< By number.
+    /// Whether the module exports a function that closes what outlives the session, as SessionCleanupName.
+    bool hasCleanup = false;
+};
+
 /// A file, or a command typed at the prompt, as a WebAssembly module.
 struct CompiledModule
 {
-    std::string name;                         ///< The module's name; empty for a script and a prompt command.
+    std::string name;                         ///< The name to import it by; empty for a script.
     std::string file;                         ///< The file name, for messages.
     std::vector<std::string> imports;         ///< The modules it imports, in the order of its import lines.
     std::vector<std::byte> bytes;             ///< The module.
@@ -74,6 +101,7 @@ struct CompiledModule
     std::vector<LocalName> localNames;        ///< Invented locals are left out.
     std::vector<typedtree::Mark> marks;       ///< By number, for failure messages.
     std::vector<CommandDescription> commands; ///< By the number that a program runs them with.
+    std::optional<SessionParts> session;      ///< Nothing for all but a session with a name.
 };
 
 /// Why a tree was not compiled.

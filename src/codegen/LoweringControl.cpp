@@ -2,8 +2,10 @@
 #include <core/Overloaded.hpp>
 
 #include <array>
+#include <cstdint>
 #include <expected>
 #include <span>
+#include <utility>
 #include <variant>
 
 #include <codegen/Linking.hpp>
@@ -56,7 +58,14 @@ namespace
 
     Lowered lowerInitTopLevel(Lowering& lowering, Expr const& expr, InitTopLevelExpr const& init)
     {
-        return writeChild(lowering, expr, lowering.module().value(init.binding));
+        auto& module = lowering.module();
+        return writeChild(lowering, expr, module.value(init.binding)).transform([&] {
+            // Whoever runs a session has to know which of its definitions count, also if it fails later.
+            if (module.tree().sessionName().empty())
+                return;
+            lowering.code().constI32(static_cast<int32_t>(std::to_underlying(init.binding)));
+            lowering.call(module.hostFunction("defined", { .params = { wasm::I32 }, .results = {} }));
+        });
     }
 
     Lowered lowerAssign(Lowering& lowering, Expr const& expr, AssignExpr const& assign)

@@ -1,0 +1,8 @@
+; Before this command the first one is closed: in reverse order, and only what has its value.
+; expect: close second
+; expect: close first
+; close-before: session:open
+(tree 4 "" session "session:open-after-1"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

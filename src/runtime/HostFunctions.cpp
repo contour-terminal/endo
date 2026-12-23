@@ -60,6 +60,14 @@ namespace
             });
     }
 
+    /// The host function `defined`.
+    std::shared_ptr<api::IHostFunction> makeDefined(HostServices services)
+    {
+        return api::makeTypedHostFunction<void(int32_t)>([services](int32_t binding) noexcept {
+            services.defined.push_back(static_cast<uint32_t>(binding));
+        });
+    }
+
     /// See makeCollecting().
     class CollectingHostFunction final: public api::IHostFunction
     {
@@ -126,6 +134,11 @@ std::vector<HostFunction> hostFunctions()
             .name = "report_failure",
             .type = api::FuncType { .params = { I32, I32 }, .results = {} },
             .make = makeReportFailure,
+        },
+        HostFunction {
+            .name = "defined",
+            .type = api::FuncType { .params = { I32 }, .results = {} },
+            .make = makeDefined,
         },
     };
     functions.append_range(floatFunctions());
