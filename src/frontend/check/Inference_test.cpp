@@ -198,8 +198,7 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
       .message = "a number is needed here, but 'a can be any type" },
     { .source = "let f (xs: list<'a>) = sum xs",
       .message = "-> write a number type in its place, as in (x: i64)" },
-    { .source = "let x = str 1",
-      .message = "'str' is a type, not a function -> convert a value with 'toText'" },
+    { .source = "let x = str 1", .message = "'str' is a type, not a function -> convert a value with 'toText'" },
     { .source = "let xs = [0.5..1.5]", .message = "expected" },
     { .source = "let xs = ['a'..'b'..'c']", .message = "expected i64, got str" },
     { .source = "let xs = [1..true..5]", .message = "1:14 expected i64, got bool" },
@@ -209,6 +208,8 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let x: i8 = -129",
       .message = "-> write a number closer to 0, or a type that is large enough" },
     { .source = "let f (a: u8) (b: i64) = a + b", .message = "convert one side, as in 'i64 n'" },
+    { .source = "let f (n: i64) = n / 0.5", .message = "convert one side, as in 'f64 n'" },
+    { .source = "let f (n: bigint) = 0.5 * n", .message = "convert one side, as in 'f64 n'" },
     { .source = "let f (a: i64) (b: bigint) = a + b", .message = "convert one side, as in 'bigint n'" },
     { .source = "let f (a: f32) (b: f64) = a + b", .message = "convert one side, as in 'f64 n'" },
     // Functions

@@ -78,11 +78,11 @@ bool Inferrer::isGeneric(syntax::Let const& let, syntax::Binding const& binding)
 
 void Inferrer::notRecursive(syntax::Pattern const& pattern)
 {
-    auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node);
-    _errors.report(pattern.range,
-                   name == nullptr ? std::string { "this is not a function" }
-                                   : std::format("'{}' is not a function", name->name),
-                   "define it before the 'let rec'");
+    // The parser reports any other pattern.
+    if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node))
+        _errors.report(pattern.range,
+                       std::format("'{}' is not a function", name->name),
+                       "define it before the 'let rec'");
 }
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Let const& let)
