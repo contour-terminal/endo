@@ -151,21 +151,21 @@ class PromptLines
 
     /// Reads and runs a typed line.
     /// @param source The line, or several that belong together.
-    [[nodiscard]] Result runLine(std::string source);
+    [[nodiscard]] Result runLine(std::string const& source);
 
     /// Reads and runs a session file. One that is incomplete is shown as faulty.
     /// @param source Its text.
     /// @param path The file.
     /// @param kind What kind of file it is.
     /// @param layer What its definitions belong to.
-    [[nodiscard]] Result runFile(std::string source,
+    [[nodiscard]] Result runFile(std::string const& source,
                                  std::filesystem::path const& path,
                                  frontend::SessionFile kind,
                                  frontend::Layer layer);
 
     /// Shows what is wrong with a line that stays incomplete, and sets `$?` to 1.
     /// @param source The line.
-    void refuseIncomplete(std::string source);
+    void refuseIncomplete(std::string const& source);
 
   private:
     /// Whether Incomplete is for the caller or a mistake.

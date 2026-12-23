@@ -94,13 +94,13 @@ std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd)
     return std::make_unique<FrontEndTrees>(frontEnd);
 }
 
-PromptLines::Result PromptLines::runLine(std::string source)
+PromptLines::Result PromptLines::runLine(std::string const& source)
 {
     auto const input = _trees->readLine(source, folder());
     return run(*input, source, Ending::CanFollow);
 }
 
-PromptLines::Result PromptLines::runFile(std::string source,
+PromptLines::Result PromptLines::runFile(std::string const& source,
                                          std::filesystem::path const& path,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
@@ -109,7 +109,7 @@ PromptLines::Result PromptLines::runFile(std::string source,
     return run(*input, source, Ending::IsMissing);
 }
 
-void PromptLines::refuseIncomplete(std::string source)
+void PromptLines::refuseIncomplete(std::string const& source)
 {
     auto const input = _trees->readLine(source, folder());
     show(input->diagnostics(), source);
@@ -170,7 +170,10 @@ void PromptLines::show(Outcome const& outcome)
     if (outcome.message.empty())
         return;
     if (!outcome.place)
-        return _messages->show(outcome.message);
+    {
+        _messages->show(outcome.message);
+        return;
+    }
     auto const& place = *outcome.place;
     auto const source = _trees->sourceOf(place.session);
     _messages->show({ .severity = frontend::Severity::Error,
