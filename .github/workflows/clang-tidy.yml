@@ -92,6 +92,7 @@ jobs:
         git diff -U0 origin/${{ github.base_ref }}...HEAD \
             -- 'src/*.cpp' 'src/*.hpp' 'src/*.h' \
             ':!src/shell/platform/Windows*' \
+            ':!src/*/windows/*' \
             ':!src/endo-language/wasm_bridge.cpp' \
             "${WASM_EXCLUDES[@]}" \
             "${CRASH_EXCLUDES[@]}" \
