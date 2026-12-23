@@ -1,0 +1,11 @@
+; What the compiler does not accept.
+; expect-compile-error: not supported yet: values of type option @1:1-1:9
+(tree 1 "test.endo" script
+  (types
+    (0 i64)
+    (1 (option 0))
+    (2 (fun 1 0)))
+  (uses)
+  (function 0 "f" (type 2) (arity 1) (generics) (params (0 "x" 1)) (captures) (notChecked)
+    (int 1 0 @1:1-1:9))
+  (main (notChecked) (cleanup)))

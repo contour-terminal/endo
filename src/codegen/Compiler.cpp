@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <exception>
+#include <format>
+#include <new>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <codegen/Compiler.hpp>
+#include <codegen/Lowering.hpp>
+#include <codegen/ModuleBuilder.hpp>
+#include <codegen/Representation.hpp>
+#include <codegen/RuntimeTypes.hpp>
+#include <isoline/binary/Encoder.hpp>
+#include <runtime/RuntimeModule.hpp>
+#include <typedtree/Validator.hpp>
+
+namespace endo::codegen
+{
+
+using typedtree::ClauseKind;
+
+namespace
+{
+    /// The words for clauses in the source, by ClauseKind.
+    constexpr auto ClauseNames = std::to_array<std::string_view>(
+        { "requires", "ensures", "where", "decreases", "invariant", "assert", "assume" });
+    static_assert(ClauseNames.size() == std::to_underlying(ClauseKind::Assume) + 1);
+
+    /// Refuses a function or file if checks of @p clauses are missing from the tree.
+    /// @param what The function or file, for the message.
+    /// @param clauses The clauses.
+    /// @param range The place of the function, if there is one.
+    Lowered requireChecked(std::string_view what,
+                           std::span<ClauseKind const> clauses,
+                           std::optional<typedtree::SourceRange> range)
+    {
+        if (clauses.empty())
+            return {};
+        auto names = std::string {};
+        for (auto const clause: clauses)
+            names +=
+                std::format("{}{}", names.empty() ? "" : ", ", ClauseNames.at(std::to_underlying(clause)));
+        return std::unexpected { CompileError {
+            .message = std::format("{} has clauses that are not checked yet: {}", what, names),
+            .range = range } };
+    }
+
+    /// The name of the module that the file @p fileName declares: without directories and `.endo`.
+    std::string moduleNameOf(std::string_view fileName)
+    {
+        fileName.remove_prefix(fileName.find_last_of("/\\") + 1);
+        constexpr auto Extension = std::string_view { ".endo" };
+        if (fileName.ends_with(Extension))
+            fileName.remove_suffix(Extension.size());
+        return std::string { fileName };
+    }
+
+    /// A top-level function whose body is still to be written.
+    struct PendingFunction
+    {
+        typedtree::Function const* source; ///< The function in the tree.
+        CallTarget target;                 ///< The function in the module.
+        FunctionBuilder* code;             ///< Its body.
+    };
+
+    /// The WebAssembly type of a function.
+    wasm::FuncType signatureOf(std::span<Representation const> parameters, Representation const& result)
+    {
+        auto signature = wasm::FuncType {};
+        for (auto const& parameter: parameters)
+            if (parameter.layout != Layout::Nothing)
+                signature.params.push_back(parameter.value);
+        if (result.layout != Layout::Nothing)
+            signature.results.push_back(result.value);
+        return signature;
+    }
+
+    /// Adds a top-level function to the module, without a body.
+    std::expected<PendingFunction, CompileError> declareFunction(ModuleContext& module,
+                                                                 typedtree::BindingId id,
+                                                                 typedtree::Function const& function)
+    {
+        auto const& tree = module.tree();
+        auto const& body = tree.expr(function.body);
+        auto const& name = tree.binding(id).name;
+        if (auto checked =
+                requireChecked(std::format("the function '{}'", name), function.notChecked, body.range);
+            !checked)
+            return std::unexpected { std::move(checked).error() };
+
+        auto const at = [&](CompileError error) {
+            error.range = body.range;
+            return error;
+        };
+        auto parameters = std::vector<Representation> {};
+        for (auto const& param: function.params)
+        {
+            auto representation = representationOf(module, param.type);
+            if (!representation)
+                return std::unexpected { at(std::move(representation).error()) };
+            parameters.push_back(*representation);
+        }
+        return representationOf(module, body.type).transform_error(at).transform([&](auto const& result) {
+            auto& builder = module.builder();
+            auto& code = builder.addFunction(builder.internType(signatureOf(parameters, result)), name);
+            auto target = CallTarget {
+                .function = code.ref(),
+                .parameters = std::move(parameters),
+                .result = result,
+            };
+            module.declare(id, target);
+            return PendingFunction { .source = &function, .target = std::move(target), .code = &code };
+        });
+    }
+
+    /// Writes the body of a top-level function.
+    Lowered defineFunction(ModuleContext& module, PendingFunction const& pending)
+    {
+        auto& code = *pending.code;
+        auto lowering = Lowering { module, code, pending.target.result };
+        auto position = uint32_t { 0 };
+        for (auto const& [param, representation]:
+             std::views::zip(pending.source->params, pending.target.parameters))
+        {
+            auto place = LocalStorage::Place {};
+            if (representation.layout != Layout::Nothing)
+            {
+                auto const parameter = code.parameter(position++);
+                code.setName(parameter, param.name);
+                place = parameter;
+            }
+            lowering.bind(param.local, LocalStorage { place, representation });
+        }
+        code.at(module.tree().expr(pending.source->body).range);
+        return lowering.lower(pending.source->body).transform([&] {
+            if (code.ranges().empty())
+                code.leaveEmpty();
+        });
+    }
+
+    /// Writes the function that runs the top-level statements.
+    Lowered defineMain(ModuleContext& module)
+    {
+        auto const& main = module.tree().main();
+        if (!main.cleanup.empty())
+            return notSupported("cleanup of top-level values");
+        auto& builder = module.builder();
+        auto& code = builder.addFunction(module.runtimeType("program"), "main");
+        builder.exportAs("main", code.ref());
+        if (!main.statements.empty())
+            code.at(module.tree().expr(main.statements.back()).range);
+        return Lowering { module, code, Representation {} }.lowerAll(main.statements).transform([&] {
+            if (code.ranges().empty())
+                code.leaveEmpty();
+        });
+    }
+
+    /// Writes all functions of the module.
+    Lowered define(ModuleContext& module)
+    {
+        auto const& tree = module.tree();
+        if (auto checked = requireChecked("the top level of the file", tree.main().notChecked, std::nullopt);
+            !checked)
+            return checked;
+
+        // All are declared first, as those of a group call each other.
+        auto pending = std::vector<PendingFunction> {};
+        for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+            if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
+            {
+                auto declared =
+                    declareFunction(module, typedtree::BindingId { static_cast<uint32_t>(index) }, *function);
+                if (!declared)
+                    return std::unexpected { std::move(declared).error() };
+                pending.push_back(*std::move(declared));
+            }
+        for (auto const& function: pending)
+            if (auto defined = defineFunction(module, function); !defined)
+                return defined;
+        return defineMain(module);
+    }
+
+    /// Assembles the module and what the session needs to know about it.
+    CompiledModule assemble(typedtree::Tree const& tree, std::string name, ModuleBuilder& builder)
+    {
+        auto compiled = CompiledModule {
+            .name = std::move(name),
+            .file = tree.fileName(),
+            .bytes = wasm::encodeModule(builder.finish()),
+            .positions = {},
+            .localNames = {},
+            .marks = tree.marks() | std::ranges::to<std::vector>(),
+        };
+        for (auto const& function: builder.functions())
+        {
+            auto const index = builder.indexOf(function.ref());
+            for (auto const& [instruction, range]: std::views::enumerate(function.ranges()))
+                compiled.positions.push_back(
+                    { .function = index, .instruction = static_cast<uint32_t>(instruction), .range = range });
+            for (auto& local: function.localNames())
+                compiled.localNames.push_back(
+                    { .function = index, .local = local.index, .name = std::move(local.name) });
+        }
+        return compiled;
+    }
+
+    /// The types of the runtime module, which is the same for every compilation.
+    std::expected<RuntimeTypes, std::string> const& runtimeTypes()
+    {
+        static auto const types = RuntimeTypes::read(runtime::runtimeModule());
+        return types;
+    }
+
+    /// Refuses a tree that breaks a rule. Lowering relies on all of them: some broken trees would give a
+    /// module that loads and does something else.
+    Lowered requireValid(typedtree::Tree const& tree)
+    {
+        auto const errors = typedtree::validate(tree);
+        if (errors.empty())
+            return {};
+        auto const& [message, where] = errors.front();
+        return std::unexpected { CompileError {
+            .message = std::format("invalid tree: {}", message),
+            .range = where.transform([&](typedtree::ExprId id) { return tree.expr(id).range; }),
+        } };
+    }
+
+    /// The error for a mistake that is not the user's.
+    std::unexpected<CompileError> defect(std::string_view what)
+    {
+        return std::unexpected { CompileError {
+            .message = std::format("this is a defect of the compiler: {}", what), .range = std::nullopt } };
+    }
+} // namespace
+
+std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
+                                                    typedtree::ProofTable const& proofs)
+{
+    try
+    {
+        if (auto valid = requireValid(tree); !valid)
+            return std::unexpected { std::move(valid).error() };
+        auto const& types = runtimeTypes();
+        if (!types)
+            return defect(types.error());
+        auto name =
+            tree.kind() == typedtree::FileKind::Module ? moduleNameOf(tree.fileName()) : std::string {};
+        auto builder = ModuleBuilder { name.empty() ? tree.fileName() : name };
+        auto module = ModuleContext { tree, proofs, *types, builder };
+        return define(module).transform([&] { return assemble(tree, std::move(name), builder); });
+    }
+    catch (std::bad_alloc const&)
+    {
+        throw;
+    }
+    catch (std::exception const& error)
+    {
+        return defect(error.what());
+    }
+}
+
+} // namespace endo::codegen

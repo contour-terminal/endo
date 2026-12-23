@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <span>
+
+#include <codegen/Builtins.hpp>
+
+namespace endo::codegen
+{
+
+namespace
+{
+    using enum BuiltinHome;
+    using enum typedtree::MarkKind;
+
+    constexpr auto ShiftMarks = std::array { ShiftAmount };
+
+    /// The built-ins, by name.
+    constexpr auto Builtins = std::to_array<Builtin>({
+        { .name = "println", .home = RuntimeModule, .import = "println", .marks = {} },
+        { .name = "shiftLeft", .home = InPlace, .import = {}, .marks = ShiftMarks },
+        { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMarks },
+        { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },
+    });
+    static_assert(std::ranges::is_sorted(Builtins, {}, &Builtin::name));
+} // namespace
+
+Builtin const* findBuiltin(std::string_view name) noexcept
+{
+    auto const rows = std::span { Builtins };
+    auto const row = std::ranges::lower_bound(rows, name, {}, &Builtin::name);
+    return row != rows.end() && row->name == name ? &*row : nullptr;
+}
+
+} // namespace endo::codegen

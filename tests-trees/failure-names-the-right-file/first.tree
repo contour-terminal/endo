@@ -1,0 +1,13 @@
+; Two files with the same mark number in one session.
+; expect-failure: first.endo unreachable @1:1-1:9
+(tree 1 "first.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (var 0))
+    (3 (fun 2 0)))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @4:1-4:9 (typeArgs 1)
+      (unreachable 1 @1:1-1:9 (marks (0 unreachable))))))
