@@ -408,6 +408,7 @@ class Parser
     [[nodiscard]] ExprPtr parsePostfix();
     [[nodiscard]] ExprPtr parseField(SourceRange const& start, ExprPtr base);
     [[nodiscard]] ExprPtr parseIndex(SourceRange const& start, ExprPtr base);
+    [[nodiscard]] ExprPtr makePlaceholderLambda(ExprPtr expr, uint32_t countBefore);
     [[nodiscard]] ExprPtr bindPlaceholders(ExprPtr expr, uint32_t countBefore);
     [[nodiscard]] static PrimaryRule const* findPrimaryRule(SyntaxToken const& token) noexcept;
     [[nodiscard]] ExprPtr parsePrimary();

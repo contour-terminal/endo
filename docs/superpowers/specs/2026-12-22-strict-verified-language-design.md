@@ -214,6 +214,7 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
 | `return` | removed; no `.endo` file in the repository uses it |
 | `shape.radius` on a union | only if every case has that field; otherwise `match` |
 | `x == y :: rest` | reads as `x == (y :: rest)`: `::` and `@` bind tighter than `==` and `<` |
+| `(xs \|> map _.name)`, where `_` belongs to the parentheses | an argument that starts with `_` and goes on with `.name`, `[i]` or `?` is a function of its own: `(xs \|> map (fun x -> x.name))`. A bare `_`, or one in an operator, belongs to the nearest parentheses or argument, as in `(add _ 1)` and `filter (_ != 0)` |
 | `"=" * 40` | replaced by the function `repeat` |
 | A bare value such as `42` as a statement | prompt-only; in files an unused value is an error |
 | `let f x = x?`, which wraps its result by itself | write the wrapping: `Ok (x?)` or `Some (x?)` |

@@ -153,12 +153,24 @@ namespace
                || std::holds_alternative<ErrorExpr>(expr.node);
     }
 
-    /// @return Whether an argument is made of a `_` and what follows it directly, as `_.name` is.
-    [[nodiscard]] bool isPostfix(Expr const& expr) noexcept
+    /// @return What a field, an element or a `?` is taken from, or null for other expressions.
+    [[nodiscard]] Expr const* baseOf(Expr const& expr) noexcept
     {
+        if (auto const* const field = std::get_if<Field>(&expr.node))
+            return field->base.get();
+        if (auto const* const index = std::get_if<Index>(&expr.node))
+            return index->base.get();
         auto const* const unary = std::get_if<Unary>(&expr.node);
-        return std::holds_alternative<Field>(expr.node) || std::holds_alternative<Index>(expr.node)
-               || (unary != nullptr && unary->op == UnaryOp::Propagate);
+        return unary != nullptr && unary->op == UnaryOp::Propagate ? unary->operand.get() : nullptr;
+    }
+
+    /// @return Whether an expression starts with a `_`, as `_.name` does.
+    [[nodiscard]] bool startsWithPlaceholder(Expr const& expr) noexcept
+    {
+        auto const* first = &expr;
+        while (auto const* const base = baseOf(*first))
+            first = base;
+        return std::holds_alternative<Placeholder>(first->node);
     }
 } // namespace
 
@@ -351,12 +363,15 @@ bool Parser::startsArgument() const noexcept
            && findPrimaryRule(token) != nullptr;
 }
 
-/// Reads an argument. `_.name` is a function of its own there, as in `map _.name xs`.
+/// Reads an argument. `_.name` is a function of its own there, as in `map _.name xs`, also in parentheses.
 ExprPtr Parser::parseArgument()
 {
     auto const placeholders = _placeholders.count;
     auto argument = parsePostfix();
-    return isPostfix(*argument) ? bindPlaceholders(std::move(argument), placeholders) : std::move(argument);
+    if (baseOf(*argument) == nullptr)
+        return argument;
+    return startsWithPlaceholder(*argument) ? makePlaceholderLambda(std::move(argument), placeholders)
+                                            : bindPlaceholders(std::move(argument), placeholders);
 }
 
 /// Reads an operand and what follows it directly: `.name`, `?.name`, `?` and `[index]`.
@@ -444,6 +459,14 @@ ExprPtr Parser::bindPlaceholders(ExprPtr expr, uint32_t countBefore)
 {
     if (_placeholders.binder == PlaceholderBinder::Parentheses || _placeholders.count == countBefore)
         return expr;
+    return makePlaceholderLambda(std::move(expr), countBefore);
+}
+
+/// Makes a function of an expression with a `_` in it, which then belong to no other function.
+/// @param expr The expression.
+/// @param countBefore The number of `_` in front of the expression.
+ExprPtr Parser::makePlaceholderLambda(ExprPtr expr, uint32_t countBefore)
+{
     _placeholders.count = countBefore;
     auto const range = expr->range;
     return make<Expr>(range, PlaceholderLambda { .body = std::move(expr) });

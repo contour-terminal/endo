@@ -215,6 +215,16 @@ TEST_CASE("A placeholder makes a function", "[frontend][parser]")
         { "filter (_.status |> contains 'M')",
           "(call filter (lambda _ (|> (. _ status) (call contains \"M\"))))" },
         { "_ + 1 >> _ * 2", "(>> (lambda _ (+ _ 1)) (lambda _ (* _ 2)))" },
+        // An argument that starts with a `_` is a function of its own, also in parentheses.
+        { "(xs |> map _.name)", "(|> xs (call map (lambda _ (. _ name))))" },
+        { "(xs |> map _.a.b |> f _[0])",
+          "(|> (|> xs (call map (lambda _ (. (. _ a) b)))) (call f (lambda _ (index _ 0))))" },
+        { "(f _.a? _)", "(lambda _ (call f (lambda _ (? (. _ a))) _))" },
+        { "((map _.name) xs)", "(call (call map (lambda _ (. _ name))) xs)" },
+        { "(add _ 1)", "(lambda _ (call add _ 1))" },
+        { "(add (_.a) 1)", "(call add (lambda _ (. _ a)) 1)" },
+        { "(add xs[_] 1)", "(lambda _ (call add (index xs _) 1))" },
+        { "xs |> filter (_ != 0)", "(|> xs (call filter (lambda _ (!= _ 0))))" },
         { "each (print _) xs", "(call each (lambda _ (call print _)) xs)" },
     })));
 }
