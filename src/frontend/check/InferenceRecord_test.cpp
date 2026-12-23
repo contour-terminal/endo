@@ -212,10 +212,12 @@ TEST_CASE("Inference of records: every built-in record has its fields")
     auto count = std::size_t { 0 };
     for (auto const& type: Catalogue::builtIn().types())
     {
-        if (type.declaration == nullptr)
+        auto const* const record = type.declaration == nullptr
+                                       ? nullptr
+                                       : std::get_if<syntax::RecordDecl>(&type.declaration->definition);
+        if (record == nullptr)
             continue;
-        auto const& record = std::get<syntax::RecordDecl>(type.declaration->definition);
-        for (auto const& field: record.fields)
+        for (auto const& field: record->fields)
         {
             CAPTURE(type.name, field.name);
             auto const text = lastType(std::format("let f (x: {}) = x.{}", type.name, field.name));

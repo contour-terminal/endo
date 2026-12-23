@@ -149,6 +149,10 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
         return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });
 
+    if (auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target))
+        if (auto const* const shell = findShellProperty(builtin->name))
+            return property(*shell, typeOf(*node.left), lower(*node.right), expr.range);
+
     // Anything else is a `ref`, or its `.value`.
     auto const* reference = node.left.get();
     if (auto const* const field = std::get_if<syntax::Field>(&reference->node);

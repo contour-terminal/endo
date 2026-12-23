@@ -92,11 +92,13 @@ namespace
     {
       public:
         /// @param result Receives the targets and bindings; its file must be there.
-        /// @param builtins The built-in names.
+        /// @param catalogue The built-in functions and types.
+        /// @param builtins Their names.
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
         Resolver(ResolvedFile& result,
+                 Catalogue const& catalogue,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
@@ -105,7 +107,7 @@ namespace
             _lookup { builtins, names },
             _errors { errors },
             _diagnostics { diagnostics },
-            _reporter { _lookup, _locals, errors }
+            _reporter { _lookup, _locals, catalogue, result.kind, errors }
         {
         }
 
@@ -599,6 +601,9 @@ namespace
                 }
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
+                if (_reporter.reportShellProperty(
+                        node.range, *found.entry, isAssigned ? IsAssigned::Yes : IsAssigned::No))
+                    return;
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
                 {
                     _result.targets.emplace(node.id, *target);
@@ -698,6 +703,9 @@ namespace
                 _reporter.reportTypeAsValue(argument.range, parts, *found.entry, IsCalled::No);
                 return;
             }
+            if (found.result == LookupResult::Found
+                && _reporter.reportShellProperty(argument.range, *found.entry, IsAssigned::No))
+                return;
             auto const target =
                 found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;
             if (target)
@@ -796,12 +804,22 @@ namespace
             }
             auto const isAssigned = binary.op == syntax::BinaryOp::Assign;
             if (isAssigned && std::holds_alternative<syntax::Name>(binary.left->node))
-                referValue(std::array<syntax::Expr const*, 1> { binary.left.get() }, Access::Assign);
+                assignName(*binary.left, *binary.right);
             else if (isAssigned && std::holds_alternative<syntax::Field>(binary.left->node))
                 walkField(*binary.left, Access::Assign);
             else
                 walk(binary.left);
             walk(binary.right);
+        }
+
+        /// Visits the name in front of a `<-`.
+        void assignName(syntax::Expr const& expr, syntax::Expr const& value)
+        {
+            auto const& name = std::get<syntax::Name>(expr.node).name;
+            // With the value, the hint can show the whole new line.
+            if (isUnknown(name) && _reporter.reportFormerProperty(expr.range, name, &value))
+                return;
+            referValue(std::array { &expr }, Access::Assign);
         }
 
         /// @return The program, if something read as a subtraction is a command such as `ls -l -a` or
@@ -828,7 +846,7 @@ namespace
             if (name == nullptr || _locals.find(name->name) != nullptr)
                 return std::nullopt;
             auto const found = find(std::array { std::string_view { name->name } }, ValueKinds);
-            auto const isBuiltin = found.result == LookupResult::Found
+            auto const isBuiltin = found.result == LookupResult::Found && found.entry->target
                                    && std::holds_alternative<BuiltinRef>(*found.entry->target)
                                    && findBuiltinCommand(name->name) != nullptr;
             auto const isProgram =
@@ -1092,7 +1110,7 @@ ResolvedFile resolve(syntax::File file,
     auto names = NameTable {};
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
-    Resolver { result, builtins, names, errors, others }.run();
+    Resolver { result, catalogue, builtins, names, errors, others }.run();
     errors.report(others, diagnostics);
     return result;
 }

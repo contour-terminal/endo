@@ -16,6 +16,7 @@
 #include <frontend/check/ClosestName.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/NameReporter.hpp>
+#include <frontend/check/PropertyHints.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -42,6 +43,9 @@ namespace
         { .before = "int", .name = "i64" },
         { .before = "string", .name = "str" },
     });
+
+    /// What the names of the properties of the AI features start with.
+    constexpr auto AgentPrefix = std::string_view { "agent_" };
 
     /// Modules that functions have in other languages, and which here stand without a module.
     constexpr auto UnneededModules = std::to_array<std::string_view>({ "Array", "List", "String" });
@@ -174,7 +178,9 @@ bool NameReporter::isLikelyProgram(std::string_view name)
     auto const isUpper = [](char letter) {
         return letter >= 'A' && letter <= 'Z';
     };
-    if (isRemoved || isRenamed || std::ranges::any_of(name, isUpper)
+    auto const isProperty = syntax::findRow(ShellProperties, name, &ShellProperty::before) != nullptr
+                            || name.starts_with(AgentPrefix);
+    if (isRemoved || isRenamed || isProperty || std::ranges::any_of(name, isUpper)
         || std::ranges::contains(ClauseWords, name) || knownStart(name) > 0)
         return false;
     return findBuiltinCommand(name) != nullptr || closestTo(name, Values).empty();
@@ -231,7 +237,8 @@ std::string NameReporter::moduleHint(std::string const& module, std::string_view
         if (removed != nullptr)
             return std::format("write {}", removed->replacement);
         auto const found = _lookup.find(std::array { name }, Functions);
-        if (found.result == LookupResult::Found && std::holds_alternative<BuiltinRef>(*found.entry->target))
+        if (found.result == LookupResult::Found && found.entry->target
+            && std::holds_alternative<BuiltinRef>(*found.entry->target))
             return std::format("write {}", name);
     }
     return std::format("write import {} first", module);
@@ -297,8 +304,51 @@ bool NameReporter::reportOpen(SourceRange range, std::string_view name, std::spa
     return true;
 }
 
+bool NameReporter::reportFormerProperty(SourceRange range, std::string_view name, syntax::Expr const* value)
+{
+    auto const* const property = syntax::findRow(ShellProperties, name, &ShellProperty::before);
+    if (property == nullptr)
+        return false;
+    _errors.add(range, name, std::format("'{}' has another name now", name), [&] {
+        return hintForFormerName(*property, _catalogue, value, _kind);
+    });
+    return true;
+}
+
+bool NameReporter::reportShellProperty(SourceRange range, NameEntry const& entry, IsAssigned isAssigned)
+{
+    auto const& target = entry.target ? entry.target : entry.setter;
+    if (!entry.isProperty || !target || !std::holds_alternative<BuiltinRef>(*target))
+        return false;
+    // The name of its module, as in NameErrors::add().
+    auto const name = std::string_view { entry.path }.substr(0, entry.path.find('.'));
+    if (_kind != typedtree::FileKind::Session)
+        _errors.add(range,
+                    name,
+                    std::format("'{}' belongs to the shell and can only be used in init.endo", entry.path),
+                    "move it there");
+    else if (isAssigned == IsAssigned::Yes && !entry.setter)
+        _errors.add(range, name, std::format("'{}' can only be read", entry.path));
+    else if (isAssigned == IsAssigned::No && !entry.target)
+        _errors.add(range,
+                    name,
+                    std::format("'{}' can only be set", entry.path),
+                    "define the function with 'let', and call it here");
+    else
+        return false;
+    return true;
+}
+
 bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
 {
+    if (reportFormerProperty(range, name, nullptr))
+        return true;
+    if (name.starts_with(AgentPrefix))
+    {
+        _errors.add(
+            range, name, std::format("unknown name '{}'", name), "the AI features are not available yet");
+        return true;
+    }
     if (auto const* const removed = syntax::findRow(removedFunctions(), name, &RemovedFunction::name))
     {
         _errors.add(

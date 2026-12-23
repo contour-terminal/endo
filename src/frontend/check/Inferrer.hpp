@@ -593,6 +593,7 @@ class Inferrer
     void comparison(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
+    void assignProperty(syntax::Binary const& node, ShellProperty const& property);
     void pipe(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void compose(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);

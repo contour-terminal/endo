@@ -33,6 +33,13 @@ enum class NameKind : uint8_t
     Lost,   ///< Unknown because of an error that has been reported.
 };
 
+/// Where the names of the cases of a type can be used.
+enum class CaseScope : uint8_t
+{
+    Beside, ///< Where the type can, also without it: `Red` and `Color.Red`.
+    InType, ///< Only behind the type: `Prompt.Layout.TwoLine`.
+};
+
 /// One meaning of a name.
 struct NameEntry
 {
@@ -49,6 +56,7 @@ struct NameEntry
     /// Of a type: what its parameters stand for. For a type of the language they are left out, since it has
     /// none for values.
     std::vector<ParameterKind> parameters;
+    CaseScope caseScope {}; ///< Of a type: where its cases can be used.
 };
 
 /// @param entry A module or type.
@@ -113,8 +121,11 @@ class NameTable
     /// Adds a module, or the names in it if this one has a module of that name.
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
-    /// Adds a type and its cases, also as names of their own.
-    void addType(std::string_view name, TypeRef const& type, ModuleType const& description);
+    /// Adds a type and its cases, by default also as names of their own.
+    void addType(std::string_view name,
+                 TypeRef const& type,
+                 ModuleType const& description,
+                 CaseScope caseScope = CaseScope::Beside);
 
     /// Adds all names of another table.
     void addAll(NameTable const& other);

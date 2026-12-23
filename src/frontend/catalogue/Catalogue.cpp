@@ -210,11 +210,13 @@ class Catalogue::Loader
     /// @param limits See Catalogue::load(); must outlive this object.
     explicit Loader(FunctionLimits const& limits): _limits { limits } {}
 
-    [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(std::span<LibraryFile const> files)
+    [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(
+        std::span<LibraryFile const> files, std::span<ShellProperty const> properties)
     {
         auto sources = std::vector<Source> {};
         for (auto const& file: files)
             sources.push_back(parsed(file));
+        auto shell = parsed(declarationsOf(properties));
         // All types come first, since a file can use those of a later one.
         for (auto& source: sources)
             addTypes(source);
@@ -224,6 +226,9 @@ class Catalogue::Loader
         for (auto& source: sources)
             for (auto const& type: source.natives.closedTypes)
                 checkClosing(source, type);
+        for (auto const& [property, value]: std::views::zip(properties, shell.natives.values))
+            addProperty(shell, property, value);
+        sources.push_back(std::move(shell));
 
         auto errors = std::vector<Diagnostic> {};
         for (auto const& source: sources)
@@ -553,7 +558,27 @@ class Catalogue::Loader
                       .type = std::move(signature).scheme(type, std::move(limits)),
                       .arity = function == nullptr ? 0 : static_cast<uint32_t>(function->parameters.size()),
                       .isNative = true,
-                      .marks = marksOf(source, value.marks) });
+                      .marks = marksOf(source, value.marks),
+                      .visibility = value.visibility });
+    }
+
+    /// @return The properties as declarations, one on each line, so that their types are read like others.
+    [[nodiscard]] static LibraryFile declarationsOf(std::span<ShellProperty const> properties)
+    {
+        auto text = std::string {};
+        for (auto const& property: properties)
+            std::format_to(std::back_inserter(text), "val {} : {}\n", property.name, property.type);
+        return { .name = std::format("ShellProperties{}", NativesExtension), .content = std::move(text) };
+    }
+
+    void addProperty(Source& source, ShellProperty const& property, syntax::NativeValue const& declaration)
+    {
+        takeName(source, declaration.name.range, declaration.name.name);
+        auto signature = Signature { *this, source };
+        auto const type = signature.convert(*declaration.type);
+        _catalogue._properties.try_emplace(
+            declaration.name.name,
+            CatalogueProperty { .property = property, .type = std::move(signature).scheme(type, {}) });
     }
 
     /// Reads the limit of a variable, as in `<'n: integer>`.
@@ -722,9 +747,10 @@ class Catalogue::Loader
 };
 
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files,
-                                                                  FunctionLimits const& limits)
+                                                                  FunctionLimits const& limits,
+                                                                  std::span<ShellProperty const> properties)
 {
-    return Loader { limits }.load(files);
+    return Loader { limits }.load(files, properties);
 }
 
 std::string libraryNameOf(std::string_view file, std::string_view name)
@@ -747,6 +773,12 @@ CatalogueType const* Catalogue::findType(std::string_view name) const
 {
     auto const position = _types.find(name);
     return position == _types.end() ? nullptr : &position->second;
+}
+
+CatalogueProperty const* Catalogue::findProperty(std::string_view name) const
+{
+    auto const position = _properties.find(name);
+    return position == _properties.end() ? nullptr : &position->second;
 }
 
 bool Catalogue::hasModule(std::string_view name) const

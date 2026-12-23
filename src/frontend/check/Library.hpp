@@ -33,9 +33,10 @@ struct CheckedLibrary
 /// Checks library files.
 /// @param files The files, see Catalogue::load(). One that is written in Endo can use those in front of it
 ///              and its own functions, but not those behind it.
+/// @param properties The properties of the shell, see Catalogue::load(). The files cannot use them.
 /// @return The library, or all errors of the first file that has any.
 [[nodiscard]] std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(
-    std::span<LibraryFile const> files);
+    std::span<LibraryFile const> files, std::span<ShellProperty const> properties = {});
 
 /// @return The library that is part of the program.
 [[nodiscard]] CheckedLibrary const& builtInLibrary();

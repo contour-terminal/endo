@@ -43,16 +43,29 @@ enum class IsCalled : uint8_t
     Yes,
 };
 
+/// Whether a name is assigned to.
+enum class IsAssigned : uint8_t
+{
+    No,
+    Yes,
+};
+
 /// Explains what is wrong with names that refer to nothing.
 class NameReporter
 {
   public:
     /// @param lookup Finds the names outside of functions.
     /// @param locals The names in functions.
+    /// @param catalogue The built-in names.
+    /// @param kind What kind of file it is.
     /// @param errors Receives the errors.
     /// All must outlive this object.
-    NameReporter(NameLookup const& lookup, LocalNames const& locals, NameErrors& errors):
-        _lookup { lookup }, _locals { locals }, _errors { errors }
+    NameReporter(NameLookup const& lookup,
+                 LocalNames const& locals,
+                 Catalogue const& catalogue,
+                 typedtree::FileKind kind,
+                 NameErrors& errors):
+        _lookup { lookup }, _locals { locals }, _catalogue { catalogue }, _kind { kind }, _errors { errors }
     {
     }
 
@@ -77,6 +90,22 @@ class NameReporter
                            std::span<std::string_view const> parts,
                            NameEntry const& type,
                            IsCalled isCalled);
+
+    /// Reports the former name of a property of the shell.
+    /// @param range Its place.
+    /// @param name A name that is not known.
+    /// @param value What is assigned to it; null if it is read.
+    /// @return Whether it is one.
+    [[nodiscard]] bool reportFormerProperty(SourceRange range,
+                                            std::string_view name,
+                                            syntax::Expr const* value);
+
+    /// Reports the use of a property of the shell that is not possible.
+    /// @param range Its place.
+    /// @param entry What the search gave for its name.
+    /// @param isAssigned Whether it is assigned to; else it is read.
+    /// @return Whether there is an error.
+    [[nodiscard]] bool reportShellProperty(SourceRange range, NameEntry const& entry, IsAssigned isAssigned);
 
     /// Reports `import deploy` and `open text`, which are read as calls.
     /// @param call The call of a name that is not known.
@@ -114,6 +143,8 @@ class NameReporter
 
     NameLookup const& _lookup;
     LocalNames const& _locals;
+    Catalogue const& _catalogue;
+    typedtree::FileKind _kind;
     NameErrors& _errors;
     std::map<std::pair<std::string, NameKind>, std::string> _closest; ///< The answers of closestTo().
     std::size_t _searches = 0;                                        ///< The number of takeSearch().
