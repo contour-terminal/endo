@@ -2,9 +2,13 @@
 #include <core/Overloaded.hpp>
 
 #include <array>
+#include <cstdint>
+#include <expected>
 #include <span>
+#include <utility>
 #include <variant>
 
+#include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 
 namespace endo::codegen
@@ -31,7 +35,10 @@ namespace
             return pushFunctionValue(lowering, topLevel.target, {}, expr);
         return representationOf(module, expr.type).transform([&](Representation const& wanted) {
             auto const& storage = module.value(id);
-            storage.read(lowering.code());
+            if (module.tree().sessionName().empty())
+                storage.read(lowering.code());
+            else
+                readKept(lowering, storage);
             changeRepresentation(module, lowering.code(), storage.representation(), wanted);
         });
     }
@@ -54,20 +61,31 @@ namespace
 
     Lowered lowerInitTopLevel(Lowering& lowering, Expr const& expr, InitTopLevelExpr const& init)
     {
-        return writeChild(lowering, expr, lowering.module().value(init.binding));
+        auto& module = lowering.module();
+        return writeChild(lowering, expr, module.value(init.binding)).transform([&] {
+            // Whoever runs a session has to know which of its definitions count, also if it fails later.
+            if (module.tree().sessionName().empty())
+                return;
+            lowering.code().constI32(static_cast<int32_t>(std::to_underlying(init.binding)));
+            lowering.call(module.hostFunction("defined", { .params = { wasm::I32 }, .results = {} }));
+        });
     }
 
     Lowered lowerAssign(Lowering& lowering, Expr const& expr, AssignExpr const& assign)
     {
-        auto const& storage = std::visit(
-            core::Overloaded {
-                [&](LocalRef const& target) -> auto const& { return lowering.storageOf(target.local); },
-                [&](TopLevelRef const& target) -> auto const& {
-                    return lowering.module().value(target.binding);
-                },
-            },
-            assign.target);
-        return writeChild(lowering, expr, storage);
+        using Storage = std::expected<LocalStorage, CompileError>;
+        return std::visit(
+                   core::Overloaded {
+                       [&](LocalRef const& target) -> Storage { return lowering.storageOf(target.local); },
+                       [&](TopLevelRef const& target) -> Storage {
+                           return lowering.module().value(target.binding);
+                       },
+                       [&](ImportRef const& target) -> Storage {
+                           return importValue(lowering.module(), target);
+                       },
+                   },
+                   assign.target)
+            .and_then([&](LocalStorage const& storage) { return writeChild(lowering, expr, storage); });
     }
 
     // ---- Branches
@@ -120,6 +138,39 @@ namespace
         rule<UnreachableExpr, lowerUnreachable>(),
     };
 } // namespace
+
+void readKept(Lowering& lowering, LocalStorage const& storage)
+{
+    auto& code = lowering.code();
+    auto const& type = storage.representation().value;
+    auto const global = storage.global();
+    // A number holds no memory, so it is never released.
+    if (!global || type.kind != wasm::ValueKind::Ref)
+    {
+        storage.read(code);
+        return;
+    }
+    auto& module = lowering.module();
+    auto const fail = [&] {
+        lowering.call(module.runtimeFunction("value_released"));
+        code.emit(Unreachable);
+    };
+    if (type.nullable == wasm::Nullable::Yes)
+    {
+        // Null is the empty list, so there is an object that stands for a released value.
+        code.emit(GlobalGet, *global);
+        code.emit(GlobalGet, module.runtimeGlobal("released"));
+        code.emit(RefEq);
+        code.ifThen(fail);
+        code.emit(GlobalGet, *global);
+        return;
+    }
+    code.block(type, [&](Label found) {
+        code.emit(GlobalGet, *global);
+        code.emit(BrOnNonNull, found);
+        fail();
+    });
+}
 
 std::span<LoweringRule const> controlRules() noexcept
 {

@@ -1,306 +1,362 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/CompileCommand.hpp>
-#include <shell/SixelCapability.hpp>
-#include <shell/TTY.hpp>
 #include <shell/engine/Engine.hpp>
-#include <shell/ui/SyntaxHighlighter.hpp>
-
-#include <http/HttpClient.hpp>
 
 #include <core/Overloaded.hpp>
-#include <core/Random.hpp>
-#include <core/platform/Clock.hpp>
-#include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
-#include <core/platform/WorkingDirectory.hpp>
-#include <core/tui/ClipboardWriter.hpp>
-#include <core/tui/GenericSyntaxHighlighter.hpp>
-#include <core/tui/TerminalChannel.hpp>
 
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
+#include <algorithm>
 #include <cstdlib>
-#include <expected>
-#include <filesystem>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <map>
 #include <memory>
-#include <print>
-#include <span>
-#include <string>
-#include <string_view>
+#include <ranges>
+#include <set>
 #include <tuple>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
-#include <commands/Pipeline.hpp>
-#include <platform/InstallPaths.hpp>
-#include <platform/Process.hpp>
-#include <platform/ProcessProvider.hpp>
-#include <platform/Streams.hpp>
-#include <platform/SystemInformation.hpp>
 #include <runtime/Host.hpp>
+#include <runtime/ModuleOrder.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/natives/Library.hpp>
-#include <typedtree/Text.hpp>
-#include <typedtree/Tree.hpp>
 
 namespace endo::engine
 {
 
 namespace
 {
+    using Kind = Outcome::Kind;
 
-    /// The exit code of a program that Ctrl-C ended.
+    /// `$?` after Ctrl-C.
     constexpr auto CancelledExitCode = 130;
 
-    /// The exit code of a program that was stopped because nobody reads its output: that of one that ended
-    /// by `SIGPIPE`.
+    /// `$?` if nobody reads the output: that of a program that ended by `SIGPIPE`.
     constexpr auto NobodyReadsExitCode = 141;
 
-    /// Lets a program use the standard streams of this process. Output for anything but a terminal is
-    /// collected and written in large pieces, but always before errors that come after it.
-    class ProcessHost final: public runtime::Host
+    /// The outcome of what could not run, or not go on.
+    Outcome abandoned(std::string reason)
     {
-      public:
-        /// @param streams Where to write to.
-        explicit ProcessHost(commands::StandardHandles const& streams):
-            _streams { streams }, _mostKept { core::platform::isTerminal(streams.output) ? 0 : MostKept }
-        {
-            _kept.reserve(_mostKept);
-        }
-
-        ProcessHost(ProcessHost const&) = delete;
-        ProcessHost(ProcessHost&&) = delete;
-        ProcessHost& operator=(ProcessHost const&) = delete;
-        ProcessHost& operator=(ProcessHost&&) = delete;
-
-        ~ProcessHost() override { std::ignore = ProcessHost::flush(); }
-
-        [[nodiscard]] platform::WriteResult write(runtime::Stream stream,
-                                                  std::string_view text) noexcept override
-        {
-            if (stream == runtime::Stream::Error)
-            {
-                auto const output = flush();
-                auto const errors = platform::writeAll(_streams.errors, text);
-                return output == platform::WriteResult::Closed ? output : errors;
-            }
-            if (text.size() <= _mostKept - _kept.size())
-            {
-                _kept += text;
-                return platform::WriteResult::Complete;
-            }
-            if (auto const result = flush(); result != platform::WriteResult::Complete)
-                return result;
-            if (text.size() > _mostKept)
-                return platform::writeAll(_streams.output, text);
-            _kept += text;
-            return platform::WriteResult::Complete;
-        }
-
-        [[nodiscard]] platform::WriteResult flush() noexcept override
-        {
-            auto const result = platform::writeAll(_streams.output, _kept);
-            _kept.clear();
-            return result;
-        }
-
-        /// Never reports a press: nothing catches Ctrl-C yet, so it ends the process at once.
-        [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
-
-      private:
-        /// How many bytes of output are kept at most.
-        static constexpr auto MostKept = std::size_t { 64 } * 1024;
-
-        commands::StandardHandles _streams;
-        std::size_t _mostKept; ///< How much is kept: nothing for a terminal.
-        std::string _kept;     ///< Output to be written. Has all of its memory from the start.
-    };
-
-#if defined(_WIN32)
-    using NativeTTY = WindowsTTY;
-    using NativeProcessManager = platform::WindowsProcessManager;
-#else
-    using NativeTTY = RealTTY;
-    using NativeProcessManager = platform::PosixProcessManager;
-#endif
-
-    /// Gets files from the network. libcurl is only set up for a program that does this.
-    class Downloader final: public runtime::natives::Downloader
-    {
-      public:
-        [[nodiscard]] std::expected<int64_t, std::string> download(
-            std::string const& url,
-            std::filesystem::path const& file,
-            runtime::natives::StopQuestion const& stop) override
-        {
-            auto const client = http::HttpClient {};
-            return runtime::natives::HttpDownloader { client }.download(url, file, stop);
-        }
-    };
-
-    /// The system endo runs on, for the library and the commands of a session. Both work with the same
-    /// environment variables and the same working directory, so `Env.set` counts for programs, and `cd` for
-    /// files.
-    class System
-    {
-      public:
-        /// @param arguments What the program was started with.
-        explicit System(std::vector<std::string> arguments): _arguments { std::move(arguments) }
-        {
-            // A new registry refuses only names that core::tui ships itself, and endo's is none of them.
-            std::ignore = _highlighters.registerLanguage(endoLanguageDefinition());
-        }
-
-        /// What a session needs to run commands. It refers to this object.
-        [[nodiscard]] commands::Services services()
-        {
-            auto const size = _tty.getSize().value_or(TerminalSize {});
-            return {
-                .files = _files,
-                .workingDirectory = *_directory,
-                .environment = *_variables,
-                .processes = _processes,
-                .processList = *_processList,
-                .system = platform::nativeSystemInformation(),
-                .highlighters = _highlighters,
-                .makeClipboard =
-                    [] {
-                        return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
-                                                            core::platform::defaultSteadyClock() };
-                    },
-                .terminal = { .columns = size.cols,
-                              .rows = size.rows,
-                              .widthInPixels = size.xpixel,
-                              .heightInPixels = size.ypixel,
-                              .inputIsTerminal = _tty.isTerminal(),
-                              .hyperlinks = true,
-                              .sixel = [this] { return _sixel.supportsSixel(); } },
-                .endoProgram = platform::executablePath().value_or("endo"),
-                .standard = { .input = _tty.inputFd(), .output = _tty.outputFd(), .errors = _tty.errorFd() },
-                .takeInterrupt = {},
-            };
-        }
-
-        /// The native functions of a session.
-        [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
-
-      private:
-        std::vector<std::string> _arguments;
-        TTY& _tty = NativeTTY::instance();
-        core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
-        platform::ProcessManager& _processes = NativeProcessManager::instance();
-        std::unique_ptr<core::platform::ProcessEnvironment> _variables =
-            core::platform::nativeProcessEnvironment();
-        std::unique_ptr<core::platform::WorkingDirectory> _directory =
-            core::platform::nativeWorkingDirectory();
-        std::unique_ptr<platform::ProcessProvider> _processList = platform::createNativeProcessProvider();
-        core::tui::SyntaxHighlighterRegistry _highlighters;
-        TerminalSixelCapability _sixel { _tty, *_variables };
-
-        std::unique_ptr<runtime::natives::EntryReader> _entries = runtime::natives::nativeEntryReader();
-        std::unique_ptr<runtime::natives::ProcessControl> _control = runtime::natives::nativeProcessControl();
-        Downloader _downloader;
-        runtime::natives::NetRequestServer _server;
-        runtime::natives::ThreadPauser _pauser;
-        /// Refers to the members before it.
-        runtime::natives::Library _library { {
-            .variables = *_variables,
-            .files = _files,
-            .directory = *_directory,
-            .entries = *_entries,
-            .manager = _processes,
-            .provider = *_processList,
-            .control = *_control,
-            .downloader = _downloader,
-            .server = _server,
-            .steady = core::platform::defaultSteadyClock(),
-            .wall = core::platform::defaultSystemWallClock(),
-            .pauser = _pauser,
-            .random = core::systemRandom(),
-            .conventions = runtime::natives::nativeSystemConventions(),
-            .colors = core::platform::isTerminal(_tty.outputFd()) ? runtime::natives::Colors::Yes
-                                                                  : runtime::natives::Colors::No,
-            .arguments = _arguments,
-        } };
-    };
-
-    /// Says why a program failed, unless it did that itself.
-    /// @param file The file of the tree.
-    /// @param ending How the program ended.
-    /// @return The exit code.
-    int report(std::string_view file, runtime::Ending const& ending)
-    {
-        return std::visit(core::Overloaded {
-                              [](runtime::Completed const&) { return EXIT_SUCCESS; },
-                              [](runtime::Failure const& failure) {
-                                  std::println(stderr,
-                                               "{}:{}:{}: check failed: {}",
-                                               failure.file,
-                                               failure.range.line,
-                                               failure.range.column,
-                                               toString(failure.kind));
-                                  return EXIT_FAILURE;
-                              },
-                              [&](runtime::RuntimeFailure const& failure) {
-                                  std::println(stderr, "{}: check failed: {}", file, failure.message);
-                                  return EXIT_FAILURE;
-                              },
-                              [](runtime::Exited const& exited) { return exited.code; },
-                              [](runtime::Cancelled const&) { return CancelledExitCode; },
-                              [](runtime::NobodyReads const&) { return NobodyReadsExitCode; },
-                              // Only calls of kept functions end like this, not programs.
-                              [](runtime::LimitReached const&) { return EXIT_FAILURE; },
-                              [&](runtime::Abandoned const& abandoned) {
-                                  std::println(stderr, "{}: {}", file, abandoned.reason);
-                                  return EXIT_FAILURE;
-                              },
-                          },
-                          ending);
+        return { .kind = Kind::Abandoned, .exitCode = EXIT_FAILURE, .message = std::move(reason) };
     }
 
+    Outcome outcomeOf(runtime::Ending const& ending)
+    {
+        return std::visit(
+            core::Overloaded {
+                [](runtime::Completed const&) { return Outcome {}; },
+                [](runtime::Failure const& failure) {
+                    return Outcome { .kind = Kind::CheckFailed,
+                                     .exitCode = EXIT_FAILURE,
+                                     .message = std::format("check failed: {}", toString(failure.kind)),
+                                     .place = FailurePlace { .session = failure.session,
+                                                             .file = failure.file,
+                                                             .range = failure.range } };
+                },
+                [](runtime::RuntimeFailure const& failure) {
+                    return Outcome { .kind = Kind::CheckFailed,
+                                     .exitCode = EXIT_FAILURE,
+                                     .message = std::format("check failed: {}", failure.message) };
+                },
+                [](runtime::Failed const& failed) {
+                    return Outcome { .kind = Kind::Failed,
+                                     .exitCode = failed.code,
+                                     .message = failed.hasSpoken ? std::string {} : failed.message };
+                },
+                [](runtime::Exited const& exited) {
+                    return Outcome { .kind = Kind::Exited, .exitCode = exited.code };
+                },
+                [](runtime::Cancelled const&) {
+                    return Outcome { .kind = Kind::Cancelled, .exitCode = CancelledExitCode };
+                },
+                [](runtime::NobodyReads const&) {
+                    return Outcome { .kind = Kind::Cancelled, .exitCode = NobodyReadsExitCode };
+                },
+                [](runtime::LimitReached const&) { return abandoned("it took too long"); },
+                [](runtime::Abandoned const& stopped) { return abandoned(stopped.reason); },
+            },
+            ending);
+    }
+
+    /// The same for what the session returns, which can also say that the compiler or the host is faulty.
+    Outcome outcomeOf(std::expected<runtime::Ending, std::string> const& ending)
+    {
+        return ending ? outcomeOf(*ending) : abandoned(ending.error());
+    }
+
+    /// What a call gave, or how it ended.
+    template <typename Result>
+    std::expected<Result, Outcome> resultOf(std::expected<runtime::CallResult<Result>, std::string> called)
+    {
+        if (!called)
+            return std::unexpected { abandoned(called.error()) };
+        if (called->value)
+            return *std::move(called->value);
+        auto outcome = outcomeOf(called->ending);
+        // What its commands have written says more than that one of them failed.
+        if (outcome.message.empty())
+            outcome.message = std::move(called->errors);
+        return std::unexpected { std::move(outcome) };
+    }
 } // namespace
 
-int runTreeFile(std::string_view path, std::span<char const* const> arguments)
+struct Engine::State
 {
-    auto const fail = [](std::string_view message) {
-        std::println(stderr, "endo: {}", message);
-        return EXIT_FAILURE;
+    /// A function that a directory config has set as a property of the shell.
+    struct SetFunction
+    {
+        std::shared_ptr<isoline::api::OwnedRoot const> own;      ///< The one that the layer has set last.
+        std::shared_ptr<isoline::api::OwnedRoot const> previous; ///< The one from before; null if none.
     };
 
-    auto const text = compile::readScriptSource(path);
-    if (!text)
-        return fail(text.error());
-
-    auto const tree = typedtree::fromText(*text);
-    if (!tree)
+    /// All that a layer has left behind.
+    struct LayerContents
     {
-        for (auto const& error: tree.error())
-            std::println(stderr, "{}:{}:{}: {}", path, error.line, error.column, error.message);
-        return EXIT_FAILURE;
+        /// The names of those that can have left something open, in the order they ran.
+        std::vector<std::string> sessions;
+        std::vector<std::string> variables; ///< Those that they have added to the environment.
+        std::map<std::string, SetFunction, std::less<>> functions; ///< By the name of the property.
+    };
+
+    runtime::Host* host;                             ///< Never null.
+    core::platform::ProcessEnvironment* environment; ///< Never null.
+    runtime::Session session;                        ///< What runs the programs.
+    std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
+
+    /// See Engine::run(), without what is different for a directory config.
+    [[nodiscard]] Outcome run(typedtree::Tree const& tree,
+                              std::span<typedtree::Tree const> modules,
+                              frontend::Layer layer);
+
+    /// Compiles and runs the modules that are not loaded.
+    /// @return Completed; or how the first one ended that did not run to its end.
+    [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
+
+    /// Notes what a directory config has changed.
+    /// @param variablesBefore The names of the variables before it ran.
+    /// @param functionsBefore The functions of properties before it ran.
+    void noteChanges(LayerContents& contents,
+                     std::set<std::string> const& variablesBefore,
+                     runtime::ShellFunctions const& functionsBefore) const;
+
+    /// See Engine::leave().
+    [[nodiscard]] Outcome leave(frontend::Layer layer);
+};
+
+Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
+{
+    auto const isLoaded = [this](std::string_view name) {
+        return session.isLoaded(name);
+    };
+    auto compiled = std::vector<codegen::CompiledModule> {};
+    for (auto const& tree: modules)
+    {
+        if (isLoaded(tree.moduleName()))
+            continue;
+        auto module = codegen::compile(tree, {});
+        if (!module)
+            return abandoned(std::format("{}: {}", tree.fileName(), module.error().message));
+        compiled.push_back(*std::move(module));
     }
+    auto const order = runtime::initialisationOrder(compiled, isLoaded);
+    if (!order)
+        return abandoned(order.error());
+    for (auto const position: *order)
+        if (auto outcome = outcomeOf(session.run(std::move(compiled[position])));
+            outcome.kind != Kind::Completed)
+            return outcome;
+    return {};
+}
 
-    auto module = codegen::compile(*tree, {});
+Outcome Engine::State::run(typedtree::Tree const& tree,
+                           std::span<typedtree::Tree const> modules,
+                           frontend::Layer layer)
+{
+    // Compiled first: if that fails, none of its modules may run.
+    auto module = codegen::compile(tree, {});
     if (!module)
-        return fail(module.error().message);
+        return abandoned(module.error().message);
+    if (auto loaded = load(modules); loaded.kind != Kind::Completed)
+        return loaded;
+    auto const canStayOpen = module->session && !module->session->closedLater.empty();
+    auto outcome = outcomeOf(session.run(*std::move(module)));
+    outcome.counted = session.definitions().transform(
+        [](auto const& numbers) { return numbers | std::ranges::to<std::vector>(); });
+    if (canStayOpen && outcome.counted)
+        layers[layer].sessions.emplace_back(tree.moduleName());
+    // Its cleanup ended it in another way than the `Error` that it was leaving with.
+    if (auto const& dropped = session.droppedMessage(); !dropped.empty())
+        outcome.message +=
+            std::format("{}it was leaving with: {}", outcome.message.empty() ? "" : "\n", dropped);
+    return outcome;
+}
 
+void Engine::State::noteChanges(LayerContents& contents,
+                                std::set<std::string> const& variablesBefore,
+                                runtime::ShellFunctions const& functionsBefore) const
+{
+    std::ranges::copy_if(environment->keys(),
+                         std::back_inserter(contents.variables),
+                         [&](std::string const& name) { return !variablesBefore.contains(name); });
+    for (auto const& [name, function]: session.shellFunctions())
+    {
+        auto const before = functionsBefore.find(name);
+        auto const previous = before != functionsBefore.end() ? before->second : nullptr;
+        if (function == previous)
+            continue;
+        // If the layer had set it already, what was there before that counts.
+        auto const [entry, isNew] =
+            contents.functions.try_emplace(name, SetFunction { .own = function, .previous = previous });
+        if (!isNew)
+            entry->second.own = function;
+    }
+}
+
+Outcome Engine::State::leave(frontend::Layer layer)
+{
+    auto const found = layers.find(layer);
+    if (found == layers.end())
+        return {};
+    // Taken out first, so that nothing is closed twice.
+    auto const contents = std::move(layers.extract(found).mapped());
+    auto result = Outcome {};
+    for (auto const& name: contents.sessions | std::views::reverse)
+        if (auto outcome = outcomeOf(session.close(name));
+            result.kind == Kind::Completed && outcome.kind != Kind::Completed)
+            result = std::move(outcome);
+    for (auto const& name: contents.variables)
+        std::ignore = environment->unset(name);
+
+    auto functions = session.shellFunctions();
+    for (auto const& [name, change]: contents.functions)
+    {
+        auto const current = functions.find(name);
+        // One that was set since then stays.
+        if (current == functions.end() || current->second != change.own)
+            continue;
+        if (change.previous)
+            current->second = change.previous;
+        else
+            functions.erase(current);
+    }
+    session.setShellFunctions(std::move(functions));
+    return result;
+}
+
+std::expected<Engine, std::string> Engine::create(Surroundings const& surroundings)
+{
     commands::ignoreClosedPipes();
-    auto system = System { { arguments.begin(), arguments.end() } };
     auto options = runtime::SessionOptions {};
-    options.library = &system.library();
-    options.commands.emplace(system.services());
-    auto host = ProcessHost { options.commands->standard };
-    auto session = runtime::Session::create(options, host);
-    if (!session)
-        return fail(session.error());
+    options.library = &surroundings.library;
+    options.commands.emplace(surroundings.services);
+    options.properties = surroundings.properties;
+    options.display = surroundings.display;
+    return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {
+        return Engine { std::make_unique<State>(State { .host = &surroundings.host,
+                                                        .environment = &surroundings.services.environment,
+                                                        .session = std::move(session),
+                                                        .layers = {} }) };
+    });
+}
 
-    auto const ending = session->run(*std::move(module));
-    // What the program printed comes before why it failed.
-    std::ignore = host.flush();
-    return ending ? report(path, *ending) : fail(ending.error());
+Engine::Engine(std::unique_ptr<State> state) noexcept: _state { std::move(state) }
+{
+}
+
+Engine::Engine(Engine&& other) noexcept = default;
+Engine& Engine::operator=(Engine&& other) noexcept = default;
+Engine::~Engine() = default;
+
+Outcome Engine::run(typedtree::Tree const& tree,
+                    std::span<typedtree::Tree const> modules,
+                    frontend::Layer layer)
+{
+    auto const isConfig = layer != frontend::Layer::Prompt;
+    auto const before =
+        isConfig ? _state->environment->keys() | std::ranges::to<std::set>() : std::set<std::string> {};
+    auto const functionsBefore = isConfig ? _state->session.shellFunctions() : runtime::ShellFunctions {};
+    auto outcome = _state->run(tree, modules, layer);
+    if (isConfig)
+        _state->noteChanges(_state->layers[layer], before, functionsBefore);
+    if (isConfig && outcome.kind != Kind::Completed)
+    {
+        std::ignore = _state->leave(layer);
+        // Its modules have run all the same, so the front end must not give them out again.
+        if (outcome.counted)
+            outcome.counted->clear();
+    }
+    setLastExitCode(outcome.exitCode);
+    return outcome;
+}
+
+void Engine::forgetInterrupt()
+{
+    std::ignore = _state->host->takeInterrupt();
+}
+
+void Engine::setLastExitCode(int code) noexcept
+{
+    _state->session.setLastExitCode(code);
+}
+
+void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)
+{
+    _state->session.release(definitions | std::views::transform([](frontend::ReleasedDefinition const& each) {
+                                return runtime::DefinitionName { .session = each.session, .name = each.name };
+                            })
+                            | std::ranges::to<std::vector>());
+}
+
+std::expected<std::vector<Completion>, Outcome> Engine::complete(std::string_view command,
+                                                                 std::vector<std::string> const& arguments,
+                                                                 std::string const& prefix,
+                                                                 std::chrono::milliseconds limit)
+{
+    auto const* const function = _state->session.completer(command);
+    if (function == nullptr)
+        return {};
+    return resultOf(_state->session.call<std::vector<runtime::natives::Completion>>(
+                        *function, limit, arguments, prefix))
+        .transform([](std::vector<runtime::natives::Completion> const& found) {
+            return found | std::views::transform([](runtime::natives::Completion const& each) {
+                       return Completion { .text = each.text,
+                                           .description = each.description,
+                                           .detail = each.detail };
+                   })
+                   | std::ranges::to<std::vector>();
+        });
+}
+
+std::expected<std::optional<std::string>, Outcome> Engine::callProperty(std::string_view name,
+                                                                        std::chrono::milliseconds limit)
+{
+    auto const& functions = _state->session.shellFunctions();
+    auto const found = functions.find(name);
+    if (found == functions.end())
+        return std::nullopt;
+    // Keeps the function, whatever the call does.
+    auto const function = found->second;
+    return resultOf(_state->session.call<std::string>(*function, limit)).transform([](std::string text) {
+        return std::optional { std::move(text) };
+    });
+}
+
+Outcome Engine::leave(frontend::Layer layer)
+{
+    return _state->leave(layer);
+}
+
+Outcome Engine::leaveAll()
+{
+    auto result = Outcome {};
+    while (!_state->layers.empty())
+        if (auto outcome = _state->leave(_state->layers.rbegin()->first);
+            result.kind == Kind::Completed && outcome.kind != Kind::Completed)
+            result = std::move(outcome);
+    return result;
 }
 
 } // namespace endo::engine

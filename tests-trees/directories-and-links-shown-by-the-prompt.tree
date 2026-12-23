@@ -1,0 +1,57 @@
+; What the look of a directory and of a link needs.
+; expect: table: name Text, size Size, mode Mode, mtime Time
+; expect: folder|0 B|rwxr-xr-x|2023-11-14 22:13:20 /look/folder directory mode 493
+; expect: link|0 B|rwxrwxrwx|2023-11-14 22:13:20 /look/linkfile link mode 511
+(tree 4 "" session "session:show-look"
+  (types
+    (0 (named "builtin" "FileInfo"))
+    (1 (list 0))
+    (2 str)
+    (3 (result 1 2))
+    (4 (fun 2 3))
+    (5 (var 0))
+    (6 unit)
+    (7 (fun 5 6))
+    (8 (named "builtin" "Size"))
+    (9 (named "builtin" "FileMode"))
+    (10 (named "builtin" "DateTime"))
+    (11 bool)
+    (12 i64))
+  (uses
+    (record "builtin" "DateTime" 0
+      (field "year" 12)
+      (field "month" 12)
+      (field "day" 12)
+      (field "hour" 12)
+      (field "minute" 12)
+      (field "second" 12)
+      (field "epoch" 12))
+    (record "builtin" "FileInfo" 0
+      (field "name" 2)
+      (field "size" 8)
+      (field "mode" 9)
+      (field "mtime" 10)
+      (field "isDir" 11)
+      (field "isSymlink" 11)
+      (field "target" 2)
+      (field "path" 2))
+    (record "builtin" "FileMode" 0
+      (field "bits" 12))
+    (record "builtin" "Size" 0
+      (field "bytes" 12))
+    (builtin "Prompt.show" (type 7) (arity 1) (generics ()))
+    (builtin "ls" (type 4) (arity 1) (generics)))
+  (main (notChecked) (cleanup)
+    (match 6 @1:1-1:9
+      (callDirect (builtin "ls") 3 @2:1-2:9 (typeArgs)
+        (string "/look" 2 @3:1-3:9))
+      (arm
+        (case "Ok" 3 @4:1-4:9
+          (bind 0 "files" 1 @5:1-5:9))
+        (callDirect (builtin "Prompt.show") 6 @6:1-6:9 (typeArgs 1)
+          (local 0 1 @7:1-7:9)))
+      (arm
+        (case "Error" 3 @8:1-8:9
+          (bind 1 "why" 2 @9:1-9:9))
+        (callDirect (builtin "Prompt.show") 6 @10:1-10:9 (typeArgs 2)
+          (local 1 2 @11:1-11:9))))))

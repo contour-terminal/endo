@@ -36,7 +36,7 @@
 #include "HelpPrinter.hpp"
 #include "Shell.hpp"
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    #include "engine/Engine.hpp"
+    #include "engine/EngineCommand.hpp"
 #endif
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <agent/RunCommand.hpp>
@@ -304,6 +304,9 @@ int main(int argc, char const* argv[])
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     // Handle `endo --engine=isoline FILE.tree ARGUMENTS` before general argument parsing
+    if (args.size() == 3 && std::string_view(args[1]) == "--engine=isoline"sv
+        && std::string_view(args[2]) == "--lines"sv)
+        return endo::engine::runLines();
     if (args.size() >= 3 && std::string_view(args[1]) == "--engine=isoline"sv)
         return endo::engine::runTreeFile(args[2], args.subspan(3));
 #endif

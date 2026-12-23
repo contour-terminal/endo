@@ -33,8 +33,7 @@ namespace
     {
         switch (form)
         {
-            // `main` is what the program of a module is exported as.
-            case ExportForm::Plain: return name == "main" ? "main#plain" : std::string { name };
+            case ExportForm::Plain: return plainExportName(name);
             case ExportForm::Generic: return std::format("{}#generic", name);
             case ExportForm::Object: return std::format("{}#object", name);
         }
@@ -61,7 +60,10 @@ namespace
         return code.ref();
     }
 
-    Lowered exportFunction(ModuleContext& module, BindingId id, Function const& function)
+    Lowered exportFunction(ModuleContext& module,
+                           BindingId id,
+                           std::string_view plainName,
+                           Function const& function)
     {
         auto const& tree = module.tree();
         auto const& binding = tree.binding(id);
@@ -75,7 +77,7 @@ namespace
         for (auto const& [form, result]: { std::pair { ExportForm::Plain, *plain },
                                            std::pair { ExportForm::Generic, GenericRepresentation } })
         {
-            auto const name = exportName(binding.name, form);
+            auto const name = exportName(plainName, form);
             module.builder().exportAs(name,
                                       result == target.result
                                           ? target.function
@@ -85,7 +87,7 @@ namespace
             .and_then(
                 [&](KnownFunction const& known) { return module.functionValues().of(known, body.range); })
             .transform([&](GlobalRef value) {
-                module.builder().exportAs(exportName(binding.name, ExportForm::Object), value);
+                module.builder().exportAs(exportName(plainName, ExportForm::Object), value);
             });
     }
 
@@ -99,16 +101,14 @@ namespace
     }
 } // namespace
 
-Lowered exportBinding(ModuleContext& module, BindingId id)
+Lowered exportBinding(ModuleContext& module, BindingId id, std::string_view name)
 {
     auto const& binding = module.tree().binding(id);
-    if (binding.isPrivate)
-        return {};
     if (auto const* const function = std::get_if<Function>(&binding.definition))
-        return exportFunction(module, id, *function);
+        return exportFunction(module, id, name, *function);
     // The value () is nowhere, and whoever imports it knows that.
     if (auto const global = module.value(id).global())
-        module.builder().exportAs(exportName(binding.name, ExportForm::Plain), *global);
+        module.builder().exportAs(exportName(name, ExportForm::Plain), *global);
     return {};
 }
 

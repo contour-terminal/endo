@@ -73,6 +73,48 @@ endo-startup-benchmark compiled src/codegen/benchmark/empty.tree
 endo-startup-benchmark interpreter src/codegen/benchmark/empty.tree
 ```
 
+### Memory of a prompt
+
+Modules are never unloaded, so every command typed at a prompt costs memory until the shell ends. Measured on
+2026-12-23 on the machine above, again a busy one, by `endo-prompt-benchmark` (`src/codegen/benchmark/`), which links
+only the code generator and the runtime. `print` is a command like `println (1 + 1)`. `define` defines a value and a
+function that use those of the command before. The table has the peak memory footprint that `/usr/bin/time -l` reports,
+the largest of three runs, which differ by less than 1 %:
+
+| Session | Compiled | Interpreter |
+|---|---|---|
+| new | 8.7 MB | 8.7 MB |
+| after 10,000 times `print` | 268.3 MB | 91.9 MB |
+| after 10,000 times `define` | 332.5 MB | 149.2 MB |
+
+- MB is 1,000,000 bytes. So a compiled command costs 26 kB if it only prints and 32 kB if it defines something.
+- The memory grows evenly: 20,000 times `define` needed 660.7 MB.
+- The design allows 256 MB for 10,000 trivial commands. `print` needs 259.6 MB when compiled, which is 247.6 MiB.
+- From the text of the tree to its end, a `print` took 0.2 to 0.3 ms on average, a `define` 0.6 to 1.1 ms.
+
+To repeat it, build the target `endo-prompt-benchmark` and run, on macOS:
+
+```bash
+/usr/bin/time -l endo-prompt-benchmark compiled print 10000
+```
+
+### Values of a prompt
+
+Every instance lives as long as its session, and so does what its top-level values refer to. The heap for strings, lists
+and other objects may reserve 1 GiB. The collector copies between two halves, so a prompt can hold at most 512 MiB of
+values at once. Past that a command ends with `out of memory`, and the shell goes on. Code and modules are not part of
+this limit.
+
+Three things keep values from piling up:
+
+- A value without `outlivesCommand` is cleared when its command has ended, however it did.
+- `Session::release()` clears values that the front end says nothing can use any more, such as an `x` that a later `x`
+  hides. Functions count as users, and so do lambdas, `lazy` and `seq` in other values, and the functions given to
+  the shell: to complete arguments, or as one of its properties. A released value that is read all the same fails a check.
+- Constant strings and bigints that a command has evaluated stay, since functions may need them again.
+
+Resources of a `let use` that outlive their command are never released, only closed.
+
 ### Exported symbols on macOS
 
 By default an executable exports the inline functions of C++ as weak symbols, and the dynamic loader looks each of them

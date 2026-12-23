@@ -1,0 +1,90 @@
+; Lists of records and tuples are tables, Markdown is Markdown, and everything else is text. A unit shows nothing.
+; expect: text: "a\"b"
+; expect: text: 5
+; expect: run
+; expect: text: <function>
+; expect: text: [1; 2]
+; expect: table: name Text, ratio Number, good Bool, tags Text, other Number
+; expect: x y|0.2|true|[1]|7
+; expect: |1000000.0|false|[]|8
+; expect: table: name Text, ratio Number, good Bool, tags Text, other Number
+; expect: table: 1 Number, 2 Text
+; expect: 1|one
+; expect: markdown: # Title
+; expect: text: [Some 1]
+(tree 4 "" session "session:show"
+  (types
+    (0 i64)
+    (1 unit)
+    (2 str)
+    (3 (fun 0 0))
+    (4 (list 0))
+    (5 (var 0))
+    (6 (fun 5 1))
+    (7 f64)
+    (8 bool)
+    (9 (named "builtin" "Markdown"))
+    (10 (list 5))
+    (11 (named "session:show" "Row" 0))
+    (12 (list 11))
+    (13 (tuple 0 2))
+    (14 (list 13))
+    (15 (fun 2 9))
+    (16 (option 0))
+    (17 (list 16)))
+  (uses
+    (record "builtin" "Markdown" 0
+      (field "content" 2))
+    (builtin "Prompt.show" (type 6) (arity 1) (generics ()))
+    (builtin "markdown" (type 15) (arity 1) (generics))
+    (builtin "print" (type 6) (arity 1) (generics ())))
+  (record "session:show" "Row" 1
+    (field "name" 2)
+    (field "ratio" 7)
+    (field "good" 8)
+    (field "tags" 10)
+    (field "other" 5))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "Prompt.show") 1 @1:1-1:9 (typeArgs 2)
+      (string "a\"b" 2 @2:1-2:9))
+    (callDirect (builtin "Prompt.show") 1 @3:1-3:9 (typeArgs 0)
+      (int 5 0 @4:1-4:9))
+    (callDirect (builtin "Prompt.show") 1 @5:1-5:9 (typeArgs 1)
+      (callDirect (builtin "print") 1 @6:1-6:9 (typeArgs 2)
+        (string "run\n" 2 @7:1-7:9)))
+    (callDirect (builtin "Prompt.show") 1 @8:1-8:9 (typeArgs 3)
+      (lambda 3 @9:1-9:9 (params (0 "x" 0)) (captures) (notChecked)
+        (local 0 0 @10:1-10:9)))
+    (callDirect (builtin "Prompt.show") 1 @11:1-11:9 (typeArgs 4)
+      (list 4 @12:1-12:9
+        (int 1 0 @13:1-13:9)
+        (int 2 0 @14:1-14:9)))
+    (callDirect (builtin "Prompt.show") 1 @15:1-15:9 (typeArgs 12)
+      (list 12 @16:1-16:9
+        (record ("name" "ratio" "good" "tags" "other") 11 @17:1-17:9
+          (string "x y" 2 @18:1-18:9)
+          (float 0.25 7 @19:1-19:9)
+          (bool true 8 @20:1-20:9)
+          (list 4 @21:1-21:9
+            (int 1 0 @22:1-22:9))
+          (int 7 0 @23:1-23:9))
+        (record ("name" "ratio" "good" "tags" "other") 11 @24:1-24:9
+          (string "" 2 @25:1-25:9)
+          (float 1000000.0 7 @26:1-26:9)
+          (bool false 8 @27:1-27:9)
+          (list 4 @28:1-28:9)
+          (int 8 0 @29:1-29:9))))
+    (callDirect (builtin "Prompt.show") 1 @30:1-30:9 (typeArgs 12)
+      (list 12 @31:1-31:9))
+    (callDirect (builtin "Prompt.show") 1 @32:1-32:9 (typeArgs 14)
+      (list 14 @33:1-33:9
+        (tuple 13 @34:1-34:9
+          (int 1 0 @35:1-35:9)
+          (string "one" 2 @36:1-36:9))))
+    (callDirect (builtin "Prompt.show") 1 @37:1-37:9 (typeArgs 9)
+      (callDirect (builtin "markdown") 9 @38:1-38:9 (typeArgs)
+        (string "# Title" 2 @39:1-39:9)))
+    (callDirect (builtin "Prompt.show") 1 @40:1-40:9 (typeArgs 17)
+      (list 17 @41:1-41:9
+        (case "Some" 16 @42:1-42:9
+          (int 1 0 @43:1-43:9))))))

@@ -1,0 +1,30 @@
+; Defines a string and a function value that can change, and a function that uses both.
+; expect-definitions: 0 1 2
+(tree 4 "" session "session:assign"
+  (types
+    (0 i64)
+    (1 str)
+    (2 unit)
+    (3 (fun 0 0))
+    (4 (fun 2 2))
+    (5 (var 0))
+    (6 (fun 5 2))
+    (7 (list 0)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (value 0 "text" mutable outlivesCommand (type 1) (generics))
+  (value 1 "change" mutable outlivesCommand (type 3) (generics))
+  (function 2 "show" outlivesCommand (type 4) (arity 1) (generics) (params (0 "" 2)) (captures) (notChecked)
+    (block 2 @1:1-1:9 (cleanup)
+      (callDirect (builtin "println") 2 @2:1-2:9 (typeArgs 1)
+        (topLevel 0 1 @3:1-3:9 (typeArgs)))
+      (callDirect (builtin "println") 2 @4:1-4:9 tail (typeArgs 0)
+        (callIndirect 0 @5:1-5:9
+          (topLevel 1 3 @6:1-6:9 (typeArgs))
+          (int 1 0 @7:1-7:9)))))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 2 @8:1-8:9
+      (string "old" 1 @9:1-9:9))
+    (initTopLevel 1 2 @10:1-10:9
+      (lambda 3 @11:1-11:9 (params (0 "x" 0)) (captures) (notChecked)
+        (local 0 0 @12:1-12:9)))))

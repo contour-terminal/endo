@@ -27,6 +27,11 @@ struct NativeFunction
 /// @return Those that only compute. Every session has them.
 [[nodiscard]] std::vector<NativeFunction> pureFunctions();
 
+/// @return Those that only the checker writes, for the prompt: `Prompt.words` and `Prompt.expand`. Every
+/// session
+///         has them, but without HostServices::commands no pattern matches anything.
+[[nodiscard]] std::vector<NativeFunction> promptNatives();
+
 /// @return Those that need HostServices::library. Only a session with a library has them.
 [[nodiscard]] std::vector<NativeFunction> systemFunctions();
 

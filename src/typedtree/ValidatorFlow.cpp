@@ -82,6 +82,8 @@ namespace
         bool canYield = false;          ///< Whether `yield` may stand here.
         std::optional<ExprId> block;    ///< The parent, if it is a block.
         std::optional<TypeId> sequence; ///< The type of the `seq` whose body this is in.
+        /// What this computes something for that outlives the command, as a message names it.
+        std::optional<std::string> outliving;
     };
 
     /// An expression whose children are being visited.
@@ -119,7 +121,10 @@ namespace
             enterFrame(signature ? signature->result : _tree.expr(function.body).type);
             for (auto const& param: function.params)
                 bind(param.local, param.type, { .where = function.body });
-            walk(function.body, { .generics = binding.generics, .tail = TailPosition::Always });
+            walk(function.body,
+                 { .generics = binding.generics,
+                   .tail = TailPosition::Always,
+                   .outliving = _function ? ifOutliving(*_function) : std::nullopt });
         }
 
         void checkMain()
@@ -238,7 +243,28 @@ namespace
             if (auto const* init = std::get_if<InitTopLevelExpr>(&expr.kind);
                 init && _tree.contains(init->binding))
                 inner.generics = _tree.binding(init->binding).generics;
+            if (auto outliving = outlivingOf(expr, visit.next - 1))
+                inner.outliving = std::move(outliving);
             return inner;
+        }
+
+        /// @return What the child at @p position is kept as when the command has ended; empty if it is not.
+        [[nodiscard]] std::optional<std::string> outlivingOf(Expr const& expr, std::size_t position) const
+        {
+            if (auto const* init = std::get_if<InitTopLevelExpr>(&expr.kind))
+                return _tree.contains(init->binding) ? ifOutliving(init->binding) : std::nullopt;
+            if (auto const* assign = std::get_if<AssignExpr>(&expr.kind))
+            {
+                if (auto const* import = std::get_if<ImportRef>(&assign->target))
+                    return std::format("'{}'", _facts.describe(Target { *import }));
+                auto const* const topLevel = std::get_if<TopLevelRef>(&assign->target);
+                return topLevel && _tree.contains(topLevel->binding) ? ifOutliving(topLevel->binding)
+                                                                     : std::nullopt;
+            }
+            auto const* const call = std::get_if<CallDirectExpr>(&expr.kind);
+            if (call && call->target == Target { BuiltinRef { "Prompt.setFunction" } } && position == 1)
+                return std::string { "a function of the shell" };
+            return std::nullopt;
         }
 
         /// Cleans up after the child visited last.
@@ -321,19 +347,19 @@ namespace
                                    _facts.describe(expr.type)));
         }
 
-        void enterNode(TopLevelExpr const& node, ExprId id, Expr const& /*expr*/, Context const& /*context*/)
+        void enterNode(TopLevelExpr const& node, ExprId id, Expr const& /*expr*/, Context const& context)
         {
-            useTarget(node.target, id);
+            useTarget(node.target, id, context);
         }
 
-        void enterNode(PartialExpr const& node, ExprId id, Expr const& /*expr*/, Context const& /*context*/)
+        void enterNode(PartialExpr const& node, ExprId id, Expr const& /*expr*/, Context const& context)
         {
-            useTarget(node.target, id);
+            useTarget(node.target, id, context);
         }
 
         void enterNode(CallDirectExpr const& node, ExprId id, Expr const& /*expr*/, Context const& context)
         {
-            useTarget(node.target, id);
+            useTarget(node.target, id, context);
             auto const isKnown = !isUnknownBinding(node.target);
             checkTail(node.position,
                       context,
@@ -375,12 +401,12 @@ namespace
                      { .where = id, .body = context.body });
         }
 
-        void enterNode(BlockExpr const& node, ExprId id, Expr const& /*expr*/, Context const& /*context*/)
+        void enterNode(BlockExpr const& node, ExprId id, Expr const& /*expr*/, Context const& context)
         {
             // An early exit can close a local at any place in the block, so its closing function is used
             // here.
             for (auto const& entry: node.cleanup)
-                useTarget(entry.close, id);
+                useTarget(entry.close, id, context);
         }
 
         void enterNode(InitTopLevelExpr const& node, ExprId id, Expr const& /*expr*/, Context const& context)
@@ -401,9 +427,12 @@ namespace
         {
             if (auto const* topLevel = std::get_if<TopLevelRef>(&node.target))
             {
-                useTarget(*topLevel, id);
+                useTarget(*topLevel, id, context);
                 return;
             }
+            // What an earlier session made is there already.
+            if (std::holds_alternative<ImportRef>(node.target))
+                return;
             auto const local = std::get<LocalRef>(node.target).local;
             auto const* const info = useLocal(local, context, id);
             if (!info)
@@ -462,10 +491,13 @@ namespace
                        std::format("the number of (try {}) is used twice", std::to_underlying(node.number)));
         }
 
-        void enterNode(CommandExpr const& /*node*/, ExprId id, Expr const& /*expr*/, Context const& context)
+        void enterNode(CommandExpr const& node, ExprId id, Expr const& /*expr*/, Context const& context)
         {
             if (auto const place = _bodies[context.body].withoutCommands; !place.empty())
                 report(id, std::format("command stands in {}", place));
+            else if (node.placement == CommandPlacement::Background
+                     && (_function || context.body != 0 || _tree.kind() != FileKind::Session))
+                report(id, "a command in the background stands outside the main of a session");
         }
 
         void enterNode(ExitWithExpr const& node, ExprId id, Expr const& expr, Context const& context)
@@ -561,7 +593,7 @@ namespace
             // From here on the end of `main`, however it is reached, closes the value.
             for (auto const& [closed, close]: _tree.main().cleanup)
                 if (closed == node.binding)
-                    useTarget(close, id);
+                    useTarget(close, id, context);
             return true;
         }
 
@@ -797,14 +829,28 @@ namespace
             return topLevel && !_tree.contains(topLevel->binding);
         }
 
-        /// Checks that a function or value is defined, and in `main` initialised, where it is used.
-        void useTarget(Target const& target, ExprId where)
+        /// @return The binding as a message names it, if it outlives its command; otherwise empty.
+        [[nodiscard]] std::optional<std::string> ifOutliving(BindingId id) const
+        {
+            auto const& binding = _tree.binding(id);
+            return binding.outlivesCommand ? std::optional { std::format("'{}'", binding.name) }
+                                           : std::nullopt;
+        }
+
+        /// Checks that a function or value is defined, and in `main` initialised, where it is used, and that
+        /// it lives as long as what it is used for.
+        void useTarget(Target const& target, ExprId where, Context const& context)
         {
             auto const* const topLevel = std::get_if<TopLevelRef>(&target);
             if (!topLevel || !_tree.contains(topLevel->binding))
                 return;
             auto const used = topLevel->binding;
             auto const& name = _tree.binding(used).name;
+            if (context.outliving && !_tree.binding(used).outlivesCommand)
+                report(where,
+                       std::format("{} outlives its command, but uses '{}', which does not",
+                                   *context.outliving,
+                                   name));
             if (_function)
             {
                 if (used > *_function && !isInGroupOf(*_function, used))

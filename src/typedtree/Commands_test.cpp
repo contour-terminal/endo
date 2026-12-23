@@ -352,6 +352,68 @@ TEST_CASE("Commands.a_broken_rule_is_reported")
     }
 }
 
+namespace
+{
+/// @return The text of a script as that of a session.
+std::string asSession(std::string_view script)
+{
+    return replaced(script, R"(3 "t.endo" script)", R"(4 "" session "session:1")");
+}
+} // namespace
+
+TEST_CASE("Commands.only_a_session_runs_in_the_background")
+{
+    auto const command = "(command print background 8 @1:1-1:2 " + std::string { Program } + ")";
+    constexpr auto Outside =
+        std::string_view { "a command in the background stands outside the main of a session" };
+    SECTION("in its main")
+    {
+        auto const tree = fromText(asSession(statement(command)));
+        REQUIRE(tree.has_value());
+        CHECK_THAT(messagesOf(*tree), Catch::Matchers::IsEmpty());
+        auto const written = toText(*tree);
+        CHECK(written.contains("(command print background "));
+        auto const again = fromText(written);
+        REQUIRE(again.has_value());
+        CHECK(toText(*again) == written);
+    }
+    SECTION("not in a script")
+    {
+        CHECK(messagesIn(statement(command)) == Messages { std::string { Outside } });
+    }
+    SECTION("not in a function")
+    {
+        auto const function = around().body(command);
+        auto const text = replaced(function,
+                                   R"((type 1) (arity 1) (generics) (params (0 "x" 0)))",
+                                   R"((type 16) (arity 1) (generics) (params (0 "x" 2)))");
+        CHECK(messagesIn(asSession(text)) == Messages { std::string { Outside } });
+    }
+    SECTION("not in a lambda")
+    {
+        auto const lambda =
+            R"((lambda 16 @1:1-1:2 (params (0 "x" 2)) (captures) (notChecked) )" + command + ")";
+        CHECK(messagesIn(asSession(statement(lambda, "16"))) == Messages { std::string { Outside } });
+    }
+    SECTION("not with its output captured")
+    {
+        auto const capturing = replaced(replaced(command, "print", "capture"), " 8 ", " 9 ");
+        CHECK(messagesIn(asSession(statement(capturing, "9")))
+              == Messages { "a command in the background captures its output" });
+    }
+}
+
+TEST_CASE("Commands.only_a_session_sends_output_to_the_errors")
+{
+    auto const text = statement(withArguments("(redirect outputToErrors @1:1-1:2)"));
+    CHECK_THAT(messagesIn(asSession(text)), Catch::Matchers::IsEmpty());
+    CHECK(messagesIn(text) == Messages { "redirect outputToErrors stands outside a session" });
+    auto const withFile =
+        statement(withArguments("(redirect outputToErrors @1:1-1:2 (string \"b\" 3 @1:1-1:2))"));
+    CHECK(messagesIn(asSession(withFile))
+          == Messages { "redirect outputToErrors has a child, expected none" });
+}
+
 TEST_CASE("Commands.operands_are_checked_in_every_form")
 {
     auto const form = GENERATE(from_range(OperandForms));

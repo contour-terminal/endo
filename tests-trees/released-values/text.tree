@@ -1,0 +1,18 @@
+; A released value is read by a function of its own command.
+; expect-failure: a value is used that the shell has released
+(tree 4 "" session "session:release-text"
+  (types
+    (0 i64)
+    (1 str)
+    (2 unit)
+    (3 (fun 0 0))
+    (4 (fun 2 2))
+    (5 (var 0))
+    (6 (fun 5 2))
+    (7 (list 0)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ()))
+    (import "session:release" "show" (type 4) (arity 1) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (import "session:release" "show") 2 @1:1-1:9 (typeArgs)
+      (unit 2 @2:1-2:9))))

@@ -249,8 +249,9 @@ if(ENDO_ENABLE_AGENT)
 endif()
 
 if(ENDO_ISOLINE_SHELL)
-    target_sources(endo-shell PRIVATE engine/Engine.hpp engine/Engine.cpp)
-    target_link_libraries(endo-shell PRIVATE endo-codegen endo-runtime)
+    add_subdirectory(engine)
+    target_sources(endo-shell PRIVATE engine/EngineCommand.hpp engine/EngineCommand.cpp)
+    target_link_libraries(endo-shell PRIVATE endo-engine endo-codegen endo-runtime)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 

@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <shell/engine/Engine.hpp>
+
+#include <core/platform/Clock.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <commands/Jobs.hpp>
+#include <commands/SystemText.hpp>
+#include <commands/TestServices.hpp>
+#include <platform/PosixCompat.hpp>
+#include <platform/Streams.hpp>
+#include <platform/testing/MockProcessProvider.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/TestLibrary.hpp>
+#include <typedtree/Text.hpp>
+#include <typedtree/Tree.hpp>
+
+/// What the tests of the engine and of the loop over it share.
+namespace endo::engine::testing
+{
+
+/// A file that programs and commands write to.
+class WrittenFile
+{
+  public:
+    explicit WrittenFile(std::filesystem::path path):
+        _path { std::move(path) },
+        _handle {
+            commands::testing::nativeProcesses().openFile(_path, O_WRONLY | O_CREAT | O_APPEND).value()
+        }
+    {
+    }
+
+    ~WrittenFile() { commands::testing::nativeProcesses().closeHandle(_handle); }
+
+    WrittenFile(WrittenFile const&) = delete;
+    WrittenFile(WrittenFile&&) = delete;
+    WrittenFile& operator=(WrittenFile const&) = delete;
+    WrittenFile& operator=(WrittenFile&&) = delete;
+
+    [[nodiscard]] core::platform::NativeHandle handle() const noexcept { return _handle; }
+
+    /// What was written since the last time.
+    [[nodiscard]] std::string take()
+    {
+        auto file = std::ifstream { _path, std::ios::binary };
+        auto const content = std::string { std::istreambuf_iterator<char> { file }, {} };
+        return content.substr(std::exchange(_taken, content.size()));
+    }
+
+  private:
+    std::filesystem::path _path;
+    core::platform::NativeHandle _handle;
+    std::size_t _taken = 0;
+};
+
+/// Writes to the files at once, so that the order of all output is kept.
+class TestHost final: public runtime::Host
+{
+  public:
+    TestHost(WrittenFile& output, WrittenFile& errors): _output { &output }, _errors { &errors } {}
+
+    [[nodiscard]] platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
+    {
+        return platform::writeAll((stream == runtime::Stream::Output ? _output : _errors)->handle(), text);
+    }
+
+    [[nodiscard]] platform::WriteResult flush() noexcept override { return platform::WriteResult::Complete; }
+
+    [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
+    {
+        return isPressed && isPressed() ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
+    }
+
+    std::function<bool()> isPressed; ///< Whether Ctrl-C is pressed when somebody asks.
+
+  private:
+    WrittenFile* _output;
+    WrittenFile* _errors;
+};
+
+/// The system of a test: variables of its own, real files and real programs, of which it finds only
+/// `endo-test-program`.
+struct TestSurroundings
+{
+    TestSurroundings()
+    {
+        auto const programs = std::filesystem::path { ENDO_TEST_PROGRAM }.parent_path();
+        REQUIRE(system.variables.set("PATH", commands::fromSystemPath(programs)));
+    }
+
+    /// What an engine works with here. It refers to this object.
+    [[nodiscard]] Surroundings get()
+    {
+        return { .host = host,
+                 .library = system.library,
+                 .services = {
+                     .files = _files,
+                     .workingDirectory = system.directory,
+                     .environment = system.variables,
+                     .processes = commands::testing::nativeProcesses(),
+                     .processList = _processList,
+                     .system = _names,
+                     .highlighters = _highlighters,
+                     .makeClipboard =
+                         [] {
+                             return core::tui::ClipboardWriter {
+                                 [] -> core::tui::TerminalChannelResult {
+                                     return std::unexpected(core::tui::TerminalChannelError::NoTerminal);
+                                 },
+                                 core::platform::defaultSteadyClock()
+                             };
+                         },
+                     .endoProgram = ENDO_TEST_PROGRAM,
+                     .standard = { .input = _input.handle(),
+                                   .output = output.handle(),
+                                   .errors = errors.handle() },
+                     .takeInterrupt = {},
+                     .jobs = &jobs,
+                 } };
+    }
+
+    core::testing::ScopedTempDir directory { "endo_engine" };
+    runtime::testing::TestLibrary system { &commands::testing::nativeProcesses() };
+    WrittenFile output { directory / "output" };
+    WrittenFile errors { directory / "errors" };
+    TestHost host { output, errors };
+    commands::Jobs jobs { commands::testing::nativeProcesses(), nullptr };
+
+  private:
+    WrittenFile _input { directory / "input" };
+    core::platform::NativeFileSystem _files;
+    platform::testing::MockProcessProvider _processList;
+    commands::testing::FixedSystem _names;
+    core::tui::SyntaxHighlighterRegistry _highlighters;
+};
+
+/// Reads a tree.
+inline typedtree::Tree treeOf(std::string_view text)
+{
+    auto tree = typedtree::fromText(text);
+    INFO(text);
+    INFO((tree ? std::string {}
+               : std::format("line {}: {}", tree.error().front().line, tree.error().front().message)));
+    REQUIRE(tree.has_value());
+    return *std::move(tree);
+}
+
+/// Reads a tree of tests-trees/.
+inline typedtree::Tree treeFile(std::string_view name)
+{
+    auto file = std::ifstream { std::filesystem::path { ENDO_TREES_FOLDER } / std::format("{}.tree", name) };
+    REQUIRE(file.is_open());
+    return treeOf(std::string { std::istreambuf_iterator<char> { file }, {} });
+}
+
+/// What a tree made by sessionTree() is made of.
+struct SessionText
+{
+    std::string name;         ///< Behind `session:`.
+    std::string file;         ///< The file name; empty for a typed line.
+    std::string modules;      ///< The `module` entries of `uses`.
+    std::string records;      ///< Its `record` entries, besides `Error`.
+    std::string uses;         ///< The rest of them, besides `println`.
+    std::string commands;     ///< Its `command` entries, which come last.
+    std::string declarations; ///< Of types and bindings.
+    std::string cleanup;      ///< The entries of `cleanup` in `main`.
+    std::string statements;   ///< The top-level statements.
+};
+
+/// Makes a tree of a prompt command, whose types have these numbers: 0 `unit`, 1 `i64`, 2 `str`, 3 `bool`,
+/// 6 the built-in `Error`, 7 `result<unit, Error>`, 8 `str -> unit`, 9 `str -> str -> unit`, 18
+/// the type `Door` of the command itself, if it declares one.
+inline typedtree::Tree sessionTree(SessionText const& text)
+{
+    return treeOf(std::format(R"((tree 4 "{}" session "session:{}"
+  (types (0 unit) (1 i64) (2 str) (3 bool) (4 (var 0)) (5 (fun 4 0)) (6 (named "builtin" "Error"))
+    (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (named "builtin" "Completion")) (11 (list 10))
+    (12 (fun 2 11)) (13 (list 2)) (14 (fun 13 12)) (15 (fun 14 0)) (16 (fun 2 15)) (17 (fun 2 10))
+    (18 (named "session:{}" "Door")) (19 (fun 18 0))
+    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)))
+  (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2)) {}
+    (builtin "println" (type 5) (arity 1) (generics ())) {} {})
+  {}
+  (main (notChecked) (cleanup {}) {})))",
+                              text.file,
+                              text.name,
+                              text.name,
+                              text.modules,
+                              text.records,
+                              text.uses,
+                              text.commands,
+                              text.declarations,
+                              text.cleanup,
+                              text.statements));
+}
+
+/// A statement that prints a text.
+inline std::string printText(std::string_view text)
+{
+    return std::format(R"((callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2) (string "{}" 2 @1:1-1:9)))",
+                       text);
+}
+
+/// A tree that prints a text.
+inline typedtree::Tree printing(std::string const& name, std::string_view text)
+{
+    return sessionTree({ .name = name, .statements = printText(text) });
+}
+
+/// A tree that prints `$?`.
+inline typedtree::Tree printingLastExitCode(std::string const& name)
+{
+    return sessionTree({ .name = name,
+                         .uses = R"((builtin "Prompt.lastExitCode" (type 1) (arity 0) (generics)))",
+                         .statements = R"((callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+                             (builtin "Prompt.lastExitCode" 1 @1:1-1:9 (typeArgs))))" });
+}
+
+/// A statement that runs `endo-test-program` and leaves with its `Error`, as a command line does.
+/// @param arguments Its arguments, divided by blanks.
+/// @param local The first of two free numbers of locals.
+/// @param placement `background`, or empty.
+inline std::string runProgram(std::string_view arguments, int local = 0, std::string_view placement = "")
+{
+    auto texts = std::string { R"((string "endo-test-program" 2 @1:1-1:9))" };
+    for (auto const word: arguments | std::views::split(' '))
+        texts += std::format(R"((string "{}" 2 @1:1-1:9))", std::string_view { word });
+    return std::format(R"((match 0 @1:1-1:9 (command print {} 7 @1:1-1:9 (program @1:1-1:9 {}))
+        (arm (case "Ok" 7 @1:1-1:9 (bind {} "" 0 @1:1-1:9)) (local {} 0 @1:1-1:9))
+        (arm (case "Error" 7 @1:1-1:9 (bind {} "" 6 @1:1-1:9))
+          (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9 (local {} 6 @1:1-1:9))))))",
+                       placement,
+                       texts,
+                       local,
+                       local,
+                       local + 1,
+                       local + 1);
+}
+
+/// A statement that never ends.
+constexpr auto EndlessLoop =
+    std::string_view { "(while 0 @1:1-1:9 (bool true 3 @1:1-1:9) (unit 0 @1:1-1:9))" };
+
+/// The names of the kinds, for messages.
+inline std::string_view nameOf(Outcome::Kind kind)
+{
+    using enum Outcome::Kind;
+    switch (kind)
+    {
+        case Completed: return "completed";
+        case Failed: return "failed";
+        case CheckFailed: return "check failed";
+        case Exited: return "exited";
+        case Cancelled: return "cancelled";
+        case Abandoned: return "abandoned";
+    }
+    return "?";
+}
+
+} // namespace endo::engine::testing

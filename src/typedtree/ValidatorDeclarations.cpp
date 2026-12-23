@@ -102,21 +102,6 @@ namespace
         return std::nullopt;
     }
 
-    /// @return The module that the types of a file have: for a module the file name without directories and
-    ///         `.endo`, otherwise nothing.
-    std::string_view ownModule(Tree const& tree)
-    {
-        if (tree.kind() != FileKind::Module)
-            return {};
-        auto name = std::string_view { tree.fileName() };
-        if (auto const slash = name.find_last_of("/\\"); slash != std::string_view::npos)
-            name.remove_prefix(slash + 1);
-        constexpr auto Extension = std::string_view { ".endo" };
-        if (name.ends_with(Extension))
-            name.remove_suffix(Extension.size());
-        return name;
-    }
-
     /// @return The name of a type as a message shows it.
     std::string quoted(TypeDecl const& decl)
     {
@@ -149,13 +134,14 @@ namespace
 
         void check()
         {
+            checkSessionNames();
             for (auto const& decl: _tree.typeDecls())
             {
-                if (decl.module != ownModule(_tree))
+                if (decl.module != _tree.moduleName())
                     report(std::format("type {} has module '{}', expected '{}'",
                                        quoted(decl),
                                        decl.module,
-                                       ownModule(_tree)));
+                                       _tree.moduleName()));
                 checkTypeDecl(decl, Origin::ThisFile);
             }
             for (auto const& decl: _tree.usedTypes())
@@ -176,6 +162,41 @@ namespace
 
       private:
         void report(std::string message) { _facts.report(std::nullopt, std::move(message)); }
+
+        /// Checks the name of the tree, and where names of sessions stand.
+        void checkSessionNames()
+        {
+            auto const isSession = _tree.kind() == FileKind::Session;
+            auto const& own = _tree.sessionName();
+            if (isSession != isSessionName(own) || (!isSession && !own.empty()))
+                report(std::format("'{}' is not the name of a session", own));
+            if (_tree.kind() == FileKind::Module && isReserved(_tree.moduleName()))
+                report(std::format("'{}' cannot be the name of a module", _tree.moduleName()));
+            for (auto const& module: _tree.usedModules())
+                if (isReserved(module))
+                    report(std::format("'{}' cannot be the name of a module", module));
+            auto const requireSession = [&](std::string const& module, std::string const& name) {
+                if (isReserved(module) && (!isSession || !isSessionName(module) || module == own))
+                    report(std::format("'{}.{}' is not of an earlier session", module, name));
+            };
+            for (auto const& type: _tree.usedTypes())
+                requireSession(type.module, type.name);
+            for (auto const& used: _tree.usedFunctions())
+                if (auto const* const import = std::get_if<ImportRef>(&used.target))
+                    requireSession(import->module, import->name);
+            if (isSession)
+                return;
+            for (auto const& used: _tree.usedFunctions())
+                if (auto const* const builtin = std::get_if<BuiltinRef>(&used.target);
+                    builtin && isPromptBuiltin(builtin->name))
+                    report(std::format("'{}' is used outside a session", builtin->name));
+            for (auto const& command: _tree.usedCommands())
+                if (isPromptCommand(command))
+                    report(std::format("the command '{}' is used outside a session", command));
+        }
+
+        /// @return Whether a name has the character that only names of sessions and of what they export have.
+        [[nodiscard]] static bool isReserved(std::string_view name) { return name.contains(':'); }
 
         void checkFields(TypeDecl const& decl, std::vector<Field> const& fields)
         {
@@ -226,6 +247,13 @@ namespace
             // not list it. Where a cleanup names it, that is checked there.
             if (decl.closedBy && (origin == Origin::ThisFile || _tree.findUsedFunction(*decl.closedBy)))
                 checkClosing(decl, *decl.closedBy);
+            // Later sessions close values of the type too.
+            if (origin == Origin::ThisFile && _tree.kind() == FileKind::Session && decl.closedBy)
+                if (auto const* const own = std::get_if<TopLevelRef>(&*decl.closedBy);
+                    own && _tree.contains(own->binding)
+                    && (_tree.binding(own->binding).isPrivate
+                        || !_tree.binding(own->binding).outlivesCommand))
+                    report(std::format("the closing function of {} is not exported", quoted(decl)));
         }
 
         void checkClosing(TypeDecl const& decl, Target const& close)
@@ -304,6 +332,9 @@ namespace
             checkGenerics(used.generics, name);
             if (!used.marks.empty() && (used.arity == 0 || !std::holds_alternative<BuiltinRef>(used.target)))
                 report(std::format("{} has marks but is not a built-in function", name));
+            auto const* const import = std::get_if<ImportRef>(&used.target);
+            if (used.isMutable && (used.arity != 0 || !import || !isSessionName(import->module)))
+                report(std::format("{} is mutable but not a value of a session", name));
             if (!isInOrder(used.marks))
                 report(std::format("the marks of {} are not in order", name));
             for (auto const mark: used.marks)
@@ -317,6 +348,8 @@ namespace
             auto const name = std::format("'{}'", binding.name);
             _facts.checkDeclaredType(binding.type, name, binding.generics.size());
             checkGenerics(binding.generics, name);
+            if (isReserved(binding.name))
+                report(std::format("{} cannot be the name of a binding", name));
             if (binding.outlivesCommand && _tree.kind() != FileKind::Session)
                 report(std::format("{} outlives its command, which only a session can ask for", name));
             if (auto const* function = std::get_if<Function>(&binding.definition))
@@ -409,6 +442,12 @@ namespace
                     report(std::format("main closes the function '{}'", _tree.binding(closed).name));
                 else
                     _facts.checkCloses(definition->type, close, std::nullopt);
+                if (auto const* const own = std::get_if<TopLevelRef>(&close);
+                    own && _tree.binding(closed).outlivesCommand
+                    && !_tree.binding(own->binding).outlivesCommand)
+                    report(std::format("'{}' outlives its command, but '{}', which closes it, does not",
+                                       _tree.binding(closed).name,
+                                       _tree.binding(own->binding).name));
             }
         }
 
