@@ -165,18 +165,22 @@ namespace
 
     constexpr auto MistakeRules = std::array {
         MistakeRule { .isIn = hasBackslash,
-                      .mistake = { .message = "a '\\' does not change what follows it in a command",
+                      .mistake = { .kind = WordMistakeKind::Backslash,
+                                   .message = "a '\\' does not change what follows it in a command",
                                    .hint = "put the whole argument in single quotes, as in 'my file'; in a "
                                            "path, '/' works on every system" } },
         MistakeRule { .isIn = isAmbiguous,
-                      .mistake = { .message = "'[…]' in a command cannot have other brackets or braces in it",
+                      .mistake = { .kind = WordMistakeKind::Other,
+                                   .message = "'[…]' in a command cannot have other brackets or braces in it",
                                    .hint = "put the word in quotes, or write the arguments one by one" } },
         MistakeRule { .isIn = hasOddHome,
-                      .mistake = { .message = "'~' only stands for a home directory in '~/…' and '~user/…'",
+                      .mistake = { .kind = WordMistakeKind::Other,
+                                   .message = "'~' only stands for a home directory in '~/…' and '~user/…'",
                                    .hint = "put the word in quotes if the '~' is a part of it" } },
         MistakeRule {
             .isIn = hasInnerHome,
-            .mistake = { .message = "'~' only stands for the home directory at the start of a word",
+            .mistake = { .kind = WordMistakeKind::Other,
+                         .message = "'~' only stands for the home directory at the start of a word",
                          .hint = "write the directory itself, or put the word in quotes if the '~' is a "
                                  "part of it" } },
     };
@@ -291,20 +295,6 @@ bool isVariableName(std::string_view text) noexcept
     return !text.empty() && !isDigit(text.front()) && std::ranges::all_of(text, [](char character) {
         return isDigit(character) || isLetter(character) || character == '_';
     });
-}
-
-std::string commandInsteadOf(std::string_view source, std::string_view ends)
-{
-    constexpr auto MaxRepeatedCommand = std::size_t { 60 };
-    auto const isBacktick = source.starts_with('`');
-    // Only the start matters, and the source can be long.
-    source = source.substr(0, MaxRepeatedCommand + 3);
-    auto const rest = source.substr(0, source.find_first_of(ends)).substr(isBacktick ? 1 : 2);
-    auto const command = rest.substr(0, rest.find(isBacktick ? '`' : ')'));
-    // If there are others in it, this is not where it ends.
-    auto const isSimple = command.size() < std::min(rest.size(), MaxRepeatedCommand)
-                          && command.find_first_of("($`") == std::string_view::npos;
-    return isSimple ? std::format("(& {})?", command) : "(& command)?";
 }
 
 std::optional<WordMistake> findWordMistake(std::string_view text, WordPosition position)

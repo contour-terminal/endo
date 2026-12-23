@@ -7,8 +7,8 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
-#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <libunicode/utf8.h>
 
@@ -63,7 +63,7 @@ namespace
         ForeignToken { .kind = Token::DollarDollar,
                        .word = Word::None,
                        .message = "'$$' is only available at the prompt",
-                       .hint = "" },
+                       .hint = "the number of the own process is only available at the prompt" },
         ForeignToken { .kind = Token::DollarRndOpen,
                        .word = Word::None,
                        .message = "'$(…)' is not available in files",
@@ -376,17 +376,20 @@ void Parser::failReservedAs()
 
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
+/// @param hint What to write instead, if more is known about it than its kind.
 /// @return Whether it did.
-bool Parser::failInvalidToken()
+bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 {
     auto const& token = peek();
     if (auto const* const foreign = rowOf(ForeignTokens, token))
     {
-        auto const isSubstitution = at(Token::DollarRndOpen) || at(Token::Backtick);
-        fail(token.range,
-             filled(foreign->message, token.text),
-             isSubstitution ? std::format("write {}", commandInsteadOf(_cursor.restOfLine(token.range), "\n"))
-                            : filled(foreign->hint, token.text));
+        auto advice = hint.value_or(filled(foreign->hint, token.text));
+        if (!hint && (at(Token::DollarRndOpen) || at(Token::Backtick)))
+        {
+            advice = readSubstitution(_cursor.restOfLine(token.range), SubstitutionPlace::Code).expression;
+            advice.insert(0, advice.empty() ? "" : "write ");
+        }
+        fail(token.range, filled(foreign->message, token.text), std::move(advice));
         return true;
     }
     if (token.kind != Token::Invalid)
@@ -398,16 +401,18 @@ bool Parser::failInvalidToken()
         failUnclosedString({ .line = token.range.line,
                              .column = token.range.column,
                              .endLine = token.range.line,
-                             .endColumn = token.range.column + 1 });
+                             .endColumn = token.range.column + 1 },
+                           hint ? std::string_view { *hint } : UnclosedStringHint);
         return true;
     }
 
     if (first == U'$')
     {
-        fail(
-            token.range,
-            "this '$' has no meaning in files",
-            "write '$' in single quotes for the character; the arguments of a script are in the list 'args'");
+        fail(token.range,
+             "this '$' has no meaning in files",
+             hint.value_or(
+                 "write '$' in single quotes for the character; the arguments of a script are in the "
+                 "list 'args'"));
         return true;
     }
 

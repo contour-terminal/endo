@@ -8,10 +8,12 @@
 #include <string>
 #include <string_view>
 
+#include <frontend/syntax/TestHint.hpp>
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
 using Catch::Matchers::ContainsSubstring;
+using testing::brokenHints;
 using testing::isSound;
 using testing::outcome;
 using testing::parsed;
@@ -38,6 +40,7 @@ void checkMistake(Mistake const& mistake)
     CHECK_THAT(text, ContainsSubstring(std::string { mistake.message }));
     CHECK(result.diagnostics.size() == 1);
     CHECK(isSound(result.file));
+    CHECK(brokenHints(result).empty());
     if (result.diagnostics.empty())
         return;
     CHECK(result.diagnostics.front().range.line == mistake.line);
@@ -229,7 +232,7 @@ TEST_CASE("Words that a shell would read differently are errors", "[frontend][pa
     constexpr auto Quote = std::string_view { "quotes" };
     checkMistake(GENERATE_COPY(values<Mistake>({
         { "& rm a\\*", 1, 6, Backslash },
-        { "& rm a\\*", 1, 6, Quote },
+        { "& rm a\\n", 1, 6, Quote },
         { "& printf a\\nb", 1, 10, Backslash },
         { "& rm x\\{a,b}", 1, 6, Backslash },
         { "& rm --x=C:\\y", 1, 6, Backslash },
@@ -314,8 +317,88 @@ TEST_CASE("The hint for a variable repeats its value", "[frontend][parser][comma
         { "& A=x\\y b", 1, 3, "write & { A = 'x\\y' } program" },
         { "& A= b", 1, 3, "write & { A = \"\" } program" },
         { "& A=\"x\"y b", 1, 3, "write & { A = … } program" },
-        { "& A=$B c", 1, 3, "write & { A = … } program" },
+        { "& A=$B c", 1, 3, "& { A = $\"{env \"B\" ?| \"\"}\" } program" },
         { "& A=(b) c", 1, 3, "write & { A = … } program" },
         { "& A=\"x", 1, 3, "write & { A = … } program" },
     })));
+}
+
+TEST_CASE("A hint can be pasted", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        // A home directory in a variable.
+        { "& GOPATH=~/go go build", 1, 3, "write & { GOPATH = $\"{env \"HOME\" ?| \"\"}/go\" } program" },
+        { "& A=~ b", 1, 3, "write & { A = $\"{env \"HOME\" ?| \"\"}\" } program" },
+        { "& A=a:~/b c", 1, 3, "write & { A = $\"a:{env \"HOME\" ?| \"\"}/b\" } program" },
+        { "& A=a~b c", 1, 3, "write & { A = \"a~b\" } program" },
+        { "& A=~bob/b c", 1, 3, "write & { A = … } program" },
+        { "& A=$B/c d", 1, 3, "write & { A = $\"{env \"B\" ?| \"\"}/c\" } program" },
+        // Variables in arguments.
+        { "& rm $HOME", 1, 6, "write (HOME) for a value of this file, or (env \"HOME\" ?| \"\") for" },
+        { "& a > $B", 1, 7, "(env \"B\" ?| \"\")" },
+        { "& $EDITOR x", 1, 3, "or $\"{env \"EDITOR\" ?| \"\"}\" for the environment" },
+        { "& docker run -v $PWD:/b img", 1, 17, "$\"{env \"PWD\" ?| \"\"}:/b\"" },
+        { "& make DESTDIR=$HOME install", 1, 16, "$\"DESTDIR={env \"HOME\" ?| \"\"}\"" },
+        { "& a ${B}/$C d", 1, 5, "$\"{env \"B\" ?| \"\"}/{env \"C\" ?| \"\"}\"" },
+        { "& a ~/$B", 1, 7, "$\"{env \"HOME\" ?| \"\"}/{env \"B\" ?| \"\"}\"" },
+        { "& a \"b c\"$D", 1, 10, "$\"…{env \"D\" ?| \"\"}…\"" },
+        { "& a $B/*.c", 1, 5, "$\"…{env \"B\" ?| \"\"}…\"" },
+        { "[& a $B]", 1, 6, "(env \"B\" ?| \"\")" },
+        { "let x = $HOME", 1, 9, "write HOME for a value of this file, or env \"HOME\" for" },
+        // Commands in arguments and strings.
+        { "& echo $(date)", 1, 8, "write ((& date)?)" },
+        { "& echo `date`", 1, 8, "write ((& date)?)" },
+        { "& echo a$(date)", 1, 9, "write $\"…{(& date)?}…\"" },
+        { "& echo $(date).log", 1, 8, "write $\"…{(& date)?}…\"" },
+        { "& $(date) a", 1, 3, "write $\"{(& date)?}\"" },
+        { "& echo $(a && b)", 1, 8, "write ((& command)?)" },
+        { "& echo \"$(a && b)\"", 1, 9, "write $\"…{(& command)?}…\"" },
+        { "& echo $\"$(cat {f})\"", 1, 10, "write {(& command)?}, or" },
+        { "& echo \"$(cat {f})\"", 1, 9, "write $\"…{(& cat {f})?}…\", or" },
+        // The error for `${` comes before what stands between the braces is read.
+        { "& a $\"${x:-y}\"", 1, 7, "'${…}' is not available in files" },
+        { "& a $\"b ${x##*/}\"", 1, 9, "'${…}' is not available in files" },
+        { "& a $\"${#x}\"", 1, 7, "'${…}' is not available in files" },
+        { "& a $\"${x,,}\"", 1, 7, "'${…}' is not available in files" },
+        // Words with a backslash.
+        { "& echo a\\ b", 1, 8, "write \"a b\"" },
+        { "& cd My\\ Own\\ Files", 1, 6, "write \"My Own Files\"" },
+        { "& find . -name \\*.txt", 1, 16, "write \"*.txt\"" },
+        { "& find . -exec rm {} \\;", 1, 22, "write \";\"" },
+        { "& find . \\( -name a", 1, 10, "write \"(\"" },
+        { "& gcc -DX=\\\"a\\\" a.c", 1, 7, "write '-DX=\"a\"'" },
+        { "& printf %s\\\\n a", 1, 10, "write '%s\\n'" },
+        { "& echo 'a'\\''b'", 1, 11, "write \"a'b\"" },
+        { "& echo 'a b'\\''c d'", 1, 13, "write \"a b'c d\"" },
+        { "& a > b\\ c", 1, 7, "write \"b c\"" },
+        { "& a\\ b", 1, 3, "write \"a b\"" },
+        { "& a b\\ *", 1, 5, "put the whole argument in single quotes" },
+        { "& a b\\", 1, 5, "indent the next line to continue the command" },
+        { "& a \\\n    b", 1, 5, "indent the next line to continue the command" },
+        // Quotes.
+        { "& echo it's", 1, 10, "write \"it's\"" },
+        { "& echo it's done", 1, 10, "write \"it's\"" },
+        { "& sort -t$'\\t' a", 1, 10, "write \"\\t\" instead of $'\\t'" },
+        { "& a $'\\x41'", 1, 5, "" },
+        // Syntax without a counterpart.
+        { "& find . -exec rm {} ;", 1, 22, "write \";\"" },
+        { "& kill -9 $$", 1, 11, "the number of the own process is only available at the prompt" },
+        { "& nohup a &", 1, 11, "files have no jobs in the background" },
+    })));
+}
+
+TEST_CASE("There is no hint without a command to suggest", "[frontend][parser][command]")
+{
+    auto const source = GENERATE(as<std::string> {}, "& a $()", "& a ``", "& A=My\\ Dir b", "let x = $()");
+    auto const result = parsed(source);
+    CAPTURE(shown(result, source));
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint.empty());
+}
+
+TEST_CASE("An empty command in a string is no hint", "[frontend][parser][command]")
+{
+    CHECK_THAT(outcome("& a \"$()\""), ContainsSubstring("fix: write \\$ for a dollar sign"));
+    CHECK_THAT(outcome("& a \"``\""), ContainsSubstring("fix: write \\` for a backtick"));
+    CHECK_THAT(outcome("& a $\"$()\""), ContainsSubstring("fix: write \\$ for a dollar sign"));
 }

@@ -17,6 +17,7 @@ add_library(endo-frontend STATIC
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp
+    syntax/ParserCommandError.cpp
     syntax/ParserControl.cpp
     syntax/ParserDecl.cpp
     syntax/ParserError.cpp
@@ -29,6 +30,9 @@ add_library(endo-frontend STATIC
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/ShellText.hpp
+    syntax/ShellText.cpp
+    syntax/StringEscape.hpp
     syntax/Syntax.hpp
     syntax/Table.hpp
     syntax/TokenCursor.hpp

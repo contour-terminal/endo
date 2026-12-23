@@ -411,7 +411,7 @@ class Parser
     void failTooDeep(SourceRange range);
     void failUnclosedString(SourceRange const& start, std::string_view hint = UnclosedStringHint);
     void failSingleQuotes();
-    [[nodiscard]] bool failInvalidToken();
+    [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
     void expectWord(Word word,
                     std::string_view text,
@@ -582,7 +582,9 @@ class Parser
     [[nodiscard]] ExprPtr parseCommand();
     void returnToCommand();
     void endCommand(CommandExpr const& command);
-    void checkCommandToken();
+    void checkCommandToken(CommandExpr const& command);
+    [[nodiscard]] bool failForeignPart(CommandPart part);
+    [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
     void checkComment();
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
@@ -594,8 +596,8 @@ class Parser
     [[nodiscard]] CommandArgument parseCommandArgument();
     void parseSplat(CommandArgument& argument);
     void parseWordPart(std::vector<WordPart>& parts);
-    void checkWord(SyntaxToken const& token, WordPosition position);
-    void checkBareWord(WordPosition position);
+    void checkWord(SyntaxToken const& token, WordPosition position, SourceRange const& start);
+    void checkBareWord(WordPosition position, SourceRange const& start);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();

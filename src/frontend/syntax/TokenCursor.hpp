@@ -238,6 +238,14 @@ class TokenCursor
     /// @return The text from its start to the end of the line.
     [[nodiscard]] std::string_view restOfLine(SourceRange const& range) const noexcept;
 
+    /// @param range Where a token of a command stands.
+    /// @return The text around its start that has no blanks and nothing that ends a word in a shell.
+    [[nodiscard]] std::string_view wordAround(SourceRange const& range) const noexcept;
+
+    /// @param range Where a token of one character stands.
+    /// @return Whether nothing but blanks follows on its line.
+    [[nodiscard]] bool isLastOnLine(SourceRange const& range) const noexcept;
+
     /// Looks for characters that change the direction of the text, up to the end of the current token,
     /// also in strings and comments. Goes on where the last call stopped.
     /// @return The place of the next one, or nothing. Only the first one of each line is found.
