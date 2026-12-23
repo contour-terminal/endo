@@ -29,6 +29,10 @@ namespace
     constexpr auto PassingOperators =
         std::array { syntax::BinaryOp::Default, syntax::BinaryOp::Cons, syntax::BinaryOp::Append };
 
+    /// The built-in functions that give what is in their argument, or put it into something else. A `lazy`
+    /// gives the same value each time.
+    constexpr auto PassingFunctions = std::to_array<std::string_view>({ "force", "ref" });
+
     template <typename... Visitors>
     struct Overloaded: Visitors...
     {
@@ -277,9 +281,11 @@ std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) con
     auto const pointersTo = [](std::span<syntax::ExprPtr const> all) {
         return all | std::views::transform(&syntax::ExprPtr::get) | std::ranges::to<Values>();
     };
-    auto const isCase = [&](syntax::Expr const& function) {
+    auto const passesOn = [&](syntax::Expr const& function) {
         auto const* const target = targetOf(function.id);
-        return target != nullptr && std::holds_alternative<CaseRef>(*target);
+        auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target);
+        return (target != nullptr && std::holds_alternative<CaseRef>(*target))
+               || (builtin != nullptr && std::ranges::contains(PassingFunctions, builtin->name));
     };
     auto const add = [](Values values, auto const& rows, auto part) {
         for (auto const& row: rows)
@@ -296,14 +302,21 @@ std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) con
                 return add({ node.base.get() }, node.fields, &syntax::FieldInit::value);
             },
             [&](syntax::Call const& node) {
-                return isCase(*node.callee) ? pointersTo(node.arguments) : Values {};
+                return passesOn(*node.callee) ? pointersTo(node.arguments) : Values {};
+            },
+            [&](syntax::Lazy const& node) { return Values { node.body.get() }; },
+            [&](syntax::Index const& node) { return Values { node.base.get() }; },
+            [&](syntax::Field const& node) {
+                // Not `M.x`, and not a function behind the dot.
+                auto const isPart = targetOf(expr.id) == nullptr && !_file.members.contains(expr.id);
+                return isPart ? Values { node.base.get() } : Values {};
             },
             [&](syntax::Unary const& node) {
                 return node.op == syntax::UnaryOp::Propagate ? Values { node.operand.get() } : Values {};
             },
             [&](syntax::Binary const& node) {
                 if (node.op == syntax::BinaryOp::Pipe)
-                    return isCase(*node.right) ? Values { node.left.get() } : Values {};
+                    return passesOn(*node.right) ? Values { node.left.get() } : Values {};
                 return std::ranges::contains(PassingOperators, node.op)
                            ? Values { node.left.get(), node.right.get() }
                            : Values {};

@@ -302,6 +302,43 @@ TEST_CASE("Lowering: a name in the subject owns a handle only if its type can ho
     }
 }
 
+TEST_CASE("Lowering: what a 'ref' or 'lazy' hands out still belongs to it")
+{
+    struct Row
+    {
+        std::string_view subject;
+        bool isClosed;
+    };
+
+    auto const rows = std::to_array<Row>({
+        { .subject = "Some r.value", .isClosed = false },
+        { .subject = "Some (force l)", .isClosed = false },
+        { .subject = "Some (l |> force)", .isClosed = false },
+        { .subject = "Some (force (l))", .isClosed = false },
+        // Without a name for the `ref` or the like, but with one for the handle.
+        { .subject = "Some (ref g).value", .isClosed = false },
+        { .subject = "Some (force (lazy g))", .isClosed = false },
+        { .subject = "Some (g, 1).0", .isClosed = false },
+        { .subject = "Some [g][0]", .isClosed = false },
+        // Nothing has a name here.
+        { .subject = "Some (ref (make ())).value", .isClosed = true },
+        { .subject = "Some (force (lazy (make ())))", .isClosed = true },
+        { .subject = "Some (make (), 1).0", .isClosed = true },
+    });
+    for (auto const& [subject, isClosed]: rows)
+    {
+        CAPTURE(subject);
+        auto const shape =
+            shapeOf(std::format("let make (): FileHandle = unreachable\n"
+                                "let f (r: ref<FileHandle>) (l: lazy<FileHandle>) (g: FileHandle): i64 =\n"
+                                "    match {} with\n    | Some h -> 1\n    | None -> 0",
+                                subject));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains("(block (cleanup (") == isClosed);
+    }
+}
+
 TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")
 {
     constexpr auto Types = std::string_view { "type S = { o: option<FileHandle> }\n"
