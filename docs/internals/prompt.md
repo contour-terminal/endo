@@ -77,17 +77,17 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 1 | nothing, or a comment with `#` | nothing |
 | 2 | something from the first table in D5 | an error with the replacement |
 | 3 | `&` | a command, as in files |
-| 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable` | that construct |
+| 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable`, `private` | that construct |
 | 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import X` with only capitalized parts; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
 | 6 | `export`, `exit`, or `NAME=` directly followed by the value | see D4 |
 | 7 | `true` or `false` alone | see D1 |
-| 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and names of values, with operators between them. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
-| 9 | a string | a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all` |
-| 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with two names of numbers in scope: an error that shows `a / b` and `./a/b` |
+| 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and names in scope, with operators between them. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
+| 9 | a string | a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all`. So is a string with a `/` in front of a redirect: `"/opt/my app/run" > a.log`. A word with `$` is a value only if `\|>`, `==`, `!=` or `?\|` follows: `$HOME \|> println`; `$EDITOR a.txt` is a command |
+| 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with names of values in scope, or one and a number: an error that shows `a / b` and `./a/b` |
 | 11 | a name of the user that is in scope | see below |
 | 12 | `ls` or `ps`, if a `\|>` follows in the part before any `\|` | the list of the function: `ls \|> …` is `(ls ".")? \|> …`, `ls src \|> …` is `(ls "src")? \|> …`, `ps \|> …` is `ps () \|> …`. An option such as `-a` is an error there (as today) |
-| 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"` (today's documents use it everywhere) |
-| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter). If the first argument is `[`, or the name of a list of the user, an error shows `(sort xs)` |
+| 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program (today's documents use it everywhere) |
+| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter). If there is a function of this name, and the first argument is a list such as `[1; 2]` or the name of a list of the user, an error shows `(sort xs)`. `sort [ab].txt` has a pattern |
 | 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …` |
 | 16 | a name from the second table in D5 | an error with the replacement |
 | 17 | anything else | a command |
@@ -100,10 +100,10 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | a function `unit -> T` | nothing, or `\|>` | a call with `()` |
 | a function with `...rest` | words | a call; the words are read as those of a command, see D3 |
 | another function | anything | a call, as in files |
-| a value | nothing, `.`, `[` without a blank, `?`, `\|>`, or an operator with blanks on both sides or on none | an expression |
+| a value | nothing, `.`, `[` without a blank, `?`, `,`, `\|>`, or an operator with blanks on both sides or on none | an expression |
 | a value | anything else, such as `-f x` or a word | an error that shows `& name …` for the program |
 | a value or function | `\|` | an error; for the text of a value it shows `cmd <<< (name)` |
-| not a function, and the word goes on with `-`, `+`, `*`, `=` or the like (`x-1`) | | an expression. If the name is a function (`git-lfs` with a function `git`), the whole word is a program |
+| not a function, and the word goes on with an operator and a number or another name in scope (`x-1`, `x*y`) | | an expression. With anything else the whole word is a program: `test-runner` with a value `test`. If the name is a function (`git-lfs` with a function `git`), the whole word is a program |
 
 - A name of the user wins over a command and over the library, since aliases depend on it: `let ls ...args = & exa ...args`.
 - `x = 3` is an error that names `let x = 3` and `x <- 3`. `x=3` alone names `let x = 3` and `export x=3`. (in a shell it sets a variable of the shell, which Endo has not)
