@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <format>
 #include <optional>
@@ -136,27 +134,28 @@ struct Lowered
     return shape;
 }
 
-/// A source, and parts that the shape of its tree has.
+/// A source, and parts that its tree has.
 struct Sample
 {
     std::string_view source;
     std::vector<std::string_view> parts;
 };
 
-/// Checks that the shape of the tree of each source has its parts.
-inline void checkSamples(std::vector<Sample> const& samples)
+/// @param samples Some sources.
+/// @param textOf Gives the text or shape of the tree of a source.
+/// @return Each part that is missing, with the source and what is there instead; empty if there is none.
+[[nodiscard]] inline std::string missingParts(std::vector<Sample> const& samples,
+                                              std::string (*textOf)(std::string_view) = shapeOf)
 {
+    auto missing = std::string {};
     for (auto const& sample: samples)
     {
-        CAPTURE(sample.source);
-        auto const shape = shapeOf(sample.source);
-        CAPTURE(shape);
+        auto const text = textOf(sample.source);
         for (auto const part: sample.parts)
-        {
-            CAPTURE(part);
-            CHECK(shape.contains(part));
-        }
+            if (!text.contains(part))
+                missing += std::format("{}\n  has no {}\n  but {}\n", sample.source, part, text);
     }
+    return missing;
 }
 
 } // namespace endo::frontend::testing

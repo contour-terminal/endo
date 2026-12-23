@@ -26,6 +26,14 @@ namespace
 
 constexpr auto NotSupportedYet = std::string_view { "not supported yet" };
 
+/// Checks that the shape of the tree of each source has its parts.
+void checkSamples(std::vector<Sample> const& samples)
+{
+    auto const missing = missingParts(samples);
+    CAPTURE(missing);
+    CHECK(missing.empty());
+}
+
 /// An expression, what its names are, and the marks of its node.
 struct MarkSample
 {
@@ -491,7 +499,9 @@ TEST_CASE("Lowering: the trees of the corpus are valid")
         CAPTURE(program.name);
         if (result.tree)
         {
-            CHECK(mistakesOf(*result.tree) == "");
+            auto const mistakes = mistakesOf(*result.tree);
+            CAPTURE(mistakes);
+            CHECK(mistakes.empty());
             CHECK(result.diagnostics.empty());
             ++complete;
             continue;
