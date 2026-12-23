@@ -43,6 +43,7 @@ add_library(endo-frontend STATIC
     check/InferrerStatement.cpp
     check/InferrerTypeDecl.cpp
     check/InferrerUnion.cpp
+    check/KeptValues.hpp
     check/Library.hpp
     check/Library.cpp
     check/LocalNames.hpp
