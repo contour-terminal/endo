@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <typedtree/TestTree.hpp>
 
@@ -132,7 +133,7 @@ TEST_CASE("Validator.a_module_names_its_types_after_its_file")
 {
     auto t = TestTree { FileKind::Module, "lib/geo.endo" };
     t.tree.addTypeDecl({ .module = "geo", .name = "A", .definition = OpaqueDecl {} });
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     t.tree.addTypeDecl({ .module = "", .name = "B", .definition = OpaqueDecl {} });
     CHECK(t.messages() == Messages { "type 'B' has module '', expected 'geo'" });
 }
@@ -264,7 +265,7 @@ TEST_CASE("Validator.closing_functions_of_other_modules")
     SECTION("not listed, for a value that is only passed around")
     {
         t.function("same", { TestTree::param(0, type) }, t.local(0, type));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("not listed, but named by the cleanup of a block")
     {
@@ -281,7 +282,7 @@ TEST_CASE("Validator.closing_functions_of_other_modules")
     SECTION("listed")
     {
         listClose(t.unit);
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("listed with a type that cannot close it")
     {
@@ -472,7 +473,7 @@ TEST_CASE("Validator.a_session_can_keep_a_value")
     auto const kept = t.tree.addBinding(
         { .name = "a", .type = t.i64, .generics = {}, .outlivesCommand = true, .definition = Value {} });
     t.main({ t.init(kept, t.integer()) });
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.recursive_groups")
@@ -491,7 +492,7 @@ TEST_CASE("Validator.recursive_groups")
         define("c", 1);
         define("d", 3);
         define("e", 3);
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("a group of one")
     {
@@ -577,7 +578,7 @@ TEST_CASE("Validator.main")
                        t.add(TopLevelExpr { .target = { empty }, .typeArguments = { t.i64 } }, t.list(t.i64)),
                    }),
         });
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("a type variable outside a generic value")
     {

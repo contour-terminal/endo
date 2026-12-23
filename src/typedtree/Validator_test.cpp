@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -489,8 +490,10 @@ TEST_CASE("Validator.source_ranges")
         return t.messages();
     };
     auto const invalid = Messages { "unit has an invalid range" };
-    CHECK(messagesFor({ .line = 1, .column = 1, .endLine = 1, .endColumn = 1 }) == Messages {});
-    CHECK(messagesFor({ .line = 1, .column = 5, .endLine = 2, .endColumn = 1 }) == Messages {});
+    CHECK_THAT(messagesFor({ .line = 1, .column = 1, .endLine = 1, .endColumn = 1 }),
+               Catch::Matchers::IsEmpty());
+    CHECK_THAT(messagesFor({ .line = 1, .column = 5, .endLine = 2, .endColumn = 1 }),
+               Catch::Matchers::IsEmpty());
     CHECK(messagesFor({ .line = 0, .column = 1, .endLine = 1, .endColumn = 2 }) == invalid);
     CHECK(messagesFor({ .line = 1, .column = 1, .endLine = 2, .endColumn = 0 }) == invalid);
 
@@ -724,7 +727,7 @@ TEST_CASE("Validator.accepts_every_kind_of_expression")
         ignore(t, t.local(6, recursive)),
     }));
     t.main(statements);
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 
     // Nothing is left out: each alternative of ExprKind occurs.
     auto kinds = std::set<std::size_t> {};
@@ -804,7 +807,7 @@ TEST_CASE("Validator.literals")
         ignore(t, t.add(IntExpr { "-128" }, t.primitive(Primitive::I8))),
         ignore(t, t.add(IntExpr { "-123456789012345678901234567890" }, t.bigint)),
     });
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.written_integers")
@@ -815,8 +818,8 @@ TEST_CASE("Validator.written_integers")
         t.main({ ignore(t, t.add(IntExpr { text }, t.bigint)) });
         return t.messages();
     };
-    CHECK(messagesFor("0") == Messages {});
-    CHECK(messagesFor("-123456789012345678901234567890") == Messages {});
+    CHECK_THAT(messagesFor("0"), Catch::Matchers::IsEmpty());
+    CHECK_THAT(messagesFor("-123456789012345678901234567890"), Catch::Matchers::IsEmpty());
     for (auto const* const text: { "", "-", "-0", "007", "+1", "1/2", "1:2", "1 " })
         CHECK(messagesFor(text) == Messages { std::format("'{}' is not a written integer", text) });
 }
@@ -828,13 +831,13 @@ TEST_CASE("Validator.values_of_f32_and_f64")
         t.main({ ignore(t, t.add(FloatExpr { value }, type)) });
         return t.messages();
     };
-    constexpr auto Largest = double { std::numeric_limits<float>::max() };
-    CHECK(messagesFor(0.1, t.f64) == Messages {});
+    constexpr auto Largest = static_cast<double>(std::numeric_limits<float>::max());
+    CHECK_THAT(messagesFor(0.1, t.f64), Catch::Matchers::IsEmpty());
     CHECK(messagesFor(0.1, t.f32) == Messages { "0.1 is not a value of f32" });
-    CHECK(messagesFor(Largest, t.f32) == Messages {});
+    CHECK_THAT(messagesFor(Largest, t.f32), Catch::Matchers::IsEmpty());
     CHECK(messagesFor(Largest * 2, t.f32).size() == 1);
-    CHECK(messagesFor(std::numeric_limits<double>::infinity(), t.f32) == Messages {});
-    CHECK(messagesFor(std::numeric_limits<double>::quiet_NaN(), t.f32) == Messages {});
+    CHECK_THAT(messagesFor(std::numeric_limits<double>::infinity(), t.f32), Catch::Matchers::IsEmpty());
+    CHECK_THAT(messagesFor(std::numeric_limits<double>::quiet_NaN(), t.f32), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.very_long_types_are_cut_off_in_messages")
@@ -1607,7 +1610,7 @@ TEST_CASE("Validator.accepts_other_types_in_ranges_and_handlers")
             t.unit,
             { t.nothing() }),
     });
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.generic_types_are_compared_part_by_part")
@@ -1741,7 +1744,7 @@ TEST_CASE("Validator.partial_calls")
         });
         return t.messages();
     };
-    CHECK(partial(minus, t.integer()) == Messages {});
+    CHECK_THAT(partial(minus, t.integer()), Catch::Matchers::IsEmpty());
     CHECK(partial(minus, t.text()) == Messages { "child 1 of partial has type str, expected i64" });
     CHECK(partial(BuiltinRef { "ghost" }, t.integer()) == Messages { "'ghost' is not listed in uses" });
 }
@@ -2119,7 +2122,7 @@ TEST_CASE("Validator.requiredMarks")
     CHECK(marksOf(ArithExpr { ArithOp::Add }, t.i64) == Kinds { Overflow });
     CHECK(marksOf(ArithExpr { ArithOp::Sub }, t.u8) == Kinds { Overflow });
     CHECK(marksOf(ArithExpr { ArithOp::Mul }, i8) == Kinds { Overflow });
-    CHECK(marksOf(ArithExpr { ArithOp::Mul }, t.bigint) == Kinds {});
+    CHECK_THAT(marksOf(ArithExpr { ArithOp::Mul }, t.bigint), Catch::Matchers::IsEmpty());
     CHECK(marksOf(ArithExpr { ArithOp::Pow }, t.i64) == Kinds { Overflow, NegativeExponent });
     CHECK(marksOf(ArithExpr { ArithOp::Pow }, t.bigint) == Kinds { NegativeExponent });
     CHECK(marksOf(ArithExpr { ArithOp::Div }, t.i64) == Kinds { Overflow, DivisionByZero });
@@ -2127,34 +2130,35 @@ TEST_CASE("Validator.requiredMarks")
     CHECK(marksOf(ArithExpr { ArithOp::Div }, t.bigint) == Kinds { DivisionByZero });
     CHECK(marksOf(ArithExpr { ArithOp::Mod }, t.i64) == Kinds { DivisionByZero });
     CHECK(marksOf(NegateExpr {}, t.i64) == Kinds { Overflow });
-    CHECK(marksOf(NegateExpr {}, t.bigint) == Kinds {});
+    CHECK_THAT(marksOf(NegateExpr {}, t.bigint), Catch::Matchers::IsEmpty());
     CHECK(marksOf(IndexExpr {}, t.str) == Kinds { Index });
     CHECK(marksOf(UnreachableExpr {}, t.str) == Kinds { Unreachable });
-    CHECK(marksOf(NotExpr {}, t.boolean) == Kinds {});
+    CHECK_THAT(marksOf(NotExpr {}, t.boolean), Catch::Matchers::IsEmpty());
     for (auto const op:
          { ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Div, ArithOp::Mod, ArithOp::Pow })
-        CHECK(marksOf(ArithExpr { op }, t.f64) == Kinds {});
+        CHECK_THAT(marksOf(ArithExpr { op }, t.f64), Catch::Matchers::IsEmpty());
 
     CHECK(converted(t.i64, i8) == Kinds { Narrowing });
-    CHECK(converted(i8, t.i64) == Kinds {});
-    CHECK(converted(t.u8, t.i64) == Kinds {});
+    CHECK_THAT(converted(i8, t.i64), Catch::Matchers::IsEmpty());
+    CHECK_THAT(converted(t.u8, t.i64), Catch::Matchers::IsEmpty());
     CHECK(converted(t.u8, i8) == Kinds { Narrowing });
     CHECK(converted(i8, u64) == Kinds { Narrowing });
     CHECK(converted(u64, t.i64) == Kinds { Narrowing });
-    CHECK(converted(t.u8, u64) == Kinds {});
-    CHECK(converted(t.i64, t.i64) == Kinds {});
+    CHECK_THAT(converted(t.u8, u64), Catch::Matchers::IsEmpty());
+    CHECK_THAT(converted(t.i64, t.i64), Catch::Matchers::IsEmpty());
     CHECK(converted(t.bigint, t.i64) == Kinds { Narrowing });
-    CHECK(converted(t.i64, t.bigint) == Kinds {});
+    CHECK_THAT(converted(t.i64, t.bigint), Catch::Matchers::IsEmpty());
     CHECK(converted(t.f64, t.i64) == Kinds { Narrowing });
     CHECK(converted(t.f64, t.bigint) == Kinds { Narrowing });
     CHECK(converted(t.f32, t.bigint) == Kinds { Narrowing });
-    CHECK(converted(t.f64, t.f32) == Kinds {});
-    CHECK(converted(t.bigint, t.f32) == Kinds {});
+    CHECK_THAT(converted(t.f64, t.f32), Catch::Matchers::IsEmpty());
+    CHECK_THAT(converted(t.bigint, t.f32), Catch::Matchers::IsEmpty());
 
     auto const shift = t.builtin("shift", t.fun({ t.i64 }, t.i64), 1, {}, { Overflow, ShiftAmount });
     CHECK(marksOf(CallDirectExpr { .target = shift, .typeArguments = {} }, t.i64)
           == Kinds { Overflow, ShiftAmount });
-    CHECK(marksOf(BuiltinExpr { .target = shift, .typeArguments = {} }, t.i64) == Kinds {});
+    CHECK_THAT(marksOf(BuiltinExpr { .target = shift, .typeArguments = {} }, t.i64),
+               Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Validator.marks")
@@ -2218,7 +2222,7 @@ TEST_CASE("Validator.deep_trees_do_not_overflow_the_stack")
         for ([[maybe_unused]] auto const level: std::views::iota(0U, Depth))
             body = t.add(NotExpr {}, t.boolean, { body });
         t.inFunction(body);
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("patterns")
     {
@@ -2226,7 +2230,7 @@ TEST_CASE("Validator.deep_trees_do_not_overflow_the_stack")
         for (auto const level: std::views::iota(1U, Depth))
             pattern = t.pattern(AsPattern { .local = LocalId { level }, .name = "p" }, t.i64, { pattern });
         t.inFunction(t.matchOf(t.integer(), { { .pattern = pattern, .body = t.integer() } }, t.i64));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("types")
     {
@@ -2236,7 +2240,7 @@ TEST_CASE("Validator.deep_trees_do_not_overflow_the_stack")
         t.inFunction(t.add(CompareExpr { CompareOp::Eq },
                            t.boolean,
                            { t.add(ListExpr {}, type), t.add(ListExpr {}, type) }));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
     SECTION("types that share their parts")
     {
@@ -2251,7 +2255,7 @@ TEST_CASE("Validator.deep_trees_do_not_overflow_the_stack")
         auto const call =
             CallDirectExpr { .target = same, .typeArguments = { t.i64 }, .position = CallPosition::Tail };
         t.function("f", { TestTree::param(0, wide) }, t.add(call, t.unit, { t.local(0, wide) }));
-        CHECK(t.messages() == Messages {});
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     }
 }
 

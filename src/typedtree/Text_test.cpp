@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -253,7 +254,7 @@ TEST_CASE("Text.the_writer_numbers_types_locals_and_marks")
       (local 1 0 @1:1-1:2)))
   (main (notChecked) (cleanup)))
 )" };
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     CHECK(toText(t.tree) == expected);
     CHECK(toText(t.tree) == expected);
     CHECK(toText(read(expected)) == expected);
@@ -265,7 +266,7 @@ TEST_CASE("Text.the_writer_numbers_locals_for_each_function")
     t.function("f", { TestTree::param(7, t.i64) }, t.local(7, t.i64));
     t.function("g", { TestTree::param(3, t.i64), TestTree::param(7, t.i64) }, t.local(7, t.i64));
     t.main({ t.block({ t.let(9, t.integer()), t.let(7, t.local(9, t.i64)), t.nothing() }) });
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     CHECK(written.contains("(params (0 \"x\" 0))"));
     CHECK(written.contains("(params (0 \"x\" 0) (1 \"x\" 0))"));
@@ -314,7 +315,7 @@ TEST_CASE("Text.the_writer_sorts_uses")
     (import "N" "a" (type 1) (arity 0) (generics)))
   (main (notChecked) (cleanup)))
 )" };
-    CHECK(t.messages() == Messages {});
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
     CHECK(toText(t.tree) == expected);
     CHECK(toText(read(expected)) == expected);
 
@@ -347,7 +348,7 @@ TEST_CASE("Text.the_writer_numbers_locals_mentioned_before_they_are_bound")
     auto const block = t.block({ t.let(40, t.open()), group, t.local(0, t.i64) },
                                { { .local = LocalId { 40 }, .close = BuiltinRef { "close" } } });
     t.function("f", { TestTree::param(0, t.i64) }, block);
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     CHECK(written.contains("(cleanup (1 (builtin \"close\")))"));
     CHECK(written.contains("(let 1 \"v\""));
@@ -364,7 +365,7 @@ TEST_CASE("Text.a_local_bound_again_by_another_alternative_keeps_its_number")
     auto const either = t.pattern(OrPattern {}, t.i64, { t.bind(30, t.i64), t.bind(30, t.i64) });
     auto const body = t.block({ t.let(20, t.local(30, t.i64)), t.local(20, t.i64) });
     t.inFunction(t.matchOf(t.local(0, t.i64), { { .pattern = either, .guard = {}, .body = body } }, t.i64));
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     CHECK(written.contains("(bind 1 \"p\" 0 @1:1-1:2)\n          (bind 1 \"p\" 0 @1:1-1:2))"));
     CHECK(written.contains("(let 2 \"v\""));
@@ -388,7 +389,7 @@ TEST_CASE("Text.the_writer_keeps_the_numbers_of_tryWith")
     auto const first = guarded(7);
     auto const second = guarded(3);
     t.inFunction(t.add(ArithExpr { ArithOp::Add }, t.i64, { first, second }, { MarkKind::Overflow }));
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     CHECK(written.contains("(tryWith 7 "));
     CHECK(written.contains("(exitWith (try 7) "));
@@ -418,7 +419,7 @@ TEST_CASE("Text.the_writer_orders_captures_and_unchecked_clauses")
                                    .notChecked = unordered,
                                    .group = {} } });
     t.tree.setMain({ .statements = {}, .notChecked = unordered, .cleanup = {} });
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     auto const clauses = std::string { R"((notChecked "requires" "where" "assume"))" };
     CHECK(written.contains("(captures 0 1) " + clauses));
@@ -505,7 +506,7 @@ TEST_CASE("Text.literals")
         arm(IntExpr { "123456789012345678901234567890" }, t.bigint),
         arm(FloatExpr { 0.5 }, t.f64),
         arm(FloatExpr { 1e300 }, t.f64),
-        arm(FloatExpr { double { 0.1F } }, t.f32),
+        arm(FloatExpr { static_cast<double>(0.1F) }, t.f32),
         arm(FloatExpr { std::numeric_limits<double>::infinity() }, t.f32),
         arm(FloatExpr { -std::numeric_limits<double>::infinity() }, t.f64),
         arm(FloatExpr { std::numeric_limits<double>::quiet_NaN() }, t.f64),
@@ -514,7 +515,7 @@ TEST_CASE("Text.literals")
         arm(BoolExpr { false }, t.boolean),
         arm(UnitExpr {}, t.unit),
     });
-    REQUIRE(t.messages() == Messages {});
+    REQUIRE_THAT(t.messages(), Catch::Matchers::IsEmpty());
     auto const written = toText(t.tree);
     for (auto const* const literal: {
              "-5",
