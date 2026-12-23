@@ -291,8 +291,13 @@ namespace
         {
             auto const index = builder.indexOf(function.ref());
             for (auto const& [instruction, range]: std::views::enumerate(function.ranges()))
+            {
+                // Functions that nothing in the source stands for have no range.
+                if (range == typedtree::SourceRange {})
+                    continue;
                 compiled.positions.push_back(
                     { .function = index, .instruction = static_cast<uint32_t>(instruction), .range = range });
+            }
             for (auto& local: function.localNames())
                 compiled.localNames.push_back(
                     { .function = index, .local = local.index, .name = std::move(local.name) });

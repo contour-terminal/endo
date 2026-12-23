@@ -727,6 +727,8 @@ void runTreeFiles(fs::path const& path)
         if (!module)
             continue;
         CHECK_THAT(forgottenCountdowns(decodedModule(*module)), IsEmpty());
+        CHECK(std::ranges::none_of(module->positions,
+                                   [](SourcePosition const& it) { return it.range == SourceRange {}; }));
         modules.emplace_back(*std::move(module), std::move(expected));
     }
     if (modules.empty())
