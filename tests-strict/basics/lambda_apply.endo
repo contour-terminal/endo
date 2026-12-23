@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Lambda apply
+# expect: 6.0
+# expect:
+# mode: check
+
+uses console
+
+println ((_ + 1.0) 5.0)

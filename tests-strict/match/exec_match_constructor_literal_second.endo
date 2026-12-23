@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Match expression with constructor and literal payload - second pattern
+# expect: 20
+# mode: check
+
+uses console
+
+let getErr (x: i64): result<i64, i64> = Error x
+
+let r =
+    match getErr 2 with
+    | Error 1 -> 10
+    | Error 2 -> 20
+    | _ -> 0
+
+print r

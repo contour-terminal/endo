@@ -2,14 +2,27 @@
 # This library contains the lexer, parser, AST, IR generator, and related components
 # for the Endo shell language.
 
-add_library(endo STATIC
-    # Lexical Analysis
+# Lexical analysis is a library of its own, so that the strict front end (src/frontend) can use it
+# without depending on CoreVM.
+add_library(endo-lexer STATIC
     lexer/Lexer.hpp
     lexer/Lexer.cpp
     lexer/TokenClassification.hpp
     lexer/ContextAwareTokenizer.hpp
     lexer/ContextAwareTokenizer.cpp
+)
 
+target_link_libraries(endo-lexer PUBLIC core::base unicode::unicode)
+target_include_directories(endo-lexer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+if(ENDO_TRACE_LEXER)
+    target_compile_definitions(endo-lexer PUBLIC ENDO_TRACE_LEXER)
+endif()
+
+# Enable sanitizers and clang-tidy for the production library (always).
+enable_sanitizers(endo-lexer)
+enable_clang_tidy(endo-lexer)
+
+add_library(endo STATIC
     # AST
     ast/AST.hpp
     ast/Visitor.hpp
@@ -114,15 +127,12 @@ add_library(endo STATIC
     ScopedLogger.hpp
 )
 
-target_link_libraries(endo PUBLIC CoreVM core::base core::log core::cli core::platform nlohmann_json::nlohmann_json unicode::unicode)
+target_link_libraries(endo PUBLIC endo-lexer CoreVM core::base core::log core::cli core::platform nlohmann_json::nlohmann_json unicode::unicode)
 target_include_directories(endo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # Tracing support
 if(ENDO_TRACE_PARSER)
     target_compile_definitions(endo PUBLIC ENDO_TRACE_PARSER)
-endif()
-if(ENDO_TRACE_LEXER)
-    target_compile_definitions(endo PUBLIC ENDO_TRACE_LEXER)
 endif()
 
 if(ENDO_TESTING)

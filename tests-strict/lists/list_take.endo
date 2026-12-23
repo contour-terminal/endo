@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: take gives the whole list if it has fewer elements
+# expect: [1; 2; 3]
+# expect: []
+# expect: [1; 2; 3; 4; 5]
+# expect:
+# mode: check
+
+uses console
+
+let numbers = [1; 2; 3; 4; 5]
+
+println (take 3 numbers)
+println (take 0 numbers)
+println (take 10 numbers)

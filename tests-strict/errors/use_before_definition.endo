@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that is defined further down
+# expect-error: unknown name 'total'
+# mode: check
+
+uses console
+
+println total
+
+let total = 3

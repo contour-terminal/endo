@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A dollar sign with a name in a plain string, which the parser rejects
+# expect-parse-error: use $"Hello, {name}"
+# mode: check
+
+uses console
+
+let name = "Ada"
+
+println "Hello, $name"

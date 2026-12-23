@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Size literals, comparison and the number of bytes
+# expect: 3.5 KB
+# expect: true
+# expect: 1024
+# expect:
+# mode: check
+
+uses console
+
+println 3584B
+println (1MB == Size.fromKB 1024)
+println (Size.fromKB 1).bytes

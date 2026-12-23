@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: exit inside a function
+# expect-error: only allowed at the top level of a script
+# mode: check
+
+uses console
+
+let stop (message: str): unit =
+    println message
+    exit 1
+
+stop "nothing to do"

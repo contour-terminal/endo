@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Printing a case with a named field shows only the value
+# expect: Circle 42
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of radius: i64
+    | Point
+
+let c = Circle 42
+
+print c

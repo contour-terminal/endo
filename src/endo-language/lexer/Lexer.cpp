@@ -334,8 +334,10 @@ Token Lexer::nextToken()
             return consumeCharAndConfirmToken(Token::DblQuoteStart);
         case '\'':
             // In F# mode, 'a is a type variable (e.g., type Box<'a> = ...)
-            // But 'a' is a single-quoted string — distinguish by checking for closing quote
-            if (_fsharpDepth > 0 && _source->peekChar() >= 'a' && _source->peekChar() <= 'z')
+            // But 'a' is a single-quoted string — distinguish by checking for closing quote,
+            // unless the caller knows which of the two can stand here (see setTickMeaning).
+            if (_fsharpDepth > 0 && _tickMeaning != TickMeaning::String && _source->peekChar() >= 'a'
+                && _source->peekChar() <= 'z')
             {
                 nextChar(); // consume the '\''
                 // Speculatively read identifier chars [a-z0-9_]
@@ -348,7 +350,7 @@ Token Lexer::nextToken()
                     nextChar();
                 }
                 // If the next char is a closing quote, this is a string literal, not a type var
-                if (_currentChar == '\'')
+                if (_currentChar == '\'' && _tickMeaning == TickMeaning::Guess)
                 {
                     // It's a single-quoted string like 'abc' — consume closing quote and return String
                     _nextToken.literal = std::move(speculative);

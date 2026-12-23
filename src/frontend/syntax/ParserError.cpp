@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: Apache-2.0
+// The messages of the parser, and how it goes on after an error.
+#include <algorithm>
+#include <array>
+#include <format>
+#include <optional>
+#include <utility>
+
+#include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/Table.hpp>
+#include <libunicode/utf8.h>
+
+namespace endo::frontend::syntax
+{
+
+namespace
+{
+    /// A token or word that has a meaning at the prompt or in other languages, but not here. `{}` in the
+    /// message and the hint stands for its text.
+    struct ForeignToken
+    {
+        Token kind;               ///< The token.
+        Word word;                ///< The word, if the token is one.
+        std::string_view message; ///< What is wrong.
+        std::string_view hint;    ///< What to write instead.
+    };
+
+    constexpr auto ForeignTokens = std::array {
+        ForeignToken { .kind = Token::Identifier,
+                       .word = Word::Return,
+                       .message = "'return' is not available in files",
+                       .hint = "the last expression of a function is its result" },
+        ForeignToken { .kind = Token::Identifier,
+                       .word = Word::As,
+                       .message = "reading data with 'as' and a type is only available at the prompt",
+                       .hint = "in a file, 'as' only stands in patterns, where it names the whole value" },
+        ForeignToken { .kind = Token::DollarName,
+                       .word = Word::None,
+                       .message = "'${}' is not available in files",
+                       .hint = "write {} for a value of this file, or env \"{}\" for the environment" },
+        ForeignToken { .kind = Token::DollarBraceName,
+                       .word = Word::None,
+                       .message = "'${{}}' is not available in files",
+                       .hint = "write {} for a value of this file, or env \"{}\" for the environment" },
+        ForeignToken { .kind = Token::DollarBraceParam,
+                       .word = Word::None,
+                       .message = "'${…}' is only available at the prompt",
+                       .hint = "read a variable of the environment with env \"NAME\"" },
+        ForeignToken { .kind = Token::DollarNumber,
+                       .word = Word::None,
+                       .message = "'${}' is not available in files",
+                       .hint = "the arguments of a script are in the list 'args'" },
+        ForeignToken { .kind = Token::DollarQuestion,
+                       .word = Word::None,
+                       .message = "'$?' is only available at the prompt",
+                       .hint = "" },
+        ForeignToken { .kind = Token::DollarNot,
+                       .word = Word::None,
+                       .message = "'$!' is only available at the prompt",
+                       .hint = "" },
+        ForeignToken { .kind = Token::DollarDollar,
+                       .word = Word::None,
+                       .message = "'$$' is only available at the prompt",
+                       .hint = "" },
+        ForeignToken { .kind = Token::DollarRndOpen,
+                       .word = Word::None,
+                       .message = "'$(…)' is not available in files",
+                       .hint = "write (& command)?" },
+        ForeignToken { .kind = Token::Backtick,
+                       .word = Word::None,
+                       .message = "backticks are not available in files",
+                       .hint = "write (& command)?" },
+        ForeignToken { .kind = Token::DollarDblRndOpen,
+                       .word = Word::None,
+                       .message = "'$((…))' is not available in files",
+                       .hint = "write the calculation without '$' and the outer parentheses" },
+    };
+
+    /// What was probably meant by a token that does not belong where it stands.
+    struct ConfusionHint
+    {
+        Token kind;            ///< The token.
+        Word word;             ///< The word, if the token is one.
+        std::string_view hint; ///< The advice.
+    };
+
+    constexpr auto StatementHint =
+        std::string_view { "this is a statement, not a value; write it on a line of its own" };
+
+    constexpr auto ConfusionHints = std::array {
+        ConfusionHint { .kind = Token::Equal,
+                        .word = Word::None,
+                        .hint = "'let x = …' defines a name, 'x <- …' changes it, and 'x == …' compares" },
+        ConfusionHint { .kind = Token::Caret, .word = Word::None, .hint = "the power operator is '**'" },
+        ConfusionHint {
+            .kind = Token::Comma, .word = Word::None, .hint = "a tuple needs parentheses, as in (a, b)" },
+        ConfusionHint { .kind = Token::Identifier, .word = Word::For, .hint = StatementHint },
+        ConfusionHint { .kind = Token::Identifier, .word = Word::While, .hint = StatementHint },
+        ConfusionHint { .kind = Token::Identifier, .word = Word::Break, .hint = StatementHint },
+        ConfusionHint { .kind = Token::Identifier, .word = Word::Continue, .hint = StatementHint },
+        ConfusionHint { .kind = Token::Identifier, .word = Word::Yield, .hint = StatementHint },
+    };
+
+    /// @return The row of a table for a token, or null.
+    template <typename Table>
+    [[nodiscard]] auto const* rowOf(Table const& table, SyntaxToken const& token) noexcept
+    {
+        return findRowIf(table,
+                         [&](auto const& row) { return row.kind == token.kind && row.word == token.word; });
+    }
+
+    /// @return The place right behind another one, where something is missing.
+    [[nodiscard]] SourceRange behind(SourceRange const& range) noexcept
+    {
+        return { .line = range.endLine,
+                 .column = range.endColumn,
+                 .endLine = range.endLine,
+                 .endColumn = range.endColumn + 1 };
+    }
+
+    /// What is wrong with characters that do not look like what they are. `{}` in the message stands for
+    /// the character, or for its number.
+    struct LookInfo
+    {
+        CharacterLook look;       ///< What they do.
+        std::string_view message; ///< What is wrong.
+        std::string_view hint;    ///< What to do.
+    };
+
+    constexpr auto LookInfos = std::array {
+        LookInfo { .look = CharacterLook::CurlyQuote,
+                   .message = "the character '{}' has no meaning here",
+                   .hint = "use straight quotes" },
+        LookInfo {
+            .look = CharacterLook::Invisible, .message = "invisible character {}", .hint = "delete it" },
+        LookInfo { .look = CharacterLook::DirectionChange,
+                   .message = "invisible character {}",
+                   .hint = "delete it; it changes the direction of the text, so that code can look different "
+                           "from what it does" },
+    };
+
+    /// @return How a character without a shape of its own is named.
+    [[nodiscard]] std::string numberOf(char32_t character)
+    {
+        return std::format("U+{:04X}", static_cast<uint32_t>(character));
+    }
+
+    /// @return The message about a character that does not look like what it is.
+    [[nodiscard]] std::string messageFor(LookInfo const& info, char32_t character)
+    {
+        auto const isVisible = info.look == CharacterLook::CurlyQuote;
+        return filled(info.message, isVisible ? unicode::to_utf8(character) : numberOf(character));
+    }
+} // namespace
+
+/// Reports an error, and lets the parser go on. There is only one error for each place.
+void Parser::report(SourceRange range, std::string message, std::string hint)
+{
+    auto const isAtSamePlace = [&](std::optional<SourceRange> const& other) {
+        return other && other->line == range.line && other->column == range.column;
+    };
+    if (isAtSamePlace(_lastError) || isAtSamePlace(_lastDirectionChange))
+        return;
+    _lastError = range;
+    _diagnostics.error(range, std::move(message), std::move(hint));
+}
+
+/// Reports an error, and gives up the current statement.
+void Parser::fail(SourceRange range, std::string message, std::string hint)
+{
+    if (_failed)
+        return;
+    // What is missing at the end of the file is probably in the comment.
+    if (_cursor.unclosedComment())
+        reportUnclosedComment();
+    else
+        report(range, std::move(message), std::move(hint));
+    _end.range = _cursor.current().range;
+    _failed = true;
+}
+
+/// Fails because of the current token.
+/// @param expected What should be there instead.
+/// @param hint What to do; if empty, what was probably meant by the token.
+void Parser::failExpected(std::string_view expected, std::string_view hint)
+{
+    if (_failed)
+        return;
+    auto const& token = peek();
+    auto const isLineEnd = isBoundary(token);
+    if (isLineEnd || at(Token::EndOfInput))
+    {
+        fail(behind(_cursor.previousRange()),
+             std::format(
+                 "expected {}, but found {}", expected, isLineEnd ? "the end of the line" : describe(token)),
+             std::string { hint });
+        return;
+    }
+    if (failInvalidToken())
+        return;
+    if (auto const* const confusion = rowOf(ConfusionHints, token); hint.empty() && confusion != nullptr)
+        hint = confusion->hint;
+    fail(token.range,
+         std::format("expected {}, but found {}", expected, describe(token)),
+         std::string { hint });
+}
+
+/// @return A part of a construct and the place of the construct, for a message.
+std::string Parser::partOf(std::string_view what, std::string_view relation, Opening const& opening)
+{
+    return std::format(
+        "{} {} the '{}' at {}:{}", what, relation, opening.text, opening.range.line, opening.range.column);
+}
+
+/// Fails because a part of a construct is missing.
+/// @param what The part, such as `'then'`.
+/// @param relation How the part belongs to the construct, such as `after the condition of`.
+/// @param opening The construct.
+/// @param hint What to do.
+void Parser::failExpected(std::string_view what,
+                          std::string_view relation,
+                          Opening const& opening,
+                          std::string_view hint)
+{
+    if (_failed)
+        return;
+    // A clause on the next line may stand right, and only this part is missing.
+    auto const isRight = canClauseFollow() && peek().isFirstOnLine;
+    if (!isRight && failMisplacedClause())
+        return;
+    failExpected(partOf(what, relation, opening), hint);
+}
+
+/// Fails because the word behind a condition is missing. If the next line has been read as a part of the
+/// condition, the word belongs in front of that line.
+void Parser::failMissingCloser(HeadRule const& rule, Opening const& opening)
+{
+    if (_failed)
+        return;
+    if (startsClause(peek()))
+    {
+        auto const isLoop = rule.closer == Word::Do && findClauseRule(peek(), ClauseOwner::Loop) != nullptr;
+        failClause(isLoop ? ClausePlace::AtLoop : ClausePlace::Elsewhere);
+        return;
+    }
+    if (at(Token::Semicolon))
+    {
+        fail(peek().range,
+             std::format("a ';' before {} is not available in files", rule.text),
+             std::format("write {} without it", rule.text));
+        return;
+    }
+    auto const hint = at(Token::Equal) ? std::string_view { "'==' compares two values" } : rule.hint;
+    auto const isLineEnd = _headLine || (peek().isFirstOnLine && !at(Token::EndOfInput));
+    if (isLineEnd)
+        fail(behind(_headLine.value_or(_cursor.previousRange())),
+             std::format("expected {}, but found the end of the line",
+                         partOf(rule.text, rule.relation, opening)),
+             std::string { hint });
+    else
+        failExpected(partOf(rule.text, rule.relation, opening), hint);
+}
+
+/// Fails because no expression starts at the current token.
+void Parser::failMissingExpr()
+{
+    if (!canClauseFollow() && failMisplacedClause())
+        return;
+    failReservedAs();
+    // What stands on the line above belongs to another statement, unless it lacks this expression.
+    auto const isAtLineStart = peek().isFirstOnLine && !isBoundary(peek());
+    if (isAtLineStart || _cursor.previousText().empty())
+        failExpected("an expression");
+    else
+        failExpected(std::format("an expression after '{}'", _cursor.previousText()));
+}
+
+/// Fails because nothing that is indented follows; see parseBody().
+void Parser::failMissingBody(std::string_view opener, Opening const& opening)
+{
+    if (_failed)
+        return;
+    fail(behind(_cursor.previousRange()),
+         std::format("expected a body after the '{}' of the '{}' at {}:{}, but found {}",
+                     opener,
+                     opening.text,
+                     opening.range.line,
+                     opening.range.column,
+                     at(Token::EndOfInput) ? "the end of the file" : "a line that is not indented"),
+         "write it on the same line, or on the lines below and further right");
+}
+
+/// Fails because a line with an operator applies to a whole construct, whose next part stands behind it.
+/// @param construct The first word of the construct. The current token starts its next branch or arm.
+/// @param operatorRange The operator.
+void Parser::failSplit(std::string_view construct, SourceRange const& operatorRange)
+{
+    auto const& token = peek();
+    fail(operatorRange,
+         std::format("this line belongs to the whole '{}', but the {} at {}:{} still belongs to it",
+                     construct,
+                     describe(token),
+                     token.range.line,
+                     token.range.column),
+         std::string { continueBodyHint() });
+}
+
+/// @return How a line that begins with an operator is made to belong to the body above it.
+std::string_view Parser::continueBodyHint() const noexcept
+{
+    return "to continue the body, put the body on lines of its own, and start this line in the same column";
+}
+
+/// Fails if the current token is an operator that would apply to a loop, which has no value.
+/// @param opening The loop.
+void Parser::failOperatorBehindLoop(Opening const& opening)
+{
+    auto const& token = peek();
+    auto const isForLoop =
+        _layout.surrounding != Surrounding::Statement || token.layoutColumn > _layout.column;
+    if (isOperatorOnNewLine(token) && !isBoundary(token) && isForLoop)
+        fail(token.range,
+             std::format(
+                 "this line belongs to the whole '{}', but a '{}' has no value", opening.text, opening.text),
+             std::string { continueBodyHint() });
+}
+
+/// Fails if the current token starts a line in brackets that is no further right than the one above with an
+/// operator, but would continue it.
+/// @param operatorToken The operator.
+void Parser::failBesideOperator(SyntaxToken const& operatorToken)
+{
+    auto const& token = peek();
+    if (!token.isFirstOnLine || token.layoutColumn > operatorToken.layoutColumn || isBoundary(token)
+        || isOperatorOnNewLine(token) || (findOperator(token) == nullptr && !startsArgument()))
+        return;
+    fail(token.range,
+         std::format("this line is not further right than the one that starts with {} at {}:{}",
+                     describe(operatorToken),
+                     operatorToken.range.line,
+                     operatorToken.range.column),
+         "to continue that line, indent this one further");
+}
+
+/// Fails because the current token is a string, or its start, where a tick starts the name of a type.
+void Parser::failSingleQuotes()
+{
+    fail(peek().range,
+         "a string in a type or clause cannot have single quotes",
+         std::format("write \"{}\"", peek().text));
+}
+
+void Parser::failTooDeep(SourceRange range)
+{
+    fail(range,
+         "nested too deeply, split this expression",
+         std::format("give parts of it a name with 'let'; {} levels are possible", MaxDepth));
+}
+
+void Parser::failUnclosedString(SourceRange const& start, std::string_view hint)
+{
+    if (_failed)
+        return;
+    _unclosedLine = start.line;
+    fail(start, "the string that starts here is not closed", std::string { hint });
+}
+
+/// Fails if the current token is `as`, where a name or value has to stand, so it is not about reading data.
+void Parser::failReservedAs()
+{
+    if (peek().word == Word::As && !isBoundary(peek()))
+        fail(peek().range, "'as' is a reserved word", "choose another name");
+}
+
+/// Fails if the current token can stand nowhere in a file, or if it is something that files write
+/// differently.
+/// @return Whether it did.
+bool Parser::failInvalidToken()
+{
+    auto const& token = peek();
+    if (auto const* const foreign = rowOf(ForeignTokens, token))
+    {
+        auto const isSubstitution = at(Token::DollarRndOpen) || at(Token::Backtick);
+        fail(token.range,
+             filled(foreign->message, token.text),
+             isSubstitution ? std::format("write {}", commandInsteadOf(_cursor.restOfLine(token.range), "\n"))
+                            : filled(foreign->hint, token.text));
+        return true;
+    }
+    if (token.kind != Token::Invalid)
+        return false;
+
+    auto const first = _cursor.characterAt(token.range);
+    if (first == U'\'')
+    {
+        failUnclosedString({ .line = token.range.line,
+                             .column = token.range.column,
+                             .endLine = token.range.line,
+                             .endColumn = token.range.column + 1 });
+        return true;
+    }
+
+    if (first == U'$')
+    {
+        fail(
+            token.range,
+            "this '$' has no meaning in files",
+            "write '$' in single quotes for the character; the arguments of a script are in the list 'args'");
+        return true;
+    }
+
+    // What is left are characters without a meaning, alone or in the middle of a name.
+    auto rest = std::string_view { token.text };
+    auto wrong = first;
+    auto column = token.range.column;
+    while (!rest.empty())
+    {
+        auto const [character, length] = firstCharacterOf(rest);
+        if (!isNameCharacter(character))
+        {
+            wrong = character;
+            break;
+        }
+        rest.remove_prefix(length);
+        ++column;
+    }
+    if (auto const* const info = findRow(LookInfos, lookOf(wrong), &LookInfo::look))
+    {
+        column = rest.empty() ? token.range.column : column;
+        fail({ .line = token.range.line,
+               .column = column,
+               .endLine = token.range.line,
+               .endColumn = column + 1 },
+             messageFor(*info, wrong),
+             std::string { info->hint });
+        return true;
+    }
+    auto const written = unicode::to_utf8(wrong);
+    if (wrong == U'=' || wrong == U'@')
+        fail(token.range,
+             std::format("{} is read as one word", describe(token)),
+             std::format("put spaces around the '{}'", written));
+    else if (wrong == ReplacementCharacter)
+        fail(token.range, "this is not valid UTF-8", "save the file as UTF-8");
+    else if (wrong > U' ' && wrong < 0x7F)
+        fail(token.range, std::format("the character '{}' has no meaning here", written));
+    else
+        fail(token.range,
+             std::format("the character {} has no meaning here", numberOf(wrong)),
+             "it may be invisible; delete it and write the line again");
+    return true;
+}
+
+/// Takes a word that has to come next in a construct.
+/// @param word The word.
+/// @param text How it is written.
+/// @param relation How it belongs to the construct, such as `after the condition of`.
+/// @param opening The construct.
+/// @param hint What to do if it is missing.
+void Parser::expectWord(Word word,
+                        std::string_view text,
+                        std::string_view relation,
+                        Opening const& opening,
+                        std::string_view hint)
+{
+    if (atWord(word))
+        take();
+    else
+        failExpected(std::format("'{}'", text), relation, opening, hint);
+}
+
+/// Takes a token that has to come next in a construct; see expectWord().
+void Parser::expect(Token kind, std::string_view relation, Opening const& opening, std::string_view hint)
+{
+    if (at(kind) && continuesConstruct(peek()))
+        take();
+    else
+        failExpected(describe({ .kind = kind }), relation, opening, hint);
+}
+
+/// Reports what is wrong with the look of the source up to the current token: a tab in its indentation,
+/// unless there was one before, and characters that change the direction of the text.
+void Parser::inspectToken()
+{
+    while (auto const place = _cursor.nextDirectionChange())
+    {
+        auto const character = _cursor.characterAt(*place);
+        if (auto const* const info = findRow(LookInfos, lookOf(character), &LookInfo::look))
+            report(*place, messageFor(*info, character), std::string { info->hint });
+        _lastDirectionChange = place;
+    }
+
+    auto const& token = peek();
+    if (_hasReportedTab || !token.hasTabInIndent)
+        return;
+    _hasReportedTab = true;
+    report({ .line = token.range.line,
+             .column = 1,
+             .endLine = token.range.line,
+             .endColumn = token.range.column },
+           "use spaces for indentation, not tabs");
+}
+
+void Parser::reportUnclosedComment()
+{
+    if (auto const comment = _cursor.unclosedComment())
+        report(*comment, "the comment that starts here is not closed", "add '*)' at its end");
+}
+
+/// @return Whether a clause may stand behind the current expression or the brackets around it, so that
+///         something else is wrong if the clause comes too early.
+bool Parser::canClauseFollow() const noexcept
+{
+    constexpr auto Terminators =
+        std::array { Terminator::Enclosed, Terminator::Clause, Terminator::Condition };
+    return std::ranges::contains(Terminators, _layout.terminator);
+}
+
+/// Goes on after an error, at the next line that starts a statement of the file, or of a module around the
+/// current place. It continues with a fresh lexer, since the error may have left the old one inside of a
+/// string.
+/// @param statement The first token of the statement with the error.
+void Parser::recover(uint32_t statement)
+{
+    auto const& token = _cursor.current();
+    auto const isNextStatement = _cursor.isAtLineStart() && token.serial != statement
+                                 && std::ranges::contains(_memberColumns, token.layoutColumn);
+    auto line = _unclosedLine.value_or(isNextStatement ? token.range.line - 1 : token.range.line);
+    _failed = false;
+    _unclosedLine.reset();
+    _placeholders = {};
+    do
+    {
+        _cursor.restartBelow(line, _memberColumns);
+        line = _cursor.current().range.line;
+    } while (!at(Token::EndOfInput)
+             && (!peek().startsStatement() || !std::ranges::contains(_memberColumns, peek().layoutColumn)));
+    readFirst();
+}
+
+} // namespace endo::frontend::syntax

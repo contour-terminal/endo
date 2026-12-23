@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A field of an unknown type that two records have
+# expect-error: add a type annotation
+# mode: check
+
+uses console
+
+type Circle = { name: str; radius: f64 }
+type Square = { name: str; side: f64 }
+
+let nameOf shape = shape.name
+
+println (nameOf { name = "a"; radius = 1.0 })

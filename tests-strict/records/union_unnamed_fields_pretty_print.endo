@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Pretty printing shows positional values for unnamed-field variants
+# expect: Circle 42
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of i64
+    | Point
+
+let c = Circle 42
+
+print c
