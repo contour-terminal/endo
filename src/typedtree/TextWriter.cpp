@@ -72,12 +72,12 @@ namespace
             auto const declarations = std::exchange(_out, {});
 
             writeTypes();
-            auto const& session = _tree.sessionName();
+            auto const isSession = _tree.kind() == FileKind::Session;
             return std::format("(tree {} {} {}{}{}{}{}{})\n",
-                               session.empty() ? Version : SessionVersion,
+                               isSession ? SessionVersion : Version,
                                quote(_tree.fileName()),
                                wordOf(_tree.kind()),
-                               session.empty() ? std::string {} : " " + quote(session),
+                               isSession ? " " + quote(_tree.sessionName()) : std::string {},
                                _out,
                                uses,
                                declarations,
@@ -188,6 +188,8 @@ namespace
         static bool isSet(bool value) { return value; }
 
         static bool isSet(CallPosition position) { return position == CallPosition::Tail; }
+
+        static bool isSet(CommandPlacement placement) { return placement == CommandPlacement::Background; }
 
         template <typename Item>
         static bool hasContent(std::vector<Item> const& items)

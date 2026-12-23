@@ -263,6 +263,8 @@ namespace
 
         static void set(CallPosition& position) { position = CallPosition::Tail; }
 
+        static void set(CommandPlacement& placement) { placement = CommandPlacement::Background; }
+
         template <typename Item>
         Status readContent(std::vector<Item>& items)
         {
@@ -880,8 +882,9 @@ namespace
         {
             auto const position = here();
             return read(kind).and_then([&] -> Status {
-                if (version == SessionVersion && kind != FileKind::Session)
-                    return fail(position, std::format("a {} has version {}", wordOf(kind), Version));
+                auto const expected = kind == FileKind::Session ? SessionVersion : Version;
+                if (version != expected)
+                    return fail(position, std::format("a {} has version {}", wordOf(kind), expected));
                 return {};
             });
         }

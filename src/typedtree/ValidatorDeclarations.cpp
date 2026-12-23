@@ -168,13 +168,15 @@ namespace
         {
             auto const isSession = _tree.kind() == FileKind::Session;
             auto const& own = _tree.sessionName();
-            if (!own.empty() && (!isSession || !isSessionName(own)))
+            if (isSession != isSessionName(own) || (!isSession && !own.empty()))
                 report(std::format("'{}' is not the name of a session", own));
+            if (_tree.kind() == FileKind::Module && isReserved(_tree.moduleName()))
+                report(std::format("'{}' cannot be the name of a module", _tree.moduleName()));
             for (auto const& module: _tree.usedModules())
-                if (isSessionName(module))
-                    report(std::format("the session '{}' is listed as a module", module));
+                if (isReserved(module))
+                    report(std::format("'{}' cannot be the name of a module", module));
             auto const requireSession = [&](std::string const& module, std::string const& name) {
-                if (isSessionName(module) && (!isSession || module == own))
+                if (isReserved(module) && (!isSession || !isSessionName(module) || module == own))
                     report(std::format("'{}.{}' is not of an earlier session", module, name));
             };
             for (auto const& type: _tree.usedTypes())
@@ -182,7 +184,19 @@ namespace
             for (auto const& used: _tree.usedFunctions())
                 if (auto const* const import = std::get_if<ImportRef>(&used.target))
                     requireSession(import->module, import->name);
+            if (isSession)
+                return;
+            for (auto const& used: _tree.usedFunctions())
+                if (auto const* const builtin = std::get_if<BuiltinRef>(&used.target);
+                    builtin && isPromptBuiltin(builtin->name))
+                    report(std::format("'{}' is used outside a session", builtin->name));
+            for (auto const& command: _tree.usedCommands())
+                if (isPromptCommand(command))
+                    report(std::format("the command '{}' is used outside a session", command));
         }
+
+        /// @return Whether a name has the character that only names of sessions and of what they export have.
+        [[nodiscard]] static bool isReserved(std::string_view name) { return name.contains(':'); }
 
         void checkFields(TypeDecl const& decl, std::vector<Field> const& fields)
         {
@@ -327,6 +341,8 @@ namespace
             auto const name = std::format("'{}'", binding.name);
             _facts.checkDeclaredType(binding.type, name, binding.generics.size());
             checkGenerics(binding.generics, name);
+            if (isReserved(binding.name))
+                report(std::format("{} cannot be the name of a binding", name));
             if (binding.outlivesCommand && _tree.kind() != FileKind::Session)
                 report(std::format("{} outlives its command, which only a session can ask for", name));
             if (auto const* function = std::get_if<Function>(&binding.definition))
@@ -419,6 +435,12 @@ namespace
                     report(std::format("main closes the function '{}'", _tree.binding(closed).name));
                 else
                     _facts.checkCloses(definition->type, close, std::nullopt);
+                if (auto const* const own = std::get_if<TopLevelRef>(&close);
+                    own && _tree.binding(closed).outlivesCommand
+                    && !_tree.binding(own->binding).outlivesCommand)
+                    report(std::format("'{}' outlives its command, but '{}', which closes it, does not",
+                                       _tree.binding(closed).name,
+                                       _tree.binding(own->binding).name));
             }
         }
 

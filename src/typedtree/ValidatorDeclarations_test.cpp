@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <format>
@@ -477,7 +478,7 @@ TEST_CASE("Validator.restrictions_of_a_function_are_in_order")
 
 TEST_CASE("Validator.a_session_can_keep_a_value")
 {
-    auto t = TestTree { FileKind::Session };
+    auto t = TestTree { FileKind::Session, "", "session:1" };
     auto const kept = t.tree.addBinding(
         { .name = "a", .type = t.i64, .generics = {}, .outlivesCommand = true, .definition = Value {} });
     t.main({ t.init(kept, t.integer()) });
@@ -870,6 +871,13 @@ TEST_CASE("Validator.sessions")
         assign("session:1");
         CHECK(t.messages() == Messages { "'session:1.x' is not mutable" });
     }
+    SECTION("the value has the type of the import")
+    {
+        use("session:1", true);
+        auto const target = ImportRef { .module = "session:1", .name = "x" };
+        t.main({ t.add(AssignExpr { target }, t.unit, { t.text() }) });
+        CHECK(t.messages() == Messages { "child 1 of assign has type str, expected i64" });
+    }
     SECTION("only values of sessions are mutable")
     {
         use("M", true);
@@ -883,7 +891,7 @@ TEST_CASE("Validator.sessions")
         use("session:2", false);
         t.tree.useModule("session:1");
         CHECK(t.messages()
-              == Messages { "the session 'session:1' is listed as a module",
+              == Messages { "'session:1' cannot be the name of a module",
                             "'session:2.x' is not of an earlier session" });
     }
     SECTION("what is exported")
@@ -904,4 +912,148 @@ TEST_CASE("Validator.sessions")
                                 .definition = Value {} });
         CHECK(exportNamesOf(t.tree) == Kept { "x", std::nullopt, std::nullopt, "x:2", "y", "x:3" });
     }
+}
+
+TEST_CASE("Validator.names_of_sessions")
+{
+    SECTION("a session has one")
+    {
+        auto const name = GENERATE(as<std::string> {}, "", "session:", "Geometry");
+        auto t = TestTree { FileKind::Session, "", name };
+        CHECK(t.messages() == Messages { std::format("'{}' is not the name of a session", name) });
+        CHECK(!isSessionName(name));
+    }
+    SECTION("nothing else has one")
+    {
+        auto t = TestTree { FileKind::Script, "a.endo", "session:1" };
+        CHECK(t.messages() == Messages { "'session:1' is not the name of a session" });
+    }
+    SECTION("no module and no binding has such a name")
+    {
+        auto t = TestTree { FileKind::Module, "session:1.endo" };
+        t.function("x:2", { TestTree::param(0, t.i64) }, t.integer());
+        CHECK(t.messages()
+              == Messages { "'session:1' cannot be the name of a module",
+                            "'x:2' cannot be the name of a binding" });
+    }
+}
+
+TEST_CASE("Validator.what_only_sessions_use")
+{
+    auto const fill = [](TestTree& t) {
+        t.tree.useFunction({ .target = ImportRef { .module = "session:1", .name = "x" },
+                             .type = t.i64,
+                             .generics = {},
+                             .marks = {} });
+        t.tree.useType({ .module = "session:1", .name = "T", .definition = OpaqueDecl {} });
+        t.builtin("Prompt.lastExitCode", t.i64, 0);
+        t.tree.useCommand("jobs");
+        t.tree.useCommand("grep");
+    };
+    auto session = TestTree { FileKind::Session, "", "session:2" };
+    fill(session);
+    CHECK(session.messages().empty());
+
+    auto itself = TestTree { FileKind::Session, "", "session:1" };
+    fill(itself);
+    CHECK(itself.messages()
+          == Messages { "'session:1.T' is not of an earlier session",
+                        "'session:1.x' is not of an earlier session" });
+
+    auto other = TestTree { GENERATE(FileKind::Script, FileKind::Module), "M.endo" };
+    fill(other);
+    CHECK(other.messages()
+          == Messages { "'session:1.T' is not of an earlier session",
+                        "'session:1.x' is not of an earlier session",
+                        "'Prompt.lastExitCode' is used outside a session",
+                        "the command 'jobs' is used outside a session" });
+}
+
+TEST_CASE("Validator.a_mutable_built_in")
+{
+    auto t = TestTree { FileKind::Session, "", "session:1" };
+    t.tree.useFunction(
+        { .target = BuiltinRef { "b" }, .type = t.i64, .generics = {}, .marks = {}, .isMutable = true });
+    CHECK(t.messages() == Messages { "'b' is mutable but not a value of a session" });
+}
+
+TEST_CASE("Validator.what_outlives_a_command_uses_only_what_does_so_too")
+{
+    auto t = TestTree { FileKind::Session, "", "session:1" };
+    auto const value = [&](std::string name, bool outlives, bool isPrivate = false) {
+        return t.tree.addBinding({ .name = std::move(name),
+                                   .type = t.i64,
+                                   .generics = {},
+                                   .outlivesCommand = outlives,
+                                   .isPrivate = isPrivate,
+                                   .definition = Value {} });
+    };
+    auto const function = [&](bool outlives, BindingId used) {
+        t.tree.addBinding({ .name = "f",
+                            .type = t.fun({ t.i64 }, t.i64),
+                            .generics = {},
+                            .outlivesCommand = outlives,
+                            .definition = Function { .params = { TestTree::param(0, t.i64) },
+                                                     .body = t.topLevel(used, t.i64),
+                                                     .captures = {},
+                                                     .notChecked = {},
+                                                     .group = {} } });
+    };
+    SECTION("a function")
+    {
+        auto const brief = value("brief", false);
+        function(true, brief);
+        t.main({ t.init(brief, t.integer()) });
+        CHECK(t.messages() == Messages { "'f' outlives its command, but uses 'brief', which does not" });
+    }
+    SECTION("a function that ends with the command can use everything")
+    {
+        auto const brief = value("brief", false);
+        function(false, brief);
+        t.main({ t.init(brief, t.integer()) });
+        CHECK(t.messages().empty());
+    }
+    SECTION("a private binding is kept, but not exported")
+    {
+        auto const hidden = value("hidden", true, true);
+        function(true, hidden);
+        t.main({ t.init(hidden, t.integer()) });
+        CHECK(t.messages().empty());
+        CHECK(exportNamesOf(t.tree) == std::vector<std::optional<std::string>> { std::nullopt, "f" });
+    }
+    SECTION("a value")
+    {
+        auto const brief = value("brief", false);
+        auto const kept = value("kept", true);
+        t.main({ t.init(brief, t.integer()), t.init(kept, t.topLevel(brief, t.i64)) });
+        CHECK(t.messages() == Messages { "'kept' outlives its command, but uses 'brief', which does not" });
+    }
+    SECTION("the function that closes a resource")
+    {
+        auto const door = t.named("session:1", "Door");
+        t.tree.addTypeDecl({ .module = "session:1",
+                             .name = "Door",
+                             .closedBy = TopLevelRef { BindingId { 0 } },
+                             .definition = RecordDecl {} });
+        t.function("close", { TestTree::param(0, door) }, t.nothing());
+        auto const kept = t.tree.addBinding({ .name = "kept",
+                                              .type = door,
+                                              .generics = {},
+                                              .outlivesCommand = true,
+                                              .definition = Value {} });
+        t.tree.setMain({ .statements = { t.init(kept, t.add(RecordExpr {}, door)) },
+                         .notChecked = {},
+                         .cleanup = { { .binding = kept, .close = TopLevelRef { BindingId { 0 } } } } });
+        CHECK(t.messages()
+              == Messages { "'kept' outlives its command, but 'close', which closes it, does not" });
+    }
+}
+
+TEST_CASE("Tree.what_a_module_exports")
+{
+    auto t = TestTree { FileKind::Module, "M.endo" };
+    for (auto const isPrivate: { false, true, false })
+        t.tree.addBinding(
+            { .name = "x", .type = t.i64, .generics = {}, .isPrivate = isPrivate, .definition = Value {} });
+    CHECK(exportNamesOf(t.tree) == std::vector<std::optional<std::string>> { "x", std::nullopt, "x" });
 }

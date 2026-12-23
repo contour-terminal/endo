@@ -152,6 +152,7 @@ namespace
             case typedtree::RedirectKind::Errors: return commands::RedirectKind::Errors;
             case typedtree::RedirectKind::AppendErrors: return commands::RedirectKind::AppendErrors;
             case typedtree::RedirectKind::ErrorsToOutput: return commands::RedirectKind::ErrorsToOutput;
+            case typedtree::RedirectKind::OutputToErrors: return commands::RedirectKind::OutputToErrors;
         }
         std::unreachable();
     }
@@ -186,8 +187,8 @@ namespace
 
         for (auto const kind: description.redirects)
         {
-            // Only this one has no file.
-            auto target = kind == typedtree::RedirectKind::ErrorsToOutput ? TextOperand {} : operands.text();
+            // Some have no file.
+            auto target = typedtree::hasTarget(kind) ? operands.text() : TextOperand {};
             if (!target)
                 return std::unexpected { target.error() };
             stage.redirects.push_back({ .kind = redirectKind(kind), .target = *std::move(target) });

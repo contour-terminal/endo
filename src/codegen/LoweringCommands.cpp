@@ -91,6 +91,8 @@ namespace
 
     Lowered lowerCommand(Lowering& lowering, Expr const& expr, CommandExpr const& command)
     {
+        if (command.placement == CommandPlacement::Background)
+            return notSupported("a command in the background");
         auto& module = lowering.module();
         auto& code = lowering.code();
         auto const number = module.addCommand(describe(lowering, command));

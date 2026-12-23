@@ -484,7 +484,7 @@ TEST_CASE("Text.a_text_has_at_most_16_MiB")
 
 TEST_CASE("Text.flags_of_bindings")
 {
-    auto t = TestTree { FileKind::Session };
+    auto t = TestTree { FileKind::Session, "test.endo", "session:1" };
     t.tree.addBinding({
         .name = "v",
         .type = t.i64,
@@ -515,7 +515,7 @@ TEST_CASE("Text.flags_of_bindings")
         .cleanup = {},
     });
     auto const written = toText(t.tree);
-    CHECK(written.starts_with("(tree 3 \"test.endo\" session\n"));
+    CHECK(written.starts_with("(tree 4 \"test.endo\" session \"session:1\"\n"));
     CHECK(written.contains("  (value 0 \"v\" mutable private outlivesCommand (type 0) (generics))\n"));
     CHECK(written.contains("  (function 1 \"f\" private outlivesCommand (type 1) (arity 1) (generics) "
                            "(params (0 \"x\" 0)) (captures) (notChecked \"requires\" \"assume\")\n"));

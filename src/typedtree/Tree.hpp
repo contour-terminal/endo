@@ -645,6 +645,22 @@ enum class RedirectKind : uint8_t
     Errors,         ///< The errors go into the file, which is emptied first.
     AppendErrors,   ///< The errors go to the end of the file.
     ErrorsToOutput, ///< The errors go to where the output goes at this point. Has no target.
+    OutputToErrors, ///< The output goes to where the errors go at this point. Has no target; only in
+                    ///< sessions.
+};
+
+/// @param kind A kind of redirect.
+/// @return Whether it goes to or comes from a file.
+[[nodiscard]] constexpr bool hasTarget(RedirectKind kind) noexcept
+{
+    return kind != RedirectKind::ErrorsToOutput && kind != RedirectKind::OutputToErrors;
+}
+
+/// Whether a program waits for its `command`.
+enum class CommandPlacement : uint8_t
+{
+    Foreground, ///< It does.
+    Background, ///< It goes on, and the stages become a job of the shell. Only in the `main` of a session.
 };
 
 /// A variable for the external programs of a `command`.
@@ -693,7 +709,7 @@ struct Redirect
 {
     RedirectKind kind {};         ///< What it changes.
     SourceRange range;            ///< Where it stands in the source.
-    std::optional<ExprId> target; ///< The name of the file, a `str`; empty for ErrorsToOutput.
+    std::optional<ExprId> target; ///< The name of the file, a `str`; empty where hasTarget() is false.
 };
 
 /// One of the programs and built-in commands that a `command` connects.
@@ -711,6 +727,7 @@ struct CommandExpr
 {
     static constexpr NodeInfo Info { .name = "command", .children = { .least = 0, .most = 0 } };
     CommandMode mode {};                    ///< Where the output goes.
+    CommandPlacement placement {};          ///< Whether the program waits for it.
     std::vector<CommandVariable> variables; ///< The variables, in the order written.
     std::optional<CommandInput> input;      ///< What the first stage reads, if not the standard input.
     std::vector<CommandStage> stages;       ///< One or more stages.
@@ -1002,8 +1019,7 @@ class Tree
     /// Creates a tree without content.
     /// @param fileName The name of the file.
     /// @param kind The kind of the file.
-    /// @param sessionName The name of a session, for which isSessionName() is true; else empty. A session
-    ///                    without one exports nothing.
+    /// @param sessionName The name of a session, for which isSessionName() is true; else empty.
     Tree(std::string fileName, FileKind kind, std::string sessionName = {});
 
     Tree(Tree const&) = delete;
@@ -1094,7 +1110,7 @@ class Tree
     /// @return The kind of the file.
     [[nodiscard]] FileKind kind() const noexcept { return _kind; }
 
-    /// @return The name of the session; empty for one without a name and for every other kind.
+    /// @return The name of the session; empty for every other kind.
     [[nodiscard]] std::string const& sessionName() const noexcept { return _sessionName; }
 
     /// @return The module of the types that the file declares, and the name that others import it by: for a
@@ -1148,10 +1164,18 @@ class Tree
 /// @return Whether that is the name of a session: `session:` and more. No module has such a name.
 [[nodiscard]] bool isSessionName(std::string_view module) noexcept;
 
+/// @param builtin The name of a built-in function or value.
+/// @return Whether it belongs to the prompt: only the checker writes it, and only into sessions.
+[[nodiscard]] bool isPromptBuiltin(std::string_view builtin) noexcept;
+
+/// @param command The name of a built-in command.
+/// @return Whether it belongs to the prompt, so that only sessions can run it.
+[[nodiscard]] bool isPromptCommand(std::string_view command) noexcept;
+
 /// Lists what others can import the top-level bindings of a tree as.
 ///
-/// A module exports the bindings that are not private, by their names. A session with a name exports those of
-/// them that outlive it. If several have the name `x`, they are `x`, `x:2`, `x:3` and so on.
+/// A module exports the bindings that are not private, by their names. A session exports those of them that
+/// outlive it. If several have the name `x`, they are `x`, `x:2`, `x:3` and so on.
 /// @param tree The tree.
 /// @return For each binding its name; nothing for one that is not exported.
 [[nodiscard]] std::vector<std::optional<std::string>> exportNamesOf(Tree const& tree);

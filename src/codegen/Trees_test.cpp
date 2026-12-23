@@ -2543,7 +2543,8 @@ TEST_CASE("Trees.module_name")
         return compiled(program).name;
     };
     CHECK(nameOf(FileKind::Script, "dir/tools.endo").empty());
-    CHECK(nameOf(FileKind::Session, "prompt").empty());
+    auto session = Program { FileKind::Session, "prompt", "session:name" };
+    CHECK(compiled(session).name == "session:name");
     CHECK(nameOf(FileKind::Module, "tools.endo") == "tools");
     CHECK(nameOf(FileKind::Module, "some.dir/my.tools.endo") == "my.tools");
     CHECK(nameOf(FileKind::Module, "tools") == "tools");

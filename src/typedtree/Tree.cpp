@@ -111,6 +111,28 @@ bool isSessionName(std::string_view module) noexcept
     return module.size() > Prefix.size() && module.starts_with(Prefix);
 }
 
+bool isPromptBuiltin(std::string_view builtin) noexcept
+{
+    return builtin.starts_with("Prompt.");
+}
+
+bool isPromptCommand(std::string_view command) noexcept
+{
+    constexpr auto Commands = std::to_array<std::string_view>({ ".",
+                                                                "bg",
+                                                                "bind",
+                                                                "dirconfig",
+                                                                "fg",
+                                                                "history",
+                                                                "jobs",
+                                                                "set-user-var",
+                                                                "source",
+                                                                "source-env",
+                                                                "unset",
+                                                                "wait" });
+    return std::ranges::contains(Commands, command);
+}
+
 std::vector<std::optional<std::string>> exportNamesOf(Tree const& tree)
 {
     auto const isSession = tree.kind() == FileKind::Session;

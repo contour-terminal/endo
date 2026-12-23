@@ -422,6 +422,8 @@ namespace
         void operator()(CommandExpr const& node)
         {
             checkCommandType(node.mode);
+            if (node.placement == CommandPlacement::Background && node.mode != CommandMode::Print)
+                report("a command in the background captures its output");
             checkVariables(node.variables);
             if (node.input)
                 expectText(node.input->text, "the child of input");
@@ -488,10 +490,14 @@ namespace
 
         void checkRedirect(Redirect const& redirect)
         {
-            auto const needsTarget = redirect.kind != RedirectKind::ErrorsToOutput;
-            if (redirect.target.has_value() != needsTarget)
-                report(needsTarget ? "redirect has no child, expected 1"
-                                   : "redirect errorsToOutput has a child, expected none");
+            if (redirect.kind == RedirectKind::OutputToErrors && _facts.tree().kind() != FileKind::Session)
+                report("redirect outputToErrors stands outside a session");
+            if (redirect.target.has_value() != hasTarget(redirect.kind))
+                report(hasTarget(redirect.kind)
+                           ? "redirect has no child, expected 1"
+                           : std::format("redirect {} has a child, expected none",
+                                         redirect.kind == RedirectKind::ErrorsToOutput ? "errorsToOutput"
+                                                                                       : "outputToErrors"));
             if (redirect.target)
                 expectText(*redirect.target, "the child of redirect");
         }

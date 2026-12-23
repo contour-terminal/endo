@@ -146,6 +146,20 @@ TEST_CASE("TextErrors.around_the_tree")
             .column = 13,
         },
         {
+            .rule = "a session with the version of scripts",
+            .text = "(tree 3 \"a\" session",
+            .message = "a session has version 4",
+            .line = 1,
+            .column = 13,
+        },
+        {
+            .rule = "a session without a name",
+            .text = "(tree 4 \"a\" session (types)",
+            .message = "expected a string, found '('",
+            .line = 1,
+            .column = 21,
+        },
+        {
             .rule = "a session with the name of a module",
             .text = R"((tree 4 "" session "Geometry")",
             .message = "the name of a session has to start with 'session:'",
