@@ -82,9 +82,10 @@ namespace
         else if (auto const* const number = std::get_if<syntax::NumberLit>(&literal.node))
         {
             auto const* const primitive = type == nullptr ? nullptr : primitiveIn(*type);
-            shape.key = number->unit           ? valueKey(number->text, *number->unit)
-                        : primitive == nullptr ? number->text
-                                               : valueKey(number->text, *primitive);
+            if (number->unit)
+                shape.key = valueKey(number->text, *number->unit);
+            else
+                shape.key = primitive == nullptr ? number->text : valueKey(number->text, *primitive);
             constexpr auto SmallBits = 16;
             if (primitive != nullptr && primitiveInfo(*primitive).numberClass != NumberClass::Float
                 && primitiveInfo(*primitive).bits > 0 && primitiveInfo(*primitive).bits <= SmallBits)
@@ -229,11 +230,13 @@ namespace
                 return soundIf(kind != NumberClass::None && fits(number->text, *primitive)
                                && (kind == NumberClass::Float || formOf(number->text) == NumberForm::Whole));
             }
-            return soundIf(primitive != nullptr
-                           && *primitive
-                                  == (std::holds_alternative<syntax::StringLit>(literal) ? Primitive::Str
-                                      : std::holds_alternative<syntax::BoolLit>(literal) ? Primitive::Bool
-                                                                                         : Primitive::Unit));
+            if (primitive == nullptr)
+                return PatternState::HasError;
+            if (std::holds_alternative<syntax::StringLit>(literal))
+                return soundIf(*primitive == Primitive::Str);
+            if (std::holds_alternative<syntax::BoolLit>(literal))
+                return soundIf(*primitive == Primitive::Bool);
+            return soundIf(*primitive == Primitive::Unit);
         }
 
         PatternState operator()(syntax::TuplePattern const& node) const

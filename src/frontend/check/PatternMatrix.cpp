@@ -211,9 +211,9 @@ namespace
             _todo.push_back(std::move(all));
             while (!_todo.empty())
             {
-                auto part = std::move(_todo.back());
+                auto const part = std::move(_todo.back());
                 _todo.pop_back();
-                look(std::move(part));
+                look(part);
                 if (_steps > MaxCoverageSteps)
                     return std::unexpected { CoverageError::TooComplex };
             }
@@ -241,7 +241,7 @@ namespace
             return row.entries.empty() && _arms[row.arm].guard == ArmGuard::None;
         }
 
-        void look(Part part)
+        void look(Part const& part)
         {
             for (auto const& row: part.rows)
             {
@@ -393,6 +393,18 @@ namespace
             return fact.firstPart + position;
         }
 
+        /// @return See Fact::text.
+        [[nodiscard]] static std::string textOf(PatternShape const& shape, PatternCell cell)
+        {
+            switch (shape.family)
+            {
+                case ShapeFamily::Single: break;
+                case ShapeFamily::Cases: return shape.prefix + shape.key;
+                case ShapeFamily::Literal: return literalText(cell);
+            }
+            return {};
+        }
+
         void startBranch(Split& split, PatternShape const& shape, PatternCell cell)
         {
             split.family = shape.family;
@@ -401,9 +413,7 @@ namespace
             split.values = shape.values;
             auto fact = Fact { .place = split.place,
                                .family = shape.family,
-                               .text = shape.family == ShapeFamily::Cases     ? shape.prefix + shape.key
-                                       : shape.family == ShapeFamily::Literal ? literalText(cell)
-                                                                              : std::string {},
+                               .text = textOf(shape, cell),
                                .firstPart = _nextPlace,
                                .parts = {},
                                .unnamed = CaseContent::Nothing,

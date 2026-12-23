@@ -88,7 +88,7 @@ namespace
     [[nodiscard]] std::string wholeKey(std::string_view text, uint64_t factor)
     {
         auto const number = wholeNumber(text);
-        auto const sign = number.isNegative && number.magnitude != 0 ? "-" : "";
+        auto const sign = std::string_view { number.isNegative && number.magnitude != 0 ? "-" : "" };
         if (number.magnitude)
             return std::format("{}{}", sign, *number.magnitude * factor);
         if (number.isNegative)

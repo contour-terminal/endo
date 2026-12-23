@@ -5,9 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
-#include <random>
 #include <ranges>
 #include <span>
 #include <string>
@@ -15,8 +15,10 @@
 
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestParser.hpp>
+#include <frontend/syntax/TestPrograms.hpp>
 
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
@@ -79,7 +81,7 @@ constexpr auto Samples = std::to_array<Sample>({
     { .type = "(bool, bool)", .arms = "| (true, _) -> 1 | (_, true) -> 2", .missing = "(false, false)" },
     { .type = "(bool, bool)", .arms = "| (true, _) -> 1 | (_, true) -> 2 | (false, _) -> 3", .missing = "" },
     { .type = "(i64, bool)", .arms = "| (0, true) -> 1 | (_, true) -> 2", .missing = "(0, false)" },
-    { .type = "(str, i64)", .arms = "| (\"a\\n\", 1) -> 1 | (_, 2) -> 2", .missing = "(\"a\\n\", _)" },
+    { .type = "(str, i64)", .arms = R"(| ("a\n", 1) -> 1 | (_, 2) -> 2)", .missing = R"(("a\n", _))" },
     { .type = "(i64, i64)", .arms = "| (0, _) -> 1", .missing = "any other value" },
     { .type = "(Color, Color)",
       .arms = "| (Red, _) -> 1 | (_, Red) -> 2 | (Green, Green) -> 3 | (Blue, _) -> 4",
@@ -146,7 +148,7 @@ constexpr auto UnreachableSamples = std::to_array<UnreachableSample>({
     { .type = "f64", .arms = "| 1.0 -> 1 | 1.00 -> 2 | 1e0 -> 3 | _ -> 4", .columns = "14, 26" },
     { .type = "f32", .arms = "| 0.1 -> 1 | 0.1000000001 -> 2 | _ -> 4", .columns = "14" },
     { .type = "f64", .arms = "| 0.1 -> 1 | 0.1000000001 -> 2 | _ -> 4", .columns = "" },
-    { .type = "str", .arms = "| \"a\" -> 1 | 'a' -> 2 | \"b\" -> 3 | _ -> 4", .columns = "14" },
+    { .type = "str", .arms = R"(| "a" -> 1 | 'a' -> 2 | "b" -> 3 | _ -> 4)", .columns = "14" },
     { .type = "Size", .arms = "| 1KB -> 1 | 1024B -> 2 | 2KB -> 3 | _ -> 4", .columns = "14" },
     // A guard can refuse a value.
     { .type = "i64", .arms = "| n when n > 0 -> 1 | n -> 2", .columns = "" },
@@ -251,19 +253,19 @@ TEST_CASE("Exhaustiveness: the same answers as trying all values")
     constexpr auto Rounds = 400;
     constexpr auto MostArms = 9U;
 
-    auto random = std::minstd_rand { 1 };
+    auto random = syntax::testing::Random { .state = 1 };
     for (auto const round: std::views::iota(0, Rounds))
     {
         auto source =
             std::string { "let f (s: (option<bool>, option<bool>, option<bool>)) =\n    match s with\n" };
         auto taken = std::array<bool, AllValues> {};
         auto unreached = std::string {};
-        for (auto const arm: std::views::iota(0U, 1U + (random() % MostArms)))
+        for (auto const arm: std::views::iota(uint64_t { 0 }, 1 + (random.next() % MostArms)))
         {
             auto row = std::array<Part, Columns> {};
             for (auto& part: row)
-                part = std::span { Parts }[random() % Parts.size()];
-            auto const isGuarded = random() % 4 == 0;
+                part = std::span { Parts }[random.next() % Parts.size()];
+            auto const isGuarded = random.next() % 4 == 0;
             source += std::format("    | ({}, {}, {}){} -> 1\n",
                                   row[0].text,
                                   row[1].text,
@@ -478,15 +480,16 @@ TEST_CASE("Exhaustiveness: large and hostile matches")
                     "{}{}", column == 0 ? "" : ", ", column % (Columns / 2) == row ? "true" : "_");
             arms += ") -> 1 ";
         }
+        auto const valueIn = [](int column) {
+            return column < Columns / 2 ? "true" : "false";
+        };
         // Arms that differ in two places far from each other cannot be told apart early.
         for (auto const row: std::views::iota(0, Columns / 2))
         {
             arms += "| (";
             for (auto const column: std::views::iota(0, Columns))
-                arms += std::format("{}{}",
-                                    column == 0 ? "" : ", ",
-                                    column % (Columns / 2) == row ? (column < Columns / 2 ? "true" : "false")
-                                                                  : "_");
+                arms += std::format(
+                    "{}{}", column == 0 ? "" : ", ", column % (Columns / 2) == row ? valueIn(column) : "_");
             arms += ") -> 1 ";
         }
         CHECK(seconds(matchOn(std::format("({})", type), arms), "too complex to check") < Limit);
@@ -544,10 +547,10 @@ TEST_CASE("Exhaustiveness: the programs of the corpus")
         auto const all = diagnostics.all();
         auto const found = messages({ all.begin(), all.end() });
         ++checked;
-        auto const expected =
-            std::ranges::find(Wrong, std::string_view { program.name }, &WrongProgram::name);
-        CHECK(found.empty() == (expected == Wrong.end()));
-        if (expected != Wrong.end())
+        auto const* const expected =
+            syntax::findRow(Wrong, std::string_view { program.name }, &WrongProgram::name);
+        CHECK(found.empty() == (expected == nullptr));
+        if (expected != nullptr)
             CHECK(found.contains(expected->message));
     }
     CHECK(checked > 280);
