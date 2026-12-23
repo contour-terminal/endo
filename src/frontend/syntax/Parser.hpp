@@ -117,6 +117,9 @@ class Parser
     /// @return Its parts.
     [[nodiscard]] ParsedLine parseLine(Joiner joiner);
 
+    /// See syntax::parseFirstPart().
+    [[nodiscard]] FirstPart parseFirstPart(Joiner joiner);
+
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
     [[nodiscard]] File parseFile();
@@ -409,6 +412,15 @@ class Parser
     void take();
     void noteToken();
     void noteRest();
+
+    /// How many parts of a line to read.
+    enum class PartCount : uint8_t
+    {
+        One,
+        All,
+    };
+
+    [[nodiscard]] FirstPart parseParts(Joiner joiner, PartCount count);
     void readFirst();
     void findClause();
     [[nodiscard]] SyntaxToken const& behindWord();
@@ -858,6 +870,7 @@ class Parser
     uint32_t _listNames = 0;                   ///< How often the current part defines `ls` or `ps`.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
+    SourceRange _partStart;                    ///< At the prompt, the first token of the current part.
     std::vector<LineToken> _taken;             ///< At the prompt, the tokens so far.
     std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.

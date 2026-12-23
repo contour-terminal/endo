@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <cstdint>
+#include <ranges>
 #include <utility>
 
 #include <frontend/Utf8.hpp>
@@ -9,43 +11,48 @@
 namespace endo::frontend::syntax
 {
 
+namespace
+{
+    /// @return A pasted text without its last line break. The shell takes that off, but not the first half of
+    /// it.
+    [[nodiscard]] std::string withoutHalfBreak(std::string source)
+    {
+        if (source.ends_with('\r'))
+            source.pop_back();
+        return source;
+    }
+} // namespace
+
 ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& diagnostics, Joiner joiner)
 {
-    // Of pasted text, the shell takes off the last line break, but not the first half of it.
-    if (source.ends_with('\r'))
-        source.pop_back();
-    return Parser { std::move(source), scope, diagnostics }.parseLine(joiner);
+    return Parser { withoutHalfBreak(std::move(source)), scope, diagnostics }.parseLine(joiner);
+}
+
+FirstPart parseFirstPart(std::string source, WordScope const& scope, Diagnostics& diagnostics, Joiner joiner)
+{
+    return Parser { withoutHalfBreak(std::move(source)), scope, diagnostics }.parseFirstPart(joiner);
 }
 
 std::string_view textFrom(std::string_view source, SourceRange const& place)
 {
-    auto line = uint32_t { 1 };
+    for ([[maybe_unused]] auto const line: std::views::iota(uint32_t { 1 }, std::max(place.line, 1U)))
+        source.remove_prefix(std::min(source.find('\n'), source.size() - 1) + 1);
     auto column = uint32_t { 1 };
-    while (!source.empty() && std::pair { line, column } < std::pair { place.line, place.column })
+    while (!source.empty() && source.front() != '\n' && column < place.column)
     {
-        auto const character = source.front();
-        auto const length = std::max(firstCharacterOf(source).length, std::size_t { 1 });
-        source.remove_prefix(length);
-        column = character == '\n' ? 1 : column + 1;
-        line += character == '\n' ? 1 : 0;
+        source.remove_prefix(std::max(firstCharacterOf(source).length, std::size_t { 1 }));
+        ++column;
     }
     return source;
 }
 
 std::string sourceFrom(std::string_view source, SourceRange const& place)
 {
-    auto const text = textFrom(source, place);
-    auto front = source.substr(0, source.size() - text.size());
+    // A tab in front would count as one in the indentation, so it is a blank as well.
     auto result = std::string {};
-    result.reserve(source.size());
-    while (!front.empty())
-    {
-        auto const character = front.front();
-        front.remove_prefix(std::max(firstCharacterOf(front).length, std::size_t { 1 }));
-        // A tab in front would count as one in the indentation, so it is a blank as well.
-        auto const isKept = character == '\n' || (character == '\r' && front.starts_with('\n'));
-        result += isKept ? character : ' ';
-    }
+    auto const text = textFrom(source, place);
+    result.reserve(place.line + place.column + text.size());
+    result.append(std::max(place.line, 1U) - 1, '\n').append(std::max(place.column, 1U) - 1, ' ');
     return result += text;
 }
 
