@@ -5,10 +5,12 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,7 +56,19 @@ namespace
         "diverge",
     });
 
+    /// The marks that a call of a built-in can have. The others belong to nodes that are no calls. The same
+    /// table is in src/typedtree/ValidatorDeclarations.cpp, which offers no function to ask.
+    constexpr auto CallMarks = std::to_array<MarkKind>({
+        MarkKind::Overflow,
+        MarkKind::DivisionByZero,
+        MarkKind::ShiftAmount,
+        MarkKind::NegativeExponent,
+    });
+
+    constexpr auto NoContracts = std::string_view { "contracts in library files are not supported yet" };
+
     constexpr auto RemovedFunctions = std::to_array<RemovedFunction>({
+        { .name = "Markdown.content", .replacement = "md.content", .kind = ReplacementKind::Field },
         { .name = "int_of_string", .replacement = "parseI64" },
         { .name = "string", .replacement = "toText" },
         { .name = "string_length", .replacement = "grapheme_length" },
@@ -135,6 +149,76 @@ namespace
     {
         return primitiveNamed(typeName).has_value()
                || syntax::findRow(TypeConstructors, typeName, &TypeConstructor::name) != nullptr;
+    }
+
+    /// Reports each name that stands more than once in a list. Empty names do not count.
+    /// @param what The start of the error, up to the name.
+    /// @param closing What stands behind the name.
+    /// @param nameOf Gives the name of an item.
+    /// @param rangeOf Gives where to report it.
+    template <typename Item, typename NameOf, typename RangeOf>
+    void reportRepeated(Diagnostics& diagnostics,
+                        std::vector<Item> const& items,
+                        std::string_view what,
+                        std::string_view closing,
+                        NameOf nameOf,
+                        RangeOf rangeOf)
+    {
+        auto seen = std::set<std::string_view> {};
+        for (auto const& item: items)
+        {
+            auto const name = std::string_view { std::invoke(nameOf, item) };
+            if (!name.empty() && !seen.insert(name).second)
+                diagnostics.error(std::invoke(rangeOf, item),
+                                  std::format("{}{}{} is given twice", what, name, closing));
+        }
+    }
+
+    /// Reports the contracts in a part of a program and below it, since nothing checks them yet.
+    class ContractFinder
+    {
+      public:
+        /// @param diagnostics Receives the errors.
+        explicit ContractFinder(Diagnostics& diagnostics): _diagnostics { diagnostics } {}
+
+        void operator()(syntax::Clauses const& clauses) const
+        {
+            for (auto const& clause: clauses.conditions)
+                _diagnostics.error(clause.range, std::string { NoContracts });
+        }
+
+        void operator()(syntax::Expr const& expr) const { syntax::forEachChild(expr, *this); }
+
+        void operator()(syntax::Pattern const& pattern) const { syntax::forEachChild(pattern, *this); }
+
+        void operator()(syntax::TypeExpr const& type) const
+        {
+            if (std::holds_alternative<syntax::ConditionedType>(type.node))
+                _diagnostics.error(type.range, std::string { NoContracts });
+            syntax::forEachChild(type, *this);
+        }
+
+        void operator()(syntax::Stmt const& statement) const
+        {
+            if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
+                for (auto const& binding: let->bindings)
+                    (*this)(binding.clauses);
+            if (auto const* const loop = std::get_if<syntax::While>(&statement.node))
+                (*this)(loop->clauses);
+            if (auto const* const loop = std::get_if<syntax::For>(&statement.node))
+                (*this)(loop->clauses);
+            syntax::forEachChild(statement, *this);
+        }
+
+      private:
+        Diagnostics& _diagnostics;
+    };
+
+    /// @return Whether a pattern is `()`.
+    [[nodiscard]] bool isUnit(syntax::Pattern const& pattern)
+    {
+        auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
+        return literal != nullptr && std::holds_alternative<syntax::UnitLit>(literal->literal->node);
     }
 
     /// Joins parts with dots, leaving out an empty prefix.
@@ -308,7 +392,7 @@ class Catalogue::Loader
 
         [[nodiscard]] TypeId convertNode(SourceRange range, syntax::ConditionedType const& /*type*/)
         {
-            return wrong(range, "a type in a library file cannot have a condition");
+            return wrong(range, std::string { NoContracts });
         }
 
         [[nodiscard]] TypeId convertNode(SourceRange range, syntax::ValueArgument const& /*type*/)
@@ -397,6 +481,7 @@ class Catalogue::Loader
                 source->diagnostics.error(
                     declaration->name.range,
                     "a type in a library file is a record or a union, without a condition");
+            checkNames(source->diagnostics, *declaration);
             auto const check = [&](auto const& node) {
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::TypeExpr>)
                     std::ignore = signature.convert(node);
@@ -405,6 +490,46 @@ class Catalogue::Loader
                        declaration->definition);
         }
         _pending.clear();
+    }
+
+    /// Reports names that a declaration has twice, and parameters that stand for a value.
+    static void checkNames(Diagnostics& diagnostics, syntax::TypeDecl const& type)
+    {
+        checkTypeVariables(diagnostics, type.parameters);
+        for (auto const& parameter: type.parameters)
+            if (parameter.type)
+                diagnostics.error(parameter.range, "a type in a library file cannot depend on a value");
+        if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
+            checkFields(diagnostics, record->fields);
+        if (auto const* const cases = std::get_if<syntax::UnionDecl>(&type.definition))
+        {
+            reportRepeated(
+                diagnostics,
+                cases->cases,
+                "the case '",
+                "'",
+                [](syntax::CaseDecl const& item) { return std::string_view { item.name.name }; },
+                [](syntax::CaseDecl const& item) { return item.name.range; });
+            for (auto const& unionCase: cases->cases)
+                checkFields(diagnostics, unionCase.parts);
+        }
+    }
+
+    static void checkFields(Diagnostics& diagnostics, std::vector<syntax::FieldDecl> const& fields)
+    {
+        reportRepeated(
+            diagnostics, fields, "the field '", "'", &syntax::FieldDecl::name, &syntax::FieldDecl::range);
+    }
+
+    static void checkTypeVariables(Diagnostics& diagnostics,
+                                   std::vector<syntax::TypeParameter> const& parameters)
+    {
+        reportRepeated(diagnostics,
+                       parameters,
+                       "the type variable '",
+                       "",
+                       &syntax::TypeParameter::name,
+                       &syntax::TypeParameter::range);
     }
 
     /// @return The number of parameters of a type, or nothing if there is no such type.
@@ -451,10 +576,18 @@ class Catalogue::Loader
             addStatement(source, source.module, *statement);
     }
 
+    /// Adds a function that programs can use.
     void addFunction(Source& source, SourceRange range, CatalogueFunction&& function)
     {
+        takeName(source, range, function.name);
         auto name = function.name;
-        if (!_catalogue._functions.try_emplace(name, std::move(function)).second)
+        _catalogue._functions.try_emplace(std::move(name), std::move(function));
+    }
+
+    /// Reports a name that another function has already, whether that one is private or not.
+    void takeName(Source& source, SourceRange range, std::string const& name)
+    {
+        if (!_names.insert(name).second)
             source.diagnostics.error(range, std::format("'{}' is defined twice", name));
     }
 
@@ -463,10 +596,13 @@ class Catalogue::Loader
         auto signature = Signature { *this, source };
         auto const type = signature.convert(*value.type);
         auto limits = std::vector<std::vector<TypeLimit>>(signature.variables().size());
+        checkTypeVariables(source.diagnostics, value.parameters);
         for (auto const& parameter: value.parameters)
             addLimit(source, parameter, signature.variables(), limits);
 
         auto const* const function = std::get_if<syntax::FunctionType>(&value.type->node);
+        if (function == nullptr && !value.marks.empty())
+            source.diagnostics.error(value.marks.front().range, "only a function has marks");
         addFunction(source,
                     value.name.range,
                     { .name = value.name.name,
@@ -510,6 +646,9 @@ class Catalogue::Loader
                 source.diagnostics.error(name.range, std::format("unknown mark '{}'", name.name));
             else if (std::ranges::contains(marks, *kind))
                 source.diagnostics.error(name.range, std::format("the mark '{}' is given twice", name.name));
+            else if (!std::ranges::contains(CallMarks, *kind))
+                source.diagnostics.error(
+                    name.range, std::format("a call of a built-in cannot have the mark '{}'", name.name));
             else
                 marks.push_back(*kind);
         std::ranges::sort(marks);
@@ -525,6 +664,9 @@ class Catalogue::Loader
                 addBinding(source, module, *let, binding);
         else if (auto const* const inner = std::get_if<syntax::ModuleDecl>(&statement.node))
             addModule(source, qualified(module, inner->name.name), *inner);
+        // Those outside of modules have been taken out before.
+        else if (std::holds_alternative<syntax::TypeDecl>(statement.node))
+            source.diagnostics.error(statement.range, "a type in a library file stands outside of modules");
         else if (!std::holds_alternative<syntax::ErrorStmt>(statement.node))
             source.diagnostics.error(statement.range, "a library file has only functions, types and modules");
     }
@@ -548,13 +690,23 @@ class Catalogue::Loader
             source.diagnostics.error(binding.target->range, "a library file defines only functions");
             return;
         }
+        if (let.kind != syntax::LetKind::Plain)
+            source.diagnostics.error(binding.target->range,
+                                     "a library function is defined with 'let' or 'let private'");
         auto scheme = schemeOf(source, name->name, binding);
+        auto const findContracts = ContractFinder { source.diagnostics };
+        findContracts(binding.clauses);
+        findContracts(*binding.body);
+        auto fullName = qualified(module, name->name);
         // The other functions of the file can use a private one, but no program can.
         if (let.visibility == syntax::Visibility::Private)
+        {
+            takeName(source, binding.target->range, fullName);
             return;
+        }
         addFunction(source,
                     binding.target->range,
-                    { .name = qualified(module, name->name),
+                    { .name = std::move(fullName),
                       .type = std::move(scheme),
                       .arity = static_cast<uint32_t>(binding.parameters.size()),
                       .isNative = false,
@@ -573,7 +725,11 @@ class Catalogue::Loader
             if (parameter.kind == syntax::ParameterKind::Variadic)
                 source.diagnostics.error(parameter.range,
                                          "a library function has a fixed number of parameters");
-            parameters.push_back(statedType(signature, source, parameter.type, parameter.range, name));
+            // The type of `()` needs no words.
+            if (!parameter.type && isUnit(*parameter.pattern))
+                parameters.push_back(signature.primitive(typedtree::Primitive::Unit));
+            else
+                parameters.push_back(statedType(signature, source, parameter.type, parameter.range, name));
         }
         auto type = statedType(signature, source, binding.type, binding.target->range, name);
         for (auto const parameter: parameters | std::views::reverse)
@@ -615,6 +771,7 @@ class Catalogue::Loader
 
     Catalogue _catalogue;
     std::vector<PendingType> _pending;
+    std::set<std::string, std::less<>> _names; ///< The names of all functions, also of the private ones.
 };
 
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files)

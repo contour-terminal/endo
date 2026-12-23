@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Json.query gives an error for a wrong path or text, and an empty list if nothing is there
+# expect: ["a"; "2.5"; "null"]
+# expect: ["true"]
+# expect: ["1.0"]
+# expect: []
+# expect: []
+# expect: error
+# expect: error
+# expect: error
+# expect:
+# mode: check
+
+uses console
+
+let json = "{\"items\": [{\"name\": \"a\"}, {\"name\": 2.5}, {\"name\": null}, {\"id\": true}], \"n\": 1.0}"
+
+let show (found: result<list<str>, str>): str =
+    match found with
+    | Ok values -> toText values
+    | Error _ -> "error"
+
+println (Json.query ".items[].name" json |> show)
+println (Json.query ".items[3].id" json |> show)
+println (Json.query ".n" json |> show)
+println (Json.query ".items" json |> show)
+println (Json.query ".missing" json |> show)
+println (Json.query "" json |> show)
+println (Json.query ".items[" json |> show)
+println (Json.query ".name" "no JSON" |> show)

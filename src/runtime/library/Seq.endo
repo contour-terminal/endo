@@ -6,9 +6,8 @@
 
 /// Runs a sequence until it has given enough elements. Does not ask for more than that, so an endless
 /// sequence is fine.
-/// @return A sequence of the first `count` elements, or of all if there are fewer. It is empty if `count` is
-///         negative.
-let take (count: i64) (elements: seq<'a>): seq<'a>
+/// @return The first `count` elements, or all if there are fewer. An empty list if `count` is negative.
+let take (count: i64) (elements: seq<'a>): list<'a>
     uses diverge
   =
     let mut missing = count
@@ -18,8 +17,7 @@ let take (count: i64) (elements: seq<'a>): seq<'a>
             taken <- element :: taken
             missing <- missing - 1
             if missing <= 0 then break
-    let result = reverse taken
-    seq { yield! result }
+    reverse taken
 
 /// Runs a sequence to its end.
 /// @return Its elements.

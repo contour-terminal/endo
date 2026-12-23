@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: split and replace go from left to right; an empty separator gives the graphemes
+# expect: ["a"; "b"; ""; "c"; ""]
+# expect: [""]
+# expect: ["a"; "ñ"]
+# expect: []
+# expect: aa
+# expect: abc
+# expect: a-b
+# expect:
+# mode: check
+
+uses console
+
+println (split "," "a,b,,c,")
+println (split "," "")
+println (split "" "añ")
+println (split "" "")
+println (replace "aa" "a" "aaaa")
+println (replace "" "x" "abc")
+println (split "," "a,b" |> join "-")

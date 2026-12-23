@@ -73,11 +73,19 @@ class Catalogue
     std::map<std::string, CatalogueType, std::less<>> _types;
 };
 
+/// What replaces a function that was removed.
+enum class ReplacementKind : uint8_t
+{
+    Function, ///< A function in the catalogue.
+    Field,    ///< A field of a record; the replacement shows how it is read.
+};
+
 /// A function that Endo had before, and what replaces it.
 struct RemovedFunction
 {
     std::string_view name;        ///< The name.
-    std::string_view replacement; ///< The function in the catalogue to use instead.
+    std::string_view replacement; ///< What to write instead: the name of a function, or as in `md.content`.
+    ReplacementKind kind {};      ///< Which of them it is.
 };
 
 /// @return All of them, for error messages.

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: sort and sortBy put not-a-number last, and equal elements keep their order
+# expect: [-1.0; 1.0; 2.0; nan; nan]
+# expect: [(0.5, "e"); (1.0, "b"); (1.0, "d"); (nan, "a"); (nan, "c")]
+# expect: [nan; 1.0; nan]
+# expect: [(nan, [nan]); (1.0, [1.0; 1.0]); (nan, [nan])]
+# expect:
+# mode: check
+
+uses console
+
+let nan = 0.0 / 0.0
+
+println (sort [2.0; nan; -1.0; nan; 1.0])
+println (sortBy (_.fst) [(nan, "a"); (1.0, "b"); (nan, "c"); (1.0, "d"); (0.5, "e")])
+println (distinct [nan; 1.0; nan; 1.0])
+println (groupBy (fun x -> x) [nan; 1.0; nan; 1.0])

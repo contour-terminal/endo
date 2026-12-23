@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: contains, startsWith and endsWith take the text to look for first
+# expect: (true, false)
+# expect: (true, false)
+# expect: (true, false)
+# expect: (true, true, true)
+# expect: true
+# expect:
+# mode: check
+
+uses console
+
+println (contains "world" "hello world", contains "hello world" "world")
+println (startsWith "he" "hello", startsWith "hello" "he")
+println (endsWith "lo" "hello", endsWith "hello" "lo")
+println (contains "" "", startsWith "" "a", endsWith "" "a")
+println ("a.txt" |> endsWith ".txt")

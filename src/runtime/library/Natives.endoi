@@ -11,10 +11,19 @@
 # what has to be proven for each call; what is not proven is checked when the call runs.
 #
 # Indices, lengths and counts are `i64`.
+#
+# Every function has a stated result for all arguments, and a failure never looks like an ordinary result.
+#
+# A `str` is always valid Unicode. Where text from outside is not UTF-8, a function that returns a `result`
+# gives an `Error`. Elsewhere (`env`, `which`, `Path.temporary_directory`, the names in `FileInfo` and
+# `ProcessInfo`, the path of a request) each wrong byte becomes the code point U+FFFD.
+#
+# A name or path that holds the code point 0 exists nowhere, since the system cannot express it.
 
 # --- Types ---
 
-/// Why a command failed.
+/// Why a command failed. `code` is its exit code, or 128 and the number of the signal that ended it, or 127
+/// if the program was not found, or 126 if it could not be started.
 type Error = { code: i64; message: str }
 
 /// A number of bytes.
@@ -23,10 +32,12 @@ type Size = { bytes: i64 }
 /// A duration.
 type TimeSpan = { milliseconds: i64 }
 
-/// A point in time in UTC. `epoch` is the number of seconds since the start of 1970.
+/// A point in time in UTC. `epoch` is the number of seconds since the start of 1970, without leap seconds.
+/// The calendar is the Gregorian one for all years, also for those before it was introduced. The year before
+/// 1 is 0, and the one before that is -1.
 type DateTime = { year: i64; month: i64; day: i64; hour: i64; minute: i64; second: i64; epoch: i64 }
 
-/// The permissions of a file, as on Unix.
+/// The permissions of a file, as on Unix. Prints as what `formatMode` returns.
 type FileMode = { bits: i64 }
 
 /// An entry of a directory. `target` is where a symbolic link points to, and empty for others.
@@ -41,10 +52,10 @@ type FileInfo = {
     path: str
 }
 
-/// A running process. `cpu` is in percent.
+/// A running process. `cpu` is in percent. What the system does not tell is empty or 0.
 type ProcessInfo = { pid: i64; ppid: i64; user: str; cpu: f64; mem: Size; command: str }
 
-/// A text in Markdown.
+/// A text in Markdown. Prints as its text, unchanged.
 type Markdown = { content: str }
 
 /// A suggestion for the command line. `description` and `detail` are empty if there is none.
@@ -55,58 +66,77 @@ type FileHandle closed by File.close
 
 # --- Output ---
 
-/// Prints a value.
+/// Prints a value. What cannot be written, because nobody reads the output any more, is dropped.
 val print : 'a -> unit uses console
 
-/// Prints a value and a line break.
+/// Prints a value and a line break, otherwise like `print`.
 val println : 'a -> unit uses console
 
 # --- System ---
 
-/// The value of an environment variable, or `None` if it is not set.
+/// The value of an environment variable, or `None` if it is not set. One that is set to nothing is `Some ""`.
 val env : str -> option<str> uses env
 
-/// Sets an environment variable: name, value.
+/// Sets an environment variable: name, value. No variable can have a name that is empty or contains `=` or
+/// the code point 0, nor a value with the code point 0. Then nothing is set, and a message goes to standard
+/// error.
 val Env.set : str -> str -> unit uses env
 
-/// The path of a program that `PATH` leads to, or `None`.
+/// The path of a program: the first file with this name in the directories of `PATH` that may be executed, or
+/// `None`. A name with a path separator is not searched for, but taken as a path. A command of the shell with
+/// the same name changes nothing.
 val which : str -> option<str> uses env, fs.read
 
-/// Runs a program with arguments and waits for it. Its output is not captured.
+/// Runs a program with arguments and waits for it: name or path, arguments. The name is looked up as in
+/// `which`. The output is not captured. `Ok` if the exit code is 0, otherwise an `Error`.
 val exec : str -> list<str> -> result<unit, Error> uses process
 
-/// Ends the script with an exit code, after cleaning up. Only for the top-level code of a script.
-val exit : i64 -> unit
+/// Ends the script with an exit code, after cleaning up. A code outside of 0 to 255 ends it with 255. It
+/// never returns, so it can stand where any type is expected. Only for the top-level code of a script.
+val exit : i64 -> 'a
 
-/// The running processes.
+/// The running processes, by their number. Those that end meanwhile or that the system hides are left out;
+/// the own one is always there.
 val ps : unit -> list<ProcessInfo> uses env
 
-/// The entries of a directory. An empty list if it cannot be read.
-val ls : str -> list<FileInfo> uses fs.read
+/// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
+/// For the path of a file, only that file. If the path has `*`, `?` or `[` in it, the entries whose names
+/// match its last part, which can be none. An `Error` if there is nothing at the path or it cannot be read.
+/// Entries that disappear meanwhile are left out.
+val ls : str -> result<list<FileInfo>, str> uses fs.read
 
-/// Asks a process to end: its number.
+/// Asks a process to end: its number. On Windows it ends at once. An `Error` if there is no such process, if
+/// it belongs to somebody else, or if the number is below 1 or beyond the range of the system.
 val Process.kill : i64 -> result<unit, str> uses process
 
-/// Sends a signal to a process: number of the signal, number of the process.
+/// Sends a signal to a process: number of the signal, number of the process. The signal 0 only checks whether
+/// the process can be reached. On Windows, any other signal ends it. An `Error` as for `Process.kill`, and
+/// for a signal that the system does not know; Windows knows those from 0 to 31.
 val Process.signal : i64 -> i64 -> result<unit, str> uses process
 
-/// A random number between a lowest and a highest value, both included. The lowest one if the highest is
-/// below it.
+/// A random number between two others, both included, all equally likely. If the first is above the second,
+/// the two are swapped. Not for secrets.
 val rand : i64 -> i64 -> i64 uses random
 
-/// Waits.
+/// Waits at least so long. A time that is 0 or negative does not wait.
 val sleep : TimeSpan -> unit uses clock
 
-/// Runs a function and measures how long it takes.
+/// Runs a function once and measures how long it takes, in whole milliseconds, cut off. The clock never goes
+/// back, so the time is never negative. The result of the function is dropped.
 val time : (unit -> 'a) -> TimeSpan uses clock
 
 # --- Network ---
 
-/// Downloads a URL into a file in the working directory. Returns the name of the file.
+/// Downloads a URL into a file in the working directory, and prints nothing. Returns the name of the file:
+/// the last part of the URL's path, or a new name that begins with `fetch_` if there is none. A file with
+/// this name is replaced. An `Error` if the download fails, the server answers with a status outside of 200
+/// to 299, or the file cannot be written; then no file is left.
 val fetch : str -> result<str, str> uses net, fs.write
 
-/// Serves HTTP on a port of this computer until it is interrupted. The function gets the path of a request
-/// and returns the body of the answer. Returns 0, or 1 if the port is not available.
+/// Serves HTTP on a port of this computer, at 127.0.0.1, until it is interrupted: port, function. The
+/// function gets the path of a request and returns the body of the answer; it is called for one request at a
+/// time. Returns 0 after an interruption, or 1 at once if the port is outside of 1 to 65535 or cannot be
+/// opened.
 val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge
 
 # --- Text ---
@@ -114,42 +144,47 @@ val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge
 /// Two texts, one after the other.
 val concat : str -> str -> str
 
-/// A value as `println` shows it.
+/// A value as `println` shows it. A text stays as it is.
 val toText : 'a -> str
 
-/// A text without the white space at its start and end.
+/// A text without the white space at its start and end. White space is the space, the tab, the line feed and
+/// the carriage return, and no other character.
 val trim : str -> str
 
-/// A text in lower case.
+/// A text with the letters `A` to `Z` in lower case. All other characters stay, also letters such as `Ä`.
 val toLower : str -> str
 
-/// A text in upper case.
+/// A text with the letters `a` to `z` in upper case. All other characters stay, also letters such as `ä`.
 val toUpper : str -> str
 
-/// Whether the first text occurs in the second.
+/// Whether the first text occurs in the second. An empty one always does.
 val contains : str -> str -> bool
 
-/// Whether the second text starts with the first.
+/// Whether the second text starts with the first. Always, if the first is empty.
 val startsWith : str -> str -> bool
 
-/// Whether the second text ends with the first.
+/// Whether the second text ends with the first. Always, if the first is empty.
 val endsWith : str -> str -> bool
 
-/// Replaces every occurrence of the first text by the second, in the third. Nothing if the first is empty.
+/// Replaces every occurrence of the first text by the second, in the third. Goes from left to right, and does
+/// not look again at what it has put in. If the first text is empty, the third stays as it is.
 val replace : str -> str -> str -> str
 
-/// The parts of the second text between the occurrences of the first. If the first is empty, the
-/// graphemes of the second.
+/// The parts of the second text between the occurrences of the first, found from left to right. Parts can be
+/// empty; without an occurrence, the whole text is the only part. If the first text is empty, the graphemes
+/// of the second, so none for an empty one.
 val split : str -> str -> list<str>
 
-/// The lines of a text, without line breaks. A line break at the end starts no further line.
+/// The lines of a text. A line ends with a line feed, which is left out, and so is one carriage return at the
+/// end of a line. A carriage return elsewhere does not end a line. A line break at the end of the text starts
+/// no further line, so an empty text has no lines.
 val lines : str -> list<str>
 
-/// All texts of a list with the first argument between them.
+/// All texts of a list with the first argument between them. Empty for an empty list.
 val join : str -> list<str> -> str
 
-/// A text a number of times. Empty if the number is negative.
-val repeat : str -> i64 -> str
+/// A text a number of times: number, text. Empty if the number is 0 or negative.
+val repeat : i64 -> str -> str
 
 /// The bytes of a text in UTF-8.
 val bytes : str -> list<i64>
@@ -157,7 +192,7 @@ val bytes : str -> list<i64>
 /// The numbers of the Unicode code points of a text.
 val codepoints : str -> list<i64>
 
-/// The characters of a text as a reader sees them.
+/// The characters of a text as a reader sees them: the extended grapheme clusters of Unicode.
 val graphemes : str -> list<str>
 
 /// The number of bytes of a text in UTF-8.
@@ -169,56 +204,78 @@ val codepoint_length : str -> i64
 /// The number of characters of a text as a reader sees them.
 val grapheme_length : str -> i64
 
-/// Reads a whole number in decimal, or says why the text is none.
+/// Reads a whole number in decimal, or says why the text is none. The text has to be an optional `-` and then
+/// only digits from 0 to 9, without white space. A number that does not fit is an `Error`.
 val parseI64 : str -> result<i64, str>
 
-/// Reads a floating point number, or says why the text is none.
+/// Reads a floating point number, or says why the text is none. The text has to be an optional `-`, digits,
+/// and then optionally a point with digits and an `e` or `E` with an optional sign and digits; or `nan`,
+/// `inf` or `-inf`. White space is not allowed. The result is the nearest `f64`; a number too large for one
+/// is an `Error`.
 val parseF64 : str -> result<f64, str>
 
-/// A number with a separator between each three digits: separator, number.
+/// A number with a separator between each three digits, counted from the right: separator, number. A `-`
+/// stays in front. The separator can be any text.
 val formatNumber : str -> i64 -> str
 
-/// The time so many seconds after the start of 1970, as `2023-11-14 22:13:20`.
+/// The time so many seconds after the start of 1970, as `2023-11-14 22:13:20`, in the calendar of `DateTime`.
+/// The year has at least four digits, with zeros in front, and a `-` before that if it is below 0.
 val formatDateTime : i64 -> str
 
-/// Permissions as `rwxr-xr-x`.
+/// Permissions as `rwxr-xr-x`: read, write and execute for the owner, the group and others, with `-` for what
+/// is missing. Looks only at the lowest 9 bits.
 val formatMode : FileMode -> str
 
-/// A duration as `1m 30s`.
+/// A duration as `1m 30s`, which is how `println` shows it.
 val formatTimeSpan : TimeSpan -> str
 
-/// Takes a text as Markdown.
+/// Takes a text as Markdown. Every text is.
 val markdown : str -> Markdown
 
-/// Prints Markdown with colors.
+/// Prints Markdown with colors if the output is a terminal, and otherwise its text and a line break.
 val Markdown.render : Markdown -> unit uses console
 
-/// Markdown as HTML.
+/// Markdown as HTML, line by line. Knows headings of level 1 to 3, quotes, list items, blocks between lines
+/// with three backticks, and in other lines bold, italic and code. What looks like HTML in the text is not
+/// escaped.
 val Markdown.toHtml : Markdown -> str
 
-/// Markdown without its formatting.
+/// Markdown without the signs for its formatting, line by line.
 val Markdown.toText : Markdown -> str
 
-/// The values at a path such as `.items[].name` in a JSON text, as text: path, JSON. An empty list if
-/// there are none or the text is no JSON.
-val Json.query : str -> str -> list<str>
+/// The values at a path in a JSON text, as text, in the order of the JSON: path, JSON. The path is made of
+/// `.name` for a field, `[]` for all elements of an array and `[2]` for one, counted from 0, as in
+/// `.items[].name`. A `.` may stand in front of a `[`.
+///
+/// `Ok` with an empty list if nothing is there. An `Error` if the path is empty or is not built like this, or
+/// the text is not JSON or has a number beyond the range of `f64`.
+///
+/// A text is given without quotes, a whole number in decimal, any other number as `println` shows the nearest
+/// `f64`, and the others as `true`, `false` or `null`. Objects and arrays at the end of the path are left
+/// out. If an object has a name twice, the last one counts.
+val Json.query : str -> str -> result<list<str>, str>
 
 # --- Numbers ---
 
-/// The sum of all elements, 0 for an empty list.
+/// The sum of all elements, 0 for an empty list. Only the sum of all has to fit the type, not those on the
+/// way. Floats are added from the first to the last, starting with 0.
 val sum<'n: number> : list<'n> -> 'n marks overflow
 
-/// The sum of all elements, or `None` if it does not fit the type.
+/// The sum of all elements, or `None` if it does not fit the type. The sums on the way may be beyond it.
 val checkedSum<'n: integer> : list<'n> -> option<'n>
 
 # Arithmetic whose exact result may not fit the type: `None`, or for `wrapping` only the bits that fit, or
-# for `saturating` the nearest value of the type. Without `checked`, the divisor must not be 0, nor the
-# exponent negative.
+# for `saturating` the nearest value of the type. `checked` gives `None` as well if the divisor is 0 or the
+# exponent is negative; the others must not get such a one.
+#
+# `Div` rounds toward zero, like `/`. `Mod` has the sign of the left operand, like `%`, and always fits. The
+# power 0 of any number is 1.
 
 val checkedAdd<'n: integer> : 'n -> 'n -> option<'n>
 val checkedSub<'n: integer> : 'n -> 'n -> option<'n>
 val checkedMul<'n: integer> : 'n -> 'n -> option<'n>
 val checkedDiv<'n: integer> : 'n -> 'n -> option<'n>
+val checkedMod<'n: integer> : 'n -> 'n -> option<'n>
 val checkedNeg<'n: integer> : 'n -> option<'n>
 val checkedPow<'n: integer> : 'n -> 'n -> option<'n>
 
@@ -236,14 +293,14 @@ val saturatingDiv<'n: integer> : 'n -> 'n -> 'n marks divisionByZero
 val saturatingNeg<'n: integer> : 'n -> 'n
 val saturatingPow<'n: integer> : 'n -> 'n -> 'n marks negativeExponent
 
-/// Moves the bits of a number to the left: number, by how many.
+/// Moves the bits of a number to the left: number, by how many. Bits that no longer fit are dropped.
 val shiftLeft<'n: integer> : 'n -> i64 -> 'n marks shiftAmount
 
 /// Moves the bits of a number to the right: number, by how many. Keeps the sign.
 val shiftRight<'n: integer> : 'n -> i64 -> 'n marks shiftAmount
 
 # A number of any type as an integer, or `None` if it does not fit. The fraction of a float is dropped
-# first; not-a-number and the infinities never fit.
+# first; not-a-number and the infinities never fit, also not a `bigint`, which takes every other number.
 
 val tryI8<'n: number> : 'n -> option<i8>
 val tryI16<'n: number> : 'n -> option<i16>
@@ -253,6 +310,7 @@ val tryU8<'n: number> : 'n -> option<u8>
 val tryU16<'n: number> : 'n -> option<u16>
 val tryU32<'n: number> : 'n -> option<u32>
 val tryU64<'n: number> : 'n -> option<u64>
+val tryBigint<'n: number> : 'n -> option<bigint>
 
 # --- Lists ---
 
@@ -263,72 +321,93 @@ val range<'n: integer> : 'n -> 'n -> list<'n>
 /// the distance is 0 or leads away from the last.
 val rangeStep<'n: integer> : 'n -> 'n -> 'n -> list<'n>
 
-/// The characters from the first to the last, both included, by their Unicode code points. An empty list
-/// if the last is below the first.
+/// The characters from the first to the last, both included, by their Unicode code points. An empty list if
+/// the last is below the first, or if one of the texts is not exactly one code point. The surrogates, U+D800
+/// to U+DFFF, are no characters and are left out.
 val charRange : str -> str -> list<str>
-
-/// The elements in order, the smallest first.
-val sort<'a: ordered> : list<'a> -> list<'a>
 
 # --- Files ---
 
-/// Opens a file: path, mode. The mode is `r` to read, `w` to write a new file, `a` to append, or `rw`.
+/// Opens a file: path, mode. The mode is one of these texts, and any other is an `Error`:
+///
+/// - `r`: to read a file that exists
+/// - `w`: to write; makes the file if there is none, and empties it otherwise
+/// - `a`: to write at the end; makes the file if there is none
+/// - `rw`: to read and write a file that exists, from its start
+///
+/// A directory cannot be opened.
 val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write
 
-/// Closes a file.
+/// Closes a file. Does nothing if it is closed already.
 val File.close : FileHandle -> unit uses fs.write
 
-/// Reads the next line, or `None` at the end of the file.
-val File.readLine : FileHandle -> option<str> uses fs.read
+/// Reads the next line, without the line feed at its end; a carriage return in front of that stays. `Ok None`
+/// at the end of the file; a line feed at the end starts no further line. An `Error` if the file cannot be
+/// read, was not opened to be read or is closed, or if the line is not UTF-8; the next call then goes on
+/// behind that line.
+val File.readLine : FileHandle -> result<option<str>, str> uses fs.read
 
-/// Reads a whole file.
+/// Reads a whole file: path. Changes nothing in the text, such as its line breaks.
 val File.readAll : str -> result<str, str> uses fs.read
 
-/// Writes a new file, or replaces one: path, content.
+/// Writes a new file, or replaces the content of one: path, content. After an `Error` the file can have a
+/// part of it.
 val File.writeAll : str -> str -> result<unit, str> uses fs.write
 
-/// Writes to the end of a file: path, content.
+/// Writes to the end of a file: path, content. Makes the file if there is none. After an `Error` the file can
+/// have a part of the content.
 val File.appendAll : str -> str -> result<unit, str> uses fs.write
 
-/// The number of bytes of a file.
+/// The number of bytes of a file: path. An `Error` for a directory.
 val File.size : str -> result<i64, str> uses fs.read
 
-/// Whether there is a file or directory with a path.
+/// Whether there is a file or directory that this path leads to. Also `false` if the system does not allow to
+/// look, or for a symbolic link that leads nowhere.
 val File.exists : str -> bool uses fs.read
 
-/// Removes a file.
+/// Removes a file, an empty directory, or a symbolic link but not what it leads to. `Ok` as well if there is
+/// nothing at the path, since that is what was asked for.
 val File.delete : str -> result<unit, str> uses fs.write
 
-/// The permissions with these bits, such as 493 for `rwxr-xr-x`.
+/// The permissions with these bits, such as 493 for `rwxr-xr-x`. Keeps all bits, also those without a
+/// meaning.
 val FileMode.fromBits : i64 -> FileMode
 
-/// Whether anybody may read.
+/// Whether the owner, the group or others may read.
 val isReadable : FileMode -> bool
 
-/// Whether anybody may write.
+/// Whether the owner, the group or others may write.
 val isWritable : FileMode -> bool
 
-/// Whether anybody may execute.
+/// Whether the owner, the group or others may execute.
 val isExecutable : FileMode -> bool
 
 # --- Paths ---
 
-/// The directory for temporary files.
+# These functions only look at the text of a path, not at the files. A path is written as the system does, so
+# on Windows with `\` where the comments show `/`.
+
+/// The directory for temporary files: the first of `TMPDIR`, `TMP`, `TEMP` and `TEMPDIR` that is set and not
+/// empty, or `/tmp`; on Windows the one that the system names. It is not checked that it exists.
 val Path.temporary_directory : unit -> str uses env
 
-/// The second path as seen from the first. The second one if it is absolute.
+/// The second path as seen from the first, as in `a/b`. The second one if it is absolute or the first is
+/// empty. If the second is empty, the first, with a separator at its end.
 val Path.join : str -> str -> str
 
-/// A path without its last part. Empty if there is only one.
+/// A path without its last part: `a/b` for `a/b/c` and also for `a/b/`. Empty if there is only one part. The
+/// root for the root.
 val Path.dirname : str -> str
 
-/// The last part of a path.
+/// The last part of a path: `c` for `a/b/c`. Empty if the path is empty or ends with a separator.
 val Path.basename : str -> str
 
-/// A path without `.` and `..`, as far as that can be told from the text.
+/// A path without `.`, repeated separators, and `..` behind a name, as far as that can be told from the text.
+/// A `..` at the start stays, unless it follows the root. A separator at the end stays. If nothing is left of
+/// a path, it is `.`; an empty one stays empty.
 val Path.normalize : str -> str
 
-/// Whether a path starts at the root.
+/// Whether a path starts at the root, on Windows with a drive or a server in front.
 val Path.isAbsolute : str -> bool
 
 /// What stands between the parts of a path.
@@ -378,7 +457,8 @@ val DateTime.fromEpoch : i64 -> DateTime
 # --- Completion ---
 
 /// Sets the function that completes the arguments of a command: command, function. The function gets the
-/// arguments before the cursor and the start of the one at the cursor.
+/// arguments before the cursor and the start of the one at the cursor. Replaces the one that was set before
+/// for this command.
 val Completion.register : str -> (list<str> -> str -> list<Completion>) -> unit uses state
 
 /// A suggestion: text.

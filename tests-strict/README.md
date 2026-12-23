@@ -19,7 +19,7 @@ message, unless it states an error of the parser. Nothing checks their types or 
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
-  exceptions. `examples/file_io.endo` writes a file to `/tmp` and deletes it again.
+  exceptions. `examples/file_io.endo` and `stdlib/file_read_line.endo` write a file to `/tmp` and delete it again.
 
 ## What changed in the conversion
 
@@ -69,7 +69,11 @@ every feature, and some features appear more than once. Some files combine sever
 - in `lists/`, one file for each of the functions `reduce`, `find`, `exists`, `forall`, `sort`, `sortBy`, `distinct`,
   `reverse`, `take`, `drop`, `zip`, `flatten`, `nth`, `last`, `replicate`, `tail` and `isEmpty`, each with an edge case
   such as an empty list; `lists/list_groupBy_pipeline` has one now too;
-- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`.
+- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`;
+- `lists/list_fold`, `lists/list_fold_pipeline`, `lists/list_sort_nan`, `lists/char_range_edges`, `arithmetic/checked_mod`,
+  `arithmetic/try_bigint` and the folder `stdlib/`: the order of arguments and the edge cases of built-in functions, as
+  `src/runtime/library/` states them. Some differ from what today's `endo` does, for example `File.readLine` and
+  `Json.query`, which return a `result`.
 
 Not converted from these folders:
 

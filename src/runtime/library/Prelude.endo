@@ -150,19 +150,19 @@ let rec filter (isWanted: 'a -> bool) (xs: list<'a>): list<'a> =
         if isWanted first then first :: filter isWanted rest
         else filter isWanted rest
 
-/// Combines all elements, from the first to the last: `fold f start [a; b]` is `f (f start a) b`.
+/// Combines all elements, from the first to the last: `fold start f [a; b]` is `f (f start a) b`.
 /// @return The last result of `combine`, or `start` if the list is empty.
-let rec fold (combine: 'b -> 'a -> 'b) (start: 'b) (xs: list<'a>): 'b =
+let rec fold (start: 'b) (combine: 'b -> 'a -> 'b) (xs: list<'a>): 'b =
     match xs with
     | [] -> start
-    | first :: rest -> fold combine (combine start first) rest
+    | first :: rest -> fold (combine start first) combine rest
 
 /// Combines all elements like `fold`, starting with the first element.
 /// @return The result, or `None` if the list is empty.
 let reduce (combine: 'a -> 'a -> 'a) (xs: list<'a>): option<'a> =
     match xs with
     | [] -> None
-    | first :: rest -> Some (fold combine first rest)
+    | first :: rest -> Some (fold first combine rest)
 
 /// @return The first element for which `isWanted` holds, or `None`. The elements behind it are not looked at.
 let rec find (isWanted: 'a -> bool) (xs: list<'a>): option<'a> =
@@ -186,18 +186,20 @@ let rec forall (isWanted: 'a -> bool) (xs: list<'a>): bool =
 
 # --- Equal elements and order ---
 
-/// @return The elements without repetitions. The first of equal elements stays.
+/// @return The elements without repetitions. The first of equal elements stays. Not-a-number equals nothing,
+///         so each one stays.
 let rec distinct (xs: list<'a>): list<'a> =
     match xs with
     | [] -> []
     | first :: rest -> first :: filter (fun other -> other != first) (distinct rest)
 
-/// Puts a value with its key in front of the first pair whose key is not smaller.
+/// Puts a value with its key in front of the first pair whose key is not smaller. Not-a-number is the only key
+/// that is not `<=` itself, and counts as the largest one.
 let rec private insertByKey (entry: ('k, 'a)) (sorted: list<('k, 'a)>): list<('k, 'a)> =
     match sorted with
     | [] -> [entry]
     | first :: rest ->
-        if fst entry <= fst first then entry :: sorted
+        if fst entry <= fst first || not (fst first <= fst first) then entry :: sorted
         else first :: insertByKey entry rest
 
 /// Sorts pairs by their keys. A pair comes from further left than all pairs that are sorted before it, so
@@ -207,13 +209,17 @@ let rec private sortByKey (entries: list<('k, 'a)>): list<('k, 'a)> =
     | [] -> []
     | first :: rest -> insertByKey first (sortByKey rest)
 
-/// Sorts by what `key` returns, the smallest first. Elements with the same key keep their order.
+/// Sorts by what `key` returns, the smallest first. Elements with the same key keep their order. Those whose
+/// key is not-a-number come last, also in their order.
 /// `key` is called once for each element, from the first to the last.
 let sortBy (key: 'a -> 'k) (xs: list<'a>): list<'a> =
     xs
         |> map (fun x -> (key x, x))
         |> sortByKey
         |> map snd
+
+/// @return The elements in order, the smallest first. Equal ones keep their order, and not-a-number comes last.
+let sort (xs: list<'a>): list<'a> = sortBy (fun x -> x) xs
 
 /// @return The values of the group with a key, or an empty list if there is no such group.
 let rec private valuesOf (key: 'k) (groups: list<('k, list<'a>)>): list<'a> =
@@ -234,7 +240,8 @@ let rec private groupByKey (entries: list<('k, 'a)>): list<('k, list<'a>)> =
 
 /// Collects the elements for which `key` returns the same. `key` is called once for each element, from
 /// the first to the last.
-/// @return Each key with its elements. Both are in the order in which they first occur in the list.
+/// @return Each key with its elements. Both are in the order in which they first occur in the list. Not-a-number
+///         equals nothing, so each such key has a group of its own.
 let groupBy (key: 'a -> 'k) (xs: list<'a>): list<('k, list<'a>)> =
     xs
         |> map (fun x -> (key x, x))

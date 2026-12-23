@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: times before the year 1 and after the year 9999, in the Gregorian calendar
+# expect: 1970-01-01 00:00:00
+# expect: 0000-01-01 00:00:00
+# expect: -0001-12-31 23:59:59
+# expect: 10000-01-01 00:00:00
+# expect: -1
+# expect: 59
+# expect:
+# mode: check
+
+uses console
+
+println (formatDateTime 0)
+println (formatDateTime (-62167219200))
+println (formatDateTime (-62167219201))
+println (formatDateTime 253402300800)
+println (DateTime.fromEpoch (-62167219201)).year
+println (DateTime.fromEpoch (-1)).second

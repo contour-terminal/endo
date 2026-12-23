@@ -35,7 +35,7 @@ let numbers: seq<bigint> = seq {
 }
 
 println "First 3 numbers:"
-numbers |> Seq.take 3 |> Seq.toList |> each println
+numbers |> Seq.take 3 |> each println
 
 # --- Infinite-style sequence with yield! ---
 # Build a longer sequence by splicing
@@ -59,4 +59,4 @@ all |> Seq.toList |> each println
 
 # --- Pipeline operations on sequences ---
 println "Doubled and taken:"
-numbers |> Seq.take 3 |> Seq.toList |> map (_ * 2) |> each println
+numbers |> Seq.take 3 |> map (_ * 2) |> each println

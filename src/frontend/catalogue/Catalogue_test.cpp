@@ -186,7 +186,7 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
           .origin = Origin::Endo,
           .marks = {} },
         { .name = "fold",
-          .type = "('a -> 'b -> 'a) -> 'a -> list<'b> -> 'a",
+          .type = "'a -> ('a -> 'b -> 'a) -> list<'b> -> 'a",
           .arity = 3,
           .origin = Origin::Endo,
           .marks = {} },
@@ -215,7 +215,28 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
           .origin = Origin::Endo,
           .marks = {} },
         { .name = "Seq.take",
-          .type = "i64 -> seq<'a> -> seq<'a>",
+          .type = "i64 -> seq<'a> -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "sort", .type = "list<'a> -> list<'a>", .arity = 1, .origin = Origin::Endo, .marks = {} },
+        { .name = "sortBy",
+          .type = "('a -> 'b) -> list<'a> -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "take",
+          .type = "i64 -> list<'a> -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "replicate",
+          .type = "i64 -> 'a -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "Option.defaultValue",
+          .type = "'a -> option<'a> -> 'a",
           .arity = 2,
           .origin = Origin::Endo,
           .marks = {} },
@@ -231,12 +252,49 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
           .arity = 2,
           .origin = Origin::Native,
           .marks = {} },
-        { .name = "env", .type = "str -> option<str>", .arity = 1, .origin = Origin::Native, .marks = {} },
-        { .name = "sort",
-          .type = "list<'a> -> list<'a> with 'a: ordered",
+        { .name = "exit", .type = "i64 -> 'a", .arity = 1, .origin = Origin::Native, .marks = {} },
+        { .name = "ls",
+          .type = "str -> result<list<FileInfo>, str>",
           .arity = 1,
           .origin = Origin::Native,
           .marks = {} },
+        { .name = "Json.query",
+          .type = "str -> str -> result<list<str>, str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "File.readLine",
+          .type = "FileHandle -> result<option<str>, str>",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "repeat", .type = "i64 -> str -> str", .arity = 2, .origin = Origin::Native, .marks = {} },
+        { .name = "split",
+          .type = "str -> str -> list<str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "formatNumber",
+          .type = "str -> i64 -> str",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "Process.signal",
+          .type = "i64 -> i64 -> result<unit, str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "tryBigint",
+          .type = "'a -> option<bigint> with 'a: number",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "checkedMod",
+          .type = "'a -> 'a -> option<'a> with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "env", .type = "str -> option<str>", .arity = 1, .origin = Origin::Native, .marks = {} },
         { .name = "range",
           .type = "'a -> 'a -> list<'a> with 'a: integer",
           .arity = 2,
@@ -360,8 +418,24 @@ TEST_CASE("Catalogue: removed functions have a replacement in it", "[frontend][c
     {
         INFO(removed.name);
         CHECK(Catalogue::builtIn().findFunction(removed.name) == nullptr);
-        CHECK(Catalogue::builtIn().findFunction(removed.replacement) != nullptr);
+        if (removed.kind == ReplacementKind::Function)
+            CHECK(Catalogue::builtIn().findFunction(removed.replacement) != nullptr);
     }
+}
+
+TEST_CASE("Catalogue: the content of Markdown is a field now", "[frontend][catalogue]")
+{
+    auto const removed = std::ranges::find(removedFunctions(), "Markdown.content", &RemovedFunction::name);
+    REQUIRE(removed != removedFunctions().end());
+    CHECK(removed->replacement == "md.content");
+    CHECK(removed->kind == ReplacementKind::Field);
+
+    auto const* const markdown = Catalogue::builtIn().findType("Markdown");
+    REQUIRE(markdown != nullptr);
+    REQUIRE(markdown->declaration != nullptr);
+    auto const* const record = std::get_if<syntax::RecordDecl>(&markdown->declaration->definition);
+    REQUIRE(record != nullptr);
+    CHECK(std::ranges::contains(record->fields, "content", &syntax::FieldDecl::name));
 }
 
 TEST_CASE("Catalogue: mistakes in library files are reported with file and place", "[frontend][catalogue]")
@@ -378,10 +452,10 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .column = 36,
           .message = "unknown mark 'big'" },
         { .file = "N.endoi",
-          .source = "val f : i64 marks index, index",
+          .source = "val f : i64 -> i64 marks overflow, overflow",
           .line = 1,
-          .column = 26,
-          .message = "the mark 'index' is given twice" },
+          .column = 36,
+          .message = "the mark 'overflow' is given twice" },
         { .file = "N.endoi",
           .source = "val f : i64 -> int",
           .line = 1,
@@ -438,7 +512,7 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .column = 18,
           .message = "'f' cannot close a 'T'" },
         { .file = "N.endoi",
-          .source = "type T closed by f\nval f : T -> unit marks index",
+          .source = "type T closed by f\nval f : T -> unit marks overflow",
           .line = 1,
           .column = 18,
           .message = "'f' cannot close a 'T'" },
@@ -487,6 +561,131 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .line = 2,
           .column = 15,
           .message = "there is no type 'int'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks index",
+          .line = 1,
+          .column = 26,
+          .message = "a call of a built-in cannot have the mark 'index'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks narrowing",
+          .line = 1,
+          .column = 26,
+          .message = "a call of a built-in cannot have the mark 'narrowing'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks unreachable",
+          .line = 1,
+          .column = 26,
+          .message = "a call of a built-in cannot have the mark 'unreachable'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 marks overflow",
+          .line = 1,
+          .column = 19,
+          .message = "only a function has marks" },
+        { .file = "N.endoi",
+          .source = "val f<'n: integer, 'n: number> : 'n",
+          .line = 1,
+          .column = 20,
+          .message = "the type variable 'n is given twice" },
+        { .file = "N.endoi",
+          .source = "type T<'a, 'a> = { x: 'a }",
+          .line = 1,
+          .column = 12,
+          .message = "the type variable 'a is given twice" },
+        { .file = "N.endoi",
+          .source = "type T<'n: bigint> = { x: i64 }",
+          .line = 1,
+          .column = 8,
+          .message = "a type in a library file cannot depend on a value" },
+        { .file = "N.endoi",
+          .source = "type T = { x: i64; x: str }",
+          .line = 1,
+          .column = 20,
+          .message = "the field 'x' is given twice" },
+        { .file = "N.endoi",
+          .source = "type T = | A | A",
+          .line = 1,
+          .column = 16,
+          .message = "the case 'A' is given twice" },
+        { .file = "N.endoi",
+          .source = "type T = | A of x: i64 * x: i64",
+          .line = 1,
+          .column = 26,
+          .message = "the field 'x' is given twice" },
+        { .file = "N.endoi",
+          .source = "val f : (i64 where self > 0) -> i64",
+          .line = 1,
+          .column = 10,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: i64): i64 = x\nlet private f (x: i64): i64 = x",
+          .line = 2,
+          .column = 13,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: i64): i64 = x\nlet f (x: i64): i64 = x",
+          .line = 2,
+          .column = 5,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 = x\nlet private f (x: i64): i64 = x",
+          .line = 2,
+          .column = 13,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let mut f (x: i64): i64 = x",
+          .line = 1,
+          .column = 9,
+          .message = "a library function is defined with 'let' or 'let private'" },
+        { .file = "Prelude.endo",
+          .source = "let use f (x: i64): i64 = x",
+          .line = 1,
+          .column = 9,
+          .message = "a library function is defined with 'let' or 'let private'" },
+        { .file = "Prelude.endo",
+          .source = "let manual f (x: i64): i64 = x",
+          .line = 1,
+          .column = 12,
+          .message = "a library function is defined with 'let' or 'let private'" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 requires x > 0 = x",
+          .line = 1,
+          .column = 21,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 ensures result > 0 = x",
+          .line = 1,
+          .column = 21,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 decreases x = x",
+          .line = 1,
+          .column = 21,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64 where self > 0): i64 = x",
+          .line = 1,
+          .column = 11,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: i64): i64 requires x > 0 = x",
+          .line = 1,
+          .column = 29,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 =\n    let g (y: i64): i64 requires y > 0 = y\n    g x",
+          .line = 2,
+          .column = 25,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): unit =\n    while x > 0 do\n        invariant x > 0\n        ()",
+          .line = 3,
+          .column = 9,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "module M =\n    type T = { x: i64 }",
+          .line = 2,
+          .column = 5,
+          .message = "a type in a library file stands outside of modules" },
     };
     for (auto const& mistake: mistakes)
     {
@@ -506,6 +705,36 @@ TEST_CASE("Catalogue: a name in two files is reported in the second", "[frontend
                      { .name = "Prelude.endo", .content = "let f (x: i64): i64 = x" },
                      { .name = "M.endo", .content = "let f (x: i64): i64 = x\nlet g (x: i64): i64 = x" } })
           == "Prelude.endo:1:5: 'f' is defined twice\nM.endo:2:5: 'M.g' is defined twice\n");
+}
+
+TEST_CASE("Catalogue: a private name in one file cannot be a public one in another", "[frontend][catalogue]")
+{
+    CHECK(errorsOf({ { .name = "N.endoi", .content = "val f : i64" },
+                     { .name = "Prelude.endo", .content = "let private f (x: i64): i64 = x" } })
+          == "Prelude.endo:1:13: 'f' is defined twice\n");
+}
+
+TEST_CASE("Catalogue: private names in different modules do not meet", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(std::vector<LibraryFile> {
+        { .name = "Prelude.endo",
+          .content = "let private f (x: i64): i64 = x\nmodule M =\n    let private f (x: i64): i64 = x" },
+        { .name = "N.endo", .content = "let f (x: i64): i64 = x" } });
+    REQUIRE(catalogue.has_value());
+    CHECK(catalogue->findFunction("f") == nullptr);
+    CHECK(catalogue->findFunction("M.f") == nullptr);
+    CHECK(catalogue->findFunction("N.f") != nullptr);
+}
+
+TEST_CASE("Catalogue: a library function can have no arguments", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(
+        std::vector<LibraryFile> { { .name = "Prelude.endo", .content = "let f (): i64 = 1" } });
+    REQUIRE(catalogue.has_value());
+    auto const* const function = catalogue->findFunction("f");
+    REQUIRE(function != nullptr);
+    CHECK(toString(function->type) == "unit -> i64");
+    CHECK(function->arity == 1);
 }
 
 TEST_CASE("Catalogue: files can use types of later files", "[frontend][catalogue]")
