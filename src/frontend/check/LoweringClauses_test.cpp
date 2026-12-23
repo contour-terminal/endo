@@ -165,11 +165,8 @@ class SourceClauses
 
 TEST_CASE("Lowering: every clause is in the list of its function")
 {
-    struct Sample
-    {
-        std::string_view source;
-        std::string_view part; ///< What the tree has.
-    };
+    // A source, and what its tree has.
+    using Sample = std::pair<std::string_view, std::string_view>;
 
     auto const samples = std::to_array<Sample>({
         // Definitions without parameters.
@@ -218,18 +215,18 @@ TEST_CASE("Lowering: every clause is in the list of its function")
         { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    x", R"((notChecked "where") (block)" },
         { "let f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
     });
-    for (auto const& sample: samples)
+    for (auto const& [source, part]: samples)
     {
-        CAPTURE(sample.source);
-        auto const result = lowered(sample.source);
+        CAPTURE(source);
+        auto const result = lowered(source);
         auto const reported = messages(result.diagnostics);
         CAPTURE(reported);
         REQUIRE(result.tree);
         CHECK(mistakesOf(*result.tree).empty());
-        CHECK(clausesIn(*result.tree) == clausesWrittenIn(sample.source));
-        auto const shape = shapeOf(sample.source);
-        CAPTURE(shape, sample.part);
-        CHECK(shape.contains(sample.part));
+        CHECK(clausesIn(*result.tree) == clausesWrittenIn(source));
+        auto const shape = shapeOf(source);
+        CAPTURE(shape, part);
+        CHECK(shape.contains(part));
     }
 }
 

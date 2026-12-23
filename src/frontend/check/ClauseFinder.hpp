@@ -21,10 +21,10 @@ using ClauseKinds = std::set<typedtree::ClauseKind>;
 /// The parts of a function or lambda.
 struct FunctionParts
 {
-    std::span<syntax::Parameter const> parameters {}; ///< Its parameters.
-    syntax::TypeExpr const* result = nullptr;         ///< The type of its result; null if not written.
-    syntax::Binding const* definition = nullptr;      ///< The definition that it is all of; null if none.
-    syntax::Expr const* body = nullptr;               ///< What it computes.
+    std::span<syntax::Parameter const> parameters; ///< Its parameters.
+    syntax::TypeExpr const* result = nullptr;      ///< The type of its result; null if not written.
+    syntax::Binding const* definition = nullptr;   ///< The definition that it is all of; null if none.
+    syntax::Expr const* body = nullptr;            ///< What it computes.
 };
 
 /// @param definition A definition.

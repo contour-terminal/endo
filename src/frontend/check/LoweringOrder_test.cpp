@@ -3,6 +3,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/check/TestLowering.hpp>
@@ -16,21 +17,17 @@ namespace
 {
 
 /// A source, and parts that the shape of its tree has.
-struct Sample
-{
-    std::string_view source;
-    std::vector<std::string_view> parts;
-};
+using Sample = std::pair<std::string_view, std::vector<std::string_view>>;
 
 void check(std::string_view definitions, std::vector<Sample> const& samples)
 {
-    for (auto const& sample: samples)
+    for (auto const& [rest, parts]: samples)
     {
-        auto const source = std::string { definitions } + std::string { sample.source };
+        auto const source = std::string { definitions } + std::string { rest };
         CAPTURE(source);
         auto const shape = shapeOf(source);
         CAPTURE(shape);
-        for (auto const part: sample.parts)
+        for (auto const part: parts)
         {
             CAPTURE(part);
             CHECK(shape.contains(part));
@@ -53,29 +50,29 @@ TEST_CASE("Lowering: what is given to a function is computed in the order of the
         {
             // Each function of a chain is made once, before the function that the chain is.
             { "let g = add (next ()) >> add (next ())",
-              { "(block (cleanup) (let 0 \"\" (callDirect (topLevel 1) (typeArgs) (unit))) (let 1 \"\" "
-                "(callDirect (topLevel 1) (typeArgs) (unit))) (lambda (params (2 \"\" 0)) (captures 0 1)" } },
+              { R"((block (cleanup) (let 0 "" (callDirect (topLevel 1) (typeArgs) (unit))) (let 1 "" )"
+                R"((callDirect (topLevel 1) (typeArgs) (unit))) (lambda (params (2 "" 0)) (captures 0 1))" } },
             { "let g = add (next ()) << add 1",
-              { "(let 0 \"\" (callDirect (topLevel 1) (typeArgs) (unit))) (lambda (params (1 \"\" 0)) "
+              { R"((let 0 "" (callDirect (topLevel 1) (typeArgs) (unit))) (lambda (params (1 "" 0)) )"
                 "(captures 0)" } },
-            { "let g = add count >> add 1", { "(let 0 \"\" (topLevel 0 (typeArgs))) (lambda" } },
+            { "let g = add count >> add 1", { R"((let 0 "" (topLevel 0 (typeArgs))) (lambda)" } },
             // All that stands in front of what has to move, moves too.
             { "let f (o: option<i64>) (g: i64 -> i64 -> i64 -> option<i64>) =\n"
               "    next () |> sum3 (next ()) (next ())",
-              { "(block (cleanup) (let 2 \"\" (callDirect (topLevel 1) (typeArgs) (unit))) (callDirect "
+              { R"((block (cleanup) (let 2 "" (callDirect (topLevel 1) (typeArgs) (unit))) (callDirect )"
                 "(topLevel 3) tail (typeArgs) (callDirect (topLevel 1) (typeArgs) (unit)) (callDirect "
                 "(topLevel 1) (typeArgs) (unit)) (local 2)))" } },
             { "let f (o: i64 -> option<(i64 -> i64)>) (g: i64 -> i64 -> i64) =\n"
               "    next () |> (o (next ())).defaultValue (g (next ()))",
-              { "(block (cleanup) (let 2 \"\" (callDirect (topLevel 1) (typeArgs) (unit))) (let 3 \"\" "
+              { R"((block (cleanup) (let 2 "" (callDirect (topLevel 1) (typeArgs) (unit))) (let 3 "" )"
                 "(callIndirect (local 0) (callDirect (topLevel 1) (typeArgs) (unit)))) (callIndirect tail "
                 "(callDirect (builtin" } },
             // What can change is read when its turn comes.
             { "let f (n: i64) =\n    let mut m = n\n    let a = m |> add (next ())\n    m <- a\n    m",
-              { "(let 2 \"a\" (block (cleanup) (let 3 \"\" (local 1)) (callDirect (topLevel 2) (typeArgs) "
+              { R"((let 2 "a" (block (cleanup) (let 3 "" (local 1)) (callDirect (topLevel 2) (typeArgs) )"
                 "(callDirect (topLevel 1) (typeArgs) (unit)) (local 3))))" } },
             { "println (count |> add (next ()))",
-              { "(block (cleanup) (let 0 \"\" (topLevel 0 (typeArgs))) (callDirect (topLevel 2) (typeArgs) "
+              { R"((block (cleanup) (let 0 "" (topLevel 0 (typeArgs))) (callDirect (topLevel 2) (typeArgs) )"
                 "(callDirect (topLevel 1) (typeArgs) (unit)) (local 0)))" } },
             // What cannot change stays.
             { "let f (n: i64) = n |> add (next ())",
@@ -89,16 +86,16 @@ TEST_CASE("Lowering: the condition of a type is listed where a value is made")
     check("type Port = i64 where self > 0\ntype S = | A of (i64 where self > 0) | B\n",
           {
               { "let f (n: i64) = Port n",
-                { "(arity 1) (generics) (params (0 \"n\" 0)) (captures) (notChecked \"where\")" } },
+                { R"((arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked "where"))" } },
               { "let f (xs: list<i64>) = map Port xs",
-                { "(params (0 \"xs\" 1)) (captures) (notChecked) (callDirect",
-                  "(lambda (params (1 \"\" 0)) (captures) (notChecked \"where\") (local 1))" } },
+                { R"((params (0 "xs" 1)) (captures) (notChecked) (callDirect)",
+                  R"((lambda (params (1 "" 0)) (captures) (notChecked "where") (local 1)))" } },
               { "let f (xs: list<i64>) = map A xs",
-                { "(params (0 \"xs\" 1)) (captures) (notChecked) (callDirect",
-                  "(captures) (notChecked \"where\") (case \"A\"" } },
+                { R"((params (0 "xs" 1)) (captures) (notChecked) (callDirect)",
+                  R"((captures) (notChecked "where") (case "A")" } },
               { "let g = Port >> (_ + 1)",
-                { "(main (notChecked)", "(captures) (notChecked \"where\") (callIndirect" } },
-              { "let g = Port", { "(main (notChecked)", "(captures) (notChecked \"where\") (local 0)" } },
+                { "(main (notChecked)", R"((captures) (notChecked "where") (callIndirect)" } },
+              { "let g = Port", { "(main (notChecked)", R"((captures) (notChecked "where") (local 0))" } },
           });
 }
 
@@ -107,21 +104,23 @@ TEST_CASE("Lowering: more tail calls")
     check({},
           {
               { "let f (n: i64) =\n    println n\n    assert n > 0",
-                { "(callDirect (builtin \"println\") tail" } },
+                { R"((callDirect (builtin "println") tail)" } },
               { "let f (n: i64) =\n    println 1\n    println n\n    assume n > 0 because \"so\"\n    assert "
                 "n > 1",
-                { "(typeArgs 0) (int 1)) (callDirect (builtin \"println\") tail" } },
+                { R"((typeArgs 0) (int 1)) (callDirect (builtin "println") tail)" } },
               { "let f (n: i64) =\n    println n\n    let unused x = x",
-                { "(callDirect (builtin \"println\") tail" } },
+                { R"((callDirect (builtin "println") tail)" } },
               { "let f (n: i64) =\n    println n\n    let g x = x\n    let h x = g x\n    assert n > 0",
-                { "(callDirect (builtin \"println\") tail" } },
+                { R"((callDirect (builtin "println") tail)" } },
               { "let f (n: i64) =\n    if n > 1 then\n        println n\n        assert n > 0",
-                { "(callDirect (builtin \"println\") tail" } },
+                { R"((callDirect (builtin "println") tail)" } },
               { "let f = fun (n: i64) ->\n    println n\n    assert n > 0",
-                { "(callDirect (builtin \"println\") tail" } },
+                { R"((callDirect (builtin "println") tail)" } },
               // Its value is ignored, so the call is not the last thing.
               { "let g (n: i64) = n\nlet f (n: i64) =\n    let a = g n\n    assert a > 0",
-                { "(let 1 \"a\"", "(unit))" } },
+                { R"((let 1 "a")", "(unit))" } },
+              { "let g (n: i64) = n\nlet f (n: i64) =\n    g n\n    assert n > 0",
+                { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (unit)))" } },
               // On the right of `&&` and `||`.
               { "let rec all (n: i64): bool = n == 0 || all (n - 1)", { "(callDirect (topLevel 0) tail" } },
               { "let rec all (n: i64): bool = n == 0 && all (n - 1)", { "(callDirect (topLevel 0) tail" } },
@@ -141,17 +140,17 @@ TEST_CASE("Lowering: the copies of a recursive group do not need each other")
     check(Group,
           {
               { "    let a = f 1 \"a\"\n    let b = g 1 \"a\" [\"b\"]\n    (a, b)",
-                { "(letRec (rec 1 \"f\"",
+                { R"((letRec (rec 1 "f")",
                   "(captures 1)",
                   "(captures 1 4)",
                   "(captures 8 11)",
-                  "(rec 4 \"g\"" } },
+                  R"((rec 4 "g")" } },
               { "    let b = g 1 \"a\" [\"b\"]\n    let a = f 1 \"a\"\n    (a, b)",
-                { "(letRec (rec 1 \"f\"" } },
+                { R"((letRec (rec 1 "f")" } },
               { "    let a = f 1 n\n    let b = g 1 n [n]\n    let c = g 1 true [\"x\"]\n    (a, b, c)",
-                { "(letRec (rec 1 \"f\"" } },
+                { R"((letRec (rec 1 "f")" } },
               { "    let k = fun (y: i64) -> (f y \"a\", g y [n] [\"b\"])\n    k n",
-                { "(letRec (rec 1 \"f\"" } },
+                { R"((letRec (rec 1 "f")" } },
           });
 }
 
