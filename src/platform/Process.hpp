@@ -116,7 +116,7 @@ class ProcessManager
     ///
     /// @param pid Process ID to wait for
     /// @param flags Wait flags (default: blocking wait without stop detection)
-    /// @return Wait result on success, or an error
+    /// @return Wait result on success, or an error. With NoHang, WaitResult::running if nothing has changed.
     [[nodiscard]] virtual std::expected<WaitResult, core::platform::PlatformError> wait(
         core::platform::ProcessId pid, WaitFlags flags = {}) = 0;
 

@@ -145,8 +145,7 @@ Processes::Ending Processes::endingOf(core::platform::ProcessId process)
 {
     return _dependencies.manager.wait(process, platform::WaitFlag::NoHang)
         .transform([](platform::WaitResult const& result) -> std::optional<platform::WaitResult> {
-            // This is how the manager says that the process still runs.
-            if (result.exitCode == -1 && !result.signaled)
+            if (result.running)
                 return std::nullopt;
             return result;
         });

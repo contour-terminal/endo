@@ -2864,7 +2864,7 @@ int Shell::executeInlineTimeout(CoreVM::CoreStringArray const& args, core::platf
         if (!waitResult.has_value())
             return 125;
 
-        if (waitResult->exitCode != -1 || waitResult->signaled || waitResult->stopped)
+        if (!waitResult->running)
         {
             // Child has exited
             recordForegroundWait(*waitResult, timeoutStatus(*waitResult));
@@ -2901,7 +2901,7 @@ int Shell::executeInlineTimeout(CoreVM::CoreStringArray const& args, core::platf
             if (!waitResult.has_value())
                 return 125;
 
-            if (waitResult->exitCode != -1 || waitResult->signaled || waitResult->stopped)
+            if (!waitResult->running)
             {
                 if (opts.preserveStatus)
                 {

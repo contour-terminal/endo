@@ -147,7 +147,7 @@ std::expected<WaitResult, core::platform::PlatformError> WindowsProcessManager::
     auto const waitResult = WaitForSingleObject(handle, timeout);
 
     if (waitResult == WAIT_TIMEOUT)
-        return WaitResult { .exitCode = -1, .signaled = false, .stopped = false, .signal = 0 };
+        return WaitResult { .running = true };
 
     if (waitResult != WAIT_OBJECT_0)
         return std::unexpected(core::platform::PlatformError::WaitFailed);

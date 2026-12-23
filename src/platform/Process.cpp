@@ -257,9 +257,7 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
     if (waitResult == 0 && flags.test(WaitFlag::NoHang))
     {
         // No state change yet (WNOHANG case)
-        WaitResult result;
-        result.exitCode = -1; // Indicate no change
-        return result;
+        return WaitResult { .running = true };
     }
 
     WaitResult result;

@@ -30,7 +30,7 @@ namespace
 constexpr auto OwnProcess = int64_t { 50 };
 
 /// What a manager says about a process that has not ended.
-constexpr auto StillRuns = WaitResult { .exitCode = -1 };
+constexpr auto StillRuns = WaitResult { .running = true };
 
 /// Notes the signals instead of sending them.
 class FakeControl final: public natives::ProcessControl
@@ -119,6 +119,9 @@ TEST_CASE("natives.Processes.exec.errors")
 
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
     CHECK(fixture.run("tool") == 3);
+    // Windows has this exit code.
+    fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = -1 }; });
+    CHECK(fixture.run("tool") == -1);
     fixture.manager.onWait(
         [](auto, auto) { return WaitResult { .exitCode = 137, .signaled = true, .signal = 9 }; });
     CHECK(fixture.run("tool") == 137);
