@@ -381,9 +381,8 @@ TEST_CASE("engine.TerminalDisplay.look")
     CHECK(shownByEngine(Output::Terminal, shownValues().back().tree)
               .contains("\033[2m│\033[0m \033[1mname\033[0m \033[2m│\033[0m"));
 
-    auto const inTerminal = shownByEngine(Output::Terminal, treeShowingTitle());
-    CHECK(withoutCodes(inTerminal) == "Title\n");
-    CHECK(inTerminal.starts_with("\033[1m"));
+    // In a terminal it is rendered, and goes to the standard output of the process.
+    CHECK(shownByEngine(Output::File, treeShowingTitle()) == "# Title\n");
 }
 
 TEST_CASE("engine.TerminalDisplay.files")

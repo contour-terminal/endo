@@ -237,6 +237,11 @@ std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
     return typedtree::toTarget(function(known->closedBy).target);
 }
 
+bool TreeUses::isClosing(std::string_view function) const
+{
+    return !function.empty() && std::ranges::contains(_catalogue.types(), function, &CatalogueType::closedBy);
+}
+
 bool TreeUses::declareImported(TypeName const& name)
 {
     if (!_importedTypes.insert(name).second)

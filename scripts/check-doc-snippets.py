@@ -7,7 +7,7 @@ Usage:
 Options:
     --endo-path PATH   Path to endo binary (auto-detected if omitted)
     -v, --verbose      Show all blocks (not just failures)
-    FILES              Specific .md files (default: README.md + all docs/**/*.md)
+    FILES              Specific .md files (default: README.md + all docs/**/*.md except docs/strict)
 
 Markers:
     <!-- endo-no-check -->       Skip the following code block entirely
@@ -266,7 +266,7 @@ def main() -> int:
         "files",
         nargs="*",
         type=Path,
-        help="Specific .md files (default: all docs/**/*.md)",
+        help="Specific .md files (default: all docs/**/*.md except docs/strict)",
     )
     args = parser.parse_args()
 
@@ -290,7 +290,11 @@ def main() -> int:
     if args.files:
         md_files = sorted(args.files)
     else:
-        md_files = sorted((root / "docs").rglob("*.md"))
+        # The pages of the strict language are left out: this check runs today's.
+        strict = root / "docs" / "strict"
+        md_files = sorted(
+            page for page in (root / "docs").rglob("*.md") if strict not in page.parents
+        )
         readme = root / "README.md"
         if readme.is_file():
             md_files.insert(0, readme)

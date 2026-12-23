@@ -157,8 +157,7 @@ PatternPtr Parser::parsePatternPrimary()
             return isCapitalized(token.text) ? parseConstructorPattern() : parseNamePattern();
         failReservedAs();
         if (token.word != Word::None)
-            failExpected("a name",
-                         std::format("{} is a word of the language; choose another name", describe(token)));
+            failWordAsName();
     }
     failExpected("a name or pattern");
     return errorPattern();
@@ -167,6 +166,9 @@ PatternPtr Parser::parsePatternPrimary()
 /// `x` or `_`
 PatternPtr Parser::parseNamePattern()
 {
+    // `ref x` makes a cell wherever it stands.
+    if (peek().text == "ref")
+        failWordAsName();
     auto const range = peek().range;
     auto name = peek().text;
     take();

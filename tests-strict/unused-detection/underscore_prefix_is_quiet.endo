@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that begins with an underscore may be unused
+# mode: check
+
+let _foo = 42

@@ -85,7 +85,7 @@ println (byte + 100)
 ```
 
 ```text
-bytes.endo:5:10: check failed: overflow
+bytes.endo:5:10: check failed: the result does not fit its type
 ```
 
 The same holds for a division of whole numbers by zero, for a negative exponent, for shifting by too many bits, and
@@ -404,8 +404,10 @@ println (isPrivileged (Port 80), average [10; 20; 60])
 
     `endo check` looks only at the names in a condition: an unknown one is an error. It does not look at types and
     fields, so `i64 where self > "a"` is not reported. It lists the condition as `not checked yet`, and does not
-    prove it, nor does a running program test it yet. Until one of the two is there, a program with a condition or
-    another contract is refused when it is to run. So this sample is the only one on this page that was not run.
+    prove it, nor does a running program test it yet. So a program with any type with a condition, or with another
+    contract, cannot run before contracts are checked. For a `Port`, neither way to get one works until then: a
+    program with `Port n` is refused, and one with `tryPort n` cannot be translated. This sample is the only one on
+    this page that was not run.
 
 - `type Port = i64 where …` is a type of its own. A `Port` can be used as an `i64`. The other way needs `Port n`.
 - `tryPort n` will give an `option`. For now, `endo check` lists it as `not supported yet`.

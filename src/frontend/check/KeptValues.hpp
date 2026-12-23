@@ -17,12 +17,11 @@ namespace endo::frontend
 /// @param file The file of the expression.
 /// @param expr An expression.
 /// @param isProperty Whether a target is a property, which makes a new value each time.
-/// @return Whether the expression only names a value, or a field or element of one, so that the value is
-/// still
-///         there afterwards.
-[[nodiscard]] bool isKept(TypedFile const& file,
-                          syntax::Expr const& expr,
-                          std::predicate<Target const&> auto const& isProperty)
+/// @return The name in the expression, if it only names a value, or a field or element of one, so that the
+///         value is still there afterwards; null otherwise.
+[[nodiscard]] syntax::Expr const* keptName(TypedFile const& file,
+                                           syntax::Expr const& expr,
+                                           std::predicate<Target const&> auto const& isProperty)
 {
     auto const* source = &expr;
     while (true)
@@ -30,7 +29,7 @@ namespace endo::frontend
         auto const target = file.resolved.targets.find(source->id);
         auto const hasTarget = target != file.resolved.targets.end();
         if ((hasTarget && isProperty(target->second)) || file.members.contains(source->id))
-            return false;
+            return nullptr;
         if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
             source = paren->inner.get();
         else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
@@ -40,8 +39,18 @@ namespace endo::frontend
             source = field->base.get();
         else // `M.x` is a name too.
             return field != nullptr || std::holds_alternative<syntax::Name>(source->node)
-                   || std::holds_alternative<syntax::Placeholder>(source->node);
+                           || std::holds_alternative<syntax::Placeholder>(source->node)
+                       ? source
+                       : nullptr;
     }
+}
+
+/// @return Whether keptName() finds a name.
+[[nodiscard]] bool isKept(TypedFile const& file,
+                          syntax::Expr const& expr,
+                          std::predicate<Target const&> auto const& isProperty)
+{
+    return keptName(file, expr, isProperty) != nullptr;
 }
 
 /// The built-in functions whose result holds what is in their argument.
@@ -53,11 +62,11 @@ inline constexpr auto PassingFunctions = std::to_array<std::string_view>({ "forc
     return std::ranges::contains(PassingFunctions, function.name);
 }
 
-/// Like isKept(), but looks also through `force` and `ref`: what `force l` gives is still in `l`.
-/// @return Whether the program still has the value of the expression afterwards.
-[[nodiscard]] bool isKeptInside(TypedFile const& file,
-                                syntax::Expr const& expr,
-                                std::predicate<Target const&> auto const& isProperty)
+/// Like keptName(), but looks also through `force` and `ref`: what `force l` gives is still in `l`.
+/// @return The name through which the program still has the value of the expression afterwards, or null.
+[[nodiscard]] syntax::Expr const* keptNameInside(TypedFile const& file,
+                                                 syntax::Expr const& expr,
+                                                 std::predicate<Target const&> auto const& isProperty)
 {
     auto const passesOn = [&](syntax::Expr const& function) {
         auto const target = file.resolved.targets.find(function.id);
@@ -67,8 +76,10 @@ inline constexpr auto PassingFunctions = std::to_array<std::string_view>({ "forc
         return builtin != nullptr && handsOut(*builtin);
     };
     auto const* source = &expr;
-    while (!isKept(file, *source, isProperty))
+    while (true)
     {
+        if (auto const* const name = keptName(file, *source, isProperty))
+            return name;
         auto const isWhole =
             !file.resolved.targets.contains(source->id) && !file.members.contains(source->id);
         if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
@@ -85,9 +96,8 @@ inline constexpr auto PassingFunctions = std::to_array<std::string_view>({ "forc
                  pipe != nullptr && pipe->op == syntax::BinaryOp::Pipe && passesOn(*pipe->right))
             source = pipe->left.get();
         else
-            return false;
+            return nullptr;
     }
-    return true;
 }
 
 } // namespace endo::frontend

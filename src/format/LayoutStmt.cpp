@@ -510,6 +510,12 @@ void Layouter::loopBody(Clauses const& clauses, Expr const& body)
 {
     if (refuseFlat())
         return;
+    // Without clauses in front of it, a block in braces stays behind `do`.
+    if (clauses.conditions.empty() && !clauses.uses)
+    {
+        indentedBody(body);
+        return;
+    }
     _out.indent();
     for (auto const& each: clauses.conditions)
     {

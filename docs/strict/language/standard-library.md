@@ -85,10 +85,13 @@ println (parseF64 "2.5", formatNumber "," 1234567)
 | `wrappingAdd`, `wrappingSub`, `wrappingMul`, `wrappingDiv`, `wrappingNeg`, `wrappingPow` | only the bits that fit |
 | `saturatingAdd`, `saturatingSub`, `saturatingMul`, `saturatingDiv`, `saturatingNeg`, `saturatingPow` | the nearest number that fits |
 | `shiftLeft n by`, `shiftRight n by` | moves the bits. `shiftRight` keeps the sign. The program stops if `by` is negative, or not smaller than the number of bits |
+| `abs n` | the number without its sign. For the smallest number of a type such as `i64`, the program stops, since the result does not fit |
+| `max a b`, `min a b` | the larger or smaller of two values that [have an order](type-system.md#comparison), also texts, sizes and times. `nan` counts as the largest, as in `sort` |
 | `rand low high` | a random number, both ends included. Not for secrets |
 
-The functions of the middle rows work on whole numbers of any fixed size. At a division by zero and a negative
-exponent, the `checked…` functions give `None`, while the `wrapping…` and `saturating…` ones stop the program.
+The `checked…`, `wrapping…`, `saturating…` and `shift…` functions work on whole numbers of any fixed size. At a
+division by zero and a negative exponent, the `checked…` functions give `None`, while the `wrapping…` and
+`saturating…` ones stop the program.
 
 `uses random` for `rand`.
 

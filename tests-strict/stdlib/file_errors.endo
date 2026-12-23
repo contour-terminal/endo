@@ -32,5 +32,5 @@ println (File.delete path)
 
 for mode in ["r"; "rw"; "x"; ""] do
     match File.open path mode with
-    | Ok _ -> println "opened"
+    | Ok file -> println "opened"
     | Error _ -> println "error"

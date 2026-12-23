@@ -1,6 +1,6 @@
 ; A check fails here, then one in the closing function of the other module. Each is reported with its own file.
 ; expect: stuck
-; expect-error-output: Doors.endo:11:1: check failed during cleanup: divisionByZero
+; expect-error-output: Doors.endo:11:1: check failed during cleanup: division by zero
 ; expect-failure: failing.endo divisionByZero @5:1-5:9
 (tree 3 "failing.endo" script
   (types

@@ -103,10 +103,11 @@ println (Prices.withTax 10.0)
   a missing one shows how.
 - A module defines each name once.
 - A module cannot run commands at its top level, and has no `args`. Its top-level code is meant to have no effects
-  at all, so that importing it does nothing, and so it needs no `uses` line. That is not checked yet, except for
-  commands.
+  at all, so that importing it does nothing, and it has no `uses` line; one is an error. That it has no effects is
+  not checked yet, except for commands.
 - A script cannot be imported: `'tool' is a script and cannot be imported`.
 - Modules cannot import each other in a circle.
+- A file `Prices.endoi` beside the module is not read. The import gives a warning.
 
 ### Where Modules Are Searched
 
@@ -168,7 +169,7 @@ usually names the replacement.
 
 | Today | In files |
 |---|---|
-| `let export X = …` | stays, in scripts and session files. The value is a text, a truth value or a number |
+| `let export X = …` | stays, in scripts and session files; in a module it is an error. The value is a text, a truth value or a number |
 | `export X`, `let global` | removed; use `let export`, or a module |
 | properties with `get` and `set` | stay |
 | `module X =`, `open` | stay |
