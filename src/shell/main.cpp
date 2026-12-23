@@ -30,6 +30,9 @@
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
 #include "Shell.hpp"
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+    #include "engine/Engine.hpp"
+#endif
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <agent/RunCommand.hpp>
     #include <agent/auth/LoginCommand.hpp>
@@ -293,6 +296,12 @@ int main(int argc, char const* argv[])
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
         return endo::format::runFormatCommand(args.subspan(2));
+
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+    // Handle `endo --engine=isoline FILE.tree` before general argument parsing
+    if (args.size() == 3 && std::string_view(args[1]) == "--engine=isoline"sv)
+        return endo::engine::runTreeFile(args[2]);
+#endif
 
     // Handle `endo agent <subcommand>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "agent"sv)

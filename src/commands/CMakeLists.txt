@@ -79,6 +79,8 @@ if(ENDO_TESTING)
     # The external program that the tests of pipelines run.
     add_executable(endo-test-program TestProgram.cpp)
     target_link_libraries(endo-test-program core::base)
+    # Its arguments are in UTF-8 then, like those of endo.
+    enable_windows_manifest(endo-test-program)
     enable_sanitizers(endo-test-program)
     enable_clang_tidy(endo-test-program)
 

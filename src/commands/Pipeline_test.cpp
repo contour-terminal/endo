@@ -420,7 +420,9 @@ TEST_CASE("commands.Pipeline.redirects")
     auto const file = fixture.path("file");
     auto const both = [&](std::vector<Redirect> redirects) {
         fixture.write("file", "old\n");
-        return fixture.run({ program({ "both" }, std::move(redirects)) }) + "|" + fixture.read("file");
+        // A statement of its own, since the operands of `+` can be evaluated in any order.
+        auto const result = fixture.run({ program({ "both" }, std::move(redirects)) });
+        return result + "|" + fixture.read("file");
     };
     using enum RedirectKind;
     CHECK(both({ { .kind = Output, .target = file } }) == "ok: |output\n");

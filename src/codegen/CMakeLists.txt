@@ -1,6 +1,6 @@
-# The code generator, which turns typed trees into WebAssembly modules for Isoline. endo itself does not link it
-# yet, so it exists only with ENDO_TESTING, like Isoline.
-if(ENDO_TESTING)
+# The code generator, which turns typed trees into WebAssembly modules for Isoline. endo itself links it only with
+# ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
+if(ENDO_USE_ISOLINE)
     add_library(endo-codegen STATIC
         Bigints.cpp
         Bigints.hpp
@@ -51,6 +51,13 @@ if(ENDO_TESTING)
     enable_sanitizers(endo-codegen)
     enable_clang_tidy(endo-codegen)
 
+    # Measures the start of a program for docs/internals/runtime.md. Built only when asked for.
+    add_executable(endo-startup-benchmark EXCLUDE_FROM_ALL benchmark/Startup.cpp)
+    target_link_libraries(endo-startup-benchmark PRIVATE endo-codegen endo-runtime)
+    enable_sanitizers(endo-startup-benchmark)
+endif()
+
+if(ENDO_TESTING)
     add_executable(test-endo-codegen
         ../runtime/test_main.cpp
         Builder_test.cpp

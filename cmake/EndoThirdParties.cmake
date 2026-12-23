@@ -380,15 +380,19 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # ==============================================================================
 # Isoline - WebAssembly runtime
 # ==============================================================================
-# Endo's future runtime, which will replace CoreVM. Only a test uses it so far, so a build without
-# tests does not fetch it. Pinned to a commit: Isoline has no release yet. Fetched as an archive, since
-# CPM would clone the whole history to reach a commit. A defect in Isoline is fixed there and picked up
-# by moving the pin, never worked around here.
+# Endo's future runtime, which will replace CoreVM. Only tests use it so far, and endo itself with
+# ENDO_ISOLINE_SHELL, so a build with neither does not fetch it. Pinned to a commit: Isoline has no
+# release yet. Fetched as an archive, since CPM would clone the whole history to reach a commit. A defect
+# in Isoline is fixed there and picked up by moving the pin, never worked around here.
 #
 # ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP: Isoline hashes core-cpp's MANIFEST into the identity of
 # compiled code it caches, and only a vendored core-cpp has that file. With this switch a changed
 # core-cpp no longer invalidates such a cache, so endo must not keep one on disk while it is on.
-if(ENDO_TESTING AND NOT EMSCRIPTEN)
+set(ENDO_USE_ISOLINE OFF)
+if((ENDO_TESTING OR ENDO_ISOLINE_SHELL) AND NOT EMSCRIPTEN)
+    set(ENDO_USE_ISOLINE ON)
+endif()
+if(ENDO_USE_ISOLINE)
     set(_endo_isoline_commit d9ba66bafa028aa8097dbbab85896f740b8f6f02)
     # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
     # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/CompileCommand.hpp>
+#include <shell/SixelCapability.hpp>
+#include <shell/TTY.hpp>
+#include <shell/engine/Engine.hpp>
+
+#include <http/HttpClient.hpp>
+
+#include <core/Overloaded.hpp>
+#include <core/Random.hpp>
+#include <core/platform/Clock.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/ProcessEnvironment.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
+#include <core/tui/TerminalChannel.hpp>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <print>
+#include <string>
+#include <string_view>
+#include <variant>
+
+#include <codegen/Compiler.hpp>
+#include <commands/PipeSupport.hpp>
+#include <commands/Pipeline.hpp>
+#include <platform/InstallPaths.hpp>
+#include <platform/Process.hpp>
+#include <platform/ProcessProvider.hpp>
+#include <platform/SystemInformation.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/Session.hpp>
+#include <runtime/natives/Library.hpp>
+#include <typedtree/Text.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace endo::engine
+{
+
+namespace
+{
+
+    /// The exit code of a program that Ctrl-C ended.
+    constexpr auto CancelledExitCode = 130;
+
+    /// Lets a program use the standard streams of this process.
+    class ProcessHost final: public runtime::Host
+    {
+      public:
+        void write(runtime::Stream stream, std::string_view text) noexcept override
+        {
+            auto* const file = stream == runtime::Stream::Output ? stdout : stderr;
+            std::fwrite(text.data(), 1, text.size(), file);
+        }
+
+        void flush() noexcept override
+        {
+            std::fflush(stdout);
+            std::fflush(stderr);
+        }
+
+        /// Never reports a press: nothing catches Ctrl-C yet, so it ends the process at once.
+        [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+    };
+
+#if defined(_WIN32)
+    using NativeTTY = WindowsTTY;
+    using NativeProcessManager = platform::WindowsProcessManager;
+#else
+    using NativeTTY = RealTTY;
+    using NativeProcessManager = platform::PosixProcessManager;
+#endif
+
+    /// Gets files from the network. libcurl is only set up for a program that does this.
+    class Downloader final: public runtime::natives::Downloader
+    {
+      public:
+        [[nodiscard]] std::expected<int64_t, std::string> download(
+            std::string const& url,
+            std::filesystem::path const& file,
+            runtime::natives::StopQuestion const& stop) override
+        {
+            auto const client = http::HttpClient {};
+            return runtime::natives::HttpDownloader { client }.download(url, file, stop);
+        }
+    };
+
+    /// The system endo runs on, for the library and the commands of a session. Both work with the same
+    /// environment variables and the same working directory, so `Env.set` counts for programs, and `cd` for
+    /// files.
+    class System
+    {
+      public:
+        /// What a session needs to run commands. It refers to this object.
+        [[nodiscard]] commands::Services services()
+        {
+            auto const size = _tty.getSize().value_or(TerminalSize {});
+            return {
+                .files = _files,
+                .workingDirectory = *_directory,
+                .environment = *_variables,
+                .processes = _processes,
+                .processList = *_processList,
+                .system = platform::nativeSystemInformation(),
+                .highlighters = _highlighters,
+                .makeClipboard =
+                    [] {
+                        return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
+                                                            core::platform::defaultSteadyClock() };
+                    },
+                .terminal = { .columns = size.cols,
+                              .rows = size.rows,
+                              .widthInPixels = size.xpixel,
+                              .heightInPixels = size.ypixel,
+                              .inputIsTerminal = _tty.isTerminal(),
+                              .hyperlinks = true,
+                              .sixel = [this] { return _sixel.supportsSixel(); } },
+                .endoProgram = platform::executablePath().value_or("endo"),
+                .standard = { .input = _tty.inputFd(), .output = _tty.outputFd(), .errors = _tty.errorFd() },
+                .takeInterrupt = {},
+            };
+        }
+
+        /// The native functions of a session.
+        [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
+
+      private:
+        TTY& _tty = NativeTTY::instance();
+        core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
+        platform::ProcessManager& _processes = NativeProcessManager::instance();
+        std::unique_ptr<core::platform::ProcessEnvironment> _variables =
+            core::platform::nativeProcessEnvironment();
+        std::unique_ptr<core::platform::WorkingDirectory> _directory =
+            core::platform::nativeWorkingDirectory();
+        std::unique_ptr<platform::ProcessProvider> _processList = platform::createNativeProcessProvider();
+        core::tui::SyntaxHighlighterRegistry _highlighters;
+        TerminalSixelCapability _sixel { _tty, *_variables };
+
+        std::unique_ptr<runtime::natives::EntryReader> _entries = runtime::natives::nativeEntryReader();
+        std::unique_ptr<runtime::natives::ProcessControl> _control = runtime::natives::nativeProcessControl();
+        Downloader _downloader;
+        runtime::natives::NetRequestServer _server;
+        runtime::natives::ThreadPauser _pauser;
+        /// Refers to the members before it.
+        runtime::natives::Library _library { {
+            .variables = *_variables,
+            .files = _files,
+            .directory = *_directory,
+            .entries = *_entries,
+            .manager = _processes,
+            .provider = *_processList,
+            .control = *_control,
+            .downloader = _downloader,
+            .server = _server,
+            .steady = core::platform::defaultSteadyClock(),
+            .wall = core::platform::defaultSystemWallClock(),
+            .pauser = _pauser,
+            .random = core::systemRandom(),
+            .conventions = runtime::natives::nativeSystemConventions(),
+            .colors = core::platform::isTerminal(_tty.outputFd()) ? runtime::natives::Colors::Yes
+                                                                  : runtime::natives::Colors::No,
+            .arguments = {},
+        } };
+    };
+
+    /// Says why a program failed, unless it did that itself.
+    /// @param file The file of the tree.
+    /// @param ending How the program ended.
+    /// @return The exit code.
+    int report(std::string_view file, runtime::Ending const& ending)
+    {
+        return std::visit(core::Overloaded {
+                              [](runtime::Completed const&) { return EXIT_SUCCESS; },
+                              [](runtime::Failure const& failure) {
+                                  std::println(stderr,
+                                               "{}:{}:{}: check failed: {}",
+                                               failure.file,
+                                               failure.range.line,
+                                               failure.range.column,
+                                               toString(failure.kind));
+                                  return EXIT_FAILURE;
+                              },
+                              [&](runtime::RuntimeFailure const& failure) {
+                                  std::println(stderr, "{}: check failed: {}", file, failure.message);
+                                  return EXIT_FAILURE;
+                              },
+                              [](runtime::Exited const& exited) { return exited.code; },
+                              [](runtime::Cancelled const&) { return CancelledExitCode; },
+                              // Only calls of kept functions end like this, not programs.
+                              [](runtime::LimitReached const&) { return EXIT_FAILURE; },
+                              [&](runtime::Abandoned const& abandoned) {
+                                  std::println(stderr, "{}: {}", file, abandoned.reason);
+                                  return EXIT_FAILURE;
+                              },
+                          },
+                          ending);
+    }
+
+} // namespace
+
+int runTreeFile(std::string_view path)
+{
+    auto const fail = [](std::string_view message) {
+        std::println(stderr, "endo: {}", message);
+        return EXIT_FAILURE;
+    };
+
+    auto const text = compile::readScriptSource(path);
+    if (!text)
+        return fail(text.error());
+
+    auto const tree = typedtree::fromText(*text);
+    if (!tree)
+    {
+        for (auto const& error: tree.error())
+            std::println(stderr, "{}:{}:{}: {}", path, error.line, error.column, error.message);
+        return EXIT_FAILURE;
+    }
+
+    auto module = codegen::compile(*tree, {});
+    if (!module)
+        return fail(module.error().message);
+
+    commands::ignoreClosedPipes();
+    auto system = System {};
+    auto host = ProcessHost {};
+    auto options = runtime::SessionOptions {};
+    options.library = &system.library();
+    options.commands.emplace(system.services());
+    auto session = runtime::Session::create(options, host);
+    if (!session)
+        return fail(session.error());
+
+    auto const ending = session->run(*std::move(module));
+    return ending ? report(path, *ending) : fail(ending.error());
+}
+
+} // namespace endo::engine

@@ -66,6 +66,10 @@ namespace
         auto const fileName = name.substr(name.find_last_of(rules.separators) + 1);
         if (fileName.contains('.') && !fileName.starts_with('.'))
             return { itself, names };
+        // A path says which file is meant, and the system can start one without an ending. In PATH, such a
+        // file is mostly a script for another system.
+        if (isProgramPath(name, rules))
+            return { names, itself };
         return { names };
     }
 
