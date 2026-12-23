@@ -450,13 +450,18 @@
   (func $new_buffer (result (ref $buffer))
     (struct.new $buffer (array.new_default $string (i32.const 32)) (i32.const 0)))
   (func $append_text (param $buffer (ref $buffer)) (param $text (ref $string))
+    (call $append_part
+      (local.get $buffer) (local.get $text) (i32.const 0) (array.len (local.get $text))))
+  ;; Appends $count bytes of $text from $start on.
+  (func $append_part
+    (param $buffer (ref $buffer)) (param $text (ref $string)) (param $start i32) (param $count i32)
     (local $length i32) (local $needed i64) (local $larger (ref $string))
     (local.set $length (struct.get $buffer $length (local.get $buffer)))
     ;; In 64 bits, as this can be more than an array can have.
     (local.set $needed
       (i64.add
         (i64.extend_i32_u (local.get $length))
-        (i64.extend_i32_u (array.len (local.get $text)))))
+        (i64.extend_i32_u (local.get $count))))
     (if (i64.gt_u
           (local.get $needed)
           (i64.extend_i32_u (array.len (struct.get $buffer $text (local.get $buffer)))))
@@ -468,7 +473,7 @@
         (struct.set $buffer $text (local.get $buffer) (local.get $larger))))
     (array.copy $string $string
       (struct.get $buffer $text (local.get $buffer)) (local.get $length)
-      (local.get $text) (i32.const 0) (array.len (local.get $text)))
+      (local.get $text) (local.get $start) (local.get $count))
     (struct.set $buffer $length (local.get $buffer) (i32.wrap_i64 (local.get $needed))))
   (func $append_byte (param $buffer (ref $buffer)) (param $byte i32)
     (call $append_text (local.get $buffer) (array.new_fixed $string 1 (local.get $byte))))
@@ -500,9 +505,12 @@
           (br $next))))
     (call $append_byte (local.get $buffer) (i32.const 125))) ;; }
 
-  ;; $text in quotes and with escapes.
+  ;; $text in quotes and with escapes. What needs none is copied in one go. Counts for Ctrl-C with every escape
+  ;; and every 4096 bytes.
   (func $quoted (param $text (ref $string)) (result (ref $string))
     (local $buffer (ref $buffer)) (local $index i32) (local $byte i32) (local $escape i32)
+    ;; The first byte not written yet, and how many bytes the character that needs an escape has.
+    (local $start i32) (local $size i32)
     (local.set $buffer (struct.new $buffer
       (call $new_string
         (i64.add (i64.extend_i32_u (array.len (local.get $text))) (i64.const 2)))
@@ -511,36 +519,45 @@
     (block $end
       (loop $next
         (br_if $end (i32.eq (local.get $index) (array.len (local.get $text))))
+        (if (i32.eqz (i32.and (local.get $index) (i32.const 4095))) (then (call $count)))
         (local.set $byte (array.get_u $string (local.get $text) (local.get $index)))
-        (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (local.set $escape (i32.const 0))
+        (local.set $size (i32.const 0))
         (if (i32.or
               (i32.eq (local.get $byte) (i32.const 34)) (i32.eq (local.get $byte) (i32.const 92)))
-          (then (local.set $escape (local.get $byte))))
+          (then (local.set $escape (local.get $byte)) (local.set $size (i32.const 1))))
+        (if (i32.or
+              (i32.lt_u (local.get $byte) (i32.const 32)) (i32.eq (local.get $byte) (i32.const 127)))
+          (then (local.set $size (i32.const 1))))
         (if (i32.eq (local.get $byte) (i32.const 10)) (then (local.set $escape (i32.const 110)))) ;; n
         (if (i32.eq (local.get $byte) (i32.const 9)) (then (local.set $escape (i32.const 116)))) ;; t
         (if (i32.eq (local.get $byte) (i32.const 13)) (then (local.set $escape (i32.const 114)))) ;; r
-        (if (local.get $escape)
-          (then
-            (call $append_byte (local.get $buffer) (i32.const 92))
-            (call $append_byte (local.get $buffer) (local.get $escape))
-            (br $next)))
-        (if (i32.or
-              (i32.lt_u (local.get $byte) (i32.const 32)) (i32.eq (local.get $byte) (i32.const 127)))
-          (then
-            (call $append_code (local.get $buffer) (local.get $byte))
-            (br $next)))
         ;; U+0080 to U+009F are C2 80 to C2 9F. A string is valid UTF-8, so a byte follows.
         (if (i32.eq (local.get $byte) (i32.const 0xc2))
           (then
-            (if (i32.lt_u (array.get_u $string (local.get $text) (local.get $index)) (i32.const 0xa0))
-              (then
-                (call $append_code
-                  (local.get $buffer) (array.get_u $string (local.get $text) (local.get $index)))
-                (local.set $index (i32.add (local.get $index) (i32.const 1)))
-                (br $next)))))
-        (call $append_byte (local.get $buffer) (local.get $byte))
+            (local.set $byte
+              (array.get_u $string (local.get $text) (i32.add (local.get $index) (i32.const 1))))
+            (if (i32.lt_u (local.get $byte) (i32.const 0xa0))
+              (then (local.set $size (i32.const 2))))))
+        (if (i32.eqz (local.get $size))
+          (then
+            (local.set $index (i32.add (local.get $index) (i32.const 1)))
+            (br $next)))
+        (call $count)
+        (call $append_part
+          (local.get $buffer) (local.get $text) (local.get $start)
+          (i32.sub (local.get $index) (local.get $start)))
+        (if (local.get $escape)
+          (then
+            (call $append_byte (local.get $buffer) (i32.const 92))
+            (call $append_byte (local.get $buffer) (local.get $escape)))
+          (else (call $append_code (local.get $buffer) (local.get $byte))))
+        (local.set $index (i32.add (local.get $index) (local.get $size)))
+        (local.set $start (local.get $index))
         (br $next)))
+    (call $append_part
+      (local.get $buffer) (local.get $text) (local.get $start)
+      (i32.sub (local.get $index) (local.get $start)))
     (call $append_byte (local.get $buffer) (i32.const 34))
     (call $text_of (local.get $buffer)))
 
@@ -1279,6 +1296,7 @@
           (i32.eq
             (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $left)))
             (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $right)))))))
+    ;; Here is the place for `bigint`.
     (select (i32.const 1) (i32.const 2) (ref.test (ref $unit) (local.get $left))))
 
   ;; Two values still to be compared. This is the stack of `equal_values`, which may not recurse either.
@@ -1384,6 +1402,7 @@
           (call $order_signed
             (i64.xor (call $integer_in (local.get $left)) (i64.const 0x8000000000000000))
             (i64.xor (call $integer_in (local.get $right)) (i64.const 0x8000000000000000))))))
+    ;; Here is the place for `bigint`.
     (call $order_signed (call $integer_in (local.get $left)) (call $integer_in (local.get $right))))
   (func $order_bits (param $less i32) (param $equal i32) (param $greater i32) (result i32)
     (i32.or
