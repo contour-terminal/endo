@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: TimeSpan literal in seconds
+# expect: 5s
+# mode: check
+
+uses console
+
+print 5s

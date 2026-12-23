@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Size literal with float bytes whole number
+# expect: 1 B
+# mode: check
+
+uses console
+
+print 1B

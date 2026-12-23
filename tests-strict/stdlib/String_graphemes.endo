@@ -1,0 +1,7 @@
+# description: graphemes returns list of grapheme clusters
+# expect: ["c"; "a"; "f"; "é"]
+# mode: check
+
+uses console
+
+print (graphemes "café")

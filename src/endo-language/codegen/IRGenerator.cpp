@@ -3731,15 +3731,19 @@ bool IRGenerator::dispatchBuiltinCall(BuiltinCallEntry const& entry,
         args.push_back(val);
     }
 
+    auto const signature = callbackFor(entry, args);
+    if (!signature)
+        return true;
+
     // Reverse args if data-last convention
     if (entry.reverseArgs && args.size() == 2)
         std::swap(args[0], args[1]);
 
     // Find and call the callback
-    auto* callback = findCallback(std::string(entry.callbackSignature));
+    auto* callback = findCallback(std::string(*signature));
     if (!callback)
     {
-        reportTypeError("{} builtin not registered", entry.callbackSignature);
+        reportTypeError("{} builtin not registered", *signature);
         return true;
     }
     _result =
@@ -3749,12 +3753,29 @@ bool IRGenerator::dispatchBuiltinCall(BuiltinCallEntry const& entry,
     return true;
 }
 
+std::optional<std::string_view> IRGenerator::callbackFor(BuiltinCallEntry const& entry,
+                                                         std::span<CoreVM::Value* const> args)
+{
+    auto const index = entry.listArgument;
+    if (index < 0 || static_cast<size_t>(index) >= args.size()
+        || args[static_cast<size_t>(index)]->type() != CoreVM::LiteralType::String)
+        return entry.callbackSignature;
+    if (!entry.textCallback.empty())
+        return entry.textCallback;
+    reportTypeError("{} needs a list, got a text", entry.name);
+    return std::nullopt;
+}
+
 bool IRGenerator::dispatchPipelineBuiltin(BuiltinCallEntry const& entry, CoreVM::Value* value)
 {
-    auto* callback = findCallback(std::string(entry.callbackSignature));
+    auto const signature = callbackFor(entry, std::span(&value, 1));
+    if (!signature)
+        return true;
+
+    auto* callback = findCallback(std::string(*signature));
     if (!callback)
     {
-        reportTypeError("{} builtin not registered", entry.callbackSignature);
+        reportTypeError("{} builtin not registered", *signature);
         return true;
     }
     _result = _builder.createCallFunction(

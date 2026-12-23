@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/platform/Types.hpp>
+
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -11,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 
+#include <platform/ProgramSearch.hpp>
 #include <runtime/natives/Paths.hpp>
 
 /// What the built-in functions need from the operating system beyond the interfaces of core-cpp and
@@ -29,6 +32,9 @@ struct SystemConventions
 
     /// Asks the system for its directory for temporary files. Not set if only variables name it.
     std::function<std::string()> temporaryDirectory;
+
+    /// See platform::ProgramRules::known.
+    platform::ProgramTable const* knownPrograms = nullptr;
 };
 
 /// @return The conventions of this system.
@@ -66,6 +72,14 @@ class EntryReader
 
 /// @return The one of this system.
 [[nodiscard]] std::unique_ptr<EntryReader> nativeEntryReader();
+
+/// The streams of the programs that `exec` starts. One that is invalid is that of this process.
+struct StandardStreams
+{
+    core::platform::NativeHandle input = core::platform::InvalidHandle;  ///< What they read.
+    core::platform::NativeHandle output = core::platform::InvalidHandle; ///< What they print to.
+    core::platform::NativeHandle errors = core::platform::InvalidHandle; ///< What they write errors to.
+};
 
 /// Reaches processes by their number, also those that endo did not start, which on Windows
 /// platform::ProcessManager cannot.

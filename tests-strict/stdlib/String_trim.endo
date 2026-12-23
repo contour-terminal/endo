@@ -1,0 +1,12 @@
+# description: trim removes leading/trailing whitespace
+# expect: hello
+# expect:
+# expect: no-space
+# expect:
+# mode: check
+
+uses console
+
+println (trim "  hello  ")
+println (trim "")
+println (trim "no-space")

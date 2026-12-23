@@ -982,7 +982,7 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         background.text = "first";
         CHECK(fixture.run(background) == "ok: ");
         background.text = "second";
-        background.stages = { program({ "wait", "300" }) };
+        background.stages = { program({ "wait", "3000" }) };
         CHECK(fixture.run(background) == "ok: ");
         CHECK(fixture.run({ command("wait", { "%1" }) }) == "3: 'P' failed with exit code 3");
         CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
@@ -1010,7 +1010,7 @@ TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
                             -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
             if (++spawned > working)
                 return std::unexpected(core::platform::PlatformError::ExecFailed);
-            return core::platform::ProcessId { spawned };
+            return static_cast<core::platform::ProcessId>(spawned);
         });
         auto fixture = Fixture {};
         auto jobs = Jobs { manager, nullptr };
@@ -1021,4 +1021,16 @@ TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
         // What has started runs on as a job.
         CHECK(jobs.list().size() == static_cast<std::size_t>(working));
     }
+}
+
+TEST_CASE("commands.Pipeline.variables.everyStage")
+{
+    auto fixture = Fixture {};
+    auto const variable = Texts { "variable", "ENDO_TEST" };
+    CHECK(fixture.run(Pipeline {
+              .variables = { { "ENDO_TEST", "1" } },
+              .stages = { program(variable, { { .target = fixture.path("first") } }), program(variable) },
+              .mode = OutputMode::Capture })
+          == "ok: 1");
+    CHECK(fixture.read("first") == "1");
 }

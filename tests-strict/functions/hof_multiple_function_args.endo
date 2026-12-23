@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Multiple function arguments
+# expect: 7
+# mode: check
+
+uses console
+
+let double (x: bigint) = x * 2
+
+let add1 (x: bigint) = x + 1
+
+let apply2 f g x = g (f x)
+
+print (apply2 double add1 3)

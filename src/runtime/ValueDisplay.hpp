@@ -10,8 +10,8 @@
 #include <platform/Streams.hpp>
 
 /// @file ValueDisplay.hpp
-/// How the prompt shows the value of a bare expression. The structs have the shape of those that the shell
-/// formats tables from, so that it can take them over field by field.
+/// How the prompt shows the value of a bare expression. The shell formats all its tables from the structs
+/// here.
 
 namespace endo::runtime
 {

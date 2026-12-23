@@ -46,10 +46,8 @@ struct RuntimeCalls
     isoline::api::FuncAddr phase = 0;         ///< `phase`.
 };
 
-/// Function values by a name, kept alive after the program that made them.
-using KeptFunctions = std::map<std::string, isoline::api::OwnedRoot, std::less<>>;
-
-/// Function values by the name of the property of the shell that they were set as.
+/// Function values by a name, such as that of the property of the shell that they were set as. They live
+/// after the program that made them, as long as somebody has them.
 using ShellFunctions = std::map<std::string, std::shared_ptr<isoline::api::OwnedRoot const>, std::less<>>;
 
 /// Whether a host function keeps values of programs when it has returned.
@@ -69,7 +67,7 @@ struct HostServices
     /// Describes a failed check by the number of its module and of its mark there: place and kind.
     std::function<std::string(int32_t module, int32_t mark)> const& describeFailure;
     RuntimeCalls const& calls;      ///< The functions to call back.
-    KeptFunctions& completers;      ///< The functions that complete arguments, by command.
+    ShellFunctions& completers;     ///< The functions that complete arguments, by command.
     std::vector<uint32_t>& defined; ///< The top-level values that got their value in this run, by number.
     int const& lastExitCode;        ///< `$?`.
     std::string& spokenError;    ///< The message of the last command that failed, if it has spoken; or empty.

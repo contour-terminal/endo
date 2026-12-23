@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: whoami --help shows usage
+# expect-nonempty
+# mode: check
+
+uses console, process
+
+& whoami --help

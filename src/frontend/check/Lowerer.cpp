@@ -3,6 +3,8 @@
 #include <array>
 #include <format>
 #include <ranges>
+#include <string>
+#include <string_view>
 
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/check/Lowering.hpp>
@@ -17,7 +19,8 @@ using typedtree::Primitive;
 
 namespace
 {
-    /// @return The types of a file as they are in its tree: those that a module declares have its name.
+    /// @return The types of a file as they are in its tree: those that a module or session declares have its
+    ///         name.
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
                                                   std::string const& module)
     {

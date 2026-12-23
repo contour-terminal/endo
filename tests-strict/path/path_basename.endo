@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Path.basename returns the final path component
+# expect: c.txt
+# mode: check
+
+uses console
+
+println (Path.basename "a/b/c.txt")

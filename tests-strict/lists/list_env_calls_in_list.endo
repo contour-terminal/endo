@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: env calls create control-flow blocks (some/none/merge diamond);
+# expect: [None; None]
+# mode: check
+
+uses console, env
+
+let r = [(env "ENDO_SURELY_UNSET_ONE"); (env "ENDO_SURELY_UNSET_TWO")]
+
+print r

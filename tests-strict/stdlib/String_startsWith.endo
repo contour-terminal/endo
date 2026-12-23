@@ -1,0 +1,10 @@
+# description: startsWith checks prefix
+# expect: true
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+println (startsWith "he" "hello")
+println (startsWith "world" "hello")

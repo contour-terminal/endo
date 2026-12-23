@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Partial application in pipeline: value |> func arg
+# expect: 15
+# mode: check
+
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
+
+print (10 |> add 5)

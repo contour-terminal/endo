@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: clip reports a terminal that refuses clipboard access
+# mock-clipboard: deny
+# expect-exit: 1
+# expect: clip: terminal refused clipboard access (EPERM)
+# mode: check
+
+uses console, process
+
+& clip secret

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Float function with type annotations compiles as function
+# expect: 7.0
+# mode: check
+
+uses console
+
+let double (x: f64) = x * 2.0
+
+print (double 3.5)

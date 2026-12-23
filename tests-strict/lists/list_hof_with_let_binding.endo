@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List hof with let binding
+# expect: [4; 8]
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [1; 2; 3; 4; 5]
+
+let xs = numbers
+
+let evens = filter (_ % 2 == 0) xs
+
+let doubled = map (_ * 2) evens
+
+print doubled
