@@ -5,8 +5,10 @@
 #include <map>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Target.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -51,15 +53,30 @@ void forEachType(std::span<syntax::StmtPtr const> statements,
 class UnionCases
 {
   public:
-    /// @param file The file; its own unions and those of the language are known.
-    explicit UnionCases(ResolvedFile const& file);
+    /// Knows the unions of a file, those of the modules that it imports, and those of the language.
+    /// @param file The file.
+    /// @param imported The modules. One that only they import does not matter: no pattern can name its cases.
+    UnionCases(ResolvedFile const& file, ModuleExports const& imported);
 
     /// @param type A union, as a pattern refers to it.
     /// @return Its cases in the order of their declaration; none if it is not known.
     [[nodiscard]] std::span<UnionCase const> find(TypeRef const& type) const;
 
+    /// @param type A union, as a pattern refers to it.
+    /// @return What to write in front of its cases so that they are found, however little is opened: `Geo.`
+    /// or
+    ///         `Inner.`. Empty if nothing is needed.
+    [[nodiscard]] std::string_view pathOf(TypeRef const& type) const;
+
   private:
-    std::map<TypeRef, std::vector<UnionCase>> _cases;
+    /// A union.
+    struct Union
+    {
+        std::vector<UnionCase> cases; ///< Its cases.
+        std::string path;             ///< See pathOf().
+    };
+
+    std::map<TypeRef, Union> _unions;
 };
 
 } // namespace endo::frontend

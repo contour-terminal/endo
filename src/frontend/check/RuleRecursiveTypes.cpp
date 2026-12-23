@@ -3,11 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <ranges>
+#include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -88,18 +90,22 @@ namespace
     class RecursiveTypes
     {
       public:
-        RecursiveTypes(ResolvedFile const& file, Reports& reports): _file { file }, _reports { reports } {}
+        RecursiveTypes(RuleInput const& input, Reports& reports):
+            _file { input.file.resolved }, _imported { input.imported }, _reports { reports }
+        {
+        }
 
         void check()
         {
             forEachType(_file.file.statements, [&](std::string const& name, syntax::TypeDecl const& type) {
                 auto const number = static_cast<uint32_t>(_types.size());
-                if (!_numbers.emplace(name, number).second)
-                    return; // a repeated name, which has been reported
-                _types.push_back(
-                    { .declaration = &type, .firstParameter = addPlaces(type.parameters.size()) });
+                // A repeated name has been reported.
+                if (addType({ .module = {}, .name = name }, type.parameters.size()))
+                    _types[number].declaration = &type;
             });
-            for (auto const number: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(_types.size())))
+            auto const ownTypes = static_cast<uint32_t>(_types.size());
+            addImported();
+            for (auto const number: std::views::iota(uint32_t { 0 }, ownTypes))
                 std::visit(
                     [&](auto const& definition) {
                         syntax::forEachChild(definition,
@@ -118,11 +124,13 @@ namespace
         /// The place of what a type holds itself. No edge leads to it.
         static constexpr auto Outside = Place { 1 };
 
-        /// A type of the file.
+        /// A type of the file or of another module.
         struct Type
         {
-            syntax::TypeDecl const* declaration = nullptr;
+            syntax::TypeDecl const* declaration = nullptr; ///< Null for a type of another module.
             Place firstParameter = 0; ///< The place of its first type parameter; the others follow.
+            std::size_t parameters = 0;
+            std::span<ParameterKind const> kinds; ///< For a type of another module: what they stand for.
         };
 
         /// A type that another one mentions.
@@ -142,7 +150,145 @@ namespace
             return first;
         }
 
-        // {{{ Reading the declarations
+        /// @return Whether the name is new.
+        bool addType(TypeRef name, std::size_t parameters)
+        {
+            if (!_numbers.emplace(std::move(name), static_cast<uint32_t>(_types.size())).second)
+                return false;
+            _types.push_back({ .declaration = nullptr,
+                               .firstParameter = addPlaces(parameters),
+                               .parameters = parameters });
+            return true;
+        }
+
+        /// Adds what a type is given for a parameter.
+        /// @param place The place of the type.
+        /// @return The place of the argument.
+        Place addArgument(Place place, Place parameter)
+        {
+            auto const inside = addPlaces(1);
+            _places[place].push_back(inside);
+            _places[parameter].push_back(inside);
+            return inside;
+        }
+
+        // {{{ Types of other modules. None of them can mention a type of this file, so only what they do with
+        // their parameters counts.
+
+        void addImported()
+        {
+            // The types in a module can mention those of modules that it imports itself.
+            auto modules = std::set<ModuleInterface const*> {};
+            auto todo = std::vector<ModuleInterface const*> {};
+            auto const add = [&](ModuleInterface const& module) {
+                if (modules.insert(&module).second)
+                    todo.push_back(&module);
+            };
+            for (auto const& module: _imported | std::views::values)
+                add(*module);
+            while (!todo.empty())
+            {
+                auto const* const next = todo.back();
+                todo.pop_back();
+                for (auto const& module: next->imports)
+                    add(*module);
+            }
+
+            for (auto const* const module: modules)
+                for (auto const& [name, type]: module->types)
+                    if (addType({ .module = module->name, .name = name }, type.parameters.size()))
+                        _types.back().kinds = type.parameters;
+            for (auto const* const module: modules)
+                for (auto const& [name, type]: module->types)
+                    if (type.parts)
+                        readImported(_types[_numbers.at({ .module = module->name, .name = name })],
+                                     *type.parts);
+        }
+
+        void readImported(Type const& type, TypeParts const& parts)
+        {
+            auto const read = [&](std::optional<Scheme> const& part) {
+                if (part)
+                    readPart(type, *part);
+            };
+            auto const readAll = [&](std::vector<TypePart> const& all) {
+                for (auto const& part: all)
+                    read(part.type);
+            };
+            auto const& definition = parts.definition;
+            if (auto const* const fields = std::get_if<std::vector<TypePart>>(&definition))
+                readAll(*fields);
+            else if (auto const* const cases = std::get_if<std::vector<CaseParts>>(&definition))
+                for (auto const& each: *cases)
+                    readAll(each.parts);
+            else
+                read(std::get<ConversionParts>(definition).base);
+        }
+
+        /// @param part The type of a function that takes the whole and returns the part.
+        void readPart(Type const& type, Scheme const& part)
+        {
+            auto const* const function = std::get_if<typedtree::FunctionType>(&part.types[part.type]);
+            auto const* const whole =
+                function == nullptr ? nullptr
+                                    : std::get_if<typedtree::NamedType>(&part.types[function->parameter]);
+            if (whole == nullptr)
+                return;
+            // What each type variable of the part stands for.
+            auto variables = std::map<uint32_t, Place> {};
+            for (auto const& [argument, place]: std::views::zip(whole->arguments, placesOf(type)))
+                if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&part.types[argument]))
+                    variables.emplace(variable->index, place);
+            visit(part.types, function->result, variables, Outside);
+        }
+
+        /// @return The places of the parameters that stand for a type. The types of a program have no
+        /// arguments
+        ///         for the others.
+        [[nodiscard]] static std::vector<Place> placesOf(Type const& type)
+        {
+            auto places = std::vector<Place> {};
+            for (auto const& [index, kind]: std::views::zip(std::views::iota(Place { 0 }), type.kinds))
+                if (kind == ParameterKind::Type)
+                    places.push_back(type.firstParameter + index);
+            return places;
+        }
+
+        void visit(typedtree::TypeTable const& types,
+                   typedtree::TypeId id,
+                   std::map<uint32_t, Place> const& variables,
+                   Place place)
+        {
+            auto const& type = types[id];
+            if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&type))
+            {
+                if (auto const found = variables.find(variable->index); found != variables.end())
+                    _places[place].push_back(found->second);
+                return;
+            }
+            if (auto const* const function = std::get_if<typedtree::FunctionType>(&type))
+            {
+                visit(types, function->parameter, variables, Argument);
+                visit(types, function->result, variables, place);
+                return;
+            }
+            if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+            {
+                auto const known = _numbers.find({ .module = named->module, .name = named->name });
+                if (known != _numbers.end())
+                {
+                    for (auto const& [argument, parameter]:
+                         std::views::zip(named->arguments, placesOf(_types[known->second])))
+                        visit(types, argument, variables, addArgument(place, parameter));
+                    return;
+                }
+            }
+            for (auto const part: partsOf(type))
+                visit(types, part, variables, place);
+        }
+
+        // }}}
+        // {{{ Reading the declarations of the file
 
         void visit(syntax::TypeExpr const& type, uint32_t owner, Place place)
         {
@@ -176,29 +322,24 @@ namespace
             auto const target = _file.targets.find(type.id);
             auto const* const ref =
                 target == _file.targets.end() ? nullptr : std::get_if<TypeRef>(&target->second);
-            auto const known =
-                ref == nullptr || !ref->module.empty() ? _numbers.end() : _numbers.find(ref->name);
+            auto const known = ref == nullptr ? _numbers.end() : _numbers.find(*ref);
             if (known == _numbers.end())
             {
-                // The types of the language hold what they are given. What an imported type does with it is
-                // not known, so the worst is taken.
-                auto const isImported =
-                    ref != nullptr && !ref->module.empty() && ref->module != BuiltinModule;
+                // The types of the language hold what they are given.
                 for (auto const& argument: node.arguments)
-                    visit(*argument, owner, isImported ? Argument : place);
+                    visit(*argument, owner, place);
                 return;
             }
 
-            _mentions.push_back({ .by = owner, .type = known->second, .place = place, .range = type.range });
             auto const& mentioned = _types[known->second];
-            auto const count = std::min(node.arguments.size(), mentioned.declaration->parameters.size());
+            if (mentioned.declaration != nullptr)
+                _mentions.push_back(
+                    { .by = owner, .type = known->second, .place = place, .range = type.range });
+            auto const count = std::min(node.arguments.size(), mentioned.parameters);
             for (auto const index: std::views::iota(std::size_t { 0 }, count))
-            {
-                auto const inside = addPlaces(1);
-                _places[place].push_back(inside);
-                _places[mentioned.firstParameter + index].push_back(inside);
-                visit(*node.arguments[index], owner, inside);
-            }
+                visit(*node.arguments[index],
+                      owner,
+                      addArgument(place, mentioned.firstParameter + static_cast<Place>(index)));
         }
 
         /// Everything else holds its parts.
@@ -237,9 +378,10 @@ namespace
         }
 
         ResolvedFile const& _file;
+        ModuleExports const& _imported;
         Reports& _reports;
         std::vector<Type> _types;
-        std::map<std::string, uint32_t, std::less<>> _numbers; ///< The types by their names.
+        std::map<TypeRef, uint32_t> _numbers; ///< The types by their names.
         std::vector<Mention> _mentions;
         Edges _places = Edges(2); ///< For each place those that are in an argument if it is.
     };
@@ -247,7 +389,7 @@ namespace
 
 void checkRecursiveTypes(RuleInput const& input, Reports& reports)
 {
-    RecursiveTypes { input.file.resolved, reports }.check();
+    RecursiveTypes { input, reports }.check();
 }
 
 } // namespace endo::frontend

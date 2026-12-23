@@ -3,6 +3,7 @@
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/check/Reports.hpp>
 #include <frontend/syntax/Syntax.hpp>
 
@@ -13,8 +14,9 @@ namespace endo::frontend
 /// What a rule looks at.
 struct RuleInput
 {
-    TypedFile const& file;      ///< The file.
-    Catalogue const& catalogue; ///< The built-in functions and types.
+    TypedFile const& file;         ///< The file.
+    Catalogue const& catalogue;    ///< The built-in functions and types.
+    ModuleExports const& imported; ///< The modules that the file imports.
 };
 
 /// @param node An expression or pattern.

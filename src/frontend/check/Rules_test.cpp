@@ -16,6 +16,7 @@
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestHint.hpp>
 
@@ -28,13 +29,15 @@ namespace
 {
 
 /// @return Everything that all checks report for a source, and which code in the hints does not parse.
-[[nodiscard]] std::string checked(std::string_view source, FileKind kind = FileKind::Script)
+[[nodiscard]] std::string checked(std::string_view source,
+                                  FileKind kind = FileKind::Script,
+                                  ModuleExports const& imported = {})
 {
-    auto names = resolved(source, {}, kind);
+    auto names = resolvedWith(source, imported, kind);
     auto diagnostics = Diagnostics { "t.endo" };
-    auto const file = infer(std::move(names.file), Catalogue::builtIn(), {}, diagnostics);
-    checkExhaustiveness(file, diagnostics);
-    checkRules(file, Catalogue::builtIn(), diagnostics);
+    auto const file = infer(std::move(names.file), Catalogue::builtIn(), imported, diagnostics);
+    checkExhaustiveness(file, imported, diagnostics);
+    checkRules(file, Catalogue::builtIn(), imported, diagnostics);
     auto all = std::move(names.diagnostics);
     std::ranges::copy(diagnostics.all(), std::back_inserter(all));
     auto text = messages(all);
@@ -286,6 +289,62 @@ TEST_CASE("Rules: a program that breaks a rule, and one that does not")
     CHECK(foundInRight.empty());
 }
 
+TEST_CASE("Rules: types of other modules in the argument of a function")
+{
+    auto const all = exportsOf({
+        { .name = "Hidden",
+          .source =
+              "type Taker<'a> = { take: 'a -> i64 }\ntype Pair<'a, 'b> = { first: 'a; run: 'b -> i64 }\n" },
+        { .name = "Lib",
+          .source = "import Hidden\ntype Box<'a> = { item: 'a }\n"
+                    "type Rose<'a> =\n    | Tip\n    | Fork of 'a * list<Rose<'a>>\n"
+                    "type Sink<'a> = | Sink of Hidden.Taker<list<'a>>\n"
+                    "type Swap<'a, 'b> = | Swap of Hidden.Pair<'b, 'a>\n"
+                    "type Run<'a> = 'a -> i64\n"
+                    "type Vec<'a, 'n: i64, 'b> = { items: list<'a>; f: 'b -> i64 }\n"
+                    "module Inner =\n    type Sink<'a> = | Sink of ('a -> i64)\n" },
+        { .name = "Other", .source = "type Box<'a> = { item: 'a -> i64 }\n" },
+    });
+
+    /// A type that is made of one of another module; whether it is an error.
+    struct ModuleSample
+    {
+        std::string_view type; ///< In place of `{}` in `type K = | K of {} | End`.
+        bool isWrong;
+    };
+
+    auto const sample = GENERATE(values<ModuleSample>({
+        { "Lib.Box<K>", false },
+        { "Lib.Rose<K>", false },
+        { "Lib.Box<Lib.Rose<list<K>>>", false },
+        { "Lib.Box<(K -> i64)>", true },
+        { "Lib.Inner.Sink<K>", true },
+        // Through the type of a module that is not imported here
+        { "Lib.Sink<K>", true },
+        { "Lib.Sink<i64>", false },
+        { "Lib.Swap<K, i64>", true },
+        { "Lib.Swap<i64, K>", false },
+        // A name for a function type, and a parameter that stands for a value
+        { "Lib.Run<K>", true },
+        { "Lib.Vec<K, 3, i64>", false },
+        { "Lib.Vec<i64, 3, K>", true },
+        // The same name in two modules
+        { "Other.Box<K>", true },
+        { "Other.Box<Lib.Box<K>>", true },
+        { "Lib.Box<Other.Box<i64>>", false },
+    }));
+    auto imported = all;
+    imported.erase("Hidden");
+    CAPTURE(sample.type);
+    auto const found =
+        checked(std::format("import Lib\nimport Other\ntype K = | K of {} | End\n", sample.type),
+                FileKind::Script,
+                imported);
+    CAPTURE(found);
+    CHECK(found.contains("the type 'K' refers to itself in a function's argument") == sample.isWrong);
+    CHECK(std::ranges::count(found, '\n') == (sample.isWrong ? 1 : 0));
+}
+
 TEST_CASE("Rules: an error of inference causes no others")
 {
     constexpr auto Sources = std::to_array<std::string_view>({
@@ -325,12 +384,19 @@ TEST_CASE("Rules: the programs of the corpus")
     constexpr auto Prefix = std::string_view { "# expect-error:" };
     auto correct = std::size_t { 0 };
     auto wrong = std::vector<std::string> {};
-    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+    auto const programs = syntax::testing::corpus(ENDO_STRICT_TESTS_DIR);
+    auto const* const module = syntax::findRow(
+        programs, std::string_view { "completers/SshHosts.endo" }, &syntax::testing::Program::name);
+    REQUIRE(module != nullptr);
+    auto const hosts = exportsOf({ { .name = "SshHosts", .source = module->source } });
+    for (auto const& program: programs)
     {
-        if (program.source.contains("# expect-parse-error:") || program.source.contains("\nimport "))
+        if (program.source.contains("# expect-parse-error:") || program.source.contains("\nimport deploy"))
             continue;
         CAPTURE(program.name);
-        auto const found = checked(program.source, fileKindOf(program.name));
+        auto const found = checked(program.source,
+                                   fileKindOf(program.name),
+                                   program.source.contains("\nimport SshHosts") ? hosts : ModuleExports {});
         CAPTURE(found);
         auto const expected = syntax::testing::valuesOf(program, Prefix);
         if (expected.empty())
@@ -364,7 +430,7 @@ TEST_CASE("Rules: the time grows with the size of the file")
         CHECK(messages(result.diagnostics).empty());
         return timeOf([&] {
             auto diagnostics = Diagnostics { "t.endo" };
-            checkRules(result.file, Catalogue::builtIn(), diagnostics);
+            checkRules(result.file, Catalogue::builtIn(), {}, diagnostics);
             CHECK(diagnostics.all().empty());
         });
     };

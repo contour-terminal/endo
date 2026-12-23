@@ -28,8 +28,8 @@ namespace
     class CoverageChecker
     {
       public:
-        CoverageChecker(TypedFile const& file, Reports& reports):
-            _file { file }, _unions { file.resolved }, _reports { reports }
+        CoverageChecker(TypedFile const& file, ModuleExports const& imported, Reports& reports):
+            _file { file }, _unions { file.resolved, imported }, _reports { reports }
         {
         }
 
@@ -100,21 +100,6 @@ namespace
         // }}}
         // {{{ Checks
 
-        /// @return What inference has to say about some patterns.
-        [[nodiscard]] PatternState stateOfAll(std::span<ArmPattern const> arms) const
-        {
-            auto all = PatternState::Sound;
-            for (auto const& arm: arms)
-            {
-                auto const state = stateOf(*arm.pattern, _file, _unions);
-                if (state == PatternState::HasError)
-                    return state;
-                if (state != PatternState::Sound)
-                    all = state;
-            }
-            return all;
-        }
-
         /// Finds out what some arms cover.
         /// @param range The place for an error that belongs to none of them.
         /// @return The result; none if there is an error.
@@ -122,14 +107,11 @@ namespace
                                                     std::span<ArmPattern const> arms,
                                                     std::string_view excluded)
         {
-            switch (stateOfAll(arms))
-            {
-                case PatternState::Sound: break;
-                case PatternState::HasError: return std::nullopt;
-                case PatternState::UnknownUnion:
-                    _reports.error(range, "the cases of this type are not known here");
-                    return std::nullopt;
-            }
+            auto const isSound = [&](ArmPattern const& arm) {
+                return stateOf(*arm.pattern, _file, _unions) == PatternState::Sound;
+            };
+            if (!std::ranges::all_of(arms, isSound))
+                return std::nullopt;
             auto result = coverageOf(arms, _file, _unions, excluded);
             if (!result)
             {
@@ -214,10 +196,10 @@ namespace
     };
 } // namespace
 
-void checkExhaustiveness(TypedFile const& file, Diagnostics& diagnostics)
+void checkExhaustiveness(TypedFile const& file, ModuleExports const& imported, Diagnostics& diagnostics)
 {
     auto reports = Reports {};
-    auto checker = CoverageChecker { file, reports };
+    auto checker = CoverageChecker { file, imported, reports };
     for (auto const& statement: file.resolved.file.statements)
         checker.visit(*statement);
     std::move(reports).moveTo(diagnostics);

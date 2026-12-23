@@ -62,9 +62,13 @@ namespace
 
     [[nodiscard]] PatternShape shapeOfLiteral(syntax::Expr const& literal, typedtree::Type const* type)
     {
-        auto shape = PatternShape {
-            .family = ShapeFamily::Literal, .key = {}, .prefix = {}, .cases = {}, .values = {}, .parts = {}
-        };
+        auto shape = PatternShape { .family = ShapeFamily::Literal,
+                                    .key = {},
+                                    .prefix = {},
+                                    .otherPrefix = {},
+                                    .cases = {},
+                                    .values = {},
+                                    .parts = {} };
         if (auto const* const truth = std::get_if<syntax::BoolLit>(&literal.node))
         {
             shape.family = ShapeFamily::Cases;
@@ -134,9 +138,13 @@ namespace
             auto parts = std::vector<ShapePart> {};
             if (node.argument)
                 parts.push_back({ .name = {}, .cell = { .pattern = node.argument.get(), .element = 0 } });
+            auto const prefix = std::string { node.name.substr(0, node.name.rfind('.') + 1) };
+            // A case that is written without its module can be opened on its own, without the others.
+            auto const otherPrefix = prefix.empty() ? std::string { unions.pathOf(ref->type) } : prefix;
             return PatternShape { .family = ShapeFamily::Cases,
                                   .key = ref->name,
-                                  .prefix = node.name.substr(0, node.name.rfind('.') + 1),
+                                  .prefix = prefix,
+                                  .otherPrefix = otherPrefix,
                                   .cases = unions.find(ref->type),
                                   .values = {},
                                   .parts = std::move(parts) };
@@ -170,6 +178,7 @@ namespace
             return { .family = ShapeFamily::Single,
                      .key = {},
                      .prefix = {},
+                     .otherPrefix = {},
                      .cases = {},
                      .values = {},
                      .parts = std::move(parts) };
@@ -183,6 +192,7 @@ namespace
             return { .family = ShapeFamily::Cases,
                      .key = std::string { key },
                      .prefix = {},
+                     .otherPrefix = {},
                      .cases = listCases(),
                      .values = {},
                      .parts = std::move(parts) };
@@ -268,8 +278,6 @@ namespace
             if (ref == nullptr || !isTypeOfUnion(type, ref->type))
                 return PatternState::HasError;
             auto const cases = unions.find(ref->type);
-            if (cases.empty())
-                return PatternState::UnknownUnion;
             auto const known = std::ranges::find(cases, ref->name, &UnionCase::name);
             return soundIf(known != cases.end()
                            && (known->content == CaseContent::Value) == (node.argument != nullptr));
@@ -316,9 +324,8 @@ PatternState stateOf(syntax::Pattern const& pattern, TypedFile const& file, Unio
                             pattern.node);
     syntax::forEachChild(pattern, [&](auto const& child) {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
-            if (state != PatternState::HasError)
-                if (auto const inside = stateOf(child, file, unions); inside != PatternState::Sound)
-                    state = inside;
+            if (state == PatternState::Sound)
+                state = stateOf(child, file, unions);
     });
     return state;
 }

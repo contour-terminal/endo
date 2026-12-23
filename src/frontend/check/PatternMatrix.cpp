@@ -281,7 +281,7 @@ namespace
             std::vector<Row> others;                            ///< The rows for every other shape.
             ShapeFamily family {};                              ///< What the shapes are.
             std::span<UnionCase const> cases;                   ///< See PatternShape.
-            std::string prefix;                                 ///< See PatternShape.
+            std::string otherPrefix;                            ///< See PatternShape.
             std::optional<std::size_t> values;                  ///< See PatternShape.
         };
 
@@ -409,7 +409,7 @@ namespace
         {
             split.family = shape.family;
             split.cases = shape.cases;
-            split.prefix = shape.prefix;
+            split.otherPrefix = shape.otherPrefix;
             split.values = shape.values;
             auto fact = Fact { .place = split.place,
                                .family = shape.family,
@@ -467,7 +467,7 @@ namespace
                     });
                     if (unnamed == split.cases.end())
                         return;
-                    fact.text = split.prefix + unnamed->name;
+                    fact.text = split.otherPrefix + unnamed->name;
                     fact.unnamed = unnamed->content;
                     order = static_cast<std::size_t>(unnamed - split.cases.begin());
                 }

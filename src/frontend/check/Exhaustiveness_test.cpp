@@ -28,13 +28,14 @@ namespace
 {
 
 /// @return What is reported for the patterns of a source; the messages of inference, if there are any.
-[[nodiscard]] std::string coverageIn(std::string_view source)
+/// @param imported The modules that it imports.
+[[nodiscard]] std::string coverageIn(std::string_view source, ModuleExports const& imported = {})
 {
-    auto const result = inferred(source);
+    auto const result = inferredWith(source, imported);
     if (!result.diagnostics.empty())
         return "not typed: " + messages(result.diagnostics);
     auto diagnostics = Diagnostics { "t.endo" };
-    checkExhaustiveness(result.file, diagnostics);
+    checkExhaustiveness(result.file, imported, diagnostics);
     auto const all = diagnostics.all();
     return messages({ all.begin(), all.end() });
 }
@@ -218,7 +219,7 @@ TEST_CASE("Exhaustiveness: arms that are never reached")
     auto const result = inferred(matchOn(sample.type, sample.arms));
     REQUIRE(messages(result.diagnostics).empty());
     auto diagnostics = Diagnostics { "t.endo" };
-    checkExhaustiveness(result.file, diagnostics);
+    checkExhaustiveness(result.file, {}, diagnostics);
     auto columns = std::string {};
     for (auto const& each: diagnostics.all())
     {
@@ -289,7 +290,7 @@ TEST_CASE("Exhaustiveness: the same answers as trying all values")
         auto const result = inferred(source);
         REQUIRE(messages(result.diagnostics).empty());
         auto diagnostics = Diagnostics { "t.endo" };
-        checkExhaustiveness(result.file, diagnostics);
+        checkExhaustiveness(result.file, {}, diagnostics);
         auto found = std::string {};
         constexpr auto ArmStart = 7U;
         for (auto const& each: diagnostics.all())
@@ -298,6 +299,136 @@ TEST_CASE("Exhaustiveness: the same answers as trying all values")
         CHECK(found == unreached);
         CHECK(diagnostics.hasErrors() == !std::ranges::all_of(taken, std::identity {}));
     }
+}
+
+TEST_CASE("Exhaustiveness: unions of other modules")
+{
+    auto const all = exportsOf({
+        { .name = "Hidden", .source = "type State =\n    | On of i64\n    | Off\n" },
+        { .name = "Middle",
+          .source = "import Hidden\nlet state (x: i64): Hidden.State = Hidden.On x\n"
+                    "type Job =\n    | Waiting of Hidden.State\n    | Done\n" },
+        { .name = "Geo",
+          .source = "let private secret = 1\n"
+                    "type Shape =\n    | Circle of f64\n    | Rect of f64 * f64\n    | Dot\n"
+                    "type Tree<'a> =\n    | Leaf\n    | Node of 'a * Tree<'a>\n"
+                    "module Inner =\n    type Side =\n        | Left\n        | Right\n" },
+        { .name = "Other", .source = "type Shape =\n    | Square of f64\n    | Dot of i64\n    | Circle\n" },
+    });
+
+    /// The type of a parameter, the arms of a `match` on it, and what is missing.
+    struct ModuleSample
+    {
+        std::string_view imports;
+        std::string_view type;
+        std::string_view arms;
+        std::string_view missing; ///< Empty if there is nothing.
+    };
+
+    auto const sample = GENERATE(values<ModuleSample>({
+        { "import Geo", "Geo.Shape", "| Geo.Circle _ -> 1 | Geo.Rect _ -> 2", "Geo.Dot" },
+        { "import Geo", "Geo.Shape", "| Geo.Circle _ -> 1 | Geo.Dot -> 2", "Geo.Rect _" },
+        { "import Geo",
+          "Geo.Shape",
+          "| Geo.Circle _ -> 1 | Geo.Rect (1.0, _) -> 2 | Geo.Dot -> 3",
+          "Geo.Rect _" },
+        { "import Geo", "Geo.Shape", "| Geo.Circle _ | Geo.Rect _ -> 1 | Geo.Dot -> 3", "" },
+        { "import Geo", "Geo.Shape", "| Geo.Shape.Circle _ -> 1 | Geo.Shape.Rect _ -> 2", "Geo.Shape.Dot" },
+        { "import Geo", "Geo.Inner.Side", "| Geo.Inner.Left -> 1", "Geo.Inner.Right" },
+        // Which names are open is not known, but the one with the module always means the case.
+        { "import Geo\nopen Geo", "Shape", "| Circle _ -> 1 | Rect _ -> 2", "Geo.Dot" },
+        { "import Geo\nopen Geo with (Circle, Rect)",
+          "Geo.Shape",
+          "| Circle _ -> 1 | Rect _ -> 2",
+          "Geo.Dot" },
+        { "import Geo\nopen Geo", "Shape", "| Circle _ -> 1 | Rect _ -> 2 | Dot -> 3", "" },
+        // Generic ones
+        { "import Geo",
+          "Geo.Tree<bool>",
+          "| Geo.Leaf -> 1 | Geo.Node (true, _) -> 2",
+          "Geo.Node (false, _)" },
+        { "import Geo",
+          "Geo.Tree<Geo.Shape>",
+          "| Geo.Leaf -> 1 | Geo.Node (Geo.Dot, _) -> 2 | Geo.Node (_, Geo.Leaf) -> 3",
+          "Geo.Node (Geo.Circle _, Geo.Node _)" },
+        // The same names in two modules
+        { "import Geo\nimport Other",
+          "Other.Shape",
+          "| Other.Square _ -> 1 | Other.Dot _ -> 2",
+          "Other.Circle" },
+        { "import Geo\nimport Other",
+          "(Geo.Shape, Other.Shape)",
+          "| (Geo.Dot, Other.Dot 1) -> 1 | (Geo.Circle _, _) -> 2 | (Geo.Rect _, _) -> 3 | (_, Other.Square "
+          "_) -> 4"
+          " | (_, Other.Circle) -> 5",
+          "(Geo.Dot, Other.Dot _)" },
+        { "import Other\ntype Shape =\n    | Circle\n    | Dot",
+          "(Shape, Other.Shape)",
+          "| (Circle, _) -> 1 | (Dot, Other.Circle) -> 2 | (Dot, Other.Square _) -> 3",
+          "(Dot, Other.Dot _)" },
+        // A module that is only reached through another one
+        { "import Middle", "Middle.Job", "| Middle.Done -> 1", "Middle.Waiting _" },
+        { "import Middle", "Middle.Job", "| Middle.Waiting s -> 1 | Middle.Done -> 2", "" },
+        { "import Middle\nimport Hidden",
+          "Middle.Job",
+          "| Middle.Waiting (Hidden.On _) -> 1 | Middle.Done -> 2",
+          "Middle.Waiting Hidden.Off" },
+    }));
+    auto imported = all;
+    std::erase_if(imported, [&](auto const& each) {
+        return !std::format("{}\n", sample.imports).contains(std::format("import {}\n", each.first));
+    });
+    auto const source = [&](std::string_view more) {
+        return std::format("{}\nlet f (s: {}) =\n    match s with\n    {}{}\n",
+                           sample.imports,
+                           sample.type,
+                           sample.arms,
+                           more);
+    };
+    CAPTURE(source(""));
+    auto const found = coverageIn(source(""), imported);
+    CAPTURE(found);
+    if (sample.missing.empty())
+    {
+        CHECK(found.empty());
+        return;
+    }
+    CHECK(found.contains(std::format("missing: {} -> ", sample.missing)));
+    CHECK(std::ranges::count(found, '\n') == 1);
+    // What is missing can be written like that.
+    auto const more = coverageIn(source(std::format(" | {} -> 9", sample.missing)), imported);
+    CAPTURE(more);
+    CHECK(!more.contains("not typed"));
+    CHECK(!more.contains(std::format("missing: {} -> ", sample.missing)));
+}
+
+TEST_CASE("Exhaustiveness: a union of a module that is not imported")
+{
+    // Its cases have no name here, but a name or `_` takes them all.
+    auto imported = exportsOf({
+        { .name = "Hidden", .source = "type State =\n    | On of i64\n    | Off\n" },
+        { .name = "Middle",
+          .source = "import Hidden\nlet state (x: i64): Hidden.State = Hidden.On x\n"
+                    "let find (x: i64): option<Hidden.State> = Some (Hidden.On x)\n" },
+    });
+    imported.erase("Hidden");
+    CHECK(coverageIn("import Middle\nlet f x =\n    match Middle.state x with\n    | s -> 1\n", imported)
+              .empty());
+    CHECK(coverageIn("import Middle\nlet f x =\n    match Middle.find x with\n    | Some _ -> 1\n", imported)
+              .contains("missing: None"));
+}
+
+TEST_CASE("Exhaustiveness: a union of another module with an error")
+{
+    // The module has the error, so nothing is reported here.
+    auto const imported =
+        exportsOf({ { .name = "Broken", .source = "type T =\n    | A of Missing\n    | B\n" } });
+    auto const result = inferredWith(
+        "import Broken\nlet f (t: Broken.T) =\n    match t with\n    | Broken.B -> 1\n", imported);
+    auto diagnostics = Diagnostics { "t.endo" };
+    checkExhaustiveness(result.file, imported, diagnostics);
+    CHECK(!std::ranges::any_of(diagnostics.all(),
+                               [](Diagnostic const& each) { return each.message.contains("not known"); }));
 }
 
 TEST_CASE("Exhaustiveness: small integer types")
@@ -413,7 +544,7 @@ TEST_CASE("Exhaustiveness: an error of inference causes no others")
         auto const result = inferred(source);
         CHECK(!result.diagnostics.empty());
         auto diagnostics = Diagnostics { "t.endo" };
-        checkExhaustiveness(result.file, diagnostics);
+        checkExhaustiveness(result.file, {}, diagnostics);
         auto const all = diagnostics.all();
         CHECK(messages({ all.begin(), all.end() }).empty());
     }
@@ -426,7 +557,7 @@ TEST_CASE("Exhaustiveness: large and hostile matches")
         REQUIRE(messages(result.diagnostics).empty());
         return timeOf([&] {
             auto diagnostics = Diagnostics { "t.endo" };
-            checkExhaustiveness(result.file, diagnostics);
+            checkExhaustiveness(result.file, {}, diagnostics);
             auto const all = diagnostics.all();
             auto const text = messages({ all.begin(), all.end() });
             CHECK(text.contains(expected));
@@ -506,7 +637,7 @@ TEST_CASE("Exhaustiveness: the time grows with the size of the file")
         auto const result = inferred(source);
         return timeOf([&] {
             auto diagnostics = Diagnostics { "t.endo" };
-            checkExhaustiveness(result.file, diagnostics);
+            checkExhaustiveness(result.file, {}, diagnostics);
             CHECK(diagnostics.all().empty());
         });
     };
@@ -543,7 +674,7 @@ TEST_CASE("Exhaustiveness: the programs of the corpus")
             continue;
         CAPTURE(program.name);
         auto diagnostics = Diagnostics { "t.endo" };
-        checkExhaustiveness(result.file, diagnostics);
+        checkExhaustiveness(result.file, {}, diagnostics);
         auto const all = diagnostics.all();
         auto const found = messages({ all.begin(), all.end() });
         ++checked;

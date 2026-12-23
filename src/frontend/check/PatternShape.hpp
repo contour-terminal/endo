@@ -42,9 +42,10 @@ struct ShapePart
 /// The outermost layer of a pattern.
 struct PatternShape
 {
-    ShapeFamily family {}; ///< What other shapes the type has.
-    std::string key;       ///< Differs for shapes that share no value.
-    std::string prefix;    ///< What the program writes in front of the names of its cases: `Inner.`
+    ShapeFamily family {};   ///< What other shapes the type has.
+    std::string key;         ///< Differs for shapes that share no value.
+    std::string prefix;      ///< What the program writes in front of the names of its cases: `Inner.`
+    std::string otherPrefix; ///< The same for the cases that it does not name.
     std::span<UnionCase const> cases;  ///< For Cases: all shapes of the type, by their keys.
     std::optional<std::size_t> values; ///< For Literal: the number of values of the type, if it is small.
     std::vector<ShapePart> parts;      ///< What is inside.
@@ -69,9 +70,8 @@ struct PatternShape
 /// Whether the patterns of a `match` can be compared with each other.
 enum class PatternState : uint8_t
 {
-    Sound,        ///< They can.
-    HasError,     ///< Something in it is wrong, and that has been reported.
-    UnknownUnion, ///< The cases of a union are not known.
+    Sound,    ///< They can.
+    HasError, ///< Something in it is wrong, and that has been reported.
 };
 
 /// @param pattern A pattern.
