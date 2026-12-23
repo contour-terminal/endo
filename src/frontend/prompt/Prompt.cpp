@@ -216,7 +216,7 @@ namespace
     /// @param lines A line.
     /// @param tokens The tokens of a part and of those in front of it.
     /// @return Whether a place is in a comment. The end of one like `# text` still is.
-    [[nodiscard]] bool isInComment(SourceLines const& lines,
+    [[nodiscard]] bool isInComment(PlaceTable const& lines,
                                    std::span<syntax::LineToken const> tokens,
                                    SourcePosition position)
     {
@@ -246,7 +246,7 @@ namespace
                                                   PromptScope scope,
                                                   Catalogue const& catalogue)
     {
-        auto const lines = SourceLines { source };
+        auto const lines = PlaceTable { source };
         auto next = std::optional { NextPart { .text = source } };
         auto tokens = std::vector<syntax::LineToken> {};
         auto count = uint32_t { 0 };
