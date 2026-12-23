@@ -36,6 +36,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -78,6 +79,65 @@ namespace
         });
     }
 } // namespace
+
+/// Shows messages on the terminal, or keeps them while the prompt is there.
+class SessionMessages final: public engine::PromptMessages
+{
+  public:
+    /// @param host See engine::TerminalMessages, as for the other parameter.
+    SessionMessages(runtime::Host& host, LineColors const& colors):
+        _shown { host, colors }, _kept { _keeper, colors }
+    {
+    }
+
+    void show(frontend::Diagnostic const& diagnostic, std::string_view source) override
+    {
+        (_isKeeping ? _kept : _shown).show(diagnostic, source);
+    }
+
+    void show(std::string_view text) override { (_isKeeping ? _kept : _shown).show(text); }
+
+    /// Runs something and shows none of its messages.
+    /// @param run What to run.
+    /// @return The lines of the messages.
+    [[nodiscard]] std::vector<std::string> keepDuring(std::function<void()> const& run)
+    {
+        _keeper.text.clear();
+        _isKeeping = true;
+        run();
+        _isKeeping = false;
+        return _keeper.text | std::views::split('\n')
+               | std::views::filter([](auto const& line) { return !line.empty(); })
+               | std::ranges::to<std::vector<std::string>>();
+    }
+
+  private:
+    /// Keeps what is written.
+    class Keeper final: public runtime::Host
+    {
+      public:
+        [[nodiscard]] platform::WriteResult write(runtime::Stream /*stream*/,
+                                                  std::string_view more) noexcept override
+        {
+            text += more;
+            return platform::WriteResult::Complete;
+        }
+
+        [[nodiscard]] platform::WriteResult flush() noexcept override
+        {
+            return platform::WriteResult::Complete;
+        }
+
+        [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+
+        std::string text; ///< All of it.
+    };
+
+    Keeper _keeper;
+    engine::TerminalMessages _shown;
+    engine::TerminalMessages _kept;
+    bool _isKeeping = false;
+};
 
 /// Each member refers to some before it.
 struct PromptSession::State
@@ -166,14 +226,28 @@ struct PromptSession::State
         }
     }
 
-    /// Asks the function that the user has registered for a command. The prompt has the terminal.
-    std::expected<std::vector<engine::Completion>, std::string> complete(
-        std::string const& command, std::vector<std::string> const& arguments, std::string const& prefix)
+    /// Asks the function that is registered for a command. The prompt has the terminal.
+    engine::RegisteredAnswer complete(std::string const& command,
+                                      std::vector<std::string> const& arguments,
+                                      std::string const& prefix)
     {
         auto const key = InterruptKey {};
         engine->forgetInterrupt();
-        return engine->complete(command, arguments, prefix, CompletionLimit)
-            .transform_error([](engine::Outcome const& outcome) { return outcome.message; });
+        auto answer = engine::RegisteredAnswer {
+            .suggestions = {},
+            .errors = messages.keepDuring([this] {
+                std::ignore = guarded(0, [this] {
+                    sessionFiles->needCompleters(*lines);
+                    return 0;
+                });
+            }),
+        };
+        auto found = engine->complete(command, arguments, prefix, CompletionLimit);
+        if (found)
+            answer.suggestions = *std::move(found);
+        else
+            answer.errors.push_back(std::move(found.error().message));
+        return answer;
     }
 
     /// Runs the functions that the user has set for the prompt.
@@ -240,7 +314,7 @@ struct PromptSession::State
     engine::SourceRequests requests;
     engine::TrustFolder trust;
     engine::TerminalDisplay display;
-    engine::TerminalMessages messages;
+    SessionMessages messages;
     frontend::PromptFrontEnd frontEnd;
     std::unique_ptr<engine::PromptTrees> trees;
     PersistentHistory history;

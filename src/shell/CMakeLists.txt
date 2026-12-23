@@ -319,6 +319,7 @@ target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_
 target_compile_definitions(endo-shell PRIVATE
     ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
     ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
+    ENDO_STRICT_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/strict/completers"
 )
 
 if(ENDO_TRACE_VM)
@@ -588,6 +589,10 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/definitions/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/definitions)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/completers)
+if(ENDO_ISOLINE_SHELL)
+    install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/completers/
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/completers)
+endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
 

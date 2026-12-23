@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 try:
     import fcntl
@@ -320,6 +321,44 @@ def check_calls(endo: str, home: str) -> None:
             raise AssertionError(f"{arguments} with {given!r}: {result.returncode}, {shown!r}")
 
 
+def check_line_help(endo: str, home: str) -> None:
+    """While a line is typed it has colors, and Tab completes it. The terminal is told the line as entered."""
+    entered = b";cmdline_url="
+    folder = os.path.join(home, "help")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "number_one.txt"), "w", encoding="ascii") as file:
+        file.write("one\n")
+    shell = Shell(endo, folder)
+    shell.read_until(PROMPT)
+
+    def color_of(line: bytes, text: bytes) -> bytes:
+        """Types a line and takes it away again. Gives how its last characters are drawn."""
+        shell.send(line)
+        shown = shell.read_until(text)
+        shell.send(b"\x15")
+        return shown[: -len(text)].rpartition(b"\x1b[m")[2]
+
+    colors = {color_of(b"1", b"1"), color_of(b'"', b'"'), color_of(b"#", b"#")}
+    expect("colors of a number, a text and a comment", len(colors), 3)
+
+    for typed, line in (
+        (b"let point = (1, 2)", b"let point = (1, 2)"),
+        (b"point.fs\t", b"point.fst"),
+        (b"cal --ye\t", b"cal --year"),
+        (b"cat number\t", b"cat number_one.txt"),
+        # Nothing fits: the line stays as it is.
+        (b"cat nothing\t", b"cat nothing"),
+    ):
+        shell.send(typed + b"\r")
+        shell.read_until(entered)
+        shown = urllib.parse.unquote_to_bytes(shell.read_until(b"\x1b\\").removesuffix(b"\x1b\\"))
+        expect(f"the line after {typed!r}", shown.rstrip(), line)
+        shell.read_until(PROMPT)
+    os.kill(shell.pid, signal.SIGHUP)
+    expect("SIGHUP behind the lines", shell.has_ended(), f"signal {int(signal.SIGHUP)}")
+    shell.hang_up()
+
+
 def check_hang_up(endo: str, home: str, ignored: tuple[int, ...], ending: str) -> None:
     shell = Shell(endo, home, ignored)
     shell.read_until(PROMPT)
@@ -341,6 +380,7 @@ def main() -> int:
             check_deleted_folder(endo, home)
             check_stop(endo, home)
             check_start(endo, home)
+            check_line_help(endo, home)
             check_hang_up(endo, home, (), f"signal {int(signal.SIGHUP)}")
             check_hang_up(endo, home, (signal.SIGHUP,), "exit 0")
         except AssertionError as failure:

@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <commands/SystemText.hpp>
+#include <platform/InstallPaths.hpp>
 #include <platform/SystemInformation.hpp>
 
 namespace endo::interactive
@@ -79,6 +80,21 @@ namespace
                                        randomNumbers() };
     };
 
+    /// @param config The folder for the settings of all programs; nothing if the user wants none of them.
+    /// @return The folders of completers: the user's first, then what is installed, then the source tree.
+    std::vector<std::filesystem::path> completerFolders(std::optional<std::filesystem::path> const& config)
+    {
+        auto folders = std::vector<std::filesystem::path> {};
+        if (config)
+            folders.push_back(*config / "endo" / "completers");
+        if (auto installed = platform::resolveDataDir("strict/completers"); !installed.empty())
+            folders.push_back(std::move(installed));
+#if defined(ENDO_STRICT_COMPLETERS_DIR)
+        folders.emplace_back(ENDO_STRICT_COMPLETERS_DIR);
+#endif
+        return folders;
+    }
+
     /// Runs the shell. All that it has opened is closed at the end.
     /// @param tty A terminal.
     /// @param options What the user has chosen.
@@ -104,7 +120,8 @@ namespace
                                               return folder / "endo" / "init.endo";
                                           })
                                         : std::nullopt,
-                        .completerFolders = {},
+                        .completerFolders =
+                            completerFolders(options.profile == Profile::Used ? config : std::nullopt),
                         .home = core::platform::homeDirectory(*variables) },
             // Looked up once, so that no config can change it.
             .trustFolder = config.value_or(std::filesystem::path {}) / "endo" / "trusted-configs",

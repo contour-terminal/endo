@@ -8,7 +8,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <expected>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -46,7 +45,7 @@ struct TestShell
     core::platform::testing::TestWorkingDirectory workingDirectory;
     InMemoryHistory history;
     std::vector<std::string> asked; ///< What the function of the user was asked.
-    std::expected<std::vector<Completion>, std::string> answer;
+    RegisteredAnswer answer;
     ShellCommandWords words { environment,
                               workingDirectory,
                               history,
@@ -112,8 +111,9 @@ TEST_CASE("ShellCommandWords: options of a built-in command", "[strict-line]")
 TEST_CASE("ShellCommandWords: the function of the user comes first", "[strict-line]")
 {
     auto shell = TestShell {};
-    shell.answer = std::vector<Completion> { { .text = "release", .description = "", .detail = "" },
-                                             { .text = "debug", .description = "", .detail = "" } };
+    shell.answer.suggestions =
+        std::vector<Completion> { { .text = "release", .description = "", .detail = "" },
+                                  { .text = "debug", .description = "", .detail = "" } };
     // Never for the grey text.
     std::ignore = shell.offered(argument("make", { "all" }, "re"), "make all re", Purpose::Suggestion);
     CHECK(shell.asked.empty());
@@ -131,7 +131,7 @@ TEST_CASE("ShellCommandWords: the function of the user comes first", "[strict-li
 TEST_CASE("ShellCommandWords: a function of the user that fails", "[strict-line]")
 {
     auto shell = TestShell {};
-    shell.answer = std::unexpected { std::string { "it failed" } };
+    shell.answer.errors = { "it failed" };
     CHECK(shell.offered(argument("cat", {}, "/work/readm"), "cat /work/readm")
           == std::vector<std::string> { "/work/readme.md" });
     CHECK(shell.words.takeErrors() == std::vector<std::string> { "it failed" });

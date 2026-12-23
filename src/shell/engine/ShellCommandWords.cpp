@@ -133,12 +133,12 @@ std::vector<Completion> const& ShellCommandWords::offeredFor(ide::CompletionSpot
         || _offered->isOption != isOption || now - _offered->time >= KeepsAnswer)
     {
         auto answer = _registered(spot.command, spot.arguments, spot.prefix);
-        if (!answer)
-            _errors = { std::move(answer.error()) };
+        if (!answer.errors.empty())
+            _errors = std::move(answer.errors);
         _offered = Offered { .command = spot.command,
                              .arguments = spot.arguments,
                              .isOption = isOption,
-                             .suggestions = std::move(answer).value_or(std::vector<Completion> {}),
+                             .suggestions = std::move(answer.suggestions),
                              .time = now };
     }
     return _offered->suggestions;

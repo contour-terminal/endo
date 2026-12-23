@@ -1197,6 +1197,21 @@ TEST_CASE("PromptComponent.completion_leaves_the_cursor_behind_the_word", "[prom
     CHECK(comp.inputField().cursor() == std::string_view { "a<chosen>" }.size());
 }
 
+TEST_CASE("PromptComponent.two_tabs_with_text_in_between_are_no_double_tab", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a");
+    (void) comp.processInput(tabEvent());
+    type(comp, "b");
+    (void) comp.processInput(tabEvent());
+    CHECK(comp.text() == "b<chosen>");
+
+    // This one asks for the list, so nothing is put in.
+    (void) comp.processInput(tabEvent());
+    CHECK(comp.text() == "b<chosen>");
+}
+
 TEST_CASE("CoreVmLineLanguage.inserted_tells_where_the_word_ends", "[prompt][language]")
 {
     auto language = CoreVmLineLanguage {};

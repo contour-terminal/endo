@@ -402,6 +402,7 @@ TEST_CASE("SessionFiles.start")
     fixture.write("installed/other.endo", "print other\nexit 4");
     fixture.write("installed/tool.endo", "print never");
     fixture.write("installed/readme.txt", "print never");
+    fixture.write("installed/Hosts.endo", "print never"); // a module, only for those that import it
     fixture.allowed("home", "print outer");
     fixture.allowed("home/project", "print inner");
     fixture.enter("home/project");

@@ -12,7 +12,6 @@
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <chrono>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <string>
@@ -23,9 +22,15 @@
 namespace endo::engine
 {
 
-/// Asks the function that the user has registered for a command, see Engine::complete().
-/// @return The suggestions, none if there is no such function; or why it failed.
-using RegisteredCompletion = std::function<std::expected<std::vector<Completion>, std::string>(
+/// What a function that is registered for a command offers.
+struct RegisteredAnswer
+{
+    std::vector<Completion> suggestions; ///< None if there is no such function, or if it failed.
+    std::vector<std::string> errors;     ///< What went wrong, also in the files that register functions.
+};
+
+/// Asks the function that is registered for a command, see Engine::complete().
+using RegisteredCompletion = std::function<RegisteredAnswer(
     std::string const& command, std::vector<std::string> const& arguments, std::string const& prefix)>;
 
 /// Offers what today's completers know about commands: programs, files, options and earlier lines. It tells
