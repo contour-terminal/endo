@@ -37,6 +37,13 @@ class InputFile
     [[nodiscard]] static std::expected<std::unique_ptr<InputFile>, std::string> open(
         Context& context, std::string const& file, ReadExtent extent = ReadExtent::CurrentSize);
 
+    /// Checks a name without opening the file.
+    /// @param context The command's context.
+    /// @param file The file as the user named it.
+    /// @return Why it cannot be read, if there is no such file or it is a directory. Otherwise nothing,
+    ///         although opening it may still fail.
+    [[nodiscard]] static std::optional<std::string> whyUnreadable(Context& context, std::string const& file);
+
     ~InputFile();
 
     InputFile(InputFile const&) = delete;

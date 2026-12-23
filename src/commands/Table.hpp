@@ -69,6 +69,16 @@ struct CommandDescription
 /// @return Its row in commandTable(), or null if this library has no such command.
 [[nodiscard]] CommandDescription const* findCommand(std::string_view name) noexcept;
 
+/// Runs a command. Whoever runs one uses this and not `run`, whose exit code does not tell that it was asked
+/// to end while it wrote.
+/// @param command The command, which must not be one of the shell's own.
+/// @param context What it works with.
+/// @param arguments The command's name first, then its arguments.
+/// @return The exit code; 130 if it was asked to end.
+[[nodiscard]] int runCommand(CommandDescription const& command,
+                             Context& context,
+                             std::span<std::string const> arguments);
+
 /// Generates markdown help text from a command's description.
 /// @param description The command.
 /// @return The text.

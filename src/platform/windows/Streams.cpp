@@ -61,7 +61,9 @@ std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input)
     return static_cast<std::uintmax_t>(std::max<LONGLONG>(size.QuadPart - position.QuadPart, 0));
 }
 
-WriteResult writeAll(core::platform::NativeHandle output, std::string_view text)
+WriteResult writeAll(core::platform::NativeHandle output,
+                     std::string_view text,
+                     std::function<bool()> const& /*stop*/)
 {
     while (!text.empty())
     {

@@ -15,23 +15,20 @@ namespace
 
     /// How often a reader that waits for input asks whether the command has to end.
     constexpr auto StopInterval = std::chrono::milliseconds { 100 };
-
-    /// @return How much to read of a file of this size. 0 may be wrong, and is harmless if it is not.
-    [[nodiscard]] std::optional<std::uintmax_t> limitFor(std::optional<std::uintmax_t> size) noexcept
-    {
-        return size == 0 ? std::nullopt : size;
-    }
 } // namespace
 
 LineReader::LineReader(core::platform::NativeHandle input, std::function<bool()> const& stop) noexcept:
-    _source { input }, _stop { &stop }, _left { limitFor(platform::remainingSize(input)) }
+    _source { input },
+    _stop { &stop },
+    _left { platform::remainingSize(input) },
+    _isSizeDoubtful { _left == 0 }
 {
 }
 
 LineReader::LineReader(std::istream& input,
                        std::function<bool()> const& stop,
                        std::optional<std::uintmax_t> size) noexcept:
-    _source { &input }, _stop { &stop }, _left { limitFor(size) }
+    _source { &input }, _stop { &stop }, _left { size }, _isSizeDoubtful { _left == 0 }
 {
 }
 
@@ -110,6 +107,12 @@ std::expected<std::size_t, ReadError> LineReader::read(char* into, std::size_t s
         return std::unexpected(ReadError::Stopped);
     if (!_left)
         return readSource(into, size);
+    if (_isSizeDoubtful)
+    {
+        auto const count = readSource(into, size);
+        _isSizeDoubtful = !count || *count > 0;
+        return count;
+    }
 
     auto const allowed = static_cast<std::size_t>(std::min<std::uintmax_t>(size, *_left));
     if (allowed == 0)

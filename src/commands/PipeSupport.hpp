@@ -8,13 +8,8 @@
 #include <core/platform/Types.hpp>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <optional>
-#include <string_view>
 #include <thread>
-
-#include <platform/Streams.hpp>
 
 namespace endo::commands
 {
@@ -45,16 +40,6 @@ class ClosedPipeGuard
     struct Previous;                     ///< What the system did before.
     std::unique_ptr<Previous> _previous; ///< Null where nothing was changed.
 };
-
-/// Writes a text, unless it has to stop while the other side does not read. On Windows it also needs
-/// wakeThread().
-/// @param output Where to write: a pipe, a file or a terminal.
-/// @param text The bytes to write.
-/// @param stop Whether to give up. Asked again and again.
-/// @return What platform::writeAll() returns, or nothing if it had to stop.
-[[nodiscard]] std::optional<platform::WriteResult> writeUnlessStopped(core::platform::NativeHandle output,
-                                                                      std::string_view text,
-                                                                      std::function<bool()> const& stop);
 
 /// Ends the read or write that a thread is waiting in, so that it asks whether to stop. Does nothing where
 /// nobody waits without asking. Has to be repeated until the thread has ended, since it may just be about to

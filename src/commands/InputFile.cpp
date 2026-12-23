@@ -30,6 +30,21 @@ InputFile::~InputFile()
         _processes->closeHandle(_handle);
 }
 
+std::optional<std::string> InputFile::whyUnreadable(Context& context, std::string const& file)
+{
+    // A device is not known to the file system, see open().
+    auto const path = core::platform::resolveDevicePath(file);
+    if (path != std::filesystem::path(file))
+        return std::nullopt;
+    auto const isDirectory = context.files.isDirectory(path);
+    if (!isDirectory && context.files.exists(path))
+        return std::nullopt;
+    // Opening fails now, and says why.
+    if (auto const opened = context.files.openRead(path); !opened)
+        return opened.error();
+    return isDirectory ? std::optional<std::string> { "Is a directory" } : std::nullopt;
+}
+
 std::expected<std::unique_ptr<InputFile>, std::string> InputFile::open(Context& context,
                                                                        std::string const& file,
                                                                        ReadExtent extent)

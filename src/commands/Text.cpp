@@ -110,10 +110,9 @@ namespace
     }
 
     /// Calls @p visit with each line of the files a command names, one file after another; `-` is the
-    /// standard input, and so is no file at all.
+    /// standard input, and so is no file at all. If any name is wrong, nothing is read.
     /// @param command The name of the command, for messages.
-    /// @return The exit code: 1 if a file could not be read, which is reported. The others are read
-    /// nevertheless.
+    /// @return The exit code: 1 if a file could not be read, which is reported.
     [[nodiscard]] int visitLinesOfFiles(Context& context,
                                         std::string_view command,
                                         std::vector<std::string> files,
@@ -122,7 +121,25 @@ namespace
         if (files.empty())
             files.emplace_back("-");
 
+        auto const report = [&](std::string_view file, std::string_view reason) {
+            context.error(std::format("{}: {}: {}", command, file, reason));
+        };
+        // Check all first, so that errors come before any output. Without opening them: a pipe can be opened
+        // only once, and all of many files cannot be open at the same time.
         auto exitCode = 0;
+        for (auto const& file: files)
+        {
+            if (file == "-")
+                continue;
+            if (auto const reason = InputFile::whyUnreadable(context, file))
+            {
+                report(file, *reason);
+                exitCode = 1;
+            }
+        }
+        if (exitCode != 0)
+            return exitCode;
+
         for (auto const& file: files)
         {
             auto opened = std::unique_ptr<InputFile> {};
@@ -131,7 +148,7 @@ namespace
                 auto result = InputFile::open(context, file);
                 if (!result)
                 {
-                    context.error(std::format("{}: {}: {}", command, file, result.error()));
+                    report(file, result.error());
                     exitCode = 1;
                     continue;
                 }

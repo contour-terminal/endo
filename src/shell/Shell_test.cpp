@@ -1083,6 +1083,8 @@ TEST_CASE("shell.builtin.head_ends_an_endless_program")
     // What the programs in front end with counts only if everything they wrote was read.
     CHECK(TestShell()("sh -c 'seq 100000; exit 3' | awk 1 | head -n 1").exitCode == 0);
     CHECK(TestShell()("false | head -n 1").exitCode == 1);
+    // Those behind `head` do count.
+    CHECK(TestShell()("yes | head -n 1 | sh -c 'cat >/dev/null; exit 3' | cat").exitCode == 3);
 }
 
 TEST_CASE("shell.builtin.timeout_forgets_a_sigint_its_program_handled")

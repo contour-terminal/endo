@@ -750,9 +750,10 @@ class Shell final: public core::platform::SignalCallback
 
     std::vector<core::platform::ProcessId> _currentProcessGroupPids;
     std::vector<std::string> _pipelineCommands; ///< Commands in current pipeline for job table display
-    /// Whether a builtin of the current pipeline ended before it had read all that the programs before it
-    /// write, as `head` does. How those end does not count then: they may fail only because nobody reads.
-    bool _pipelineInputLeft = false;
+    /// How many of @ref _currentProcessGroupPids, from the first, stand before a builtin that ended without
+    /// reading all they write, as `head` does. How those end does not count: they may fail only because
+    /// nobody reads.
+    std::size_t _programsWithoutReader = 0;
     std::optional<core::platform::ProcessId> _leftPid;
     std::optional<core::platform::ProcessId> _rightPid;
 

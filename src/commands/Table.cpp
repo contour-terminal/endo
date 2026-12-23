@@ -332,4 +332,10 @@ CommandDescription const* findCommand(std::string_view name) noexcept
     return row != std::ranges::end(Commands) && row->name == name ? row : nullptr;
 }
 
+int runCommand(CommandDescription const& command, Context& context, std::span<std::string const> arguments)
+{
+    auto const exitCode = command.run(context, arguments);
+    return context.written == platform::WriteResult::Stopped ? StoppedExitCode : exitCode;
+}
+
 } // namespace endo::commands

@@ -65,3 +65,15 @@ TEST_CASE("LineReader stops while it waits for a pipe", "[commands]")
     CHECK(reader.block().error() == ReadError::Stopped);
     CHECK(exitCodeOf(ReadError::Stopped) == 130);
 }
+
+TEST_CASE("LineReader finds the end of an empty file only once", "[commands]")
+{
+    // As in `cat - g - < empty >> empty`.
+    auto const stop = std::function<bool()> { [] { return false; } };
+    auto input = std::stringstream {};
+    auto reader = LineReader { input, stop, 0 };
+    CHECK(reader.block().value() == std::nullopt);
+    input.clear();
+    input << "added";
+    CHECK(reader.block().value() == std::nullopt);
+}

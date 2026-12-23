@@ -54,7 +54,7 @@ struct InputLine
 ///
 /// A regular file is read only up to the size it has when the reader is made. Otherwise a command whose
 /// output goes to the end of its own input, as in `cat f >> f`, would never end. A file whose size is 0 is
-/// read to its end, since Linux gives this size for files in /proc.
+/// read to its end once, since Linux gives this size for files in /proc.
 ///
 /// All texts it returns are valid until the next call. After the end of the input, the next call tries to
 /// read again: a file may have grown, and a terminal can be read on after Ctrl-D.
@@ -100,6 +100,7 @@ class LineReader
     std::variant<core::platform::NativeHandle, std::istream*> _source;
     std::function<bool()> const* _stop;
     std::optional<std::uintmax_t> _left; ///< How many bytes may still be read; nothing means all.
+    bool _isSizeDoubtful = false;        ///< The size was given as 0. The first end that is found is the end.
     std::string _buffer;
     std::size_t _position = 0; ///< Where the part of the buffer starts that was not given out yet.
     bool _isAtEnd = false;     ///< The input has ended, but the caller was not told so yet.

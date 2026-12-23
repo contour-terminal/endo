@@ -188,10 +188,10 @@ TEST_CASE("The text commands", "[commands]")
     }
     CHECK(services.files.readFile("/copy") == "text+");
 
-    // Missing files are reported, the others are read nevertheless.
-    auto const missing = runWith(services, { "head", "/one", "/none", "/two", "/nor-this" });
+    // Every missing file is reported, also behind the last line that is wanted, and there is no output.
+    auto const missing = runWith(services, { "head", "-n", "1", "/one", "/none", "/nor-this" });
     CHECK(missing.exitCode == 1);
-    CHECK(missing.output == "a\nb\nb\nc\n");
+    CHECK(missing.output.empty());
     CHECK(missing.errors.starts_with("head: /none: "));
     CHECK(missing.errors.contains("\nhead: /nor-this: "));
 
@@ -286,3 +286,19 @@ TEST_CASE("grep tells about a read error", "[commands]")
     errors->closeWriter();
     CHECK(readAll(*errors) == "grep: (standard input): read error\n");
 }
+
+#if !defined(_WIN32) // There, writing cannot be stopped.
+TEST_CASE("Writing to a full pipe can be stopped", "[commands]")
+{
+    auto services = Services {};
+    services.stop = [] {
+        return true;
+    };
+    auto const output = newPipe(); // Nobody reads.
+    CHECK(services.run({ "echo", std::string(1'000'000, 'x') },
+                       core::platform::InvalidHandle,
+                       output->writer(),
+                       core::platform::standardError())
+          == std::pair { 130, WriteResult::Stopped });
+}
+#endif

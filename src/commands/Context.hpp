@@ -8,7 +8,6 @@
 #include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
-#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string_view>
@@ -43,13 +42,6 @@ struct ShellHooks
     std::function<void(platform::WaitResult const& result, int exitCode)> childEnded;
 };
 
-/// How long Context::write() waits for a slow reader.
-enum class WriteWait : std::uint8_t
-{
-    UntilWritten, ///< For ever.
-    UntilStopped, ///< Until the command has to end. Asks `stop` for each block.
-};
-
 /// What a command works with. One per running command; what it refers to may be shared between threads.
 struct Context
 {
@@ -74,8 +66,6 @@ struct Context
     /// What the last write() ended with, for whoever runs the command: writing to a pipe that nobody reads
     /// any more is no failure, a full disk is one.
     platform::WriteResult written = platform::WriteResult::Complete;
-    WriteWait writeWait = WriteWait::UntilWritten;   ///< How long to wait for a slow reader.
-    bool wasWriteStopped = false;                    ///< Whether a write ended because of `stop`.
     std::optional<LineReader> reader = std::nullopt; ///< Made by lines().
 
     /// Writes to the standard output.

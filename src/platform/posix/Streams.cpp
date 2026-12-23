@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 
+#include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 
 #include <poll.h>
 #include <unistd.h>
@@ -12,16 +15,49 @@
 namespace endo::platform
 {
 
+namespace
+{
+    /// How often a writer that waits asks whether it has to end.
+    constexpr auto StopInterval = std::chrono::milliseconds { 100 };
+
+    /// Waits with `select` for what `poll` cannot wait for: on macOS it calls terminals opened by name and
+    /// devices such as /dev/null invalid.
+    [[nodiscard]] InputState selectInput(int input, std::chrono::milliseconds timeout)
+    {
+        // `select` cannot take such a number. Reading then waits, or says what is wrong.
+        if (input < 0 || input >= FD_SETSIZE)
+            return InputState::Ready;
+        auto readable = fd_set {};
+        FD_ZERO(&readable);
+        FD_SET(input, &readable);
+        auto const seconds = std::chrono::duration_cast<std::chrono::seconds>(timeout);
+        auto limit = timeval {};
+        limit.tv_sec = static_cast<decltype(limit.tv_sec)>(seconds.count());
+        limit.tv_usec =
+            static_cast<decltype(limit.tv_usec)>(std::chrono::microseconds { timeout - seconds }.count());
+        auto const ready = ::select(input + 1, &readable, nullptr, nullptr, &limit);
+        return ready == 0 || (ready < 0 && errno == EINTR) ? InputState::Waiting : InputState::Ready;
+    }
+
+    /// @return How many bytes to write at once so that it does not block when `poll` says there is room.
+    [[nodiscard]] std::size_t chunkFor(int output, std::size_t size)
+    {
+        if (size <= PIPE_BUF)
+            return size;
+        struct stat status {};
+        auto const isFile = ::fstat(output, &status) == 0 && S_ISREG(status.st_mode);
+        return isFile ? size : PIPE_BUF;
+    }
+} // namespace
+
 InputState waitForInput(core::platform::NativeHandle input, std::chrono::milliseconds timeout)
 {
     auto entry = pollfd { .fd = input, .events = POLLIN, .revents = 0 };
     auto const ready = ::poll(&entry, 1, static_cast<int>(timeout.count()));
     if (ready < 0)
         return errno == EINTR ? InputState::Waiting : InputState::Failed;
-    // macOS cannot wait for devices such as /dev/null and calls them invalid. If the handle really is,
-    // reading says so.
     if ((entry.revents & POLLNVAL) != 0)
-        return InputState::Ready;
+        return selectInput(input, timeout);
     if ((entry.revents & POLLERR) != 0)
         return InputState::Failed;
     return ready == 0 ? InputState::Waiting : InputState::Ready;
@@ -38,26 +74,30 @@ std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input)
     return static_cast<std::uintmax_t>(std::max<off_t>(status.st_size - position, 0));
 }
 
-WriteResult writeAll(core::platform::NativeHandle output, std::string_view text)
+WriteResult writeAll(core::platform::NativeHandle output,
+                     std::string_view text,
+                     std::function<bool()> const& stop)
 {
+    auto const chunk = chunkFor(output, text.size());
     while (!text.empty())
     {
-        auto const written = core::platform::platformWrite(output, text.data(), text.size());
+        // The handle may be shared, so it must not become non-blocking. Instead, write only as much as there
+        // is room for. Whatever else `poll` says, writing tells what is wrong.
+        auto entry = pollfd { .fd = output, .events = POLLOUT, .revents = 0 };
+        auto const ready = ::poll(&entry, 1, static_cast<int>(StopInterval.count()));
+        if (ready == 0 || (ready < 0 && errno == EINTR))
+        {
+            if (stop && stop())
+                return WriteResult::Stopped;
+            continue;
+        }
+
+        auto const written = core::platform::platformWrite(output, text.data(), std::min(chunk, text.size()));
         if (written >= 0)
-        {
             text.remove_prefix(static_cast<std::size_t>(written));
-            continue;
-        }
-        if (errno == EAGAIN)
-        {
-            // Whoever shares the output made it non-blocking.
-            auto entry = pollfd { .fd = output, .events = POLLOUT, .revents = 0 };
-            if (::poll(&entry, 1, -1) >= 0 || errno == EINTR)
-                continue;
-        }
-        if (errno == EINTR)
-            continue;
-        return errno == EPIPE ? WriteResult::Closed : WriteResult::Failed;
+        // Another writer may have been faster if somebody made the handle non-blocking.
+        else if (errno != EINTR && errno != EAGAIN)
+            return errno == EPIPE ? WriteResult::Closed : WriteResult::Failed;
     }
     return WriteResult::Complete;
 }

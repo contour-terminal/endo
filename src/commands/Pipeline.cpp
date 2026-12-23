@@ -30,6 +30,7 @@
 #include <platform/EnvironmentBlock.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/Streams.hpp>
 
 namespace endo::commands
 {
@@ -700,7 +701,7 @@ namespace
     void Run::feedInput(SharedStream const& writer)
     {
         // If nobody reads it, the rest is dropped.
-        std::ignore = writeUnlessStopped(writer->handle(), *_pipeline->input, _areStreamsStopping);
+        std::ignore = platform::writeAll(writer->handle(), *_pipeline->input, _areStreamsStopping);
     }
 
     void Run::readOutput(SharedStream const& reader)
@@ -760,13 +761,13 @@ namespace
                                      .output = stage.streams.output->handle(),
                                      .errors = stage.streams.errors->handle(),
                                      .terminal = std::move(terminal),
-                                     .stop = _isStopping,
-                                     .writeWait = WriteWait::UntilStopped };
-            auto const exitCode = stage.command->run(context, arguments);
+                                     .stop = _isStopping };
+            auto const exitCode = commands::runCommand(*stage.command, context, arguments);
 
             // A command that was told to stop can end with any error, since its reading or writing was cut
             // short.
-            if (context.wasWriteStopped || (_isStopping() && exitCode != 0))
+            if (context.written == platform::WriteResult::Stopped
+                || (_isStopping() && (exitCode != 0 || context.written == platform::WriteResult::Failed)))
             {
                 auto ending = failedWithCode(stage.name, StoppedExitCode);
                 ending.wasInterrupted = true;
