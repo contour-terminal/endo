@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,7 +43,7 @@ struct NameEntry
     std::optional<Target> target;     ///< What it refers to; none for a module.
     std::optional<Target> setter;     ///< What an assignment to it refers to, if that is something else.
     syntax::Visibility visibility {}; ///< Where it can be seen.
-    /// The members of a module, or the cases of a union; null for all others.
+    /// The members of a module, or the cases of a type, which can be none; null for all others.
     std::shared_ptr<NameTable> inside;
     /// The declaration of a type; null if it is not known, as for an imported one.
     syntax::TypeDecl const* declaration = nullptr;
@@ -54,6 +55,10 @@ enum class TypeUse : uint8_t
     TypeOnly, ///< It cannot, as `list` or a record.
     Callable, ///< It converts to that type: a number type, or a named type over a base.
 };
+
+/// @param entry A module or type.
+/// @return A text that is the same for each way to reach the same definition, and different for all others.
+[[nodiscard]] std::string definitionKey(NameEntry const& entry);
 
 /// @return Whether two meanings are the same definition, however each was reached.
 [[nodiscard]] bool isSameDefinition(NameEntry const& left, NameEntry const& right);
@@ -147,6 +152,8 @@ class NameTable
     std::string _path;
     std::string _origin;
     std::map<std::string, std::vector<NameEntry>, std::less<>> _entries;
+    /// The modules and types in `_entries`, by name and definitionKey(), since one name can have many.
+    std::set<std::pair<std::string, std::string>> _containers;
     NameCounts _later;
     bool _isUnknown = false;
 };

@@ -88,10 +88,15 @@ class NameLookup
     /// | 6 | 2 to 5 for each module around it, up to the file |
     /// | 7 | the built-in modules and unions |
     ///
-    /// The first candidate that has the member counts. One that lacks it, has it as a private name or defines
-    /// it further down is passed over; if none has it, the result is about the first that has it in this way,
-    /// or else about the first. The search ends at a module that could not be loaded. Within a module, a part
-    /// is looked for as a module first, then as a union.
+    /// The search ends at the first of 2 and 3 together, or of 4 and 5 together, that has a candidate. Only 7
+    /// is looked at behind it, if the candidates lack the member, have it as a private name or define it
+    /// further down. So a name never means something from another file because one's own does not fit. If 7
+    /// has no such member either, the result is about the first candidate that has it in this way, or else
+    /// about the first.
+    ///
+    /// A union is a candidate only for the name of a case, which starts with a capital letter. At a module
+    /// that could not be loaded the search ends. Within a module, a part is looked for as a module first,
+    /// then as a union.
     /// @param parts The name, split at its dots.
     /// @param kinds What the last part can stand for; the first of them that there is counts. If a value is
     ///              allowed, more parts can follow it: they are fields.

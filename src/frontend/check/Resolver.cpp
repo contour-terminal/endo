@@ -383,20 +383,20 @@ namespace
         {
             for (auto const& parameter: parameters)
             {
-                walkOwnType(parameter);
+                auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node);
+                walkOwnType(name == nullptr ? std::string_view {} : name->name, parameter.type);
                 bindLocals(*parameter.pattern);
             }
         }
 
         /// Visits the type of a parameter. Its conditions can use the name of the parameter in place of
         /// `self`.
-        void walkOwnType(syntax::Parameter const& parameter)
+        /// @param name The name; empty if it has none.
+        void walkOwnType(std::string_view name, syntax::TypePtr const& type)
         {
-            _locals.enter();
-            if (auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node))
-                _locals.bind(name->name, ConditionRef { name->name });
-            walk(parameter.type);
-            _locals.leave();
+            auto const outside = std::exchange(_parameter, name);
+            walk(type);
+            _parameter = outside;
         }
 
         void walkClauses(syntax::Clauses const& clauses)
@@ -671,9 +671,9 @@ namespace
             _locals.enter();
             for (auto const& parameter: function.parameters)
             {
+                walkOwnType(parameter.name, parameter.type);
                 if (!parameter.name.empty())
                     _locals.bind(parameter.name, ConditionRef { parameter.name });
-                walk(parameter.type);
             }
             walk(function.result);
             _locals.leave();
@@ -682,7 +682,13 @@ namespace
         void visit(syntax::TypeExpr const& /*type*/, syntax::ConditionedType const& type)
         {
             walk(type.base);
+            auto const parameter = std::exchange(_parameter, {});
+            _locals.enter();
+            if (!parameter.empty())
+                _locals.bind(parameter, ConditionRef { std::string { parameter } });
             walkCondition("self", *type.condition);
+            _locals.leave();
+            _parameter = parameter;
         }
 
         // }}}
@@ -1007,7 +1013,8 @@ namespace
         std::set<NameTable const*> _laterModules;    ///< The inline modules further down.
         /// The first definition of each name of a module.
         std::map<std::pair<NameTable const*, std::string_view>, Definition> _definitions;
-        uint32_t _localCount = 0; ///< The locals so far, in the current function or in `main`.
+        std::string_view _parameter; ///< The parameter whose type is visited; empty if there is none.
+        uint32_t _localCount = 0;    ///< The locals so far, in the current function or in `main`.
         NameReporter _reporter;
     };
 

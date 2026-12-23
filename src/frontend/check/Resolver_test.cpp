@@ -515,22 +515,23 @@ TEST_CASE("Resolver: the order in which a name with several parts is looked for"
         // 2: own module, before 3: own type.
         { "module T =\n    let a = 1\ntype T =\n    | One\nlet x = T.a\nlet y = T.One",
           "2:9 top 0, 5:5 top 1, 5:9 top 0, 6:5 top 2, 6:9 case :T.One" },
-        // 2 before 4: own before opened, and what one's own lacks comes from there.
+        // 2 before 4: own before opened.
         { "import A\nopen A\nmodule Size =\n    let own = 1\n    let a = 2\nlet x = Size.a",
           "4:9 top 0, 5:9 top 1, 6:5 top 2, 6:9 top 1" },
-        { "import A\nopen A\nmodule Size =\n    let own = 1\nlet x = Size.a",
-          "4:9 top 0, 5:5 top 1, 5:9 import A:Size.a" },
         // 3 before 4.
         { "import A\nopen A\ntype Size =\n    | X\nlet x = Size.X", "5:5 top 0, 5:9 case :Size.X" },
+        // A type can only have cases, so it does not hide the functions of an opened module.
+        { "import A\nopen A\ntype Size =\n    | X\nlet x = Size.a", "5:5 top 0, 5:9 import A:Size.a" },
+        { "import A\nopen A\ntype Size = { a: i64 }\nlet x = Size.a",
+          "3:18 type builtin:i64, 4:5 top 0, 4:9 import A:Size.a" },
         // 4: only those that have the member count.
         { "import A\nimport B\nimport C\nopen A\nopen B\nopen C\nlet x = Size.b\nlet y = Size.c",
           "7:5 top 0, 7:9 import B:Size.b, 8:5 top 1, 8:9 import C:Size.c" },
         // 5: the same with types.
         { "import A\nimport B\nopen A\nopen B\nlet x = Path.Away", "5:5 top 0, 5:9 case B:Path.Away" },
         // 6: the modules around an inline module.
-        { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let b = 1\n    let x = "
-          "Size.a",
-          "2:9 top 0, 5:13 top 1, 6:9 top 2, 6:13 top 0" },
+        { "module Size =\n    let a = 1\nmodule M =\n    let x = Size.a",
+          "2:9 top 0, 4:9 top 1, 4:13 top 0" },
         { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let a = 2\n    let x = "
           "Size.a",
           "2:9 top 0, 5:13 top 1, 6:9 top 2, 6:13 top 1" },
@@ -555,6 +556,25 @@ TEST_CASE("Resolver: the order in which a name with several parts is looked for"
         { "import A\nimport B\nopen A\nopen B\nlet x = Path.Here",
           "5:9 'Path' is in more than one opened module -> write A.Path or B.Path\n" },
         { "import Broken\nimport D\nopen Broken\nopen D\nlet x = In.gone", "" },
+        // What one's own module lacks, hides or defines later never comes from an opened one,
+        { "import A\nopen A\nmodule Size =\n    let own = 1\nlet x = Size.a",
+          "5:9 the module 'Size' has no 'a'\n" },
+        { "import A\nopen A\nmodule Size =\n    let private a = 1\nlet x = Size.a",
+          "5:9 'a' is private in the module 'Size'\n" },
+        { "import A\nopen A\nlet x = Size.a\nmodule Size =\n    let a = 1",
+          "3:9 'Size.a' is defined further down -> move its definition above this line\n" },
+        { "import A\nimport C\nopen A\nmodule M =\n    open C\n    let x = Size.a",
+          "6:13 the module 'C.Size' has no 'a'\n" },
+        { "import A\nopen A\ntype Path =\n    | Home\nlet x = Path.There",
+          "5:9 the type 'Path' has no case 'There'\n" },
+        { "import A\nopen A\ntype Path = { a: i64 }\nlet x = Path.There",
+          "4:9 the type 'Path' has no case 'There'\n" },
+        // nor from a module of the same name further out.
+        { "import C\nmodule Size =\n    let a = 1\nmodule M =\n    open C\n    let x = Size.a",
+          "6:13 the module 'C.Size' has no 'a'\n" },
+        { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let b = 1\n    let x = "
+          "Size.a",
+          "6:13 the module 'M.Size' has no 'a'\n" },
         // If no candidate fits, the message is about the first one that has something to say.
         { "module Option =\n    let private own = 1\nlet x = Option.own",
           "3:9 'own' is private in the module 'Option'\n" },
@@ -603,6 +623,11 @@ TEST_CASE("Resolver: a parameter in the condition of its own type", "[frontend][
           "2:27 local 0, 2:32 local 1" },
         { "let f = fun (i: i64 where i >= 0) -> i",
           "1:5 top 0, 1:14 local 0, 1:17 type builtin:i64, 1:27 condition i, 1:38 local 0" },
+        // A name inside the condition hides that of the parameter.
+        { "let g x = x\nlet f (i: i64 where g (fun (i: i64): (i64 where self > i) -> i)) = 1",
+          "1:5 top 0, 1:7 local 0, 1:11 local 0, 2:5 top 1, 2:8 local 1, 2:11 type builtin:i64, 2:21 top 0, "
+          "2:29 local 0, 2:32 type builtin:i64, 2:39 type builtin:i64, 2:49 condition self, 2:56 local 0, "
+          "2:62 local 0" },
         { "let g (h: (i: i64 where i >= 0) -> i64) = h",
           "1:5 top 0, 1:8 local 0, 1:15 type builtin:i64, 1:25 condition i, 1:36 type builtin:i64, 1:43 "
           "local 0" },
@@ -622,6 +647,11 @@ TEST_CASE("Resolver: a name as a value argument of a type", "[frontend][resolver
           "3:29 local 0" },
         { "let f (v: Vec<i64, size>) = 1",
           "3:5 top 1, 3:8 local 0, 3:11 type :Vec, 3:15 type builtin:i64, 3:20 top 0" },
+        // The own name of a parameter is known in the conditions of its type only.
+        { "let f (size: Vec<i64, size>) = size",
+          "3:5 top 1, 3:8 local 0, 3:14 type :Vec, 3:18 type builtin:i64, 3:23 top 0, 3:32 local 0" },
+        { "let f (size: Vec<(i64 where size > 0), size>) = 1",
+          "3:19 type builtin:i64, 3:29 condition size, 3:40 top 0" },
         // The place in the declaration decides, also if there is a type of that name.
         { "type size = { a: i64 }\nlet f (v: Vec<size, size>) = 1",
           "3:18 type builtin:i64, 4:5 top 1, 4:8 local 0, 4:11 type :Vec, 4:15 type :size, 4:21 top 0" },
@@ -844,6 +874,21 @@ TEST_CASE("Resolver: a large module is opened in many places in time", "[fronten
         return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
     };
     constexpr auto Count = std::size_t { 1'000 };
+    auto const once = timeFor(Count);
+    CHECK(timeFor(4 * Count) < (8 * once) + 0.5);
+}
+
+TEST_CASE("Resolver: many opened modules have a module of the same name", "[frontend][resolver]")
+{
+    auto const timeFor = [](std::size_t count) {
+        auto const source =
+            repeated("module M{0} =\n    module In =\n        let a{0} = 1\nopen M{0}\n", count)
+            + "println In.a0\n";
+        auto const start = std::chrono::steady_clock::now();
+        CHECK(errorsIn(source).empty());
+        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+    };
+    constexpr auto Count = std::size_t { 3'000 };
     auto const once = timeFor(Count);
     CHECK(timeFor(4 * Count) < (8 * once) + 0.5);
 }

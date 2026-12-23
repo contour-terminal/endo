@@ -3,11 +3,14 @@
 #include <array>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include <frontend/check/NameLookup.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 
 namespace endo::frontend
 {
@@ -111,16 +114,14 @@ std::vector<NameEntry const*> NameLookup::openedHeads(Frame const& frame,
                                                       NameKind kind)
 {
     auto heads = std::vector<NameEntry const*> {};
+    auto known = std::set<std::string> {};
     auto const addFrom = [&](NameTable const& table) {
         auto const found = table.all().find(name);
         if (found == table.all().end())
             return;
         for (auto const& entry: found->second)
         {
-            auto const isKnown = [&](NameEntry const* other) {
-                return isSameDefinition(*other, entry);
-            };
-            if (entry.kind == kind && std::ranges::none_of(heads, isKnown))
+            if (entry.kind == kind && known.insert(definitionKey(entry)).second)
                 heads.push_back(&entry);
         }
     };
@@ -224,23 +225,40 @@ Lookup NameLookup::find(std::span<std::string_view const> parts, std::span<NameK
             value.result != LookupResult::Missing && value.result != LookupResult::Lost)
             return value;
 
+    // Only a case can be meant to be in a union.
+    auto const isCase = parts.size() == 2 && std::ranges::contains(kinds, NameKind::Case)
+                        && syntax::isCapitalized(parts.back());
     auto failure = std::optional<Lookup> {};
-    auto const tryOwn = [&](NameTable const& table, NameKind kind) {
-        auto const* const head = table.find(name, { &kind, 1 }, Audience::Module).entry;
-        return findBelowOne({ &head, head == nullptr ? 0U : 1U }, parts, kinds, failure);
+    auto hasCandidate = false;
+    auto const search = [&](auto const& headsOf) -> std::optional<Lookup> {
+        for (auto const kind: Containers)
+        {
+            auto const heads = headsOf(kind);
+            if (auto found = findBelowOne(heads, parts, kinds, failure))
+                return found;
+            hasCandidate = hasCandidate || (!heads.empty() && (kind == NameKind::Module || isCase));
+        }
+        return std::nullopt;
+    };
+    auto const headsIn = [&](NameTable const& table) {
+        return [&](NameKind kind) {
+            auto const* const head = table.find(name, { &kind, 1 }, Audience::Module).entry;
+            return head == nullptr ? std::vector<NameEntry const*> {} : std::vector { head };
+        };
     };
     for (auto const& frame: _frames | std::views::reverse)
     {
-        for (auto const kind: Containers)
-            if (auto const found = tryOwn(*frame.own, kind))
-                return *found;
-        for (auto const kind: Containers)
-            if (auto const found = findBelowOne(openedHeads(frame, name, kind), parts, kinds, failure))
-                return *found;
-    }
-    for (auto const kind: Containers)
-        if (auto const found = tryOwn(_builtins, kind))
+        if (auto const found = search(headsIn(*frame.own)))
             return *found;
+        if (hasCandidate)
+            break;
+        if (auto const found = search([&](NameKind kind) { return openedHeads(frame, name, kind); }))
+            return *found;
+        if (hasCandidate)
+            break;
+    }
+    if (auto const found = search(headsIn(_builtins)))
+        return *found;
     return failure ? *failure : findFirst(name, Modules);
 }
 
@@ -256,8 +274,6 @@ std::optional<Lookup> NameLookup::findBelowOne(std::span<NameEntry const* const>
     auto const* resultHead = static_cast<NameEntry const*>(nullptr);
     for (auto const* const head: heads)
     {
-        if (!head->inside)
-            continue;
         auto const found = findBelow(*head, parts, kinds);
         if (found.result == LookupResult::Lost)
             return found;

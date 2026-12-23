@@ -76,6 +76,14 @@ TypeUse useOf(syntax::TypeDecl const* declaration)
     return isAlias ? TypeUse::Callable : TypeUse::TypeOnly;
 }
 
+std::string definitionKey(NameEntry const& entry)
+{
+    if (entry.kind == NameKind::Module)
+        return std::format("module {}", entry.inside->origin());
+    auto const& type = std::get<TypeRef>(*entry.target);
+    return std::format("type {} {}", type.module, type.name);
+}
+
 bool isSameDefinition(NameEntry const& left, NameEntry const& right)
 {
     if (left.kind != right.kind || left.target != right.target || left.setter != right.setter)
@@ -96,15 +104,20 @@ void NameTable::add(std::string_view name, NameEntry entry)
     auto& entries = found->second;
     if (entry.path.empty())
         entry.path = pathOf(name);
-    // Two values or cases are enough to know that the name is ambiguous, so one that thousands have costs no
-    // time. Of modules and types all are needed, since only those with the right member count.
-    auto const isContainer = entry.kind == NameKind::Module || entry.kind == NameKind::Type;
+    // All modules and types are needed, since only those with the right member count.
+    if (entry.kind == NameKind::Module || entry.kind == NameKind::Type)
+    {
+        if (_containers.emplace(name, definitionKey(entry)).second)
+            entries.push_back(std::move(entry));
+        return;
+    }
+    // Two others are enough to know that the name is ambiguous, so one that thousands have costs no time.
     auto others = std::size_t { 0 };
     for (auto const& other: entries)
     {
         if (other.kind != entry.kind || other.visibility != entry.visibility)
             continue;
-        if (isSameDefinition(other, entry) || (++others == 2 && !isContainer))
+        if (isSameDefinition(other, entry) || ++others == 2)
             return;
     }
     entries.push_back(std::move(entry));
@@ -148,7 +161,7 @@ void NameTable::addType(std::string_view name,
                         TypeUse use,
                         syntax::TypeDecl const* declaration)
 {
-    auto inside = cases.empty() ? nullptr : std::make_shared<NameTable>(pathOf(name));
+    auto inside = std::make_shared<NameTable>(pathOf(name));
     for (auto const& item: cases)
     {
         auto const target = CaseRef { .type = type, .name = item };
