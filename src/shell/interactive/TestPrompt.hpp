@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <shell/ShellIntegration.hpp>
 #include <shell/TTY.hpp>
 #include <shell/engine/ProcessHost.hpp>
 #include <shell/interactive/PromptSession.hpp>
@@ -22,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -47,14 +49,66 @@ class PromptVariables
     core::platform::testing::TestProcessEnvironment all;
 };
 
+/// Gives this process another home as long as it exists. The history takes its file from there and not from
+/// the variables of the session, and writes it after each line: without this, tests would replace that of the
+/// user.
+class ProcessHome
+{
+  public:
+    /// @param home The home directory.
+    explicit ProcessHome(std::filesystem::path const& home)
+    {
+        for (auto const* const name: { "HOME", "LOCALAPPDATA" })
+        {
+            auto const* const value = std::getenv(name);
+            _before.emplace_back(name,
+                                 value != nullptr ? std::optional<std::string> { value } : std::nullopt);
+            set(name, home.string());
+        }
+    }
+
+    ~ProcessHome()
+    {
+        for (auto const& [name, value]: _before)
+            set(name, value);
+    }
+
+    ProcessHome(ProcessHome const&) = delete;
+    ProcessHome(ProcessHome&&) = delete;
+    ProcessHome& operator=(ProcessHome const&) = delete;
+    ProcessHome& operator=(ProcessHome&&) = delete;
+
+  private:
+    /// @param value Its value; nothing to unset it.
+    static void set(char const* name, std::optional<std::string> const& value)
+    {
+#if defined(_WIN32)
+        // An empty value unsets it.
+        _putenv_s(name, value.value_or("").c_str());
+#else
+        if (value)
+            ::setenv(name, value->c_str(), 1);
+        else
+            ::unsetenv(name);
+#endif
+    }
+
+    std::vector<std::pair<char const*, std::optional<std::string>>> _before;
+};
+
 /// A session of the prompt, with real files and programs. There can only be one at a time.
 class TestPrompt
 {
   public:
     TestPrompt()
     {
-        auto created =
-            PromptSession::create({ .tty = tty, .variables = env, .workingDirectory = workingDirectory });
+        auto created = PromptSession::create({ .tty = tty,
+                                               .variables = env,
+                                               .workingDirectory = workingDirectory,
+                                               .integration = integration,
+                                               .places = {},
+                                               .trustFolder = home / ".trust",
+                                               .moduleFolders = {} });
         INFO((created ? std::string {} : created.error()));
         REQUIRE(created.has_value());
         session = *std::move(created);
@@ -64,6 +118,8 @@ class TestPrompt
     /// Runs a line, or several that belong together. After `exit` the session can still be used.
     TestPrompt& operator()(std::string const& line)
     {
+        // As the loop does before each line: hands over the size of the window and the settings.
+        std::ignore = session->look();
         last = session->run(line);
         exitCode = last.outcome.status;
         return *this;
@@ -90,11 +146,16 @@ class TestPrompt
     }
 
     core::testing::ScopedTempDir home { "endo_prompt" };
+    ProcessHome processHome { home.path() }; ///< Has to be there before the session.
     TestPTY tty;
     PromptVariables variables { home.path() };
     core::platform::testing::TestProcessEnvironment& env = variables.all;
     core::platform::testing::TestWorkingDirectory workingDirectory { home.path().generic_string() };
+    ShellIntegration integration { tty, env, ShellIntegration::Identity {}, [] {
+                                      return std::uint64_t { 1 };
+                                  } };
     engine::InterruptCatcher catcher { engine::IgnoredInterrupt::IsCaught };
+    engine::HangUpCatcher hangUpCatcher;
     std::unique_ptr<PromptSession> session; ///< Never null.
     LineResult last;                        ///< What became of the last line.
     int exitCode = -1;                      ///< Of the last line.
