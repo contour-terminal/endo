@@ -1,0 +1,1 @@
+env_block_cleared: the program ignores the result of the command, so its error is not printed

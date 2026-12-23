@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: IR generation succeeds for piped exec
+# expect: hello
 # mode: check
 # only-on: posix
 

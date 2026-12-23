@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find -name matches a file deep in the tree via the streaming walk
-# expect: /test/sub/b.txt
+# expect: ./sub/b.txt
 # mode: check
 
 # aux-file: a.txt
@@ -11,4 +11,4 @@ beta
 # main-file:
 uses console, process, fs.read
 
-& find /test -name b.txt
+& find . -name b.txt

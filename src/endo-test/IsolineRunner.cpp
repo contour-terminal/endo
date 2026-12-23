@@ -375,6 +375,8 @@ namespace
         for (auto const* const name: { "PATH", "SystemRoot" })
             if (auto const* const value = std::getenv(name))
                 variables.emplace(name, value);
+        // The program that prints a variable as a program that a test starts gets it.
+        variables.emplace("ENDO_TEST_PRINTENV", ENDO_TEST_PRINTENV_PATH);
 
         auto home =
             test.mockSystem ? std::string { MockSystem::Folder } : frontend::pathForMessage(workspace.home);

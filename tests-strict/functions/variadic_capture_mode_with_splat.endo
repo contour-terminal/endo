@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: let binding = expression context → capture mode, with splat to trigger dynamic cmd path
+# description: A function whose last line is a command prints its output and gives a result, also with a splat
 # expect: test a
+# expect: Ok ()
 # mode: check
 
 uses console

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find -type d lists the search root and nested directories
-# expect: /test
-# expect: /test/sub
+# expect: .
+# expect: ./sub
 # mode: check
 
 # aux-file: a.txt
@@ -12,4 +12,4 @@ beta
 # main-file:
 uses console, process, fs.read
 
-& find /test -type d
+& find . -type d
