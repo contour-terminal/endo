@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
@@ -47,6 +48,14 @@ BareForm bareFormOf(typedtree::Type const& type)
     auto const* const row =
         std::ranges::find_if(BareForms, [&](BareFormRow const& each) { return each.isOfForm(type); });
     return row == BareForms.end() ? BareForm::Other : row->form;
+}
+
+std::string missingArgumentMessage(syntax::Expr const& value, std::string_view type)
+{
+    auto const* const name = std::get_if<syntax::Name>(&value.node);
+    return std::format("{} needs an argument: {}",
+                       name == nullptr ? std::string { "this function" } : std::format("'{}'", name->name),
+                       type);
 }
 
 ExprId Lowerer::failure(SourceRange range)

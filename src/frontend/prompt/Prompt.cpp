@@ -110,6 +110,15 @@ namespace
         return result;
     }
 
+    /// @param checked A part that has a tree.
+    /// @return Whether the names in scope can be others when it has run. The definition of a function that
+    ///         changes them does not do that itself.
+    [[nodiscard]] bool canChangeNames(CheckedPart const& checked)
+    {
+        return checked.uses.nameChange == syntax::NameChange::Possible
+               && !checked.tree->main().statements.empty();
+    }
+
     /// What the syntax of a line says about its end.
     enum class LineEnd : uint8_t
     {
@@ -166,7 +175,8 @@ namespace
             // No tree that runs has such a name.
             auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
                                                .role = read.part->role,
-                                               .deciding = read.part->deciding };
+                                               .deciding = read.part->deciding,
+                                               .nameChange = read.part->nameChange };
             auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
             if (result.status == InputStatus::Empty)
                 result.status = InputStatus::Ready;
@@ -176,10 +186,9 @@ namespace
                 if (!checked.tree)
                     result.status = InputStatus::Faulty;
             }
-            isSyntaxOnly =
-                isSyntaxOnly || !checked.tree || read.part->nameChange == syntax::NameChange::Possible;
-            std::ignore =
-                scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
+            isSyntaxOnly = isSyntaxOnly || !checked.tree || canChangeNames(checked);
+            std::ignore = scope.define(
+                checked.interface, namesOfValues(*checked.interface), std::move(checked.uses), Layer::Prompt);
         }
         return result;
     }
@@ -363,7 +372,8 @@ namespace
 
                 auto const session = SessionPart { .session = _memory->newSession(),
                                                    .role = read.part->role,
-                                                   .deciding = read.part->deciding };
+                                                   .deciding = read.part->deciding,
+                                                   .nameChange = read.part->nameChange };
                 auto checked = checkPart(std::move(read.part->file),
                                          _source->text,
                                          session,

@@ -7,6 +7,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -155,19 +156,24 @@ namespace
         }
     }
 
+    /// @param name A value whose definition did not run.
+    [[nodiscard]] std::string noValueMessage(std::string_view name)
+    {
+        return std::format("'{}' has no value, since the command that defines it did not run", name);
+    }
+
     /// @param target What a name refers to.
     /// @return The error if that did not run; empty otherwise.
     [[nodiscard]] std::string whyNotRun(Target const& target)
     {
-        constexpr auto Reason = std::string_view { "since the command that defines it did not run" };
         auto const ofType = [&](TypeRef const& type, std::string_view name) {
-            return didNotRun(type.module) ? std::format("'{}' is not defined, {}", name, Reason)
-                                          : std::string {};
+            return didNotRun(type.module)
+                       ? std::format("'{}' is not defined, since the command that defines it did not run",
+                                     name)
+                       : std::string {};
         };
         if (auto const* const value = std::get_if<ImportRef>(&target))
-            return didNotRun(value->module)
-                       ? std::format("'{}' has no value, {}", writtenName(value->name), Reason)
-                       : std::string {};
+            return didNotRun(value->module) ? noValueMessage(writtenName(value->name)) : std::string {};
         if (auto const* const item = std::get_if<CaseRef>(&target))
             return ofType(item->type, item->name);
         if (auto const* const type = std::get_if<TypeRef>(&target))
@@ -177,15 +183,33 @@ namespace
         return {};
     }
 
+    /// @return The name of the variable that the parser has read as `$NAME`; empty if it is something else.
+    [[nodiscard]] std::string_view variableIn(syntax::Expr const& expr)
+    {
+        auto const* const call = std::get_if<syntax::Call>(&expr.node);
+        auto const* const callee =
+            call == nullptr ? nullptr : std::get_if<syntax::BuiltinName>(&call->callee->node);
+        if (callee == nullptr || callee->name != "env" || call->arguments.size() != 1)
+            return {};
+        auto const* const name = std::get_if<syntax::StringLit>(&call->arguments.front()->node);
+        return name == nullptr ? std::string_view {} : name->value;
+    }
+
     /// Reports each name that an earlier part of the line should have defined, but did not. An older
     /// definition never steps in.
-    void checkNotRun(ResolvedFile const& names, Diagnostics& diagnostics)
+    void checkNotRun(ResolvedFile const& names, PromptScope const& scope, Diagnostics& diagnostics)
     {
         auto const visit = [&](this auto const& self, auto const& node) -> void {
             if constexpr (requires { names.targets.find(node.id); })
                 if (auto const target = names.targets.find(node.id); target != names.targets.end())
                     if (auto message = whyNotRun(target->second); !message.empty())
                         diagnostics.error(node.range, std::move(message));
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Expr>)
+                // The tree of a word that is only `$NAME` has it twice.
+                if (auto const name = variableIn(node);
+                    !name.empty() && scope.isMissing(name)
+                    && !std::ranges::contains(diagnostics.all(), node.range, &Diagnostic::range))
+                    diagnostics.error(node.range, noValueMessage(name));
             syntax::forEachChild(node, self);
         };
         for (auto const& statement: names.file.statements)
@@ -208,7 +232,7 @@ CheckedPart checkPart(syntax::File file,
         std::move(file), typedtree::FileKind::Session, catalogue, imported, diagnostics, &scope.table());
     auto result = CheckedPart {};
     auto notRun = Diagnostics { names.file.name };
-    checkNotRun(names, notRun);
+    checkNotRun(names, scope, notRun);
     if (notRun.hasErrors())
     {
         result.interface = std::make_shared<ModuleInterface const>(interfaceOf(names, part.session));
@@ -243,6 +267,7 @@ CheckedPart checkPart(syntax::File file,
                 needed.insert(*session);
     result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed));
     result.uses = usesOf(*result.tree);
+    result.uses.nameChange = std::max(part.nameChange, scope.nameChangeOf(*result.tree));
     return result;
 }
 

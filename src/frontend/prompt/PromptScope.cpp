@@ -367,6 +367,8 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
                                                     Layer layer)
 {
     _used.merge(uses.imports);
+    if (uses.nameChange == syntax::NameChange::Possible)
+        _nameChangers.insert(session->name);
     for (auto const& name: uses.kept)
         _used.insert({ .session = session->name, .name = name });
 
@@ -469,6 +471,25 @@ ModuleExports PromptScope::exportsFor(ResolvedFile const& file) const
             if (needed.contains(meaning.session->name))
                 exports.emplace(meaning.session->name, meaning.session);
     return exports;
+}
+
+bool PromptScope::isMissing(std::string_view name) const
+{
+    auto const known = _meanings.find(name);
+    return known != _meanings.end()
+           && std::ranges::any_of(visibleOf(known->second), [](Meaning const* meaning) {
+                  return meaning->entry.kind == NameKind::Value && didNotRun(meaning->session->name);
+              });
+}
+
+syntax::NameChange PromptScope::nameChangeOf(typedtree::Tree const& tree) const
+{
+    auto const isChanger = [&](typedtree::UsedFunction const& used) {
+        auto const* const import = std::get_if<typedtree::ImportRef>(&used.target);
+        return import != nullptr && _nameChangers.contains(import->module);
+    };
+    return std::ranges::any_of(tree.usedFunctions(), isChanger) ? syntax::NameChange::Possible
+                                                                : syntax::NameChange::None;
 }
 
 PromptScope::ShownTypes PromptScope::shownTypes() const
