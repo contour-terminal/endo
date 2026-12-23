@@ -321,8 +321,8 @@ struct PromptPart
     std::vector<Diagnostic> notices;      ///< To show before it runs, such as where a module was found.
 };
 
-/// A place between two characters of an input, such as that of the cursor. Counted like a SourceRange.
-struct SourcePosition { uint32_t line = 1; uint32_t column = 1; };
+// SourcePosition, a place between two characters such as that of the cursor, comes from
+// <frontend/SourcePosition.hpp>.
 
 /// A definition that nothing can reach any more. The engine drops its value.
 struct ReleasedDefinition

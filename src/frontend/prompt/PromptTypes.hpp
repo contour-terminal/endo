@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <typedtree/Tree.hpp>
 
 /// What the headers of the prompt's front end share. See docs/internals/prompt.md.
@@ -107,13 +108,6 @@ struct LeftOutStatement
 {
     SourceRange range;
     LeftOutReason reason {};
-};
-
-/// A place between two characters of an input, such as that of the cursor. Counted like a SourceRange.
-struct SourcePosition
-{
-    uint32_t line = 1;   ///< The line, from 1.
-    uint32_t column = 1; ///< The column of the character behind the place, from 1, in Unicode characters.
 };
 
 /// The text of an earlier input.

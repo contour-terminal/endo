@@ -4,6 +4,8 @@
 add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
+    SourcePosition.hpp
+    SourcePosition.cpp
     Utf8.hpp
     catalogue/BuiltinCommands.hpp
     catalogue/Catalogue.hpp
@@ -199,6 +201,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        SourcePosition_test.cpp
         catalogue/Catalogue_test.cpp
         check/Checker_test.cpp
         check/ClosestName_test.cpp
