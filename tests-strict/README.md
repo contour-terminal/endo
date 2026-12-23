@@ -31,6 +31,8 @@ files, so `endo format` skips the folder in CI.
 - Declare the effects of the top-level code with `uses`.
 - A test is a script. With `# session-file: init`, `directory-config` or `completer` it counts as a file of the
   user's session, which can use the properties of the shell.
+- The files in `docs/` are the samples of the pages in `docs/strict/language/`, which show everything behind the
+  directives. Change both together. A line with `# =>` there repeats an `# expect:` line.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
   exceptions. A test runs in an empty folder of its own, where it can write files.

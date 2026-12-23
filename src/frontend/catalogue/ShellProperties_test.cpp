@@ -177,6 +177,14 @@ TEST_CASE("Shell properties: what init.endo can do with them", "[frontend][promp
     CHECK(reportedIn(source).empty());
 }
 
+TEST_CASE("Shell properties: a program cannot use what is meant for the prompt itself",
+          "[frontend][prompt][properties]")
+{
+    auto const name = GENERATE(as<std::string> {}, "words", "lastExitCode", "get", "set", "setFunction");
+    CAPTURE(name);
+    CHECK_FALSE(reportedIn("let x = Prompt." + name).empty());
+}
+
 TEST_CASE("Shell properties: mistakes", "[frontend][prompt][properties]")
 {
     auto const mistake = GENERATE(from_range(std::to_array<Mistake>({

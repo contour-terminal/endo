@@ -187,6 +187,10 @@ add_library(endo-shell STATIC
     FormatCommand.hpp
     FormatCommand.cpp
 
+    # Check of programs in the strict language
+    CheckCommand.hpp
+    CheckCommand.cpp
+
     # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
     CompileCommand.hpp
     CompileCommand.cpp
@@ -306,6 +310,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-shell
         test_main.cpp
         Shell_test.cpp
+        CheckCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp

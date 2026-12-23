@@ -23,6 +23,8 @@
 namespace endo::frontend::syntax
 {
 
+struct ShellWordContext;
+
 /// Reads a file. Always returns what could be parsed; problems are in `diagnostics`, and an ErrorExpr
 /// or its like stands where something could not be read.
 /// @param source The text of the file.
@@ -555,6 +557,7 @@ class Parser
     [[nodiscard]] bool isFollowedBy(Follower follower);
     void inspectStatementStart();
     [[nodiscard]] bool startsWithCommand() const noexcept;
+    [[nodiscard]] bool failBareText();
     [[nodiscard]] Identifier parseModuleName(std::string_view statement);
     void failOtherStatement(Stmt const& statement);
     void failNoDefinition(SourceRange range);
@@ -592,8 +595,11 @@ class Parser
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
     [[nodiscard]] bool failForeignPart(CommandPart part, SourceRange const& start);
+    [[nodiscard]] ShellWordContext wordContext(CommandPart part) const noexcept;
+    [[nodiscard]] static std::string textHint(std::string_view function, std::string_view text);
+    [[nodiscard]] std::string addressHint() const;
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
-    void checkComment();
+    void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void checkProgramName();
@@ -693,6 +699,7 @@ class Parser
     std::string _fileName;
     Diagnostics& _diagnostics;
     SyntaxToken _end;                                ///< What peek() returns after an error.
+    std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.
     std::optional<SourceRange> _lastError;           ///< Where the last error was reported.

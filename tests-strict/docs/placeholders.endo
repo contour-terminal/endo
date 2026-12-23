@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The short form of a function with one parameter
+# expect: ["Alice"]
+# expect: 9.0
+# expect:
+# mode: check
+
+uses console
+
+type Person = { name: str; age: i64 }
+
+let people = [{ name = "Alice"; age = 30 }; { name = "Bob"; age = 12 }]
+
+println (people |> filter (_.age >= 18) |> map _.name)
+# => ["Alice"]
+
+let square: f64 -> f64 = _ * _
+
+println (square 3.0)
+# => 9.0

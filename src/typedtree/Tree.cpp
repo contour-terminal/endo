@@ -119,18 +119,8 @@ bool isPromptBuiltin(std::string_view builtin) noexcept
 
 bool isPromptCommand(std::string_view command) noexcept
 {
-    constexpr auto Commands = std::to_array<std::string_view>({ ".",
-                                                                "bg",
-                                                                "bind",
-                                                                "dirconfig",
-                                                                "fg",
-                                                                "history",
-                                                                "jobs",
-                                                                "set-user-var",
-                                                                "source",
-                                                                "source-env",
-                                                                "unset",
-                                                                "wait" });
+    constexpr auto Commands = std::to_array<std::string_view>(
+        { ".", "bg", "bind", "dirconfig", "fg", "history", "jobs", "source", "source-env", "unset", "wait" });
     return std::ranges::contains(Commands, command);
 }
 

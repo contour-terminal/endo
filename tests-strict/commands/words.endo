@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Words, values, lists and braces become the arguments of a command
+# expect: a b-c 1 true x y
+# expect: f1 f2 a08 a09 a10 c b a
+# expect: v1 v2 *.txt {a,b}
+# mode: check
+
+uses process, console
+
+let xs = ["x"; "y"]
+let v = "v"
+& echo "a b"-$"{"c"}" (1) (true) ...xs
+& echo f{1,2} a{08..10} {c..a}
+& echo $"{v}"{1,2} '*.txt' "{a,b}"

@@ -449,6 +449,59 @@ TEST_CASE("Lowering: an exported value of any type is a text in the environment"
     });
 }
 
+TEST_CASE("Lowering: an assignment to an exported variable changes the environment")
+{
+    constexpr auto Assignment = std::string_view {
+        R"((block (cleanup) (assign (topLevel 0) (int 7)) (callDirect (builtin "Env.set") )"
+    };
+    constexpr auto AsText = std::string_view {
+        R"((typeArgs) (string "X") (callDirect (builtin "toText") (typeArgs 0) (topLevel 0 (typeArgs)))))"
+    };
+
+    struct Row
+    {
+        std::string_view source;
+        bool isTail; ///< Whether nothing remains to be done in a function behind the assignment.
+    };
+
+    auto const rows = std::to_array<Row>({
+        { .source = "X <- 7", .isTail = false },
+        { .source = "let f () = X <- 7", .isTail = true },
+        { .source = "let f () =\n    X <- 7\n    1", .isTail = false },
+        { .source = "let f = fun (n: i64) -> X <- 7", .isTail = true },
+        { .source = "for i in 1..3 do\n    X <- 7", .isTail = false },
+        { .source = "while X < 3 do\n    X <- 7", .isTail = false },
+        { .source = "if X > 3 then X <- 7", .isTail = false },
+        { .source = "match X with\n| 1 -> X <- 7\n| _ -> ()", .isTail = false },
+        { .source = "let f (g: unit -> unit) = g ()\nf (fun () -> X <- 7)", .isTail = true },
+        { .source = "try\n    println 1\nfinally X <- 7", .isTail = false },
+    });
+    for (auto const& [source, isTail]: rows)
+    {
+        CAPTURE(source);
+        auto const shape = shapeOf(std::format("let export mut X = 1\n{}", source));
+        CAPTURE(shape);
+        CHECK(shape.contains(std::format("{}{}{}", Assignment, isTail ? "tail " : "", AsText)));
+    }
+
+    checkSamples({
+        // The value is computed first, and a text stays as it is.
+        { .source = "let export mut X = \"a\"\nlet next () = \"b\"\nX <- next ()",
+          .parts = { R"((block (cleanup) (assign (topLevel 0) (callDirect (topLevel 1) (typeArgs) (unit))) )"
+                     R"((callDirect (builtin "Env.set") (typeArgs) (string "X") (topLevel 0 (typeArgs)))))" } },
+        // Other files and programs know it without its module.
+        { .source = "module M =\n    let export mut X = \"a\"\n    let f () =\n        X <- \"b\"\n        1",
+          .parts = { R"((assign (topLevel 0) (string "b")) (callDirect (builtin "Env.set") (typeArgs) (string "X") )" } },
+        { .source = "module M =\n    let export mut X = \"a\"\nM.X <- \"b\"",
+          .parts = { R"((assign (topLevel 0) (string "b")) (callDirect (builtin "Env.set") (typeArgs) (string "X") )" } },
+        // Any other variable is only assigned.
+        { .source = "let mut x = 1\nx <- 2",
+          .parts = { "(initTopLevel 0 (int 1)) (assign (topLevel 0) (int 2)))" } },
+        { .source = "let export mut X = 1\nlet f () =\n    let mut X = 2\n    X <- 3\n    X",
+          .parts = { "(assign (local 1) (int 3)) (local 1)" } },
+    });
+}
+
 TEST_CASE("Lowering: a sample without parts checks nothing")
 {
     CHECK_FALSE(missingParts({ { .source = "let x = 1", .parts = {} } }).empty());
