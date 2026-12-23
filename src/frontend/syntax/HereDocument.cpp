@@ -155,6 +155,17 @@ std::string withoutHereTexts(std::string_view source,
     return result;
 }
 
+std::optional<std::size_t> hereTextsLength(std::string_view below, std::span<HereDelimiter const> delimiters)
+{
+    auto const lines = linesOf(below);
+    auto next = std::size_t { 0 };
+    for (auto const& delimiter: delimiters)
+        next = lineBehindHereText(lines, next, delimiter);
+    if (next >= lines.size())
+        return std::nullopt;
+    return static_cast<std::size_t>(lines[next].data() - below.data());
+}
+
 std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)
 {
     auto delimiters = std::vector<HereDelimiter> {};

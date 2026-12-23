@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -158,16 +159,53 @@ bool startsWithString(std::string_view text) noexcept
     return text.starts_with('"') || text.starts_with('\'') || text.starts_with("$\"");
 }
 
+namespace
+{
+    /// Reads `<<<`, or `<<` or `<<-` with the end word behind it, which is added to the delimiters.
+    /// @return How many bytes it takes.
+    [[nodiscard]] std::size_t hereOperatorLength(std::string_view text,
+                                                 std::vector<HereDelimiter>& delimiters)
+    {
+        if (text.starts_with("<<<"))
+            return 3;
+        auto const tabs = text.starts_with("<<-") ? TabHandling::Remove : TabHandling::Keep;
+        auto const operation = std::size_t { tabs == TabHandling::Remove ? 3U : 2U };
+        auto const word = std::min(text.find_first_not_of(" \t", operation), text.size());
+        auto const rest = text.substr(word);
+        auto delimiter = readHereDelimiter(rest.substr(0, rest.find('\n')), tabs);
+        if (!delimiter)
+            return operation;
+        delimiters.push_back(std::move(delimiter->first));
+        return word + delimiter->second;
+    }
+} // namespace
+
 std::optional<std::size_t> quotedLength(std::string_view text)
 {
     constexpr auto Substitution = std::string_view { "$(" };
     // What closes the strings and parentheses that are open.
     auto closers = std::string { '"' };
     auto position = std::size_t { 0 };
+    // Of the here-documents of the line in a `$(…)`: their lines are text, whatever stands in them.
+    auto delimiters = std::vector<HereDelimiter> {};
     while (position < text.size())
     {
         auto const character = text[position];
         auto const closer = closers.back();
+        if (character == '\n' && !delimiters.empty())
+        {
+            auto const length = hereTextsLength(text.substr(position + 1), delimiters);
+            if (!length)
+                return std::nullopt;
+            delimiters.clear();
+            position += 1 + *length;
+            continue;
+        }
+        if (closer == ')' && text.substr(position).starts_with("<<"))
+        {
+            position += hereOperatorLength(text.substr(position), delimiters);
+            continue;
+        }
         if (character == closer)
         {
             closers.pop_back();

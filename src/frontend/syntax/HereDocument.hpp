@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,6 +77,13 @@ struct SourceLine
 /// @param source A typed input.
 /// @return Its last line that is no line of a here-document.
 [[nodiscard]] SourceLine lastLineOfCode(std::string_view source);
+
+/// @param below The source behind the line that starts the here-documents.
+/// @param delimiters Theirs, in order; not empty.
+/// @return How many bytes their lines take, up to and including the line break behind the last end word;
+///         nothing if nothing follows that word.
+[[nodiscard]] std::optional<std::size_t> hereTextsLength(std::string_view below,
+                                                         std::span<HereDelimiter const> delimiters);
 
 /// The delimiters of the here-documents that a line starts, to pass over their lines before the line is
 /// read.
