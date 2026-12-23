@@ -66,6 +66,7 @@ namespace
         { .name = "TimeSpan.fromMilliseconds", .home = InPlace, .import = {}, .marks = {} },
         { .name = "TimeSpan.fromMinutes", .home = InPlace, .import = {}, .marks = OverflowMark },
         { .name = "TimeSpan.fromSeconds", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "abs", .home = InPlace, .import = {}, .marks = OverflowMark },
         { .name = "append", .home = InPlace, .import = {}, .marks = {} },
         { .name = "args", .home = Host, .import = {}, .marks = {} },
         { .name = "byte_length", .home = InPlace, .import = {}, .marks = {} },

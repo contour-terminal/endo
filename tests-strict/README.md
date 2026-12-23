@@ -73,8 +73,8 @@ every feature, and some features appear more than once. Some files combine sever
   such as an empty list; `lists/list_groupBy_pipeline` has one now too;
 - `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`;
 - `lists/list_fold`, `lists/list_fold_pipeline`, `lists/list_sort_nan`, `lists/char_range_edges`, `arithmetic/checked_mod`,
-  `arithmetic/try_bigint` and the folder `stdlib/`: the order of arguments and the edge cases of built-in functions, as
-  `src/runtime/library/` states them. Some differ from what today's `endo` does, for example `File.readLine` and
+  `arithmetic/try_bigint`, `arithmetic/max_min_abs` and the folder `stdlib/`: the order of arguments and the edge cases
+  of built-in functions, as `src/runtime/library/` states them. Some differ from what today's `endo` does, for example `File.readLine` and
   `Json.query`, which return a `result`.
 
 Not converted from these folders:
