@@ -29,6 +29,9 @@ struct CommandError
 
     /// The same for people.
     std::string message;
+
+    /// @return Whether both say the same.
+    [[nodiscard]] bool operator==(CommandError const&) const = default;
 };
 
 /// A running process. What the system does not tell is empty or 0.
