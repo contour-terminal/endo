@@ -83,6 +83,10 @@ TEST_CASE("Patterns.expand")
                    .files = { "a/b" },
                    .expected = { "a", "a/b" },
                    .style = PathStyle::Windows },
+             Row { .pattern = R"(src\\**)",
+                   .files = { "src/a/b" },
+                   .expected = { R"(src\a)", R"(src\a\b)" },
+                   .style = PathStyle::Windows },
              // Ordinary characters.
              Row { .pattern = R"(\**)", .files = { "*a", "ba" }, .expected = { "*a" } },
              Row { .pattern = R"([\]a])", .files = { "]", "a", "b" }, .expected = { "]", "a" } },

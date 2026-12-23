@@ -212,6 +212,7 @@ namespace
         std::vector<Token> tokens;
         std::string text;           ///< What it matches, if it has no wildcards.
         std::string separator;      ///< What stands behind it, empty at the end of the pattern.
+        std::string separatorBelow; ///< What `**` puts between the directories that it finds.
         bool hasWildcards = false;  ///< Whether it can match more than one name.
         bool isRecursive = false;   ///< Whether it is `**`.
         bool startsWithDot = false; ///< Whether it can match a name that starts with a `.`.
@@ -300,6 +301,11 @@ namespace
         auto const root = symbols.first(rootSize(symbols, style));
         auto pattern = Pattern { .root = rootText(root, style) };
         symbols = symbols.subspan(root.size());
+        // A `**` at the end has no separator of its own and takes the one before.
+        auto lastSeparator = std::string { "/" };
+        auto const inRoot = pattern.root.find_last_of(style == PathStyle::Windows ? "/\\" : "/");
+        if (inRoot != std::string::npos)
+            lastSeparator = pattern.root.substr(inRoot, 1);
         while (!symbols.empty())
         {
             auto const name = symbols.first(sizeOf(Section::Name, symbols, style));
@@ -314,6 +320,9 @@ namespace
             auto const separators = symbols.first(sizeOf(Section::Separators, symbols, style));
             part->separator = textOf(separators.first(std::min(separators.size(), std::size_t { 1 })));
             symbols = symbols.subspan(separators.size());
+            if (!part->separator.empty())
+                lastSeparator = part->separator;
+            part->separatorBelow = lastSeparator;
             pattern.parts.push_back(*std::move(part));
         }
         return pattern;
@@ -461,7 +470,6 @@ namespace
                                                                      Part const& part) const
         {
             auto const isLast = part.separator.empty();
-            auto const separator = isLast ? std::string { "/" } : part.separator;
             auto directories = places;
             auto contents = Places {};
             auto unread = std::vector<Places::value_type> { places.begin(), places.end() };
@@ -483,8 +491,8 @@ namespace
                         contents.emplace(entry.path, text + name);
                     if (!entry.isDirectory || entry.isSymlink)
                         continue;
-                    auto const [added, isNew] =
-                        directories.emplace(entry.path, std::format("{}{}{}", text, name, separator));
+                    auto const [added, isNew] = directories.emplace(
+                        entry.path, std::format("{}{}{}", text, name, part.separatorBelow));
                     if (isNew)
                         unread.emplace_back(*added);
                 }
