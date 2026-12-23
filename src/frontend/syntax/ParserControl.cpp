@@ -337,8 +337,12 @@ ExprPtr Parser::parseLetIn()
     if (item.expr)
         return std::move(item.expr);
     if (!_failed)
+    {
         failExpected(
             "'in'", "after", opening, "without 'in', a definition is a statement on a line of its own");
+        // At the prompt, `x > 3 && let a = 1` is rather a mistake than the start of something longer.
+        _isIncomplete = _isIncomplete && _layout.surrounding != Surrounding::Statement;
+    }
     return toExpression(std::move(item), BlockStyle::Layout);
 }
 

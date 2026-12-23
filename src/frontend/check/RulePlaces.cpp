@@ -90,7 +90,12 @@ namespace
                 _called.insert(node.right->id);
         }
 
-        void found(syntax::Expr const& expr, syntax::Name const& /*name*/)
+        void found(syntax::Expr const& expr, syntax::Name const& /*name*/) { checkExit(expr); }
+
+        void found(syntax::Expr const& expr, syntax::BuiltinName const& /*name*/) { checkExit(expr); }
+
+        /// Reports a name of `exit` that cannot stand where it does.
+        void checkExit(syntax::Expr const& expr)
         {
             auto const target = _input.file.resolved.targets.find(expr.id);
             if (target == _input.file.resolved.targets.end() || !isExit(target->second) || refuseExit(expr))

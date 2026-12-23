@@ -50,20 +50,18 @@ struct Lowered
     return std::format("let f () =\n    let ({}) = ({})\n{}", names, values, uses);
 }
 
-/// Parses, resolves, infers and lowers a source.
-/// @param source The source.
-/// @param name The name of its file.
+/// Resolves, infers and lowers a parsed file.
+/// @param parsed The file.
+/// @param diagnostics What was reported when it was parsed.
 /// @param kind What kind of file it is.
 /// @param imported The modules that it imports.
 /// @param catalogue The built-in functions.
-[[nodiscard]] inline Lowered lowered(std::string_view source,
-                                     std::string name = "t.endo",
-                                     typedtree::FileKind kind = typedtree::FileKind::Script,
-                                     ModuleExports const& imported = {},
-                                     Catalogue const& catalogue = builtInLibrary().catalogue)
+[[nodiscard]] inline Lowered loweredFile(syntax::File parsed,
+                                         Diagnostics& diagnostics,
+                                         typedtree::FileKind kind = typedtree::FileKind::Script,
+                                         ModuleExports const& imported = {},
+                                         Catalogue const& catalogue = builtInLibrary().catalogue)
 {
-    auto diagnostics = Diagnostics { name };
-    auto parsed = syntax::parse(std::string { source }, std::move(name), diagnostics);
     auto names = resolve(std::move(parsed), kind, catalogue, imported, diagnostics);
     auto const file = infer(std::move(names), catalogue, imported, diagnostics);
     auto result = Lowered {};
@@ -78,6 +76,23 @@ struct Lowered
     auto const all = diagnostics.all();
     result.diagnostics.assign(all.begin(), all.end());
     return result;
+}
+
+/// Parses, resolves, infers and lowers a source.
+/// @param source The source.
+/// @param name The name of its file.
+/// @param kind What kind of file it is.
+/// @param imported The modules that it imports.
+/// @param catalogue The built-in functions.
+[[nodiscard]] inline Lowered lowered(std::string_view source,
+                                     std::string name = "t.endo",
+                                     typedtree::FileKind kind = typedtree::FileKind::Script,
+                                     ModuleExports const& imported = {},
+                                     Catalogue const& catalogue = builtInLibrary().catalogue)
+{
+    auto diagnostics = Diagnostics { name };
+    auto parsed = syntax::parse(std::string { source }, std::move(name), diagnostics);
+    return loweredFile(std::move(parsed), diagnostics, kind, imported, catalogue);
 }
 
 /// @return What is wrong with a tree: the rules it breaks, or that its text cannot be read back; empty if
@@ -99,6 +114,15 @@ struct Lowered
     return typedtree::toText(*read) == written ? std::string {} : "another text after reading it";
 }
 
+/// @return The text form of a tree; or the messages, or what is wrong with the tree.
+[[nodiscard]] inline std::string textOf(Lowered const& result)
+{
+    if (!result.tree)
+        return messages(result.diagnostics);
+    auto const mistakes = mistakesOf(*result.tree);
+    return mistakes.empty() ? typedtree::toText(*result.tree) : mistakes;
+}
+
 /// @return The text form of the tree of a source; or the messages, or what is wrong with the tree.
 [[nodiscard]] inline std::string treeOf(std::string_view source,
                                         std::string name = "t.endo",
@@ -106,18 +130,14 @@ struct Lowered
                                         ModuleExports const& imported = {},
                                         Catalogue const& catalogue = builtInLibrary().catalogue)
 {
-    auto const result = lowered(source, std::move(name), kind, imported, catalogue);
-    if (!result.tree)
-        return messages(result.diagnostics);
-    auto const mistakes = mistakesOf(*result.tree);
-    return mistakes.empty() ? typedtree::toText(*result.tree) : mistakes;
+    return textOf(lowered(source, std::move(name), kind, imported, catalogue));
 }
 
 /// @return The text of a tree without types, ranges and line breaks, from the first function or value on, so
 ///         that a test shows only the shape: `(function 0 "f" … (arith add (local 0) (int 1)))`.
-[[nodiscard]] inline std::string shapeOf(std::string_view source)
+/// @param text The text form of the tree.
+[[nodiscard]] inline std::string shapeOfText(std::string const& text)
 {
-    auto text = treeOf(source);
     auto const start =
         std::min({ text.find("\n  (function"), text.find("\n  (value"), text.find("\n  (main") });
     if (start == std::string::npos)
@@ -153,6 +173,12 @@ struct Lowered
     for (auto const& each: words)
         shape += (shape.empty() ? "" : " ") + each;
     return shape;
+}
+
+/// @return The same for the tree of a source.
+[[nodiscard]] inline std::string shapeOf(std::string_view source)
+{
+    return shapeOfText(treeOf(source));
 }
 
 /// A source, and parts that its tree has.

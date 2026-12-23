@@ -150,7 +150,8 @@ void Parser::inspectStatementStart()
         fail(token.range, "'export' is not available in files", "write: let export NAME = value");
     if (isCommand)
         fail(token.range,
-             "commands in files start with '&'",
+             _dialect == Dialect::Prompt ? "inside of a construct, commands start with '&'"
+                                         : "commands in files start with '&'",
              "write & in front of it; to subtract, put spaces on both sides of the '-'");
     // Here also a word in the middle of a line would not be a name.
     if (isClauseWord(token) && (startsClause(token) || hasOperandBehind()))

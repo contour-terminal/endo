@@ -15,6 +15,7 @@
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptWords.hpp>
 #include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/StringEscape.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -217,20 +218,6 @@ namespace
         return { .range = range,
                  .message = filled(found.message, written),
                  .hint = filled(value.empty() ? found.textHint : hint, value) };
-    }
-
-    /// @return The place behind a text.
-    /// @param start Where the text starts.
-    [[nodiscard]] SourceRange placeBehind(std::string_view text, SourceRange start) noexcept
-    {
-        while (!text.empty())
-        {
-            auto const [character, length] = firstCharacterOf(text);
-            start.column = character == U'\n' ? 1 : start.column + 1;
-            start.line += character == U'\n' ? 1 : 0;
-            text.remove_prefix(length);
-        }
-        return start;
     }
 
     /// What to say about a wrong escape. In the message, `{}` stands for the escape, or for the character

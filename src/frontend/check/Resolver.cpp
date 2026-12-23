@@ -717,6 +717,12 @@ namespace
             referValue(std::array { &expr }, Access::Read);
         }
 
+        /// No definition can hide it.
+        void visit(syntax::Expr const& expr, syntax::BuiltinName const& name)
+        {
+            _result.targets.emplace(expr.id, BuiltinRef { name.name });
+        }
+
         void visit(syntax::Expr const& expr, syntax::Field const& /*field*/)
         {
             walkField(expr, Access::Read);

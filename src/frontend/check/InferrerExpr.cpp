@@ -266,6 +266,11 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Name const& /*node*/, Ter
     use(expr, expected);
 }
 
+void Inferrer::visit(syntax::Expr const& expr, syntax::BuiltinName const& /*node*/, TermId expected)
+{
+    use(expr, expected);
+}
+
 void Inferrer::visit(syntax::Expr const& expr, syntax::ValueParameter const& node, TermId expected)
 {
     for (auto const& known: _tickNames | std::views::reverse)
