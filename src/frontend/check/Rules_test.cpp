@@ -15,6 +15,7 @@
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestTime.hpp>
 #include <frontend/syntax/TestHint.hpp>
 
 using namespace endo::frontend;

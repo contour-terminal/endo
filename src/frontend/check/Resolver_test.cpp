@@ -24,6 +24,7 @@
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestProgram.hpp>
 #include <frontend/check/TestResolver.hpp>
+#include <frontend/check/TestTime.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestHint.hpp>
 

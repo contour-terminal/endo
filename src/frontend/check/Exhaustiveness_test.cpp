@@ -15,6 +15,7 @@
 
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestTime.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestParser.hpp>

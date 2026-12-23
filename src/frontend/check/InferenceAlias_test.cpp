@@ -13,6 +13,7 @@
 #include <tuple>
 
 #include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestTime.hpp>
 
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
