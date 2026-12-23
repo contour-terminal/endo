@@ -13,6 +13,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -24,6 +25,8 @@
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/Rendering.hpp>
+#include <commands/StopCheck.hpp>
+#include <commands/SystemText.hpp>
 #include <commands/Table.hpp>
 #include <platform/DirectoryListing.hpp>
 #include <platform/ProgramSearch.hpp>
@@ -81,24 +84,36 @@ int runLs(Context& context, std::span<std::string const> arguments)
     if ((*operands)->empty())
         (*operands)->emplace_back(".");
 
+    // With several operands, a name alone would not say which directory it is from.
+    auto const showsDirectory = (*operands)->size() > 1;
     auto exitCode = 0;
-    auto const fail = [&](std::string_view path, std::string_view reason) {
-        context.error(std::format("ls: {}: {}", path, reason));
+    auto const fail = [&](std::string_view message) {
+        context.error(std::format("ls: {}", message));
         exitCode = 1;
     };
     for (auto const& path: **operands)
     {
+        if (context.stop())
+            return StoppedExitCode;
         auto output = std::string {};
         if (context.files.isDirectory(path))
         {
             auto const entries = platform::listByName(context.files, path);
             if (!entries)
             {
-                fail(path, entries.error());
+                fail(entries.error());
                 continue;
             }
+            auto prefix = showsDirectory ? path : std::string {};
+            if (showsDirectory && std::filesystem::path(path).has_filename())
+                prefix += '/';
+            auto stop = StopCheck { context.stop };
             for (auto const& [name, entry]: *entries)
-                (output += name) += '\n';
+            {
+                if (stop())
+                    return StoppedExitCode;
+                ((output += prefix) += name) += '\n';
+            }
         }
         else if (context.files.exists(path) || context.files.isSymlink(path))
         {
@@ -106,7 +121,7 @@ int runLs(Context& context, std::span<std::string const> arguments)
         }
         else
         {
-            fail(path, "No such file or directory");
+            fail(std::format("{}: No such file or directory", path));
         }
         if (!context.write(output))
             break;
@@ -117,6 +132,30 @@ int runLs(Context& context, std::span<std::string const> arguments)
 // ---------------------------------------------------------------------------
 // ps
 // ---------------------------------------------------------------------------
+
+namespace
+{
+    /// Makes a text of another process harmless for a terminal, and valid for the language.
+    /// @return It with `?` for each control character and U+FFFD for each byte that is not UTF-8.
+    [[nodiscard]] std::string withoutControls(std::string_view text)
+    {
+        auto const valid = toValidUtf8(std::string { text });
+        auto result = std::string {};
+        for (auto rest = std::string_view { valid }; !rest.empty(); rest.remove_prefix(1))
+        {
+            auto const byte = static_cast<unsigned char>(rest.front());
+            // U+0080 to U+009F: some terminals take them for the start of a sequence.
+            auto const isLongControl = byte == 0xC2 && static_cast<unsigned char>(rest[1]) < 0xA0;
+            if (isLongControl)
+                rest.remove_prefix(1);
+            if (isLongControl || byte < 0x20 || byte == 0x7F)
+                result += '?';
+            else
+                result += rest.front();
+        }
+        return result;
+    }
+} // namespace
 
 int runPs(Context& context, std::span<std::string const> arguments)
 {
@@ -134,15 +173,12 @@ int runPs(Context& context, std::span<std::string const> arguments)
     auto rows = std::vector<Row> { Row { "PID", "PPID", "USER", "%CPU", "MEM", "COMMAND" } };
     for (auto const& process: context.processList.listProcesses())
     {
-        auto command = process.command;
-        // One line for each process.
-        std::ranges::replace(command, '\n', ' ');
         rows.push_back(Row { std::to_string(process.pid),
                              std::to_string(process.ppid),
-                             process.user,
+                             withoutControls(process.user),
                              std::format("{:.1f}", process.cpuPercent),
                              std::format("{}K", process.memKb),
-                             std::move(command) });
+                             withoutControls(process.command) });
     }
     auto widths = std::array<std::size_t, Columns> {};
     for (auto const& row: rows)
@@ -242,7 +278,12 @@ int runRead(Context& context, std::span<std::string const> arguments)
 
     auto const line = readSingleLine(context.input, context.stop);
     if (!line)
+    {
+        // Without a message, this would look like the end of the input.
+        if (line.error() == ReadError::Failed)
+            context.error("read: cannot read the input");
         return exitCodeOf(line.error());
+    }
     std::ignore = context.write(*line);
     // The end of the input is the only way in which there is no line at all.
     return line->empty() ? 1 : 0;
@@ -251,6 +292,70 @@ int runRead(Context& context, std::span<std::string const> arguments)
 // ---------------------------------------------------------------------------
 // cd
 // ---------------------------------------------------------------------------
+
+namespace
+{
+    /// The text of a path that the system has given.
+    [[nodiscard]] std::optional<std::string> nameOfCurrentDirectory(Context const& context)
+    {
+        auto const current = currentDirectory(context.workingDirectory);
+        return current ? std::optional { core::platform::normalizePath(*current) } : std::nullopt;
+    }
+
+    /// Finds out what to call the directory that `cd` leaves.
+    /// @return What `PWD` calls it if that is true, since a user may have come through a link; otherwise the
+    /// name the
+    ///         system gives it. Nothing if it is gone, and so has no name.
+    [[nodiscard]] std::optional<std::string> directoryToLeave(Context const& context,
+                                                              core::Environment const& variables)
+    {
+        auto current = nameOfCurrentDirectory(context);
+        auto claimed = variables.get("PWD").value_or("");
+        if (current && std::filesystem::path(claimed).is_absolute()
+            && context.files.weaklyCanonical(claimed) == context.files.weaklyCanonical(*current))
+            return claimed;
+        return current;
+    }
+
+    /// The variables that `cd` sets. Sets them back unless keep() was called.
+    class DirectoryVariables
+    {
+      public:
+        explicit DirectoryVariables(core::platform::ProcessEnvironment& variables):
+            _variables { &variables }, _old { variables.get("OLDPWD") }, _current { variables.get("PWD") }
+        {
+        }
+
+        DirectoryVariables(DirectoryVariables const&) = delete;
+        DirectoryVariables(DirectoryVariables&&) = delete;
+        DirectoryVariables& operator=(DirectoryVariables const&) = delete;
+        DirectoryVariables& operator=(DirectoryVariables&&) = delete;
+
+        ~DirectoryVariables()
+        {
+            if (_isKept)
+                return;
+            std::ignore = assign("OLDPWD", _old);
+            std::ignore = assign("PWD", _current);
+        }
+
+        /// Sets a variable, also for programs, or removes it.
+        [[nodiscard]] std::expected<void, core::platform::PlatformError> assign(
+            std::string_view name, std::optional<std::string> const& value) const
+        {
+            return value ? _variables->setAndExport(name, *value) : _variables->unset(name);
+        }
+
+        /// Leaves the variables as they are now.
+        void keep() noexcept { _isKept = true; }
+
+      private:
+        core::platform::ProcessEnvironment* _variables;
+        std::optional<std::string> _old;
+        std::optional<std::string> _current;
+        bool _isKept = false;
+    };
+} // namespace
 
 int runCd(Context& context, std::span<std::string const> arguments)
 {
@@ -285,17 +390,22 @@ int runCd(Context& context, std::span<std::string const> arguments)
             return fail("OLDPWD not set");
     }
 
-    // The variable first: the directory itself may be gone, and then the system does not know its name.
-    auto old = variables.get("PWD").value_or("");
-    if (old.empty())
-        old = core::platform::normalizePath(context.workingDirectory.currentDirectory());
+    // All that can fail comes before the change, so that a failure changes nothing.
+    auto const old = directoryToLeave(context, variables);
+    auto const asked =
+        core::platform::normalizePath((std::filesystem::path(old.value_or("")) / target).lexically_normal());
+    auto directories = DirectoryVariables { variables };
+    for (auto const& [name, value]:
+         { std::pair { "OLDPWD", old }, std::pair { "PWD", std::optional { asked } } })
+        if (auto const set = directories.assign(name, value); !set)
+            return fail(std::format("cannot set {}: {}", name, toString(set.error())));
     if (auto const changed = context.workingDirectory.changeDirectory(target); !changed)
         return fail(std::format("cannot change to '{}': {}", target, toString(changed.error())));
+    directories.keep();
 
-    auto const current = core::platform::normalizePath(context.workingDirectory.currentDirectory());
-    for (auto const& [name, value]: { std::pair { "OLDPWD", old }, std::pair { "PWD", current } })
-        if (auto const set = variables.setAndExport(name, value); !set)
-            return fail(std::format("cannot set {}: {}", name, toString(set.error())));
+    // The system's name has no links in it. If it knows none, what was asked for stays.
+    if (auto const current = nameOfCurrentDirectory(context))
+        std::ignore = directories.assign("PWD", current);
     return 0;
 }
 

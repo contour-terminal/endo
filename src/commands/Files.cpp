@@ -315,8 +315,13 @@ namespace
     [[nodiscard]] std::expected<void, std::string> copyLink(std::filesystem::path const& from,
                                                             std::filesystem::path const& target)
     {
-        auto const temporary = target.parent_path() / randomName(".link.");
         auto error = std::error_code {};
+        // The link would take the place of the very file it leads to.
+        if (!std::filesystem::is_symlink(std::filesystem::symlink_status(target, error))
+            && std::filesystem::equivalent(from, target, error))
+            return std::unexpected(std::format("it leads to '{}'", normalizePath(target)));
+        auto const temporary = target.parent_path() / randomName(".link.");
+        error.clear();
         std::filesystem::copy_symlink(from, temporary, error);
         if (!error)
             error = moveIntoPlace(temporary, target);
