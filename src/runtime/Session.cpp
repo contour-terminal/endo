@@ -350,6 +350,12 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
                                  std::string_view { module.name }))
         return std::unexpected { std::format("there is a module '{}' already", module.name) };
 
+    // Also for a module that nothing is used of: it did not complete, so the program must not start.
+    auto const missing = std::ranges::find_if(
+        module.imports, [&](std::string const& import) { return !named.contains(import); });
+    if (missing != module.imports.end())
+        return std::unexpected { std::format("the module '{}' did not complete", *missing) };
+
     // The program may run for long, so its bytes go at once.
     auto const loaded = engine.load(std::exchange(module.bytes, {}));
     if (!loaded)

@@ -1,0 +1,14 @@
+; Imports it, but uses nothing of it.
+; expect-refused: test.endo: the module 'Stopped' did not complete
+(tree 2 "test.endo" script
+  (types
+    (0 unit)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 2 0)))
+  (uses
+    (module "Stopped")
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+      (string "never" 1 @2:1-2:9))))

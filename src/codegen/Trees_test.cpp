@@ -613,9 +613,10 @@ std::vector<Word> wordsOf(std::string const& text)
 /// What the comment lines at the top of a file say.
 struct Expectations
 {
-    std::string output;                           ///< `expect`: a line of output each.
-    std::string errors;                           ///< `expect-error-output`: a line of errors each.
-    std::optional<int> exitCode;                  ///< `expect-exit`: the code the program ends itself with.
+    std::string output;          ///< `expect`: a line of output each.
+    std::string errors;          ///< `expect-error-output`: a line of errors each.
+    std::string refusal;         ///< `expect-refused`: why the session does not run the module; else empty.
+    std::optional<int> exitCode; ///< `expect-exit`: the code the program ends itself with.
     std::optional<std::string> failure;           ///< `expect-failure`: file, kind of mark and range.
     std::optional<std::string> abandoned;         ///< `expect-abandoned`: the reason, a trap.
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
@@ -638,6 +639,8 @@ constexpr auto Directives = std::to_array<Directive>({
       .apply = [](Expectations& all, std::string const& text) { all.output += text + "\n"; } },
     { .name = "expect-error-output",
       .apply = [](Expectations& all, std::string const& text) { all.errors += text + "\n"; } },
+    { .name = "expect-refused",
+      .apply = [](Expectations& all, std::string const& text) { all.refusal = text; } },
     { .name = "expect-exit",
       .apply = [](Expectations& all, std::string const& text) { all.exitCode = wordsOf<int>(text).at(0); } },
     { .name = "expect-failure",
@@ -769,7 +772,9 @@ void runTreeFiles(fs::path const& path)
             machine.host.reset(expected.interrupts);
             auto const ending = machine.session->run(module);
             INFO((ending ? describe(*ending) : ending.error()));
-            REQUIRE(ending.has_value());
+            CHECK((ending ? std::string {} : ending.error()) == expected.refusal);
+            if (!ending)
+                continue;
             CHECK(machine.host.output == expected.output);
             CHECK(machine.host.errors == expected.errors);
 
