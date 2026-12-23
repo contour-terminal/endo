@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <core/platform/FileSystem.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <commands/CommandError.hpp>
+
+namespace endo::commands
+{
+
+/// What separates the parts of a path.
+enum class PathStyle : uint8_t
+{
+    Posix,   ///< Only `/`.
+    Windows, ///< Both `/` and `\`.
+};
+
+/// The style of the system this runs on.
+inline constexpr auto NativePathStyle =
+    std::filesystem::path::preferred_separator == '/' ? PathStyle::Posix : PathStyle::Windows;
+
+/// Finds the files that a pattern such as `src/*.c` matches.
+///
+/// `*` matches any text, `?` one character, `[a-z]` one of a set and `[!a-z]` one outside of it; `^` is the
+/// same as `!`. None of them matches a separator, or a `.` at the start of a name. `**` as a whole part of
+/// the path matches any number of directories, without following symbolic links; at the end of the pattern,
+/// it matches everything below. `\` makes the next character ordinary, with PathStyle::Windows only in front
+/// of
+/// `*`, `?`, `[`, `]` and `\`. A `[` without a `]` in the same part is ordinary, and so is one of an empty
+/// set. An ordinary character that separates parts still does so.
+/// @param pattern The pattern, in UTF-8.
+/// @param fileSystem Where to look.
+/// @param workingDirectory Where a relative pattern starts; an absolute path.
+/// @param style How @p pattern is written.
+/// @return The paths, at least one, written like the pattern and sorted by their bytes. One that starts with
+///         `-` gets a `./` in front. A name that is not UTF-8 is returned as it is, so the path is not UTF-8
+///         either. An error if nothing matches or a directory to search cannot be read; its message can have
+///         the name of the directory in it, which need not be UTF-8.
+[[nodiscard]] std::expected<std::vector<std::string>, CommandError> expand(
+    std::string_view pattern,
+    core::platform::FileSystem const& fileSystem,
+    std::filesystem::path const& workingDirectory,
+    PathStyle style = NativePathStyle);
+
+/// Makes a text ordinary within a pattern.
+/// @param text The text.
+/// @return It with a `\` in front of each `*`, `?`, `[`, `]` and `\`.
+[[nodiscard]] std::string quote(std::string_view text);
+
+} // namespace endo::commands

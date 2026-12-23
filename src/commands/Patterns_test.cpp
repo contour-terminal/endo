@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#include <commands/Patterns.hpp>
+
+using namespace endo::commands;
+using core::platform::NativeFileSystem;
+using core::platform::testing::InMemoryFileSystem;
+
+namespace
+{
+
+using Paths = std::vector<std::string>;
+
+/// The working directory in the file system of fileSystemWith().
+constexpr auto WorkingDirectory = std::string_view { "/w" };
+
+/// A file system with empty files at these paths, seen from the working directory.
+InMemoryFileSystem fileSystemWith(Paths const& files)
+{
+    auto fileSystem = InMemoryFileSystem {};
+    fileSystem.addDirectory(WorkingDirectory);
+    for (auto const& file: files)
+        fileSystem.addFile(std::filesystem::path { WorkingDirectory } / file, "");
+    return fileSystem;
+}
+
+} // namespace
+
+TEST_CASE("Patterns.expand")
+{
+    struct Row
+    {
+        std::string_view pattern;
+        Paths files;
+        Paths expected;
+        PathStyle style = PathStyle::Posix;
+    };
+
+    for (auto const& [pattern, files, expected, style]: {
+             Row { .pattern = "a*c", .files = { "ac", "abbc", "acb", "d/ac" }, .expected = { "abbc", "ac" } },
+             Row {
+                 .pattern = "a?", .files = { "a", "ab", "a\u00E4", "abc" }, .expected = { "ab", "a\u00E4" } },
+             Row { .pattern = "[a-cx]", .files = { "b", "x", "d", "-" }, .expected = { "b", "x" } },
+             Row { .pattern = "[!a-c]", .files = { "b", "d" }, .expected = { "d" } },
+             Row { .pattern = "d*/?/[x]",
+                   .files = { "d1/a/x", "d2/b/x", "d2/b/y", "e/a/x" },
+                   .expected = { "d1/a/x", "d2/b/x" } },
+             Row { .pattern = "/w/*", .files = { "a" }, .expected = { "/w/a" } },
+             Row { .pattern = "*/", .files = { "a/x", "b" }, .expected = { "a/" } },
+             // Hidden names.
+             Row { .pattern = "*", .files = { ".a", "a" }, .expected = { "a" } },
+             Row { .pattern = "[.]a", .files = { ".a" }, .expected = {} },
+             Row { .pattern = ".*", .files = { ".a", "a" }, .expected = { ".a" } },
+             Row { .pattern = "**/x",
+                   .files = { "x", "a/x", "a/b/x", ".c/x" },
+                   .expected = { "a/b/x", "a/x", "x" } },
+             Row { .pattern = "a/**", .files = { "a/x", "a/b/y" }, .expected = { "a/b", "a/b/y", "a/x" } },
+             // Ordinary characters.
+             Row { .pattern = R"(\**)", .files = { "*a", "ba" }, .expected = { "*a" } },
+             Row { .pattern = R"([\]a])", .files = { "]", "a", "\\" }, .expected = { "]", "a" } },
+             Row { .pattern = "[a*", .files = { "[ab", "a" }, .expected = { "[ab" } },
+             Row { .pattern = R"(\a\b*)", .files = { "abc" }, .expected = { "abc" } },
+             // The order, and names that look like an option.
+             Row { .pattern = "*",
+                   .files = { "b", "\u00E4", "B", "-a" },
+                   .expected = { "./-a", "B", "b", "\u00E4" } },
+             // On Windows.
+             Row { .pattern = R"(a\b/*)",
+                   .files = { "a/b/c" },
+                   .expected = { R"(a\b/c)" },
+                   .style = PathStyle::Windows },
+             Row { .pattern = R"(a\\\[b\]\*)",
+                   .files = { "a/[b]/c", "a/[b]*" },
+                   .expected = { R"(a\[b]*)" },
+                   .style = PathStyle::Windows },
+         })
+    {
+        INFO(pattern);
+        auto const result = expand(pattern, fileSystemWith(files), WorkingDirectory, style);
+        CHECK(result.value_or(Paths {}) == expected);
+    }
+}
+
+TEST_CASE("Patterns.expand.no_match")
+{
+    auto const result = expand("*.tmp", fileSystemWith({ "a" }), WorkingDirectory);
+    REQUIRE_FALSE(result);
+    CHECK(result.error().code == 1);
+    CHECK(result.error().message == "no file matches '*.tmp'");
+}
+
+TEST_CASE("Patterns.expand.name_not_utf8")
+{
+    if (NativePathStyle == PathStyle::Windows)
+        SKIP("names are UTF-16 there");
+    CHECK(expand("a?", fileSystemWith({ "a\xFF" }), WorkingDirectory).value() == Paths { "a\xFF" });
+}
+
+TEST_CASE("Patterns.expand.many_stars")
+{
+    // Takes far longer than anybody waits if every `*` is tried with every length.
+    auto const name = std::string(200, 'a');
+    CHECK_FALSE(expand("*a*a*a*a*a*a*a*a*a*a*b", fileSystemWith({ name }), WorkingDirectory));
+}
+
+TEST_CASE("Patterns.expand.symbolic_links")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-patterns" };
+    std::filesystem::create_directories(directory.path() / "a" / "b");
+    auto error = std::error_code {};
+    std::filesystem::create_directory_symlink(
+        directory.path() / "a", directory.path() / "a" / "b" / "up", error);
+    if (error)
+        SKIP("symbolic links are not allowed");
+    auto const& fileSystem = NativeFileSystem::instance();
+    CHECK(expand("**/b", fileSystem, directory.path(), PathStyle::Posix).value() == Paths { "a/b" });
+    CHECK(expand("a/b/*/b", fileSystem, directory.path(), PathStyle::Posix).value() == Paths { "a/b/up/b" });
+}
+
+TEST_CASE("Patterns.expand.unreadable_directory")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-patterns" };
+    auto const locked = directory.path() / "locked";
+    std::filesystem::create_directory(locked);
+    std::filesystem::permissions(locked, std::filesystem::perms::none);
+    auto const& fileSystem = NativeFileSystem::instance();
+    if (fileSystem.listDirectory(locked))
+        SKIP("this user can read every directory");
+    auto const result = expand("locked/*", fileSystem, directory.path(), PathStyle::Posix);
+    REQUIRE_FALSE(result);
+    CHECK(result.error().code == 1);
+    CHECK(result.error().message.starts_with("cannot expand 'locked/*': "));
+}
+
+TEST_CASE("Patterns.quote")
+{
+    CHECK(quote(R"(a*?[]\-/)") == R"(a\*\?\[\]\\-/)");
+}
