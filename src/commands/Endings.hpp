@@ -46,6 +46,7 @@ struct Ending
     bool wasInterrupted = false; ///< Whether Ctrl-C ended it.
     bool wasSignaled = false;    ///< Whether a signal ended it, also if that is no failure. Only for jobs.
     bool hasReadInput = false;   ///< Whether it is known to have read its input to the end.
+    bool lacksReader = false;    ///< Whether nobody reads the standard output of endo it wrote to.
     std::uint64_t exitTime = 0;  ///< Of a program, see platform::WaitResult.
     std::size_t endedBefore = 0; ///< How many stages were known to have ended before it.
 };

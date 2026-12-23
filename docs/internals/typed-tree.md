@@ -712,7 +712,8 @@ intermediate result bound by `let` is still built.
 **Stopping.** A failed check ends the running script or prompt command, never the shell. `tryWith` cannot catch
 it. Cleanup of `block` and `main` and the `finally` of `tryFinally` run after a failed check, after `exit` and
 after Ctrl-C. They do not run when memory or stack runs out or the process is killed. Ctrl-C during cleanup prints
-a warning, and the next one abandons cleanup. A script stopped by Ctrl-C ends with exit code 130. While a
+a warning, and the next one abandons cleanup. A script stopped by Ctrl-C ends with exit code 130. If nobody
+reads its output any more, a script is stopped in the same way, but without a warning and with exit code 141. While a
 `command` runs, Ctrl-C works as described under [Ctrl-C while a command runs](#ctrl-c-while-a-command-runs).
 
 **Errors during cleanup.** An error during cleanup never replaces the failed check, `exit` or Ctrl-C that is
