@@ -93,8 +93,8 @@ namespace
                                              : nullptr;
                 if (kept == nullptr)
                     look(*binding.target, position, _parts);
-                else if (auto* const arms = armsOf(*kept))
-                    look(*binding.target, position, arms->emplace_back());
+                else if (takeApart(*kept, {}))
+                    look(*binding.target, position, _arms.emplace_back().emplace_back());
             }
         }
 
@@ -103,13 +103,12 @@ namespace
             // It has no arm only after an error.
             if (match.arms.empty())
                 return;
-            auto const* const kept = keptNameInside(
-                _file, *match.subject, [&](Target const& target) { return isProperty(target); });
-            auto* const arms = kept == nullptr ? &_matches.emplace_back() : armsOf(*kept);
-            if (arms == nullptr)
-                return;
+            auto newParts = std::set<Path> {};
+            addSubject(*match.subject, {}, newParts);
+            _matches.push_back({ .arms = _arms.size(), .newParts = std::move(newParts) });
+            auto& arms = _arms.emplace_back();
             for (auto const& arm: match.arms)
-                addArms(*arm.pattern, expr.id, *arms);
+                addArms(*arm.pattern, expr.id, arms);
         }
 
         /// Functions at the top level number their names from 0 again, so a name can replace another one.
@@ -155,10 +154,10 @@ namespace
             useWhatIsTakenApart();
             for (auto const& part: _parts)
                 reportIfUnused(part);
-            for (auto const& arms: _matches)
+            for (auto const& match: _matches)
             {
-                auto const lost = lostInAll(arms);
-                for (auto const& part: arms.front())
+                auto const lost = lostInAll(_arms[match.arms], match.newParts);
+                for (auto const& part: _arms[match.arms].front())
                     if (!commonParts(lost, lostIn(part)).empty())
                         reportIfUnused(part);
             }
@@ -201,6 +200,20 @@ namespace
         /// The parts of one pattern for a whole value.
         using Arm = std::vector<Part>;
 
+        /// A `match`, and what in its value has no name in front of it.
+        struct NewValue
+        {
+            std::size_t arms = 0;    ///< The index of its patterns in `_arms`.
+            std::set<Path> newParts; ///< Where in the value nothing else has the results.
+        };
+
+        /// A place where patterns take a value with a name apart.
+        struct Taking
+        {
+            std::size_t arms = 0; ///< The index of the patterns in `_arms`.
+            Path path;            ///< Where the value is in the one that they take.
+        };
+
         /// @return Whether a pattern looks at parts of the value, and does not only name or drop the whole.
         [[nodiscard]] static bool takesApart(syntax::Pattern const& pattern)
         {
@@ -226,9 +239,36 @@ namespace
             });
         }
 
-        /// Notes that a name is only taken apart here, so that this mention of it is no look at all of it.
-        /// @return Where to add what the patterns can lose; null if no `let` or `match` defines the name.
-        [[nodiscard]] std::vector<Arm>* armsOf(syntax::Expr const& name)
+        /// Looks for the names in the value of a `match`. In `match (a, b) with`, the patterns take `a` and
+        /// `b` apart.
+        /// @param path Where the value is in the whole one.
+        /// @param newParts Where to add the parts that have no name.
+        void addSubject(syntax::Expr const& subject, Path const& path, std::set<Path>& newParts)
+        {
+            // What holds no result has nothing to lose.
+            if (auto const type = _file.typeOf.find(subject.id);
+                type == _file.typeOf.end() || !_held.holds(type->second))
+                return;
+            if (auto const* const paren = std::get_if<syntax::Paren>(&subject.node))
+                addSubject(*paren->inner, path, newParts);
+            else if (auto const* const tuple = std::get_if<syntax::Tuple>(&subject.node))
+                for (auto const& [index, element]: tuple->elements | std::views::enumerate)
+                    addSubject(*element, pathOf(path, std::to_string(index)), newParts);
+            else if (auto const* const record = std::get_if<syntax::Record>(&subject.node))
+                for (auto const& field: record->fields)
+                    addSubject(*field.value, pathOf(path, field.name), newParts);
+            else if (auto const* const kept = keptNameInside(
+                         _file, subject, [&](Target const& target) { return isProperty(target); }))
+                takeApart(*kept, path);
+            else
+                newParts.insert(path);
+        }
+
+        /// Notes that the next entry of `_arms` takes the value of a name apart, so that this mention of it
+        /// is no look at all of it.
+        /// @param path Where the value is in the one that the patterns take.
+        /// @return Whether a `let` or `match` defines the name; nothing is noted if not.
+        bool takeApart(syntax::Expr const& name, Path const& path)
         {
             // A value is always defined above its use, also at the top level.
             auto definition = std::optional<std::size_t> {};
@@ -243,9 +283,10 @@ namespace
                     definition = known->second;
             }
             if (!definition)
-                return nullptr;
+                return false;
             _takenApartAt.insert(name.id);
-            return &_takenApart[*definition];
+            _takenApart[*definition].push_back({ .arms = _arms.size(), .path = path });
+            return true;
         }
 
         /// Looks at the pattern of an arm; each of its alternatives counts as an arm.
@@ -268,9 +309,22 @@ namespace
         void useWhatIsTakenApart()
         {
             // A pattern can take a part that is taken apart itself: the last names come first.
-            for (auto const& [definition, arms]: _takenApart)
-                if (!_definitions[definition].isUsed && lostInAll(arms).empty())
+            for (auto const& [definition, takings]: _takenApart)
+            {
+                auto lost = std::set { Path {} };
+                for (auto const& taking: takings)
+                    lost = commonParts(lost, lostIn(taking));
+                if (lost.empty())
                     _definitions[definition].isUsed = true;
+            }
+        }
+
+        /// @return The results in the value of a name that are left out where it is taken apart.
+        [[nodiscard]] std::set<Path> lostIn(Taking const& taking)
+        {
+            return lostInAll(_arms[taking.arms], { taking.path })
+                   | std::views::transform([&](Path const& path) { return path.substr(taking.path.size()); })
+                   | std::ranges::to<std::set>();
         }
 
         /// @return The results that a pattern leaves out, if it does.
@@ -287,10 +341,10 @@ namespace
                    | std::ranges::to<std::set>();
         }
 
-        /// @return The results that every arm leaves out.
-        [[nodiscard]] std::set<Path> lostInAll(std::vector<Arm> const& arms)
+        /// @param lost The parts to look at.
+        /// @return The results in them that every arm leaves out.
+        [[nodiscard]] std::set<Path> lostInAll(std::vector<Arm> const& arms, std::set<Path> lost)
         {
-            auto lost = std::set { Path {} };
             for (auto const& arm: arms)
             {
                 auto inArm = std::set<Path> {};
@@ -483,10 +537,12 @@ namespace
         HeldTypes _held;
         Reports& _reports;
         std::vector<Definition> _definitions;
-        std::vector<Part> _parts;               ///< What a `let` can lose of a new value.
-        std::vector<std::vector<Arm>> _matches; ///< What the arms of each `match` can lose of a new value.
-        /// The definitions whose values patterns take apart, the last ones first, and what these can lose.
-        std::map<std::size_t, std::vector<Arm>, std::greater<>> _takenApart;
+        std::vector<Part> _parts; ///< What a `let` can lose of a new value.
+        std::vector<std::vector<Arm>>
+            _arms; ///< What the patterns of each `match`, or `let` of a name, can lose.
+        std::vector<NewValue> _matches;
+        /// The definitions whose values patterns take apart, the last ones first, and where.
+        std::map<std::size_t, std::vector<Taking>, std::greater<>> _takenApart;
         /// The indices of the definitions that can be used at the current place.
         std::unordered_map<typedtree::LocalId, std::size_t> _locals;
         std::unordered_map<typedtree::BindingId, std::size_t> _topLevel; ///< Those of the top level.

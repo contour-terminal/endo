@@ -190,8 +190,12 @@ std::string decimalOf(std::string_view text)
                 group = value % GroupLimit;
                 carry = value / GroupLimit;
             }
-            if (carry > 0)
-                groups.push_back(carry);
+            // What is left over can be larger than a group.
+            while (carry > 0)
+            {
+                groups.push_back(carry % GroupLimit);
+                carry /= GroupLimit;
+            }
         }
         for (auto const group: groups | std::views::reverse)
             digits += digits.empty() ? std::format("{}", group) : std::format("{:09}", group);
