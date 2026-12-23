@@ -8,6 +8,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,9 +24,11 @@
 #include <isoline/api/TypedCall.hpp>
 #include <runtime/EngineConfig.hpp>
 #include <runtime/Interrupts.hpp>
+#include <runtime/NativeFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/SharedRuntime.hpp>
+#include <runtime/natives/Library.hpp>
 
 namespace endo::runtime
 {
@@ -92,6 +95,12 @@ namespace
         return row != rows.end() ? std::optional { row->text } : std::nullopt;
     }
 
+    /// Closes the files that programs left open.
+    struct CloseFiles
+    {
+        void operator()(natives::Library* library) const { library->files.closeAll(); }
+    };
+
     /// The part of a session that host functions refer to, so it never moves.
     struct HostSide
     {
@@ -99,14 +108,22 @@ namespace
         std::string complaint; ///< Why a host function failed; empty if none did.
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
+        RuntimeCalls calls;       ///< See HostServices.
+        KeptFunctions completers; ///< See HostServices.
+        /// See HostServices. Files stay open from one command of a prompt to the next, but not longer than
+        /// the session.
+        std::unique_ptr<natives::Library, CloseFiles> library;
+        std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
+        std::optional<commands::Services> commands;
     };
 
-    /// What a session keeps of a module, for failure messages. There is one for each command ever typed at a
-    /// prompt, so it has to be small.
+    /// What a session keeps of a module, for failure messages and to run commands. There is one for each
+    /// command ever typed at a prompt, so it has to be small.
     struct ModuleRecord
     {
         std::string file;
         std::vector<typedtree::Mark> marks;
+        std::vector<codegen::CommandDescription> commands;
     };
 
     /// The mark @p mark of the module @p module among @p records; null if there is none.
@@ -205,6 +222,7 @@ struct Session::State
     std::optional<api::Instance> runtime; ///< The runtime module; missing only while a session is created.
     std::optional<Enter> enter;           ///< Its `enter`; the same.
     std::optional<api::TypedCall<void()>> recover; ///< Its `recover`; the same.
+    std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
 
     std::map<std::string, api::Instance, std::less<>> named; ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                       ///< By module number.
@@ -226,6 +244,20 @@ struct Session::State
 
     /// Links and runs @p module.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// See Session::callKept().
+    [[nodiscard]] std::expected<Ending, std::string> callKept(
+        api::Ref const& function,
+        std::string const& arguments,
+        std::function<void(ValueReader const&, api::Value const&)> const& read);
+
+    /// Prepares for a program: nothing of the one before counts any more.
+    [[nodiscard]] std::expected<void, std::string> prepare();
+
+    /// Finds the functions of the runtime module that the host calls, and describes the types of
+    /// objectForms() to it.
+    /// @return Nothing, or what the runtime module lacks.
+    [[nodiscard]] std::expected<void, std::string> connectRuntime();
 
     /// Turns the results of `enter` into an ending.
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
@@ -267,13 +299,20 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
-        .hostSide = std::make_unique<HostSide>(
-            HostSide { .interrupts = Interrupts { host }, .complaint = {}, .describeFailure = {} }),
+        .hostSide = std::make_unique<HostSide>(HostSide { .interrupts = Interrupts { host },
+                                                          .complaint = {},
+                                                          .describeFailure = {},
+                                                          .calls = {},
+                                                          .completers = {},
+                                                          .library { options.library },
+                                                          .findCommand = {},
+                                                          .commands = options.commands }),
         .store = *std::move(store),
         .hostFunctions = {},
         .runtime = std::nullopt,
         .enter = std::nullopt,
         .recover = std::nullopt,
+        .enterKept = std::nullopt,
     });
 
     // The state does not move, and outlives its store and with it the host functions.
@@ -290,14 +329,34 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                            failed->range.column,
                            toString(failed->kind));
     };
+    state->hostSide->findCommand =
+        [records = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
+        auto const position = static_cast<uint32_t>(command);
+        if (static_cast<uint32_t>(number) >= records->size())
+            return nullptr;
+        auto const& all = records->at(static_cast<uint32_t>(number)).commands;
+        return position < all.size() ? &all[position] : nullptr;
+    };
     auto const services = HostServices {
         .store = *state->store,
         .host = host,
         .interrupts = state->hostSide->interrupts,
         .complaint = state->hostSide->complaint,
         .describeFailure = state->hostSide->describeFailure,
+        .calls = state->hostSide->calls,
+        .completers = state->hostSide->completers,
+        .library = options.library,
+        .findCommand = state->hostSide->findCommand,
+        .commands = state->hostSide->commands,
     };
     auto functions = endo::runtime::hostFunctions();
+    auto const addNatives = [&](std::vector<NativeFunction> natives) {
+        for (auto& native: natives)
+            functions.push_back(std::move(native.function));
+    };
+    addNatives(pureFunctions());
+    if (options.library != nullptr)
+        addNatives(systemFunctions());
     functions.insert(functions.end(), options.moreHostFunctions.begin(), options.moreHostFunctions.end());
     for (auto const& function: functions)
     {
@@ -324,7 +383,53 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     state->runtime = *std::move(instance);
     state->enter = *enter;
     state->recover = *recover;
+    if (auto const connected = state->connectRuntime(); !connected)
+        return std::unexpected { connected.error() };
     return state;
+}
+
+std::expected<void, std::string> Session::State::connectRuntime()
+{
+    auto const lacks = [](std::string_view name) {
+        return std::unexpected { std::format("the runtime module lacks '{}'", name) };
+    };
+    auto& calls = hostSide->calls;
+    for (auto const& [name, address]: {
+             std::pair { std::string_view { "call_described" }, &calls.callDescribed },
+             std::pair { std::string_view { "obey" }, &calls.obey },
+             std::pair { std::string_view { "phase" }, &calls.phase },
+         })
+    {
+        auto const function = runtime->function(name);
+        if (!function)
+            return lacks(name);
+        *address = function->address();
+    }
+    enterKept = runtime->function("enter_kept");
+    if (!enterKept)
+        return lacks("enter_kept");
+
+    auto const define = runtime->function("define_descriptor");
+    if (!define)
+        return lacks("define_descriptor");
+    auto const scope = api::RootScope { *store };
+    for (auto const& form: objectForms())
+    {
+        auto const number = [](uint8_t value) {
+            return api::Value { api::I32 { value } };
+        };
+        auto const arguments = std::array {
+            number(std::to_underlying(form.id)),
+            number(std::to_underlying(form.layout)),
+            number(std::to_underlying(form.kind)),
+            number(form.caseNumber),
+            number(form.fields),
+            api::Value { makeBytes(*store, form.names) },
+        };
+        if (!store->call(*define, arguments, {}))
+            return std::unexpected { std::format("the runtime module refuses the type '{}'", form.names) };
+    }
+    return {};
 }
 
 std::optional<api::Extern> Session::State::resolve(api::ImportDescription const& import, std::size_t number)
@@ -395,15 +500,15 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     if (!imports)
         return std::unexpected { imports.error() };
 
-    // Faulty code can have left a cleanup open, although its program ended without a trap.
-    if (auto const ready = resetRuntime(); !ready)
+    if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    hostSide->interrupts.startProgram();
-    hostSide->complaint.clear();
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
-    records.push_back({ .file = std::move(module.file), .marks = std::move(module.marks) });
+    module.commands.shrink_to_fit();
+    records.push_back({ .file = std::move(module.file),
+                        .marks = std::move(module.marks),
+                        .commands = std::move(module.commands) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
     if (!instance)
     {
@@ -425,6 +530,59 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     if (!module.name.empty() && ending && std::holds_alternative<Completed>(*ending))
         named.emplace(std::move(module.name), *instance);
     return ending;
+}
+
+std::expected<void, std::string> Session::State::prepare()
+{
+    // Faulty code can have left a cleanup open, although its program ended without a trap.
+    return resetRuntime().transform([this] {
+        hostSide->interrupts.startProgram();
+        hostSide->complaint.clear();
+    });
+}
+
+std::expected<Ending, std::string> Session::State::callKept(
+    api::Ref const& function,
+    std::string const& arguments,
+    std::function<void(ValueReader const&, api::Value const&)> const& read)
+{
+    if (isRunning)
+        return std::unexpected { std::string { "another program is still running" } };
+    auto const running = Setting { isRunning };
+    if (auto const ready = prepare(); !ready)
+        return std::unexpected { ready.error() };
+
+    auto const scope = api::RootScope { *store };
+    try
+    {
+        auto results = std::array {
+            api::Value { api::I32 {} },
+            api::Value { api::I32 {} },
+            api::Value { api::I32 {} },
+            api::Value { api::Ref {} },
+        };
+        auto const called =
+            store->call(*enterKept,
+                        std::array { api::Value { function }, api::Value { makeBytes(*store, arguments) } },
+                        results);
+        if (!called)
+            return recoverFrom(called.error());
+        auto const number = [&](std::size_t index) {
+            return static_cast<int32_t>(std::get<api::I32>(results.at(index)).bits);
+        };
+        auto ending = endingOf({ number(0), number(1), number(2) });
+        if (ending && std::holds_alternative<Completed>(*ending))
+            read(ValueReader { *store }, results[3]);
+        return ending;
+    }
+    catch (std::bad_alloc const&)
+    {
+        return Abandoned { .reason = describeTrap(api::Trap { api::TrapCode::AllocationLimitExceeded }) };
+    }
+    catch (ValueMisuse const& misuse)
+    {
+        return std::unexpected { std::string { misuse.what() } };
+    }
 }
 
 std::expected<Ending, std::string> Session::State::endingOf(
@@ -465,6 +623,9 @@ std::expected<void, std::string> Session::State::resetRuntime()
 
 std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error)
 {
+    // No cleanup has run, so nobody else closes them.
+    if (hostSide->library)
+        CloseFiles {}(hostSide->library.get());
     if (auto const ready = resetRuntime(); !ready)
         return std::unexpected { ready.error() };
 
@@ -498,11 +659,19 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
     auto const asSession = [](std::unique_ptr<State> state) {
         return Session { std::move(state) };
     };
-    if (options.engine)
-        return State::create(*options.engine, options, host).transform(asSession);
-    return State::create(EngineKind::Compiled, options, host)
-        .or_else([&](std::string const&) { return State::create(EngineKind::Interpreter, options, host); })
-        .transform(asSession);
+    try
+    {
+        if (options.engine)
+            return State::create(*options.engine, options, host).transform(asSession);
+        return State::create(EngineKind::Compiled, options, host)
+            .or_else(
+                [&](std::string const&) { return State::create(EngineKind::Interpreter, options, host); })
+            .transform(asSession);
+    }
+    catch (std::bad_alloc const&)
+    {
+        return std::unexpected { std::string { "out of memory" } };
+    }
 }
 
 std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
@@ -511,6 +680,21 @@ std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
     return _state->run(std::move(module)).transform_error([&](std::string const& error) {
         return std::format("{}: {}", file, error);
     });
+}
+
+api::OwnedRoot const* Session::completer(std::string_view command) const
+{
+    auto const& completers = _state->hostSide->completers;
+    auto const found = completers.find(command);
+    return found != completers.end() ? &found->second : nullptr;
+}
+
+std::expected<Ending, std::string> Session::callKept(
+    api::OwnedRoot const& function,
+    std::string const& arguments,
+    std::function<void(ValueReader const&, api::Value const&)> const& read)
+{
+    return _state->callKept(function.ref(), arguments, read);
 }
 
 EngineKind Session::engine() const noexcept

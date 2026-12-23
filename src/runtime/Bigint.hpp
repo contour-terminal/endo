@@ -152,7 +152,7 @@ inline constexpr auto StepsPerQuestion = std::size_t { 1 } << 20;
 /// @return The product, or `TooLarge` or `Stopped`.
 [[nodiscard]] std::expected<Bigint, Error> multiply(BigintView left,
                                                     BigintView right,
-                                                    StopQuestion const& question = {});
+                                                    StopQuestion const& question);
 
 /// What a division yields.
 struct Division
@@ -168,7 +168,7 @@ struct Division
 /// @return Both results, or `DivisionByZero` or `Stopped`.
 [[nodiscard]] std::expected<Division, Error> divideWithRemainder(BigintView dividend,
                                                                  BigintView divisor,
-                                                                 StopQuestion const& question = {});
+                                                                 StopQuestion const& question);
 
 /// @param dividend What to divide.
 /// @param divisor By what.
@@ -176,7 +176,7 @@ struct Division
 /// @return The quotient, rounded toward zero, or `DivisionByZero` or `Stopped`.
 [[nodiscard]] std::expected<Bigint, Error> divide(BigintView dividend,
                                                   BigintView divisor,
-                                                  StopQuestion const& question = {});
+                                                  StopQuestion const& question);
 
 /// @param dividend What to divide.
 /// @param divisor By what.
@@ -184,7 +184,7 @@ struct Division
 /// @return What divide() leaves, zero or of the dividend's sign, or `DivisionByZero` or `Stopped`.
 [[nodiscard]] std::expected<Bigint, Error> remainder(BigintView dividend,
                                                      BigintView divisor,
-                                                     StopQuestion const& question = {});
+                                                     StopQuestion const& question);
 
 /// @param base The base.
 /// @param exponent The exponent; 0 gives 1 for every base.
@@ -192,7 +192,7 @@ struct Division
 /// @return The power, or `NegativeExponent`, `TooLarge` or `Stopped`.
 [[nodiscard]] std::expected<Bigint, Error> power(BigintView base,
                                                  BigintView exponent,
-                                                 StopQuestion const& question = {});
+                                                 StopQuestion const& question);
 
 /// As above, for an exponent of type `i64`.
 /// @param base The base.
@@ -201,7 +201,7 @@ struct Division
 /// @return The power, or `NegativeExponent`, `TooLarge` or `Stopped`.
 [[nodiscard]] std::expected<Bigint, Error> power(BigintView base,
                                                  int64_t exponent,
-                                                 StopQuestion const& question = {});
+                                                 StopQuestion const& question);
 
 /// @param left The first operand.
 /// @param right The second operand.
@@ -278,11 +278,11 @@ template <FixedInteger T>
 /// @param value A value.
 /// @param question Asked whether to go on.
 /// @return Its decimal digits, after a `-` if it is negative, or `Stopped`.
-[[nodiscard]] std::expected<std::string, Error> toText(BigintView value, StopQuestion const& question = {});
+[[nodiscard]] std::expected<std::string, Error> toText(BigintView value, StopQuestion const& question);
 
 /// @param text Decimal digits, at least one, after an optional `-`, and nothing else. Leading zeros are fine.
 /// @param question Asked whether to go on.
 /// @return The value, or `Malformed` or `Stopped`.
-[[nodiscard]] std::expected<Bigint, Error> fromText(std::string_view text, StopQuestion const& question = {});
+[[nodiscard]] std::expected<Bigint, Error> fromText(std::string_view text, StopQuestion const& question);
 
 } // namespace endo::runtime::bigint

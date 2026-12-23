@@ -144,6 +144,10 @@ TEST_CASE("natives.Environment.which.programEndings")
     fixture.addFile("/bin/script.cmd", Executable);
 
     CHECK(environment.which("tool") == programIn("/bin", "tool.exe"));
+    // Another ending belongs to the name.
+    fixture.addFile("/bin/tool3.11", Executable);
+    fixture.addFile("/bin/tool3.11.exe", Executable);
+    CHECK(environment.which("tool3.11") == programIn("/bin", "tool3.11"));
     CHECK(environment.which("tool.exe") == programIn("/bin", "tool.exe"));
     REQUIRE(fixture.variables.set("PATHEXT", ".bat;;.cmd"));
     CHECK(environment.which("script") == programIn("/bin", "script.cmd"));

@@ -55,6 +55,9 @@ class TTY
     /// Returns the native handle for output.
     [[nodiscard]] virtual core::platform::NativeHandle outputFd() const noexcept = 0;
 
+    /// Returns the native handle for errors, where writeToStderr() writes to.
+    [[nodiscard]] virtual core::platform::NativeHandle errorFd() const noexcept = 0;
+
     /// Checks if this TTY is connected to a real terminal.
     [[nodiscard]] virtual bool isTerminal() const noexcept = 0;
 
@@ -120,6 +123,7 @@ class WindowsTTY final: public TTY
 
     [[nodiscard]] core::platform::NativeHandle inputFd() const noexcept override;
     [[nodiscard]] core::platform::NativeHandle outputFd() const noexcept override;
+    [[nodiscard]] core::platform::NativeHandle errorFd() const noexcept override;
     [[nodiscard]] bool isTerminal() const noexcept override;
     [[nodiscard]] std::expected<TerminalSize, ShellError> getSize() const override;
     void setRawMode() override;
@@ -152,6 +156,7 @@ class WindowsTestPTY final: public TTY
 
     [[nodiscard]] core::platform::NativeHandle inputFd() const noexcept override;
     [[nodiscard]] core::platform::NativeHandle outputFd() const noexcept override;
+    [[nodiscard]] core::platform::NativeHandle errorFd() const noexcept override;
     [[nodiscard]] bool isTerminal() const noexcept override;
     [[nodiscard]] std::expected<TerminalSize, ShellError> getSize() const override;
     void setRawMode() override;
@@ -226,6 +231,7 @@ class RealTTY final: public TTY
 
     [[nodiscard]] core::platform::NativeHandle inputFd() const noexcept override;
     [[nodiscard]] core::platform::NativeHandle outputFd() const noexcept override;
+    [[nodiscard]] core::platform::NativeHandle errorFd() const noexcept override;
     [[nodiscard]] bool isTerminal() const noexcept override;
     [[nodiscard]] std::expected<TerminalSize, ShellError> getSize() const override;
     void setRawMode() override;
@@ -254,6 +260,7 @@ class TestPTY final: public TTY
 
     [[nodiscard]] core::platform::NativeHandle inputFd() const noexcept override;
     [[nodiscard]] core::platform::NativeHandle outputFd() const noexcept override;
+    [[nodiscard]] core::platform::NativeHandle errorFd() const noexcept override;
     [[nodiscard]] bool isTerminal() const noexcept override;
     [[nodiscard]] std::expected<TerminalSize, ShellError> getSize() const override;
     void setRawMode() override;

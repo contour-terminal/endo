@@ -142,6 +142,14 @@ class ProcessManager
     [[nodiscard]] virtual std::expected<void, core::platform::PlatformError> sendSignal(
         core::platform::ProcessId pid, int signal) = 0;
 
+    /// With which Ctrl-C a user ends a program by force that gets them from endo and not from the terminal.
+    ///
+    /// On POSIX with none: SIGINT always arrives, and what comes of it is up to the program. On Windows with
+    /// the second: a program need not notice any, since only Ctrl-Break reaches a group of its own, and that
+    /// needs a console.
+    /// @return The number of the press, counted from 1, or nothing.
+    [[nodiscard]] virtual std::optional<int> forcingInterrupt() const noexcept { return std::nullopt; }
+
     /// Gets the foreground process group of a terminal.
     ///
     /// @param fd File descriptor of the terminal
@@ -221,6 +229,7 @@ class WindowsProcessManager final: public ProcessManager
     waitPgid(core::platform::ProcessId pgid, WaitFlags flags) override;
     [[nodiscard]] std::expected<void, core::platform::PlatformError> sendSignal(core::platform::ProcessId pid,
                                                                                 int signal) override;
+    [[nodiscard]] std::optional<int> forcingInterrupt() const noexcept override;
     [[nodiscard]] std::expected<core::platform::ProcessId, core::platform::PlatformError> getForegroundPgrp(
         core::platform::NativeHandle fd) override;
     [[nodiscard]] std::expected<void, core::platform::PlatformError> setForegroundPgrp(
@@ -254,7 +263,7 @@ class WindowsProcessManager final: public ProcessManager
     /// @brief Terminates a process by its tracked handle.
     ///
     /// Used as the delivery mechanism for SIGTERM/SIGKILL, and as the fallback for SIGINT
-    /// when the target is not its own console process group (so CTRL_C cannot be delivered
+    /// when the target is not its own console process group (so CTRL_BREAK cannot be delivered
     /// to it individually).
     ///
     /// @param pid Process ID whose handle should be terminated.

@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include <codegen/Bigints.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
@@ -138,18 +139,21 @@ namespace
         return {};
     }
 
-    /// Up to how many literals of strings one function appends to a list. Isoline refuses a function with
+    /// Up to how many literals of objects one function appends to a list. Isoline refuses a function with
     /// some thousand of them.
-    constexpr auto MostStringsInFunction = std::size_t { 64 };
+    constexpr auto MostObjectsInFunction = std::size_t { 64 };
 
-    bool areStrings(Lowering& lowering, std::span<ExprId const> elements)
+    /// Whether all elements are literals of strings or of unlimited integers.
+    bool areObjectLiterals(Lowering& lowering, std::span<ExprId const> elements)
     {
         return std::ranges::all_of(elements, [&](ExprId element) {
-            return std::holds_alternative<StringExpr>(lowering.expr(element).kind);
+            auto const& expr = lowering.expr(element);
+            return std::holds_alternative<StringExpr>(expr.kind)
+                   || (std::holds_alternative<IntExpr>(expr.kind) && isBigint(lowering, expr.type));
         });
     }
 
-    /// As appendElements(), for literals of strings, in functions of their own.
+    /// As appendElements(), for literals of objects, in functions of their own.
     Lowered appendInFunctions(Lowering& lowering, std::span<ExprId const> elements, Local last)
     {
         auto& module = lowering.module();
@@ -158,7 +162,7 @@ namespace
             module.builder().internType(wasm::FuncType { .params = { cell }, .results = { cell } });
         while (!elements.empty())
         {
-            auto const part = elements.first(std::min(elements.size(), MostStringsInFunction));
+            auto const part = elements.first(std::min(elements.size(), MostObjectsInFunction));
             elements = elements.subspan(part.size());
             auto& code = module.builder().addFunction(type, "literal");
             code.at(lowering.expr(part.back()).range);
@@ -195,7 +199,7 @@ namespace
             code.emit(LocalTee, first);
             code.emit(LocalSet, last);
             auto const others = elements.subspan(1);
-            auto lowered = others.size() > MostStringsInFunction && areStrings(lowering, others)
+            auto lowered = others.size() > MostObjectsInFunction && areObjectLiterals(lowering, others)
                                ? appendInFunctions(lowering, others, last)
                                : appendElements(lowering, others, last);
             return lowered.transform([&] { code.emit(LocalGet, first); });
@@ -264,6 +268,10 @@ namespace
     {
         auto& module = lowering.module();
         auto const type = std::get<ListType>(module.tree().types()[expr.type]).element;
+        if (isBigint(lowering, type))
+            return lowering.lowerAll(expr.children).transform([&] {
+                lowering.call(module.runtimeFunction("range_bigint"));
+            });
         return requireInteger(lowering, type).and_then([&](Number const& number) {
             return lowering.lowerAll(expr.children).and_then([&] {
                 auto& code = lowering.code();

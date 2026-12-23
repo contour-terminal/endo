@@ -480,7 +480,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     // Add to job table
     std::vector<core::platform::ProcessId> pids;
     pids.push_back(pid);
-    int const jobId = jobTable.addJob(pid, std::move(pids), command);
+    int const jobId = addJob(pid, pids, command);
 
     // Print job info
     _tty.writeToStdout(std::format("[{}] {}\n", jobId, pid));
@@ -519,7 +519,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
             // Add to job table as completed
             std::vector<core::platform::ProcessId> pids;
             pids.push_back(*_lastBackgroundPid);
-            int const jobId = jobTable.addJob(*_lastBackgroundPid, std::move(pids), command);
+            int const jobId = addJob(*_lastBackgroundPid, pids, command);
             _tty.writeToStdout(std::format("[{}] {}\n", jobId, *_lastBackgroundPid));
 
             if (!_cmdBuilderStack.empty())
@@ -572,7 +572,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     // Add to job table
     std::vector<core::platform::ProcessId> pids;
     pids.push_back(pid);
-    int const jobId = jobTable.addJob(pid, std::move(pids), command);
+    int const jobId = addJob(pid, pids, command);
 
     // Print job info
     _tty.writeToStdout(std::format("[{}] {}\n", jobId, pid));

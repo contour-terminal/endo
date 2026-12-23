@@ -169,6 +169,8 @@ class TestHost final: public Host
             onWrite();
     }
 
+    void flush() noexcept override {}
+
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
         auto const question = _questions++;

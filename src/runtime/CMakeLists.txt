@@ -79,6 +79,10 @@ if(ENDO_USE_ISOLINE)
     add_library(endo-runtime STATIC
         Bigint.cpp
         Bigint.hpp
+        BigintFunctions.cpp
+        BigintFunctions.hpp
+        CommandFunctions.cpp
+        CommandFunctions.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
@@ -89,11 +93,15 @@ if(ENDO_USE_ISOLINE)
         Interrupts.hpp
         ModuleOrder.cpp
         ModuleOrder.hpp
+        NativeFunctions.cpp
+        NativeFunctions.hpp
         RuntimeModule.hpp
         Session.cpp
         Session.hpp
         SharedRuntime.cpp
         SharedRuntime.hpp
+        Values.cpp
+        Values.hpp
         natives/Calendar.cpp
         natives/Calendar.hpp
         natives/Clock.cpp
@@ -106,14 +114,18 @@ if(ENDO_USE_ISOLINE)
         natives/Files.hpp
         natives/Json.cpp
         natives/Json.hpp
+        natives/Library.cpp
+        natives/Library.hpp
         natives/Markdown.cpp
         natives/Markdown.hpp
         natives/Paths.cpp
         natives/Paths.hpp
         natives/Processes.cpp
         natives/Processes.hpp
+        natives/Records.hpp
+        natives/RequestServer.cpp
+        natives/RequestServer.hpp
         natives/System.hpp
-        natives/SystemText.cpp
         natives/SystemText.hpp
         natives/Text.cpp
         natives/Text.hpp
@@ -124,8 +136,8 @@ if(ENDO_USE_ISOLINE)
         target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
     endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-http endo-platform endo-typedtree isoline::core
-        PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
+    target_link_libraries(endo-runtime PUBLIC endo-commands endo-http endo-platform endo-typedtree isoline::core
+        PRIVATE core::net nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
     if(APPLE)
         # Isoline has thousands of inline functions, which an executable exports as weak symbols unless told
@@ -154,6 +166,7 @@ if(ENDO_TESTING)
         natives/Markdown_test.cpp
         natives/Paths_test.cpp
         natives/Processes_test.cpp
+        natives/RequestServer_test.cpp
         natives/Text_test.cpp
     )
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)

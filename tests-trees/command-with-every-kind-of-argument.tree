@@ -1,0 +1,84 @@
+; Arguments reach a program as they are: with spaces, quotes and line ends, empty ones, the elements of lists,
+; and the files that match a pattern. What the program printed before the command comes first.
+; expect: before
+; expect: [a  b'"$x*][][ü
+; expect: ][one][][two][-1][a file.txt][b.txt]
+; expect: after
+; expect: a\*b
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 (var 0))
+    (2 unit)
+    (3 (fun 1 2))
+    (4 (fun 0 0))
+    (5 (fun 0 4))
+    (6 i64)
+    (7 (named "builtin" "Error"))
+    (8 (result 2 7))
+    (9 (list 0)))
+  (uses
+    (record "builtin" "Error" 0 (field "code" 6) (field "message" 0))
+    (builtin "Command.home" (type 4) (arity 1) (generics))
+    (builtin "Command.quote" (type 4) (arity 1) (generics))
+    (builtin "concat" (type 5) (arity 2) (generics))
+    (builtin "println" (type 3) (arity 1) (generics ()))
+    (command "touch"))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @2:1-2:9 (typeArgs 0)
+      (string "before" 0 @1:1-1:9))
+    (match 2 @25:1-25:9
+      (command print 8 @16:1-16:9
+        (builtinCommand "touch" @15:1-15:9
+          (callDirect (builtin "concat") 0 @6:1-6:9 (typeArgs)
+            (callDirect (builtin "Command.home") 0 @4:1-4:9 (typeArgs)
+              (string "" 0 @3:1-3:9))
+            (string "/b.txt" 0 @5:1-5:9))
+          (callDirect (builtin "concat") 0 @10:1-10:9 (typeArgs)
+            (callDirect (builtin "Command.home") 0 @8:1-8:9 (typeArgs)
+              (string "" 0 @7:1-7:9))
+            (string "/a file.txt" 0 @9:1-9:9))
+          (callDirect (builtin "concat") 0 @14:1-14:9 (typeArgs)
+            (callDirect (builtin "Command.home") 0 @12:1-12:9 (typeArgs)
+              (string "" 0 @11:1-11:9))
+            (string "/c.md" 0 @13:1-13:9))))
+      (arm
+        (case "Ok" 8 @17:1-17:9
+          (bind 0 "" 2 @18:1-18:9))
+        (local 0 2 @19:1-19:9))
+      (arm
+        (case "Error" 8 @20:1-20:9
+          (bind 1 "" 7 @21:1-21:9))
+        (exitWith function 2 @24:1-24:9
+          (case "Error" 8 @23:1-23:9
+            (local 1 7 @22:1-22:9)))))
+    (match 2 @48:1-48:9
+      (command print 8 @39:1-39:9
+        (program @38:1-38:9
+          (string "endo-test-program" 0 @37:1-37:9)
+          (string "a  b'\"$x*" 0 @26:1-26:9)
+          (string "" 0 @27:1-27:9)
+          (string "ü\n" 0 @28:1-28:9)
+          (list 9 @32:1-32:9
+            (string "one" 0 @29:1-29:9)
+            (string "" 0 @30:1-30:9)
+            (string "two" 0 @31:1-31:9))
+          (list 9 @33:1-33:9)
+          (string "-1" 0 @34:1-34:9)
+          (pattern @36:1-36:9
+            (string "*.txt" 0 @35:1-35:9))))
+      (arm
+        (case "Ok" 8 @40:1-40:9
+          (bind 2 "" 2 @41:1-41:9))
+        (local 2 2 @42:1-42:9))
+      (arm
+        (case "Error" 8 @43:1-43:9
+          (bind 3 "" 7 @44:1-44:9))
+        (exitWith function 2 @47:1-47:9
+          (case "Error" 8 @46:1-46:9
+            (local 3 7 @45:1-45:9)))))
+    (callDirect (builtin "println") 2 @50:1-50:9 (typeArgs 0)
+      (string "after" 0 @49:1-49:9))
+    (callDirect (builtin "println") 2 @53:1-53:9 (typeArgs 0)
+      (callDirect (builtin "Command.quote") 0 @52:1-52:9 (typeArgs)
+        (string "a*b" 0 @51:1-51:9)))))

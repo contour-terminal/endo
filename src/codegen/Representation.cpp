@@ -44,6 +44,7 @@ namespace
         { .primitive = Primitive::F32, .layout = Unboxed, .number = wasm::F32, .runtimeType = "box_f32" },
         { .primitive = Primitive::F64, .layout = Unboxed, .number = wasm::F64, .runtimeType = "box_f64" },
         { .primitive = Primitive::Bool, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_bool" },
+        { .primitive = Primitive::BigInt, .layout = Object, .number = {}, .runtimeType = "bigint" },
         { .primitive = Primitive::Str, .layout = Object, .number = {}, .runtimeType = "string" },
         { .primitive = Primitive::Unit, .layout = Nothing, .number = {}, .runtimeType = {} },
     });
@@ -104,6 +105,15 @@ namespace
                 module.tree().findTypeDecl(named->module, named->name)->definition);
         return std::holds_alternative<typedtree::OptionType>(type)
                || std::holds_alternative<typedtree::ResultType>(type);
+    }
+
+    /// Whether the values of a type have no visible parts.
+    bool isOpaque(ModuleContext& module, typedtree::Type const& type)
+    {
+        auto const* const named = std::get_if<typedtree::NamedType>(&type);
+        return named != nullptr
+               && std::holds_alternative<typedtree::OpaqueDecl>(
+                   module.tree().findTypeDecl(named->module, named->name)->definition);
     }
 
     /// Whether the values of a type are objects that all have the same struct.
@@ -167,6 +177,10 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
         return Representation { .layout = Object,
                                 .value = refOrNullTo(module.runtimeType("cell")),
                                 .runtimeType = "cell" };
+    if (isOpaque(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("object_number")),
+                                .runtimeType = "object_number" };
     // Not by its forms: a union can have none, and this is asked for every expression.
     if (hasCases(module, type))
         return Representation { .layout = Object,

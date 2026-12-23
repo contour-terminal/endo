@@ -100,6 +100,11 @@ core::platform::NativeHandle WindowsTestPTY::outputFd() const noexcept
     return _writeOutputHandle;
 }
 
+core::platform::NativeHandle WindowsTestPTY::errorFd() const noexcept
+{
+    return _writeOutputHandle;
+}
+
 bool WindowsTestPTY::isTerminal() const noexcept
 {
     // Pipes are not terminals

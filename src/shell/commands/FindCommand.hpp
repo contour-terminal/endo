@@ -3,8 +3,8 @@
 
 #include <memory>
 
-#include "FindExpression.hpp"
 #include "StructuredCommand.hpp"
+#include <commands/FindExpression.hpp>
 
 namespace endo
 {

@@ -721,7 +721,31 @@ Shell::Shell(TTY& tty,
     _sixelCapability { std::make_unique<TerminalSixelCapability>(tty, env) },
     _clipboardWriter { std::make_unique<core::tui::ClipboardWriter>(core::tui::openControllingTerminal,
                                                                     core::platform::defaultSteadyClock()) },
-    _processManager { processManager }
+    _processManager { processManager },
+    _stopCommand { [] {
+        core::platform::SignalHandler::processSignalFd();
+        return core::platform::SignalHandler::hasPendingSigint();
+    } },
+    _stopCommandWithProgram { [] {
+#if defined(__linux__)
+        // Asking could take the news of the program's end away from the command while onSigchld() collected
+        // every child. It does not any more, so this could ask here as well.
+        return false;
+#else
+        auto const isPressed = core::platform::SignalHandler::hasPendingSigint();
+        if (isPressed)
+            core::platform::SignalHandler::clearPendingSigint();
+        return isPressed;
+#endif
+    } },
+    _commandHooks {
+        .jobGroup = [this](int id) -> std::optional<core::platform::ProcessId> {
+            auto const* const job = jobTable.getJob(id);
+            return job != nullptr ? std::optional { job->pgid } : std::nullopt;
+        },
+        .childEnded = [this](WaitResult const& result,
+                             int exitCode) { recordForegroundWait(result, exitCode); },
+    }
 {
     // Shell::_interactive is the single source of truth; setInteractive() keeps the emitter in step.
     _shellIntegration.setInteractive(_interactive);
@@ -1850,15 +1874,15 @@ int Shell::execute(std::string const& lineBuffer,
         _childEnvironmentOverlay.clear();
         _childEnvironmentOverlaySole = false;
 
-        // Save current exit code before running - $? expansion will see this value
-        int const savedExitCode = _exitCode;
+        // Until a command sets a new one, the $? expansion sees the old exit code.
+        _exitCode.watch();
 
         // Run the handler - run() returns true if exit code was non-zero
         bool const runnerExitNonZero = runner.run();
 
-        // If _exitCode wasn't changed during execution (no command ran),
-        // set it based on the runner's result
-        if (_exitCode == savedExitCode)
+        // If nothing set it (no command ran), take the runner's result. Comparing it with the old one would
+        // not do: a command that fails like the one before it would look like a success.
+        if (!_exitCode.isNew())
         {
             _exitCode = runnerExitNonZero ? 1 : 0;
         }
@@ -1888,51 +1912,37 @@ int Shell::execute(std::string const& lineBuffer,
 
 void Shell::onSigchld()
 {
-#if !defined(_WIN32)
-    // Reap all terminated/stopped children
-    while (true)
-    {
-        int status = 0;
-        pid_t const pid = waitpid(-1, &status, WNOHANG | WUNTRACED);
-        if (pid <= 0)
-            break;
+    // Only those that nobody else waits for. Whoever runs a program waits for it to learn how it ended; to
+    // take that away here would lose its exit code.
+    std::erase_if(_childrenToCollect, [this](core::platform::ProcessId pid) {
+        auto const result = _processManager.wait(pid, WaitFlags { WaitFlag::NoHang } | WaitFlag::Untraced);
+        // `fg` and `wait` may have been faster.
+        if (!result)
+            return true;
+        if (result->running)
+            return false;
+        jobTable.updateJobState(pid, *result);
+        return !result->stopped;
+    });
+}
 
-        WaitResult result;
-        if (WIFEXITED(status))
-        {
-            result.exitCode = WEXITSTATUS(status);
-        }
-        else if (WIFSIGNALED(status))
-        {
-            result.signaled = true;
-            result.signal = WTERMSIG(status);
-            result.exitCode = 128 + result.signal;
-        }
-        else if (WIFSTOPPED(status))
-        {
-            result.stopped = true;
-            result.signal = WSTOPSIG(status);
-        }
+int Shell::addJob(core::platform::ProcessId pgid,
+                  std::vector<core::platform::ProcessId> const& pids,
+                  std::string const& command)
+{
+    _childrenToCollect.insert(_childrenToCollect.end(), pids.begin(), pids.end());
+    return jobTable.addJob(pgid, pids, command);
+}
 
-        // Update job table with this result
-        jobTable.updateJobState(static_cast<core::platform::ProcessId>(pid), result);
-    }
-#else
-    // Windows: non-blocking check for terminated background processes
-    auto jobs = jobTable.listJobs();
-    for (auto const* constJob: jobs)
-    {
-        if (constJob->state != JobState::Running)
-            continue;
-
-        for (core::platform::ProcessId const pid: constJob->pids)
-        {
-            auto const waitResult = _processManager.wait(pid, WaitFlag::NoHang);
-            if (waitResult.has_value() && !waitResult->running)
-                jobTable.updateJobState(pid, *waitResult);
-        }
-    }
-#endif
+void Shell::leavePipeline()
+{
+    _childrenToCollect.insert(
+        _childrenToCollect.end(), _currentProcessGroupPids.begin(), _currentProcessGroupPids.end());
+    _currentProcessGroupPids.clear();
+    _programsWithoutReader = 0;
+    _pipelineCommands.clear();
+    _leftPid = std::nullopt;
+    _rightPid = std::nullopt;
 }
 
 void Shell::onSigtstp()

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <format>
+#include <ranges>
 #include <utility>
 
+#include <commands/CommandError.hpp>
 #include <runtime/natives/Processes.hpp>
 #include <runtime/natives/SystemText.hpp>
 
@@ -25,6 +28,10 @@ namespace
     /// What Windows ends a program with that does not handle Ctrl-C (STATUS_CONTROL_C_EXIT).
     constexpr auto WindowsInterrupted = std::bit_cast<int>(0xC000'013AU);
 
+    /// How often and how long to wait for a press of Ctrl-C that has ended a program already.
+    constexpr auto LatePressPauses = 5;
+    constexpr auto LatePressPause = std::chrono::milliseconds { 1 };
+
     /// Whether Ctrl-C ended the program, and not the program itself.
     bool wasInterrupted(platform::WaitResult const& result)
     {
@@ -41,9 +48,11 @@ namespace
                 CommandError { .code = SignalBase + result.signal,
                                .message = std::format("signal {} ended '{}'", result.signal, program) });
         if (result.exitCode != 0)
+        {
+            auto const code = commands::toErrorCode(result.exitCode);
             return std::unexpected(
-                CommandError { .code = result.exitCode,
-                               .message = std::format("'{}' ended with {}", program, result.exitCode) });
+                CommandError { .code = code, .message = std::format("'{}' ended with {}", program, code) });
+        }
         return {};
     }
 
@@ -95,7 +104,15 @@ std::optional<std::expected<void, CommandError>> Processes::exec(std::string_vie
     // The terminal sends Ctrl-C to the program as well. What it does about that decides whether this stops.
     auto const ending = _dependencies.manager.wait(*process);
     // Asked in any case, since a press that the program has dealt with must not stop what comes next.
-    auto const wasPressed = stop();
+    auto wasPressed = stop();
+    if (ending && wasInterrupted(*ending))
+        for ([[maybe_unused]] auto const pause: std::views::iota(0, LatePressPauses))
+        {
+            if (wasPressed)
+                break;
+            _dependencies.pauser.pause(LatePressPause);
+            wasPressed = stop();
+        }
     if (wasPressed && (!ending || wasInterrupted(*ending)))
         return std::nullopt;
     if (!ending)

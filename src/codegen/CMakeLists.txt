@@ -2,6 +2,8 @@
 # ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 if(ENDO_USE_ISOLINE)
     add_library(endo-codegen STATIC
+        Bigints.cpp
+        Bigints.hpp
         Builtins.cpp
         Builtins.hpp
         CompiledModule.hpp
@@ -20,9 +22,11 @@ if(ENDO_USE_ISOLINE)
         Lowering.cpp
         Lowering.hpp
         LoweringCleanup.cpp
+        LoweringCommands.cpp
         LoweringControl.cpp
         LoweringData.cpp
         LoweringFunctions.cpp
+        LoweringLibrary.cpp
         LoweringLoops.cpp
         LoweringNumbers.cpp
         LoweringPatterns.cpp
@@ -42,7 +46,7 @@ if(ENDO_USE_ISOLINE)
     )
     target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(endo-codegen PUBLIC endo-typedtree isoline::core)
-    # Only for the bytes of the runtime module.
+    # Only for the bytes of the runtime module and the literals of bigint.
     target_link_libraries(endo-codegen PRIVATE endo-runtime)
     enable_sanitizers(endo-codegen)
     enable_clang_tidy(endo-codegen)
@@ -57,13 +61,18 @@ if(ENDO_TESTING)
     add_executable(test-endo-codegen
         ../runtime/test_main.cpp
         Builder_test.cpp
+        Library_test.cpp
         Trees_test.cpp
     )
     target_link_libraries(test-endo-codegen endo-codegen endo-runtime core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-codegen PRIVATE
+        ENDO_NATIVES_FILE="${CMAKE_SOURCE_DIR}/src/runtime/library/Natives.endoi"
         ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
         ENDO_TREES_OF_THE_FRONT_END="${CMAKE_SOURCE_DIR}/src/typedtree/testdata"
+        # The external program that commands in trees run.
+        ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
     )
+    add_dependencies(test-endo-codegen endo-test-program)
     add_test(NAME test-endo-codegen COMMAND test-endo-codegen)
     enable_sanitizers(test-endo-codegen)
     enable_clang_tidy(test-endo-codegen)
