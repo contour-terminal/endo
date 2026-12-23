@@ -1,2 +1,1 @@
-env_block_runtime_builtin: a name that is only known at run time is that of a program
-env_block_script.endo: a script is a process of its own, so an environment block applies to it; the old test expected a refusal
+env_block_script: a script is a process of its own, so an environment block applies to it; the old test expected a refusal
