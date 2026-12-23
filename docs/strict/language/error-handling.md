@@ -166,8 +166,9 @@ and exit code 1:
 report.endo:12:9: check failed: divisionByZero
 ```
 
-`try … with` cannot catch that. Everything that a `finally` or `let use` has to do still runs. How to avoid such a
-stop is described under [When a number does not fit](type-system.md#when-a-number-does-not-fit).
+`try … with` cannot catch that. Everything that a `finally` or
+[`let use`](memory-model.md#files-that-must-be-closed) has to do still runs. How to avoid such a stop is described
+under [When a number does not fit](type-system.md#when-a-number-does-not-fit).
 
 `unreachable` stands where an arm is needed, but the program can never get there:
 

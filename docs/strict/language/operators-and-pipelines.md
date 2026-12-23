@@ -83,8 +83,8 @@ println (Some 1 ?| 4 + 10, (Some 1 ?| 4) + 10)
 - **Behind `|>`**, a comparison or a sum belongs to the function: `xs |> length == 2` is an error. Write
   `length xs == 2`.
 - **Comparisons cannot be chained**: `1 < x < 5` is an error. Write `1 < x && x < 5`.
-- **Minus** has spaces on both sides or on none. `n -1` is read as a call of `n` with `-1`, and is an error if `n`
-  is a number.
+- **Minus** between two names needs spaces on both sides. `a-b` is a [name](lexical-elements.md#names), and `n -1`
+  is read as a call of `n` with `-1`. Both are errors if they are not meant.
 
 ## The Pipe `|>`
 

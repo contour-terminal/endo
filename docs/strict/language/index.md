@@ -118,9 +118,11 @@ no `&` there, and nobody has to write `uses`. The [shell overview](../shell/inde
 - [Operators and pipelines](operators-and-pipelines.md): all operators, which one comes first, and `|>`
 - [Lists and collections](lists-and-collections.md): lists, ranges, comprehensions, tuples
 - [Lazy evaluation](lazy-evaluation.md): `lazy` and `seq`
+- [Memory and open files](memory-model.md): what can change, `let use`, `let manual`
 - [Commands in files](command-execution.md): programs, pipelines, file name patterns, redirects, exit codes
 - [Files and modules](modules-and-imports.md): kinds of files, imports, and which of today's features files keep
+- [Standard library](standard-library.md): the built-in functions
+- [Lexical elements](lexical-elements.md): lines, comments, names, reserved words, literals
 - [Checking files](check.md): `endo check`, its options and its output
 
-Pages about files that must be closed, the standard library, the grammar, and what changed from the language of
-today are still to be written. Until then, the [examples](../examples/index.md) show some of it.
+Pages about the grammar and about what changed from the language of today are still to be written.
