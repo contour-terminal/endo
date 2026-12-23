@@ -117,6 +117,9 @@ class Parser
     /// @return Its parts.
     [[nodiscard]] ParsedLine parseLine(Joiner joiner);
 
+    /// See syntax::parseFirstPart().
+    [[nodiscard]] FirstPart parseFirstPart(Joiner joiner);
+
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
     [[nodiscard]] File parseFile();
@@ -409,6 +412,15 @@ class Parser
     void take();
     void noteToken();
     void noteRest();
+
+    /// How many parts of a line to read.
+    enum class PartCount : uint8_t
+    {
+        One,
+        All,
+    };
+
+    [[nodiscard]] FirstPart parseParts(Joiner joiner, PartCount count);
     void readFirst();
     void findClause();
     [[nodiscard]] SyntaxToken const& behindWord();

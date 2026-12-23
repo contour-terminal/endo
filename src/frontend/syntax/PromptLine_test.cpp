@@ -449,7 +449,7 @@ TEST_CASE("PromptLine: the source from a place on", "[frontend][prompt][line]")
     REQUIRE(read.line.parts.size() == 2);
     CHECK(sourceFrom("echo a; echo b", read.line.parts[1].range) == "        echo b");
     CHECK(sourceFrom("ä\tb\r\n\tc; d", { .line = 2, .column = 5, .endLine = 2, .endColumn = 6 })
-          == "   \r\n    d");
+          == "\n    d");
     CHECK(sourceFrom("a; b", { .line = 1, .column = 4, .endLine = 1, .endColumn = 5 }) == "   b");
 }
 

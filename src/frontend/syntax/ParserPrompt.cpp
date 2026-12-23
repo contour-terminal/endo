@@ -243,12 +243,33 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
 
 ParsedLine Parser::parseLine(Joiner joiner)
 {
-    auto line = ParsedLine {};
+    return parseParts(joiner, PartCount::All).line;
+}
+
+FirstPart Parser::parseFirstPart(Joiner joiner)
+{
+    return parseParts(joiner, PartCount::One);
+}
+
+/// Reads the parts of a line.
+/// @param joiner The joiner of the first one.
+/// @param count How many to read.
+/// @return The parts, and where the next one starts if it was not read.
+FirstPart Parser::parseParts(Joiner joiner, PartCount count)
+{
+    auto result = FirstPart {};
+    auto& line = result.line;
     readFirst();
     startPart();
     // Behind `&&` and `||`, a part has to follow.
     while (!at(Token::EndOfInput) || joiner != Joiner::Always)
     {
+        if (count == PartCount::One && !line.parts.empty())
+        {
+            result.next = PartStart { .place = peek().range, .joiner = joiner };
+            line.tokens = std::move(_taken);
+            return result;
+        }
         auto& part = line.parts.emplace_back(parsePart(std::exchange(joiner, Joiner::Always)));
         if (_lastError)
             break;
@@ -270,7 +291,7 @@ ParsedLine Parser::parseLine(Joiner joiner)
     line.isIncomplete = _isIncomplete || _cursor.unclosedComment().has_value();
     noteRest();
     line.tokens = std::move(_taken);
-    return line;
+    return result;
 }
 
 /// Keeps the tokens behind an error for ParsedLine::tokens. A string that is not closed reaches to the end.
