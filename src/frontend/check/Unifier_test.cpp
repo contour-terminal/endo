@@ -2,9 +2,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <ranges>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <frontend/check/Unifier.hpp>
@@ -93,18 +95,36 @@ TEST_CASE_METHOD(Fixture, "Unifier: what an outer variable becomes is not generi
     CHECK(types.generalise(older, 1).variables.empty());
 }
 
-TEST_CASE_METHOD(Fixture, "Unifier: the way through many equal variables is short")
+TEST_CASE("Unifier: the way through many equal variables is short")
 {
-    // Each new one becomes equal to the one before, and all are looked at.
-    auto variables = std::vector<TermId> {};
-    for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, Deep))
-        variables.push_back(types.variable(1));
-    auto const areJoined = std::ranges::all_of(
-        std::views::iota(std::size_t { 1 }, Deep) | std::views::reverse,
-        [&](std::size_t index) { return types.unify(variables[index], variables[index - 1]).has_value(); });
-    REQUIRE(areJoined);
-    auto const all = types.resolve(variables.front());
-    CHECK(std::ranges::all_of(variables, [&](TermId id) { return types.resolve(id) == all; }));
+    // Each variable becomes equal to the next one, in both orders, and then all are looked at.
+    auto const timeOf = [](std::size_t count) {
+        auto fixture = Fixture {};
+        auto& types = fixture.types;
+        auto const start = std::chrono::steady_clock::now();
+        for (auto const isNewFirst: { false, true })
+        {
+            auto const variables = std::views::iota(std::size_t { 0 }, count)
+                                   | std::views::transform([&](std::size_t) { return types.variable(1); })
+                                   | std::ranges::to<std::vector>();
+            for (auto const index: std::views::iota(std::size_t { 1 }, count) | std::views::reverse)
+            {
+                auto const one = variables[isNewFirst ? index : index - 1];
+                auto const other = variables[isNewFirst ? index - 1 : index];
+                std::ignore = types.unify(one, other);
+            }
+            auto const all = types.resolve(variables.front());
+            CHECK(std::ranges::all_of(variables, [&](TermId id) { return types.resolve(id) == all; }));
+        }
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+    constexpr auto Count = std::size_t { 5000 };
+    constexpr auto Factor = std::size_t { 4 };
+    auto const small = std::min(timeOf(Count), timeOf(Count));
+    auto const large = timeOf(Count * Factor);
+    CAPTURE(small, large);
+    // Linear would be 4 times as long, quadratic 16 times.
+    CHECK(large < small * static_cast<double>(Factor) * 2.5);
 }
 
 TEST_CASE_METHOD(Fixture, "Unifier: equal parts of a generic type are there once")

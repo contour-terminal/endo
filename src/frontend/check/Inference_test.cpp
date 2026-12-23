@@ -124,6 +124,11 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
     { .source = "let r = ref []\nr <- [1]\nlet f () = r.value", .type = "unit -> list<i64>" },
     // A type variable can be named in any part of a definition.
     { .source = "let f x =\n    ignore ((fun (y: 'b) -> y) x)\n    x", .type = "'a -> 'a" },
+    { .source = "let f () =\n"
+                "    let g (x: 'a) = x == x\n"
+                "    let h (x: 'a) = x\n"
+                "    (g 1, h (fun y -> y + 1))",
+      .type = "unit -> (bool, i64 -> i64)" },
     { .source = "let f (x: 'a) = x\nlet g (x: 'a) (y: 'a) = 1", .type = "'a -> 'a -> i64" },
     // Tuples, lists and strings
     { .source = "let p = (1, \"a\", 2.5)", .type = "(i64, str, f64)" },
@@ -196,6 +201,7 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let x = str 1",
       .message = "'str' is a type, not a function -> convert a value with 'toText'" },
     { .source = "let xs = [0.5..1.5]", .message = "expected" },
+    { .source = "let xs = ['a'..'b'..'c']", .message = "expected i64, got str" },
     { .source = "let xs = [1..true..5]", .message = "1:14 expected i64, got bool" },
     { .source = "let xs = [1..\"a\"]", .message = "1:14 expected i64, got str" },
     { .source = "let x = u8 \"1\"", .message = "1:12 expected a number, got str" },
@@ -370,6 +376,10 @@ TEST_CASE("Inference: an error causes no others")
     CHECK(
         std::ranges::count(typeErrorsIn("println (fun (x: 'a) -> x)\nlet g (z: 'a) = z\nprintln (g 1)"), '\n')
         == 1);
+    CHECK(std::ranges::count(
+              typeErrorsIn("println (fun (x: 'a) -> x == x)\nlet g (z: 'a) = z\nignore (g (fun y -> y + 1))"),
+              '\n')
+          == 1);
     // What is expected of a call tells what its arguments are.
     CHECK(typeErrorsIn("let id x = x\nlet y: str = id 5")
           == "2:17 expected str, got i64 -> convert it with 'toText'\n");
