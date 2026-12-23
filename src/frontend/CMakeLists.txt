@@ -41,10 +41,13 @@ if(ENDO_TESTING)
         LexerOptions_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
+        syntax/ParserCommandError_test.cpp
         syntax/ParserDecl_test.cpp
+        syntax/ParserDeclError_test.cpp
         syntax/ParserExpr_test.cpp
         syntax/ParserLayout_test.cpp
         syntax/ParserError_test.cpp
+        syntax/ParserRobust_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
