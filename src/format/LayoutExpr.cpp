@@ -85,9 +85,23 @@ namespace
         return std::holds_alternative<CommandExpr>(expr.node);
     }
 
+    /// @return Whether an expression is a block in braces.
+    [[nodiscard]] bool isBraced(Expr const& expr) noexcept
+    {
+        auto const* const block = std::get_if<Block>(&expr.node);
+        return block != nullptr && block->style == BlockStyle::Braces;
+    }
+
     /// @return Whether an expression that does not fit starts on the line of what it belongs to.
     [[nodiscard]] bool opensOnSameLine(Expr const& expr) noexcept
     {
+        // A brace opens on the line of the word in front of it, also behind `lazy` or `fun x ->`.
+        if (isBraced(expr))
+            return true;
+        if (auto const* const delayed = std::get_if<Lazy>(&expr.node))
+            return isBraced(*delayed->body);
+        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
+            return isBraced(*lambda->body);
         // A function with a last argument that opens so, such as `time fun () ->`.
         if (auto const* const call = std::get_if<Call>(&expr.node))
         {
@@ -132,6 +146,13 @@ void Layouter::indentedBody(Expr const& expr)
 {
     if (refuseFlat())
         return;
+    // A block in braces stays behind the word, such as `then` or `do`.
+    if (isBraced(expr) && !_out.hasCommentBetween(0, startOffset(expr.range)))
+    {
+        _out.write(" ");
+        expression(expr);
+        return;
+    }
     _out.newline();
     _out.indent();
     lines(expr);
