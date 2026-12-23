@@ -77,6 +77,8 @@ add_library(endo-frontend STATIC
     check/LowererWrapped.cpp
     check/Lowering.hpp
     check/Lowering.cpp
+    check/ModuleCheck.hpp
+    check/ModuleCheck.cpp
     check/Modules.hpp
     check/Modules.cpp
     check/NameErrors.hpp
