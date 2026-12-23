@@ -102,7 +102,7 @@ namespace
                  NameErrors& errors,
                  Diagnostics& diagnostics):
             _result { result },
-            _lookup { builtins, names },
+            _lookup { builtins, names, _laterLocals },
             _errors { errors },
             _diagnostics { diagnostics },
             _reporter { _lookup, _locals, errors }
@@ -255,10 +255,11 @@ namespace
                 _lookup.openUnknown();
                 return;
             }
-            auto const& module = *found.entry->inside;
-            if (open.names.empty() || module.isUnknown())
+            if (open.names.empty() || found.entry->inside->isUnknown())
             {
-                _lookup.open(module);
+                _lookup.open(*found.entry->inside);
+                if (found.other != nullptr)
+                    _lookup.open(*found.other->inside);
                 return;
             }
             for (auto const& name: open.names)
@@ -513,38 +514,12 @@ namespace
         // }}}
         // {{{ Names
 
-        /// Looks for a name that is not a local.
-        [[nodiscard]] Lookup find(std::span<std::string_view const> parts,
-                                  std::span<NameKind const> kinds) const
-        {
-            auto found = _lookup.find(parts, kinds);
-            if (found.result == LookupResult::Missing && found.module == nullptr
-                && std::ranges::contains(kinds, NameKind::Value) && _laterLocals.contains(parts.front()))
-                found = { .result = LookupResult::Later };
-            return found;
-        }
-
         /// @return Whether a name is neither visible nor explained by something else than a wrong name.
         [[nodiscard]] bool isUnknown(std::string_view name) const
         {
             return _locals.find(name) == nullptr
-                   && find(std::array { name }, ValueKinds).result == LookupResult::Missing
-                   && !std::ranges::contains(_open, name, &OpenDefinition::name) && !typeOfTry({ &name, 1 });
-        }
-
-        /// @return The type `Port` for `tryPort`; nothing if the name is not of that form.
-        [[nodiscard]] std::optional<TypeRef> typeOfTry(std::span<std::string_view const> parts) const
-        {
-            constexpr auto Prefix = std::string_view { "try" };
-            if (!parts.back().starts_with(Prefix)
-                || !syntax::isCapitalized(parts.back().substr(Prefix.size())))
-                return std::nullopt;
-            auto type = parts | std::ranges::to<std::vector>();
-            type.back().remove_prefix(Prefix.size());
-            auto const found = _lookup.find(type, TypeKinds);
-            if (found.result != LookupResult::Found || !isCallable(found.entry->form))
-                return std::nullopt;
-            return std::get<TypeRef>(*found.entry->target);
+                   && _lookup.find(std::array { name }, ValueKinds).result == LookupResult::Missing
+                   && !std::ranges::contains(_open, name, &OpenDefinition::name);
         }
 
         /// Notes what the name of a case or type refers to.
@@ -554,7 +529,7 @@ namespace
                    std::span<NameKind const> kinds)
         {
             auto const parts = partsOf(name);
-            auto const found = find(parts, kinds);
+            auto const found = _lookup.find(parts, kinds);
             if (found.result == LookupResult::Found)
                 _result.targets.emplace(node, *found.entry->target);
             else
@@ -578,7 +553,7 @@ namespace
                 _result.targets.emplace(head.id, *local);
                 return;
             }
-            auto const found = find(parts, ValueKinds);
+            auto const found = _lookup.find(parts, ValueKinds);
             if (found.result == LookupResult::Found)
             {
                 auto const& node = *nodes[found.used - 1];
@@ -622,11 +597,6 @@ namespace
                                             isAssigned ? "set" : "get"));
                 }
             }
-            else if (auto const type =
-                         found.result == LookupResult::Missing ? typeOfTry(parts) : std::nullopt)
-            {
-                _result.targets.emplace(nodes.back()->id, TryRef { *type });
-            }
             else
             {
                 _reporter.report(nodes[found.used - 1]->range, parts, ValueKinds, found, _open);
@@ -655,7 +625,7 @@ namespace
         void visit(syntax::TypeExpr const& type, syntax::NamedType const& named)
         {
             refer(type.id, type.range, named.name, TypeKinds);
-            auto const found = find(partsOf(named.name), TypeKinds);
+            auto const found = _lookup.find(partsOf(named.name), TypeKinds);
             auto const* const entry = found.result == LookupResult::Found ? found.entry : nullptr;
             for (auto const index: std::views::iota(std::size_t { 0 }, named.arguments.size()))
             {
@@ -680,9 +650,9 @@ namespace
             if (type != nullptr)
                 return index < type->parameters.size() && type->parameters[index] == ParameterKind::Value;
             auto const parts = partsOf(name);
-            return find(parts, TypeKinds).result != LookupResult::Found
+            return _lookup.find(parts, TypeKinds).result != LookupResult::Found
                    && (_locals.find(parts.front()) != nullptr
-                       || find(parts, ValueKinds).result == LookupResult::Found);
+                       || _lookup.find(parts, ValueKinds).result == LookupResult::Found);
         }
 
         /// Notes what the name of a value refers to that is an argument of a type.
@@ -694,7 +664,7 @@ namespace
                 _result.targets.emplace(argument.id, *local);
                 return;
             }
-            auto const found = find(parts, ValueKinds);
+            auto const found = _lookup.find(parts, ValueKinds);
             if (found.result == LookupResult::Found && !canBeValue(*found.entry))
             {
                 _reporter.reportTypeAsValue(argument.range, parts, *found.entry, IsCalled::No);
@@ -829,7 +799,7 @@ namespace
             auto const* const name = std::get_if<syntax::Name>(&program->node);
             if (name == nullptr || _locals.find(name->name) != nullptr)
                 return std::nullopt;
-            auto const found = find(std::array { std::string_view { name->name } }, ValueKinds);
+            auto const found = _lookup.find(std::array { std::string_view { name->name } }, ValueKinds);
             auto const isBuiltin = found.result == LookupResult::Found
                                    && std::holds_alternative<BuiltinRef>(*found.entry->target)
                                    && findBuiltinCommand(name->name) != nullptr;
@@ -912,8 +882,8 @@ namespace
                 forEachDefinedName(*statement, [&](std::string_view name) { _laterLocals.add(name); });
             for (auto const& statement: block.statements)
             {
-                walk(statement);
                 forEachDefinedName(*statement, [&](std::string_view name) { _laterLocals.remove(name); });
+                walk(statement);
             }
             _locals.leave();
         }
@@ -996,8 +966,10 @@ namespace
             }
             if (!_forgivenModules.insert(found.entry->inside.get()).second)
                 return;
-            for (auto const& [name, entries]: found.entry->inside->all())
-                _errors.forgive(name);
+            for (auto const* const module: { found.entry, found.other })
+                if (module != nullptr)
+                    for (auto const& name: module->inside->all() | std::views::keys)
+                        _errors.forgive(name);
         }
 
         void reportMisplaced(syntax::Stmt const& statement, std::string_view word)
@@ -1047,11 +1019,11 @@ namespace
         // }}}
 
         ResolvedFile& _result;
+        NameCounts _laterLocals; ///< What the blocks around the current place define further down.
         NameLookup _lookup;
         NameErrors& _errors;
         Diagnostics& _diagnostics;
         LocalNames _locals;
-        NameCounts _laterLocals;           ///< What the blocks around the current place define further down.
         std::vector<OpenDefinition> _open; ///< The definitions around the current place, without `let rec`.
         std::set<NameTable const*> _forgivenModules; ///< Those with a misplaced `open`.
         std::set<NameTable const*> _laterModules;    ///< The inline modules further down.

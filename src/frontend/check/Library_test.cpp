@@ -131,6 +131,20 @@ TEST_CASE("Library: the limits follow from the bodies")
                Equals(std::string { expected.type }));
 }
 
+TEST_CASE("Library: a file has the limits of the files in front of it")
+{
+    auto const files = std::vector<LibraryFile> {
+        { .name = "Natives.endoi", .content = std::string { Natives } },
+        { .name = "Prelude.endo", .content = "let same (a: 'a) (b: 'a): bool = a == b" },
+        { .name = "Seq.endo", .content = "let both (a: 'a) (b: 'a): bool = same a b" },
+    };
+    auto const library = checkLibrary(files);
+    REQUIRE(library.has_value());
+    auto const* const both = library->catalogue.findFunction("Seq.both");
+    REQUIRE(both != nullptr);
+    CHECK_THAT(toString(both->type), Equals("'a -> 'a -> bool with 'a: comparable"));
+}
+
 TEST_CASE("Library: programs keep to the limits")
 {
     CHECK_THAT(lastType("let xs = sort [2; 1]"), Equals("list<i64>"));
