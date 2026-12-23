@@ -24,7 +24,8 @@
 # --- Types ---
 
 /// Why a command failed. `code` is its exit code, or 128 and the number of the signal that ended it, or 127
-/// if the program was not found, or 126 if it could not be started.
+/// if the program was not found, or 126 if it could not be started. On Windows it is the exit code as a number
+/// without a sign, such as 3221225786.
 type Error = { code: i64; message: str }
 
 /// A number of bytes.
@@ -146,7 +147,7 @@ val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge
 
 # --- Text ---
 
-/// Two texts, one after the other.
+/// Two texts, one after the other. A result above 2^31 - 1 bytes ends the program as out of memory.
 val concat : str -> str -> str
 
 /// A value as `println` shows it. A text stays as it is.
@@ -172,7 +173,8 @@ val startsWith : str -> str -> bool
 val endsWith : str -> str -> bool
 
 /// Replaces every occurrence of the first text by the second, in the third. Goes from left to right, and does
-/// not look again at what it has put in. If the first text is empty, the third stays as it is.
+/// not look again at what it has put in. If the first text is empty, the third stays as it is. A result
+/// that is too long ends the program, as for `concat`.
 val replace : str -> str -> str -> str
 
 /// The parts of the second text between the occurrences of the first, found from left to right. Parts can be
@@ -185,10 +187,12 @@ val split : str -> str -> list<str>
 /// no further line, so an empty text has no lines.
 val lines : str -> list<str>
 
-/// All texts of a list with the first argument between them. Empty for an empty list.
+/// All texts of a list with the first argument between them. Empty for an empty list. A result that is too
+/// long ends the program, as for `concat`.
 val join : str -> list<str> -> str
 
-/// A text a number of times: number, text. Empty if the number is 0 or negative.
+/// A text a number of times: number, text. Empty if the number is 0 or negative. A result that is too long ends
+/// the program, as for `concat`.
 val repeat : i64 -> str -> str
 
 /// The bytes of a text in UTF-8.
@@ -393,7 +397,7 @@ val isExecutable : FileMode -> bool
 # --- Paths ---
 
 # These functions only look at the text of a path, not at the files. A path is written as the system does, so
-# on Windows with `\` where the comments show `/`.
+# on Windows with `\` where the comments show `/`. There, `\\server\share` as a whole is the root of a path.
 
 /// The directory for temporary files: the first of `TMPDIR`, `TMP`, `TEMP` and `TEMPDIR` that is set and not
 /// empty, or `/tmp`; on Windows the one that the system names. It is not checked that it exists.
@@ -401,6 +405,8 @@ val Path.temporary_directory : unit -> str uses env
 
 /// The second path as seen from the first, as in `a/b`. The second one if it is absolute or the first is
 /// empty, so empty if both are. If only the second is empty, the first, with a separator at its end.
+/// On Windows, no separator is added behind a drive alone: `C:` with `b` is `C:b`, and with an empty path it
+/// stays `C:`, since `C:\` is another directory. A second path such as `\b` keeps the share of the first.
 val Path.join : str -> str -> str
 
 /// A path without its last part: `a/b` for `a/b/c`. Separators at the end do not count, so `a/b/` gives `a`,
@@ -414,7 +420,8 @@ val Path.basename : str -> str
 
 /// A path without `.`, repeated separators, and `..` behind a name, as far as that can be told from the text.
 /// A `..` at the start stays, unless it follows the root. A separator at the end stays. If nothing is left of
-/// a path, it is `.`; an empty one stays empty.
+/// a path, it is `.`; an empty one stays empty. On Windows, a relative path whose first part would then look like
+/// a drive gets `.\` in front, so that it stays relative: `a/../C:/b` is `.\C:\b`.
 val Path.normalize : str -> str
 
 /// Whether a path starts at the root, on Windows with a drive or a server in front.
