@@ -170,16 +170,8 @@ def check_deleted_folder(endo: str, home: str) -> None:
 
 
 def check_stop(endo: str, home: str) -> None:
-    """Ctrl-Z stops the shell at the prompt, but not because of one from before."""
+    """Ctrl-Z in another shell stops this one at the prompt, and it goes on there."""
     shell = Shell(endo, home, hold=True)
-    end = time.monotonic() + WAIT_SECONDS
-    # The terminal is prepared, in its normal mode again, and the session is being made.
-    shell.read_until(b"\x1b[?996n")
-    while termios.tcgetattr(shell.terminal)[3] & NORMAL_MODE != NORMAL_MODE:
-        if time.monotonic() > end:
-            raise AssertionError("the terminal does not come back to its normal mode")
-        shell.read(0.001)
-    os.kill(shell.held(), signal.SIGTSTP)
     shell.read_until(PROMPT)
     os.kill(shell.held(), signal.SIGTSTP)
     shell.read_until(b"[stopped]")

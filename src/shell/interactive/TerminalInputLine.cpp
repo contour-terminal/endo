@@ -32,8 +32,10 @@ TerminalInputLine::Signals::~Signals()
     SignalHandler::restore();
 }
 
-TerminalInputLine::TerminalInputLine(Parts const& parts): _parts { parts }, _signals { *this }
+TerminalInputLine::TerminalInputLine(Parts const& parts):
+    _parts { parts }, _signals { *this }, _prompt { parts.language }
 {
+    _prompt.setHistory(&_parts.history);
     _prompt.setEnvironmentProvider(&_parts.environment);
     _prompt.setWorkingDirectory(&_parts.workingDirectory);
     _prompt.setFileSystem(&_parts.files);
@@ -123,6 +125,8 @@ void TerminalInputLine::draw(PromptLook const& look)
     context.cellPixelWidth = _prompt.terminal().cellPixelWidth();
     context.cellPixelHeight = _prompt.terminal().cellPixelHeight();
     _prompt.setPromptContext(std::move(context));
+    // The last line can have defined names.
+    _prompt.languageChanged();
     _prompt.display();
 }
 

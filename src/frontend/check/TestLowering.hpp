@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +30,25 @@ struct Lowered
     /// Whether the source has no errors before the lowering, and all its imports are known.
     bool isChecked = false;
 };
+
+/// @return A correct source that the lowering does not support because of a limit that stays: the `let` in
+/// line
+///         2 takes apart more than 64 names.
+[[nodiscard]] inline std::string sourceBeyondALimit()
+{
+    auto names = std::string {};
+    auto values = std::string {};
+    for (auto const index: std::views::iota(0, 65))
+    {
+        auto const* const separator = index == 0 ? "" : ", ";
+        names += std::format("{}n{}", separator, index);
+        values += std::format("{}{}", separator, index);
+    }
+    auto uses = std::string {};
+    for (auto const index: std::views::iota(0, 65))
+        uses += std::format("    println n{}\n", index);
+    return std::format("let f () =\n    let ({}) = ({})\n{}", names, values, uses);
+}
 
 /// Resolves, infers and lowers a parsed file.
 /// @param parsed The file.

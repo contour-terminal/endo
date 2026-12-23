@@ -18,8 +18,10 @@
 
 namespace endo
 {
+class History;
+class LineLanguage;
 class TTY;
-}
+} // namespace endo
 
 namespace endo::interactive
 {
@@ -50,6 +52,12 @@ class PromptSession final: public ShellSession
     PromptSession& operator=(PromptSession const&) = delete;
     PromptSession& operator=(PromptSession&&) = delete;
     ~PromptSession() override;
+
+    /// @return What knows the language of the lines; lives as long as the session.
+    [[nodiscard]] LineLanguage& language() noexcept;
+
+    /// @return The earlier lines; live as long as the session.
+    [[nodiscard]] History const& history() const noexcept;
 
     [[nodiscard]] std::optional<int> start() override;
     [[nodiscard]] PromptLook look() override;

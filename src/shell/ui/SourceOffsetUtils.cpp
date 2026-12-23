@@ -42,7 +42,7 @@ std::size_t columnToByteOffset(std::string_view source, std::size_t lineStartByt
 
 std::size_t positionToByteOffset(std::string_view source,
                                  std::vector<std::size_t> const& lineStarts,
-                                 SourcePosition pos) noexcept
+                                 TextPlace pos) noexcept
 {
     if (pos.line < 0 || static_cast<std::size_t>(pos.line) >= lineStarts.size())
         return source.size();

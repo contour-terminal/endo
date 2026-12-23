@@ -69,19 +69,10 @@ namespace
                                randomNumbers() };
         integration.setInteractive(true);
 
-        // In this order: Ctrl-C before the other signals; the terminal, which init.endo can set up, before
-        // the session.
+        // Ctrl-C before the other signals, which the input line takes. The session before the input line,
+        // which asks it about the language of the lines.
         auto const interrupts = engine::InterruptCatcher { engine::IgnoredInterrupt::IsCaught };
         auto const hangUps = engine::HangUpCatcher {};
-        auto input = TerminalInputLine { { .integration = integration,
-                                           .environment = *variables,
-                                           .workingDirectory = *directory,
-                                           .files = files } };
-        if (!input.isReady())
-        {
-            std::println(stderr, "endo: this terminal cannot show a prompt");
-            return EXIT_FAILURE;
-        }
         auto const config = core::platform::configHome(*variables);
         auto const session = PromptSession::create({
             .tty = tty,
@@ -101,6 +92,19 @@ namespace
             std::println(stderr, "endo: {}", session.error());
             return EXIT_FAILURE;
         }
+        auto input = TerminalInputLine { { .language = (*session)->language(),
+                                           .history = (*session)->history(),
+                                           .integration = integration,
+                                           .environment = *variables,
+                                           .workingDirectory = *directory,
+                                           .files = files } };
+        if (!input.isReady())
+        {
+            std::println(stderr, "endo: this terminal cannot show a prompt");
+            return EXIT_FAILURE;
+        }
+        // Before init.endo runs, which can ask for colors.
+        (*session)->setColorScheme(input.colorScheme());
         return InteractiveShell {
             { .input = input,
               .session = **session,

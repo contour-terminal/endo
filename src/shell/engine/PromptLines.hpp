@@ -153,7 +153,7 @@ class PromptMessages
 
 /// Reads the next line of an input, with its line feed. At the end of the input the line feed can be missing,
 /// or all of it.
-using LineReader = std::function<std::expected<std::string, commands::ReadError>()>;
+using LineSource = std::function<std::expected<std::string, commands::ReadError>()>;
 
 class PartFollower;
 
@@ -234,7 +234,7 @@ class PromptLines
     /// @param readLine Reads the input.
     /// @param host Where the output of the lines goes; is flushed after each of them.
     /// @return The exit code of the shell.
-    [[nodiscard]] int runInput(LineReader const& readLine, runtime::Host& host);
+    [[nodiscard]] int runInput(LineSource const& readLine, runtime::Host& host);
 
     /// Leaves all layers and shows what was not closed properly. For the end of the shell.
     void leaveAll();

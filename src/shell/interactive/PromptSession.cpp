@@ -5,11 +5,16 @@
 #include <shell/engine/ConfigTrust.hpp>
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/ProcessHost.hpp>
+#include <shell/engine/PromptLineReader.hpp>
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/ShellCommandWords.hpp>
 #include <shell/engine/SourceRequests.hpp>
+#include <shell/engine/StrictLineLanguage.hpp>
 #include <shell/engine/TerminalDisplay.hpp>
 #include <shell/engine/TerminalSurroundings.hpp>
+#include <shell/history/PersistentHistory.hpp>
+#include <shell/interactive/InterruptKey.hpp>
 #include <shell/interactive/PromptSession.hpp>
 #include <shell/interactive/ShellVariables.hpp>
 #include <shell/output/MistakeFormatter.hpp>
@@ -20,6 +25,7 @@
 #include <core/platform/PathUtils.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <exception>
 #include <format>
@@ -47,6 +53,9 @@ namespace endo::interactive
 
 namespace
 {
+    /// How long a function of the user may take to complete a word.
+    constexpr auto CompletionLimit = std::chrono::seconds { 2 };
+
     LineColors colorsOf(TTY const& tty, core::Environment const& variables)
     {
         auto const isWithout = !variables.get("NO_COLOR").value_or("").empty();
@@ -113,11 +122,26 @@ struct PromptSession::State
         display { parts.tty, services.highlighters, [] { return ListingSettings {}; } },
         messages { host, colorsOf(parts.tty, services.environment) },
         frontEnd { frontend::Catalogue::builtIn(), services.files, parts.moduleFolders },
-        trees { engine::treesOf(frontEnd) }
+        trees { engine::treesOf(frontEnd) },
+        history { services.files },
+        reader { frontEnd,
+                 frontend::Catalogue::builtIn(),
+                 services.files,
+                 parts.moduleFolders,
+                 parts.workingDirectory },
+        words { parts.variables,
+                parts.workingDirectory,
+                history,
+                services.files,
+                [this](std::string const& command,
+                       std::vector<std::string> const& arguments,
+                       std::string const& prefix) { return complete(command, arguments, prefix); } },
+        language { reader, frontend::Catalogue::builtIn(), words }
     {
         services.noteInterrupt = &engine::notePress;
         services.jobs = &jobs;
         services.promptCommands = &shellCommands;
+        history.load();
     }
 
     /// Runs something from which no exception may come out. It shows why there was one.
@@ -136,6 +160,16 @@ struct PromptSession::State
             std::ignore = host.write(runtime::Stream::Error, text);
             return fallback;
         }
+    }
+
+    /// Asks the function that the user has registered for a command. The prompt has the terminal.
+    std::expected<std::vector<engine::Completion>, std::string> complete(
+        std::string const& command, std::vector<std::string> const& arguments, std::string const& prefix)
+    {
+        auto const key = InterruptKey {};
+        engine->forgetInterrupt();
+        return engine->complete(command, arguments, prefix, CompletionLimit)
+            .transform_error([](engine::Outcome const& outcome) { return outcome.message; });
     }
 
     /// Runs a line and sets shellExit.
@@ -186,6 +220,10 @@ struct PromptSession::State
     engine::TerminalMessages messages;
     frontend::PromptFrontEnd frontEnd;
     std::unique_ptr<engine::PromptTrees> trees;
+    PersistentHistory history;
+    engine::PromptLineReader reader;
+    engine::ShellCommandWords words;
+    engine::StrictLineLanguage language;
     std::optional<engine::Engine> engine;             ///< Set by create().
     std::optional<engine::SessionFiles> sessionFiles; ///< Set by create().
     std::optional<engine::PromptLines> lines;         ///< Set by create().
@@ -235,6 +273,16 @@ PromptSession::PromptSession(std::unique_ptr<State> state) noexcept: _state { st
 }
 
 PromptSession::~PromptSession() = default;
+
+LineLanguage& PromptSession::language() noexcept
+{
+    return _state->language;
+}
+
+History const& PromptSession::history() const noexcept
+{
+    return _state->history;
+}
 
 std::optional<int> PromptSession::start()
 {

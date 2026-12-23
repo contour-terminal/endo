@@ -27,14 +27,22 @@ enum class Severity : uint8_t
     Note,    ///< Additional information on another diagnostic.
 };
 
+/// Whose fault an error is.
+enum class DiagnosticCause : uint8_t
+{
+    Program,      ///< Something is wrong in the file.
+    NotSupported, ///< The file is right, but the front end cannot handle it yet.
+};
+
 /// One message about one place in a source file.
 struct Diagnostic
 {
-    Severity severity {}; ///< How much it weighs.
-    std::string message;  ///< What is wrong.
-    std::string file;     ///< The name of the file.
-    SourceRange range;    ///< The place in the file.
-    std::string hint;     ///< How to fix it; empty if there is no suggestion.
+    Severity severity {};     ///< How much it weighs.
+    std::string message;      ///< What is wrong.
+    std::string file;         ///< The name of the file.
+    SourceRange range;        ///< The place in the file.
+    std::string hint;         ///< How to fix it; empty if there is no suggestion.
+    DiagnosticCause cause {}; ///< Whose fault it is.
 };
 
 /// Collects the diagnostics of one file, in the order in which they are reported.
@@ -49,6 +57,11 @@ class Diagnostics
     /// @param message What is wrong.
     /// @param hint How to fix it; empty if there is no suggestion.
     void error(SourceRange range, std::string message, std::string hint = {});
+
+    /// Reports as an error that something is not supported yet.
+    /// @param range The place in the file.
+    /// @param message What is not supported.
+    void notSupported(SourceRange range, std::string message);
 
     /// Reports a warning.
     /// @param range The place in the file.

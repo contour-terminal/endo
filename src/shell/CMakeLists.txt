@@ -30,6 +30,9 @@ add_library(endo-shell STATIC
     # UI (Prompt, Syntax Highlighting, Grapheme Handling)
     ui/Prompt.hpp
     ui/Prompt.cpp
+    ui/LineLanguage.hpp
+    ui/CoreVmLineLanguage.hpp
+    ui/CoreVmLineLanguage.cpp
     ui/PromptComponent.hpp
     ui/PromptComponent.cpp
     ui/PromptColorResolver.hpp
@@ -258,6 +261,9 @@ if(ENDO_ISOLINE_SHELL)
         engine/EngineCommand.hpp engine/EngineCommand.cpp
         engine/CommandsWithoutShell.hpp
         engine/ProcessHost.hpp engine/ProcessHost.cpp
+        engine/PromptLineReader.hpp engine/PromptLineReader.cpp
+        engine/ShellCommandWords.hpp engine/ShellCommandWords.cpp
+        engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
         engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
         engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
         interactive/InputLine.hpp interactive/ShellSession.hpp
@@ -272,7 +278,7 @@ if(ENDO_ISOLINE_SHELL)
     else()
         target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
     endif()
-    target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
+    target_link_libraries(endo-shell PUBLIC endo-ide PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -315,6 +321,9 @@ add_executable(endo-bin
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp endo-dap)
+if(ENDO_ISOLINE_SHELL)
+    target_link_libraries(endo-bin PUBLIC endo-lsp-strict)
+endif()
 enable_static_linking(endo-bin)
 
 if(ENDO_TESTING)
@@ -354,6 +363,14 @@ if(ENDO_TESTING)
         ui/RichConsoleReport_test.cpp
         ui/SyntaxHighlighter_test.cpp
     )
+
+    if(ENDO_ISOLINE_SHELL)
+        target_sources(test-endo-shell PRIVATE
+            engine/ShellCommandWords_test.cpp
+            engine/StrictLineLanguage_test.cpp
+        )
+        target_link_libraries(test-endo-shell endo-engine)
+    endif()
 
     if(NOT ENDO_BUILTIN_CRARHDUMP)
         target_sources(test-endo-shell PUBLIC
