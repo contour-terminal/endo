@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#include <core/tui/GenericSyntaxHighlighter.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "SyntaxHighlighter.hpp"
@@ -256,4 +258,22 @@ TEST_CASE("SyntaxHighlighter.categoryColor_returns_distinct_colors", "[SyntaxHig
 
     // Keywords should be purple-ish (high red, low green)
     CHECK(static_cast<int>(kwColor.r) > static_cast<int>(kwColor.g));
+}
+
+TEST_CASE("SyntaxHighlighter.endo_selected_by_extension_and_fence", "[SyntaxHighlighter]")
+{
+    auto highlighters = core::tui::SyntaxHighlighterRegistry {};
+    auto const endo = highlighters.registerLanguage(endoLanguageDefinition()).value();
+    REQUIRE(endo != core::tui::LanguageId::None);
+
+    CHECK(highlighters.detectFromPath("main.endo") == endo);
+    CHECK(highlighters.detectFromPath("/home/user/scripts/init.endo") == endo);
+    CHECK(highlighters.detectFromFenceTag("endo") == endo);
+    // .endo-format is the formatter's YAML configuration, not an endo script.
+    CHECK(highlighters.detectFromPath(".endo-format") != endo);
+
+    // The registered highlighter is endo's own: a keyword is classified, not left as plain text.
+    auto const [highlights, state] = highlighters.highlightLine("let x = 42", endo);
+    REQUIRE(highlights.size() == 10);
+    CHECK(highlights.front() != core::tui::HighlightCategory::Default);
 }

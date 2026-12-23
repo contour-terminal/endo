@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ui/Prompt.hpp>
 
+#include <core/platform/Types.hpp>
 #include <core/tui/MockTerminalOutput.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +11,8 @@
 #include <string_view>
 #include <tuple>
 #include <vector>
+
+#include <platform/Pipe.hpp>
 
 using namespace endo;
 
@@ -64,6 +67,23 @@ class RecordingOutput: public core::tui::MockTerminalOutput
 std::size_t indexOf(std::vector<std::string> const& events, std::string_view name)
 {
     return static_cast<std::size_t>(std::ranges::find(events, name) - events.begin());
+}
+
+/// @brief Reads all available data from a pipe handle until EOF.
+/// @param handle The read end of the pipe (platform-native handle).
+/// @return The collected output as a string.
+std::string readAllFromPipe(core::platform::NativeHandle handle)
+{
+    std::string result;
+    char buf[256];
+    for (;;)
+    {
+        auto const n = core::platform::platformRead(handle, buf, sizeof(buf));
+        if (n <= 0)
+            break;
+        result.append(buf, static_cast<size_t>(n));
+    }
+    return result;
 }
 
 } // namespace
@@ -217,4 +237,52 @@ TEST_CASE("Prompt.transient_empty_input_ends_where_one_line_input_does")
 
     CHECK(finalRow("") == finalRow("ls"));
     CHECK(finalRow("ls") == ScreenRows - regionHeight + geometry.topPad);
+}
+
+TEST_CASE("shell.partial_line_indicator.emits_when_not_at_col1")
+{
+    auto pipe = endo::createPipe();
+    REQUIRE(pipe.has_value());
+
+    endo::emitPartialLineIndicator(pipe.value()->writer(), 5);
+    pipe.value()->closeWriter();
+
+    auto const output = readAllFromPipe(pipe.value()->reader());
+    pipe.value()->closeReader();
+
+    // Must contain the return symbol U+23CE (UTF-8: E2 8F 8E)
+    CHECK(output.find("\u23CE") != std::string::npos);
+    // Must contain CSI K (clear to EOL)
+    CHECK(output.find("\033[K") != std::string::npos);
+    // Must end with CR LF
+    CHECK(output.size() >= 2);
+    CHECK(output.substr(output.size() - 2) == "\r\n");
+}
+
+TEST_CASE("shell.partial_line_indicator.silent_at_col1")
+{
+    auto pipe = endo::createPipe();
+    REQUIRE(pipe.has_value());
+
+    endo::emitPartialLineIndicator(pipe.value()->writer(), 1);
+    pipe.value()->closeWriter();
+
+    auto const output = readAllFromPipe(pipe.value()->reader());
+    pipe.value()->closeReader();
+
+    CHECK(output.empty());
+}
+
+TEST_CASE("shell.partial_line_indicator.silent_on_failure")
+{
+    auto pipe = endo::createPipe();
+    REQUIRE(pipe.has_value());
+
+    endo::emitPartialLineIndicator(pipe.value()->writer(), 0);
+    pipe.value()->closeWriter();
+
+    auto const output = readAllFromPipe(pipe.value()->reader());
+    pipe.value()->closeReader();
+
+    CHECK(output.empty());
 }

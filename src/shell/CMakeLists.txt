@@ -332,10 +332,12 @@ if(ENDO_TESTING)
         ui/modules/GitModule_test.cpp
         ui/modules/HostnameModule_test.cpp
         ui/modules/PathModule_test.cpp
+        ui/modules/ShellLevelModule_test.cpp
         ui/Gradient_test.cpp
         builtins/BuiltinCommands_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
+        completion/FileCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
         completion/CompleterFunctionRegistry_test.cpp
         completion/ScriptedCompleter_test.cpp
