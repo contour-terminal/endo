@@ -165,19 +165,6 @@ namespace
         SourceLocation _location;
     };
 
-    /// @return Whether all characters of a text can be part of a name.
-    [[nodiscard]] bool isNameText(std::string_view text) noexcept
-    {
-        while (!text.empty())
-        {
-            auto const [character, length] = firstCharacterOf(text);
-            if (!isNameCharacter(character))
-                return false;
-            text.remove_prefix(length);
-        }
-        return true;
-    }
-
     /// The tokens that the lexer reads as one although expressions need two.
     struct SplitToken
     {
@@ -278,6 +265,17 @@ namespace
                    : isNameCharacter(character);
     }
 
+    /// @param comment A comment up to the end of the line.
+    /// @return Whether it starts with a path such as `//server/share`.
+    [[nodiscard]] bool isPathInComment(std::string_view comment) noexcept
+    {
+        if (!comment.starts_with("//"))
+            return false;
+        auto const path = comment.substr(2);
+        auto const word = path.substr(0, path.find_first_of(Blanks));
+        return !word.starts_with('/') && word.contains('/');
+    }
+
     /// @param kind A token.
     /// @param before The number of braces that are open before it, see SyntaxToken::holeBraces.
     /// @return The number of them behind it.
@@ -311,6 +309,18 @@ namespace
 WordInfo const* findWord(std::string_view text) noexcept
 {
     return findRow(Words, text, &WordInfo::text);
+}
+
+bool isNameText(std::string_view text) noexcept
+{
+    while (!text.empty())
+    {
+        auto const [character, length] = firstCharacterOf(text);
+        if (!isNameCharacter(character))
+            return false;
+        text.remove_prefix(length);
+    }
+    return true;
 }
 
 bool SyntaxToken::isName() const noexcept
@@ -392,6 +402,7 @@ void TokenCursor::rereadTick()
     _lexer = lexerAt(std::size_t { _current.range.line } - 1);
     _comments = {};
     _isAtStart = true;
+    _isLexerBehind = false;
     _last = {};
     --_serial;
     _current = read();
@@ -436,7 +447,11 @@ TokenCursor::Predecessor TokenCursor::predecessorOf(SyntaxToken const& token) no
 
 void TokenCursor::setMode(ReadMode mode)
 {
-    if (mode != _mode || !_pending.empty())
+    // If the lexer has just read the current token, it knows better what stands behind it: the start of a
+    // string, for example.
+    if (_pending.empty() && !_isLexerBehind)
+        _mode = mode;
+    else if (mode != _mode || !_pending.empty())
         readBehind(predecessorOf(_current), mode);
 }
 
@@ -453,6 +468,7 @@ void TokenCursor::readBehind(Predecessor const& token, ReadMode mode)
     _last = token;
     _mode = mode;
     _isLexerBehind = true;
+    _pathInComment.reset();
 }
 
 void TokenCursor::setTickMeaning(TickMeaning meaning) noexcept
@@ -547,6 +563,11 @@ TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position) noex
         else if (canBeComment && (rest.starts_with('#') || rest.starts_with("//")))
         {
             auto const length = std::min(rest.find('\n'), rest.size());
+            if (position.line == _last.range.endLine && isPathInComment(rest.substr(0, length)))
+                _pathInComment = { .line = position.line,
+                                   .column = position.column,
+                                   .endLine = position.line,
+                                   .endColumn = position.column + 2 };
             // The column does not matter, since only the end of the line or file follows.
             position.offset += length;
             position.column = _lines[position.line - 1].length + 1;
@@ -574,6 +595,7 @@ TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position) noex
 std::optional<SyntaxToken> TokenCursor::readWord()
 {
     auto const end = endOfLast();
+    _pathInComment.reset();
     auto const start = skipBlanksAndComments(end);
     auto length = std::size_t { 0 };
     auto column = start.column;
@@ -603,6 +625,7 @@ std::optional<SyntaxToken> TokenCursor::readWord()
     };
     if (auto const* const info = findWord(word.text))
         word.word = info->word;
+    _isLexerBehind = true;
     place(word);
     return word;
 }
@@ -650,7 +673,7 @@ std::optional<SourceRange> TokenCursor::nextDirectionChange() noexcept
     return std::nullopt;
 }
 
-char32_t TokenCursor::characterAt(SourceRange const& range) const noexcept
+std::string_view TokenCursor::restOfLine(SourceRange const& range) const noexcept
 {
     auto line = textOf(range.line - 1);
     for ([[maybe_unused]] auto const column: std::views::iota(uint32_t { 1 }, range.column))
@@ -659,7 +682,13 @@ char32_t TokenCursor::characterAt(SourceRange const& range) const noexcept
             break;
         line.remove_prefix(firstCharacterOf(line).length);
     }
-    return line.empty() ? EndOfText : firstCharacterOf(line).value;
+    return line;
+}
+
+char32_t TokenCursor::characterAt(SourceRange const& range) const noexcept
+{
+    auto const rest = restOfLine(range);
+    return rest.empty() ? EndOfText : firstCharacterOf(rest).value;
 }
 
 bool TokenCursor::isSpaceAt(SourceRange const& range) const noexcept

@@ -171,6 +171,24 @@ let total = 1
 let export HOME = 'x'
 'text' |> print
 )",
+    R"cmd(let deploy (host: str) ...args =
+    let log = (& git log --format='%H %s' -n 5 | (lines))?
+    & { TOKEN = env "T" ?| ""; N = 1 } ./deploy.sh ...args --to=$"{host}/x {f { a = "}" }}"
+    match log with
+    | [] -> & echo "none" ~/x *.txt file{1,2} [a-z]? > out.txt 2>&1
+    | first :: _ ->
+        & grep (first) a#b http://x/y  # comment
+            -v é
+            | head -n 1 | "sort" (* c *) -u
+    | _ -> & 7z a x.7z ...(f args) &>> log
+if (& test -f x) then
+    & rm (x) -- -
+else & true
+
+[(& a b); (& c)] |> each (fun x -> & echo (x))
+let t = & date
+    | (trim)
+)cmd",
 });
 
 /// Programs without strings and comments of several lines, into which clauses are put.
@@ -241,6 +259,24 @@ if even 2 then
     seq { yield 1
           yield 2 }
 else xs[0])",
+    R"cmd(let deploy (host: str) ...args =
+    let log = (& git log --format='%H %s' -n 5 | (lines))?
+    & { TOKEN = env "T" ?| ""; N = 1 } ./deploy.sh ...args --to=$"{host}/x {f { a = "}" }}"
+    match log with
+    | [] -> & echo "none" ~/x *.txt file{1,2} [a-z]? > out.txt 2>&1
+    | first :: _ ->
+        & grep (first) a#b http://x/y  # comment
+            -v é
+            | head -n 1 | "sort" (* c *) -u
+    | _ -> & 7z a x.7z ...(f args) &>> log
+if (& test -f x) then
+    & rm (x) -- -
+else & true
+
+[(& a b); (& c)] |> each (fun x -> & echo (x))
+let t = & date
+    | (trim)
+)cmd",
 });
 
 /// Ends of lines behind which an expression, or something else, is missing.
@@ -338,10 +374,10 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
     checkMistake(GENERATE(values<Mistake>({
         { "let x = 1\nprint \"Hello, $name\"", 2, 15, "use $\"Hello, {name}\"", "\\$" },
         { "f \"${a} {b} \\\"c\\\"\"", 1, 4, "use $\"{a} {{b}} \\\"c\\\"\"", "" },
-        { "f \"a $(date)\"\ng", 1, 6, "'$(…)' is not available in files", "(& command)?" },
+        { "f \"a $(date)\"\ng", 1, 6, "'$(…)' is not available in files", "(& date)?" },
         { "f $HOME", 1, 3, "'$HOME' is not available in files", "env \"HOME\"" },
         { "f $1", 1, 3, "'$1' is not available in files", "'args'" },
-        { "f `date`", 1, 3, "backticks are not available in files", "(& command)?" },
+        { "f `date`", 1, 3, "backticks are not available in files", "(& date)?" },
         { "return 1", 1, 1, "'return' is not available in files", "the last expression" },
         { "let f x =\n    return 1\nf 1", 2, 5, "'return' is not available in files", "" },
         { "let f x =\n\tlet y = x\n\ty\nf 1", 2, 1, "use spaces for indentation", "" },
@@ -686,13 +722,6 @@ TEST_CASE("A character that changes the direction is found behind other mistakes
     CHECK(result.diagnostics[0].range.line == 2);
     CHECK(result.diagnostics[1].range.line == 1);
     CHECK(result.diagnostics[2].range.line == 4);
-}
-
-TEST_CASE("What later stages of the parser read is reported as not supported", "[frontend][parser]")
-{
-    checkMistake(GENERATE(values<Mistake>({
-        { "& echo it's\nf", 1, 1, "commands are not supported yet", "" },
-    })));
 }
 
 TEST_CASE("Mistakes in patterns", "[frontend][parser]")
@@ -1235,6 +1264,10 @@ TEST_CASE("Nesting has a limit", "[frontend][parser]")
                                       repeated("ref ", Many) + "x",
                                       repeated("match x with | _ -> ", Many) + "x",
                                       repeated("lazy ", Many) + "x",
+                                      repeated("& a (", Many),
+                                      repeated("(& a | (", Many) + "x",
+                                      repeated("& a ...(", Many),
+                                      repeated("(& { A = ", Many) + "x",
                                       repeated("f ?| ", Many) + "x",
                                       repeated("let x = ", Many) + "x",
                                       repeated("let x = 1 in ", Many) + "x",
@@ -1276,6 +1309,11 @@ TEST_CASE("What is flat has no limit", "[frontend][parser]")
                                       "let f x =\n" + repeated("    g x\n", Many),
                                       repeated("x\n", Many),
                                       "f" + repeated(" x", Many),
+                                      "& a" + repeated(" b 'c' \"d\" (e) $\"{f}\"", Many),
+                                      "& a" + repeated(" | b (c)", Many),
+                                      "& a" + repeated(" > b", Many),
+                                      "& a " + repeated("b'c'\"d\"", Many),
+                                      "& a " + repeated("[*{,", Many),
                                       "{ " + repeated("a = 1; ", Many) + "}",
                                       "match x with" + repeated("\n| 1 -> 2", Many));
     CHECK_THAT(parsed(source).diagnostics, IsEmpty());
@@ -1375,6 +1413,16 @@ TEST_CASE("Changed programs do no harm", "[frontend][parser]")
         " of ",
         " because ",
         " assert ",
+        "& ",
+        "\n& a ",
+        " 2>",
+        "&>",
+        "...",
+        "*",
+        "{,",
+        "\n    | ",
+        "&&",
+        "~/",
     });
     auto random = Random { .state = 20'261'223 };
     auto const below = [&](std::size_t bound) {
@@ -1432,6 +1480,15 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "aaaaaaaaaa ",
                                "(* a *) x ",
                                "(* a\n *) x ",
-                               "f // \u202E\n");
+                               "f // \u202E\n",
+                               "& a \"b\" 'c' (d) $\"{e}\" ",
+                               "& a \"\n",
+                               "& a '\n",
+                               "& a (\n",
+                               "& a (* b\n",
+                               "& a ` $\n",
+                               "(& a) ",
+                               "{,",
+                               "& a [{,");
     checkRobust(repeated(line, Many));
 }

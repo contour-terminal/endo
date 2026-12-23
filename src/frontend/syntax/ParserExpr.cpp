@@ -118,6 +118,15 @@ namespace
                        .associativity = Right },
     };
 
+    /// @return Whether an argument looks like one of a command at the prompt.
+    [[nodiscard]] bool isWord(Expr const& argument) noexcept
+    {
+        auto const* const unary = std::get_if<Unary>(&argument.node);
+        auto const& word = unary != nullptr && unary->op == UnaryOp::Negate ? *unary->operand : argument;
+        return std::holds_alternative<Name>(word.node) || std::holds_alternative<NumberLit>(word.node)
+               || std::holds_alternative<StringLit>(word.node) || std::holds_alternative<BoolLit>(word.node);
+    }
+
     /// The operators in front of an operand.
     struct PrefixInfo
     {
@@ -385,8 +394,14 @@ ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee, Placeho
             _headLine = _cursor.previousRange();
         arguments.push_back(parseArgument(stage));
     }
+    auto const* const name = std::get_if<Name>(&callee->node);
+    auto const maybeCommand =
+        name != nullptr && !isCapitalized(name->name)
+        && std::ranges::all_of(arguments, [](ExprPtr const& argument) { return isWord(*argument); });
     return make<Expr>(spanFrom(start),
-                      Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+                      Call { .callee = std::move(callee),
+                             .arguments = std::move(arguments),
+                             .maybeCommand = maybeCommand });
 }
 
 /// Reads a `?|` and what stands behind it.
@@ -737,13 +752,6 @@ Generator Parser::parseGenerator()
              .pattern = std::move(pattern),
              .source = std::move(source),
              .guard = std::move(guard) };
-}
-
-/// Reads a command. The current token is the `&`, and the lexer has not read past it.
-ExprPtr Parser::parseCommand()
-{
-    failNotSupported("commands");
-    return errorExpr();
 }
 
 } // namespace endo::frontend::syntax

@@ -79,6 +79,10 @@ struct OperatorInfo;
 /// of that: a line that begins with such a word and an operand is always a clause (see findClause()). It
 /// ends every expression, and where no clause can stand, it is an error.
 ///
+/// **Commands.** The cursor reads the words of a command differently (see ReadMode). Each function in
+/// ParserCommand.cpp that reads an expression in a command switches to that mode and back again, so the
+/// current token of a command has always been read as one.
+///
 /// **Depth.** make() counts the levels of the tree, and Nesting those of the recursion.
 class Parser
 {
@@ -391,12 +395,12 @@ class Parser
     void failMissingCloser(HeadRule const& rule, Opening const& opening);
     void failMissingExpr();
     void failMissingBody(std::string_view opener, Opening const& opening);
-    void failNotSupported(std::string_view what);
     void failTooDeep(SourceRange range);
     void failUnclosedString(SourceRange const& start, std::string_view hint = UnclosedStringHint);
     void failSingleQuotes();
     [[nodiscard]] bool failInvalidToken();
     void failReservedAs();
+    [[nodiscard]] std::string hintForSubstitution() const;
     void expectWord(Word word,
                     std::string_view text,
                     std::string_view relation,
@@ -532,6 +536,7 @@ class Parser
     [[nodiscard]] Item parseDeclaration(DeclarationRule const& rule);
     [[nodiscard]] bool isFollowedBy(Follower follower);
     void inspectStatementStart();
+    [[nodiscard]] bool startsWithCommand() const noexcept;
     [[nodiscard]] Identifier parseModuleName(std::string_view statement);
     void failOtherStatement(Stmt const& statement);
     void failNoDefinition(SourceRange range);
@@ -552,9 +557,27 @@ class Parser
     [[nodiscard]] AliasDecl parseAliasDecl();
 
     // }}}
-    // {{{ What later stages of the parser fill in. For now these report that it is not supported.
+    // {{{ Commands (ParserCommand.cpp)
 
     [[nodiscard]] ExprPtr parseCommand();
+    void returnToCommand();
+    void endCommand();
+    void checkCommandToken();
+    void checkComment();
+    [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
+    [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
+    void checkProgramName();
+    [[nodiscard]] FunctionStage parseFunctionStage();
+    [[nodiscard]] ExprPtr parseCommandValue();
+    [[nodiscard]] CommandArgument parseCommandArgument();
+    void parseSplat(CommandArgument& argument);
+    void parseWordPart(std::vector<WordPart>& parts);
+    void checkBareWord();
+    void failConstructWord(SourceRange range, std::string_view word);
+    [[nodiscard]] bool startsRedirect();
+    void checkProcessSubstitution();
+    [[nodiscard]] Redirect parseRedirect();
+    void checkCommandInLet(Expr const& value);
 
     // }}}
     // {{{ Expressions (ParserExpr.cpp)

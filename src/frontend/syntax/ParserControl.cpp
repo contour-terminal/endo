@@ -204,6 +204,7 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
     _armColumns.push_back(0);
     while (startsArm())
     {
+        auto const isBehindArm = !arms.empty() && !peek().isFirstOnLine;
         auto const arm = Opening { .text = "|", .range = peek().range };
         take();
         auto pattern = parsePattern();
@@ -213,10 +214,12 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
             take();
             guard = parseGuard();
         }
-        expect(Token::Arrow,
-               guard ? "after the condition of" : "after the pattern of",
-               arm,
-               at(Token::Equal) ? "write '->', not '=' or '=>'" : "write: | pattern -> value");
+        auto hint = std::string_view { "write: | pattern -> value" };
+        if (at(Token::Equal))
+            hint = "write '->', not '=' or '=>'";
+        else if (isBehindArm)
+            hint = "a '|' between commands is only available at the prompt";
+        expect(Token::Arrow, guard ? "after the condition of" : "after the pattern of", arm, hint);
         auto body = parseBody("->", arm);
         arms.push_back({ .range = spanFrom(arm.range),
                          .pattern = std::move(pattern),

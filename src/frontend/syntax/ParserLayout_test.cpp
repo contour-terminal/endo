@@ -848,9 +848,9 @@ TEST_CASE("A line that begins with an operator applies to all that stands in bra
                 // Of a condition in brackets, a `fun` is a part like others.
                 auto const isWhole = !form.printedInBrackets || bracket.before.ends_with("if ");
                 auto const isInBody = indentation == FarRight && form.printedInBody;
-                auto printed = std::string { isInBody  ? *form.printedInBody
-                                             : isWhole ? form.printed
-                                                       : *form.printedInBrackets };
+                auto printed = std::string { isWhole ? form.printed : *form.printedInBrackets };
+                if (isInBody)
+                    printed = *form.printedInBody;
                 printed.replace(printed.find("OP"), 2, op);
                 auto const expected = std::format("{}{}{}{}{}",
                                                   place.printedBefore,

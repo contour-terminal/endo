@@ -5,8 +5,10 @@ add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp
+    syntax/Command.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp
+    syntax/ParserCommand.cpp
     syntax/ParserControl.cpp
     syntax/ParserDecl.cpp
     syntax/ParserError.cpp
@@ -37,6 +39,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        syntax/ParserCommand_test.cpp
         syntax/ParserDecl_test.cpp
         syntax/ParserExpr_test.cpp
         syntax/ParserLayout_test.cpp

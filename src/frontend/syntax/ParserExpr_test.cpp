@@ -102,7 +102,7 @@ TEST_CASE("A minus is a sign or a subtraction", "[frontend][parser]")
         { "f -1", "(call f -1)" },
         { "f x -1", "(call f x -1)" },
         { "f x-1", "(- (call f x) 1)" },
-        { "a -x", "(- a x)" },
+        { "let r = a -x", "(let r (- a x))" },
         { "f a\n- x\n-1", "(call f a)\n(- x)\n-1" },
         { "(a)-1", "(- a 1)" },
         { "xs[0]-1.5", "(- (index xs 0) 1.5)" },

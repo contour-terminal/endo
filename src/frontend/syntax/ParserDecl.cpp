@@ -19,6 +19,40 @@ namespace endo::frontend::syntax
 
 namespace
 {
+    [[nodiscard]] constexpr bool isLetter(char character) noexcept
+    {
+        return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+    }
+
+    /// @return Whether a word is a path that cannot be the start of an operand.
+    [[nodiscard]] constexpr bool startsPath(std::string_view word) noexcept
+    {
+        return word == "~" || word.starts_with("~/") || word.starts_with("./") || word.starts_with("../");
+    }
+
+    /// @return Whether a word is a path such as `/usr`. It could also be a division.
+    [[nodiscard]] constexpr bool startsAbsolutePath(std::string_view word) noexcept
+    {
+        return word.size() > 1 && word.front() == '/' && isLetter(word[1]);
+    }
+
+    /// @return Whether a word is an option such as `--all`.
+    [[nodiscard]] constexpr bool isLongOption(std::string_view word) noexcept
+    {
+        return word.size() > 2 && word.starts_with("--") && isLetter(word[2]);
+    }
+
+    /// @return Whether a word behind a name is more likely an argument of a command than a part of an
+    ///         expression: `-l`, `/usr`, `*.txt`, `NAME=value` and the like.
+    [[nodiscard]] bool isArgumentOfCommand(std::string_view word) noexcept
+    {
+        auto const isOption = word.size() > 1 && word.front() == '-' && isLetter(word[1]);
+        auto const equal = word.find('=');
+        auto const isAssignment = equal != std::string_view::npos && equal > 0 && equal + 1 < word.size()
+                                  && word[equal + 1] != '=' && isNameText(word.substr(0, equal));
+        return isOption || isAssignment || startsAbsolutePath(word) || word.starts_with("*.");
+    }
+
     /// Whether a kind of statement can stand in a module.
     template <typename Node>
     inline constexpr bool IsModuleMember =
@@ -72,12 +106,56 @@ bool Parser::isFollowedBy(Follower follower)
     return isName && !next.isFirstOnLine;
 }
 
+/// @return Whether the statement that starts at the current token is a command without its `&`, for certain.
+/// If it
+///         can also be a call, as `git status` can, that depends on the names, which are not known here.
+bool Parser::startsWithCommand() const noexcept
+{
+    auto const& token = peek();
+    if (!token.isFirstOnLine || !_cursor.isAtLineStart())
+        return false;
+    auto rest = _cursor.restOfLine(token.range);
+    auto const nextWord = [&rest] {
+        auto const word = rest.substr(0, rest.find_first_of(" \t"));
+        rest.remove_prefix(word.size());
+        rest.remove_prefix(std::min(rest.find_first_not_of(" \t"), rest.size()));
+        return word;
+    };
+    auto const first = nextWord();
+    // A division has something in front of it, so a slash at the start of a statement can only be a path.
+    if (startsPath(first) || startsAbsolutePath(first))
+        return true;
+    if (!token.isName() || first != token.text)
+        return false;
+
+    // In a function, `f -x` or `a /b` can be its result. In the first column such a value has no use.
+    auto const isUnused = _layout.surrounding == Surrounding::Statement && _layout.blockColumn == 1;
+    auto isBehindGreater = false;
+    while (!rest.empty())
+    {
+        auto const word = nextWord();
+        if (std::exchange(isBehindGreater, word == ">") && word.starts_with(">("))
+            return true;
+        if (startsPath(word) || isLongOption(word) || (word == ".." && rest.empty())
+            || (isUnused && isArgumentOfCommand(word)))
+            return true;
+        if (word != ">" && !isNameText(word))
+            return false;
+    }
+    return false;
+}
+
 /// Fails if the current token starts something that cannot stand where a statement starts.
 void Parser::inspectStatementStart()
 {
     auto const& token = peek();
-    if (token.word == Word::Export && isFollowedBy(Follower::Name))
+    auto const isCommand = startsWithCommand();
+    if (token.word == Word::Export && (isCommand || isFollowedBy(Follower::Name)))
         fail(token.range, "'export' is not available in files", "write: let export NAME = value");
+    if (isCommand)
+        fail(token.range,
+             "commands in files start with '&'",
+             "write & in front of it; to subtract, put spaces on both sides of the '-'");
     // Here also a word in the middle of a line would not be a name.
     if (isClauseWord(token) && (startsClause(token) || hasOperandBehind()))
         failClause(ClausePlace::Elsewhere);

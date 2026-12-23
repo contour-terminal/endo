@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/Command.hpp>
 
 /// The syntax tree of a strict file. It keeps what was written: nothing is resolved, typed or
 /// desugared.
@@ -34,13 +35,10 @@ enum class NodeId : uint32_t
 /// stands for what is deeper, so every step that works on a tree can recurse.
 inline constexpr uint32_t MaxDepth = 256;
 
-struct Expr;
 struct Stmt;
 struct Pattern;
 struct TypeExpr;
 
-/// An owned expression. Null only where the member's description says so.
-using ExprPtr = std::unique_ptr<Expr>;
 /// An owned statement. Null only where the member's description says so.
 using StmtPtr = std::unique_ptr<Stmt>;
 /// An owned pattern. Null only where the member's description says so.
@@ -564,6 +562,8 @@ struct Call
 {
     ExprPtr callee;                 ///< The function.
     std::vector<ExprPtr> arguments; ///< At least one.
+    bool maybeCommand = false;      ///< Whether it could also be a command without its `&`, such as
+                                    ///< `git status`. That depends on whether there is such a function.
 
     static constexpr auto Children = std::tuple { &Call::callee, &Call::arguments };
 };
@@ -735,6 +735,7 @@ struct Expr
                               Seq,
                               LetIn,
                               Block,
+                              CommandExpr,
                               Unreachable,
                               ErrorExpr>;
 
@@ -1094,6 +1095,13 @@ namespace detail
         {
             for (auto const& element: elements)
                 (*this)(element);
+        }
+
+        template <typename Element>
+        void operator()(std::optional<Element> const& element) const
+        {
+            if (element)
+                (*this)(*element);
         }
 
         template <typename... Parts>

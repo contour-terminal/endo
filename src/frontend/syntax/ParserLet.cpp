@@ -264,6 +264,7 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     auto const equal = peek().range;
     expect(Token::Equal, "after the name in", opening);
     binding.body = parseBody("=", opening, BodyRole::Value);
+    checkCommandInLet(*binding.body);
     auto const isClauseBehind = !canClauseFollow() && startsClause(peek())
                                 && peek().layoutColumn > _layout.column
                                 && findClauseRule(peek(), ClauseOwner::Function) != nullptr;

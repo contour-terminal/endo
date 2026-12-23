@@ -113,6 +113,10 @@ struct WordInfo
     return !name.empty() && name.front() >= 'A' && name.front() <= 'Z';
 }
 
+/// @param text A word of a program.
+/// @return Whether it can be a name as a whole.
+[[nodiscard]] bool isNameText(std::string_view text) noexcept;
+
 /// A token, with what the layout rules need to know about it.
 struct SyntaxToken
 {
@@ -223,6 +227,15 @@ class TokenCursor
     /// @return The start of a comment that is not closed, once the end of the file has been reached.
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
 
+    /// @return Where a comment starts that begins with `//` behind the last word of a command, on the same
+    /// line,
+    ///         and looks like a path. Nothing if there is none before the current token.
+    [[nodiscard]] std::optional<SourceRange> const& pathInComment() const noexcept { return _pathInComment; }
+
+    /// @param range Where a token stands.
+    /// @return The text from its start to the end of the line.
+    [[nodiscard]] std::string_view restOfLine(SourceRange const& range) const noexcept;
+
     /// Looks for characters that change the direction of the text, up to the end of the current token,
     /// also in strings and comments. Goes on where the last call stopped.
     /// @return The place of the next one, or nothing. Only the first one of each line is found.
@@ -301,11 +314,12 @@ class TokenCursor
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
     ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
     TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
-    bool _isLexerBehind = false;     ///< Whether the lexer has to be moved before it can read on.
-    CommentChain _comments;          ///< The last comments that were read.
-    std::size_t _inspectedLines = 0; ///< The lines that nextDirectionChange() is done with.
-    bool _isAtStart = true;          ///< Whether the lexer still has its first token.
-    SyntaxToken _current;            ///< Comes last, because reading it needs the members above.
+    bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.
+    CommentChain _comments;                    ///< The last comments that were read.
+    std::optional<SourceRange> _pathInComment; ///< See pathInComment().
+    std::size_t _inspectedLines = 0;           ///< The lines that nextDirectionChange() is done with.
+    bool _isAtStart = true;                    ///< Whether the lexer still has its first token.
+    SyntaxToken _current;                      ///< Comes last, because reading it needs the members above.
 };
 
 /// @param token A token.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <array>
 #include <cstddef>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -37,6 +38,16 @@ namespace
         std::to_array<std::string_view>({ "requires", "ensures", "invariant", "decreases" });
 
     /// The name of a quantity in the printed form, in the order of Quantity.
+    /// The spelling of each RedirectKind, in its order.
+    constexpr auto RedirectNames =
+        std::to_array<std::string_view>({ "<", ">", ">>", "2>", "2>>", "&>", "&>>", "2>&1" });
+
+    /// What a stage is called for each ProgramKind, in its order.
+    constexpr auto ProgramKindNames = std::to_array<std::string_view>({ "run", "run-path", "run-quoted" });
+
+    /// What an argument is called for each ArgumentKind, in its order.
+    constexpr auto ArgumentKindNames = std::to_array<std::string_view>({ "word", "value", "splat" });
+
     constexpr auto QuantityNames = std::to_array<std::string_view>({ "size", "time" });
 
     /// @return The element of a table whose order is that of an enumeration.
@@ -257,6 +268,66 @@ namespace
         void write(LetIn const& let) { list("in", let.definition, let.body); }
 
         void write(Block const& block) { list("block", block.statements); }
+
+        void write(CommandExpr const& command)
+        {
+            write("(command");
+            if (!command.env.empty())
+            {
+                write(" ");
+                list("env", command.env);
+            }
+            sequenceBehind(command.stages);
+            write(")");
+        }
+
+        void write(Stage const& stage)
+        {
+            std::visit([this](auto const& kind) { this->write(kind); }, stage);
+        }
+
+        void write(ProgramStage const& stage)
+        {
+            list(entryOf(ProgramKindNames, stage.kind), stage.program, stage.arguments, stage.redirects);
+        }
+
+        void write(FunctionStage const& stage) { list("function", stage.function); }
+
+        void write(CommandArgument const& argument)
+        {
+            auto const isPlain = argument.parts.size() == 1 && argument.parts[0].kind == WordPartKind::Text;
+            if (isPlain)
+                write(argument.parts[0].text);
+            else
+                list(entryOf(ArgumentKindNames, argument.kind), argument.parts, argument.value);
+        }
+
+        void write(WordPart const& part)
+        {
+            switch (part.kind)
+            {
+                case WordPartKind::Text: write(part.text); break;
+                case WordPartKind::Home:
+                    write(part.text.empty() ? "(home)" : std::format("(home {})", part.text));
+                    break;
+                case WordPartKind::Glob: list("glob", part.text); break;
+                case WordPartKind::Braces:
+                    list(part.matching == FileMatching::Possible ? "braces*" : "braces", part.text);
+                    break;
+                case WordPartKind::Quoted:
+                case WordPartKind::Interpolated: write(part.value); break;
+            }
+        }
+
+        void write(Redirect const& redirect)
+        {
+            if (redirect.target)
+                list(entryOf(RedirectNames, redirect.kind), *redirect.target);
+            else
+                list(entryOf(RedirectNames, redirect.kind));
+        }
+
+        void write(EnvBinding const& binding) { list(binding.name, binding.value); }
 
         void write(Unreachable const& /*expr*/) { write("(unreachable)"); }
 

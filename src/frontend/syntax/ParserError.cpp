@@ -88,6 +88,9 @@ namespace
     constexpr auto StatementHint =
         std::string_view { "this is a statement, not a value; write it on a line of its own" };
 
+    /// How long a command can be to be repeated in a message, in bytes.
+    constexpr auto MaxRepeatedCommand = std::size_t { 60 };
+
     constexpr auto ConfusionHints = std::array {
         ConfusionHint { .kind = Token::Equal,
                         .word = Word::None,
@@ -261,6 +264,13 @@ void Parser::failMissingCloser(HeadRule const& rule, Opening const& opening)
         failClause(isLoop ? ClausePlace::AtLoop : ClausePlace::Elsewhere);
         return;
     }
+    if (at(Token::Semicolon))
+    {
+        fail(peek().range,
+             std::format("a ';' before {} is not available in files", rule.text),
+             std::format("write {} without it", rule.text));
+        return;
+    }
     auto const hint = at(Token::Equal) ? std::string_view { "'==' compares two values" } : rule.hint;
     auto const isLineEnd = _headLine || (peek().isFirstOnLine && !at(Token::EndOfInput));
     if (isLineEnd)
@@ -353,12 +363,6 @@ void Parser::failBesideOperator(SyntaxToken const& operatorToken)
          "to continue that line, indent this one further");
 }
 
-void Parser::failNotSupported(std::string_view what)
-{
-    if (!_failed)
-        fail(peek().range, std::format("{} are not supported yet", what));
-}
-
 /// Fails because the current token is a string, or its start, where a tick starts the name of a type.
 void Parser::failSingleQuotes()
 {
@@ -389,6 +393,18 @@ void Parser::failReservedAs()
         fail(peek().range, "'as' is a reserved word", "choose another name");
 }
 
+/// @return What to write instead of the `$(…)` or the backticks that start at the current token.
+std::string Parser::hintForSubstitution() const
+{
+    auto const isBacktick = at(Token::Backtick);
+    auto const rest = _cursor.restOfLine(peek().range).substr(isBacktick ? 1 : 2);
+    auto const command = rest.substr(0, rest.find(isBacktick ? '`' : ')'));
+    // If there are others in it, this is not where it ends.
+    auto const isSimple = command.size() < std::min(rest.size(), MaxRepeatedCommand)
+                          && command.find_first_of("($`") == std::string_view::npos;
+    return isSimple ? std::format("write (& {})?", command) : "write (& command)?";
+}
+
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
 /// @return Whether it did.
@@ -397,7 +413,10 @@ bool Parser::failInvalidToken()
     auto const& token = peek();
     if (auto const* const foreign = rowOf(ForeignTokens, token))
     {
-        fail(token.range, filled(foreign->message, token.text), filled(foreign->hint, token.text));
+        auto const isSubstitution = at(Token::DollarRndOpen) || at(Token::Backtick);
+        fail(token.range,
+             filled(foreign->message, token.text),
+             isSubstitution ? hintForSubstitution() : filled(foreign->hint, token.text));
         return true;
     }
     if (token.kind != Token::Invalid)
@@ -410,6 +429,15 @@ bool Parser::failInvalidToken()
                              .column = token.range.column,
                              .endLine = token.range.line,
                              .endColumn = token.range.column + 1 });
+        return true;
+    }
+
+    if (first == U'$')
+    {
+        fail(
+            token.range,
+            "this '$' has no meaning in files",
+            "write '$' in single quotes for the character; the arguments of a script are in the list 'args'");
         return true;
     }
 
