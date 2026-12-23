@@ -421,7 +421,7 @@ TEST_CASE("Bigint.divide_corrects_a_digit_that_is_too_large")
         CHECK(remainder(dividend, divisor) == rest);
         // The expected quotient is right, as 0 <= rest < divisor.
         CHECK_FALSE(rest.view().isNegative());
-        CHECK(compare(rest, divisor) < 0);
+        CHECK(compare(rest, divisor) == std::strong_ordering::less);
     }
 }
 
@@ -440,7 +440,7 @@ TEST_CASE("Bigint.divide_corrects_generated_numbers")
         auto const [quotient, rest] = divideWithRemainder(ofDigits(dividend), ofDigits(divisor)).value();
         CHECK(add(multiply(quotient, ofDigits(divisor)).value(), rest) == ofDigits(dividend));
         CHECK_FALSE(rest.view().isNegative());
-        CHECK(compare(rest, ofDigits(divisor)) < 0);
+        CHECK(compare(rest, ofDigits(divisor)) == std::strong_ordering::less);
 
         auto const excess = estimatedDigit(dividend, divisor) - toInteger<uint64_t>(quotient).value();
         CHECK(excess <= 1);
@@ -461,7 +461,7 @@ TEST_CASE("Bigint.divide_identities")
         auto const [quotient, rest] = divideWithRemainder(a, b).value();
         CAPTURE(text(a), text(b));
         CHECK(add(multiply(quotient, b).value(), rest) == a);
-        CHECK(compare(BigintView { rest.digits() }, BigintView { b.digits() }) < 0);
+        CHECK(compare(BigintView { rest.digits() }, BigintView { b.digits() }) == std::strong_ordering::less);
         CHECK((rest == Bigint {} || rest.sign() == a.sign()));
         CHECK((quotient == Bigint {} || (quotient.sign() == Sign::Negative) == (a.sign() != b.sign())));
     }

@@ -118,7 +118,7 @@ jobs:
   # really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
-    name: "Linux x86_64 (no AI features)"
+    name: "Linux x86_64 (sanitizers, clang-tidy)"
 
     steps:
     - uses: actions/checkout@v4
