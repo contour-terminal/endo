@@ -226,7 +226,9 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
           .parse = &Parser::parseBareValue,
           .role = PartRole::Truth,
           .division = Division::Always },
-        { .kind = StartKind::VariadicCall, .parse = nullptr },
+        { .kind = StartKind::VariadicCall,
+          .parse = &Parser::parseVariadicCall,
+          .division = Division::Always },
         { .kind = StartKind::Variables, .parse = nullptr },
         { .kind = StartKind::Export, .parse = nullptr },
         { .kind = StartKind::Exit, .parse = nullptr },
@@ -267,7 +269,32 @@ ParsedLine Parser::parseLine(Joiner joiner)
     }
     reportUnclosedComment();
     line.isIncomplete = _isIncomplete || _cursor.unclosedComment().has_value();
+    noteRest();
+    line.tokens = std::move(_taken);
     return line;
+}
+
+/// Keeps the tokens behind an error for ParsedLine::tokens. A string that is not closed reaches to the end.
+void Parser::noteRest()
+{
+    auto const isInString = _unclosedLine && _lastError;
+    while (_cursor.current().kind != Token::EndOfInput)
+    {
+        if (!isInString)
+            noteToken();
+        _cursor.advance();
+    }
+    if (!isInString)
+        return;
+    auto const& end = _cursor.current().range;
+    _taken.push_back({ .kind = Token::String,
+                       .word = Word::None,
+                       .range = { .line = _lastError->line,
+                                  .column = _lastError->column,
+                                  .endLine = end.line,
+                                  .endColumn = end.column },
+                       .isBareWord = false,
+                       .hasSpaceBefore = true });
 }
 
 /// Finds the first token of the next part.
@@ -387,6 +414,103 @@ Parser::Item Parser::parseUnitCall()
     arguments.push_back(make<Expr>(behind, UnitLit {}));
     auto call = make<Expr>(range, Call { .callee = std::move(function), .arguments = std::move(arguments) });
     return itemOf(parseBehindValue(start, std::move(call)));
+}
+
+/// Reads a function with `...rest` and the words behind it: `ll -a src` is `ll "-a" "src"`. The parameters in
+/// front of `...rest` get one text each. The others get one list, so that a pattern can become several
+/// elements.
+Parser::Item Parser::parseVariadicCall()
+{
+    auto const start = peek().range;
+    auto const name = std::string { wordOf(startingText(start)) };
+    auto const fixedArguments = _scope->meaningOf(name).fixedArguments;
+    _layout.anchor = peek().serial;
+    // Behind a blank, `.git` and `?.txt` are words.
+    auto function = parsePrimary();
+    while (at(Token::Dot) && !peek().hasSpaceBefore)
+        function = parseField(start, std::move(function));
+    auto stage = ProgramStage {
+        .range = start,
+        .kind = ProgramKind::Name,
+        .program = { .kind = ArgumentKind::Word, .range = function->range, .parts = {}, .value = nullptr },
+        .arguments = {},
+        .redirects = {}
+    };
+    returnToCommand();
+    parseWords(stage);
+    auto const isOperator = !isBoundary(peek()) && (at(Token::Pipe) || at(Token::Ampersand));
+    if (!_failed && (isOperator || !stage.redirects.empty()))
+        failProgramNeeded(start, name);
+    auto command = CommandExpr {};
+    command.stages.emplace_back(std::move(stage));
+    endCommand(command);
+    auto words = std::move(std::get<ProgramStage>(command.stages.front()).arguments);
+    auto const range = spanFrom(start);
+    if (_failed)
+        return itemOf(errorExpr());
+
+    auto arguments = std::vector<ExprPtr> {};
+    auto const fixed = std::min<std::size_t>(fixedArguments, words.size());
+    for (auto& word: std::span { words }.first(fixed))
+        arguments.push_back(makeFixedArgument(std::move(word), name));
+    if (words.size() < fixedArguments)
+    {
+        if (!arguments.empty())
+            function =
+                make<Expr>(range, Call { .callee = std::move(function), .arguments = std::move(arguments) });
+        return itemOf(parseBehindValue(start, std::move(function)));
+    }
+    words.erase(words.begin(), words.begin() + static_cast<std::ptrdiff_t>(fixed));
+    if (words.empty())
+    {
+        arguments.push_back(
+            make<Expr>(range, List { .elements = {}, .separator = ListSeparator::Semicolon }));
+    }
+    else
+    {
+        auto const place = SourceRange { .line = words.front().range.line,
+                                         .column = words.front().range.column,
+                                         .endLine = words.back().range.endLine,
+                                         .endColumn = words.back().range.endColumn };
+        arguments.push_back(make<Expr>(place, WordList { .words = std::move(words) }));
+    }
+    // Only a name takes the arguments behind the fixed ones one by one. In parentheses it takes the list.
+    auto const place = function->range;
+    auto callee = make<Expr>(place, Paren { .inner = std::move(function) });
+    auto call = make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+    return itemOf(parseBehindValue(start, std::move(call)));
+}
+
+/// Fails because something stands behind a function that only a program can have in front of it.
+/// @param start Where the part starts.
+/// @param name The name of the function.
+void Parser::failProgramNeeded(SourceRange const& start, std::string const& name)
+{
+    auto const text = startingText(start);
+    auto const command = _scope->commandOf(name);
+    auto const behind = std::string { syntax::partOf(text).substr(name.size()) };
+    fail(start,
+         std::format("'{}' is a function, and '|', '&' and redirects need a program", name),
+         command.empty()
+             ? "write the program that the function runs, or give its value to a function with '|>'"
+             : std::format("write {}", shownCode(command + behind)));
+}
+
+/// Makes the argument for a parameter in front of `...rest`. It has to be there exactly once.
+/// @param argument The word.
+/// @param name The name of the function.
+ExprPtr Parser::makeFixedArgument(CommandArgument argument, std::string const& name)
+{
+    auto const isPlain = [](WordPart const& part) {
+        return part.kind != WordPartKind::Glob && part.kind != WordPartKind::Braces;
+    };
+    auto const range = argument.range;
+    if (argument.kind != ArgumentKind::Splat && std::ranges::all_of(argument.parts, isPlain))
+        return makeText(std::move(argument));
+    fail(range,
+         std::format("this can be none or several, but '{}' takes one argument here", name),
+         "put it in \"…\" for one text");
+    return errorExpr();
 }
 
 /// Reads `ls`, `ls folder` or `ps`, which call the built-in function that gives a list. The start of a part

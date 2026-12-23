@@ -18,11 +18,8 @@ ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& di
     return Parser { std::move(source), scope, diagnostics }.parseLine(joiner);
 }
 
-std::string sourceFrom(std::string_view source, SourceRange const& place)
+std::string_view textFrom(std::string_view source, SourceRange const& place)
 {
-    auto const whole = source;
-    auto result = std::string {};
-    result.reserve(source.size());
     auto line = uint32_t { 1 };
     auto column = uint32_t { 1 };
     while (!source.empty() && std::pair { line, column } < std::pair { place.line, place.column })
@@ -30,21 +27,30 @@ std::string sourceFrom(std::string_view source, SourceRange const& place)
         auto const character = source.front();
         auto const length = std::max(firstCharacterOf(source).length, std::size_t { 1 });
         source.remove_prefix(length);
-        if (character == '\n')
-        {
-            result += character;
-            ++line;
-            column = 1;
-            continue;
-        }
-        // A tab in front would count as one in the indentation, so it is a blank as well.
-        result += character == '\r' && source.starts_with('\n') ? '\r' : ' ';
-        ++column;
+        column = character == '\n' ? 1 : column + 1;
+        line += character == '\n' ? 1 : 0;
     }
-    result += source;
+    return source;
+}
+
+std::string sourceFrom(std::string_view source, SourceRange const& place)
+{
+    auto const text = textFrom(source, place);
+    auto front = source.substr(0, source.size() - text.size());
+    auto result = std::string {};
+    result.reserve(source.size());
+    while (!front.empty())
+    {
+        auto const character = front.front();
+        front.remove_prefix(std::max(firstCharacterOf(front).length, std::size_t { 1 }));
+        // A tab in front would count as one in the indentation, so it is a blank as well.
+        auto const isKept = character == '\n' || (character == '\r' && front.starts_with('\n'));
+        result += isKept ? character : ' ';
+    }
+    result += text;
     // The texts of here-documents in front of the place are read already, also where they stand behind it.
     // The operators in front of it are looked for in the source as it was, not in the blanks.
-    return withoutHereTexts(whole, result, place.line, whole.size() - source.size());
+    return withoutHereTexts(source, result, place.line, source.size() - text.size());
 }
 
 } // namespace endo::frontend::syntax

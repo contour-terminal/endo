@@ -141,6 +141,8 @@ add_library(endo-frontend STATIC
     prompt/PromptFeed.cpp
     prompt/PromptScope.hpp
     prompt/PromptScope.cpp
+    prompt/PromptHighlights.hpp
+    prompt/PromptHighlights.cpp
     prompt/PromptTypes.hpp
     prompt/PromptView.hpp
     prompt/PromptView.cpp
@@ -156,6 +158,7 @@ add_library(endo-frontend STATIC
     syntax/HereDocument.hpp
     syntax/LostNames.cpp
     syntax/Natives.hpp
+    syntax/Dialect.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp
@@ -179,6 +182,8 @@ add_library(endo-frontend STATIC
     syntax/PromptLine.cpp
     syntax/PromptOperand.hpp
     syntax/PromptOperand.cpp
+    syntax/PromptRest.hpp
+    syntax/PromptRest.cpp
     syntax/PromptStart.hpp
     syntax/PromptStart.cpp
     syntax/PromptStartHints.hpp
@@ -259,10 +264,12 @@ if(ENDO_TESTING)
         check/Rules_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
+        prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
         prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
+        prompt/PromptView_test.cpp
         prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp
@@ -278,6 +285,7 @@ if(ENDO_TESTING)
         syntax/ParserRobust_test.cpp
         syntax/PromptEscape_test.cpp
         syntax/PromptLine_test.cpp
+        syntax/PromptRest_test.cpp
         syntax/PromptStart_test.cpp
         syntax/PromptVariables_test.cpp
         syntax/PromptWords_test.cpp

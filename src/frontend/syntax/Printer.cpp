@@ -298,6 +298,8 @@ namespace
             write(")");
         }
 
+        void write(WordList const& list) { this->list("words", list.words); }
+
         void write(Stage const& stage)
         {
             std::visit([this](auto const& kind) { this->write(kind); }, stage);

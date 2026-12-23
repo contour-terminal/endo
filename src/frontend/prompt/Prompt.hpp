@@ -57,7 +57,8 @@ class PromptInput
     /// @param folder The working directory now. Imports of a typed line are looked for there; a file ignores
     ///               it.
     /// @return The part; nothing at the end; or errors that appeared only now. After errors the caller shows
-    ///         them, sets `$?` to 1 and calls next(PartEnd::Failed, …).
+    ///         them, sets `$?` to 1 and calls next(PartEnd::Failed, …), which then gives nothing: a mistake
+    ///         ends the line, also in front of a `||`.
     [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
         PartEnd previous, std::filesystem::path const& folder);
 
@@ -86,7 +87,10 @@ class PromptFrontEnd
     PromptFrontEnd& operator=(PromptFrontEnd&&) = delete;
     ~PromptFrontEnd();
 
-    /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing.
+    /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing. What a
+    /// faulty line would have defined is noted: as long as nothing else has such a name, its use is an error,
+    /// so that no program of that name runs instead. The same for an incomplete text whose last line is
+    /// empty.
     /// @param source The text without its last line break; several lines have breaks only between them.
     /// @param folder The working directory.
     [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);

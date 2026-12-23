@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -105,4 +106,91 @@ TEST_CASE("PromptFeed: nothing of a faulty block runs", "[frontend][prompt][feed
     // The first line has run already, so what follows is an error and does not run either.
     CHECK(textsOf("if true then println \"a\"\nelse\n  println \"b\"\necho end")
           == Texts { "if true then println \"a\"", "faulty: else", "echo end" });
+}
+
+TEST_CASE("PromptFeed: what belongs to a refused line does not run", "[frontend][prompt][feed]")
+{
+    /// Lines that come one by one, and the last one that is given out with them.
+    struct Refused
+    {
+        std::string text;     ///< The text. Each `TRACE` in it is a command that must not run.
+        std::string givenOut; ///< Its first lines, which are given out for the message.
+    };
+
+    // Not here: `\` at the end and here-documents are right on lines without a mistake, once they are read.
+    for (auto const& [text, givenOut]: {
+             Refused { "! touch a \\\nTRACE", "! touch a \\" },
+             Refused { "! touch a \\\nb \\\nTRACE", "! touch a \\" },
+             Refused { "! sort <<X\nTRACE\n\n  TRACE\nX", "! sort <<X" },
+             Refused { "! sort <<'X'\nTRACE\nX", "! sort <<'X'" },
+             Refused { "! sort <<-X\nTRACE\n\tX", "! sort <<-X" },
+             Refused { "! cat <<A <<B\nTRACE\nA\nTRACE\nB", "! cat <<A <<B" },
+             Refused { "echo a; ! cat <<A; echo b\nTRACE\nA", "echo a; ! cat <<A; echo b" },
+             Refused { "! cat <<A \\\n  -n\nTRACE\nA", "! cat <<A \\" },
+             Refused { "! echo \"a\nTRACE\n\"", "! echo \"a" },
+             Refused { "! echo 'a\nTRACE\n'", "! echo 'a" },
+             Refused { "let x = ) + [\nTRACE\n]", "let x = ) + [" },
+             Refused { "! a (* b\nTRACE\n*)", "! a (* b" },
+             Refused { "! a &&\nTRACE", "! a &&" },
+             Refused { "! a\n|| TRACE\n&& TRACE", "! a" },
+             Refused { "for x in a b; do\nTRACE\ndone", "for x in a b; do" },
+             Refused { "if [ -f a ]; then\nTRACE\nelse\nTRACE\nfi", "if [ -f a ]; then" },
+             // The mistake is found by the checks, and the end is still missing.
+             Refused { "println nosuch; echo \"a\nTRACE\n\"", "println nosuch; echo \"a" },
+         })
+    {
+        CAPTURE(text);
+        CHECK(textsOf("echo start\n" + text + "\necho end")
+              == Texts { "echo start", "faulty: " + givenOut, "echo end" });
+        CHECK(textsOf(text) == Texts { "faulty: " + givenOut });
+    }
+    // Here, the next line is needed before there is a message.
+    CHECK(textsOf("println nosuch &&\nTRACE\necho end")
+          == Texts { "faulty: println nosuch &&\nTRACE", "echo end" });
+    CHECK(textsOf("if ! a then\n  TRACE\n\n  TRACE\necho end")
+          == Texts { "faulty: if ! a then\n  TRACE\n\n  TRACE", "echo end" });
+    // Whether the lines are right or not, none of them is a command.
+    for (std::string const text: { "touch a.txt \\\nTRACE", "sort <<X\nTRACE\nX", "sort <<-'X'\nTRACE\n\tX" })
+    {
+        CAPTURE(text);
+        auto const texts = textsOf(text + "\necho end");
+        CHECK(texts.back() == "echo end");
+        CHECK_FALSE(std::ranges::contains(texts, "TRACE"));
+    }
+    // These lines are done, so the next one is on its own.
+    for (std::string const text: { "! a",
+                                   "let f (x: 'a) = )",
+                                   "println nosuch",
+                                   "echo a # don't )",
+                                   "for x in a b; do echo $x; done" })
+    {
+        CAPTURE(text);
+        CHECK(textsOf(text + "\necho end").back() == "echo end");
+    }
+}
+
+TEST_CASE("PromptFeed: '!' in front of a name", "[frontend][prompt][feed]")
+{
+    CHECK(textsOf("!ok || echo a\necho end") == Texts { "faulty: !ok || echo a", "echo end" });
+}
+
+TEST_CASE("PromptFeed: a name whose definition had a mistake", "[frontend][prompt][feed]")
+{
+    CHECK(textsOf("let clean dir = nosuch\nclean build || echo a\n& clean build\nlet clean = 1\nclean")
+          == Texts { "faulty: let clean dir = nosuch",
+                     "faulty: clean build || echo a",
+                     "& clean build",
+                     "let clean = 1",
+                     "clean" });
+    CHECK(textsOf("let clean dir =\n  let = 3\n  dir\nclean build")
+          == Texts { "faulty: let clean dir =\n  let = 3", "faulty: clean build" });
+}
+
+TEST_CASE("PromptFeed: a 'let rec' whose partner is in the next line", "[frontend][prompt][feed]")
+{
+    std::string const even = "let rec even (n: i64): bool = if n == 0 then true else odd (n - 1)";
+    std::string const odd = "and odd (n: i64): bool = if n == 0 then false else even (n - 1)";
+    CHECK(textsOf(even + "\n" + odd + "\neven 4") == Texts { even + "\n" + odd, "even 4" });
+    CHECK(textsOf(even + "\necho a") == Texts { "faulty: " + even, "echo a" });
+    CHECK(textsOf(even) == Texts { "faulty: " + even });
 }

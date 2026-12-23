@@ -957,7 +957,8 @@ std::optional<SyntaxToken> TokenCursor::readWord()
                                          .endLine = wordEnd.line,
                                          .endColumn = wordEnd.column },
                               .holeBraces = _last.holeBraces,
-                              .hasSpaceBefore = !_isTouched };
+                              .hasSpaceBefore = !_isTouched,
+                              .isBareWord = true };
     if (auto const* const info = findWord(word.text))
         word.word = info->word;
     _isLexerBehind = true;

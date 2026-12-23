@@ -18,6 +18,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -188,16 +189,34 @@ struct Fixture
     }
 };
 
-/// The prompt's front end and the engine, for lines as a user types them.
-struct TypedLines
+/// The real front end and engine together.
+struct RealPrompt
 {
     TestSurroundings around;
     Engine engine = Engine::create(around.get()).value();
-    core::platform::NativeFileSystem const& files = core::platform::NativeFileSystem::instance();
-    endo::frontend::PromptFrontEnd frontEnd { endo::frontend::Catalogue::builtIn(), files, {} };
+    endo::frontend::PromptFrontEnd frontEnd { endo::frontend::Catalogue::builtIn(),
+                                              core::platform::NativeFileSystem::instance(),
+                                              {} };
     std::unique_ptr<PromptTrees> trees = treesOf(frontEnd);
     KeptMessages messages;
     PromptLines lines { engine, *trees, around.system.directory, messages };
+
+    /// @return The exit code, what the line printed, and the messages.
+    std::string run(std::string const& line)
+    {
+        // As while the line is typed; it must not change anything.
+        std::ignore = frontEnd.look(line);
+        std::ignore = frontEnd.examine(line, { .line = 1, .column = 1 }, "/");
+        auto text = std::format("{} ", lines.runLine(line).exitCode) + around.output.take();
+        for (auto const& message: messages.take())
+            text += message + "; ";
+        return text;
+    }
+};
+
+/// Lines as a user types them.
+struct TypedLines: RealPrompt
+{
     std::filesystem::path written = around.directory / "ran"; ///< Only the text of a here-document names it.
 
     /// @return A command that no line of a test means to run.
@@ -299,7 +318,8 @@ TEST_CASE("PromptLines.a_refused_line_does_not_run_its_text")
     auto const given = GENERATE(values<HereCase>({
         { { "cat <<A <<B; echo end", "one", "A", "@", "B" }, "" },
         { { "cat <<EOF && println nosuch", "@", "EOF" }, "" },
-        { { "cat <<EOF | nosuch( ", "@", "EOF" }, "" },
+        // The bracket stays open behind the text, so the line with its `)` is dropped, too.
+        { { "cat <<EOF | nosuch( ", "@", "EOF", ")" }, "" },
         { { "cat <<EOF && echo )", "@", "EOF" }, "" },
         { { "cat <<EOF; echo ) x", "@", "EOF" }, "" },
         { { "echo ) \\", "@" }, "" },
@@ -453,4 +473,52 @@ TEST_CASE("PromptLines.what_does_not_run")
     CHECK(messages.take() == Texts { "a mistake in 'incomplete'" });
     CHECK(fixture.run({ { printingLastExitCode("one") } }).exitCode == 0);
     CHECK(around.output.take() == "1\n");
+}
+
+TEST_CASE("PromptLines.functions_with_words")
+{
+    auto prompt = RealPrompt {};
+    CHECK(prompt.run("let ll ...args = & echo ...args") == "0 ");
+    // They get what a command gets.
+    for (auto const* const words: { ".",
+                                    "./x",
+                                    ".*",
+                                    ".git",
+                                    "?.txt",
+                                    ".. b",
+                                    "...",
+                                    "-a 'x  y'",
+                                    "{a,b}x",
+                                    "$?",
+                                    "a$(echo b)",
+                                    "# none",
+                                    "" })
+    {
+        CAPTURE(words);
+        CHECK(prompt.run(std::format("ll {}", words)) == prompt.run(std::format("& echo {}", words)));
+    }
+    CHECK(prompt.run("ll .git") == "0 .git\n");
+    CHECK(prompt.run("ll ./x && ll .y; ll z") == "0 ./x\n.y\nz\n");
+
+    // A definition counts from the next part on, and the function of an older one stays usable.
+    CHECK(prompt.run("let old ...args = (ll) args") == "0 ");
+    CHECK(prompt.run("let ll ...args = & echo new ...args; ll .a") == "0 new .a\n");
+    CHECK(prompt.run("old .a") == "0 .a\n");
+    CHECK(prompt.run("let at (first: str) ...rest = & echo (first + \":\") ...rest; at .git .x (1 + 2)")
+          == "0 .git: .x 3\n");
+    // Behind a `|`, the program runs, and a warning says so once.
+    CHECK(prompt.run("let cat ...args = & echo wrong ...args") == "0 ");
+    CHECK(prompt.run("echo a | cat")
+          == "0 a\na function with '...rest' is not used behind a '|'; this runs the program 'cat' in 'echo "
+             "a | cat'; ");
+    CHECK(prompt.run("& echo a | cat") == "0 a\n");
+    CHECK(prompt.run("cat a") == "0 wrong a\n");
+    auto const both = std::string { "let tr ...args = & echo ...args; echo a | tr a b" };
+    CHECK(prompt.run(both)
+          == std::format(
+              "0 b\na function with '...rest' is not used behind a '|'; this runs the program 'tr' in '{}'; ",
+              both));
+    // One that fails ends what depends on it.
+    CHECK(prompt.run("let no ...args = & false ...args").starts_with("0 "));
+    CHECK(prompt.run("no .a && ll b || ll .c").contains("new .c\n"));
 }

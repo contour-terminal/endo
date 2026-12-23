@@ -42,7 +42,7 @@ void Parser::endStatement()
              "indent it to continue the line above");
     else if (at(Token::Pipe) && !token.isFirstOnLine)
         fail(token.range,
-             "a '|' between commands is only available at the prompt",
+             forDialect("a '|' between commands is only available at the prompt"),
              "to pass a value to a function, write '|>'");
     else if (!token.isFirstOnLine || !token.startsStatement())
         failExpected("the end of the statement");

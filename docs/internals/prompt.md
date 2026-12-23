@@ -79,8 +79,8 @@ The numbers are used in the code and in messages about it. Reasons stand in pare
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. (a value whose truth would have to be guessed is a trap)
 - With `endo -c` everything is the same: `endo -c '42'` shows 42, as today. `args` has the arguments behind the text. The exit code is that of the last part that ran, or of `exit`.
 - The words `true` and `false` alone as a part are the commands of every shell: they show nothing and end with 0 and 1.
-- The whole line is checked before its first part runs. A mistake anywhere means that nothing runs. (half a line that ran is worse than none) Behind a part that can change the names (`cd`, `source`, `.`, `dirconfig`), this first check looks at syntax only.
-- Right before a part runs, it is read again if the names have changed since. So `cd project && build` finds a `build` from the config of `project`.
+- The whole line is checked before its first part runs. A mistake anywhere means that nothing runs. (half a line that ran is worse than none) Behind a part that can change the names (`cd`, `source`, `.`, `dirconfig`), this first check looks at syntax only. The same holds behind a call of a function that has such a command, or calls one that does.
+- Right before a part runs, it is read again if the names have changed since. So `cd project && build` finds a `build` from the config of `project`. An error that appears only then ends the line: nothing behind it runs, also not behind `||`, and `$?` is 1. This also holds for the error of D7. What is skipped is not reported, since its names could come from the folder.
 - Ctrl-C, `exit` and an abandoned program end the line. A failed check counts as a failure with code 1.
 
 ### D2. What a part starts with
@@ -193,6 +193,7 @@ Two tables. The first, `DroppedSyntax`, is about how something is written: how i
 | `$'…'` | `"…"` with the same text |
 | `[ … ]` with an option or `=` in it, `[[ … ]]` | `test …`, which is a program, or an expression such as `File.exists "x"` |
 | `! cmd` | `cmd \|\| …` |
+| `!ok`, also `& !ok` | `not ok` |
 | `if …; then`, `for x in a b; do`, `while …; do`, `case`, `function f`, `f() {`, `{ cmd; }`, `(cmd; cmd)` | the construct of Endo |
 | `<(…)`, `>(…)` | a file; "not available yet" |
 | `2>&-`, `>&3` and the like | `2>/dev/null`; other channels do not exist |
@@ -246,14 +247,15 @@ Messages in files that promise something of the first table "at the prompt" lose
 - Everything named at the top level outlives its part, also what is private, since kept functions may use it. Private bindings are not exported.
 - `let use` at the top level outlives its part. It is closed when the shell ends, or when its layer goes. Defining the name again does not close it. (a function may still use it)
 - A mutable value can be assigned to from later lines, and every function sees the new value.
-- **What is released.** A definition is given to the engine for release, once, if all of this holds: it counted; no name in any layer means it any more, also after closing layers; no function, lambda, `lazy`, `seq` or closing function of another session tree uses it, and no `main` uses it as a function value or in a partial application; none of these in its own tree does either (a function that calls itself and its own `initTopLevel` do not count); it is no `let use`. Types are never released. After that no tree imports the name. A value that a later line only showed can go, since that `main` has run.
+- **What is released.** A definition is given to the engine for release, once, if all of this holds: it counted; no name in any layer means it any more, also after closing layers; no function, lambda, `lazy`, `seq` or closing function of another session tree uses it, and no `main` uses it as a function value or in a partial application; none of these in its own tree does either (a function that calls itself and its own `initTopLevel` do not count); it is no `let use`. Types are never released. After that no tree imports the name. A value that a later line only showed can go, since that `main` has run. A function that is released does not hold on to anything any more: after `let s = …` and `let f () = s`, both typed again, the older `s` goes with the older `f`. What a lambda in it uses stays, since a value that it gave can have the lambda.
 - Session files see neither the prompt nor each other. What a completer defines never reaches the prompt.
 
 ### D7. What counts after a run
 
 - The engine gives the numbers of the bindings that count. Types count always, `import` and `open` if the tree ran.
 - After a failure, the prompt, `init.endo` and sourced files keep what counts. A directory config keeps nothing.
-- If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`.
+- If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`. Nor does `$x` behind a `let export x` that did not run, although the environment still has the older value. Later lines see the older definition again.
+- **No definition is replaced by a program.** If a line has a mistake, or a definition in it fails, and nothing else defines the name, then a later use of the name is an error: `'clean' is not defined, since its definition had a mistake`. So `clean build` never runs a program `clean` then; `& clean build` does. A built-in command such as `ls` does not count as another definition, but a function of the library such as `println` does. Words that would not be a value or call of the name, such as `clean-all`, stay programs. A definition that was skipped, as in `which bat && let cat ...args = & bat ...args`, changes nothing.
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
 
 ### D8. Strict and lenient
@@ -274,16 +276,18 @@ Messages in files that promise something of the first table "at the prompt" lose
 |---|---|
 | `unit` | nothing is shown |
 | `result<T, E>` | `Error` ends the part as a failure, with its code and message. `Ok ()` shows nothing, another `Ok` is shown |
-| a command as the part | as `(& cmd)?`: it prints, and the value of a function stage is shown |
+| a command as the part | as `(& cmd)?`: it prints, and the value of a function stage is shown, as in `ls \| (lines)`. A text is printed as it is. If the command fails, its code counts and nothing is shown. In front of `&&` and `\|\|` the command decides, or the value if it is a `bool`. Not inside of a block |
 | a function | an error that shows its type: `'f' needs an argument: i64 -> str` (`<function>` helps nobody) |
-| any other | `Prompt.show` |
+| any other | `Prompt.show`; of `None` and `[]`, the missing part of the type does not matter |
 
 ### D9. When a line is incomplete
 
 - `Incomplete`: the first error is that the text ends where more is needed. That is an open bracket, string, comment or here-document, or an end behind `|`, `|>`, `&&`, `||`, `\`, `=`, `->`, `then`, `else`, `do`, `with` or another operator.
 - Then Enter adds a line and no error is shown. On an empty last line, Enter submits, so that nobody is stuck; the error is shown then.
-- `Open`: the text is complete, but its last line is an indented block of a construct, or starts with `|`, `elif`, `with` or `and`. So an `else` or another arm can follow. Enter adds a line; on an empty last line, Enter submits.
+- `Open`: the text is complete, but its last line is an indented block of a construct, or starts with `|`, `elif`, `with` or `and`, or it is a `let rec` that uses unknown names and has no other mistake. So an `else` or another arm can follow. Enter adds a line; on an empty last line, Enter submits.
 - Whoever reads lines one by one, as `endo --engine=isoline --lines` does from a pipe, uses `PromptFeed`. An open text waits for the next line, and `goesOnWith()` says whether that belongs to it. An empty line inside of a block does not end it there. If a block has a mistake, none of its lines runs on its own.
+- The same holds for every line that is refused: what belongs to it is dropped with it, with one message. That is the next line behind a `\` or an operator such as `&&`; everything up to the end of a here-document, a string, a bracket or a `(*`; indented lines; lines that start with `|`, `&&` or a word such as `else`; and what stands between `; do` and `done`, `; then` and `fi`, `case` and `esac`. (text that was typed as data must not run) Behind the mistake only the text can tell this (`isOpenAtEnd()` in `PromptRest.hpp`), and in doubt a line is dropped. So all that follows an apostrophe that nothing closes is dropped, as in other shells.
 - `and`, `do`, `done`, `elif`, `else`, `fi`, `finally`, `then` and `with` at the start of a part are never programs, but an error that says what they belong to. `& done` still runs a program of that name.
+- Limits of lines that come one by one: `if a then b` on one line runs at once, so an `else` below it is an error, and its body does not run. A `let rec` on one line waits for an `and` below it only if all that is wrong with it is an unknown name. An open block runs when the next line that is not empty has been read, or at the end, so a command in the block cannot read that line. `fi`, `done` and the like behind a faulty line are dropped without a message of their own.
 - The history, which belongs to the shell, does not keep a line that begins with a blank.
 - A complete text runs at once, also a function on several lines. Shift+Enter adds a line, as today.

@@ -381,13 +381,15 @@ void Parser::checkCommandToken(CommandExpr const& command)
     {
         auto const message = foreign->message == NoMeaning
                                  ? std::format("{} has no meaning in a command", describe(token))
-                                 : std::string { foreign->message };
+                                 : forDialect(std::string { foreign->message });
         auto hint = std::string { foreign->hint };
         if (at(Token::Semicolon) && runsOther(command))
             hint = "write \";\" to pass it to the program";
         else if (at(Token::Ampersand) && token.hasSpaceBefore
                  && endsCommand(_cursor.restOfLine(token.range).substr(1), _layout.closer))
-            hint = "leave the '&' out; files have no jobs in the background";
+            hint = _dialect == Dialect::Prompt ? "leave the '&' out; only a command that is not inside of "
+                                                 "something runs in the background"
+                                               : "leave the '&' out; files have no jobs in the background";
         fail(token.range, message, std::move(hint));
         return;
     }

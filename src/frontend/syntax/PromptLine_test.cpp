@@ -466,6 +466,7 @@ TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
     constexpr auto Later = std::to_array<std::string_view>({
         "is not supported yet",
         "is only available at the prompt",
+        "is not possible here",
         "is not available in files",
         "is not replaced in this string",
     });
