@@ -331,6 +331,9 @@ ExprPtr Parser::parseHereDocument(TabHandling tabs)
         return errorExpr();
     }
     readFirst();
+    // For showing the line, the text is a string: a `#` in it starts no comment.
+    if (!raw->text.empty())
+        _taken.push_back({ .kind = Token::String, .range = raw->range, .isHereText = true });
     auto value = delimiter.expansion == HereExpansion::Literal
                      ? make<Expr>(raw->range, StringLit { .value = raw->text })
                      : expandText(*raw, ExpansionPlace::HereDocument);

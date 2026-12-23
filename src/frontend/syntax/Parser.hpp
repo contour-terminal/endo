@@ -734,6 +734,7 @@ class Parser
     [[nodiscard]] FunctionStage parseFunctionStage();
     [[nodiscard]] ExprPtr parseCommandValue();
     [[nodiscard]] CommandArgument parseCommandArgument(CommandPart part);
+    void checkBlankInDrivePath(CommandArgument const& argument);
     void parseSplat(CommandArgument& argument, CommandPart part);
     void parseWordPart(std::vector<WordPart>& parts, CommandPart role);
     void checkWord(SyntaxToken const& token,

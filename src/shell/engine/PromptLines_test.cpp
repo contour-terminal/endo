@@ -365,6 +365,28 @@ TEST_CASE("PromptLines.a_here_document_in_a_quoted_substitution")
     CHECK(typed.messages.all.empty());
 }
 
+TEST_CASE("PromptLines.other_shells_read_these_otherwise")
+{
+    auto const [line, message] = GENERATE(table<std::string, std::string>({
+        { "cat 0<<EOF", "no other channels" },
+        { "cat 2<<EOF", "no other channels" },
+        { "cat <<E\"O\"F", "a word that ends the here-document" },
+        { "echo C:\\My\\ Docs", "does not join the words" },
+    }));
+    auto typed = TypedLines {};
+    CAPTURE(line);
+    auto const takesLines = line.contains("<<");
+    auto lines = std::vector { line };
+    if (takesLines)
+        lines.insert(lines.end(), { typed.command(), "EOF" });
+    lines.emplace_back("echo after");
+    typed.type(lines);
+    CHECK(printedBy(typed) == "after\n");
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    REQUIRE(typed.messages.all.size() == 1);
+    CHECK(typed.messages.all.front().contains(message));
+}
+
 TEST_CASE("PromptLines.an_unfinished_here_document_waits")
 {
     auto typed = TypedLines {};

@@ -265,6 +265,9 @@ TEST_CASE("PromptView: how a line is shown", "[frontend][prompt][view]")
                .colours = "Keyword:let Variable:z Operator:= Error:unknown Number:1" },
              { .line = "", .colours = "" },
              { .line = " # a", .colours = "Comment:# a" },
+             // The text of a here-document is no comment, also with more parts behind it.
+             { .line = "cat <<X; echo # c\n# a\nX",
+               .colours = "Command:cat Operator:<< Operator:; Command:echo Comment:# c String:# a\n" },
          }))
     {
         CAPTURE(line);

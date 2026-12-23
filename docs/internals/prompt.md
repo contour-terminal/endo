@@ -146,7 +146,7 @@ These rules hold in every command of a typed line, also behind `&`.
 | `$(command)` as a whole word | one argument for each word of the output, as in bash and zsh |
 | `>&2`, `1>&2` | the output goes to where the errors go: `outputToErrors` |
 | `\` in front of a character that is no letter and no digit | that character without its meaning, as in quotes: `My\ Files`, `\;`, `\*`. In `[…]` and `{…}` it is an error |
-| `\` in front of a letter or digit | an error, as in files, except in a path from a drive such as `C:\Users`, where `\` always separates folders. `\\server\share` needs single quotes |
+| `\` in front of a letter or digit | an error, as in files, except in a path from a drive such as `C:\Users`, where `\` always separates folders, so one in front of a blank and another word is an error: the path needs quotes. `\\server\share` needs single quotes |
 | `\` at the end of a line | the command goes on in the next line, also behind `&&`, `\|\|` and `;`. Without a next line the input is incomplete |
 | `"…"` | as in a shell: `\` counts only in front of `$`, `` ` ``, `"`, `\` and a line end. Everywhere else it stays, so `"\n"` and `"\."` are two characters each |
 | `#` in front of a word | a comment. `//` and `(*` start none in a command: `echo a //b` has two arguments |
@@ -161,7 +161,7 @@ These rules hold in every command of a typed line, also behind `&`.
 - A `$` in front of anything else is a character, as in `a$`. A letter outside of ASCII directly behind `$NAME` is an error that shows `${NAME}`, since shells do not agree on where the name ends.
 - **Function with `...rest`:** its arguments are words as above. Each gives one element, a pattern one for each file. Redirects, `&` and `|` behind it are errors that name the program in it. (such a function is no stage; an alias in a pipeline does not work today either)
 - **`cmd |> f`** is `(& cmd)? |> f`.
-- **Here-documents.** `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. Without quotes, a `\` at the end of a line joins it with the next one, which then is not `EOF`. `<<< word` gives the word and a line break; `<<< (expr)` works too. All of them are for the first stage only, and only one per command. The input is computed before the arguments, as for `xs |> cmd`; it shows only if two `$(…)` of one command have effects on each other. (the tree has one `input`)
+- **Here-documents.** `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. Without quotes, a `\` at the end of a line joins it with the next one, which then is not `EOF`. `<<< word` gives the word and a line break; `<<< (expr)` works too. A `$(…)` in it that fails stops the command, as one in an argument does. The word behind `<<` cannot be a number, quotes are around all of it or none of it, and `0<<` is an error. All of them are for the first stage only, and only one per command. The input is computed before the arguments, as for `xs |> cmd`; it shows only if two `$(…)` of one command have effects on each other. (the tree has one `input`)
 
 ### D4. Commands that the front end rewrites
 

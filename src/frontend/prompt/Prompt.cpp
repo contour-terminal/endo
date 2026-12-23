@@ -114,7 +114,8 @@ namespace
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
         std::erase_if(line.tokens, [&](syntax::LineToken const& token) {
-            return startOf(token.range) >= startOf(behind.range);
+            // The text of a here-document stands behind the next part, which does not read it again.
+            return !token.isHereText && startOf(token.range) >= startOf(behind.range);
         });
         result.tokens = std::move(line.tokens);
         result.next = NextPart { .text = syntax::sourceFrom(source, behind.range),

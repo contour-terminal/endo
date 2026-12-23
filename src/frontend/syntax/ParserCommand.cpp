@@ -551,6 +551,7 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
         if (part == CommandPart::Argument && argument.parts.size() == 1 && !isTouched())
             divideExpansion(argument, kind, name);
     }
+    checkBlankInDrivePath(argument);
     if (isTouched())
         fail(peek().range,
              argument.kind == ArgumentKind::Splat ? "a list of arguments cannot touch a word"
@@ -735,7 +736,8 @@ bool Parser::startsRedirect()
     if (!isNumber && !at(Token::Ampersand))
         return false;
     auto const& next = _cursor.next();
-    return !next.hasSpaceBefore && std::ranges::contains(RedirectOperators, next.kind);
+    auto const isHere = _dialect == Dialect::Prompt && std::ranges::contains(HereOperators, next.kind);
+    return !next.hasSpaceBefore && (isHere || std::ranges::contains(RedirectOperators, next.kind));
 }
 
 /// Fails if a redirect touches a parenthesis, as in `<(command)`.
@@ -747,6 +749,31 @@ void Parser::checkProcessSubstitution()
              std::format("'{}(…)' is not available yet", shownText(peek())),
              "write the text to a file and name it; put a space before the '(' if its value is the name of "
              "a file");
+}
+
+/// In a path from a drive, `\` separates folders, so one in front of a blank does not join two words, as it
+/// does elsewhere at the prompt: `rm -r C:\My\ Docs` would remove another folder.
+/// @param argument What was read last.
+void Parser::checkBlankInDrivePath(CommandArgument const& argument)
+{
+    if (_dialect != Dialect::Prompt || argument.kind != ArgumentKind::Word || argument.parts.empty())
+        return;
+    auto const& front = argument.parts.front().text;
+    auto const& back = argument.parts.back().text;
+    // Nobody means `C: a` by `C:\ a`: there the `\` belongs to the root of the drive.
+    constexpr auto RootLength = std::string_view { R"(C:\)" }.size();
+    if (!isWindowsPath(front) || (argument.parts.size() == 1 && back.size() == RootLength)
+        || !back.ends_with('\\') || !peek().hasSpaceBefore || !startsWord(peek())
+        || peek().range.line != argument.range.endLine)
+        return;
+    auto path = std::string {};
+    for (auto const& part: argument.parts)
+        path += part.text;
+    fail(peek().range,
+         "in a path from a drive, a '\\' in front of a blank does not join the words",
+         std::format("write '{} {}' for one path, or drop the last '\\'",
+                     path.substr(0, path.size() - 1),
+                     peek().text));
 }
 
 /// Reads a redirect.
@@ -819,7 +846,11 @@ void Parser::failRedirect(SourceRange const& start,
                           Token symbol)
 {
     auto const& behind = _cursor.next();
-    if (symbol == Token::GreaterAmp && (source.empty() || source == "1") && behind.text == "2")
+    if (std::ranges::contains(HereOperators, symbol))
+        fail(start,
+             std::format("'{}' is not available: there are no other channels", written),
+             std::format("write {} without '{}' in front of it", written.substr(source.size()), source));
+    else if (symbol == Token::GreaterAmp && (source.empty() || source == "1") && behind.text == "2")
         fail(start,
              std::format("'{}' is only available at the prompt", written),
              "files have '<', '>', '>>', '2>', '2>>', '&>', '&>>' and '2>&1'");

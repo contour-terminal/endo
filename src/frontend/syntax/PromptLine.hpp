@@ -69,6 +69,7 @@ struct LineToken
     SourceRange range;           ///< Where it stands.
     bool isBareWord = false;     ///< Whether it is a word of a command.
     bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
+    bool isHereText = false;     ///< Whether it is the text of a here-document, below the line of its `<<`.
 };
 
 /// What parseLine() returns.
