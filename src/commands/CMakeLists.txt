@@ -9,6 +9,8 @@ add_library(endo-commands STATIC
     Commands.hpp
     Context.cpp
     Context.hpp
+    DetachedStreams.cpp
+    DetachedStreams.hpp
     Endings.cpp
     Endings.hpp
     Files.cpp

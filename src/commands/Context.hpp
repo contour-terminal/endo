@@ -47,8 +47,9 @@ struct ShellHooks
 /// In which process group a command starts programs.
 enum class ChildGroup : std::uint8_t
 {
-    Own,    ///< In a new one, so the command has to pass on Ctrl-C.
+    Own,    ///< In a new one, so the command has to pass on Ctrl-C. Its options can say otherwise.
     Shared, ///< In the one of the command. For a command that is part of a job: keys and signals reach both.
+    AlwaysOwn, ///< As Own, whatever the options say: the command may have to end all that the program starts.
 };
 
 /// What a command works with. One per running command; what it refers to may be shared between threads.
@@ -72,6 +73,9 @@ struct Context
     /// Whether the command has to end soon. For a command that runs a program (`spawnsChild`) it says yes
     /// only once for each Ctrl-C, since every press is passed on to the program.
     std::function<bool()> const& stop;
+    /// Whether a command that runs a program has to end that by force if need be, and then itself. Empty
+    /// means never. Unlike @ref stop, it goes on saying yes.
+    std::function<bool()> mustEnd;
     ShellHooks const* shell = nullptr; ///< Set where there are jobs.
     /// The variables of the process, the same as @ref environment. Only `cd` sets some, and it fails without
     /// them.

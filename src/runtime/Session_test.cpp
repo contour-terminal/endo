@@ -238,6 +238,7 @@ std::string text(std::expected<Ending, std::string> const& ending)
                           },
                           [](Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](Cancelled const&) { return std::string { "cancelled" }; },
+                          [](LimitReached const&) { return std::string { "limit reached" }; },
                           [](Abandoned const& abandoned) { return "abandoned: " + abandoned.reason; },
                       },
                       *ending);

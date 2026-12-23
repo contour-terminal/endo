@@ -26,6 +26,7 @@
 #include <commands/TimeoutCommand.hpp>
 #include <platform/EnvironmentBlock.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/ProcessEnding.hpp>
 #include <platform/ProgramSearch.hpp>
 #include <platform/Signals.hpp>
 
@@ -473,7 +474,12 @@ namespace
     {
       public:
         TimedProgram(Context& context, timeout::TimeoutOptions const& options, ProcessId process) noexcept:
-            _context { &context }, _options { &options }, _process { process }
+            _context { &context },
+            _options { &options },
+            _process { process },
+            _ending { context.processes,
+                      process,
+                      options.foreground ? platform::SignalReach::Process : platform::SignalReach::Group }
         {
         }
 
@@ -487,14 +493,18 @@ namespace
             auto const start = Clock::now();
             while (true)
             {
-                auto const result = _context->processes.wait(_process, platform::WaitFlag::NoHang);
+                auto const mustEnd = _context->mustEnd && _context->mustEnd();
+                if (mustEnd)
+                    _ending.proceed();
+                auto const result = _ending.look();
                 if (!result)
                     return std::unexpected(result.error());
                 if (!result->running)
                     return *result;
                 if (seconds && Clock::now() - start >= std::chrono::duration<double> { *seconds })
                     return std::nullopt;
-                passOnInterrupt();
+                if (!mustEnd)
+                    passOnInterrupt();
                 std::this_thread::sleep_for(Pause);
             }
         }
@@ -556,8 +566,9 @@ namespace
         Context* _context;
         timeout::TimeoutOptions const* _options;
         ProcessId _process;
-        int _presses = 0;         ///< How often Ctrl-C was pressed.
-        bool _wasPressed = false; ///< What `stop` said last.
+        platform::ProcessEnding _ending; ///< For Context::mustEnd.
+        int _presses = 0;                ///< How often Ctrl-C was pressed.
+        bool _wasPressed = false;        ///< What `stop` said last.
         bool _wasForced = false;
     };
 
@@ -611,8 +622,8 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
     }
     if (options->showHelp)
         return renderHelp(context, TimeoutHelp);
-    if (context.childGroup == ChildGroup::Shared)
-        options->foreground = true;
+    if (context.childGroup != ChildGroup::Own)
+        options->foreground = context.childGroup == ChildGroup::Shared;
 
     auto const process = startProgram(context, *options);
     if (!process)

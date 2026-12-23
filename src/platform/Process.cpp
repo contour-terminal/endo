@@ -15,6 +15,9 @@
     #include <cerrno>
     #include <csignal>
     #include <filesystem>
+    #include <format>
+    #include <fstream>
+    #include <iterator>
     #include <limits>
     #include <mutex>
     #include <ranges>
@@ -30,6 +33,7 @@
     #include <unistd.h>
     #if defined(__linux__)
         #include <linux/close_range.h>
+        #include <platform/linux/ProcStatusParser.hpp>
     #endif
     #if defined(__APPLE__)
         #include <sys/proc.h>
@@ -78,14 +82,29 @@ namespace
                && info.si_pid == pid;
     }
 
-    // On a busy computer, macOS often loses what WCONTINUED should report, so its process list is asked.
+    /// Waits for the end of @p pid without taking it, see WaitFlag::KeepEnded.
+    /// @param hang WNOHANG or 0.
+    std::expected<WaitResult, PlatformError> waitKeeping(core::platform::ProcessId pid, int hang)
+    {
+        auto info = siginfo_t {};
+        auto result = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT | hang);
+        while (result == -1 && errno == EINTR)
+            result = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT | hang);
+        if (result == -1)
+            return std::unexpected(PlatformError::WaitFailed);
+        return WaitResult { .running = info.si_pid != pid };
+    }
+
+    // On a busy computer, macOS often loses what WCONTINUED should report, so only its process list is asked.
     #if defined(__APPLE__)
     constexpr auto ReportContinued = 0;
     #else
     constexpr auto ReportContinued = WCONTINUED;
     #endif
 
-    /// Whether a child whose stop was reported goes on, where `waitpid` cannot be relied on to say so.
+    /// Whether a child whose stop was reported goes on, although `waitpid` has nothing to say about it. That
+    /// is so while it ends: a signal such as SIGTERM ends a stopped process, and until that is done the
+    /// process is neither stopped nor continued nor ended for `waitpid`.
     [[nodiscard]] bool hasSilentlyContinued([[maybe_unused]] core::platform::ProcessId pid)
     {
     #if defined(__APPLE__)
@@ -96,6 +115,12 @@ namespace
             return info.pbsi_status != SSTOP;
         // One that is about to end is not in the list any more.
         return errno == ESRCH;
+    #elif defined(__linux__)
+        // The state changes before `kill` returns, so this is never older than the signal. If the file cannot
+        // be read, as with `hidepid`, there is only what `waitpid` says.
+        auto stream = std::ifstream { std::format("/proc/{}/stat", pid) };
+        auto const state = parseStateFromStat(std::string { std::istreambuf_iterator<char> { stream }, {} });
+        return state && *state != 'T' && *state != 't';
     #else
         return false;
     #endif
@@ -302,6 +327,9 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
 std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wait(
     core::platform::ProcessId pid, WaitFlags flags)
 {
+    if (flags.test(WaitFlag::KeepEnded))
+        return waitKeeping(pid, flags.test(WaitFlag::NoHang) ? WNOHANG : 0);
+
     int waitFlags = 0;
     if (flags.test(WaitFlag::NoHang))
         waitFlags |= WNOHANG;

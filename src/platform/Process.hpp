@@ -53,9 +53,11 @@ struct SpawnConfig
         core::platform::InvalidHandle; ///< File descriptor/handle for stdout (InvalidHandle = standard)
     core::platform::NativeHandle stderrFd =
         core::platform::InvalidHandle; ///< File descriptor/handle for stderr (InvalidHandle = standard)
-    /// POSIX process group ID (0 for a new group), driving setpgid. On Windows this only
-    /// feeds process-group bookkeeping for waitPgid; creating a new *console* process group
-    /// (CREATE_NEW_PROCESS_GROUP) is controlled separately by @ref newConsoleProcessGroup.
+    /// Process group ID (0 for a new group), driving setpgid on POSIX. On Windows the group is a job object,
+    /// so that `SIGTERM` and `SIGKILL` for it also end what its members have started, except for programs
+    /// that were started with CREATE_BREAKAWAY_FROM_JOB; creating a new
+    /// *console* process group (CREATE_NEW_PROCESS_GROUP) is controlled separately by
+    /// @ref newConsoleProcessGroup.
     std::optional<core::platform::ProcessId> processGroup = std::nullopt;
     bool closeExtraFds = true; ///< Close file descriptors > 2 after fork
     /// Fds to keep open even with closeExtraFds. On Windows the child gets these and the three above, no
@@ -107,6 +109,9 @@ enum class WaitFlag // NOLINT(performance-enum-size)
     /// Also report that a process goes on whose stop was reported (WCONTINUED). Only for wait(), and only
     /// together with NoHang: on macOS, a wait that has begun does not learn of it.
     Continued = 1 << 2,
+    /// Leave a process that has ended for another wait(), so that the system does not give its number to
+    /// others before. Not together with the two above. Only WaitResult::running says something then.
+    KeepEnded = 1 << 3,
 };
 
 /// Type-safe flags for wait operations.
@@ -268,10 +273,32 @@ class WindowsProcessManager final: public ProcessManager
     /// Drops the handle of a process that has ended.
     void forget(core::platform::ProcessId pid, ProcessHandle const& process);
 
+    /// A group of processes.
+    struct Group
+    {
+        /// The process that the group is named after. As long as its handle is open, the system gives its
+        /// number to no other. Null if it was not known when the group was made.
+        ProcessHandle leader;
+        std::shared_ptr<void> job;                      ///< The job object with what they start, or null.
+        std::vector<core::platform::ProcessId> members; ///< Those that nobody has waited for yet.
+    };
+
+    /// Makes a process that is still suspended a member of its group.
+    /// @param pid The process.
+    /// @param process Its handle.
+    /// @param group The group; 0 for a new one.
+    void join(core::platform::ProcessId pid, ProcessHandle const& process, core::platform::ProcessId group);
+
+    /// Ends all members of a group with everything that they have started in it.
+    /// @param group The group.
+    /// @return Success, or PlatformError::SignalFailed if there is no such group or nothing could be ended.
+    [[nodiscard]] std::expected<void, core::platform::PlatformError> terminateGroup(
+        core::platform::ProcessId group);
+
     std::mutex _mutex; ///< Guards the two maps. Never held while waiting.
     std::unordered_map<core::platform::ProcessId, ProcessHandle> _processHandles; ///< By PID.
-    std::unordered_map<core::platform::ProcessId, std::vector<core::platform::ProcessId>>
-        _groupMembers; ///< group -> PIDs
+    std::unordered_map<core::platform::ProcessId, Group>
+        _groups; ///< By their leaders, while they have members.
 
     /// @brief Terminates a process by its tracked handle.
     ///

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/Clock.hpp>
+
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -71,6 +74,13 @@ struct Cancelled
     bool operator==(Cancelled const&) const = default;
 };
 
+/// A call reached its time limit, which ended the function and what it had started. If its cleanup took too
+/// long as well, that was abandoned.
+struct LimitReached
+{
+    bool operator==(LimitReached const&) const = default;
+};
+
 /// The program was stopped on the spot, without its cleanup: it ran out of memory or stack, or the user
 /// abandoned the cleanup.
 struct Abandoned
@@ -79,8 +89,9 @@ struct Abandoned
     bool operator==(Abandoned const&) const = default;
 };
 
-/// How a program ended.
-using Ending = std::variant<Completed, Failure, RuntimeFailure, Failed, Exited, Cancelled, Abandoned>;
+/// How a program ended. LimitReached is only for calls.
+using Ending =
+    std::variant<Completed, Failure, RuntimeFailure, Failed, Exited, Cancelled, LimitReached, Abandoned>;
 
 /// How a call of a kept function ended.
 /// @tparam Result What it returns.
@@ -89,6 +100,7 @@ struct CallResult
 {
     Ending ending;               ///< Completed if it returned.
     std::optional<Result> value; ///< What it returned, exactly if it did.
+    std::string errors;          ///< The start of what it and its commands wrote as errors.
 };
 
 /// How a session runs programs.
@@ -124,6 +136,8 @@ struct SessionOptions
     /// The system for its programs; must outlive the session. Without it, programs that use such functions
     /// cannot be linked.
     natives::Library* library = nullptr;
+    /// Measures the time limit of calls; must outlive the session.
+    core::IClock const* clock = &core::defaultSteadyClock();
     std::vector<HostFunction> moreHostFunctions; ///< Host functions besides hostFunctions(). For tests.
     /// What running commands needs. Without it, Session::run() returns an error once a program comes to a
     /// `command`. Everything it refers to must outlive the session. The session answers `takeInterrupt`
@@ -207,31 +221,48 @@ class Session
 
     /// Calls a function value that is kept alive, once the program that made it has ended. This is like
     /// running a program: it can end in all the same ways, and the same must not be done while it runs.
+    ///
+    /// Nobody watches such a function, so nothing that it or its commands print gets out, and they have no
+    /// input and no job control. Ctrl-C ends it together with all programs that it has started. If it is
+    /// stopped without its cleanup, the files that it has opened are closed, but no others.
+    ///
+    /// It may change the shell like any program: `cd`, `Env.set` and `clip` work.
     /// @tparam Result What it returns: a type that Values.hpp can read.
     /// @param function The function, of this session.
+    /// @param limit How long it may take. Then it ends as after Ctrl-C, but with LimitReached, and its
+    /// cleanup
+    ///              has Interrupts::CleanupLimit. Programs that do not end when they are asked to get
+    ///              platform::EndPatience on top. A native function that never asks whether to stop, such as
+    ///              one that reads a file, is not interrupted.
     /// @param arguments Its arguments: types that Values.hpp can write.
     /// @return How it ended and what it returned; or why it could not be called properly, which is not the
     /// fault
     ///         of the user's program.
     template <typename Result, typename... Arguments>
     [[nodiscard]] std::expected<CallResult<Result>, std::string> call(isoline::api::OwnedRoot const& function,
+                                                                      std::chrono::milliseconds limit,
                                                                       Arguments const&... arguments)
     {
         auto value = std::optional<Result> {};
         try
         {
-            auto const ending = callKept(function,
-                                         describeArguments(arguments...),
-                                         [&](ValueReader const& reader, isoline::api::Value const& returned) {
-                                             value.emplace(Crossing<Result>::readGeneric(reader, returned));
-                                         });
-            if (!ending)
-                return std::unexpected { ending.error() };
-            return CallResult<Result> { .ending = *ending, .value = std::move(value) };
+            auto called = callKept(function,
+                                   limit,
+                                   describeArguments(arguments...),
+                                   [&](ValueReader const& reader, isoline::api::Value const& returned) {
+                                       value.emplace(Crossing<Result>::readGeneric(reader, returned));
+                                   });
+            if (!called)
+                return std::unexpected { called.error() };
+            return CallResult<Result> { .ending = std::move(called->ending),
+                                        .value = std::move(value),
+                                        .errors = std::move(called->errors) };
         }
         catch (std::bad_alloc const&)
         {
-            return CallResult<Result> { .ending = Abandoned { .reason = "out of memory" }, .value = {} };
+            return CallResult<Result> { .ending = Abandoned { .reason = "out of memory" },
+                                        .value = {},
+                                        .errors = {} };
         }
     }
 
@@ -243,9 +274,17 @@ class Session
 
     explicit Session(std::unique_ptr<State> state) noexcept;
 
+    /// A CallResult without the value.
+    struct KeptEnding
+    {
+        Ending ending;
+        std::string errors;
+    };
+
     /// See call(). @p read gets what the function returned, if it did.
-    [[nodiscard]] std::expected<Ending, std::string> callKept(
+    [[nodiscard]] std::expected<KeptEnding, std::string> callKept(
         isoline::api::OwnedRoot const& function,
+        std::chrono::milliseconds limit,
         std::string const& arguments,
         std::function<void(ValueReader const&, isoline::api::Value const&)> const& read);
 

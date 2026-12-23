@@ -211,6 +211,7 @@ class Fixture
             .takeInterrupt = takeInterrupt,
             .noteInterrupt = noteInterrupt,
             .jobs = jobs,
+            .programGroup = programGroup,
         };
         if (startThread)
             services.startThread = startThread;
@@ -240,6 +241,7 @@ class Fixture
     };
     std::function<void()> noteInterrupt;
     Jobs* jobs = nullptr; ///< Without them, as in a script.
+    ProgramGroup programGroup = ProgramGroup::Shared;
     /// Called in the thread of each built-in command before it runs.
     std::function<void()> beforeCommand = [] {
     };
@@ -717,6 +719,55 @@ TEST_CASE("commands.Pipeline.interrupt.abandon")
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 3 });
 }
 
+TEST_CASE("commands.Pipeline.end")
+{
+    auto fixture = Fixture {};
+    auto const checkEnd = [&](std::vector<Stage> stages) {
+        auto const start = std::chrono::steady_clock::now();
+        auto const result = fixture.run(std::move(stages));
+        CHECK(result == "stopped");
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+    };
+    fixture.takeInterrupt = pressAt(3, Interrupt::End);
+    checkEnd({ program({ "wait", "30000" }), command("cat") });
+    if (Windows)
+        return;
+
+    // Also programs that do not want to end, and what they have started: a process that is left writes a
+    // file. It ends by itself then, before this test does.
+    REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
+    fixture.programGroup = ProgramGroup::Own;
+    auto const ready = fixture.path("ready");
+    for (auto const& [name, script]: {
+             std::pair { "nobody"sv, "trap '' TERM INT; echo x > '{}'; (sleep 3; echo x > '{}') & wait"sv },
+             std::pair { "child"sv, "(trap '' TERM INT; echo x > '{}'; sleep 3; echo x > '{}') & wait"sv },
+         })
+        for (auto const& before:
+             { Texts {}, Texts { "timeout", "30" }, Texts { "timeout", "--foreground", "30" } })
+        {
+            auto const left = std::format("left-{}-{}", name, before.size());
+            INFO(left);
+            auto const leftPath = fixture.path(left);
+            auto const text = std::vformat(script, std::make_format_args(ready, leftPath));
+            fixture.write("ready", "");
+            fixture.takeInterrupt = [&] {
+                return fixture.read("ready").empty() ? Interrupt::None : Interrupt::End;
+            };
+            auto arguments = before;
+            arguments.insert(arguments.end(), { "sh", "-c", text });
+            auto const rest = Texts { arguments.begin() + 1, arguments.end() };
+            checkEnd({ before.empty() ? programNamed("sh", rest) : command("timeout", rest) });
+        }
+    std::this_thread::sleep_for(std::chrono::milliseconds { 3500 });
+    for (auto const* const name: { "nobody", "child" })
+        for (auto const count: { 0, 2, 3 })
+        {
+            auto const left = std::format("left-{}-{}", name, count);
+            INFO(left);
+            CHECK(fixture.read(left) == "(no file)");
+        }
+}
+
 TEST_CASE("commands.Pipeline.interrupt.job")
 {
     // Only the job sees the key, so endo notes it when a stage was ended by it. The answer is that of any
@@ -760,4 +811,60 @@ TEST_CASE("commands.Pipeline.interrupt.job")
         CHECK(fixture.run({ program({ "x" }) }, OutputMode::Print) == expected);
         CHECK(noted == 1);
     }
+}
+
+TEST_CASE("commands.Pipeline.waitForJobAfterKill")
+{
+    // A look at the stopped process has begun before the kill, and what it finds comes only after `wait` has
+    // begun. That stop is out of date.
+    struct Script
+    {
+        std::mutex mutex;
+        std::condition_variable hasChanged;
+        int looks = 0;           ///< How many have begun.
+        bool isReleased = false; ///< Whether the first look may end.
+        bool wasStopped = false; ///< Whether the stop was reported.
+        endo::platform::testing::MockProcessManager manager;
+    };
+
+    // The thread that waits can end later than this test.
+    static auto script = Script {};
+    script.manager.onWait([](auto, auto flags) {
+        auto lock = std::unique_lock { script.mutex };
+        if (!std::exchange(script.wasStopped, true))
+            return endo::platform::WaitResult { .stopped = true, .signal = 20 };
+        if (!flags.test(endo::platform::WaitFlag::NoHang))
+            return endo::platform::WaitResult { .exitCode = 143, .signaled = true, .signal = 15 };
+        auto const isFirst = ++script.looks == 1;
+        script.hasChanged.notify_all();
+        if (!isFirst)
+            return endo::platform::WaitResult { .continued = true };
+        script.hasChanged.wait(lock, [] { return script.isReleased; });
+        return endo::platform::WaitResult { .running = true };
+    });
+    auto const release = [] {
+        auto const lock = std::scoped_lock { script.mutex };
+        script.isReleased = true;
+        script.hasChanged.notify_all();
+    };
+
+    auto fixture = Fixture {};
+    auto jobs = Jobs { script.manager, nullptr };
+    fixture.jobs = &jobs;
+    REQUIRE(fixture.run(Pipeline { .stages = { program({ "x" }) }, .placement = Placement::Background })
+            == "ok: ");
+    {
+        auto lock = std::unique_lock { script.mutex };
+        REQUIRE(
+            script.hasChanged.wait_for(lock, std::chrono::seconds { 10 }, [] { return script.looks == 1; }));
+    }
+    auto const watchdog = Watchdog {};
+    auto const interrupts = InterruptSource { .take =
+                                                  [&] {
+                                                      release();
+                                                      return Interrupt::None;
+                                                  },
+                                              .note = {} };
+    CHECK(describe(jobs.wait(1, interrupts)) == "143: 'P' was ended by signal 15");
+    release();
 }

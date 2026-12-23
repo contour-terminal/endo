@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <exception>
 #include <expected>
 #include <format>
@@ -34,6 +35,7 @@
 #include <platform/EnvironmentBlock.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/ProcessEnding.hpp>
 #include <platform/Streams.hpp>
 
 namespace endo::commands
@@ -45,13 +47,6 @@ namespace
     using core::platform::PlatformError;
 
     constexpr auto NotFound = int64_t { 127 };
-
-    /// These have the same numbers on every system that has them.
-    constexpr auto KillSignal = 9;
-    constexpr auto TerminateSignal = 15;
-
-    /// How long programs may take to end after they were asked to.
-    constexpr auto Patience = std::chrono::seconds { 1 };
 
     /// How often a pipeline asks for Ctrl-C.
     constexpr auto InterruptInterval = std::chrono::milliseconds { 50 };
@@ -527,12 +522,14 @@ namespace
         std::atomic<bool> isAbandoned =
             false; ///< Programs that have not started yet must not do so any more.
         std::atomic<bool> stopCommands = false; ///< Asks the built-in commands to end.
+        std::atomic<bool> mustEnd = false;      ///< Asks commands that run a program to end that by force.
         std::atomic<std::size_t> presses = 0; ///< How often Ctrl-C was pressed, for commands that pass it on.
         std::atomic<bool> stopStreams = false; ///< Asks those who feed the input and read the output to end.
 
         platform::ProcessManager* processes = nullptr;                 ///< Never null. Outlives all threads.
         ClosedPipeRule closedPipeRule = ClosedPipeRule::Signal;        ///< When a stage has not failed.
         platform::SuspendKey suspendKey = platform::SuspendKey::Stops; ///< What Ctrl-Z does to programs.
+        ProgramGroup programGroup = ProgramGroup::Shared;              ///< Where programs start.
 
         /// Whether all stages have ended. The mutex has to be held.
         [[nodiscard]] bool haveAllEnded() const
@@ -560,6 +557,12 @@ namespace
         return result.exitCode == StoppedExitCode || result.exitCode == WindowsInterrupted;
     }
 
+    /// Whom signals for a program are meant for.
+    platform::SignalReach reachOf(ProgramGroup group)
+    {
+        return group == ProgramGroup::Own ? platform::SignalReach::Group : platform::SignalReach::Process;
+    }
+
     /// Runs a program and waits for its end.
     Ending runProgram(State& state,
                       std::size_t index,
@@ -574,6 +577,8 @@ namespace
         config.stderrFd = stage.streams.errors->handle();
         config.environmentOverlay = variables;
         config.suspendKey = state.suspendKey;
+        if (state.programGroup == ProgramGroup::Own)
+            config.processGroup = 0;
         if (state.isAbandoned)
             return {};
         auto const process = state.processes->spawn(config);
@@ -587,11 +592,17 @@ namespace
             auto const lock = std::scoped_lock { state.mutex };
             state.programs[index] = *process;
         }
-        auto const result = state.processes->wait(*process);
-        {
+        // Until its result is taken, its number belongs to it, so that endStages() signals nobody else.
+        std::ignore = state.processes->wait(*process, platform::WaitFlag::KeepEnded);
+        auto const result = [&] {
             auto const lock = std::scoped_lock { state.mutex };
             state.programs[index].reset();
-        }
+            return platform::takeEnded(*state.processes,
+                                       *process,
+                                       reachOf(state.programGroup),
+                                       state.mustEnd ? platform::GroupRest::Ends
+                                                     : platform::GroupRest::GoesOn);
+        }();
         if (!result)
             return unknownEnding(stage.name);
         auto ending = endingOfProgram(stage.summary(), *result, state.closedPipeRule);
@@ -736,6 +747,7 @@ namespace
         _state->isCaptureComplete = _plan.capturedOutput == nullptr;
         _state->processes = &services.processes;
         _state->closedPipeRule = services.closedPipeRule;
+        _state->programGroup = services.programGroup;
         // Where there are jobs, only those can be stopped: nobody could continue a program that endo waits
         // for.
         if (services.jobs != nullptr)
@@ -898,7 +910,12 @@ namespace
             auto context = contextOf(
                 stage, *_pipeline, *_services, clipboard, runsProgram ? isPressedAgain : _isStopping);
             context.terminal = std::move(terminal);
+            context.mustEnd = [this] {
+                return _state->mustEnd.load();
+            };
             context.shell = _hooks ? &*_hooks : nullptr;
+            if (_services->programGroup == ProgramGroup::Own)
+                context.childGroup = ChildGroup::AlwaysOwn;
             auto const exitCode = commands::runCommand(*stage.command, context, arguments);
 
             // A command that was told to stop can end with any error, since its reading or writing was cut
@@ -943,6 +960,11 @@ namespace
             {
                 _state->isAbandoned = true;
                 return Abandoned {};
+            }
+            if (press == Interrupt::End)
+            {
+                endStages(lock);
+                return Stopped {};
             }
             // Only a process that a stage left behind still holds the output, and it need not end by Ctrl-C.
             if (haveEnded && press == Interrupt::Noted)
@@ -995,15 +1017,16 @@ namespace
     void Run::endStages(Lock& lock)
     {
         _state->stopCommands = true;
+        _state->mustEnd = true;
+        auto const reach = reachOf(_state->programGroup);
         // A program can start while this runs, so it is told again and again.
-        auto const deadline = std::chrono::steady_clock::now() + Patience;
+        auto const deadline = std::chrono::steady_clock::now() + platform::EndPatience;
         while (!_state->haveAllEnded())
         {
-            auto const signal = std::chrono::steady_clock::now() < deadline ? TerminateSignal : KillSignal;
+            auto const signal = std::chrono::steady_clock::now() < deadline ? SIGTERM : SIGKILL;
             for (auto const& program: _state->programs)
-                // If it has just ended, there is nothing left to do.
                 if (program)
-                    std::ignore = _services->processes.sendSignal(*program, signal);
+                    platform::signalProcess(_services->processes, *program, reach, signal);
             for (auto& thread: _commandThreads)
                 wakeThread(thread);
             ++_state->presses;

@@ -5,7 +5,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -19,6 +21,14 @@
 #include <platform/PosixCompat.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
+
+#if defined(_WIN32)
+    #include <memory>
+
+    #include <windows.h>
+    // windows.h must precede tlhelp32.h.
+    #include <tlhelp32.h>
+#endif
 
 using namespace endo::platform;
 
@@ -209,7 +219,95 @@ SpawnConfig commandOf(std::string const& command, core::platform::NativeHandle n
     return config;
 }
 
+/// Ends a process and closes its handle.
+struct ProcessEnder
+{
+    void operator()(HANDLE process) const noexcept
+    {
+        TerminateProcess(process, 1);
+        CloseHandle(process);
+    }
+};
+
+/// A process that ends with this handle at the latest, whatever becomes of the test.
+using OwnedProcess = std::unique_ptr<void, ProcessEnder>;
+
+/// Waits up to ten seconds until a process has started `ping`.
+/// @param parent The process; nobody may have waited for it yet.
+/// @return The `ping`, or null.
+OwnedProcess pingOf(core::platform::ProcessId parent)
+{
+    for ([[maybe_unused]] auto const attempt: std::views::iota(0, 200))
+    {
+        auto* const snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        REQUIRE(snapshot != INVALID_HANDLE_VALUE);
+        auto entry = PROCESSENTRY32W {};
+        entry.dwSize = sizeof(entry);
+        auto found = DWORD { 0 };
+        auto hasEntry = Process32FirstW(snapshot, &entry) != 0;
+        while (hasEntry && found == 0)
+        {
+            // The console host can be another child.
+            if (entry.th32ParentProcessID == parent && lstrcmpiW(entry.szExeFile, L"ping.exe") == 0)
+                found = entry.th32ProcessID;
+            hasEntry = Process32NextW(snapshot, &entry) != 0;
+        }
+        CloseHandle(snapshot);
+        if (found != 0)
+            return OwnedProcess { OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, found) };
+        std::this_thread::sleep_for(std::chrono::milliseconds { 50 });
+    }
+    return nullptr;
+}
+
 } // namespace
+
+TEST_CASE("WindowsProcessManager.group_ends_with_all_that_it_has_started", "[platform]")
+{
+    auto& manager = WindowsProcessManager::instance();
+    auto const nullDevice = manager.openFile("NUL", O_RDWR);
+    REQUIRE(nullDevice.has_value());
+    auto const spawnGroup = [&](std::string const& command) {
+        auto config = commandOf(command, *nullDevice);
+        config.processGroup = 0;
+        auto const pid = manager.spawn(config);
+        REQUIRE(pid.has_value());
+        return *pid;
+    };
+    auto const endGroup = [&](core::platform::ProcessId leader) {
+        // As on POSIX, the negative number stands for the group.
+        return manager.sendSignal(static_cast<core::platform::ProcessId>(-static_cast<std::int64_t>(leader)),
+                                  SIGTERM);
+    };
+    constexpr auto Patience = DWORD { 10'000 };
+
+    // The command processor waits for the program.
+    auto const waiting = spawnGroup("ping -n 60 127.0.0.1");
+    auto const child = pingOf(waiting);
+    REQUIRE(child != nullptr);
+    CHECK(endGroup(waiting).has_value());
+    CHECK(WaitForSingleObject(child.get(), Patience) == WAIT_OBJECT_0);
+    CHECK(manager.wait(waiting).has_value());
+
+    // It has ended, but nobody has waited for it.
+    auto const ended = spawnGroup("start /b ping -n 60 127.0.0.1");
+    CHECK(manager.wait(ended, WaitFlag::KeepEnded).has_value());
+    auto const left = pingOf(ended);
+    REQUIRE(left != nullptr);
+    CHECK(endGroup(ended).has_value());
+    CHECK(WaitForSingleObject(left.get(), Patience) == WAIT_OBJECT_0);
+    CHECK(manager.wait(ended).has_value());
+
+    // Nobody ends the group, so what is in the background goes on.
+    auto const alone = spawnGroup("start /b ping -n 60 127.0.0.1");
+    CHECK(manager.wait(alone, WaitFlag::KeepEnded).has_value());
+    auto const background = pingOf(alone);
+    REQUIRE(background != nullptr);
+    CHECK(manager.wait(alone).has_value());
+    CHECK_FALSE(endGroup(alone).has_value());
+    CHECK(WaitForSingleObject(background.get(), 500) == WAIT_TIMEOUT);
+    manager.closeHandle(*nullDevice);
+}
 
 TEST_CASE("WindowsProcessManager.child_gets_only_its_handles", "[platform]")
 {
