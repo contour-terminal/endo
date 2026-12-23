@@ -36,6 +36,16 @@ add_library(endo-frontend STATIC
     check/InferrerUnion.cpp
     check/LocalNames.hpp
     check/LocalNames.cpp
+    check/Lowerer.hpp
+    check/Lowerer.cpp
+    check/LowererBlock.cpp
+    check/LowererCall.cpp
+    check/LowererExpr.cpp
+    check/LowererFunction.cpp
+    check/LowererOperator.cpp
+    check/LowererTop.cpp
+    check/Lowering.hpp
+    check/Lowering.cpp
     check/Modules.hpp
     check/Modules.cpp
     check/NameErrors.hpp
@@ -46,6 +56,7 @@ add_library(endo-frontend STATIC
     check/NameReporter.cpp
     check/NameTable.hpp
     check/NameTable.cpp
+    check/NotLowered.hpp
     check/NotSupported.hpp
     check/NumberText.hpp
     check/NumberText.cpp
@@ -56,6 +67,8 @@ add_library(endo-frontend STATIC
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
+    check/TreeUses.hpp
+    check/TreeUses.cpp
     check/TypeAliases.hpp
     check/TypeAliases.cpp
     check/TypeErrors.hpp
@@ -126,6 +139,7 @@ if(ENDO_TESTING)
         check/InferenceExit_test.cpp
         check/InferenceRecord_test.cpp
         check/InferenceUnion_test.cpp
+        check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp
@@ -144,7 +158,8 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
-        ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict")
+        ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict"
+        ENDO_TYPED_TREES_DIR="${CMAKE_SOURCE_DIR}/src/typedtree/testdata")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
     enable_sanitizers(test-endo-frontend)
     enable_clang_tidy(test-endo-frontend)

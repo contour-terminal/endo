@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <frontend/check/NumberText.hpp>
 
@@ -120,6 +124,62 @@ bool fits(std::string_view text, syntax::Unit unit)
     }
     auto const number = wholeNumber(text);
     return number.magnitude && *number.magnitude <= largestSigned(Bits, number.isNegative) / factor;
+}
+
+std::string decimalOf(std::string_view text)
+{
+    auto const isNegative = text.starts_with('-');
+    if (isNegative)
+        text.remove_prefix(1);
+    auto const radix = radixOf(text);
+    text.remove_prefix(radix.prefix.size());
+    auto digits = std::string {};
+    if (radix.prefix.empty())
+    {
+        digits = std::string { text.substr(std::min(text.find_first_not_of('0'), text.size())) };
+    }
+    else
+    {
+        // Groups of nine digits, the lowest first.
+        constexpr auto GroupLimit = uint64_t { 1'000'000'000 };
+        auto groups = std::vector<uint64_t> {};
+        for (auto const& character: text)
+        {
+            auto carry = uint64_t { 0 };
+            std::from_chars(&character, &character + 1, carry, radix.base);
+            for (auto& group: groups)
+            {
+                auto const value = group * static_cast<uint64_t>(radix.base) + carry;
+                group = value % GroupLimit;
+                carry = value / GroupLimit;
+            }
+            if (carry > 0)
+                groups.push_back(carry);
+        }
+        for (auto const group: groups | std::views::reverse)
+            digits += digits.empty() ? std::format("{}", group) : std::format("{:09}", group);
+    }
+    if (digits.empty())
+        return "0";
+    return isNegative ? "-" + digits : digits;
+}
+
+double floatOf(std::string_view text, Primitive type)
+{
+    auto const terminated = formOf(text) == NumberForm::Whole ? decimalOf(text) : std::string { text };
+    return type == Primitive::F32 ? static_cast<double>(std::strtof(terminated.c_str(), nullptr))
+                                  : std::strtod(terminated.c_str(), nullptr);
+}
+
+int64_t amountOf(std::string_view text, syntax::Unit unit)
+{
+    auto const factor = UnitFactors.at(std::to_underlying(unit));
+    if (formOf(text) == NumberForm::Fraction)
+        return std::llround(std::strtod(std::string { text }.c_str(), nullptr) * static_cast<double>(factor));
+    auto const number = wholeNumber(text);
+    // Without a sign first, since the smallest number has no positive counterpart.
+    auto const amount = number.magnitude.value_or(0) * factor;
+    return static_cast<int64_t>(number.isNegative ? uint64_t { 0 } - amount : amount);
 }
 
 } // namespace endo::frontend
