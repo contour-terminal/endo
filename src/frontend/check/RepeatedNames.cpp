@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <ranges>
@@ -18,6 +19,29 @@ namespace endo::frontend
 
 namespace
 {
+    /// Reports each name that stands more than once in a list. Empty names do not count.
+    /// @param what The start of the error, up to the name.
+    /// @param closing What stands behind the name.
+    /// @param nameOf Gives the name of an item.
+    /// @param rangeOf Gives where to report it.
+    template <typename Item, typename NameOf, typename RangeOf>
+    void reportRepeated(Diagnostics& diagnostics,
+                        std::vector<Item> const& items,
+                        std::string_view what,
+                        std::string_view closing,
+                        NameOf nameOf,
+                        RangeOf rangeOf)
+    {
+        auto seen = std::set<std::string_view> {};
+        for (auto const& item: items)
+        {
+            auto const name = std::string_view { std::invoke(nameOf, item) };
+            if (!name.empty() && !seen.insert(name).second)
+                diagnostics.error(std::invoke(rangeOf, item),
+                                  std::format("{}{}{} is given twice", what, name, closing));
+        }
+    }
+
     /// Reports the repeated names in one group: the parameters of a function, or a pattern.
     class NameGroup
     {
@@ -141,7 +165,43 @@ namespace
 
         Diagnostics& _diagnostics;
     };
+
+    void reportRepeatedFields(std::vector<syntax::FieldDecl> const& fields, Diagnostics& diagnostics)
+    {
+        reportRepeated(
+            diagnostics, fields, "the field '", "'", &syntax::FieldDecl::name, &syntax::FieldDecl::range);
+    }
 } // namespace
+
+void reportRepeatedTypeVariables(std::vector<syntax::TypeParameter> const& parameters,
+                                 Diagnostics& diagnostics)
+{
+    reportRepeated(diagnostics,
+                   parameters,
+                   "the type variable '",
+                   "",
+                   &syntax::TypeParameter::name,
+                   &syntax::TypeParameter::range);
+}
+
+void reportRepeatedParts(syntax::TypeDecl const& type, Diagnostics& diagnostics)
+{
+    reportRepeatedTypeVariables(type.parameters, diagnostics);
+    if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
+        reportRepeatedFields(record->fields, diagnostics);
+    if (auto const* const cases = std::get_if<syntax::UnionDecl>(&type.definition))
+    {
+        reportRepeated(
+            diagnostics,
+            cases->cases,
+            "the case '",
+            "'",
+            [](syntax::CaseDecl const& item) { return std::string_view { item.name.name }; },
+            [](syntax::CaseDecl const& item) { return item.name.range; });
+        for (auto const& unionCase: cases->cases)
+            reportRepeatedFields(unionCase.parts, diagnostics);
+    }
+}
 
 void reportRepeatedNames(std::span<syntax::StmtPtr const> statements, Diagnostics& diagnostics)
 {

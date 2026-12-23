@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two parameters with the same name
+# expect-error: the name 'x' is given twice
+# mode: check
+
+uses console
+
+let sum (x: f64) (x: f64) = x + x
+
+println (sum 1.0 2.0)

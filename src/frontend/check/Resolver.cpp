@@ -1,0 +1,902 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <format>
+#include <map>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/check/FileNames.hpp>
+#include <frontend/check/LocalNames.hpp>
+#include <frontend/check/NameErrors.hpp>
+#include <frontend/check/NameLookup.hpp>
+#include <frontend/check/NameReporter.hpp>
+#include <frontend/check/NameTable.hpp>
+#include <frontend/check/RepeatedNames.hpp>
+#include <frontend/check/Resolver.hpp>
+#include <frontend/syntax/LostNames.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    constexpr auto ValueKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
+    constexpr auto CaseKinds = std::array { NameKind::Case };
+    constexpr auto TypeKinds = std::array { NameKind::Type };
+    constexpr auto ModuleKinds = std::array { NameKind::Module };
+
+    constexpr auto StartsLikeCommand = std::string_view { "commands in files start with '&'" };
+
+    /// What a name is used for.
+    enum class Access : uint8_t
+    {
+        Read,   ///< Its value.
+        Assign, ///< It stands on the left of `<-`.
+    };
+
+    /// @return Whether the right side of a definition is a `fun`, maybe in parentheses.
+    [[nodiscard]] bool isLambda(syntax::Expr const& expr)
+    {
+        auto const* inner = &expr;
+        while (auto const* const paren = std::get_if<syntax::Paren>(&inner->node))
+            inner = paren->inner.get();
+        return std::holds_alternative<syntax::Lambda>(inner->node);
+    }
+
+    /// @return What a binding defines.
+    [[nodiscard]] DefinitionKind kindOf(syntax::Binding const& binding, syntax::LetKind let)
+    {
+        auto const isFunction = !binding.parameters.empty()
+                                || (let != syntax::LetKind::Mutable && isLambda(*binding.body)
+                                    && std::holds_alternative<syntax::NamePattern>(binding.target->node));
+        return isFunction ? DefinitionKind::Function : DefinitionKind::Value;
+    }
+
+    /// Finds the names of a file. The statements are visited in order, one after the other; only what is
+    /// nested in the syntax tree leads to nested calls.
+    class Resolver
+    {
+      public:
+        /// @param result Receives the targets and bindings; its file must be there.
+        /// @param builtins The built-in names.
+        /// @param names The names of the file, see addFileNames().
+        /// @param errors Receives the errors that can occur several times.
+        /// @param diagnostics Receives the others.
+        Resolver(ResolvedFile& result,
+                 NameTable const& builtins,
+                 NameTable& names,
+                 NameErrors& errors,
+                 Diagnostics& diagnostics):
+            _result { result },
+            _lookup { builtins, names },
+            _errors { errors },
+            _diagnostics { diagnostics },
+            _reporter { _lookup, _locals, errors }
+        {
+        }
+
+        void run()
+        {
+            _locals.enter();
+            visitAll(_result.file.statements);
+            _locals.leave();
+            _result.mainLocalCount = _localCount;
+        }
+
+      private:
+        // {{{ The top level
+
+        void visitAll(std::span<syntax::StmtPtr const> statements)
+        {
+            for (auto const& statement: statements)
+            {
+                std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
+                _errors.unmute();
+                forEachDefinedName(*statement,
+                                   [&](std::string_view name) { _lookup.current().later().remove(name); });
+            }
+        }
+
+        template <typename Node>
+        void visitTop(syntax::Stmt const& statement, Node const& /*node*/)
+        {
+            walk(statement);
+        }
+
+        void visitTop(syntax::Stmt const& /*statement*/, syntax::Let const& let)
+        {
+            checkNames(let);
+            auto numbers = std::vector<uint32_t> {};
+            auto counts = std::vector<uint32_t> {};
+            auto const define = [&](syntax::Binding const& binding) {
+                numbers.push_back(static_cast<uint32_t>(_result.bindings.size()));
+                bindTop(binding, let);
+            };
+            auto const isRecursive = let.recursion == syntax::Recursion::Recursive;
+            if (isRecursive)
+                std::ranges::for_each(let.bindings, define);
+            for (auto const& binding: let.bindings)
+            {
+                auto const open = OpenDefinitions { *this, let, binding };
+                if (kindOf(binding, let.kind) == DefinitionKind::Function)
+                    counts.push_back(walkTopFunction(binding));
+                else
+                {
+                    walkRightSide(binding);
+                    counts.push_back(0);
+                }
+            }
+            if (!isRecursive)
+                std::ranges::for_each(let.bindings, define);
+            for (auto const& [number, count]: std::views::zip(numbers, counts))
+                if (number < _result.bindings.size() && count > 0)
+                    _result.bindings[number].localCount = count;
+        }
+
+        void visitTop(syntax::Stmt const& /*statement*/, syntax::PropertyDecl const& property)
+        {
+            auto entry =
+                NameEntry { .kind = NameKind::Value, .visibility = property.visibility, .inside = {} };
+            for (auto const& accessor: property.accessors)
+            {
+                auto const isGetter = accessor.kind == syntax::AccessorKind::Get;
+                auto const count = walkTopFunction(accessor.function);
+                auto const target = addBinding(property.name.name,
+                                               isGetter ? BindingKind::Getter : BindingKind::Setter,
+                                               property.visibility,
+                                               accessor.function.target->id);
+                _result.bindings.back().localCount = count;
+                (isGetter ? entry.target : entry.setter) = target;
+            }
+            _lookup.current().replaceValue(property.name.name, std::move(entry));
+        }
+
+        void visitTop(syntax::Stmt const& statement, syntax::TypeDecl const& type)
+        {
+            reportRepeatedParts(type, _diagnostics);
+            walkChildren(type.parameters);
+            std::visit([&](auto const& definition) { walkChildren(definition); }, type.definition);
+            if (type.condition)
+                walkCondition("self", *type.condition);
+            std::ignore = statement;
+        }
+
+        void visitTop(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& module)
+        {
+            _lookup.enter(_lookup.current().module(module.name.name));
+            visitAll(statementsOf(module));
+            _lookup.leave();
+        }
+
+        void visitTop(syntax::Stmt const& statement, syntax::ImportStmt const& /*import*/)
+        {
+            if (!_lookup.current().path().empty())
+                reportMisplaced(statement, "import");
+        }
+
+        void visitTop(syntax::Stmt const& /*statement*/, syntax::OpenStmt const& open)
+        {
+            auto const parts = partsOf(open.module.name);
+            auto const found = _lookup.find(parts, ModuleKinds);
+            if (found.result != LookupResult::Found)
+            {
+                _reporter.report(open.module.range, parts, ModuleKinds, found, {});
+                _lookup.openUnknown();
+                return;
+            }
+            auto const& module = *found.entry->inside;
+            if (open.names.empty())
+                _lookup.open(module);
+            for (auto const& name: open.names)
+            {
+                auto path = parts;
+                path.emplace_back(name.name);
+                auto const member = _lookup.find(path, ValueKinds);
+                if (member.result == LookupResult::Found)
+                    _lookup.open(*member.module, name.name);
+                else
+                    _reporter.report(name.range, path, ValueKinds, member, {});
+            }
+        }
+
+        /// Reports the names that several definitions in one `let` have. Those of one pattern are reported by
+        /// reportRepeatedNames().
+        void checkNames(syntax::Let const& let)
+        {
+            auto others = std::set<std::string_view> {};
+            for (auto const& binding: let.bindings)
+            {
+                auto own = std::vector<std::string_view> {};
+                syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
+                    auto const& name = std::get<syntax::NamePattern>(pattern.node).name;
+                    if (others.contains(name))
+                        _diagnostics.error(pattern.range,
+                                           std::format("the name '{}' is given twice", name),
+                                           "write another name");
+                    own.push_back(name);
+                });
+                others.insert(own.begin(), own.end());
+            }
+        }
+
+        [[nodiscard]] Target addBinding(std::string_view name,
+                                        BindingKind kind,
+                                        syntax::Visibility visibility,
+                                        syntax::NodeId node)
+        {
+            auto const& module = _lookup.current().path();
+            auto const target = TopLevelRef { static_cast<typedtree::BindingId>(_result.bindings.size()) };
+            _result.bindings.push_back(
+                { .name = module.empty() ? std::string { name } : std::format("{}.{}", module, name),
+                  .kind = kind,
+                  .visibility = visibility,
+                  .node = node });
+            _result.targets.emplace(node, target);
+            return target;
+        }
+
+        void bindTop(syntax::Binding const& binding, syntax::Let const& let)
+        {
+            auto const isFunction = kindOf(binding, let.kind) == DefinitionKind::Function;
+            bindPattern(*binding.target, [&](std::string_view name, syntax::NodeId node) {
+                auto const target = addBinding(
+                    name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
+                _lookup.current().replaceValue(name,
+                                               { .kind = NameKind::Value,
+                                                 .target = target,
+                                                 .visibility = let.visibility,
+                                                 .inside = {} });
+                return target;
+            });
+        }
+
+        /// @return The number of its locals.
+        [[nodiscard]] uint32_t walkTopFunction(syntax::Binding const& binding)
+        {
+            auto const outside = std::exchange(_localCount, 0);
+            walkRightSide(binding);
+            return std::exchange(_localCount, outside);
+        }
+
+        // }}}
+        // {{{ Definitions
+
+        /// While it exists, the names of a `let` without `rec` are known to be in their own definition.
+        class OpenDefinitions
+        {
+          public:
+            OpenDefinitions(Resolver& resolver, syntax::Let const& let, syntax::Binding const& current):
+                _resolver { resolver }, _size { resolver._open.size() }
+            {
+                if (let.recursion == syntax::Recursion::Recursive)
+                    return;
+                for (auto const& binding: let.bindings)
+                    syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
+                        resolver._open.push_back({ .name = std::get<syntax::NamePattern>(pattern.node).name,
+                                                   .kind = kindOf(binding, let.kind),
+                                                   .isCurrent = &binding == &current });
+                    });
+            }
+
+            ~OpenDefinitions() { _resolver._open.resize(_size); }
+
+            OpenDefinitions(OpenDefinitions const&) = delete;
+            OpenDefinitions(OpenDefinitions&&) = delete;
+            OpenDefinitions& operator=(OpenDefinitions const&) = delete;
+            OpenDefinitions& operator=(OpenDefinitions&&) = delete;
+
+          private:
+            Resolver& _resolver;
+            std::size_t _size;
+        };
+
+        /// Visits all of a definition but the names that it defines.
+        void walkRightSide(syntax::Binding const& binding)
+        {
+            _locals.enter();
+            walkParameters(binding.parameters);
+            walk(binding.type);
+            walkClauses(binding.clauses);
+            walk(binding.body);
+            _locals.leave();
+        }
+
+        void walkParameters(std::vector<syntax::Parameter> const& parameters)
+        {
+            for (auto const& parameter: parameters)
+            {
+                walk(parameter.type);
+                bindLocals(*parameter.pattern);
+            }
+        }
+
+        void walkClauses(syntax::Clauses const& clauses)
+        {
+            for (auto const& clause: clauses.conditions)
+                if (clause.kind == syntax::ClauseKind::Ensures)
+                    walkCondition("result", *clause.condition);
+                else
+                    walk(clause.condition);
+        }
+
+        /// @param name The name that only this condition can use.
+        void walkCondition(std::string_view name, syntax::Expr const& condition)
+        {
+            _locals.enter();
+            _locals.bind(name, ConditionRef { std::string { name } });
+            walk(condition);
+            _locals.leave();
+        }
+
+        // }}}
+        // {{{ Patterns
+
+        /// The names in one pattern, with their targets. A name has one target, also if several alternatives
+        /// give it.
+        using PatternNames = std::map<std::string_view, Target>;
+
+        void bindLocals(syntax::Pattern const& pattern)
+        {
+            bindPattern(pattern, [&](std::string_view name, syntax::NodeId /*node*/) {
+                auto const target = LocalRef { static_cast<typedtree::LocalId>(_localCount++) };
+                _locals.bind(name, target);
+                return target;
+            });
+        }
+
+        /// @param define Defines a name, given its text and the node, and returns its target.
+        template <typename Define>
+        void bindPattern(syntax::Pattern const& pattern, Define const& define)
+        {
+            auto names = PatternNames {};
+            bindNames(pattern, define, names);
+        }
+
+        template <typename Define>
+        void bindNames(syntax::Pattern const& pattern, Define const& define, PatternNames& names)
+        {
+            if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node))
+            {
+                auto found = names.find(name->name);
+                if (found == names.end())
+                    found = names.emplace(name->name, define(name->name, pattern.id)).first;
+                _result.targets.insert_or_assign(pattern.id, found->second);
+                return;
+            }
+            if (auto const* const constructor = std::get_if<syntax::ConstructorPattern>(&pattern.node))
+                refer(pattern.id, pattern.range, constructor->name, CaseKinds);
+            if (auto const* const choice = std::get_if<syntax::OrPattern>(&pattern.node))
+                checkAlternatives(pattern, *choice);
+            syntax::forEachChild(pattern, [&](auto const& child) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
+                    bindNames(child, define, names);
+                else
+                    walk(child);
+            });
+        }
+
+        void checkAlternatives(syntax::Pattern const& pattern, syntax::OrPattern const& choice)
+        {
+            auto counts = std::map<std::string_view, std::size_t> {};
+            for (auto const& alternative: choice.alternatives)
+            {
+                auto names = std::set<std::string_view> {};
+                syntax::forEachName(*alternative, [&](syntax::Pattern const& name) {
+                    names.insert(std::get<syntax::NamePattern>(name.node).name);
+                });
+                for (auto const name: names)
+                    ++counts[name];
+            }
+            for (auto const& [name, count]: counts)
+                if (count != choice.alternatives.size())
+                    _diagnostics.error(
+                        pattern.range,
+                        std::format(
+                            "the alternatives of a pattern must give the same names, but not all give '{}'",
+                            name),
+                        std::format("write _ in place of '{}', or a case of its own", name));
+        }
+
+        // }}}
+        // {{{ Names
+
+        /// Looks for a name that is not a local.
+        [[nodiscard]] Lookup find(std::span<std::string_view const> parts,
+                                  std::span<NameKind const> kinds) const
+        {
+            auto found = _lookup.find(parts, kinds);
+            if (found.result == LookupResult::Missing && found.module == nullptr
+                && std::ranges::contains(kinds, NameKind::Value) && _laterLocals.contains(parts.front()))
+                found = { .result = LookupResult::Later };
+            return found;
+        }
+
+        /// @return Whether a name is neither visible nor explained by something else than a wrong name.
+        [[nodiscard]] bool isUnknown(std::string_view name) const
+        {
+            return _locals.find(name) == nullptr
+                   && find(std::array { name }, ValueKinds).result == LookupResult::Missing
+                   && !std::ranges::contains(_open, name, &OpenDefinition::name) && !typeOfTry({ &name, 1 });
+        }
+
+        /// @return The type `Port` for `tryPort`; nothing if the name is not of that form.
+        [[nodiscard]] std::optional<TypeRef> typeOfTry(std::span<std::string_view const> parts) const
+        {
+            constexpr auto Prefix = std::string_view { "try" };
+            if (!parts.back().starts_with(Prefix)
+                || !syntax::isCapitalized(parts.back().substr(Prefix.size())))
+                return std::nullopt;
+            auto type = parts | std::ranges::to<std::vector>();
+            type.back().remove_prefix(Prefix.size());
+            auto const found = _lookup.find(type, TypeKinds);
+            if (found.result != LookupResult::Found)
+                return std::nullopt;
+            return std::get<TypeRef>(*found.entry->target);
+        }
+
+        /// Notes what the name of a case or type refers to.
+        void refer(syntax::NodeId node,
+                   SourceRange range,
+                   std::string_view name,
+                   std::span<NameKind const> kinds)
+        {
+            auto const parts = partsOf(name);
+            auto const found = find(parts, kinds);
+            if (found.result == LookupResult::Found)
+                _result.targets.emplace(node, *found.entry->target);
+            else
+                _reporter.report(range, parts, kinds, found, _open);
+        }
+
+        /// Notes what a name in an expression refers to, `x` or `M.x`, also with fields behind it.
+        /// @param nodes The Name, and the Field for each further part.
+        void referValue(std::span<syntax::Expr const* const> nodes, Access access)
+        {
+            auto const& head = *nodes.front();
+            auto const parts =
+                nodes | std::views::transform([](syntax::Expr const* node) {
+                    auto const* const field = std::get_if<syntax::Field>(&node->node);
+                    return std::string_view { field == nullptr ? std::get<syntax::Name>(node->node).name
+                                                               : field->name };
+                })
+                | std::ranges::to<std::vector>();
+            if (auto const* const local = _locals.find(parts.front()))
+            {
+                if (local->target)
+                    _result.targets.emplace(head.id, *local->target);
+                return;
+            }
+            auto const found = find(parts, ValueKinds);
+            if (found.result == LookupResult::Found)
+            {
+                auto const& node = *nodes[found.used - 1];
+                // An assignment to a field reads the value in front of it.
+                auto const isAssigned = access == Access::Assign && found.used == parts.size();
+                if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
+                    _result.targets.emplace(node.id, *target);
+                else
+                    _errors.add(node.range,
+                                std::format("the property '{}' has no '{}'",
+                                            found.entry->path,
+                                            isAssigned ? "set" : "get"));
+            }
+            else if (auto const type =
+                         found.result == LookupResult::Missing ? typeOfTry(parts) : std::nullopt)
+                _result.targets.emplace(nodes.back()->id, TryRef { *type });
+            else
+                _reporter.report(nodes[found.used - 1]->range, parts, ValueKinds, found, _open);
+        }
+
+        /// @return What a value refers to; nothing if it is a property that lacks that function.
+        [[nodiscard]] std::optional<Target> targetOf(NameEntry const& entry, Access access) const
+        {
+            if (access == Access::Read)
+                return entry.target;
+            if (entry.setter)
+                return entry.setter;
+            auto const* const own = std::get_if<TopLevelRef>(&*entry.target);
+            auto const isGetter =
+                own != nullptr
+                && _result.bindings[static_cast<std::size_t>(own->binding)].kind == BindingKind::Getter;
+            return isGetter ? std::nullopt : entry.target;
+        }
+
+        // }}}
+        // {{{ Types
+
+        void visit(syntax::TypeExpr const& type, syntax::NamedType const& named)
+        {
+            refer(type.id, type.range, named.name, TypeKinds);
+            walkChildren(named);
+        }
+
+        void visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType const& function)
+        {
+            _locals.enter();
+            for (auto const& parameter: function.parameters)
+            {
+                walk(parameter.type);
+                if (!parameter.name.empty())
+                    _locals.bind(parameter.name, ConditionRef { parameter.name });
+            }
+            walk(function.result);
+            _locals.leave();
+        }
+
+        void visit(syntax::TypeExpr const& /*type*/, syntax::ConditionedType const& type)
+        {
+            walk(type.base);
+            walkCondition("self", *type.condition);
+        }
+
+        // }}}
+        // {{{ Expressions
+
+        void visit(syntax::Expr const& expr, syntax::Name const& /*name*/)
+        {
+            referValue(std::array { &expr }, Access::Read);
+        }
+
+        void visit(syntax::Expr const& expr, syntax::Field const& /*field*/)
+        {
+            walkField(expr, Access::Read);
+        }
+
+        /// Visits `x.a.b`. Only the parts up to the first `?.` can be those of a name.
+        void walkField(syntax::Expr const& expr, Access access)
+        {
+            auto nodes = std::vector<syntax::Expr const*> { &expr };
+            while (auto const* const field = std::get_if<syntax::Field>(&nodes.back()->node))
+                nodes.push_back(field->base.get());
+            std::ranges::reverse(nodes);
+            if (!std::holds_alternative<syntax::Name>(nodes.front()->node))
+            {
+                walk(*nodes.front());
+                return;
+            }
+            auto const isOptional = [](syntax::Expr const* node) {
+                auto const* const field = std::get_if<syntax::Field>(&node->node);
+                return field != nullptr && field->access == syntax::FieldAccess::Optional;
+            };
+            auto const end = std::ranges::find_if(nodes, isOptional);
+            referValue({ nodes.begin(), end }, end == nodes.end() ? access : Access::Read);
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::Call const& call)
+        {
+            if (auto const* const name = std::get_if<syntax::Name>(&call.callee->node);
+                name != nullptr && isUnknown(name->name))
+            {
+                if (_reporter.reportModuleWord(call))
+                    return;
+                if (call.maybeCommand && _reporter.isLikelyProgram(name->name))
+                {
+                    _errors.add(
+                        call.callee->range, std::string { StartsLikeCommand }, "write & in front of it");
+                    return;
+                }
+            }
+            walkChildren(call);
+        }
+
+        void visit(syntax::Expr const& expr, syntax::Binary const& binary)
+        {
+            if (binary.op == syntax::BinaryOp::Subtract && isCommandWithOptions(binary))
+            {
+                _errors.add(expr.range,
+                            std::string { StartsLikeCommand },
+                            "write & in front of it; to subtract, put spaces on both sides of the '-'");
+                return;
+            }
+            auto const isAssigned = binary.op == syntax::BinaryOp::Assign;
+            if (isAssigned && std::holds_alternative<syntax::Name>(binary.left->node))
+                referValue(std::array<syntax::Expr const*, 1> { binary.left.get() }, Access::Assign);
+            else if (isAssigned && std::holds_alternative<syntax::Field>(binary.left->node))
+                walkField(*binary.left, Access::Assign);
+            else
+                walk(binary.left);
+            walk(binary.right);
+        }
+
+        /// @return Whether something read as a subtraction is a command such as `ls -l -a` or `git log -n`.
+        [[nodiscard]] bool isCommandWithOptions(syntax::Binary const& binary) const
+        {
+            auto hasUnknownOption = false;
+            auto const* innermost = &binary;
+            auto const* current = &binary;
+            while (current != nullptr && current->op == syntax::BinaryOp::Subtract
+                   && current->spacing == syntax::OperatorSpacing::TouchesRight)
+            {
+                hasUnknownOption = hasUnknownOption || isUnknownOption(*current->right);
+                innermost = current;
+                current = std::get_if<syntax::Binary>(&current->left->node);
+            }
+            if (!hasUnknownOption || innermost->spacing != syntax::OperatorSpacing::TouchesRight)
+                return false;
+            auto const* program = innermost->left.get();
+            if (auto const* const call = std::get_if<syntax::Call>(&program->node);
+                call && call->maybeCommand)
+                program = call->callee.get();
+            auto const* const name = std::get_if<syntax::Name>(&program->node);
+            if (name == nullptr || _locals.find(name->name) != nullptr)
+                return false;
+            if (isUnknown(name->name))
+                return findBuiltinCommand(name->name) != nullptr || _reporter.isLikelyProgram(name->name);
+            auto const found = find(std::array { std::string_view { name->name } }, ValueKinds);
+            return found.result == LookupResult::Found
+                   && std::holds_alternative<BuiltinRef>(*found.entry->target)
+                   && findBuiltinCommand(name->name) != nullptr;
+        }
+
+        /// @return Whether what stands behind a `-` is a name that is not known, maybe behind another `-`.
+        [[nodiscard]] bool isUnknownOption(syntax::Expr const& expr) const
+        {
+            auto const* inner = &expr;
+            if (auto const* const unary = std::get_if<syntax::Unary>(&inner->node);
+                unary != nullptr && unary->op == syntax::UnaryOp::Negate)
+                inner = unary->operand.get();
+            if (auto const* const call = std::get_if<syntax::Call>(&inner->node))
+                inner = call->callee.get();
+            auto const* const name = std::get_if<syntax::Name>(&inner->node);
+            return name != nullptr && isUnknown(name->name);
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::Lambda const& lambda)
+        {
+            _locals.enter();
+            walkParameters(lambda.parameters);
+            walk(lambda.type);
+            walk(lambda.body);
+            _locals.leave();
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::Match const& match)
+        {
+            walk(match.subject);
+            walkArms(match.arms);
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::TryWith const& attempt)
+        {
+            walk(attempt.body);
+            walkArms(attempt.arms);
+        }
+
+        void walkArms(std::vector<syntax::Arm> const& arms)
+        {
+            for (auto const& arm: arms)
+            {
+                _locals.enter();
+                bindLocals(*arm.pattern);
+                walk(arm.guard);
+                walk(arm.body);
+                _locals.leave();
+            }
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::Comprehension const& comprehension)
+        {
+            _locals.enter();
+            for (auto const& generator: comprehension.generators)
+            {
+                walk(generator.source);
+                bindLocals(*generator.pattern);
+                walk(generator.guard);
+            }
+            walk(comprehension.body);
+            _locals.leave();
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::LetIn const& let)
+        {
+            _locals.enter();
+            walk(let.definition);
+            walk(let.body);
+            _locals.leave();
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::Block const& block)
+        {
+            _locals.enter();
+            for (auto const& statement: block.statements)
+                forEachDefinedName(*statement, [&](std::string_view name) { _laterLocals.add(name); });
+            for (auto const& statement: block.statements)
+            {
+                walk(statement);
+                forEachDefinedName(*statement, [&](std::string_view name) { _laterLocals.remove(name); });
+            }
+            _locals.leave();
+        }
+
+        // }}}
+        // {{{ Statements in blocks
+
+        void visit(syntax::Stmt const& /*statement*/, syntax::Let const& let)
+        {
+            checkNames(let);
+            auto const define = [&](syntax::Binding const& binding) {
+                bindLocals(*binding.target);
+            };
+            auto const isRecursive = let.recursion == syntax::Recursion::Recursive;
+            if (isRecursive)
+                std::ranges::for_each(let.bindings, define);
+            for (auto const& binding: let.bindings)
+            {
+                auto const open = OpenDefinitions { *this, let, binding };
+                walkRightSide(binding);
+            }
+            if (!isRecursive)
+                std::ranges::for_each(let.bindings, define);
+        }
+
+        void visit(syntax::Stmt const& /*statement*/, syntax::While const& loop)
+        {
+            walk(loop.condition);
+            walkClauses(loop.clauses);
+            walk(loop.body);
+        }
+
+        void visit(syntax::Stmt const& /*statement*/, syntax::For const& loop)
+        {
+            walk(loop.source);
+            _locals.enter();
+            bindLocals(*loop.pattern);
+            walkClauses(loop.clauses);
+            walk(loop.body);
+            _locals.leave();
+        }
+
+        void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& lost)
+        {
+            for (auto const& name: lost.names)
+                _locals.bind(name, std::nullopt);
+        }
+
+        void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& property)
+        {
+            reportMisplaced(statement, "let … with");
+            _locals.bind(property.name.name, std::nullopt);
+        }
+
+        void visit(syntax::Stmt const& statement, syntax::TypeDecl const& type)
+        {
+            reportMisplaced(statement, "type");
+            _locals.bind(type.name.name, std::nullopt);
+            if (auto const* const cases = std::get_if<syntax::UnionDecl>(&type.definition))
+                for (auto const& item: cases->cases)
+                    _locals.bind(item.name.name, std::nullopt);
+        }
+
+        void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& module)
+        {
+            reportMisplaced(statement, "module");
+            _locals.bind(module.name.name, std::nullopt);
+        }
+
+        void visit(syntax::Stmt const& statement, syntax::ImportStmt const& import)
+        {
+            reportMisplaced(statement, "import");
+            _locals.bind(partsOf(import.module.name).front(), std::nullopt);
+        }
+
+        void visit(syntax::Stmt const& statement, syntax::OpenStmt const& /*open*/)
+        {
+            reportMisplaced(statement, "open");
+        }
+
+        void reportMisplaced(syntax::Stmt const& statement, std::string_view word)
+        {
+            _diagnostics.error(statement.range,
+                               std::format("'{}' cannot be used here", word),
+                               "move it to the top level of the file");
+        }
+
+        // }}}
+        // {{{ Walking the tree
+
+        template <typename Node>
+            requires requires(Node const& node) { node.id; }
+        void walk(Node const& node)
+        {
+            std::visit([&](auto const& part) { visit(node, part); }, node.node);
+        }
+
+        template <typename Node>
+        void walk(std::unique_ptr<Node> const& node)
+        {
+            if (node)
+                walk(*node);
+        }
+
+        /// For all nodes without a rule of their own.
+        template <typename Node, typename Part>
+        void visit(Node const& /*node*/, Part const& part)
+        {
+            walkChildren(part);
+        }
+
+        template <typename Part>
+        void walkChildren(Part const& part)
+        {
+            syntax::forEachChild(part, [&](auto const& child) { walk(child); });
+        }
+
+        template <typename Part>
+        void walkChildren(std::vector<Part> const& parts)
+        {
+            for (auto const& part: parts)
+                walkChildren(part);
+        }
+
+        // }}}
+
+        ResolvedFile& _result;
+        NameLookup _lookup;
+        NameErrors& _errors;
+        Diagnostics& _diagnostics;
+        LocalNames _locals;
+        NameCounts _laterLocals;           ///< What the blocks around the current place define further down.
+        std::vector<OpenDefinition> _open; ///< The definitions around the current place, without `let rec`.
+        uint32_t _localCount = 0;          ///< The locals so far, in the current function or in `main`.
+        NameReporter _reporter;
+    };
+
+    /// @return The modules that a file imports, by their names in the whole program.
+    [[nodiscard]] std::vector<std::string> importsOf(syntax::File const& file, ModuleExports const& imported)
+    {
+        auto names = std::vector<std::string> {};
+        auto seen = std::set<std::string_view> {};
+        for (auto const& statement: file.statements)
+            if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
+                if (auto const found = imported.find(import->module.name);
+                    found != imported.end() && seen.insert(found->second->name).second)
+                    names.push_back(found->second->name);
+        return names;
+    }
+} // namespace
+
+ResolvedFile resolve(syntax::File file,
+                     typedtree::FileKind kind,
+                     Catalogue const& catalogue,
+                     ModuleExports const& imported,
+                     Diagnostics& diagnostics)
+{
+    auto imports = importsOf(file, imported);
+    auto result = ResolvedFile {
+        .file = std::move(file), .kind = kind, .targets = {}, .imports = std::move(imports), .bindings = {}
+    };
+    auto others = Diagnostics { {} };
+    reportRepeatedNames(result.file.statements, others);
+
+    auto const builtins = namesOf(catalogue);
+    auto names = NameTable {};
+    addFileNames(result.file.statements, imported, names, others);
+    auto errors = NameErrors {};
+    Resolver { result, builtins, names, errors, others }.run();
+    errors.report(others, diagnostics);
+    return result;
+}
+
+ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
+{
+    auto interface = ModuleInterface { .name = std::move(name), .values = {}, .types = {}, .lostNames = {} };
+    for (auto const& binding: file.bindings)
+        interface.values.insert_or_assign(binding.name, ModuleValue { .visibility = binding.visibility });
+    addTypesTo(file.file.statements, interface);
+    return interface;
+}
+
+} // namespace endo::frontend

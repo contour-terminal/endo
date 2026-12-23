@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/check/LocalNames.hpp>
+#include <frontend/check/NameErrors.hpp>
+#include <frontend/check/NameLookup.hpp>
+#include <frontend/syntax/Syntax.hpp>
+
+namespace endo::frontend
+{
+
+/// What stands on the right side of a definition.
+enum class DefinitionKind : uint8_t
+{
+    Value,
+    Function,
+};
+
+/// A definition without `rec` that the current place is in.
+struct OpenDefinition
+{
+    std::string_view name;  ///< A name that it defines.
+    DefinitionKind kind {}; ///< What it is.
+    /// Whether the current place is in the definition of this name, not in that of another in the same `let`.
+    bool isCurrent = false;
+};
+
+/// Explains what is wrong with names that refer to nothing.
+class NameReporter
+{
+  public:
+    /// @param lookup Finds the names outside of functions.
+    /// @param locals The names in functions.
+    /// @param errors Receives the errors.
+    /// All must outlive this object.
+    NameReporter(NameLookup const& lookup, LocalNames const& locals, NameErrors& errors):
+        _lookup { lookup }, _locals { locals }, _errors { errors }
+    {
+    }
+
+    /// Reports a name that was not found.
+    /// @param range Its place.
+    /// @param parts The name, split at its dots.
+    /// @param kinds What it could have stood for.
+    /// @param lookup What the search gave.
+    /// @param open The definitions around the place, the innermost last.
+    void report(SourceRange range,
+                std::span<std::string_view const> parts,
+                std::span<NameKind const> kinds,
+                Lookup const& lookup,
+                std::span<OpenDefinition const> open);
+
+    /// Reports `import deploy` and `open text`, which are read as calls.
+    /// @param call The call of a name that is not known.
+    /// @return Whether it is one of them.
+    [[nodiscard]] bool reportModuleWord(syntax::Call const& call);
+
+    /// @param name A name that is not known.
+    /// @return Whether it is more likely that of a program than a mistake.
+    [[nodiscard]] bool isLikelyProgram(std::string_view name) const;
+
+  private:
+    [[nodiscard]] std::string closestTo(std::string_view name, std::span<NameKind const> kinds) const;
+    void reportMissing(SourceRange range,
+                       std::span<std::string_view const> parts,
+                       std::span<NameKind const> kinds,
+                       Lookup const& lookup);
+    [[nodiscard]] bool reportSpecial(SourceRange range, std::string const& name);
+    [[nodiscard]] bool reportOpen(SourceRange range,
+                                  std::string_view name,
+                                  std::span<OpenDefinition const> open);
+    [[nodiscard]] bool isKnown(std::string_view name) const;
+
+    NameLookup const& _lookup;
+    LocalNames const& _locals;
+    NameErrors& _errors;
+};
+
+/// @return The parts of a name, joined with dots.
+[[nodiscard]] std::string joined(std::span<std::string_view const> parts);
+
+/// @return A name, split at its dots.
+[[nodiscard]] std::vector<std::string_view> partsOf(std::string_view name);
+
+} // namespace endo::frontend

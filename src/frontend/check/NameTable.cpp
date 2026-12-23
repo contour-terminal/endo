@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <format>
+#include <memory>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/check/NameTable.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    /// The functions and values of the language that are not in the catalogue.
+    constexpr auto LanguageValues = std::to_array<std::string_view>({ "args", "force", "ref" });
+
+    /// A union that is part of the language.
+    struct LanguageUnion
+    {
+        std::string_view type;                 ///< Its name.
+        std::array<std::string_view, 2> cases; ///< Its cases.
+    };
+
+    constexpr auto LanguageUnions = std::to_array<LanguageUnion>({
+        { .type = "option", .cases = { "None", "Some" } },
+        { .type = "result", .cases = { "Error", "Ok" } },
+    });
+
+    /// @return The cases of a type of the language; none if it is no union.
+    [[nodiscard]] std::vector<std::string> languageCases(std::string_view type)
+    {
+        auto const rows = std::span { LanguageUnions };
+        auto const row = std::ranges::find(rows, type, &LanguageUnion::type);
+        return row == rows.end() ? std::vector<std::string> {}
+                                 : row->cases | std::ranges::to<std::vector<std::string>>();
+    }
+} // namespace
+
+NamePlace placeOf(NameTable& root, std::string_view path)
+{
+    auto* table = &root;
+    for (auto dot = path.find('.'); dot != std::string_view::npos; dot = path.find('.'))
+    {
+        table = &table->module(path.substr(0, dot));
+        path.remove_prefix(dot + 1);
+    }
+    return { .table = *table, .name = path };
+}
+
+std::vector<std::string> casesOf(syntax::TypeDecl const* declaration)
+{
+    auto const* const cases =
+        declaration == nullptr ? nullptr : std::get_if<syntax::UnionDecl>(&declaration->definition);
+    if (cases == nullptr)
+        return {};
+    return cases->cases | std::views::transform([](auto const& item) { return item.name.name; })
+           | std::ranges::to<std::vector>();
+}
+
+std::string NameTable::pathOf(std::string_view name) const
+{
+    return _path.empty() ? std::string { name } : std::format("{}.{}", _path, name);
+}
+
+void NameTable::add(std::string_view name, NameEntry entry)
+{
+    auto found = _entries.find(name);
+    if (found == _entries.end())
+        found = _entries.emplace(name, std::vector<NameEntry> {}).first;
+    auto& entries = found->second;
+    if (entry.path.empty())
+        entry.path = pathOf(name);
+    // Two meanings are enough to know that a name is ambiguous, so a name that thousands have costs no time.
+    auto others = std::size_t { 0 };
+    for (auto const& other: entries)
+    {
+        if (other.kind != entry.kind || other.visibility != entry.visibility)
+            continue;
+        if (++others == 2 || (other.target == entry.target && other.setter == entry.setter))
+            return;
+    }
+    entries.push_back(std::move(entry));
+}
+
+void NameTable::replaceValue(std::string_view name, NameEntry entry)
+{
+    if (auto const found = _entries.find(name); found != _entries.end())
+        std::erase_if(found->second, [](NameEntry const& other) { return other.kind == NameKind::Value; });
+    add(name, std::move(entry));
+}
+
+NameTable& NameTable::module(std::string_view name)
+{
+    constexpr auto Modules = std::array { NameKind::Module };
+    if (auto const match = find(name, Modules, Audience::Module); match.entry != nullptr)
+        return *match.entry->inside;
+    auto table = std::make_shared<NameTable>(pathOf(name));
+    auto& result = *table;
+    add(name, { .kind = NameKind::Module, .inside = std::move(table) });
+    return result;
+}
+
+void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> const& table)
+{
+    constexpr auto Modules = std::array { NameKind::Module };
+    auto const match = find(name, Modules, Audience::Module);
+    if (match.entry == nullptr)
+        add(name, { .kind = NameKind::Module, .inside = table });
+    else
+    {
+        match.entry->inside->addAll(*table);
+        if (table->isUnknown())
+            match.entry->inside->setUnknown();
+    }
+}
+
+void NameTable::addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases)
+{
+    auto inside = cases.empty() ? nullptr : std::make_shared<NameTable>(pathOf(name));
+    for (auto const& item: cases)
+    {
+        auto const target = CaseRef { .type = type, .name = item };
+        inside->add(item, { .kind = NameKind::Case, .target = target });
+        add(item, { .kind = NameKind::Case, .path = inside->pathOf(item), .target = target });
+    }
+    add(name, { .kind = NameKind::Type, .target = type, .inside = std::move(inside) });
+}
+
+void NameTable::addAll(NameTable const& other)
+{
+    for (auto const& [name, entries]: other._entries)
+        for (auto const& entry: entries)
+            add(name, entry);
+}
+
+void NameTable::addFrom(NameTable const& other, std::string_view name)
+{
+    auto const found = other._entries.find(name);
+    if (found == other._entries.end())
+        return;
+    for (auto const& entry: found->second)
+    {
+        add(name, entry);
+        if (entry.kind == NameKind::Type && entry.inside)
+            for (auto const& [caseName, cases]: entry.inside->_entries)
+                for (auto const& item: cases)
+                    add(caseName, item);
+    }
+}
+
+NameMatch NameTable::find(std::string_view name, std::span<NameKind const> kinds, Audience audience) const
+{
+    auto const found = _entries.find(name);
+    if (found == _entries.end())
+        return {};
+    for (auto const kind: kinds)
+    {
+        auto matches =
+            found->second | std::views::filter([&](NameEntry const& entry) {
+                return entry.kind == kind
+                       && (audience == Audience::Module || entry.visibility != syntax::Visibility::Private);
+            });
+        auto const first = matches.begin();
+        if (first == matches.end())
+            continue;
+        auto const second = std::ranges::next(first);
+        return { .entry = &*first, .other = second == matches.end() ? nullptr : &*second };
+    }
+    return {};
+}
+
+NameTable namesOf(Catalogue const& catalogue)
+{
+    auto names = NameTable {};
+    auto const builtin = [](std::string_view name) {
+        return NameEntry { .kind = NameKind::Value, .target = BuiltinRef { std::string { name } } };
+    };
+    for (auto const name: LanguageValues)
+        names.add(name, builtin(name));
+    for (auto const& function: catalogue.functions())
+    {
+        auto const place = placeOf(names, function.name);
+        place.table.add(place.name, builtin(function.name));
+    }
+    auto const addType = [&](std::string_view name, std::vector<std::string> const& cases) {
+        names.addType(name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, cases);
+    };
+    for (auto const name: languageTypes())
+        addType(name, languageCases(name));
+    for (auto const& type: catalogue.types())
+        addType(type.name, casesOf(type.declaration));
+    return names;
+}
+
+std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string path)
+{
+    auto names = std::make_shared<NameTable>(std::move(path));
+    for (auto const& [name, value]: interface.values)
+    {
+        auto const place = placeOf(*names, name);
+        place.table.add(place.name,
+                        { .kind = NameKind::Value,
+                          .target = ImportRef { .module = interface.name, .name = name },
+                          .visibility = value.visibility });
+    }
+    for (auto const& [name, cases]: interface.types)
+    {
+        auto const place = placeOf(*names, name);
+        place.table.addType(place.name, { .module = interface.name, .name = name }, cases);
+    }
+    for (auto const& name: interface.lostNames)
+    {
+        auto const place = placeOf(*names, name);
+        place.table.add(place.name, { .kind = NameKind::Lost });
+    }
+    return names;
+}
+
+} // namespace endo::frontend

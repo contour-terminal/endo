@@ -807,10 +807,9 @@ TEST_CASE("Catalogue: it has every name that the strict programs use", "[fronten
     auto checked = std::size_t { 0 };
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
-        auto const errors = syntax::testing::valuesOf(program, "# expect-error:");
+        // The mistakes can be about names. Resolver_test.cpp looks at all programs.
         auto const parsed = syntax::testing::parsed(program.source);
-        if (!parsed.diagnostics.empty()
-            || std::ranges::any_of(errors, [](auto const& text) { return text.contains("unknown name"); }))
+        if (!parsed.diagnostics.empty() || !syntax::testing::valuesOf(program, "# expect-error:").empty())
             continue;
 
         auto names = Names {};

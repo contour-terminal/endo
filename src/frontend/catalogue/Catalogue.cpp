@@ -146,29 +146,6 @@ namespace
         return std::nullopt;
     }
 
-    /// Reports each name that stands more than once in a list. Empty names do not count.
-    /// @param what The start of the error, up to the name.
-    /// @param closing What stands behind the name.
-    /// @param nameOf Gives the name of an item.
-    /// @param rangeOf Gives where to report it.
-    template <typename Item, typename NameOf, typename RangeOf>
-    void reportRepeated(Diagnostics& diagnostics,
-                        std::vector<Item> const& items,
-                        std::string_view what,
-                        std::string_view closing,
-                        NameOf nameOf,
-                        RangeOf rangeOf)
-    {
-        auto seen = std::set<std::string_view> {};
-        for (auto const& item: items)
-        {
-            auto const name = std::string_view { std::invoke(nameOf, item) };
-            if (!name.empty() && !seen.insert(name).second)
-                diagnostics.error(std::invoke(rangeOf, item),
-                                  std::format("{}{}{} is given twice", what, name, closing));
-        }
-    }
-
     /// Reports the contracts and assertions in a part of a program and below it, since nothing checks them
     /// yet.
     class ContractFinder
@@ -495,41 +472,10 @@ class Catalogue::Loader
     /// Reports names that a declaration has twice, and parameters that stand for a value.
     static void checkNames(Diagnostics& diagnostics, syntax::TypeDecl const& type)
     {
-        checkTypeVariables(diagnostics, type.parameters);
+        reportRepeatedParts(type, diagnostics);
         for (auto const& parameter: type.parameters)
             if (parameter.type)
                 diagnostics.error(parameter.range, "a type in a library file cannot depend on a value");
-        if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
-            checkFields(diagnostics, record->fields);
-        if (auto const* const cases = std::get_if<syntax::UnionDecl>(&type.definition))
-        {
-            reportRepeated(
-                diagnostics,
-                cases->cases,
-                "the case '",
-                "'",
-                [](syntax::CaseDecl const& item) { return std::string_view { item.name.name }; },
-                [](syntax::CaseDecl const& item) { return item.name.range; });
-            for (auto const& unionCase: cases->cases)
-                checkFields(diagnostics, unionCase.parts);
-        }
-    }
-
-    static void checkFields(Diagnostics& diagnostics, std::vector<syntax::FieldDecl> const& fields)
-    {
-        reportRepeated(
-            diagnostics, fields, "the field '", "'", &syntax::FieldDecl::name, &syntax::FieldDecl::range);
-    }
-
-    static void checkTypeVariables(Diagnostics& diagnostics,
-                                   std::vector<syntax::TypeParameter> const& parameters)
-    {
-        reportRepeated(diagnostics,
-                       parameters,
-                       "the type variable '",
-                       "",
-                       &syntax::TypeParameter::name,
-                       &syntax::TypeParameter::range);
     }
 
     /// @return The number of parameters of a type, or nothing if there is no such type.
@@ -596,7 +542,7 @@ class Catalogue::Loader
         auto signature = Signature { *this, source };
         auto const type = signature.convert(*value.type);
         auto limits = std::vector<std::vector<TypeLimit>>(signature.variables().size());
-        checkTypeVariables(source.diagnostics, value.parameters);
+        reportRepeatedTypeVariables(value.parameters, source.diagnostics);
         for (auto const& parameter: value.parameters)
             addLimit(source, parameter, signature.variables(), limits);
 

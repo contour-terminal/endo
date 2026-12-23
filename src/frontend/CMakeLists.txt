@@ -9,16 +9,33 @@ add_library(endo-frontend STATIC
     catalogue/Catalogue.hpp
     catalogue/Catalogue.cpp
     catalogue/LibraryFile.hpp
+    check/ClosestName.hpp
+    check/ClosestName.cpp
     check/FileKind.hpp
     check/FileKind.cpp
+    check/FileNames.hpp
+    check/FileNames.cpp
     check/ImportGraph.hpp
     check/ImportGraph.cpp
+    check/LocalNames.hpp
+    check/LocalNames.cpp
     check/Modules.hpp
     check/Modules.cpp
+    check/NameErrors.hpp
+    check/NameErrors.cpp
+    check/NameLookup.hpp
+    check/NameLookup.cpp
+    check/NameReporter.hpp
+    check/NameReporter.cpp
+    check/NameTable.hpp
+    check/NameTable.cpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
+    check/Resolver.hpp
+    check/Resolver.cpp
     check/Scheme.hpp
     check/Scheme.cpp
+    check/Target.hpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -73,10 +90,12 @@ if(ENDO_TESTING)
         Diagnostic_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
+        check/ClosestName_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Modules_test.cpp
         check/RepeatedNames_test.cpp
+        check/Resolver_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp

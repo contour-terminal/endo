@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <format>
+#include <map>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include <frontend/check/FileKind.hpp>
+#include <frontend/check/ImportGraph.hpp>
+#include <frontend/check/TestResolver.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
+#include <frontend/syntax/TestHint.hpp>
+
+using namespace endo::frontend;
+namespace typedtree = endo::typedtree;
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::Equals;
+using testing::errorsIn;
+using testing::resolved;
+using testing::targetsIn;
+using testing::TestModule;
+
+namespace
+{
+
+/// The programs with a mistake that the resolver finds, as paths below the corpus folder. The mistakes in the
+/// others are found later.
+constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
+    "errors/ambiguous_name.endo",
+    "errors/clause_behind_body.endo",
+    "errors/command_in_function.endo",
+    "errors/command_without_ampersand.endo",
+    "errors/import_script.endo",
+    "errors/minus_without_spaces.endo",
+    "errors/private_member.endo",
+    "errors/removed_function.endo",
+    "errors/repeated_parameter.endo",
+    "errors/type_in_function.endo",
+    "errors/unknown_member.endo",
+    "errors/unknown_name.endo",
+    "errors/use_before_definition.endo",
+});
+
+/// A source and what the resolver makes of it.
+struct Sample
+{
+    std::string_view source;              ///< The source.
+    std::string_view expected;            ///< Its targets or messages.
+    std::vector<TestModule> modules = {}; ///< The modules that it can import.
+};
+
+/// Resolves a program of the corpus with its modules.
+/// @return The messages of all its files.
+[[nodiscard]] std::string messagesOf(syntax::testing::Program const& program, ModuleSource& source)
+{
+    auto diagnostics = Diagnostics { program.name };
+    auto file = syntax::parse(program.source, program.name, diagnostics);
+    auto graph = loadImports(file, "/" + program.name, source, diagnostics);
+    auto interfaces = std::vector<std::shared_ptr<ModuleInterface const>> {};
+    auto const exportsFor = [&](ModuleImports const& imports) {
+        auto exports = ModuleExports {};
+        for (auto const& [name, index]: imports)
+            exports.emplace(name, interfaces.at(index));
+        return exports;
+    };
+    auto text = std::string {};
+    for (auto& module: graph.modules)
+    {
+        auto const result = resolve(std::move(module.file),
+                                    typedtree::FileKind::Module,
+                                    Catalogue::builtIn(),
+                                    exportsFor(module.imports),
+                                    module.diagnostics);
+        interfaces.push_back(std::make_shared<ModuleInterface>(interfaceOf(result, module.name)));
+        for (auto const& diagnostic: module.diagnostics.all())
+            text += formatDiagnostic(diagnostic, module.source);
+    }
+    std::ignore = resolve(std::move(file),
+                          fileKindOf(program.name),
+                          Catalogue::builtIn(),
+                          exportsFor(graph.imports),
+                          diagnostics);
+    for (auto const& diagnostic: diagnostics.all())
+        text += formatDiagnostic(diagnostic, program.source);
+    return text;
+}
+
+/// @return The source `count` times, with the number of the round in place of each `{0}`.
+[[nodiscard]] std::string repeated(std::string_view pattern, std::size_t count)
+{
+    auto text = std::string {};
+    for (auto const round: std::views::iota(std::size_t { 0 }, count))
+        text += std::vformat(pattern, std::make_format_args(round));
+    return text;
+}
+
+constexpr auto Text = std::string_view { "let trim x = x\n"
+                                         "let private helper x = x\n"
+                                         "type Port = i64 where self > 0\n"
+                                         "type Shape =\n    | Circle of f64\n    | Dot\n"
+                                         "module Inner =\n    let deep = 1\n" };
+
+} // namespace
+
+TEST_CASE("Resolver: names refer to locals, definitions and built-in functions", "[frontend][resolver]")
+{
+    auto const sample = GENERATE(values<Sample>({
+        // Parameters, locals and what is around them; one count for each function and one for main.
+        { "let f x y = x + y\nlet z = f 1 2",
+          "1:5 top 0, 1:7 local 0, 1:9 local 1, 1:13 local 0, 1:17 local 1, 2:5 top 1, 2:9 top 0" },
+        { "let f = fun x -> x", "1:5 top 0, 1:13 local 0, 1:18 local 0" },
+        { "for a in [1] do println a\nfor b in [2] do println b",
+          "1:5 local 0, 1:17 builtin println, 1:25 local 0, 2:5 local 1, 2:17 builtin println, 2:25 local "
+          "1" },
+        { "let f x =\n    let y = x\n    let y = y\n    y",
+          "1:5 top 0, 1:7 local 0, 2:9 local 1, 2:13 local 0, 3:9 local 2, 3:13 local 1, 4:5 local 2" },
+        // Several names in one definition, and names of one's own instead of built-in ones.
+        { "let (a, b) = (1, 2)\nlet map = b", "1:6 top 0, 1:9 top 1, 2:5 top 2, 2:11 top 1" },
+        { "let map x = x\nlet y = map 1", "1:5 top 0, 1:9 local 0, 1:13 local 0, 2:5 top 1, 2:9 top 0" },
+        { "let f args = args\nlet a = args",
+          "1:5 top 0, 1:7 local 0, 1:14 local 0, 2:5 top 1, 2:9 builtin args" },
+        // Recursion.
+        { "let rec f x = g x\nand g x = f x",
+          "1:9 top 0, 1:11 local 0, 1:15 top 1, 1:17 local 0, 2:5 top 1, 2:7 local 0, 2:11 top 0, 2:13 local "
+          "0" },
+        // All alternatives give the same locals.
+        { "let f p =\n    match p with\n    | (Some x, _) | (_, Some x) -> x\n    | _ -> 0",
+          "1:5 top 0, 1:7 local 0, 2:11 local 0, 3:8 case builtin:option.Some, 3:13 local 1, "
+          "3:25 case builtin:option.Some, 3:30 local 1, 3:36 local 1" },
+        // Fields without a value.
+        { "let f { x; y } = { x; y }", "1:5 top 0, 1:9 local 0, 1:12 local 1, 1:20 local 0, 1:23 local 1" },
+        // Conditions.
+        { "let f (n: i64 where self > 0): i64\n    requires n > 1\n    ensures result == n\n  = n",
+          "1:5 top 0, 1:8 local 0, 1:11 type builtin:i64, 1:21 condition self, 1:32 type builtin:i64, "
+          "2:14 local 0, 3:13 condition result, 3:23 local 0, 4:5 local 0" },
+        // A property.
+        { "let mut n = 1\nlet Counter with\n    get () = n\n    and set (v) = n <- v\nCounter <- Counter + 1",
+          "1:9 top 0, 3:5 top 1, 3:14 top 0, 4:9 top 2, 4:14 local 0, 4:19 top 0, 4:24 local 0, 5:1 top 2, "
+          "5:12 top 1" },
+    }));
+    CAPTURE(sample.source);
+    CHECK_THAT(targetsIn(sample.source), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: types, cases and modules", "[frontend][resolver]")
+{
+    auto const modules = std::vector { TestModule { .name = "Text", .source = Text } };
+    auto const sample = GENERATE(values<Sample>({
+        // A type can be used above its declaration, and as a function.
+        { "let p (s: Shape) = f64 1\ntype Shape =\n    | Dot",
+          "1:5 top 0, 1:8 local 0, 1:11 type :Shape, 1:20 type builtin:f64" },
+        { "type T = | A | B\nlet x = T.A\nlet y = B", "2:5 top 0, 2:9 case :T.A, 3:5 top 1, 3:9 case :T.B" },
+        { "type Port = i64 where self > 0\nlet p = tryPort 1",
+          "1:13 type builtin:i64, 1:23 condition self, 2:5 top 0, 2:9 try :Port" },
+        // Inline modules see what is around them, and are seen with their name.
+        { "module M =\n    let private a = 1\n    let b = a\nlet c = M.b",
+          "2:17 top 0, 3:9 top 1, 3:13 top 0, 4:5 top 2, 4:9 top 1" },
+        { "module M =\n    let b = 1\nopen M\nlet c = b", "2:9 top 0, 4:5 top 1, 4:9 top 0" },
+        { "module Option =\n    let own = 1\nlet a = Option.own\nlet b = Option.map",
+          "2:9 top 0, 3:5 top 1, 3:9 top 0, 4:5 top 2, 4:9 builtin Option.map" },
+        // Imported modules.
+        { "import Text\nlet a = Text.trim 1\nlet b = Text.Shape.Dot\nlet c = Text.Inner.deep\nlet d = "
+          "Text.Dot",
+          "2:5 top 0, 2:9 import Text:trim, 3:5 top 1, 3:9 case Text:Shape.Dot, 4:5 top 2, "
+          "4:9 import Text:Inner.deep, 5:5 top 3, 5:9 case Text:Shape.Dot" },
+        { "import Text\nopen Text with (trim, Shape)\nlet f (x: Shape) =\n    match x with\n    | Dot -> "
+          "trim 1\n"
+          "    | Text.Shape.Circle _ -> 2",
+          "3:5 top 0, 3:8 local 0, 3:11 type Text:Shape, 4:11 local 0, 5:7 case Text:Shape.Dot, "
+          "5:14 import Text:trim, 6:7 case Text:Shape.Circle" },
+        { "import Text\nlet f (x: Text.Port) = Text.trim x.y",
+          "2:5 top 0, 2:8 local 0, 2:11 type Text:Port, 2:24 import Text:trim, 2:34 local 0" },
+        // An own name hides an opened one, and that hides a built-in one.
+        { "import Text\nopen Text\nlet a = trim\nlet trim = 1\nlet b = trim",
+          "3:5 top 0, 3:9 import Text:trim, 4:5 top 1, 5:5 top 2, 5:9 top 1" },
+    }));
+    CAPTURE(sample.source);
+    CHECK_THAT(targetsIn(sample.source, modules), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: a name that refers to nothing", "[frontend][resolver]")
+{
+    auto const sample = GENERATE(values<Sample>({
+        { "let total = 3\nprintln totl", "2:9 unknown name 'totl' -> did you mean 'total'?\n" },
+        { "println qqqqqq", "1:9 unknown name 'qqqqqq'\n" },
+        { "let total = 1\nlet a = totl + totl\nlet b = totl",
+          "2:9 unknown name 'totl', used 3 times -> did you mean 'total'?\n" },
+        { "let n = 1\nlet a = 2\nlet b = n-a", "3:9 unknown name 'n-a' -> write n - a\n" },
+        { "let f (x: Shap) = x\ntype Shape = { a: i64 }",
+          "1:11 unknown type 'Shap' -> did you mean 'Shape'?\n" },
+        { "let f (x: int) = x", "1:11 unknown type 'int' -> write i64\n" },
+        { "let f x =\n    match x with\n    | Sme y -> y",
+          "3:7 unknown case 'Sme' -> did you mean 'Some'?\n" },
+        { "let x = string 1", "1:9 'string' was removed -> write toText\n" },
+        { "let x = Markdown.content md\n",
+          "1:9 'Markdown.content' was removed -> write it as in md.content\n1:26 unknown name 'md'\n" },
+        // Order.
+        { "println total\nlet total = 3",
+          "1:9 'total' is defined further down -> move its definition above this line\n" },
+        { "let f () =\n    let g () = h ()\n    let h () = 1\n    g ()",
+          "2:16 'h' is defined further down -> move its definition above this line\n" },
+        { "module M =\n    let a = b\n    let b = 1\nlet c = N.d\nmodule N =\n    let d = 1",
+          "2:13 'b' is defined further down -> move its definition above this line\n"
+          "4:9 'N.d' is defined further down -> move its definition above this line\n" },
+        { "let f x = f x",
+          "1:11 unknown name 'f' -> to use a function in its own definition, write let rec f\n" },
+        { "let x = x + 1", "1:9 'x' is used in its own definition\n" },
+        { "let f x = g x\nand g x = 1",
+          "1:11 'g' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n" },
+        { "let a = 1\nand b = a",
+          "2:9 'a' cannot be used in the 'let' that defines it -> write a definition of its own for it, "
+          "above "
+          "this line\n" },
+        { "let p = tryPort 1", "1:9 unknown name 'tryPort'\n" },
+        { "let n (x: option<i64>) = Option.mpa x",
+          "1:26 the module 'Option' has no 'mpa' -> did you mean "
+          "'map'?\n" },
+        { "type T =\n    | One\n    | Two\nlet x = T.Tow",
+          "4:9 the type 'T' has no case 'Tow' -> did you mean 'Two'?\n" },
+        { "let Now with\n    get () = 1\nNow <- 2", "3:1 the property 'Now' has no 'set'\n" },
+        // A clause on the line of the definition.
+        { "let g x = x\nlet f x = g x ensures result > 0\nprintln zzzzz",
+          "2:15 unknown name 'ensures' -> write the clause on a line of its own, in front of the '='\n"
+          "3:9 unknown name 'zzzzz'\n" },
+        // After an error of the parser, the names that it skipped are no further errors.
+        { "let good = )\nprintln good", "1:12 " },
+    }));
+    CAPTURE(sample.source);
+    if (sample.expected.ends_with(' '))
+    {
+        auto const errors = errorsIn(sample.source);
+        CHECK(std::ranges::count(errors, '\n') == 1);
+        CHECK_THAT(errors, Catch::Matchers::StartsWith(std::string { sample.expected }));
+    }
+    else
+        CHECK_THAT(errorsIn(sample.source), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: commands without their '&'", "[frontend][resolver]")
+{
+    constexpr auto Message = std::string_view { "commands in files start with '&'" };
+    auto const sample = GENERATE(values<Sample>({
+        { "let f () =\n    git status", "2:5 commands in files start with '&' -> write & in front of it\n" },
+        { "let f () = ls -la",
+          "1:12 commands in files start with '&' -> write & in front of it; to subtract, put spaces on both "
+          "sides of the '-'\n" },
+        { "let f () = ls -l -a",
+          "1:12 commands in files start with '&' -> write & in front of it; to subtract, put spaces on both "
+          "sides of the '-'\n" },
+        { "let f () = git log -n",
+          "1:12 commands in files start with '&' -> write & in front of it; to subtract, put spaces on both "
+          "sides of the '-'\n" },
+        // Rather a mistake in a name.
+        { "let total = 1\npritnln total", "2:1 unknown name 'pritnln' -> did you mean 'println'?\n" },
+        { "let f n = n -zzzz", "1:14 unknown name 'zzzz'\n" },
+    }));
+    CAPTURE(sample.source, Message);
+    CHECK_THAT(errorsIn(sample.source), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: errors about modules", "[frontend][resolver]")
+{
+    auto const modules = std::vector { TestModule { .name = "Text", .source = Text },
+                                       TestModule { .name = "Other", .source = "let trim x = x" } };
+    auto const sample = GENERATE(values<Sample>({
+        { "import Text\nlet a = Text.helper 1", "2:9 'helper' is private in the module 'Text'\n" },
+        { "import Text\nopen Text\nlet a = helper 1", "3:9 'helper' is private in the module 'Text'\n" },
+        { "import Text\nlet a = Text.trm 1", "2:9 the module 'Text' has no 'trm' -> did you mean 'trim'?\n" },
+        { "import Text\nopen Text with (trm)",
+          "2:17 the module 'Text' has no 'trm' -> did you mean 'trim'?\n" },
+        { "import Text\nimport Other\nopen Text\nopen Other\nlet a = trim 1",
+          "5:9 'trim' is in more than one opened module -> write Text.trim or Other.trim\n" },
+        { "type T = | A | B\ntype U = | A | C\nlet x = A",
+          "3:9 more than one type has a case 'A' -> write T.A or U.A\n" },
+        { "open Text", "1:6 unknown module 'Text' -> write import Text first\n" },
+        { "let a = Text.trim 1", "1:9 unknown module 'Text' -> write import Text first\n" },
+        // The loader has reported the import.
+        { "import Gone\nopen Gone\nlet a = Gone.x\nlet b = anything", "" },
+        { "import deploy",
+          "1:8 'deploy' is a script and cannot be imported -> the file of a module has a name "
+          "with a capital first letter, such as Deploy.endo\n" },
+        { "let f () =\n    import Text\n    1",
+          "2:5 'import' cannot be used here -> move it to the top level of the file\n" },
+        { "let f () =\n    type T = { a: i64 }\n    1",
+          "2:5 'type' cannot be used here -> move it to the top level of the file\n" },
+        { "module M =\n    import Text",
+          "2:5 'import' cannot be used here -> move it to the top level of the file\n" },
+    }));
+    CAPTURE(sample.source);
+    CHECK_THAT(errorsIn(sample.source, modules), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: names that are given twice", "[frontend][resolver]")
+{
+    auto const sample = GENERATE(values<Sample>({
+        { "let f x x = 1",
+          "1:9 the name 'x' is given twice -> write another name, or '_' for a value that is "
+          "not needed\n" },
+        { "let f x = 1\nand f y = 2", "2:5 the name 'f' is given twice -> write another name\n" },
+        { "type T = { a: i64; a: i64 }", "1:20 the field 'a' is given twice\n" },
+        { "type T = | A | B | A", "1:20 the case 'A' is given twice\n" },
+        { "type T<'a, 'a> = { x: 'a }", "1:12 the type variable 'a is given twice\n" },
+        { "type T = { a: i64 }\ntype T = { b: i64 }",
+          "2:6 the type 'T' is defined twice -> write another name\n" },
+        { "module M =\n    let a = 1\nmodule M =\n    let b = 1",
+          "3:8 the module 'M' is defined twice -> write another name\n" },
+        { "let f p =\n    match p with\n    | Some x | None -> 1",
+          "3:7 the alternatives of a pattern must give the same names, but not all give 'x' -> write _ in "
+          "place "
+          "of 'x', or a case of its own\n" },
+    }));
+    CAPTURE(sample.source);
+    CHECK_THAT(errorsIn(sample.source), Equals(std::string { sample.expected }));
+}
+
+TEST_CASE("Resolver: what the hints suggest can be written", "[frontend][resolver]")
+{
+    auto const* const source = GENERATE("let n = 1\nlet a = 2\nprintln (n-a)",
+                                        "println (string_of_int 5)",
+                                        "let f x = f x",
+                                        "let f (x: int) = x",
+                                        "let f p =\n    match p with\n    | Some x | None -> 1");
+    auto const result = resolved(source);
+    REQUIRE(!result.diagnostics.empty());
+    for (auto const& diagnostic: result.diagnostics)
+        for (auto const& code: syntax::testing::codeIn(diagnostic.hint))
+            CHECK_THAT(syntax::testing::mistakeInCode(code), Equals(std::string {}));
+}
+
+TEST_CASE("Resolver: a file states its bindings and imports", "[frontend][resolver]")
+{
+    auto const result =
+        resolved("import Other\nimport Text\nimport Other\n"
+                 "let f x = fun y -> y\nlet mut g = fun x -> x\nlet h = (fun x -> x)\n"
+                 "module M =\n    let private v = 1",
+                 { { .name = "Text", .source = Text }, { .name = "Other", .source = "let a = 1" } });
+    CHECK(testing::messages(result.diagnostics).empty());
+    CHECK(result.file.imports == std::vector<std::string> { "Other", "Text" });
+    auto text = std::string {};
+    for (auto const& binding: result.file.bindings)
+        text += std::format("{} {} {} {}; ",
+                            binding.name,
+                            std::to_underlying(binding.kind),
+                            std::to_underlying(binding.visibility),
+                            binding.localCount);
+    CHECK(text == "f 1 0 2; g 0 0 0; h 1 0 1; M.v 0 1 0; ");
+    CHECK(result.file.mainLocalCount == 1);
+
+    auto const interface = interfaceOf(result.file, "This");
+    CHECK(interface.name == "This");
+    CHECK(interface.values.size() == 4);
+    CHECK(interface.values.at("M.v").visibility == syntax::Visibility::Private);
+}
+
+TEST_CASE("Resolver: every program of the corpus", "[frontend][resolver][corpus]")
+{
+    auto const programs = syntax::testing::corpus(ENDO_STRICT_TESTS_DIR);
+    REQUIRE(!programs.empty());
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    for (auto const& program: programs)
+        REQUIRE(files.writeFile("/" + program.name, program.source).has_value());
+    auto source = FileModuleSource { files, {} };
+    for (auto const& program: programs)
+    {
+        if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
+            continue;
+        INFO(program.name);
+        auto const text = messagesOf(program, source);
+        auto const expected = syntax::testing::valuesOf(program, "# expect-error:");
+        if (!std::ranges::contains(ProgramsWithWrongNames, program.name))
+            CHECK_THAT(text, Equals(std::string {}));
+        else
+            for (auto const& error: expected)
+                CHECK_THAT(text, ContainsSubstring(error));
+    }
+}
+
+TEST_CASE("Resolver: the time is in proportion to the size of the file", "[frontend][resolver]")
+{
+    /// A part of a program that repeats, and what stands around that.
+    struct Large
+    {
+        std::string_view start;
+        std::string_view part;
+        std::string_view end = {};
+    };
+
+    auto const large = GENERATE(values<Large>({
+        { "", "let f{0} x =\n    let y = x + 1\n    y * zz{0}\n" },
+        { "", "module M{0} =\n    let a = 1\nopen M{0}\n" },
+        { "let f x =\n", "    let a{0} = x\n    let a = a{0}\n", "    x\n" },
+        { "", "type T{0} = | A{0} | B\n" },
+        { "let f x =\n    match x with\n", "    | {0} -> misspelt\n" },
+    }));
+    auto const timeFor = [&](std::size_t count) {
+        auto const source =
+            std::string { large.start } + repeated(large.part, count) + std::string { large.end };
+        auto const start = std::chrono::steady_clock::now();
+        std::ignore = resolved(source);
+        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+    };
+    CAPTURE(large.part);
+    constexpr auto Count = std::size_t { 5'000 };
+    auto const once = timeFor(Count);
+    // Four times the size should take about four times as long, not sixteen times.
+    CHECK(timeFor(4 * Count) < (8 * once) + 0.5);
+}
