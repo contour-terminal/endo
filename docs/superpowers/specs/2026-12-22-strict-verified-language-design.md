@@ -237,8 +237,9 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
 - Conversions between number types are always explicit. Widening always succeeds; converting a whole
   number to `f32` or `f64` rounds. Narrowing needs a proof, or uses the
   `option`-returning form: `u8 x` and `tryU8 x`. **(call: the names)**
-- `length` returns `i64` and guarantees `result >= 0`. Lists and strings are also shorter than `2^62`, so
-  `length xs + 1` needs no extra bound; growing larger counts as running out of memory. **(call: the
+- `length` is for lists. For strings there are `byte_length`, `codepoint_length` and `grapheme_length`. All
+  four return `i64` and guarantee `result >= 0`. Lists and strings are also shorter than `2^62`, counted in
+  elements and bytes, so `length xs + 1` needs no extra bound; growing larger counts as running out of memory. **(call: the
   upper bound)** This is known for every value the running program has built. For one that appears only
   in a clause or as the argument of a lemma, it must be proven before it can be passed to a function,
   since such a list may be longer than any real one. For the same reason the port may not drop calls

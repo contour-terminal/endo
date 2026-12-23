@@ -17,8 +17,8 @@ namespace endo::typedtree::text
 /// A character read from UTF-8.
 struct Decoded
 {
-    char32_t character; ///< The character.
-    std::size_t length; ///< The number of bytes it takes.
+    char32_t character {}; ///< The character.
+    std::size_t length {}; ///< The number of bytes it takes.
 };
 
 /// Reads the first character of a text.

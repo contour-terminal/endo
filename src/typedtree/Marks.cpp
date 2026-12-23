@@ -30,9 +30,9 @@ namespace
     /// Says that a place needs a mark for certain types of its value.
     struct MarkRule
     {
-        MarkKind mark;
+        MarkKind mark {};
         MarkPlace place;
-        uint8_t types; ///< NumberClass bits.
+        uint8_t types {}; ///< NumberClass bits.
     };
 
     constexpr uint8_t anyOf(std::initializer_list<NumberClass> classes)

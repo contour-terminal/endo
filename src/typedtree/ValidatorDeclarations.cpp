@@ -224,6 +224,8 @@ namespace
                 report(std::format("function '{}' is mutable", binding.name));
             if (!function.captures.empty())
                 report(std::format("function '{}' has captures", binding.name));
+            if (repeatsAClause(function.notChecked))
+                report(std::format("function '{}' lists a clause twice in notChecked", binding.name));
             if (function.group)
                 checkGroup(id, binding.name, *function.group);
 
@@ -269,6 +271,8 @@ namespace
         void checkMain()
         {
             auto const& main = _tree.main();
+            if (repeatsAClause(main.notChecked))
+                report("main lists a clause twice in notChecked");
             for (auto const index: std::views::iota(std::size_t { 0 }, main.statements.size()))
             {
                 auto const statement = main.statements[index];
@@ -302,6 +306,13 @@ namespace
         Tree const& _tree;
     };
 } // namespace
+
+bool repeatsAClause(std::span<ClauseKind const> kinds)
+{
+    auto ordered = std::vector(kinds.begin(), kinds.end());
+    std::ranges::sort(ordered);
+    return std::ranges::adjacent_find(ordered) != ordered.end();
+}
 
 void checkDeclarations(Facts& facts)
 {

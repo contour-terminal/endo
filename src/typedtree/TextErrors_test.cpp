@@ -32,8 +32,8 @@ struct BrokenText
     std::string rule; ///< What is wrong; shown if the test fails.
     std::string text;
     std::string message;
-    uint32_t line;
-    uint32_t column;
+    uint32_t line {};
+    uint32_t column {};
 };
 
 void checkBroken(std::vector<BrokenText> const& cases)
@@ -320,6 +320,20 @@ TEST_CASE("TextErrors.tokens")
             .message = "unknown escape in a string",
             .line = 1,
             .column = 13,
+        },
+        {
+            .rule = "invalid UTF-8 in a comment",
+            .text = "; \xC3\xBC \xFF\n(tree",
+            .message = "invalid UTF-8",
+            .line = 1,
+            .column = 5,
+        },
+        {
+            .rule = "a character cut off at the end of a comment",
+            .text = "(tree ;\xC3\n1",
+            .message = "invalid UTF-8",
+            .line = 1,
+            .column = 8,
         },
         {
             .rule = "an unknown escape",

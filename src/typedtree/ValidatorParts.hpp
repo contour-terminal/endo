@@ -20,6 +20,10 @@ namespace endo::typedtree::validation
 /// @return The types, its own first.
 [[nodiscard]] std::vector<TypeId> typesMentionedBy(Expr const& expr);
 
+/// @param kinds A list of unchecked clauses, in any order.
+/// @return Whether a kind occurs twice in it.
+[[nodiscard]] bool repeatsAClause(std::span<ClauseKind const> kinds);
+
 /// Checks what the other parts rely on: that all ids exist, that numbers of children are right, and that no
 /// node has two parents. The other parts must not run on a tree that has such errors.
 /// @param tree The tree to check.
@@ -40,8 +44,8 @@ void checkNode(Facts& facts, ExprId id, std::span<Generic const> generics);
 /// A local that a pattern binds.
 struct PatternLocal
 {
-    LocalId local; ///< The local.
-    TypeId type;   ///< Its type.
+    LocalId local {}; ///< The local.
+    TypeId type {};   ///< Its type.
 };
 
 /// Checks a pattern and everything in it.

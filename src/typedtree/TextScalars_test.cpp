@@ -19,14 +19,14 @@ namespace
 /// A float and how it is written.
 struct FloatCase
 {
-    double value;
+    double value {};
     FloatWidth width;
     std::string_view text;
 };
 
 /// The largest `f32`, and the smallest ones of both sizes, which need the fewest digits.
-constexpr auto LargestF32 = double { std::numeric_limits<float>::max() };
-constexpr auto SmallestF32 = double { std::numeric_limits<float>::denorm_min() };
+constexpr auto LargestF32 = static_cast<double>(std::numeric_limits<float>::max());
+constexpr auto SmallestF32 = static_cast<double>(std::numeric_limits<float>::denorm_min());
 constexpr auto SmallestF64 = std::numeric_limits<double>::denorm_min();
 
 /// Selects a locale for numbers and restores the one before at the end.
@@ -73,8 +73,8 @@ TEST_CASE("TextScalars.floats")
         { .value = 0.1 + 0.2, .width = FloatWidth::F64, .text = "0.30000000000000004" },
         { .value = 1.7976931348623157e308, .width = FloatWidth::F64, .text = "1.7976931348623157e308" },
         { .value = SmallestF64, .width = FloatWidth::F64, .text = "5e-324" },
-        { .value = double { 0.1F }, .width = FloatWidth::F32, .text = "0.1" },
-        { .value = double { 0.1F }, .width = FloatWidth::F64, .text = "0.10000000149011612" },
+        { .value = static_cast<double>(0.1F), .width = FloatWidth::F32, .text = "0.1" },
+        { .value = static_cast<double>(0.1F), .width = FloatWidth::F64, .text = "0.10000000149011612" },
         { .value = LargestF32, .width = FloatWidth::F32, .text = "3.4028235e38" },
         { .value = SmallestF32, .width = FloatWidth::F32, .text = "1e-45" },
         { .value = std::numeric_limits<double>::infinity(), .width = FloatWidth::F64, .text = "inf" },
@@ -105,7 +105,8 @@ TEST_CASE("TextScalars.floats_with_more_digits_than_needed")
     CHECK(parseFloat("0.0e999", FloatWidth::F64) == 0.0);
     // Just above the middle of 1 and the next f32. Rounded to f64 first, it would be the middle exactly and
     // then become 1.
-    CHECK(parseFloat("1.00000005960464477540", FloatWidth::F32) == double { std::nextafter(1.0F, 2.0F) });
+    CHECK(parseFloat("1.00000005960464477540", FloatWidth::F32)
+          == static_cast<double>(std::nextafter(1.0F, 2.0F)));
 }
 
 TEST_CASE("TextScalars.malformed_floats")

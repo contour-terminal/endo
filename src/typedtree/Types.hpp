@@ -53,10 +53,10 @@ enum class NumberClass : uint8_t
 /// Describes one primitive type.
 struct PrimitiveInfo
 {
-    Primitive primitive;     ///< The type described.
-    std::string_view name;   ///< Its name in the text form.
-    NumberClass numberClass; ///< The kind of number it holds.
-    uint8_t bits;            ///< The size of a fixed-size number, otherwise 0.
+    Primitive primitive {};                        ///< The type described.
+    std::string_view name;                         ///< Its name in the text form.
+    NumberClass numberClass { NumberClass::None }; ///< The kind of number it holds.
+    uint8_t bits {};                               ///< The size of a fixed-size number, otherwise 0.
 };
 
 /// Looks up the description of a primitive type.
@@ -67,44 +67,44 @@ struct PrimitiveInfo
 /// A type without parts.
 struct PrimitiveType
 {
-    Primitive primitive; ///< Which one.
+    Primitive primitive {}; ///< Which one.
     auto operator<=>(PrimitiveType const&) const = default;
 };
 
 /// The n-th generic of the function, value or type declaration the type stands in.
 struct TypeVariable
 {
-    uint32_t index; ///< Counted from 0.
+    uint32_t index {}; ///< Counted from 0.
     auto operator<=>(TypeVariable const&) const = default;
 };
 
 /// A function of one parameter. Functions of several parameters are curried.
 struct FunctionType
 {
-    TypeId parameter; ///< The type of the parameter.
-    TypeId result;    ///< The type of the result, which may be a function again.
+    TypeId parameter {}; ///< The type of the parameter.
+    TypeId result {};    ///< The type of the result, which may be a function again.
     auto operator<=>(FunctionType const&) const = default;
 };
 
 /// A list.
 struct ListType
 {
-    TypeId element; ///< The type of the elements.
+    TypeId element {}; ///< The type of the elements.
     auto operator<=>(ListType const&) const = default;
 };
 
 /// An optional value.
 struct OptionType
 {
-    TypeId value; ///< The type of the content of `Some`.
+    TypeId value {}; ///< The type of the content of `Some`.
     auto operator<=>(OptionType const&) const = default;
 };
 
 /// A value or an error.
 struct ResultType
 {
-    TypeId ok;    ///< The type of the content of `Ok`.
-    TypeId error; ///< The type of the content of `Error`.
+    TypeId ok {};    ///< The type of the content of `Ok`.
+    TypeId error {}; ///< The type of the content of `Error`.
     auto operator<=>(ResultType const&) const = default;
 };
 
@@ -118,21 +118,21 @@ struct TupleType
 /// A mutable reference.
 struct RefType
 {
-    TypeId value; ///< The type of the content.
+    TypeId value {}; ///< The type of the content.
     auto operator<=>(RefType const&) const = default;
 };
 
 /// A value that is computed when first forced.
 struct LazyType
 {
-    TypeId value; ///< The type of the computed value.
+    TypeId value {}; ///< The type of the computed value.
     auto operator<=>(LazyType const&) const = default;
 };
 
 /// A sequence whose elements are computed when asked for.
 struct SeqType
 {
-    TypeId element; ///< The type of the elements.
+    TypeId element {}; ///< The type of the elements.
     auto operator<=>(SeqType const&) const = default;
 };
 

@@ -37,7 +37,7 @@ namespace
     struct Section
     {
         std::string_view name;
-        uint8_t place; ///< Forms with a smaller number stand first.
+        uint8_t place {}; ///< Forms with a smaller number stand first.
         Occurrence occurrence = Occurrence::Any;
     };
 
@@ -82,7 +82,7 @@ namespace
     /// A mark with the number that the text gives it.
     struct NumberedMark
     {
-        uint32_t number;
+        uint32_t number {};
         Mark mark;
         Position position;
     };

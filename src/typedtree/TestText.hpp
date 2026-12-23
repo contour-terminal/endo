@@ -28,10 +28,11 @@ inline std::string readFile(std::string const& path)
     return { std::istreambuf_iterator<char> { file }, std::istreambuf_iterator<char> {} };
 }
 
-inline std::string readGolden(std::string_view name)
-{
-    return readFile(std::string { ENDO_TYPEDTREE_TESTDATA "/" }.append(name).append(".tree"));
-}
+/// Reads one of the trees in testdata/. Defined in Text_test.cpp, so that the header needs no compile
+/// definition of its own.
+/// @param name A name out of GoldenFiles.
+/// @return The bytes of its tree.
+std::string readGolden(std::string_view name);
 
 /// @return A text with every occurrence of something replaced.
 inline std::string replaced(std::string_view text, std::string_view what, std::string_view with)
