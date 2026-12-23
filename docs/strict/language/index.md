@@ -118,7 +118,8 @@ These things look like F#, and are different:
 - `'a'` is a text, like `"a"`. There is no type for a single character.
 - The functions for lists have no module in front: `map`, not `List.map`. There is no `printfn`; use `println` with
   `$"…{value}…"`.
-- An operator is no function: write `fun a b -> a + b` or a [placeholder](functions.md#placeholders), not `(+)`.
+- An operator is no function: write `fun a b -> a + b`, not `(+)`. For one parameter, there is the
+  [placeholder](functions.md#placeholders): `(_ + 1)`.
 - `[1, 2]` is a list of two numbers, not of one pair.
 - In a list, a line break does not take the place of a `;`.
 - `x?` and `x ?| y` take the place of `let!` and of exceptions, see [Error handling](error-handling.md).

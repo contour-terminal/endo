@@ -108,7 +108,8 @@ println (read "7")
 `try … with` looks at the value of its body:
 
 - If the body gives a `result` or `option`, the `try` gives what is inside of `Ok` or `Some`, and passes an `Error`
-  or `None` to the arms. If the body has a `?` in it, it makes no difference whether it ends with `n` or `Ok n`.
+  or `None` to the arms. If the body has a `?` or a command on a line of its own in it, it makes no difference
+  whether it ends with `n` or `Ok n`.
 - A `?` in the body leads to the arms, and does not end the function. The same holds for a
   [command](command-execution.md#failure) that fails on a line of its own.
 - If nothing in the body can fail, that is an error.

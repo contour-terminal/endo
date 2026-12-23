@@ -154,7 +154,8 @@ println (isEven 10)
 A call that is not finished takes space on the stack. `sumTo` still has to add when the inner call returns, so it
 works for some thousand steps only: in a trial for 5,000, but no more for 10,000. Then the program stops with
 `out of stack`, and [no cleanup runs](error-handling.md#when-a-program-stops). If the call is the last thing that
-the function does, as in `isEven`, there is no such limit. For a sum, pass the total on as a parameter:
+the function does, as in `isEven`, there is no such limit. A call inside of `try`, in a block with `let use`, or
+with a `?` behind it is not the last thing. For a sum, pass the total on as a parameter:
 
 <!-- endo-no-check -->
 ```endo

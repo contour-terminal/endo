@@ -80,8 +80,8 @@ or a time](type-system.md#sizes-and-times).
 The escapes are `\"`, `\\`, `\n`, `\t`, `\r`, `\$`, and `\u{…}` with the hexadecimal number of a character. Any
 other `\` is an error. A text can go over several lines, and then has the line breaks in it.
 
-A `$` in front of a letter from A to Z, `_`, a digit, `{` or `(` is an error in `"…"`, because no value is put in:
-see [Texts](type-system.md#texts).
+A `$` in front of a letter from A to Z, `_`, a digit or one of `{ ( * @ # $ ? !` is an error in `"…"`, because no
+value is put in: see [Texts](type-system.md#texts).
 
 ## Names
 

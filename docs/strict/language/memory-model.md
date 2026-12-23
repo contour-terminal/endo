@@ -86,7 +86,8 @@ error: this value must be closed
 ```
 
 - It does not report a file that gets no name: `| Ok _ -> …`, `ignore (File.open …)`, `File.open … ?| other`, or one
-  that is passed directly to a function. Such a file stays open until the program ends.
+  that is passed directly to a function. Such a file stays open until the program ends, unless that function closes
+  it.
 - Do not give back a file that `let use` or an arm closes, since the caller gets a closed one. In `| Ok f -> Ok f`,
   `f` is closed at the end of the arm; give back the result of `File.open` itself. `endo check` does not report this
   yet; a rule for it is coming.
