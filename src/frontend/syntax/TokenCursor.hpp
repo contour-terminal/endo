@@ -146,6 +146,13 @@ struct SyntaxToken
     [[nodiscard]] bool startsStatement() const noexcept;
 };
 
+/// The text between the quotes of a string, as it is written.
+struct RawString
+{
+    std::string text;  ///< The text.
+    SourceRange range; ///< Where it stands, without the quotes.
+};
+
 /// How the source is divided into tokens.
 enum class ReadMode : uint8_t
 {
@@ -217,6 +224,12 @@ class TokenCursor
     /// restart.
     /// @param mode How to read them.
     void reread(ReadMode mode);
+
+    /// Takes a `"…"` in a command of the prompt; the current token is its first quote. A `\` and what follows
+    /// it does not end the string, and neither does a `"` in the `$(…)` in it. The token behind the string is
+    /// read as a word of a command.
+    /// @return The text; nothing if the string is not closed, and then nothing is taken.
+    [[nodiscard]] std::optional<RawString> takeQuoted();
 
     /// Has to be called where a part of a line of the prompt starts, with its first token as the current one.
     /// If the part starts with a path such as `//bin/ls`, which is a comment in an expression, that becomes

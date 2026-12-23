@@ -9,6 +9,7 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/PromptWords.hpp>
 #include <frontend/syntax/StringEscape.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
@@ -487,6 +488,32 @@ void TokenCursor::reread(ReadMode mode)
 {
     readBehind(_previous, mode);
     _current = read();
+}
+
+std::optional<RawString> TokenCursor::takeQuoted()
+{
+    auto const last = std::exchange(_last, predecessorOf(_current));
+    auto const start = endOfLast();
+    _last = last;
+    auto const rest = std::string_view { _text }.substr(start.offset);
+    auto const length = quotedLength(rest);
+    if (!length)
+        return std::nullopt;
+    auto const text = rest.substr(0, *length);
+    auto const end = placeBehind(text, { .line = start.line, .column = start.column });
+    auto quote = predecessorOf(_current);
+    quote.kind = Token::DblQuoteEnd;
+    quote.range = {
+        .line = end.line, .column = end.column, .endLine = end.line, .endColumn = end.column + 1
+    };
+    _previousRange = quote.range;
+    _previousText = "\"";
+    _previous = quote;
+    reread(ReadMode::Command);
+    return RawString {
+        .text = std::string { text },
+        .range = { .line = start.line, .column = start.column, .endLine = end.line, .endColumn = end.column }
+    };
 }
 
 void TokenCursor::startPart()

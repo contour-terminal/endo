@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <ranges>
+#include <string>
 #include <utility>
 
 #include <frontend/syntax/PromptText.hpp>
@@ -35,6 +37,11 @@ std::string_view withoutBlanks(std::string_view text) noexcept
 {
     text.remove_prefix(std::min(text.find_first_not_of(Blanks), text.size()));
     return text;
+}
+
+std::string_view withoutBlanksBehind(std::string_view text) noexcept
+{
+    return text.substr(0, text.find_last_not_of(Blanks) + 1);
 }
 
 bool startsWithBlank(std::string_view text) noexcept
@@ -102,8 +109,48 @@ bool startsWithString(std::string_view text) noexcept
     return text.starts_with('"') || text.starts_with('\'') || text.starts_with("$\"");
 }
 
-std::size_t stringLength(std::string_view text) noexcept
+std::optional<std::size_t> quotedLength(std::string_view text)
 {
+    constexpr auto Substitution = std::string_view { "$(" };
+    // What closes the strings and parentheses that are open.
+    auto closers = std::string { '"' };
+    auto position = std::size_t { 0 };
+    while (position < text.size())
+    {
+        auto const character = text[position];
+        auto const closer = closers.back();
+        if (character == closer)
+        {
+            closers.pop_back();
+            if (closers.empty())
+                return position;
+        }
+        else if (character == '\\' && closer != '\'')
+        {
+            ++position;
+        }
+        else if (closer == '"' && text.substr(position).starts_with(Substitution))
+        {
+            closers += ')';
+            ++position;
+        }
+        else if (closer == ')' && std::string_view { "(\"'" }.contains(character))
+        {
+            closers += character == '(' ? ')' : character;
+        }
+        ++position;
+    }
+    return std::nullopt;
+}
+
+std::size_t stringLength(std::string_view text)
+{
+    if (text.starts_with('"'))
+    {
+        constexpr auto Quotes = std::size_t { 2 };
+        auto const length = quotedLength(text.substr(1));
+        return length ? *length + Quotes : text.size();
+    }
     auto length = std::size_t { text.starts_with('$') ? 2U : 1U };
     auto const quote = text[length - 1];
     while (length < text.size() && text[length] != quote)
@@ -118,15 +165,14 @@ std::string_view partOf(std::string_view text)
         auto const isInWord = position > 0 && !Blanks.contains(text[position - 1]);
         return endsPart(rest) && !(rest.front() == '#' && isInWord);
     });
-    auto const part = text.substr(0, length);
-    return part.substr(0, part.find_last_not_of(Blanks) + 1);
+    return withoutBlanksBehind(text.substr(0, length));
 }
 
 std::string_view stageOf(std::string_view text)
 {
     auto const part = partOf(text);
     auto const stage = part.substr(0, findOutside(part, [](auto rest) { return rest.starts_with('|'); }));
-    return stage.substr(0, stage.find_last_not_of(Blanks) + 1);
+    return withoutBlanksBehind(stage);
 }
 
 std::size_t numberLength(std::string_view text)

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string_view>
 
 #include <frontend/Utf8.hpp>
@@ -18,6 +19,9 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 
 /// @return A text without the blanks at its start.
 [[nodiscard]] std::string_view withoutBlanks(std::string_view text) noexcept;
+
+/// @return A text without the blanks at its end.
+[[nodiscard]] std::string_view withoutBlanksBehind(std::string_view text) noexcept;
 
 /// @return Whether a text starts with a blank or is empty.
 [[nodiscard]] bool startsWithBlank(std::string_view text) noexcept;
@@ -58,7 +62,12 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 
 /// @param text A text that starts with a string.
 /// @return The length of the string, with its quotes; that of the text if it is not closed.
-[[nodiscard]] std::size_t stringLength(std::string_view text) noexcept;
+[[nodiscard]] std::size_t stringLength(std::string_view text);
+
+/// @param text What stands behind the first quote of a `"…"`. It can have several lines.
+/// @return The number of bytes up to the quote that closes it, which is not one behind a `\` or in a `$(…)`;
+///         nothing if there is none.
+[[nodiscard]] std::optional<std::size_t> quotedLength(std::string_view text);
 
 /// Looks for something outside of strings and brackets.
 /// @param text The text to look through.

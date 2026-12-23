@@ -165,6 +165,8 @@ add_library(endo-frontend STATIC
     syntax/PromptStartHints.cpp
     syntax/PromptText.hpp
     syntax/PromptText.cpp
+    syntax/PromptWords.hpp
+    syntax/PromptWords.cpp
     syntax/ShellText.hpp
     syntax/ShellText.cpp
     syntax/StringEscape.hpp
@@ -224,6 +226,7 @@ if(ENDO_TESTING)
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
+        check/PromptCalls_test.cpp
         check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp

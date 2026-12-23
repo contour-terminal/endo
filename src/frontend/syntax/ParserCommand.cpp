@@ -147,8 +147,16 @@ namespace
     }
 } // namespace
 
-/// Reads a command. The current token is the `&`.
+/// Reads a command that is an operand. The current token is the `&`.
 ExprPtr Parser::parseCommand()
+{
+    auto const start = peek().range;
+    auto command = readCommand();
+    return make<Expr>(spanFrom(start), std::move(command));
+}
+
+/// Reads a command. The current token is the `&`.
+CommandExpr Parser::readCommand()
 {
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
@@ -171,14 +179,13 @@ ExprPtr Parser::parseCommand()
         _cursor.setMode(ReadMode::Command);
         take();
     }
-    return parseStages(start, std::move(command), opener);
+    return readStages(std::move(command), opener);
 }
 
 /// Reads the stages of a command, from the current token on.
-/// @param start Where the command starts.
 /// @param command What has been read of it: its variables.
 /// @param opener What stands in front of the first stage, for messages.
-ExprPtr Parser::parseStages(SourceRange const& start, CommandExpr command, std::string_view opener)
+CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
 {
     command.stages.emplace_back(parseProgramStage(opener));
     while (at(Token::Pipe) && !isBoundary(peek()))
@@ -191,7 +198,7 @@ ExprPtr Parser::parseStages(SourceRange const& start, CommandExpr command, std::
             command.stages.emplace_back(parseProgramStage("|"));
     }
     endCommand(command);
-    return make<Expr>(spanFrom(start), std::move(command));
+    return command;
 }
 
 /// Reads the source behind the last token as words of a command again, after a part that is an expression.
@@ -487,6 +494,12 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
     if (at(Token::String))
     {
         part.value = parseSingleQuoted();
+    }
+    else if (at(Token::DblQuoteStart) && _dialect == Dialect::Prompt)
+    {
+        part.value = parseShellQuoted();
+        if (std::holds_alternative<Interpolation>(part.value->node))
+            part.kind = WordPartKind::Interpolated;
     }
     else
     {

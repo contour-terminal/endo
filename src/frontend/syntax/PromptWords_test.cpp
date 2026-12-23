@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,8 +23,9 @@ using endo::frontend::syntax::testing::TestWordScope;
 namespace
 {
 
-constexpr auto Definitions =
-    std::string_view { "let x = 6 ; let y = 2 ; let b = true ; let greet name = name" };
+constexpr auto Definitions = std::string_view {
+    "let x = 6 ; let y = 2 ; let b = true ; let now2 () = 3 ; let xs = [1; 2] ; let greet name = name"
+};
 
 /// A line that has been read, with what was reported.
 struct Read
@@ -41,6 +43,26 @@ struct Read
         messages += formatDiagnostic(diagnostic, text);
     return { .line = std::move(line), .messages = std::move(messages) };
 }
+
+/// @return What print() makes of each part of a line, behind the messages if there are any.
+[[nodiscard]] std::string typed(std::string_view text)
+{
+    auto const [line, messages] = readText(text);
+    auto result = messages;
+    for (auto const& part: line.parts)
+    {
+        CHECK((!messages.empty() || syntax::testing::isSound(part.file)));
+        result += (result.empty() ? "" : " ; ") + print(part.file);
+    }
+    return result;
+}
+
+/// A typed line, and the same in a file.
+struct SameCase
+{
+    std::string_view typed;
+    std::string_view inFile;
+};
 
 /// Appends a word as it is written, without its quotes.
 void addWord(std::vector<std::string>& words, CommandArgument const& argument)
@@ -205,4 +227,197 @@ TEST_CASE("PromptWords: files keep their comments", "[frontend][prompt][calls]")
     CHECK(outcome("& echo a // b") == outcome("& echo a"));
     CHECK(outcome("& echo a (*b*) c") == outcome("& echo a c"));
     CHECK(outcome("& echo a (* b *)") == outcome("& echo a"));
+}
+
+TEST_CASE("PromptWords: odd characters reach the program as they are written", "[frontend][prompt][calls]")
+{
+    CHECK(wordsOf("git show HEAD~1:a.cpp") == Words { "git", "show", "HEAD~1:a.cpp" });
+    CHECK(wordsOf("git stash drop stash@{0}") == Words { "git", "stash", "drop", "stash@{0}" });
+    CHECK(wordsOf("chmod +x f") == Words { "chmod", "+x", "f" });
+    CHECK(wordsOf("dd if=a of=b") == Words { "dd", "if=a", "of=b" });
+    CHECK(wordsOf("kill %1") == Words { "kill", "%1" });
+    CHECK(wordsOf("grep -v '^#' f") == Words { "grep", "-v", "^#", "f" });
+    CHECK(wordsOf("echo http://a/b") == Words { "echo", "http://a/b" });
+}
+
+TEST_CASE("PromptWords: a backslash in double quotes", "[frontend][prompt][calls]")
+{
+    CHECK(wordsOf(R"(echo "a\nb")") == Words { "echo", R"(a\nb)" });
+    CHECK(wordsOf(R"(grep "\.c" f)") == Words { "grep", R"(\.c)", "f" });
+    CHECK(wordsOf(R"(& grep "\.c" f)") == Words { "grep", R"(\.c)", "f" });
+    CHECK(wordsOf(R"(echo "a\"b" c)") == Words { "echo", R"(a"b)", "c" });
+    CHECK(wordsOf(R"(echo "a\\b" c)") == Words { "echo", R"(a\b)", "c" });
+    CHECK(wordsOf(R"(echo "\\" c)") == Words { "echo", "\\", "c" });
+    CHECK(wordsOf(R"(echo "\$HOME \`")") == Words { "echo", "$HOME `" });
+    CHECK(wordsOf(R"(echo "\u{41}")") == Words { "echo", R"(\u{41})" });
+    CHECK(wordsOf("echo \"a\\\nb\"") == Words { "echo", "ab" });
+    CHECK(wordsOf("echo \"a\nb\" c\necho d") == Words { "echo", "a\nb", "c", ";", "echo", "d" });
+    CHECK(wordsOf(R"(echo "")") == Words { "echo", "" });
+    CHECK(wordsOf(R"(echo "a"b'c'"d" > "e f")") == Words { "echo", "abcd", "e f" });
+    CHECK(wordsOf(R"("/opt/my app/run" --all)") == Words { "/opt/my app/run", "--all" });
+    CHECK(wordsOf(R"(echo "# (* // ; | {a,b} *" b)") == Words { "echo", "# (* // ; | {a,b} *", "b" });
+    CHECK(wordsOf(R"(echo "a";echo "b"|cat)") == Words { "echo", "a", ";", "echo", "b", "|", "cat" });
+    CHECK(wordsOf(R"(grep "a$" f)") == Words { "grep", "a$", "f" });
+    CHECK(wordsOf(R"(echo "5 $ {a}")") == Words { "echo", "5 $ {a}" });
+    CHECK(wordsOf("echo \"\xc3\xa4\" b") == Words { "echo", "\xc3\xa4", "b" });
+    CHECK_THAT(readText("echo \"a\xff\"").messages, ContainsSubstring("not valid UTF-8"));
+}
+
+TEST_CASE("PromptWords: where a string in a command stands", "[frontend][prompt][calls]")
+{
+    auto const read = readText("echo \"\xc3\xa4\nb\" c");
+    REQUIRE(read.line.parts.size() == 1);
+    auto const& command =
+        std::get<CommandExpr>(std::get<ExprStmt>(read.line.parts[0].file.statements.at(0)->node).expr->node);
+    auto const& arguments = std::get<ProgramStage>(command.stages.at(0)).arguments;
+    REQUIRE(arguments.size() == 2);
+    CHECK(arguments[0].range == SourceRange { .line = 1, .column = 6, .endLine = 2, .endColumn = 3 });
+    CHECK(arguments[0].parts.at(0).value->range == arguments[0].range);
+    CHECK(arguments[1].range == SourceRange { .line = 2, .column = 4, .endLine = 2, .endColumn = 5 });
+}
+
+TEST_CASE("PromptWords: a string in a command that is not closed", "[frontend][prompt][calls]")
+{
+    for (auto const* const text:
+         { "echo \"a", R"(echo "a\")", "echo \"a\nb", R"x(echo "$(cat "a")x", R"x(echo "$(cat ")")x" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK(read.line.isIncomplete);
+        CHECK_THAT(read.messages, ContainsSubstring("not closed"));
+    }
+}
+
+TEST_CASE("PromptWords: what a string cannot replace yet is an error", "[frontend][prompt][calls]")
+{
+    for (auto const* const text: { R"(echo "$HOME")",
+                                   R"(echo "${HOME}")",
+                                   R"(echo "$?")",
+                                   R"(echo "$1")",
+                                   R"x(echo "$(git log "a b")")x",
+                                   R"(echo "`date`")" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK_FALSE(read.line.isIncomplete);
+        CHECK_THAT(read.messages, ContainsSubstring("in a string is not supported yet"));
+    }
+    CHECK(readText("echo a | \"$(b \"c; d\")\"; echo e").line.parts.size() == 1);
+}
+
+TEST_CASE("PromptWords: calls that nothing marks", "[frontend][prompt][calls]")
+{
+    constexpr auto Cases = std::to_array<SameCase>({
+        { .typed = "now2", .inFile = "now2 ()" },
+        { .typed = "now2 # a", .inFile = "now2 ()" },
+        { .typed = "now2 |> println", .inFile = "now2 () |> println" },
+        { .typed = "now2\n|> println", .inFile = "now2 () |> println" },
+        { .typed = "cat a |> length", .inFile = "(& cat a)? |> length" },
+        { .typed = "cat a\n  |> length", .inFile = "(& cat a)? |> length" },
+        { .typed = "cat a |>\nlength", .inFile = "(& cat a)? |> length" },
+        { .typed = "cat a | sort |> lines |> length", .inFile = "(& cat a | sort)? |> lines |> length" },
+        { .typed = "cat a | (length) |> println", .inFile = "(& cat a | (length))? |> println" },
+        { .typed = "& cat a |> length", .inFile = "(& cat a)? |> length" },
+        { .typed = "& { A = \"1\" } cat a |> length", .inFile = "(& { A = \"1\" } cat a)? |> length" },
+        { .typed = "cat a |> length > 3 && x > 3", .inFile = "(& cat a)? |> length > 3 && x > 3" },
+        { .typed = "cat a |> lines |> map _.size", .inFile = "(& cat a)? |> lines |> map _.size" },
+        { .typed = "cat \"a\" |> greet x", .inFile = "(& cat \"a\")? |> greet x" },
+        { .typed = "ls", .inFile = "ls \".\"" },
+        { .typed = "ls //", .inFile = "ls \"//\"" },
+        { .typed = "ls # a", .inFile = "ls \".\"" },
+        { .typed = "ls src", .inFile = "ls \"src\"" },
+        { .typed = "ls 'my dir'", .inFile = "ls \"my dir\"" },
+        { .typed = "ls \"a*b\"", .inFile = "ls \"a*b\"" },
+        { .typed = "ls (greet \"a\")", .inFile = "ls (greet \"a\")" },
+        { .typed = "ls $\"a{x}\"", .inFile = "ls $\"a{x}\"" },
+        { .typed = "ls //server/share", .inFile = "ls \"//server/share\"" },
+        { .typed = "ps", .inFile = "ps ()" },
+        { .typed = "ls |> length", .inFile = "(ls \".\")? |> length" },
+        { .typed = "ls src |> length", .inFile = "(ls \"src\")? |> length" },
+        { .typed = "ls\n|> length", .inFile = "(ls \".\")? |> length" },
+        { .typed = "ps |> length", .inFile = "ps () |> length" },
+        { .typed = "ls src test", .inFile = "& ls src test" },
+        { .typed = "ls | cat |> length", .inFile = "(& ls | cat)? |> length" },
+        { .typed = "ls\"a\"", .inFile = "& ls\"a\"" },
+        { .typed = "& ls", .inFile = "& ls" },
+    });
+    for (auto const& [line, inFile]: Cases)
+    {
+        CAPTURE(line);
+        CHECK(typed(line) == outcome(inFile));
+    }
+}
+
+TEST_CASE("PromptWords: calls and commands divide a line", "[frontend][prompt][calls]")
+{
+    CHECK(typed("now2 && echo a") == outcome("now2 ()") + " ; " + outcome("& echo a"));
+    CHECK(typed("x > 3 && now2") == outcome("x > 3") + " ; " + outcome("now2 ()"));
+    CHECK(typed("make && now2 || now2")
+          == outcome("& make") + " ; " + outcome("now2 ()") + " ; " + outcome("now2 ()"));
+    CHECK(typed("ls && x") == outcome("ls \".\"") + " ; " + outcome("x"));
+    CHECK(typed("ls |> length; echo a") == outcome("(ls \".\")? |> length") + " ; " + outcome("& echo a"));
+    CHECK(typed("cat a |> length && echo a")
+          == outcome("(& cat a)? |> length") + " ; " + outcome("& echo a"));
+    CHECK(typed("make && cat a |> length > 3 && b || now2")
+          == outcome("& make") + " ; " + outcome("(& cat a)? |> length > 3") + " ; " + outcome("b") + " ; "
+                 + outcome("now2 ()"));
+    CHECK(readText("cat a |>").line.isIncomplete);
+    CHECK(readText("ls |>").line.isIncomplete);
+}
+
+TEST_CASE("PromptWords: in bodies and brackets, '|>' is that of files", "[frontend][prompt][calls]")
+{
+    for (auto const* const text: { "let f () = & cat a |> length", "(& cat a |> length)" })
+    {
+        CAPTURE(text);
+        CHECK(typed(text) == outcome(text));
+    }
+}
+
+TEST_CASE("PromptWords: 'ls' with a home directory", "[frontend][prompt][calls]")
+{
+    CHECK_THAT(typed("ls ~/x"), ContainsSubstring("Command.home"));
+    CHECK_THAT(typed("ls ~/x"), ContainsSubstring("/x"));
+    CHECK_THAT(typed("ls ~ada |> length"), ContainsSubstring("\"ada\""));
+    CHECK(typed("ls '~'") == outcome("ls \"~\""));
+    CHECK(typed("ls ~\"a\"") == typed("ls ~'a'"));
+}
+
+TEST_CASE("PromptWords: 'ls' in front of '|>' takes one folder", "[frontend][prompt][calls]")
+{
+    for (auto const* const text:
+         { "ls a b |> length", "ls *.c |> length", "ls > f |> length", "ls ...xs |> length" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK_THAT(read.messages, ContainsSubstring("takes one folder"));
+        CHECK_THAT(read.messages, ContainsSubstring("(& ls "));
+    }
+}
+
+TEST_CASE("PromptWords: a list as the value of a name", "[frontend][prompt][calls]")
+{
+    struct Case
+    {
+        std::string_view text;
+        std::string_view hint;
+    };
+
+    for (auto const& [text, hint]: std::to_array<Case>({
+             { .text = "let files = ls", .hint = "let files = (ls \".\")?" },
+             { .text = "let files = ls; echo a", .hint = "let files = (ls \".\")?" },
+             { .text = "let files = ls src", .hint = "let files = (ls \"src\")?" },
+             { .text = "let files = ls 'my dir'", .hint = "let files = (ls 'my dir')?" },
+             { .text = "let p = ps", .hint = "let p = (ps ())" },
+             { .text = "let n = ls |> length", .hint = "let n = (ls \".\")? |> length" },
+             { .text = "let n = ps |> length", .hint = "let n = (ps ()) |> length" },
+             { .text = "let files = ls ~/x", .hint = "let files = (ls folder)?" },
+             { .text = "let n = cat a.txt |> length", .hint = "let n = (& cat a.txt)? |> length" },
+         }))
+    {
+        CAPTURE(text);
+        CHECK_THAT(readText(text).messages, ContainsSubstring("write " + std::string { hint }));
+    }
+    CHECK(readText("let files = (ls \"src\")?").messages.empty());
+    CHECK(readText("let p = (ps ())").messages.empty());
 }

@@ -258,9 +258,20 @@ ExprPtr Parser::parseOperators(Precedence loosest)
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
     auto const placeholders = _placeholders.count;
-    auto stage = PlaceholderBinder::Parentheses;
+    return parseOperatorsBehind(start, placeholders, parsePrefix(), loosest);
+}
 
-    auto left = parsePrefix();
+/// Reads operators and their right operands behind an operand that has been read.
+/// @param start Where that operand starts.
+/// @param placeholders The number of `_` in front of it.
+/// @param left The operand.
+/// @param loosest The weakest operator to take.
+ExprPtr Parser::parseOperatorsBehind(SourceRange const& start,
+                                     uint32_t placeholders,
+                                     ExprPtr left,
+                                     Precedence loosest)
+{
+    auto stage = PlaceholderBinder::Parentheses;
     auto const* info = operatorHere();
     while (info != nullptr && info->precedence >= loosest)
     {

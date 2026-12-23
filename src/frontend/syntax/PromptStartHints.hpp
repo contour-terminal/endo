@@ -69,11 +69,12 @@ struct ListCommand
     std::string_view name; ///< The name.
     std::string_view call; ///< The function, called without a choice of the user.
     bool takesFolder {};   ///< Whether the function has the first argument of the command, too.
+    bool canFail {};       ///< Whether it gives a `result`.
 };
 
 inline constexpr auto ListCommands = std::to_array<ListCommand>({
-    { .name = "ls", .call = "(ls \".\")?", .takesFolder = true },
-    { .name = "ps", .call = "ps ()", .takesFolder = false },
+    { .name = "ls", .call = "(ls \".\")?", .takesFolder = true, .canFail = true },
+    { .name = "ps", .call = "ps ()", .takesFolder = false, .canFail = false },
 });
 
 /// @return How to write each reading of `a/b`: the division and the path.

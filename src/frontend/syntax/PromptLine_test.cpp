@@ -447,9 +447,7 @@ TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
         "is only available at the prompt",
         "is not available in files",
         "is not replaced in this string",
-        "is no escape",
         "does not change what follows it",
-        "but found '|>'",
     });
     return std::ranges::any_of(Later, [&](auto const part) { return message.contains(part); });
 }

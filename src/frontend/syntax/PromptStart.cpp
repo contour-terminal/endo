@@ -307,7 +307,8 @@ namespace
     {
         auto const next = withoutBlanks(behindName(start));
         return isUserFunction(start) && start.meaning.kind == WordKind::UnitFunction
-               && (endsPart(next) || next.starts_with("|>") || next.starts_with('&'));
+               && (endsPart(next) || startsLineComment(next) || next.starts_with("|>")
+                   || next.starts_with('&'));
     }
 
     [[nodiscard]] bool isVariadicCall(Start const& start)
@@ -352,19 +353,26 @@ namespace
                && isCapitalized(start.name) && behindName(start).starts_with('.');
     }
 
+    /// @return The list command that a part starts with, or null. `ls"a"` is another word.
+    [[nodiscard]] ListCommand const* listCommandOf(Start const& start) noexcept
+    {
+        auto const behind = start.text.substr(start.word.size());
+        auto const isTouched = !behind.empty() && std::string_view { "\"'(" }.contains(behind.front());
+        return isTouched ? nullptr : findRow(ListCommands, start.word, &ListCommand::name);
+    }
+
     /// `ls |> …`
     [[nodiscard]] bool isStructuredList(Start const& start)
     {
         auto const behind = partOf(start.text).substr(stageOf(start.text).size());
-        return findRow(ListCommands, start.word, &ListCommand::name) != nullptr
-               && withoutBlanks(behind).starts_with("|>");
+        return listCommandOf(start) != nullptr && withoutBlanks(behind).starts_with("|>");
     }
 
     /// `ls`, `ls src` or `ps` alone. With an option they are the programs of the system; with a redirect, a
     /// pipe or several operands `ls` gives one name for each line.
     [[nodiscard]] bool isListAlone(Start const& start)
     {
-        auto const* const row = findRow(ListCommands, start.word, &ListCommand::name);
+        auto const* const row = listCommandOf(start);
         auto const part = partOf(start.text);
         if (row == nullptr || findOutside(part, [](auto rest) {
                                   return std::string_view { "|<>&" }.contains(rest.front());

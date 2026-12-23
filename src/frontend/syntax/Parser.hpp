@@ -19,6 +19,7 @@
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/PromptStart.hpp>
+#include <frontend/syntax/PromptWords.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <frontend/syntax/WordScope.hpp>
@@ -625,6 +626,12 @@ class Parser
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
+    [[nodiscard]] Item parseUnitCall();
+    [[nodiscard]] Item parseStructuredList();
+    [[nodiscard]] CommandExpr readBareCommand();
+    [[nodiscard]] ExprPtr makeResultValue(SourceRange const& range, ExprPtr expr);
+    [[nodiscard]] ExprPtr makeText(CommandArgument argument);
+    [[nodiscard]] ExprPtr parseBehindValue(SourceRange const& start, ExprPtr value);
     [[nodiscard]] std::string startingText(SourceRange const& place) const;
     [[nodiscard]] bool dividesLine();
     [[nodiscard]] bool endsPartOfLine();
@@ -633,10 +640,18 @@ class Parser
     void checkCommandAsValue(Opening const& opening, SourceRange const& name);
 
     // }}}
+    // {{{ Words of the prompt (PromptWords.cpp)
+
+    [[nodiscard]] static std::span<ExpansionRule const> expansionRules() noexcept;
+    [[nodiscard]] ExprPtr expandText(RawString const& raw, ExpansionPlace place);
+    [[nodiscard]] ExprPtr parseShellQuoted();
+
+    // }}}
     // {{{ Commands (ParserCommand.cpp)
 
     [[nodiscard]] ExprPtr parseCommand();
-    [[nodiscard]] ExprPtr parseStages(SourceRange const& start, CommandExpr command, std::string_view opener);
+    [[nodiscard]] CommandExpr readCommand();
+    [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
@@ -670,6 +685,10 @@ class Parser
     [[nodiscard]] ExprPtr parseExpr() { return parseOperators(Precedence::Assign); }
 
     [[nodiscard]] ExprPtr parseOperators(Precedence loosest);
+    [[nodiscard]] ExprPtr parseOperatorsBehind(SourceRange const& start,
+                                               uint32_t placeholders,
+                                               ExprPtr left,
+                                               Precedence loosest);
     [[nodiscard]] ExprPtr parseHead(HeadRule const& rule, Opening const& opening);
     [[nodiscard]] ExprPtr parseGuard();
     [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;
@@ -743,6 +762,7 @@ class Parser
     Diagnostics& _diagnostics;
     Dialect _dialect;                          ///< Whose rules the source follows.
     WordScope const* _scope;                   ///< At the prompt, the names in scope.
+    Division _valueDivision = Division::Never; ///< Which `&&` and `||` end the current part if it is a value.
     NameChange _nameChange = NameChange::None; ///< Whether the current part can change them.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
