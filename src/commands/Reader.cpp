@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <utility>
 
@@ -23,23 +24,27 @@ namespace
                                                                    std::size_t size,
                                                                    std::function<bool()> const& stop)
     {
-        auto state = platform::waitForInput(input, StopInterval);
-        while (state == platform::InputState::Waiting)
+        while (true)
         {
+            auto const state = platform::waitForInput(input, StopInterval);
+            if (state == platform::InputState::Failed)
+                return std::unexpected(ReadError::Failed);
+            if (state == platform::InputState::Ready)
+            {
+                errno = 0;
+                auto const count = core::platform::platformRead(input, into, size);
+                // A job that stopped because it read in the background tries again once it goes on.
+                if (count < 0 && errno != EINTR)
+                    return std::unexpected(ReadError::Failed);
+                // On Windows, Ctrl-C ends a read from the terminal as if the input had ended.
+                if (count > 0 || (count == 0 && !stop()))
+                    return static_cast<std::size_t>(count);
+                if (count == 0)
+                    return std::unexpected(ReadError::Stopped);
+            }
             if (stop())
                 return std::unexpected(ReadError::Stopped);
-            state = platform::waitForInput(input, StopInterval);
         }
-        if (state == platform::InputState::Failed)
-            return std::unexpected(ReadError::Failed);
-
-        auto const count = core::platform::platformRead(input, into, size);
-        if (count < 0)
-            return std::unexpected(ReadError::Failed);
-        // On Windows, Ctrl-C ends a read from the terminal as if the input had ended.
-        if (count == 0 && stop())
-            return std::unexpected(ReadError::Stopped);
-        return static_cast<std::size_t>(count);
     }
 } // namespace
 
