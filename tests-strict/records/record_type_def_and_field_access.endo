@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Basic record type definition, creation, and field access
+# expect: 10
+# mode: check
+
+uses console
+
+type Point = { x: i64; y: i64 }
+
+let p = { x = 10; y = 20 }
+
+print p.x
