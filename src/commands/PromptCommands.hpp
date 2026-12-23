@@ -54,9 +54,8 @@ class PromptCommands
     virtual void setUserVariable(std::string_view name, std::string_view value) = 0;
 };
 
-/// @return The commands that runPromptCommand() knows, sorted by name, for help and completion. Their `run`
-/// is
-///         null.
+/// @return The commands that runPromptCommand() knows, sorted by name, for help and completion. None has a
+///         `run`.
 [[nodiscard]] std::span<CommandDescription const> promptCommandTable() noexcept;
 
 /// @param name The name of a built-in command.
