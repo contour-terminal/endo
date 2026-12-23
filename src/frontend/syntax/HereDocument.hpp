@@ -50,8 +50,8 @@ struct HereDelimiter
                                                                                      TabHandling tabs);
 
 /// What stands for a line of a here-document that belongs to a command in front of the part that is read, see
-/// sourceFrom(). It is a comment, so it is passed over where no here-document takes it, and hardly a line of a
-/// source is it.
+/// sourceFrom(). It is a comment, so it is passed over where no here-document takes it, and hardly a line of
+/// a source is it.
 inline constexpr auto TakenLine = std::string_view { "#<<taken>>" };
 
 /// Replaces the lines of here-documents whose operators stand in front of a place by TakenLine, where these
@@ -65,6 +65,17 @@ inline constexpr auto TakenLine = std::string_view { "#<<taken>>" };
                                            std::string_view read,
                                            uint32_t line,
                                            std::size_t offset);
+
+/// A line of a source.
+struct SourceLine
+{
+    uint32_t number = 1;   ///< Counted from 1.
+    std::string_view text; ///< What stands in it.
+};
+
+/// @param source A typed input.
+/// @return Its last line that is no line of a here-document.
+[[nodiscard]] SourceLine lastLineOfCode(std::string_view source);
 
 /// The delimiters of the here-documents that a line starts, to pass over their lines before the line is
 /// read.

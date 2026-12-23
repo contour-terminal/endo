@@ -9,6 +9,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
+#include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
 
@@ -317,6 +318,24 @@ TEST_CASE("A part that is read on its own passes the texts of the parts in front
         CHECK(second.messages.empty());
         CHECK(second.line.parts.size() == first.line.parts.size() - 1);
     }
+}
+
+TEST_CASE("A here-document does not end the block that its command stands in", "[frontend][prompt][here]")
+{
+    auto const goesOn = [](std::string_view text) {
+        auto const input = typedInput(text);
+        CAPTURE(text, input.messages);
+        REQUIRE(input.messages.empty());
+        REQUIRE_FALSE(input.line.parts.empty());
+        return canGoOn(text, input.line.parts.back());
+    };
+    CHECK(goesOn("if 1 < 2 then\n  & cat <<EOF\nelse\ndone\nEOF"));
+    CHECK(goesOn("let f () =\n  & cat <<EOF\nx\nEOF"));
+    CHECK(goesOn("for x in [1] do\n  & cat <<-EOF\n\tx\n\tEOF"));
+    CHECK_FALSE(goesOn("if 1 < 2 then & cat <<EOF\n  x\nEOF"));
+    CHECK_FALSE(goesOn("cat <<EOF\n  x\nEOF"));
+    // An empty line below the text ends the block, as everywhere.
+    CHECK_FALSE(goesOn("let f () =\n  & cat <<EOF\nx\nEOF\n"));
 }
 
 TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")

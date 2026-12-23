@@ -3,6 +3,7 @@
 #include <format>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -41,57 +42,106 @@ std::optional<std::pair<HereDelimiter, std::size_t>> readHereDelimiter(std::stri
     };
 }
 
+namespace
+{
+    [[nodiscard]] std::vector<std::string_view> linesOf(std::string_view text)
+    {
+        auto result = std::vector<std::string_view> {};
+        for (auto const part: text | std::views::split('\n'))
+            result.emplace_back(part);
+        return result;
+    }
+
+    [[nodiscard]] std::string_view withoutReturn(std::string_view line) noexcept
+    {
+        return line.substr(0, line.size() - (line.ends_with('\r') ? 1 : 0));
+    }
+
+    /// @return The index of the line behind the one with the end word of a here-document whose text starts in
+    ///         the line `body`; the number of lines if the word does not come.
+    [[nodiscard]] std::size_t lineBehindHereText(std::span<std::string_view const> lines,
+                                                 std::size_t body,
+                                                 HereDelimiter const& delimiter)
+    {
+        for (auto const index: std::views::iota(std::min(body, lines.size()), lines.size()))
+        {
+            auto text = withoutReturn(lines[index]);
+            if (delimiter.tabs == TabHandling::Remove)
+                text.remove_prefix(std::min(text.find_first_not_of('\t'), text.size()));
+            auto const isJoined = delimiter.expansion == HereExpansion::Expanded && index > body
+                                  && joinsNextLine(withoutReturn(lines[index - 1]));
+            if (!isJoined && text == delimiter.text)
+                return index + 1;
+        }
+        return lines.size();
+    }
+
+    /// A line of code, which goes on behind each `\`.
+    struct LogicalLine
+    {
+        std::string text;    ///< The lines without the `\`.
+        std::size_t next {}; ///< The index of the line behind it.
+    };
+
+    /// @return The line of code that starts in the line `first`.
+    [[nodiscard]] LogicalLine logicalLineAt(std::span<std::string_view const> lines, std::size_t first)
+    {
+        auto result = LogicalLine { .text = std::string { withoutReturn(lines[first]) }, .next = first + 1 };
+        while (result.next < lines.size() && isContinuedBelow(result.text))
+        {
+            result.text.pop_back();
+            result.text += withoutReturn(lines[result.next]);
+            ++result.next;
+        }
+        return result;
+    }
+} // namespace
+
+SourceLine lastLineOfCode(std::string_view source)
+{
+    auto const lines = linesOf(source);
+    auto last = std::size_t { 0 };
+    auto next = std::size_t { 0 };
+    while (next < lines.size())
+    {
+        auto const logical = logicalLineAt(lines, next);
+        last = logical.next - 1;
+        next = logical.next;
+        for (auto const& delimiter: hereDelimitersIn(logical.text))
+            next = lineBehindHereText(lines, next, delimiter);
+    }
+    return { .number = static_cast<uint32_t>(last + 1), .text = lines.empty() ? source : lines[last] };
+}
+
 std::string withoutHereTexts(std::string_view source,
                              std::string_view read,
                              uint32_t line,
                              std::size_t offset)
 {
-    auto const linesOf = [](std::string_view text) {
-        auto result = std::vector<std::string_view> {};
-        for (auto const part: text | std::views::split('\n'))
-            result.emplace_back(part);
-        return result;
-    };
     auto const lines = linesOf(source);
     auto const readLines = linesOf(read);
-    auto const withoutReturn = [](std::string_view text) {
-        return text.substr(0, text.size() - (text.ends_with('\r') ? 1 : 0));
-    };
     auto isTaken = std::vector<bool>(lines.size());
     auto next = std::size_t { 0 };
     auto start = std::size_t { 0 }; // of the line `next`, in bytes
+    auto const advanceTo = [&](std::size_t index) {
+        for (; next < index; ++next)
+            start += lines[next].size() + 1;
+    };
     while (next < lines.size() && next < line)
     {
-        // The line of an operator goes on behind each `\`.
         auto const first = start;
-        auto logical = std::string {};
-        do
-        {
-            if (!logical.empty())
-                logical.pop_back();
-            logical += withoutReturn(lines[next]);
-            start += lines[next].size() + 1;
-            ++next;
-        } while (next < lines.size() && isContinuedBelow(logical));
+        auto const logical = logicalLineAt(lines, next);
+        advanceTo(logical.next);
         // Of the line with the place, only what stands in front of it counts.
-        auto const isLast = next >= line;
-        auto const front = isLast ? source.substr(first, offset - first) : std::string_view { logical };
+        auto const front =
+            next >= line ? source.substr(first, offset - first) : std::string_view { logical.text };
         for (auto const& delimiter: hereDelimitersIn(front))
         {
-            auto const body = next;
-            auto isEnd = false;
-            while (next < lines.size() && !isEnd)
-            {
-                auto text = withoutReturn(lines[next]);
-                if (delimiter.tabs == TabHandling::Remove)
-                    text.remove_prefix(std::min(text.find_first_not_of('\t'), text.size()));
-                auto const isJoined = delimiter.expansion == HereExpansion::Expanded && next > body
-                                      && joinsNextLine(withoutReturn(lines[next - 1]));
-                isEnd = !isJoined && text == delimiter.text;
-                isTaken[next] = next >= line;
-                start += lines[next].size() + 1;
-                ++next;
-            }
+            auto const end = lineBehindHereText(lines, next, delimiter);
+            for (auto const index:
+                 std::views::iota(std::max<std::size_t>(next, line), std::max<std::size_t>(end, line)))
+                isTaken[index] = true;
+            advanceTo(end);
         }
     }
     auto result = std::string {};

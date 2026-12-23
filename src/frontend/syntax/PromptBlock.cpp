@@ -5,6 +5,7 @@
 #include <iterator>
 #include <ranges>
 
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -81,10 +82,10 @@ BlockWord const* findBlockWord(std::string_view line) noexcept
 
 bool canGoOn(std::string_view source, LinePart const& last)
 {
-    auto const lineCount = static_cast<uint32_t>(std::ranges::count(source, '\n')) + 1;
-    if (!last.blockColumn || lineCount == last.range.line)
+    // The lines of a here-document say nothing about the block that their command stands in.
+    auto const [number, line] = lastLineOfCode(source);
+    if (!last.blockColumn || number == last.range.line)
         return false;
-    auto const line = lineAt(source, lineCount);
     if (withoutBlanks(line).empty())
         return false;
     if (widthOfIndentation(line) >= *last.blockColumn)
