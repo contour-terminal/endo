@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <shell/engine/PromptLineReader.hpp>
 #include <shell/engine/StrictLineLanguage.hpp>
+
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Resolver.hpp>
+#include <frontend/prompt/Prompt.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
 #include <ide/TestAnalysis.hpp>
@@ -520,4 +528,39 @@ TEST_CASE("StrictLineLanguage: what the mouse is on", "[strict-line]")
     REQUIRE(text);
     CHECK(text->contains("abc: i64"));
     CHECK_FALSE(prompt.language.describe("# abc", { .line = 0, .character = 3 }));
+}
+
+TEST_CASE("StrictLineLanguage: names, fields and modules with the real front end", "[strict-line]")
+{
+    auto const& catalogue = frontend::Catalogue::builtIn();
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    auto const directory = core::platform::testing::TestWorkingDirectory { "/" };
+    auto frontEnd = frontend::PromptFrontEnd { catalogue, files, {} };
+    auto reader = PromptLineReader { frontEnd, catalogue, files, {}, directory };
+    auto words = TestWords {};
+    auto language = StrictLineLanguage { reader, catalogue, words };
+
+    for (auto const* const earlier: { "type Person = { alpha: i64 }", "let person = { alpha = 1 }" })
+    {
+        CAPTURE(earlier);
+        auto input = frontEnd.readLine(earlier, "/");
+        auto const part = input.next(frontend::PartEnd::Succeeded, "/");
+        REQUIRE((part && *part));
+        auto counted = std::vector<typedtree::BindingId> {};
+        for (auto const index:
+             std::views::iota(uint32_t { 0 }, static_cast<uint32_t>((*part)->tree.bindings().size())))
+            counted.push_back(typedtree::BindingId { index });
+        std::ignore = frontEnd.finished((*part)->session, std::move(counted), frontend::PartEnd::Succeeded);
+    }
+
+    for (auto const& [line, name]: { std::pair { "pers", "person" },
+                                     std::pair { "println pers", "person" },
+                                     std::pair { "let z = person.al", "alpha" },
+                                     std::pair { "person.al", "alpha" },
+                                     std::pair { "let z = File.exi", "exists" } })
+    {
+        CAPTURE(line);
+        auto const text = std::string_view { line };
+        CHECK(std::ranges::contains(language.complete(text, text.size()), name, &CompletionItem::text));
+    }
 }
