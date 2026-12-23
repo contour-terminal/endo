@@ -58,7 +58,7 @@ namespace
     /// @return What users read about @p trap.
     std::string describeTrap(api::Trap const& trap)
     {
-        auto const* const row = std::ranges::find(TrapTexts, trap.code, &TrapText::code);
+        auto const row = std::ranges::find(TrapTexts, trap.code, &TrapText::code);
         return row != TrapTexts.end() ? std::string { row->text } : api::specMessage(trap);
     }
 

@@ -50,7 +50,7 @@ namespace
 
     Represented ofPrimitive(ModuleContext& module, Primitive primitive)
     {
-        auto const* const row = std::ranges::find(PrimitiveRows, primitive, &PrimitiveRow::primitive);
+        auto const row = std::ranges::find(PrimitiveRows, primitive, &PrimitiveRow::primitive);
         if (row == PrimitiveRows.end())
             return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
         return Representation {

@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
@@ -59,6 +60,7 @@ using namespace endo::typedtree;
 namespace runtime = endo::runtime;
 
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::IsEmpty;
 using runtime::Completed;
 using runtime::Failure;
 
@@ -227,7 +229,7 @@ std::string describe(runtime::Ending const& ending)
 CompiledModule compiled(Program& program)
 {
     program.main(program.statements);
-    CHECK(program.messages() == test::Messages {});
+    CHECK_THAT(program.messages(), IsEmpty());
     auto module = compile(program.tree, {});
     INFO((module ? std::string {} : module.error().message));
     REQUIRE(module.has_value());
@@ -528,7 +530,7 @@ Expectations readExpectations(std::string const& text)
             || name.substr(2).find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != std::string_view::npos)
             continue;
         INFO(line);
-        auto const* const directive = std::ranges::find(Directives, name.substr(2), &Directive::name);
+        auto const directive = std::ranges::find(Directives, name.substr(2), &Directive::name);
         REQUIRE(directive != Directives.end());
         directive->apply(expectations, line.substr(std::min(colon + 2, line.size())));
     }
@@ -1293,7 +1295,7 @@ TEST_CASE("Trees.shifts_are_compiled_in_place")
         { program.node(LocalExpr { LocalId { 0 } }, id), program.literal(I64, "1") });
     program.function("f", { Program::param(0, id) }, value);
     program.main({});
-    CHECK(program.messages() == test::Messages {});
+    CHECK_THAT(program.messages(), IsEmpty());
     auto const module = compile(program.tree, {});
     REQUIRE(module.has_value());
     auto const decoded = wasm::decodeModule(module->bytes, isoline::FeatureSet::wasm3());

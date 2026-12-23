@@ -26,8 +26,8 @@ namespace
 
 Builtin const* findBuiltin(std::string_view name) noexcept
 {
-    auto const* const row = std::ranges::lower_bound(Builtins, name, {}, &Builtin::name);
-    return row != Builtins.end() && row->name == name ? row : nullptr;
+    auto const row = std::ranges::lower_bound(Builtins, name, {}, &Builtin::name);
+    return row != Builtins.end() && row->name == name ? &*row : nullptr;
 }
 
 } // namespace endo::codegen
