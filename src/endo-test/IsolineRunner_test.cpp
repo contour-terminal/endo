@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/TestProcessEnvironment.hpp>
 #include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <format>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -11,7 +13,10 @@
 
 #include "IsolineRunner.hpp"
 #include "TestFileParser.hpp"
+#include "TestProcesses.hpp"
 #include "TestReporter.hpp"
+#include <platform/Process.hpp>
+#include <platform/testing/MockProcessManager.hpp>
 
 using namespace endo::test;
 
@@ -132,6 +137,33 @@ TEST_CASE("IsolineRunner.variables_and_programs_of_a_test")
     CHECK(resultOf("# mode: check\n# expect-env: B=2\nEnv.set \"B\" \"3\"").outcome == TestOutcome::Fail);
     CHECK(resultOf("# mode: check\n# expect-expr: _ == \"x\"\nprintln \"y\"").outcome == TestOutcome::Fail);
     CHECK(resultOf("# mode: check\n# expect-expr: _ + 1\nprintln \"y\"").outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.a_test_never_sees_the_real_home_directory")
+{
+    // It has an empty one, on Windows too.
+    for (auto const* const name: { "HOME", "USERPROFILE" })
+    {
+        auto const result = resultOf(
+            std::format("# mode: check\n# expect: Ok []\nprintln (ls (env \"{}\" ?| \"none\"))", name));
+        CAPTURE(name, result.failureMessage);
+        CHECK(result.outcome == TestOutcome::Pass);
+    }
+    CHECK(resultOf("# mode: check\n# expect: Ok []\nprintln (ls (Command.home \"\"))").outcome
+          == TestOutcome::Pass);
+    CHECK(resultOf("# mode: check\n# mock-env: HOME=/h\n# expect: /h\nprintln (Command.home \"\")").outcome
+          == TestOutcome::Pass);
+
+    // Nor do the programs that it starts.
+    auto manager = endo::platform::testing::MockProcessManager {};
+    auto const variables =
+        core::platform::testing::TestProcessEnvironment { { { "HOME", "/h" }, { "A", "1" }, { "B", "2" } } };
+    auto processes = TestProcesses { manager, variables, { "HOME", "A", "Missing" } };
+    auto config = endo::platform::SpawnConfig {};
+    config.environmentOverlay = { { "A", "own" } };
+    REQUIRE(processes.spawn(config).has_value());
+    CHECK(manager.spawnedConfigs().front().environmentOverlay
+          == endo::platform::EnvironmentOverlay { { "A", "own" }, { "HOME", "/h" } });
 }
 
 TEST_CASE("IsolineRunner.a_test_can_have_files_and_processes_of_its_own")

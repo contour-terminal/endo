@@ -19,6 +19,8 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -29,6 +31,7 @@
 
 #include "MockSystem.hpp"
 #include "OutputCheck.hpp"
+#include "TestProcesses.hpp"
 #include <frontend/Diagnostic.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -328,10 +331,15 @@ namespace
     class Workspace
     {
       public:
-        Workspace() { fs::create_directory(work); }
+        Workspace()
+        {
+            fs::create_directory(work);
+            fs::create_directory(home);
+        }
 
         core::testing::ScopedTempDir folder { "endo_test" };
         fs::path work = folder / "work"; ///< The working directory of the program, with the auxiliary files.
+        fs::path home = folder / "home"; ///< The home directory.
     };
 
     /// What a program did.
@@ -343,21 +351,40 @@ namespace
         std::optional<std::string> variableMismatch; ///< See variableMismatch().
     };
 
-    /// @return The variables that the program of a test starts with: a few of this process, which programs
-    /// need,
-    ///         and those of the test.
-    [[nodiscard]] std::map<std::string, std::string, std::less<>> variablesOf(TestFile const& test)
+    /// The variables that name the home directory, on one system or another.
+    constexpr auto HomeVariables = std::array<std::string_view, 2> { "HOME", "USERPROFILE" };
+
+    /// @return The variables that the program of a test starts with: those of this process that programs
+    /// need, and
+    ///         those of the test. The home directory is an empty one of the test if it states no other, never
+    ///         that of whoever runs the tests.
+    [[nodiscard]] std::map<std::string, std::string, std::less<>> variablesOf(TestFile const& test,
+                                                                              Workspace const& workspace)
     {
         auto variables = std::map<std::string, std::string, std::less<>> {};
-        for (auto const* const name: { "PATH", "HOME", "USERPROFILE", "SystemRoot" })
+        for (auto const* const name: { "PATH", "SystemRoot" })
             if (auto const* const value = std::getenv(name))
                 variables.emplace(name, value);
-        if (test.mockSystem)
-            for (auto const* const name: { "HOME", "USERPROFILE" })
-                variables.insert_or_assign(name, std::string { MockSystem::Folder });
+
+        auto home =
+            test.mockSystem ? std::string { MockSystem::Folder } : frontend::pathForMessage(workspace.home);
         for (auto const& [name, value]: test.mockEnv)
+        {
+            if (std::ranges::contains(std::span { HomeVariables }, name))
+                home = value;
             variables.insert_or_assign(name, value);
+        }
+        for (auto const name: HomeVariables)
+            variables.emplace(name, home); // Not if the test states it.
         return variables;
+    }
+
+    /// @return The names of the variables that also programs started by a test get.
+    [[nodiscard]] std::set<std::string> variablesForPrograms(TestFile const& test)
+    {
+        auto names = std::set<std::string> { HomeVariables.begin(), HomeVariables.end() };
+        names.insert_range(test.mockEnv | std::views::keys);
+        return names;
     }
 
     /// @return What is wrong with the variables that a program has set; nothing if all are as expected.
@@ -383,7 +410,9 @@ namespace
         auto const output = StreamFile { workspace.folder / "output", O_WRONLY | O_APPEND | O_TRUNC };
         auto const errors = StreamFile { workspace.folder / "errors", O_WRONLY | O_APPEND | O_TRUNC };
 
-        auto environment = core::platform::testing::TestProcessEnvironment { variablesOf(test) };
+        auto environment = core::platform::testing::TestProcessEnvironment { variablesOf(test, workspace) };
+        auto processes =
+            TestProcesses { program::nativeProcesses(), environment, variablesForPrograms(test) };
         auto const start =
             test.mockSystem ? std::string { MockSystem::Folder } : frontend::pathForMessage(workspace.work);
         auto directory = core::platform::testing::TestWorkingDirectory { test.mockCwd.value_or(start) };
@@ -396,6 +425,7 @@ namespace
             .terminal = {},
             .standard = { .input = input.handle(), .output = output.handle(), .errors = errors.handle() },
             .endoProgram = "endo",
+            .processes = processes,
             .files = mockSystem ? mockSystem->files() : core::platform::NativeFileSystem::instance(),
         };
         if (mockSystem)

@@ -46,6 +46,7 @@ class System
         commands::StandardHandles standard;                             ///< What commands read and write.
         std::filesystem::path endoProgram;                              ///< Runs `.endo` files.
         runtime::natives::Colors colors = runtime::natives::Colors::No; ///< Whether to print with colors.
+        platform::ProcessManager& processes = nativeProcesses();        ///< Starts programs.
         /// The files; those of redirects are always those of this computer.
         core::platform::FileSystem& files = core::platform::NativeFileSystem::instance();
         /// Describes entries of directories; null for those of this computer.

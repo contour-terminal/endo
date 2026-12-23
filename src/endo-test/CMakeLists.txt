@@ -20,6 +20,7 @@ if(ENDO_TESTING)
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         SkipLists.hpp SkipLists.cpp
+        TestProcesses.hpp TestProcesses.cpp
         # Reuse TestRuntime from endo-language (no Catch2 dependency)
         ${CMAKE_CURRENT_SOURCE_DIR}/../endo-language/TestHelper.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../endo-language/TestHelper.cpp
@@ -56,6 +57,7 @@ if(ENDO_TESTING)
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         SkipLists.hpp SkipLists.cpp
+        TestProcesses.hpp TestProcesses.cpp
         TestFileParser.hpp TestFileParser.cpp
         TestReporter.hpp TestReporter.cpp
     )
