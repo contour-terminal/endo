@@ -1,6 +1,6 @@
 # Commands in the typed tree
 
-Draft of 2026-12-23, for version 3 of [the typed tree](../../internals/typed-tree.md). Both sessions have to agree to it.
+For version 3 of [the typed tree](../../internals/typed-tree.md). Agreed by both sessions on 2026-12-23; not implemented yet.
 The rules of the language are in the [design](2026-12-22-strict-verified-language-design.md). "(call)" marks a decision
 that the design does not make.
 
@@ -160,7 +160,7 @@ These built-ins are new in the catalogue. **(call: all)**
 That nothing starts if step 3, 4 or 5 fails is a **(call)**: a pipeline that cannot work should have no effects.
 
 - **Where stages run.** A `program` is a process of its own. A `builtinCommand` runs inside Endo, at the same time as the
-  other stages; it does not wait for the whole output of the stage before it, unless it has to, as `sort` does.
+  other stages; it does not wait for the whole output of the stage before it, unless it has to, as `sort` does. The host gives each a thread.
 - **Pipes** carry bytes, unchanged and not decoded. Each has a limited buffer, and a stage that writes to a full one waits.
 - **Input.** The first stage reads the `input` if there is one, otherwise the standard input of Endo. The `input` is
   written as UTF-8. If the stage stops reading, the rest is dropped without an error.
@@ -180,6 +180,9 @@ That nothing starts if step 3, 4 or 5 fails is a **(call)**: a pipeline that can
    wrong byte. **(call: the catalogue's rule for functions that return a `result`)**
 3. Otherwise one line break at the end is removed, `\n` or `\r\n`, and the result is `Ok` with the rest. Today's shell
    removes all of them.
+
+If the output is larger than a `str` can be, or than the memory allows, all stages are ended, and the program ends as "out
+of memory", as with `concat`.
 
 ### Redirects
 
@@ -355,6 +358,9 @@ pipeline, whichever ended first.
 - on Windows, which has no such signal, the next stage ended before it, whatever its exit code. Otherwise `git log | head`
   would fail there. The price: a real failure in the same case goes unnoticed.
 
+With `print`, a built-in command as the last stage has not failed either if nobody reads the standard output of Endo any
+more, as in `endo x.endo | head`. It stops quietly, as `println` does.
+
 **Where the `Error` goes.** The checker writes it out; the port has nothing to add.
 
 | The command stands | In the tree |
@@ -457,6 +463,8 @@ A script started from a terminal, its programs and Endo itself stay in one proce
    Windows with exit code `0xC000013A`.
 3. Otherwise the programs handled it themselves, as an editor does. The note is deleted, and the result is built as usual.
    **(call: as `bash` does)**
+4. If all stages have ended and `capture` still waits, because a process left behind holds the output open, a Ctrl-C ends
+   the waiting and stops the script. Rule 3 does not apply then.
 
 Stopping works as in version 1: cleanup and `finally` run, and `tryWith` does not catch it. The exit code is then 130.
 **(call)** A `command` in a cleanup part starts normally after a Ctrl-C. A further Ctrl-C while it runs counts as one during
@@ -496,10 +504,8 @@ three built-ins `Command.…`; the list of built-in commands in the catalogue, e
 Unchanged: all other nodes, `exitWith` and `tryWith`, `args`, `exec`, the marks, the numbering, the layout. A tree of version 2
 that ends no script with the built-in `Error` means the same in version 3.
 
-## Open questions
+## Open question
 
-1. **For the port: how does it run built-in commands at the same time as programs?** Recommendation: in the host, one thread
-   for each, so that generated code stays out of it.
-2. **For plan 1.2: what if the value in `& rm (file)` is `-rf`?** Recommendation: pass values unchanged, since they may be
-   meant as options, make all built-in commands accept `--`, and let `endo check` warn about a value or `...list` without a `--`
-   before it for built-in commands that write or delete files.
+**For plan 1.2: what if the value in `& rm (file)` is `-rf`?** Recommendation: pass values unchanged, since they may be
+meant as options, make all built-in commands accept `--`, and let `endo check` warn about a value or `...list` without a `--`
+before it for built-in commands that write or delete files.
