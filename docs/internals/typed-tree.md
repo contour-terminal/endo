@@ -261,6 +261,10 @@ Some nodes stand for something that the source leaves out. The `()` of a missing
 `if`, and the step 1 of a `for` over `a..b` has the range of `a..b`. An `elif` is an `if` as the third child of
 the `if` before it, and its range starts at the word `elif`.
 
+Nodes made from one literal share its range. In `$"…"`, each `concat` and each string for a part of the text has
+the range of the whole literal, and `toText` that of the expression in the braces. In `5MB`, the call and its
+number have the range of the literal.
+
 In the table, `n` is a local or binding number and `t` stands for `type @range`. "Marks" lists the marks
 a node of this kind can have; see [Marks](#marks). Calls are in the table above.
 
