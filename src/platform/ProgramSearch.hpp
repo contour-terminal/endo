@@ -65,6 +65,7 @@ enum class SearchExtent : std::uint8_t
 /// `docker.exe`.
 /// A name that has another ending, such as `python3.11`, is used as it is if there is such a file anywhere,
 /// and tried with the endings only if not.
+/// A path without an ending, such as `./tool`, is tried with the endings first, and then as it is.
 /// @param name The name or path of the program, in UTF-8.
 /// @param environment Has PATH and, for programs with endings, PATHEXT.
 /// @param files Where to look.
