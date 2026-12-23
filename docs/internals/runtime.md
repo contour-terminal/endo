@@ -4,14 +4,32 @@
 it is configured with `-DENDO_ISOLINE_SHELL=ON`; the default is `OFF`. Such a build has one hidden command more:
 
 ```bash
-endo --engine=isoline FILE.tree
+endo --engine=isoline FILE
 ```
 
-It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.
+It reads a program in the strict language, checks it, compiles it, runs it and ends with its exit code. Errors go to
+standard error, one in each line, as `file:line:column: message`. A file whose name ends with `.tree` has a
+[typed tree](typed-tree.md) in its text form instead.
+
+Not every program in the strict language can be compiled yet. Such a program does not run; the message says which part of
+the language is "not supported yet". `src/program` joins the steps: `compile()` makes a program of a source file and the
+modules it imports, and `run()` runs it in a session.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
 it sets with `Env.set` reaches the programs it starts. Two things are missing so far: Ctrl-C ends `endo` at once, without
-cleanup, and a program goes on when nobody reads its output any more, as in `endo --engine=isoline FILE.tree | head`.
+cleanup, and a program goes on when nobody reads its output any more, as in `endo --engine=isoline FILE | head`.
+
+## Tests
+
+`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests-strict/`:
+
+```bash
+endo-test --dir tests-strict
+```
+
+A program that cannot be compiled yet is skipped, never passed. At the end, the skipped ones are counted by reason. The
+directives `# mock-…`, `# expect-env`, `# expect-expr`, `# expect-clipboard…`, `# aux-file`, `# module-path` and
+`# session-separator` are not supported in this mode; a file with one of them is skipped, too.
 
 ## What it costs
 

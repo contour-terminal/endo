@@ -2,7 +2,9 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "TestExecutor.hpp"
@@ -16,6 +18,19 @@ enum class OutputFormat : std::uint8_t
     Pretty, ///< Human-friendly colored output
     TAP,    ///< TAP v13 for CI integration
 };
+
+/// The tests that were skipped for one reason.
+struct SkipGroup
+{
+    std::string reason; ///< The reason.
+    size_t tests = 0;   ///< How many tests have it.
+    size_t alone = 0;   ///< How many of them have no other reason.
+};
+
+/// Groups skipped tests by reason. One with several reasons counts for each of them.
+/// @param results The results of all tests.
+/// @return The groups, the largest first.
+[[nodiscard]] std::vector<SkipGroup> groupSkips(std::vector<TestResult> const& results);
 
 /// Reports test results to stdout.
 class TestReporter

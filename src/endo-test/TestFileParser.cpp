@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace endo::test
 {
@@ -83,7 +84,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             {
                 auto content = currentAuxContent.str();
                 stripTrailingNewline(content);
-                result.auxiliaryFiles.emplace_back(std::move(currentAuxFileName), std::move(content));
+                result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
                 currentAuxContent.str("");
                 currentAuxContent.clear();
             }
@@ -100,7 +101,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             {
                 auto content = currentAuxContent.str();
                 stripTrailingNewline(content);
-                result.auxiliaryFiles.emplace_back(std::move(currentAuxFileName), std::move(content));
+                result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
                 currentAuxContent.str("");
                 currentAuxContent.clear();
             }
@@ -147,6 +148,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 result.expectedErrors.emplace_back(*val);
                 continue;
             }
+            if (auto val = parseDirective(line, "expect-parse-error")) // An error of the strict parser.
+            {
+                result.expectedErrors.emplace_back(*val);
+                continue;
+            }
             if (auto val = parseDirective(line, "expect"))
             {
                 result.expectedOutput.emplace_back(*val);
@@ -165,6 +171,8 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                     result.mode = TestMode::Shell;
                 else if (modeStr == "wasm")
                     result.mode = TestMode::Wasm;
+                else if (modeStr == "isoline" || modeStr == "check") // The files of tests-strict say `check`.
+                    result.mode = TestMode::Isoline;
                 else
                     result.mode = TestMode::Execute;
                 continue;
@@ -266,7 +274,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
         auto content = currentAuxContent.str();
         if (!content.empty() && content.back() == '\n')
             content.pop_back();
-        result.auxiliaryFiles.emplace_back(std::move(currentAuxFileName), std::move(content));
+        result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
     }
 
     result.source = sourceStream.str();

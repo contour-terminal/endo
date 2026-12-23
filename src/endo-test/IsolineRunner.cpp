@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "IsolineRunner.hpp"
+
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/Types.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "OutputCheck.hpp"
+#include <frontend/Diagnostic.hpp>
+#include <frontend/check/Modules.hpp>
+#include <platform/PosixCompat.hpp>
+#include <platform/Process.hpp>
+#include <platform/Streams.hpp>
+#include <program/Program.hpp>
+#include <program/System.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/Session.hpp>
+
+namespace endo::test
+{
+
+namespace
+{
+    namespace fs = std::filesystem;
+
+    /// A directive that this mode does not handle yet.
+    struct MissingDirective
+    {
+        std::string_view name;           ///< Its name.
+        bool (*isUsed)(TestFile const&); ///< Whether a test has it.
+    };
+
+    constexpr auto MissingDirectives = std::array {
+        MissingDirective { .name = "aux-file",
+                           .isUsed = [](TestFile const& t) { return !t.auxiliaryFiles.empty(); } },
+        MissingDirective { .name = "expect-clipboard",
+                           .isUsed =
+                               [](TestFile const& t) {
+                                   return !t.expectedClipboard.empty() || t.expectedClipboardType.has_value()
+                                          || t.expectedClipboardTarget.has_value();
+                               } },
+        MissingDirective { .name = "expect-env",
+                           .isUsed = [](TestFile const& t) { return !t.expectedEnv.empty(); } },
+        MissingDirective { .name = "expect-expr",
+                           .isUsed = [](TestFile const& t) { return !t.expectExprs.empty(); } },
+        MissingDirective { .name = "mock-cwd",
+                           .isUsed = [](TestFile const& t) { return t.mockCwd.has_value(); } },
+        MissingDirective { .name = "mock-env",
+                           .isUsed = [](TestFile const& t) { return !t.mockEnv.empty(); } },
+        MissingDirective { .name = "mock-which",
+                           .isUsed = [](TestFile const& t) { return !t.mockWhichPaths.empty(); } },
+        MissingDirective { .name = "module-path",
+                           .isUsed = [](TestFile const& t) { return !t.modulePaths.empty(); } },
+        MissingDirective { .name = "session-separator",
+                           .isUsed = [](TestFile const& t) { return t.isSessionTest; } },
+    };
+
+    /// The message if a source is accepted that should not be.
+    constexpr auto ErrorNotFound = std::string_view { "Expected an error, but the source has none" };
+
+    /// A file that is a standard stream of a program.
+    class StreamFile
+    {
+      public:
+        /// @param path The file, which is created. Throws std::runtime_error if that fails.
+        /// @param flags How to open it, as for ProcessManager::openFile().
+        StreamFile(fs::path path, int flags): _path { std::move(path) }
+        {
+            auto const handle = program::nativeProcesses().openFile(_path, flags | O_CREAT);
+            if (!handle)
+                throw std::runtime_error { "cannot create a file for a stream of a test" };
+            _handle = *handle;
+        }
+
+        ~StreamFile() { program::nativeProcesses().closeHandle(_handle); }
+
+        StreamFile(StreamFile const&) = delete;
+        StreamFile(StreamFile&&) = delete;
+        StreamFile& operator=(StreamFile const&) = delete;
+        StreamFile& operator=(StreamFile&&) = delete;
+
+        [[nodiscard]] core::platform::NativeHandle handle() const noexcept { return _handle; }
+
+        /// @return Everything that was written.
+        [[nodiscard]] std::string content() const
+        {
+            return core::platform::NativeFileSystem::instance().readFile(_path).value_or("(cannot be read)");
+        }
+
+      private:
+        fs::path _path;
+        core::platform::NativeHandle _handle = core::platform::InvalidHandle;
+    };
+
+    /// Writes what programs print at once to where commands write, so everything stays in order.
+    class FileHost final: public runtime::Host
+    {
+      public:
+        FileHost(StreamFile const& output, StreamFile const& errors) noexcept:
+            _output { &output }, _errors { &errors }
+        {
+        }
+
+        void write(runtime::Stream stream, std::string_view text) noexcept override
+        {
+            auto const& file = stream == runtime::Stream::Output ? *_output : *_errors;
+            // If the disk is full, the comparison of the output fails.
+            static_cast<void>(platform::writeAll(file.handle(), text));
+        }
+
+        void flush() noexcept override {}
+
+        [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+
+      private:
+        StreamFile const* _output;
+        StreamFile const* _errors;
+    };
+
+    /// @return The errors among some messages.
+    [[nodiscard]] std::vector<frontend::Diagnostic> errorsIn(std::vector<frontend::Diagnostic> diagnostics)
+    {
+        std::erase_if(diagnostics, [](frontend::Diagnostic const& each) {
+            return each.severity != frontend::Severity::Error;
+        });
+        return diagnostics;
+    }
+
+    [[nodiscard]] std::string linesOf(std::vector<frontend::Diagnostic> const& diagnostics)
+    {
+        auto text = std::string {};
+        for (auto const& diagnostic: diagnostics)
+            text += "\n        " + program::toLine(diagnostic);
+        return text;
+    }
+
+    /// @return The result of a test that fails.
+    [[nodiscard]] TestResult failed(std::string message)
+    {
+        return { .outcome = TestOutcome::Fail, .failureMessage = std::move(message) };
+    }
+
+    /// @return The result of a test that is skipped.
+    [[nodiscard]] TestResult skipped(std::vector<std::string> reasons)
+    {
+        return { .outcome = TestOutcome::Skip, .skipReasons = std::move(reasons) };
+    }
+
+    /// @return The result of a test whose source has no program.
+    [[nodiscard]] TestResult resultOf(TestFile const& test, program::Rejection rejection)
+    {
+        auto const errors = errorsIn(std::move(rejection.diagnostics));
+        switch (rejection.kind)
+        {
+            case program::RejectionKind::Defect: return failed("Not compiled:" + linesOf(errors));
+            case program::RejectionKind::NotSupported:
+                // The checks are over, so the error that is expected was not found.
+                if (!test.expectedErrors.empty())
+                    return failed(std::string { ErrorNotFound });
+                return skipped(errors | std::views::transform(&frontend::Diagnostic::message)
+                               | std::ranges::to<std::vector>());
+            case program::RejectionKind::Mistake: break;
+        }
+        if (test.expectedErrors.empty())
+            return failed("Unexpected errors:" + linesOf(errors));
+        for (auto const& part: test.expectedErrors)
+            if (!std::ranges::any_of(errors, [&](frontend::Diagnostic const& error) {
+                    return program::toLine(error).contains(part);
+                }))
+                return failed(std::format("Expected the error \"{}\", got:{}", part, linesOf(errors)));
+        return { .outcome = TestOutcome::Pass };
+    }
+
+    /// Compares what a program did with what is expected.
+    /// @param errors What it wrote to standard error.
+    /// @return What is wrong; nothing if all is right.
+    [[nodiscard]] std::optional<std::string> mismatchOf(TestFile const& test,
+                                                        std::string const& output,
+                                                        int exitCode,
+                                                        std::string const& errors)
+    {
+        auto const details = errors.empty()
+                                 ? std::string {}
+                                 : std::format("\n        Errors: \"{}\"", escapeForDisplay(errors));
+        if (exitCode != test.expectedExitCode)
+            return std::format("Exit code mismatch: expected {}, got {}\n        Output: \"{}\"{}",
+                               test.expectedExitCode,
+                               exitCode,
+                               escapeForDisplay(output),
+                               details);
+        if (test.expectNonEmptyOutput && output.empty())
+            return "Expected non-empty output, but output was empty" + details;
+        return outputMismatch(test, output).transform([&](std::string const& text) {
+            return text + details;
+        });
+    }
+
+    /// Runs the program of a test.
+    [[nodiscard]] TestResult runProgram(TestFile const& test, program::Program program)
+    {
+        auto const folder = core::testing::ScopedTempDir { "endo_test" };
+        auto const work = folder / "work";
+        fs::create_directory(work);
+        auto const input = StreamFile { folder / "input", O_RDONLY };
+        auto const output = StreamFile { folder / "output", O_WRONLY | O_APPEND };
+        auto const errors = StreamFile { folder / "errors", O_WRONLY | O_APPEND };
+
+        auto variables = std::map<std::string, std::string, std::less<>> {};
+        for (auto const* const name: { "PATH", "HOME", "USERPROFILE", "SystemRoot" })
+            if (auto const* const value = std::getenv(name))
+                variables.emplace(name, value);
+        auto environment = core::platform::testing::TestProcessEnvironment { std::move(variables) };
+        auto directory = core::platform::testing::TestWorkingDirectory { frontend::pathForMessage(work) };
+
+        auto system = program::System { {
+            .variables = environment,
+            .directory = directory,
+            .terminal = {},
+            .standard = { .input = input.handle(), .output = output.handle(), .errors = errors.handle() },
+            .endoProgram = "endo",
+        } };
+        auto host = FileHost { output, errors };
+        auto const ending = system.createSession(host).and_then(
+            [&](runtime::Session session) { return program::run(session, std::move(program)); });
+        if (!ending)
+            return failed("Not run: " + ending.error());
+
+        auto const [code, message] = program::exitOf(*ending, test.relativePath);
+        auto printed = output.content();
+        auto mismatch = mismatchOf(test, printed, code, errors.content() + message);
+        return { .outcome = mismatch ? TestOutcome::Fail : TestOutcome::Pass,
+                 .failureMessage = std::move(mismatch).value_or(""),
+                 .actualOutput = std::move(printed),
+                 .actualExitCode = code };
+    }
+
+    /// Checks, compiles and runs a test.
+    [[nodiscard]] TestResult runTest(TestFile const& test)
+    {
+        if (!test.expectedErrors.empty() && (!test.expectedOutput.empty() || test.expectedExitCode != 0))
+            return failed("expect-error and expect/expect-exit are mutually exclusive");
+
+        auto missing = std::vector<std::string> {};
+        for (auto const& [name, isUsed]: MissingDirectives)
+            if (isUsed(test))
+                missing.push_back(std::format("not supported yet: the directive '{}'", name));
+        if (!missing.empty())
+            return skipped(std::move(missing));
+
+        auto const& files = core::platform::NativeFileSystem::instance();
+        auto source = files.readFile(test.path);
+        if (!source)
+            return failed(source.error());
+        auto modules = frontend::FileModuleSource { files, {} };
+        auto program = program::compile(test.path, *std::move(source), modules);
+        if (!program)
+            return resultOf(test, std::move(program).error());
+        if (!test.expectedErrors.empty())
+            return failed(std::string { ErrorNotFound });
+        return runProgram(test, *std::move(program));
+    }
+
+} // namespace
+
+TestResult runOnIsoline(TestFile const& testFile)
+{
+    auto const start = std::chrono::steady_clock::now();
+    auto result = runTest(testFile);
+    result.testFile = &testFile;
+    result.duration =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+    return result;
+}
+
+} // namespace endo::test

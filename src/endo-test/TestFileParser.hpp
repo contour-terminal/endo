@@ -20,6 +20,7 @@ enum class TestMode : std::uint8_t
     Structured, ///< Execute with pre-populated structured command state
     Shell,      ///< Execute through a real Shell instance (for script/module e2e tests)
     Wasm,       ///< Compile to WebAssembly and execute under wasmtime
+    Isoline,    ///< Check and run a program in the strict language on Isoline
 };
 
 /// Parsed metadata and source from an .endo test file.

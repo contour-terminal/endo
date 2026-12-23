@@ -27,6 +27,9 @@
 #include <ranges>
 #include <string_view>
 
+#include "IsolineRunner.hpp"
+#include "OutputCheck.hpp"
+
 #if defined(ENDO_HAS_WASM) && !defined(_WIN32)
     #include <endo-language/CompileToWasm.hpp>
 
@@ -123,51 +126,6 @@ namespace
         return std::pair { std::move(output), exitCode };
     }
 #endif
-
-    /// Joins expected output lines with newlines as separator (not terminator).
-    /// Trailing newlines are normalized during comparison, so a trailing empty
-    /// `# expect:` line is accepted but not required for `println` output.
-    [[nodiscard]] std::string joinExpectedOutput(std::vector<std::string> const& lines)
-    {
-        if (lines.empty())
-            return {};
-
-        std::string result;
-        for (size_t i = 0; i < lines.size(); ++i)
-        {
-            if (i > 0)
-                result += '\n';
-            result += lines[i];
-        }
-        return result;
-    }
-
-    /// Strips trailing newline characters from a string view.
-    [[nodiscard]] constexpr std::string_view rtrimNewlines(std::string_view s) noexcept
-    {
-        while (!s.empty() && s.back() == '\n')
-            s.remove_suffix(1);
-        return s;
-    }
-
-    /// Escapes newlines and other control characters for display.
-    [[nodiscard]] std::string escapeForDisplay(std::string_view s)
-    {
-        std::string result;
-        result.reserve(s.size());
-        for (auto c: s)
-        {
-            if (c == '\n')
-                result += "\\n";
-            else if (c == '\t')
-                result += "\\t";
-            else if (c == '\r')
-                result += "\\r";
-            else
-                result += c;
-        }
-        return result;
-    }
 
     /// One terminal a `# mock-clipboard:` directive can name.
     struct MockClipboardTerminal
@@ -387,8 +345,12 @@ TestResult TestExecutor::run(TestFile const& testFile)
     if (testFile.skipReason.has_value())
     {
         result.outcome = TestOutcome::Skip;
+        result.skipReasons.push_back(*testFile.skipReason);
         return result;
     }
+
+    if (testFile.mode == TestMode::Isoline)
+        return runOnIsoline(testFile);
 
     auto const startTime = std::chrono::steady_clock::now();
 
@@ -620,6 +582,8 @@ TestResult TestExecutor::run(TestFile const& testFile)
 #endif
         }
 
+        case TestMode::Isoline: break; // Handled above.
+
         case TestMode::Structured: {
             // Execute with structured command state
             auto execResult = executeSourceWithStructuredState(testFile.source);
@@ -656,18 +620,11 @@ TestResult TestExecutor::run(TestFile const& testFile)
             }
 
             // Check output if expected (trailing newlines are normalized)
-            if (!testFile.expectedOutput.empty())
+            if (auto msg = outputMismatch(testFile, result.actualOutput))
             {
-                auto const expected = joinExpectedOutput(testFile.expectedOutput);
-                if (rtrimNewlines(result.actualOutput) != rtrimNewlines(expected))
-                {
-                    result.outcome = TestOutcome::Fail;
-                    result.failureMessage =
-                        std::format("Output mismatch:\n        Expected: \"{}\"\n        Actual:   \"{}\"",
-                                    escapeForDisplay(rtrimNewlines(expected)),
-                                    escapeForDisplay(rtrimNewlines(result.actualOutput)));
-                    return result;
-                }
+                result.outcome = TestOutcome::Fail;
+                result.failureMessage = std::move(*msg);
+                return result;
             }
 
             // Check expect-expr assertions (every expression must evaluate to true)
@@ -796,18 +753,11 @@ TestResult TestExecutor::run(TestFile const& testFile)
             }
 
             // Check output if expected (trailing newlines are normalized)
-            if (!testFile.expectedOutput.empty())
+            if (auto msg = outputMismatch(testFile, result.actualOutput))
             {
-                auto const expected = joinExpectedOutput(testFile.expectedOutput);
-                if (rtrimNewlines(result.actualOutput) != rtrimNewlines(expected))
-                {
-                    result.outcome = TestOutcome::Fail;
-                    result.failureMessage =
-                        std::format("Output mismatch:\n        Expected: \"{}\"\n        Actual:   \"{}\"",
-                                    escapeForDisplay(rtrimNewlines(expected)),
-                                    escapeForDisplay(rtrimNewlines(result.actualOutput)));
-                    return result;
-                }
+                result.outcome = TestOutcome::Fail;
+                result.failureMessage = std::move(*msg);
+                return result;
             }
 
             // Check expect-expr assertions (every expression must evaluate to true)
@@ -938,18 +888,11 @@ TestResult TestExecutor::run(TestFile const& testFile)
             }
 
             // Check output if expected (trailing newlines are normalized)
-            if (!testFile.expectedOutput.empty())
+            if (auto msg = outputMismatch(testFile, result.actualOutput))
             {
-                auto const expected = joinExpectedOutput(testFile.expectedOutput);
-                if (rtrimNewlines(result.actualOutput) != rtrimNewlines(expected))
-                {
-                    result.outcome = TestOutcome::Fail;
-                    result.failureMessage =
-                        std::format("Output mismatch:\n        Expected: \"{}\"\n        Actual:   \"{}\"",
-                                    escapeForDisplay(rtrimNewlines(expected)),
-                                    escapeForDisplay(rtrimNewlines(result.actualOutput)));
-                    return result;
-                }
+                result.outcome = TestOutcome::Fail;
+                result.failureMessage = std::move(*msg);
+                return result;
             }
 
             // Check expect-expr assertions (every expression must evaluate to true)

@@ -8,6 +8,7 @@
 # expect: true
 # expect:
 # mode: check
+# skip: the strict language does not know the escape \u{...} yet
 
 uses console
 
