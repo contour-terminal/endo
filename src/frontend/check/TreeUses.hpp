@@ -24,6 +24,11 @@ namespace endo::frontend
 /// @return Its restrictions in the tree, which has none for number types.
 [[nodiscard]] typedtree::Generic genericFrom(std::span<TypeLimit const> limits);
 
+/// @param property The name of a property.
+/// @param half One of its functions.
+/// @return The name of that function in the tree. No other function can have it.
+[[nodiscard]] std::string accessorName(std::string_view property, syntax::AccessorKind half);
+
 /// Lists the functions and types of the catalogue and of other modules that a tree uses. Each one is added
 /// when it is first needed.
 class TreeUses
@@ -46,6 +51,12 @@ class TreeUses
     /// @param target Its name.
     /// @return Its entry; null if its type is too large.
     typedtree::UsedFunction const* import(ImportRef const& target);
+
+    /// Lists a half of a property of another module.
+    /// @param property The property.
+    /// @param half Which of its functions.
+    /// @return Its entry; null if its type is too large.
+    typedtree::UsedFunction const* accessor(ImportRef const& property, syntax::AccessorKind half);
 
     /// Lists the function that closes values of a type.
     /// @param type A type of the tree.

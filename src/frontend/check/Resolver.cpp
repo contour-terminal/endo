@@ -348,6 +348,12 @@ namespace
                                                  .inside = {} });
                 return target;
             });
+            // What is closed at the end needs a number, also if the program gives it no name.
+            if (let.kind != syntax::LetKind::Use
+                || !std::holds_alternative<syntax::WildcardPattern>(binding.target->node))
+                return;
+            std::ignore = addBinding({}, BindingKind::Value, syntax::Visibility::Private, binding.target->id);
+            _result.bindings.back().name.clear();
         }
 
         /// @return The number of its locals.

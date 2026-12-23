@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -276,6 +277,41 @@ TEST_CASE("Lowering: other modules")
              { "(module \"Lib\")\n    (module \"Base\")", R"((notChecked "where"))" });
     CHECK(treeOf("type P = { x: i64 }\nlet f (p: P) = p.x", "Own.endo", endo::typedtree::FileKind::Module)
               .contains(R"((record "Own" "P" 0)"));
+}
+
+TEST_CASE("Lowering: conditions of types from other modules are noted where values are made")
+{
+    auto const modules = exportsOf({
+        { .name = "Lib",
+          .source = "type P = { x: i64 where self > 0 }\n"
+                    "type Q = { x: i64 } where self.x > 0\n"
+                    "type S = | A of i64 | B of (i64 where self > 0)\n"
+                    "type R = { x: i64 }\n" },
+    });
+
+    struct Row
+    {
+        std::string_view source;
+        std::string_view expected;
+    };
+
+    auto const rows = std::vector<Row> {
+        { .source = "let f (): Lib.P = { x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f (): Lib.Q = { x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f (q: Lib.Q) = { q with x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f () = Lib.B 1", .expected = R"((notChecked "where"))" },
+        { .source = "let f () = Lib.A 1", .expected = "(captures) (notChecked)" },
+        { .source = "let f (): Lib.R = { x = 1 }", .expected = "(captures) (notChecked)" },
+        { .source = "let f (p: Lib.P) = p.x", .expected = "(captures) (notChecked)" },
+    };
+    for (auto const& [source, expected]: rows)
+    {
+        CAPTURE(source);
+        auto const text = treeOf(
+            std::format("import Lib\n{}", source), "t.endo", endo::typedtree::FileKind::Script, modules);
+        CAPTURE(text);
+        CHECK(text.contains(expected));
+    }
 }
 
 TEST_CASE("Lowering: arithmetic of sizes and times")

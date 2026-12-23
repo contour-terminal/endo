@@ -27,7 +27,8 @@ enum class BindingKind : uint8_t
 /// A function or value of a file. Its index in ResolvedFile::bindings is its number in a TopLevelRef.
 struct ResolvedBinding
 {
-    std::string name;                 ///< The name, with its inline modules, as in `Inner.x`.
+    /// The name, with its inline modules, as in `Inner.x`. Empty for `let use _`.
+    std::string name;
     BindingKind kind {};              ///< What it is.
     syntax::Visibility visibility {}; ///< Where it can be seen.
     syntax::NodeId node {};           ///< The NamePattern; for a property that of the word `get` or `set`.

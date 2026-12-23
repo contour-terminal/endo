@@ -126,6 +126,23 @@ TEST_CASE("Lowering: 'try' and 'finally'")
     });
 }
 
+TEST_CASE("Lowering: 'let use' without a name at the top level")
+{
+    checkSamples({
+        // It has a number like the others, since the tree closes by number.
+        { .source = "let a = 1\nlet use _ = (File.open \"a\" \"r\")?\nlet b = a\nlet use _ = (File.open "
+                    "\"b\" \"r\")?",
+          .parts = { R"((value 1 "" private (type 1))",
+                     R"((value 2 "b" (type 0))",
+                     R"((value 3 "" private (type 1))",
+                     R"((cleanup (1 (builtin "File.close")) (3 (builtin "File.close"))))",
+                     "(initTopLevel 1 (match" } },
+        { .source = "module M =\n    let use _ = (File.open \"a\" \"r\")?\n    let use _ = (File.open \"b\" "
+                    "\"r\")?",
+          .parts = { R"((value 0 "" private (type 0)", R"((value 1 "" private (type 0))" } },
+    });
+}
+
 TEST_CASE("Lowering: what is closed")
 {
     checkSamples({
@@ -166,8 +183,6 @@ TEST_CASE("Lowering: what is closed")
                     "-> ()",
           .parts = { R"((block (cleanup (1 (builtin "File.close"))) (unit)))" } },
     });
-    CHECK(treeOf(R"(let use _ = (File.open "a" "r")?)")
-              .contains("not supported yet: 'let use' without a name"));
     CHECK(treeOf(R"(let use a = (File.open "a" "r") ?| (File.open "b" "r")?)",
                  "M.endo",
                  endo::typedtree::FileKind::Module)

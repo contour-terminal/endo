@@ -91,6 +91,9 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::UnitLit const& /*node*/,
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Name const& /*node*/, Position position)
 {
+    if (auto const* const target = targetOf(expr.id);
+        target != nullptr && isProperty(*target, syntax::AccessorKind::Get))
+        return readProperty(expr, *target, position);
     return finish(functionOf(expr), typeOf(expr), expr.range, position);
 }
 
@@ -223,7 +226,10 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Field const& node, Posit
 {
     if (node.access == syntax::FieldAccess::Optional)
         return optionalField(expr, node, position);
-    if (targetOf(expr.id) != nullptr || _file.members.contains(expr.id))
+    auto const* const target = targetOf(expr.id);
+    if (target != nullptr && isProperty(*target, syntax::AccessorKind::Get))
+        return readProperty(expr, *target, position);
+    if (target != nullptr || _file.members.contains(expr.id))
         return finish(functionOf(expr), typeOf(expr), expr.range, position);
     return member(lower(*node.base), node.name, typeOf(expr), expr.range);
 }

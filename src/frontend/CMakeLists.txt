@@ -55,6 +55,8 @@ add_library(endo-frontend STATIC
     check/LowererFunction.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
+    check/LowererProperty.cpp
+    check/LowererSequence.cpp
     check/LowererTop.cpp
     check/LowererWrapped.cpp
     check/Lowering.hpp
@@ -102,6 +104,8 @@ add_library(endo-frontend STATIC
     check/TreeUses.cpp
     check/TypeAliases.hpp
     check/TypeAliases.cpp
+    check/TypeConditions.hpp
+    check/TypeConditions.cpp
     check/TypeErrors.hpp
     check/TypeErrors.cpp
     check/TypeOutput.hpp
@@ -182,6 +186,8 @@ if(ENDO_TESTING)
         check/LoweringData_test.cpp
         check/LoweringExit_test.cpp
         check/LoweringLibrary_test.cpp
+        check/LoweringProperty_test.cpp
+        check/LoweringSequence_test.cpp
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp

@@ -369,7 +369,14 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& lo
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop)
 {
     leaveOut(loop.clauses);
-    auto const* source = loop.source.get();
+    return loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
+                    statement.range,
+                    [&] { return lower(*loop.body); });
+}
+
+ExprId Lowerer::loopOver(LoopHead const& head, SourceRange place, std::function<ExprId()> const& lowerBody)
+{
+    auto const* source = &head.source;
     while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
         source = paren->inner.get();
 
@@ -390,13 +397,13 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
         children.push_back(lower(*source));
     }
 
-    auto const& target = *loop.pattern;
+    auto const& target = head.pattern;
     auto const* const name = std::get_if<syntax::NamePattern>(&target.node);
     auto const local = name == nullptr ? newLocal(typeOf(target.id)) : bindName(target);
     auto const parts = name == nullptr && hasNames(target) ? std::optional { pattern(target) } : std::nullopt;
-    auto body = lower(*loop.body);
+    auto body = lowerBody();
     if (parts)
-        body = takeApart(localAt(local, target.range), *parts, body, loop.body->range);
+        body = takeApart(localAt(local, target.range), *parts, body, head.bodyRange);
     children.push_back(body);
 
     auto const text = name == nullptr ? std::string {} : name->name;
@@ -408,7 +415,7 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
             return typedtree::ForSeqExpr { .local = local, .name = text };
         return typedtree::ForListExpr { .local = local, .name = text };
     };
-    return add(kind(), _unit, statement.range, std::move(children));
+    return add(kind(), _unit, place, std::move(children));
 }
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Break const& /*node*/)

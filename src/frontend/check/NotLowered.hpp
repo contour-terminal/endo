@@ -21,14 +21,7 @@ struct NotLoweredNode
 /// Every kind of node that is not handled yet. To support one, remove it here and write its overload in
 /// Lowerer.
 inline constexpr auto NotLoweredNodes = std::tuple {
-    // Expressions
-    NotLoweredNode<syntax::Comprehension> { "comprehensions" },
-    NotLoweredNode<syntax::Lazy> { "'lazy'" },
-    NotLoweredNode<syntax::Seq> { "'seq'" },
     NotLoweredNode<syntax::CommandExpr> { "commands" },
-    // Statements
-    NotLoweredNode<syntax::PropertyDecl> { "properties" },
-    NotLoweredNode<syntax::Yield> { "'yield'" },
 };
 
 /// What else is not handled yet: one use of something that is handled otherwise.
@@ -36,7 +29,8 @@ namespace not_lowered
 {
     inline constexpr auto TryToMake = std::string_view { "'try' in front of the name of a type" };
     /// The tree names what the file itself closes by its number at the top level.
-    inline constexpr auto UnnamedUse = std::string_view { "'let use' without a name at the top level" };
+    inline constexpr auto UseOfParts =
+        std::string_view { "'let use' that takes a value apart at the top level" };
     inline constexpr auto ModuleUse = std::string_view { "'let use' at the top level of a module" };
     inline constexpr auto RecursiveValues = std::string_view { "'let rec' of a value that is no 'fun'" };
     inline constexpr auto BuiltinTypes = std::string_view { "this built-in type" };
