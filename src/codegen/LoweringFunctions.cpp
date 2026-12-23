@@ -381,9 +381,7 @@ namespace
     {
         auto& module = lowering.module();
         auto const& lambda = std::get<LambdaExpr>(expr.kind);
-        if (auto checked = requireChecked(
-                std::format("a lambda in '{}'", lowering.code().name()), lambda.notChecked, expr.range);
-            !checked)
+        if (auto checked = requireChecked(lambda.notChecked, expr.range); !checked)
             return std::unexpected { std::move(checked).error() };
 
         auto closure = Closure { .entry = {},

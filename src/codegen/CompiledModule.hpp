@@ -76,11 +76,19 @@ struct CompiledModule
     std::vector<CommandDescription> commands; ///< By the number that a program runs them with.
 };
 
+/// Whose fault an error of the compiler is. None is that of the user, whose program was checked before.
+enum class CompileErrorKind : uint8_t
+{
+    Defect,       ///< The tree is wrong, or the compiler is.
+    NotSupported, ///< A later version of the compiler will accept the tree.
+};
+
 /// Why a tree was not compiled.
 struct CompileError
 {
-    std::string message;                         ///< The reason.
-    std::optional<typedtree::SourceRange> range; ///< The place, if it is about one.
+    std::string message;                              ///< The reason.
+    std::optional<typedtree::SourceRange> range;      ///< The place, if it is about one.
+    CompileErrorKind kind = CompileErrorKind::Defect; ///< Whose fault it is.
 };
 
 } // namespace endo::codegen

@@ -67,9 +67,7 @@ namespace
         auto const& tree = module.tree();
         auto const& body = tree.expr(function.body);
         auto const& name = tree.binding(id).name;
-        if (auto checked =
-                requireChecked(std::format("the function '{}'", name), function.notChecked, body.range);
-            !checked)
+        if (auto checked = requireChecked(function.notChecked, body.range); !checked)
             return std::unexpected { std::move(checked).error() };
 
         auto const at = [&](CompileError error) {
@@ -261,8 +259,7 @@ namespace
     Lowered define(ModuleContext& module)
     {
         auto const& tree = module.tree();
-        if (auto checked = requireChecked("the top level of the file", tree.main().notChecked, std::nullopt);
-            !checked)
+        if (auto checked = requireChecked(tree.main().notChecked, std::nullopt); !checked)
             return checked;
 
         if (auto defined = module.objects().defineDeclared(); !defined)
