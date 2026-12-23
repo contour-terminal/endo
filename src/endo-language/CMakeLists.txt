@@ -111,8 +111,6 @@ add_library(endo STATIC
     module/ModuleSignature.cpp
 
     # Source Code Formatter
-    format/FormatConfig.hpp
-    format/FormatConfig.cpp
     format/SourceFormatter.hpp
     format/SourceFormatter.cpp
 
@@ -127,7 +125,7 @@ add_library(endo STATIC
     ScopedLogger.hpp
 )
 
-target_link_libraries(endo PUBLIC endo-lexer CoreVM core::base core::log core::cli core::platform nlohmann_json::nlohmann_json unicode::unicode)
+target_link_libraries(endo PUBLIC endo-lexer CoreVM core::base core::log core::cli core::platform nlohmann_json::nlohmann_json unicode::unicode endo-format-config)
 target_include_directories(endo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # Tracing support

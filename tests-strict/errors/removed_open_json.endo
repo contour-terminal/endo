@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: open_json, which files no longer have
+# expect-error: 'open_json' was removed
+# expect-error: Json.query
+# mode: check
+
+uses console, fs.read
+
+println (open_json "a.json")

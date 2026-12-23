@@ -1028,7 +1028,16 @@ namespace
             _locals.leave();
         }
 
-        // A misplaced statement is one error. What it defines counts as known, everywhere in the file.
+        // A misplaced statement, or one that could not be read, is one error. What it defines counts as
+        // known, everywhere in the file.
+
+        void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& lost)
+        {
+            for (auto const& name: lost.names)
+                _errors.forgive(name);
+            // What stands behind it in the function can be the rest of something that was not read.
+            _errors.mute();
+        }
 
         void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& property)
         {

@@ -15,7 +15,6 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/NotChecked.hpp>
-#include <frontend/check/NotLowered.hpp>
 #include <program/Program.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -68,7 +67,7 @@ namespace
     {
         auto reasons = std::vector<Diagnostic> {};
         for (auto const& entry: file.notChecked)
-            if (entry.what.starts_with(frontend::NotLoweredPrefix))
+            if (entry.kind == frontend::NotCheckedKind::NotSupported)
                 reasons.push_back({ .severity = Severity::Error,
                                     .message = entry.what,
                                     .file = file.file,

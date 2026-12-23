@@ -132,13 +132,15 @@ enum class ReplacementKind : uint8_t
 {
     Function, ///< A function in the catalogue.
     Field,    ///< A field of a record; the replacement shows how it is read.
+    Advice,   ///< No single thing; the replacement is what to do, in words.
 };
 
 /// A function that Endo had before, and what replaces it.
 struct RemovedFunction
 {
     std::string_view name;        ///< The name.
-    std::string_view replacement; ///< What to write instead: the name of a function, or as in `md.content`.
+    std::string_view replacement; ///< What to write instead: the name of a function, as in `md.content`, or
+                                  ///< what to do.
     ReplacementKind kind {};      ///< Which of them it is.
 };
 
