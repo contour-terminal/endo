@@ -4,13 +4,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <format>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <frontend/prompt/TestPromptLines.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestParser.hpp>
@@ -304,6 +309,151 @@ TEST_CASE("PromptLine: a part that is read again is the same", "[frontend][promp
                                    "make; x > 3 && y > 1",
                                    "x > 3 // a\n//bin/ls a; // b && x > 3 && y > 1" })
         checkPartsAgain(text, TestWordScope { Definitions });
+}
+
+namespace
+{
+
+/// The names of a scope, and how often it was asked for one.
+class CountingScope final: public WordScope
+{
+  public:
+    [[nodiscard]] WordMeaning meaningOf(std::string_view name) const override
+    {
+        ++asked;
+        return _names.meaningOf(name);
+    }
+
+    mutable int asked = 0;
+
+  private:
+    TestWordScope _names { "" };
+};
+
+/// @return The source with blanks for each character in front of a place. The parser reads the result as that
+/// of
+///         sourceFrom(), which leaves the lines above empty.
+std::string blankedSource(std::string_view source, SourceRange const& place)
+{
+    auto const text = textFrom(source, place);
+    auto result = std::string { source.substr(0, source.size() - text.size()) };
+    std::ranges::replace_if(result, [](char each) { return each != '\n' && each != '\r'; }, ' ');
+    return result.append(text);
+}
+
+/// @return All that is known of a part and what was found in it.
+std::string describe(LinePart const& part)
+{
+    auto const& range = part.range;
+    return std::format("{} {}:{}-{}:{} joiner {} role {} deciding {} names {} block {}",
+                       print(part.file),
+                       range.line,
+                       range.column,
+                       range.endLine,
+                       range.endColumn,
+                       std::to_underlying(part.joiner),
+                       std::to_underlying(part.role),
+                       std::to_underlying(part.deciding),
+                       std::to_underlying(part.nameChange),
+                       part.blockColumn.value_or(0));
+}
+
+/// @param behind Where the next part starts; what is found there does not belong to the part.
+std::string describe(Diagnostics const& diagnostics, std::optional<SourcePosition> behind)
+{
+    auto text = std::string {};
+    for (auto const& each: diagnostics.all())
+        if (!behind || (each.severity != Severity::Error && startOf(each.range) < *behind))
+            text += std::format("{}:{} {}\n", each.range.line, each.range.column, each.message);
+    return text;
+}
+
+std::string describe(std::vector<LineToken> const& tokens, std::optional<SourcePosition> behind)
+{
+    auto text = std::string {};
+    for (auto const& each: tokens)
+        if (!behind || startOf(each.range) < *behind)
+            text += std::format("{}@{}:{}-{}:{} ",
+                                std::to_underlying(each.kind),
+                                each.range.line,
+                                each.range.column,
+                                each.range.endLine,
+                                each.range.endColumn);
+    return text;
+}
+
+/// Divides a text by reading it to its end for each part, and by stopping at the next one, and compares.
+/// @return The number of parts.
+int checkCuts(std::string const& text, WordScope const& scope)
+{
+    CAPTURE(text);
+    auto whole = text;
+    auto rest = text;
+    auto joiner = Joiner::Always;
+    auto count = 0;
+    while (true)
+    {
+        auto wholeDiagnostics = Diagnostics { "" };
+        auto const line = parseLine(whole, scope, wholeDiagnostics, joiner);
+        auto firstDiagnostics = Diagnostics { "" };
+        auto const [first, next] = parseFirstPart(rest, scope, firstDiagnostics, joiner);
+        CHECK(next.has_value() == (line.parts.size() > 1));
+        CHECK(first.parts.empty() == line.parts.empty());
+        if (next.has_value() != (line.parts.size() > 1) || first.parts.empty() || line.parts.empty())
+            return count;
+        ++count;
+        auto const behind = next ? std::optional { startOf(line.parts[1].range) } : std::nullopt;
+        CHECK(describe(first.parts.front()) == describe(line.parts.front()));
+        CHECK(describe(firstDiagnostics, behind) == describe(wholeDiagnostics, behind));
+        CHECK(describe(first.tokens, behind) == describe(line.tokens, behind));
+        if (!next)
+        {
+            CHECK(first.isIncomplete == line.isIncomplete);
+            return count;
+        }
+        CHECK(startOf(next->place) == *behind);
+        CHECK(next->joiner == line.parts[1].joiner);
+        joiner = next->joiner;
+        whole = blankedSource(text, line.parts[1].range);
+        rest = sourceFrom(text, next->place);
+    }
+}
+
+} // namespace
+
+TEST_CASE("PromptLine: the first part ends where that of the whole line does",
+          "[frontend][prompt][line][corpus]")
+{
+    auto const lines = endo::frontend::testing::readPromptLines(ENDO_PROMPT_LINES);
+    auto count = 0;
+    for (auto const& line: lines)
+    {
+        auto const scope = TestWordScope { line.scope };
+        for (auto const length: std::views::iota(std::size_t { 0 }, line.text.size()))
+            count += checkCuts(line.text.substr(0, length), scope);
+        // What follows must not slip into the part.
+        for (auto const* const behind:
+             { "", "\necho b", "; echo \"b", " && x > 3 # c\n# d\n  e", "\r\n\tb (* c" })
+            count += checkCuts(line.text + behind, scope);
+    }
+    // Neighbours, as in a pasted text.
+    for (auto const& [line, behind]: lines | std::views::adjacent<2>)
+        count += checkCuts(line.text + "\n" + behind.text + "\n" + line.text, TestWordScope { line.scope });
+    CHECK(count > 10'000);
+}
+
+TEST_CASE("PromptLine: the first part does not cost more if more follows", "[frontend][prompt][line]")
+{
+    auto const askedFor = [](std::string text) {
+        auto const scope = CountingScope {};
+        auto diagnostics = Diagnostics { "" };
+        CHECK(parseFirstPart(std::move(text), scope, diagnostics).line.parts.size() == 1);
+        return scope.asked;
+    };
+    auto many = std::string { "echo a" };
+    for ([[maybe_unused]] auto const index: std::views::iota(0, 1000))
+        many += "\necho a | wc";
+    CHECK(askedFor(many) == askedFor("echo a\necho a"));
 }
 
 TEST_CASE("PromptLine: names that a definition brings", "[frontend][prompt][line]")

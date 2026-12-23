@@ -847,6 +847,7 @@ class Parser
     uint32_t _listNames = 0;                   ///< How often the current part defines `ls` or `ps`.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
+    SourceRange _partStart;                    ///< At the prompt, the first token of the current part.
     std::vector<LineToken> _taken;             ///< At the prompt, the tokens so far.
     std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.

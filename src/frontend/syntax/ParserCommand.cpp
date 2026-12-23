@@ -382,7 +382,9 @@ void Parser::checkProgramName()
     auto const variable = text.substr(0, std::min(text.find('='), text.size()));
     if (failForeignCommand())
         return;
-    if (auto const* const foreign = findRow(ForeignPrograms, text, &ForeignProgram::name))
+    // `& !ok` is as wrong as `& ! ok`.
+    auto const program = _dialect == Dialect::Prompt && text.starts_with('!') ? text.substr(0, 1) : text;
+    if (auto const* const foreign = findRow(ForeignPrograms, program, &ForeignProgram::name))
         fail(token.range, forDialect(std::string { foreign->message }), std::string { foreign->hint });
     else if (variable.size() != text.size() && isVariableName(variable))
         fail(token.range,

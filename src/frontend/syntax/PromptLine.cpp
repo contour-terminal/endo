@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <cstdint>
+#include <ranges>
 #include <utility>
 
 #include <frontend/Utf8.hpp>
@@ -31,26 +33,27 @@ FirstPart parseFirstPart(std::string source, WordScope const& scope, Diagnostics
     return Parser { withoutHalfBreak(std::move(source)), scope, diagnostics }.parseFirstPart(joiner);
 }
 
-std::string sourceFrom(std::string_view source, SourceRange const& place)
+std::string_view textFrom(std::string_view source, SourceRange const& place)
 {
-    auto line = uint32_t { 1 };
-    for (auto end = source.find('\n'); line < place.line && end != std::string_view::npos;
-         end = source.find('\n'))
-    {
-        source.remove_prefix(end + 1);
-        ++line;
-    }
-    // A tab in front would count as one in the indentation, so it is a blank as well.
+    for ([[maybe_unused]] auto const line: std::views::iota(uint32_t { 1 }, std::max(place.line, 1U)))
+        source.remove_prefix(std::min(source.find('\n'), source.size() - 1) + 1);
     auto column = uint32_t { 1 };
-    while (!source.empty() && column < place.column)
+    while (!source.empty() && source.front() != '\n' && column < place.column)
     {
         source.remove_prefix(std::max(firstCharacterOf(source).length, std::size_t { 1 }));
         ++column;
     }
+    return source;
+}
+
+std::string sourceFrom(std::string_view source, SourceRange const& place)
+{
+    // A tab in front would count as one in the indentation, so it is a blank as well.
     auto result = std::string {};
-    result.reserve(line + column + source.size());
-    result.append(line - 1, '\n').append(column - 1, ' ');
-    return result += source;
+    auto const text = textFrom(source, place);
+    result.reserve(place.line + place.column + text.size());
+    result.append(std::max(place.line, 1U) - 1, '\n').append(std::max(place.column, 1U) - 1, ' ');
+    return result += text;
 }
 
 } // namespace endo::frontend::syntax

@@ -46,7 +46,7 @@ namespace
                                                           LineToken const* previous,
                                                           std::string_view text)
     {
-        if (previous == nullptr || std::ranges::contains(CommandStarts, previous->kind))
+        if (token.startsPart || (previous != nullptr && std::ranges::contains(CommandStarts, previous->kind)))
             return HighlightKind::Command;
         if (token.hasSpaceBefore && text.starts_with('-'))
             return HighlightKind::Option;

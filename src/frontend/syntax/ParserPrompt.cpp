@@ -329,6 +329,7 @@ void Parser::startPart()
 LinePart Parser::parsePart(Joiner joiner)
 {
     auto const first = peek();
+    _partStart = first.range;
     auto const text = startingText(first.range);
     auto const start = classifyStart(text, *_scope);
     auto const& rule = partRuleOf(start.kind);

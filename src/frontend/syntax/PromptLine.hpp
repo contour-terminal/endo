@@ -67,6 +67,7 @@ struct LineToken
     Word word {};                ///< The meaning of the word, if it has one.
     SourceRange range;           ///< Where it stands.
     bool isBareWord = false;     ///< Whether it is a word of a command.
+    bool startsPart = false;     ///< Whether a part starts with it.
     bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
 };
 
@@ -128,5 +129,10 @@ struct FirstPart
 /// above.
 ///         So the places in the rest stay the same.
 [[nodiscard]] std::string sourceFrom(std::string_view source, SourceRange const& place);
+
+/// @param source The text of a line.
+/// @param place Where a part of it stands.
+/// @return The source from that place on.
+[[nodiscard]] std::string_view textFrom(std::string_view source, SourceRange const& place);
 
 } // namespace endo::frontend::syntax
