@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Filter to only files (not dirs) — should get 2
+# expect: 2
+# mode: check
+
+uses console, fs.read
+
+let files = (ls ".")? |> filter (_.isDir == false)
+
+print (length files)

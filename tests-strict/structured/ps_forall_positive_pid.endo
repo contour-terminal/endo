@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: all pids are > 0
+# expect: true
+# mode: check
+
+uses console, env
+
+print (ps () |> forall (_.pid > 0))

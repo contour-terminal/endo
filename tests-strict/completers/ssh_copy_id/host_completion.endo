@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ssh-copy-id completer: returns options and hosts together
+# expect: -F
+# expect: -f
+# expect: -h
+# expect: -i
+# expect: -n
+# expect: -o
+# expect: -p
+# expect: -s
+# expect: -t
+# expect: -x
+# expect: server1
+# expect: server2
+# expect: gateway
+# expect:
+# source-file: tests-strict/completers/ssh-copy-id.endo
+# mode: check
+# aux-file: SshHosts.endo
+let ssh_hosts (): list<str> = ["server1"; "server2"; "gateway"]
+# main-file:
+
+uses console
+
+ssh_copy_id_complete [] "" |> each (println _.text)

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ps returns a list — check length
+# expect: 3
+# mode: check
+
+uses console, env
+
+let procs = ps ()
+
+print (length procs)

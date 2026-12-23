@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 2 processes with mem > 1024*1024 bytes (alice=4096KB, bob=2048KB)
+# expect: 2
+# mode: check
+
+uses console, env
+
+print (ps () |> filter (_.mem > 1048576B) |> length)

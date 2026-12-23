@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholder ps map user
+# expect: ["root"; "alice"; "bob"]
+# mode: check
+
+uses console
+
+type Process = { pid: i64; user: str; command: str }
+let processes = [
+    { pid = 1; user = "root"; command = "/sbin/init" };
+    { pid = 42; user = "alice"; command = "firefox" };
+    { pid = 100; user = "bob"; command = "vim" }
+]
+let users = processes |> map _.user
+
+print users

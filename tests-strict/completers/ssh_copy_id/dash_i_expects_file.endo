@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ssh-copy-id completer: -i expects file completion
+# expect-exit: 0
+# expect:
+# source-file: tests-strict/completers/ssh-copy-id.endo
+# mode: check
+# aux-file: SshHosts.endo
+let ssh_hosts (): list<str> = ["server1"; "server2"; "gateway"]
+# main-file:
+
+uses console
+
+ssh_copy_id_complete ["-i"] "" |> each (println _.text)

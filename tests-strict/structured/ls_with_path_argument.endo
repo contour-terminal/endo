@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ls with explicit path argument
+# expect: 3
+# mode: check
+
+uses console, fs.read
+
+let files = (ls "/tmp")?
+
+print (length files)

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ls with glob pattern filters entries by pattern
+# expect: 1
+# mode: check
+
+uses console, fs.read
+
+(ls "*.txt")? |> length |> print

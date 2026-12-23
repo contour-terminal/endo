@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: find a file with size > 10000 — should be None
+# expect: none
+# mode: check
+
+uses console, fs.read
+
+match (ls ".")? |> find (_.size > 10000B) with
+| Some f -> print f.name
+| None -> print "none"

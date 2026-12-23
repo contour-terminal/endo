@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: sortBy memory ascending: 1024(pid=1), 2048(pid=100), 4096(pid=42)
+# expect: [1; 100; 42]
+# mode: check
+
+uses console, env
+
+print (ps () |> sortBy (_.mem) |> map (_.pid))

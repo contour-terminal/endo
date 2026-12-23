@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: no process has pid > 1000
+# expect: true
+# mode: check
+
+uses console, env
+
+print (ps () |> filter (_.pid > 1000) |> isEmpty)

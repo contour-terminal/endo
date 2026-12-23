@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Store ps result, then pipeline
+# expect: [42; 100]
+# mode: check
+
+uses console, env
+
+let procs = ps ()
+
+let highPid = procs |> filter (_.pid > 1) |> map (_.pid)
+
+print highPid

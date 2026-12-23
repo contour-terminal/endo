@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: FileInfo.path stays usable after the listing has been filtered and mapped
+# expect: /tmp/docs
+# mode: check
+
+uses console, fs.read
+
+(ls ".")? |> filter _.isDir |> map _.path |> each print

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Map to extract mtime month values
+# expect: [11; 11; 11]
+# mode: check
+
+uses console, fs.read
+
+let months = (ls ".")? |> map (_.mtime.month)
+
+print months

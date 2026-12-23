@@ -1,0 +1,11 @@
+placeholder_ps_filter_map_command: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_filter_string_eq: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_map_command: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_map_user: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+lambda_application_direct: an earlier twin: prints the value, with `f64` for the lambda with `_`
+lambda_application_two_args: an earlier twin: prints the value, computed with `f64`
+lambda_two_params: an earlier twin: the program prints its value now; the old one printed nothing
+lambda_with_named_function: an earlier twin: prints the value, computed with `f64`
+placeholder_complex_expr: an earlier twin: `f64` for the lambda with `_`, and a float prints with its fraction
+placeholder_composition: an earlier twin: `f64` for the lambda with `_`, and a float prints with its fraction
+placeholder_pipeline_chained: an earlier twin: `f64` for the lambda with `_`, and a float prints with its fraction

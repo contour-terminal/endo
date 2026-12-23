@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Map to extract mtime day values
+# expect: [14; 14; 14]
+# mode: check
+
+uses console, fs.read
+
+let days = (ls ".")? |> map (_.mtime.day)
+
+print days

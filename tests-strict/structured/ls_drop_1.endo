@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: drop first file, map to names
+# expect: ["hello.txt"; "script.sh"]
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> drop 1 |> map (_.name))

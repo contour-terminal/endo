@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: SCP completer: option completion with dash prefix
+# expect: -P
+# expect: -i
+# expect: -F
+# expect: -o
+# expect: -r
+# expect: -v
+# expect: -C
+# expect: -q
+# expect: -4
+# expect: -6
+# expect: -3
+# expect:
+# source-file: tests-strict/completers/scp.endo
+# mode: check
+# aux-file: SshHosts.endo
+let ssh_hosts (): list<str> = ["server1"; "server2"; "gateway"]
+# main-file:
+
+uses console
+
+scp_complete [] "-" |> each (println _.text)
