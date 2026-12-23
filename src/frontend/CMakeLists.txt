@@ -179,6 +179,8 @@ add_library(endo-frontend STATIC
     syntax/PromptLine.cpp
     syntax/PromptOperand.hpp
     syntax/PromptOperand.cpp
+    syntax/PromptRest.hpp
+    syntax/PromptRest.cpp
     syntax/PromptStart.hpp
     syntax/PromptStart.cpp
     syntax/PromptStartHints.hpp
@@ -278,6 +280,7 @@ if(ENDO_TESTING)
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
         syntax/PromptLine_test.cpp
+        syntax/PromptRest_test.cpp
         syntax/PromptStart_test.cpp
         syntax/PromptVariables_test.cpp
         syntax/PromptWords_test.cpp

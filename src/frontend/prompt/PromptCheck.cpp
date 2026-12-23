@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -19,6 +20,7 @@
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend
 {
@@ -162,6 +164,31 @@ namespace
         }
     }
 
+    /// Says of an unknown name that its definition failed.
+    void explainUndefined(std::vector<Diagnostic>& diagnostics,
+                          PromptScope const& scope,
+                          std::string_view source)
+    {
+        // An unknown name with arguments behind it is taken for a command.
+        constexpr auto Starts =
+            std::to_array<std::string_view>({ "unknown name '", "commands in files start with '&'" });
+        for (auto& diagnostic: diagnostics)
+        {
+            if (std::ranges::none_of(Starts,
+                                     [&](auto const start) { return diagnostic.message.starts_with(start); }))
+                continue;
+            auto const name = syntax::simpleName(textAt(source, diagnostic.range));
+            auto const why = scope.whyUndefined(name);
+            if (why.empty())
+                continue;
+            diagnostic = { .severity = diagnostic.severity,
+                           .message = syntax::undefinedMessage(name, why),
+                           .file = diagnostic.file,
+                           .range = diagnostic.range,
+                           .hint = "write it again" };
+        }
+    }
+
     /// Reports what a typed line cannot have, but a file can.
     void checkTyped(syntax::File const& file, Diagnostics& diagnostics)
     {
@@ -302,6 +329,7 @@ CheckedPart checkPart(syntax::File file,
         result.tree = lower(typed, catalogue, known, diagnostics, &part);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
     sharpen(result.diagnostics, typed, source);
+    explainUndefined(result.diagnostics, scope, source);
     if (diagnostics.hasErrors())
         result.tree.reset();
     if (!result.tree)

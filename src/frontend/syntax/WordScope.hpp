@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 
@@ -67,6 +68,22 @@ class WordScope
     /// @return For one such as `let ll ...args = & ls -l ...args` what stands in front of the words, here
     ///         `& ls -l`; empty if the function does something else.
     [[nodiscard]] virtual std::string commandOf(std::string_view /*name*/) const { return {}; }
+
+    /// @param name A name without dots.
+    /// @return Why nobody but the library has this name although a definition of it was typed, as in "its
+    ///         definition failed". Empty if there was none, or if the user has defined it otherwise.
+    [[nodiscard]] virtual std::string_view whyUndefined([[maybe_unused]] std::string_view name) const
+    {
+        return {};
+    }
 };
+
+/// @param name A name.
+/// @param why What WordScope::whyUndefined() says about it.
+/// @return The error for its use.
+[[nodiscard]] inline std::string undefinedMessage(std::string_view name, std::string_view why)
+{
+    return std::format("'{}' is not defined, since {}", name, why);
+}
 
 } // namespace endo::frontend::syntax

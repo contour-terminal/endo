@@ -104,4 +104,9 @@ struct ParsedLine
 ///         in the rest stay the same.
 [[nodiscard]] std::string sourceFrom(std::string_view source, SourceRange const& place);
 
+/// @param source The text of a line.
+/// @param place Where a part of it stands.
+/// @return The source from that place on.
+[[nodiscard]] std::string_view textFrom(std::string_view source, SourceRange const& place);
+
 } // namespace endo::frontend::syntax
