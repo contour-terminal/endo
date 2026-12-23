@@ -10,7 +10,7 @@
 # expect: --verbose
 # expect: -v
 # expect:
-# source-file: tests-strict/completers/flatpak.endo
+# source-file: data/strict/completers/flatpak.endo
 # mode: check
 
 uses console

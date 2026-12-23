@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Completer for ssh-copy-id
-# mode: check
+// Completer for ssh-copy-id
 
 uses fs.read, env, state
 

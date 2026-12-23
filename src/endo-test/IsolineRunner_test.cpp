@@ -224,7 +224,7 @@ TEST_CASE("IsolineRunner.a_test_can_have_several_files")
     CHECK(mistake.failureMessage.contains("t.endo:7:14: "));
 
     // As if the test were typed behind the file.
-    auto const file = std::string { "# source-file: tests-strict/completers/claude.endo\n" };
+    auto const file = std::string { "# source-file: data/strict/completers/claude.endo\n" };
     auto const joined = resultOf("# mode: check\n" + file
                                  + "# expect-nonempty:\nuses console\nprintln (claude_complete [] \"-\")");
     CAPTURE(joined.failureMessage);
@@ -262,7 +262,7 @@ TEST_CASE("IsolineRunner.relative_paths_start_in_the_folder_of_the_test")
 TEST_CASE("IsolineRunner.an_auxiliary_file_comes_first")
 {
     // `ssh.endo` imports SshHosts, which is also beside it.
-    auto const result = resultOf("# mode: check\n# source-file: tests-strict/completers/ssh.endo\n"
+    auto const result = resultOf("# mode: check\n# source-file: data/strict/completers/ssh.endo\n"
                                  "# expect: [\"mine\"]\n# aux-file: SshHosts.endo\n"
                                  "let ssh_hosts (): list<str> = [\"mine\"]\n# main-file:\nuses console\n"
                                  "println (ssh_complete [] \"\" |> map Completion.text)");

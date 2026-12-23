@@ -1,0 +1,42 @@
+// Read and write files with the File module
+
+uses console, fs.read, fs.write, diverge
+
+let path = "endo_example_file_io.txt"
+
+# --- Write a file ---
+match File.writeAll path "Hello from Endo!\nLine 2\nLine 3" with
+| Ok _ -> println "File written successfully"
+| Error e -> println e
+
+# --- Check existence and size ---
+println (File.exists path)
+
+match File.size path with
+| Ok n -> println $"The file size is {Size.fromBytes n}"
+| Error e -> println e
+
+# --- Read entire file ---
+match File.readAll path with
+| Ok content -> println content
+| Error e -> println e
+
+# --- Read line by line ---
+# Nothing says that a file has an end, so this function declares that it may not finish.
+let rec printLines (file: FileHandle): unit
+    uses console, fs.read, diverge
+  =
+    match File.readLine file with
+    | Ok (Some line) ->
+        println line
+        printLines file
+    | Ok None -> ()
+    | Error e -> println e
+
+# The file is closed at the end of the arm.
+match File.open path "r" with
+| Ok file -> printLines file
+| Error e -> println e
+
+# --- Cleanup ---
+File.delete path |> ignore

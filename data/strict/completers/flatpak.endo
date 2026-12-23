@@ -1,9 +1,6 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Completer for flatpak, with the installed applications and the remotes
-# mode: check
+// Completer for flatpak, with the installed applications and the remotes
 
-uses process
+uses process, state
 
 /// @return An entry for each line that is not empty. No entries if the command failed.
 let entries (output: result<list<str>, Error>) =

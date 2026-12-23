@@ -9,7 +9,7 @@
 # expect: update
 # expect: info
 # expect:
-# source-file: tests-strict/completers/claude.endo
+# source-file: data/strict/completers/claude.endo
 # mode: check
 
 uses console

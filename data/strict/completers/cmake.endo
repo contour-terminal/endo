@@ -1,9 +1,6 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Completer for cmake, with the presets of the current folder
-# mode: check
+// Completer for cmake, with the presets of the current folder
 
-uses process
+uses process, state
 
 /// @return The names of the configure presets. Empty if cmake fails, as in a folder without presets.
 let preset_names () =

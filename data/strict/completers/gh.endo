@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Completer for gh
-# mode: check
+// Completer for gh
 
 uses state
 

@@ -2,12 +2,5 @@
 #
 # description: Download a file with fetch
 # skip: requires network access
+# source-file: data/strict/examples/fetch.endo
 # mode: check
-
-uses console, net, fs.write
-
-// fetch downloads a URL to a file in the current working directory. Ok contains the local filename.
-// The operator ? ends the script with the message if the download fails.
-let path = (fetch "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.19.tar.xz")?
-
-println $"Downloaded to: {path}"

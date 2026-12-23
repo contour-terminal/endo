@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Completer for glab
-# mode: check
+// Completer for glab
 
 uses state
 

@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Completer for scp
-# mode: check
+// Completer for scp
 
 uses fs.read, env, state
 
