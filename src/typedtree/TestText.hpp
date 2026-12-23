@@ -18,8 +18,8 @@ namespace endo::typedtree::test
 {
 
 /// The trees in testdata/. Next to each stands the source it belongs to.
-constexpr auto GoldenFiles =
-    std::to_array<std::string_view>({ "inc", "Geometry", "shapes", "loops", "cleanup", "records" });
+constexpr auto GoldenFiles = std::to_array<std::string_view>(
+    { "inc", "Geometry", "shapes", "loops", "cleanup", "records", "gcd", "fizzbuzz" });
 
 /// @return The bytes of a file.
 inline std::string readFile(std::string const& path)

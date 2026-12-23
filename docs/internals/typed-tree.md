@@ -179,6 +179,31 @@ concrete type, never a type variable, wherever type arguments stand: in `callDir
 The producer of the tree guarantees this. Validating a tree does not check it, because the limit is not in the
 tree.
 
+### The library
+
+The functions of the built-in catalogue are of two sorts: native ones, which the consumer implements, and ones
+written in Endo, in the library files `Prelude.endo` and `Seq.endo`. A program does not see the difference. It
+refers to both as `(builtin "name")`, and its `uses` lists a library function with its full signature, exactly
+like a native one. The library files are not imports: they have no `module` entry.
+
+Each library file becomes one tree of kind `module` with the file's name. These trees come with the compiler.
+The name of a function in the catalogue follows from its library tree:
+
+| Library file | Name in the catalogue | Examples |
+|---|---|---|
+| `Prelude.endo` | the name of the top-level binding | `map`; `Option.map` for `map` in the inline module `Option` |
+| any other | the file name without `.endo`, a `.`, and the name of the top-level binding | `Seq.take` for `take` in `Seq.endo` |
+
+Inside a library tree, a function of the same file is `(topLevel n)`, and every other one is
+`(builtin "name")`. A `private` function of a library file is no built-in: it is not in the catalogue, and no
+other file can name it.
+
+`Prelude.endo` uses only native functions and its own. `Seq.endo` uses only native functions, its own and those
+of `Prelude.endo`. No library file has a top-level value, so none needs initialising.
+
+A consumer may replace a library function by a faster one if the results are the same, and if it calls the
+functions passed to it in the same order and equally often.
+
 ### Order of execution
 
 `main` holds the top-level statements, which all have type `unit`. It has its own
@@ -229,6 +254,10 @@ Every expression is written as
 
 `payload` is what the table lists after the kind; most kinds have none. `tail` and `marks` are written
 only where they apply. The other clauses of a kind are always written, also when empty.
+
+Some nodes stand for something that the source leaves out. The `()` of a missing `else` has the range of its
+`if`, and the step 1 of a `for` over `a..b` has the range of `a..b`. An `elif` is an `if` as the third child of
+the `if` before it, and its range starts at the word `elif`.
 
 In the table, `n` is a local or binding number and `t` stands for `type @range`. "Marks" lists the marks
 a node of this kind can have; see [Marks](#marks). Calls are in the table above.
