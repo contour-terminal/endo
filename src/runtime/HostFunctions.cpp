@@ -69,6 +69,15 @@ namespace
             });
     }
 
+    /// The host function `report_failure`.
+    std::shared_ptr<api::IHostFunction> makeReportFailure(HostServices services)
+    {
+        return api::makeTypedHostFunction<void(int32_t, int32_t)>(
+            [services](int32_t module, int32_t mark) noexcept {
+                services.host.write(Stream::Error, services.describeFailure(module, mark));
+            });
+    }
+
     /// See makeCollecting().
     class CollectingHostFunction final: public api::IHostFunction
     {
@@ -128,6 +137,11 @@ std::vector<HostFunction> hostFunctions()
             .name = "write",
             .type = api::FuncType { .params = { I32, AnyArray }, .results = {} },
             .make = makeWrite,
+        },
+        HostFunction {
+            .name = "report_failure",
+            .type = api::FuncType { .params = { I32, I32 }, .results = {} },
+            .make = makeReportFailure,
         },
     };
     functions.append_range(floatFunctions());

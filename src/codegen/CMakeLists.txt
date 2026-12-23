@@ -9,12 +9,14 @@ if(ENDO_TESTING)
         Compiler.hpp
         Countdown.cpp
         Countdown.hpp
+        Exits.hpp
         FunctionBuilder.cpp
         FunctionBuilder.hpp
         FunctionValues.cpp
         FunctionValues.hpp
         Lowering.cpp
         Lowering.hpp
+        LoweringCleanup.cpp
         LoweringControl.cpp
         LoweringData.cpp
         LoweringFunctions.cpp

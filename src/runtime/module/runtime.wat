@@ -129,6 +129,8 @@
 
   ;; Writes text, an array of i8, to a Stream.
   (import "host" "write" (func $write (param $stream i32) (param $text (ref array))))
+  ;; Prints, to standard error, the check of a module and mark that failed during cleanup.
+  (import "host" "report_failure" (func $report_failure (param $module i32) (param $mark i32)))
   ;; Write the digits of a float into the start of a $string of at least 32 bytes; result: how many bytes.
   (import "host" "format_f32" (func $format_f32 (param f32 (ref array)) (result i32)))
   (import "host" "format_f64" (func $format_f64 (param f64 (ref array)) (result i32)))
@@ -210,6 +212,36 @@
         ;; meant for cleanup.
         (throw $cancelled)))
     (global.set $cleanup_started (i32.const 0)))
+
+  ;; Drops an exception that a cleanup threw while another one was under way: prints it if it is a failed check.
+  (func (export "print_dropped") (param $exception exnref)
+    (block $other
+      (block $failed (result i32 i32)
+        (try_table (catch $failure $failed) (catch_all $other)
+          (throw_ref (local.get $exception)))
+        (unreachable))
+      (call $report_failure)))
+
+  ;; Prints what a closing function returned if it is an `Error`, and for `leave_main` also accepts an option.
+  (func $print_error (export "print_error") (param $result (ref $object)) (local $fields (ref $values))
+    (if (i32.eqz (call $case_number (local.get $result))) (then (return)))
+    (local.set $fields (call $fields_of (local.get $result)))
+    (if (array.len (local.get $fields))
+      (then
+        (call $write_line (i32.const 1) (array.get $values (local.get $fields) (i32.const 0))))))
+
+  ;; Ends a program whose top-level statements were left with $value, an `Error` or a `None`.
+  (func (export "leave_main") (param $value (ref $object))
+    (call $print_error (local.get $value))
+    (throw $exit (i32.const 1)))
+
+  ;; The built-in exit. A code that no process can end with becomes 255.
+  (func (export "exit_with") (param $code i64) (result eqref)
+    (throw $exit
+      (select
+        (i32.wrap_i64 (local.get $code))
+        (i32.const 255)
+        (i64.le_u (local.get $code) (i64.const 255)))))
 
   ;; ---- Whole numbers
 
@@ -933,12 +965,15 @@
 
   ;; The built-in println: writes any value as text, and a line end, to standard output, in one go.
   (func (export "println") (param $value eqref)
+    (call $write_line (i32.const 0) (local.get $value)))
+  ;; The same to a Stream.
+  (func $write_line (param $stream i32) (param $value eqref)
     (local $text (ref $string)) (local $length i32)
     (local.set $text (call $to_text (local.get $value)))
     (local.set $length (array.len (local.get $text)))
     (local.set $text (call $resized (local.get $text) (local.get $length) (i32.const 1)))
     (array.set $string (local.get $text) (local.get $length) (i32.const 10))
-    (call $write (i32.const 0) (local.get $text)))
+    (call $write (local.get $stream) (local.get $text)))
 
   ;; ---- Lists
 
