@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <ranges>
 
@@ -39,8 +40,8 @@ namespace
     /// Takes the next word, or else one other character.
     [[nodiscard]] std::string_view takeWord(std::string_view& text)
     {
-        auto const end = std::ranges::find_if_not(text, isNameCharacter);
-        auto const length = std::max<std::size_t>(1, static_cast<std::size_t>(end - text.begin()));
+        auto const nameLength = std::ranges::distance(text | std::views::take_while(isNameCharacter));
+        auto const length = std::max(std::size_t { 1 }, static_cast<std::size_t>(nameLength));
         auto const word = text.substr(0, length);
         text.remove_prefix(length);
         return word;
