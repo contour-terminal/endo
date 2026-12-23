@@ -37,6 +37,8 @@ namespace
     constexpr auto OpenKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
     constexpr auto CaseKinds = std::array { NameKind::Case };
     constexpr auto TypeKinds = std::array { NameKind::Type };
+    /// What a script was called with; a module has none.
+    constexpr auto ScriptArguments = std::string_view { "args" };
     constexpr auto ModuleKinds = std::array { NameKind::Module };
 
     constexpr auto StartsLikeCommand = std::string_view { "commands in files start with '&'" };
@@ -178,7 +180,7 @@ namespace
             auto const& name = property.name.name;
             checkDefinedOnce(name, property.name.range, property);
             auto entry =
-                NameEntry { .kind = NameKind::Value, .visibility = property.visibility, .inside = {} };
+                NameEntry { .kind = NameKind::Value, .visibility = property.visibility, .isProperty = true };
             for (auto const& accessor: property.accessors)
             {
                 auto const isGetter = accessor.kind == syntax::AccessorKind::Get;
@@ -557,6 +559,15 @@ namespace
             if (found.result == LookupResult::Found)
             {
                 auto const& node = *nodes[found.used - 1];
+                if (found.entry->target == Target { BuiltinRef { std::string { ScriptArguments } } }
+                    && _result.kind == typedtree::FileKind::Module)
+                {
+                    _errors.add(node.range,
+                                ScriptArguments,
+                                std::format("only a script has '{}'", ScriptArguments),
+                                "pass it as a parameter");
+                    return;
+                }
                 if (!canBeValue(*found.entry))
                 {
                     _reporter.reportTypeAsValue(node.range,
@@ -612,11 +623,7 @@ namespace
                 return entry.target;
             if (entry.setter)
                 return entry.setter;
-            auto const* const own = std::get_if<TopLevelRef>(&*entry.target);
-            auto const isGetter =
-                own != nullptr
-                && _result.bindings[static_cast<std::size_t>(own->binding)].kind == BindingKind::Getter;
-            return isGetter ? std::nullopt : entry.target;
+            return entry.isProperty ? std::nullopt : entry.target;
         }
 
         // }}}
@@ -647,14 +654,8 @@ namespace
                                            std::size_t index,
                                            std::string_view name) const
         {
-            if (type != nullptr && type->declaration != nullptr)
-            {
-                auto const& parameters = type->declaration->parameters;
-                return index < parameters.size() && parameters[index].type != nullptr;
-            }
-            // Types of the language have no parameters for values. Of an imported type it is not known.
-            if (type != nullptr && std::get<TypeRef>(*type->target).module == BuiltinModule)
-                return false;
+            if (type != nullptr)
+                return index < type->parameters.size() && type->parameters[index] == ParameterKind::Value;
             auto const parts = partsOf(name);
             return find(parts, TypeKinds).result != LookupResult::Found
                    && (_locals.find(parts.front()) != nullptr
@@ -944,7 +945,8 @@ namespace
         {
             reportMisplaced(statement, "type");
             _errors.forgive(type.name.name);
-            for (auto const& name: casesOf(&type))
+            auto const description = describe(type);
+            for (auto const& name: description.cases)
                 _errors.forgive(name);
         }
 
@@ -1074,11 +1076,30 @@ ResolvedFile resolve(syntax::File file,
     return result;
 }
 
+namespace
+{
+    /// @return What a definition is for other files, if there is no other half of it.
+    [[nodiscard]] ValueKind kindOf(BindingKind kind)
+    {
+        // In the order of BindingKind.
+        constexpr auto Kinds = std::to_array<ValueKind>(
+            { ValueKind::Value, ValueKind::Value, ValueKind::ReadOnly, ValueKind::WriteOnly });
+        return std::span { Kinds }[static_cast<std::size_t>(kind)];
+    }
+} // namespace
+
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
     auto interface = ModuleInterface { .name = std::move(name), .values = {}, .types = {}, .lostNames = {} };
     for (auto const& binding: file.bindings)
-        interface.values.insert_or_assign(binding.name, ModuleValue { .visibility = binding.visibility });
+    {
+        // A module defines each name once, so a second binding is the other half of a property.
+        auto const isNew = !interface.values.contains(binding.name);
+        interface.values.insert_or_assign(
+            binding.name,
+            ModuleValue { .visibility = binding.visibility,
+                          .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite });
+    }
     addTypesTo(file.file.statements, interface);
     return interface;
 }

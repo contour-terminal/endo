@@ -25,10 +25,51 @@ namespace endo::frontend
 
 // {{{ What a module offers
 
+/// What a name of a module stands for.
+enum class ValueKind : uint8_t
+{
+    Value,     ///< A function or value.
+    ReadOnly,  ///< A property with only a `get`.
+    WriteOnly, ///< A property with only a `set`.
+    ReadWrite, ///< A property with both.
+};
+
 /// A function or value of a module.
 struct ModuleValue
 {
     syntax::Visibility visibility {}; ///< Whether other files can use it.
+    ValueKind kind {};                ///< What it is.
+};
+
+/// What a type is.
+enum class TypeForm : uint8_t
+{
+    Other,  ///< One of the language that is none of the others, as `str` or `list`.
+    Number, ///< A number type.
+    Record, ///< A record.
+    Union,  ///< A union.
+    Named,  ///< A name for another type, its base; often with a condition.
+};
+
+/// @return Whether the name of such a type is also a function that converts to it, `f64 n` or `Port x`.
+[[nodiscard]] constexpr bool isCallable(TypeForm form) noexcept
+{
+    return form == TypeForm::Number || form == TypeForm::Named;
+}
+
+/// What a parameter of a type stands for.
+enum class ParameterKind : uint8_t
+{
+    Type,  ///< A type, as `'a`.
+    Value, ///< A value, as `'n: i64`.
+};
+
+/// A type of a module.
+struct ModuleType
+{
+    TypeForm form {};                      ///< What it is.
+    std::vector<ParameterKind> parameters; ///< What its parameters stand for.
+    std::vector<std::string> cases;        ///< Its cases; none if it is no union.
 };
 
 /// What other files can know about a module.
@@ -38,8 +79,8 @@ struct ModuleInterface
     /// Its functions and values, the private ones too. In an inline module a name starts with that of the
     /// module, as in `Inner.x`.
     std::map<std::string, ModuleValue, std::less<>> values;
-    /// The cases of each of its types; none for a type that is no union. The names are like those of values.
-    std::map<std::string, std::vector<std::string>, std::less<>> types;
+    /// Its types. The names are like those of values.
+    std::map<std::string, ModuleType, std::less<>> types;
     /// Names that it would define if it had no errors, see syntax::ErrorStmt. Their use is no further error.
     std::vector<std::string> lostNames;
 };

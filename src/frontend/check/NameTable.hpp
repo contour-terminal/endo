@@ -33,22 +33,6 @@ enum class NameKind : uint8_t
     Lost,   ///< Unknown because of an error that has been reported.
 };
 
-/// What a type is.
-enum class TypeForm : uint8_t
-{
-    Other,  ///< One of the language that is none of the others, as `str` or `list`.
-    Number, ///< A number type.
-    Record, ///< A record.
-    Union,  ///< A union.
-    Named,  ///< A name for another type, its base; often with a condition.
-};
-
-/// @return Whether the name of such a type is also a function that converts to it, `f64 n` or `Port x`.
-[[nodiscard]] constexpr bool isCallable(TypeForm form) noexcept
-{
-    return form == TypeForm::Number || form == TypeForm::Named;
-}
-
 /// One meaning of a name.
 struct NameEntry
 {
@@ -59,10 +43,12 @@ struct NameEntry
     syntax::Visibility visibility {}; ///< Where it can be seen.
     /// The members of a module, or the cases of a type, which can be none; null for all others.
     std::shared_ptr<NameTable> inside;
-    std::string home; ///< The origin() of the module that defines it.
-    TypeForm form {}; ///< Of a type: what it is.
-    /// The declaration of a type; null if it is not known, as for an imported one.
-    syntax::TypeDecl const* declaration = nullptr;
+    std::string home;        ///< The origin() of the module that defines it.
+    bool isProperty = false; ///< Whether it is a property. A half that is not there cannot be used.
+    TypeForm form {};        ///< Of a type: what it is.
+    /// Of a type: what its parameters stand for. For a type of the language they are left out, since it has
+    /// none for values.
+    std::vector<ParameterKind> parameters;
 };
 
 /// @param entry A module or type.
@@ -128,11 +114,7 @@ class NameTable
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
     /// Adds a type and its cases, also as names of their own.
-    void addType(std::string_view name,
-                 TypeRef const& type,
-                 std::span<std::string const> cases,
-                 TypeForm form,
-                 syntax::TypeDecl const* declaration = nullptr);
+    void addType(std::string_view name, TypeRef const& type, ModuleType const& description);
 
     /// Adds all names of another table.
     void addAll(NameTable const& other);
@@ -199,13 +181,9 @@ struct NamePlace
                                 std::string_view path,
                                 ModuleReason reason = ModuleReason::Definition);
 
-/// @param declaration A type; may be null.
-/// @return Its cases; none if it is no union.
-[[nodiscard]] std::vector<std::string> casesOf(syntax::TypeDecl const* declaration);
-
-/// @param declaration A type; may be null.
-/// @return What it is.
-[[nodiscard]] TypeForm formOf(syntax::TypeDecl const* declaration);
+/// @param declaration A type.
+/// @return What other files can know about it.
+[[nodiscard]] ModuleType describe(syntax::TypeDecl const& declaration);
 
 /// @param catalogue The built-in functions and types.
 /// @return Their names, and those that are part of the language.

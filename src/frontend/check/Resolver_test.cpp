@@ -631,6 +631,58 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
     CHECK_THAT(errorsIn(failed.source, modules), Equals(std::string { failed.expected }));
 }
 
+TEST_CASE("Resolver: what a module tells about its names", "[frontend][resolver]")
+{
+    constexpr auto Things = std::string_view {
+        "type Rec = { a: i64 }\ntype Shape =\n    | Dot\ntype Port = i64 where self > 0\n"
+        "type env = { b: i64 }\ntype Vec<'a, 'n: i64> = { items: list<'a> }\nlet size = 3\n"
+        "let Level with\n    get () = 1\nlet Sink with\n    set (x: i64) = ()\n"
+        "let Both with\n    get () = 1\n    and set (x: i64) = ()\nlet cell = ref 1\n"
+    };
+    auto const modules = std::vector { TestModule { .name = "Text", .source = Things } };
+    auto const found = GENERATE(values<Sample>({
+        { "import Text\nlet a = Text.Port 1\nlet b = Text.tryPort 1",
+          "2:5 top 0, 2:9 type Text:Port, 3:5 top 1, 3:9 try Text:Port" },
+        // An opened record does not hide a function.
+        { "import Text\nopen Text\nlet a = env", "3:5 top 0, 3:9 builtin env" },
+        // The declaration says which arguments are values, also if there is a type of that name.
+        { "import Text\ntype size = { a: i64 }\nlet size = 4\nlet f (v: Text.Vec<size, size>) = 1",
+          "2:18 type builtin:i64, 3:5 top 0, 4:5 top 1, 4:8 local 0, 4:11 type Text:Vec, 4:20 type :size, "
+          "4:26 top 0" },
+        { "import Text\nText.Both <- Text.Both", "2:1 import Text:Both, 2:14 import Text:Both" },
+        { "import Text\nText.Sink <- Text.Level", "2:1 import Text:Sink, 2:14 import Text:Level" },
+        { "import Text\nText.cell <- 2", "2:1 import Text:cell" },
+        { "println args", "1:1 builtin println, 1:9 builtin args" },
+    }));
+    CAPTURE(found.source);
+    CHECK_THAT(targetsIn(found.source, modules), Equals(std::string { found.expected }));
+}
+
+TEST_CASE("Resolver: wrong uses of the names of a module", "[frontend][resolver]")
+{
+    auto const modules = std::vector { TestModule {
+        .name = "Text",
+        .source = "type Rec = { a: i64 }\ntype Shape =\n    | Dot\nlet Level with\n    get () = 1\n"
+                  "let Sink with\n    set (x: i64) = ()\n" } };
+    auto const failed = GENERATE(values<Sample>({
+        { "import Text\nlet a = Text.Rec 1",
+          "2:9 'Text.Rec' is a type, not a function -> it is a record, write its fields in braces\n" },
+        { "import Text\nlet a = Text.tryRec 1", "2:9 the module 'Text' has no 'tryRec'\n" },
+        { "import Text\nopen Text\nlet a = Shape 1",
+          "3:9 'Shape' is a type, not a function -> it is a union, write one of its cases\n" },
+        { "import Text\nText.Level <- 2", "2:1 the property 'Text.Level' has no 'set'\n" },
+        { "import Text\nopen Text\nlet a = Sink", "3:9 the property 'Text.Sink' has no 'get'\n" },
+    }));
+    CAPTURE(failed.source);
+    CHECK_THAT(errorsIn(failed.source, modules), Equals(std::string { failed.expected }));
+
+    auto const inModule =
+        resolved("let f x = args\nlet g args = args\nlet h = 1", {}, typedtree::FileKind::Module);
+    CHECK_THAT(testing::messages(inModule.diagnostics),
+               Equals("1:11 only a script has 'args' -> pass it as a parameter\n"));
+    CHECK(resolved("println args", {}, typedtree::FileKind::Session).diagnostics.empty());
+}
+
 TEST_CASE("Resolver: a file that is imported under two names", "[frontend][resolver]")
 {
     auto const shared = std::make_shared<ModuleInterface const>(interfaceOf(

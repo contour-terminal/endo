@@ -59,22 +59,18 @@ NamePlace placeOf(NameTable& root, std::string_view path, ModuleReason reason)
     return { .table = *table, .name = path };
 }
 
-std::vector<std::string> casesOf(syntax::TypeDecl const* declaration)
-{
-    auto const* const cases =
-        declaration == nullptr ? nullptr : std::get_if<syntax::UnionDecl>(&declaration->definition);
-    if (cases == nullptr)
-        return {};
-    return cases->cases | std::views::transform([](auto const& item) { return item.name.name; })
-           | std::ranges::to<std::vector>();
-}
-
-TypeForm formOf(syntax::TypeDecl const* declaration)
+ModuleType describe(syntax::TypeDecl const& declaration)
 {
     // In the order of the alternatives of TypeDecl::definition.
     constexpr auto Forms = std::array { TypeForm::Record, TypeForm::Union, TypeForm::Named };
     static_assert(Forms.size() == std::variant_size_v<decltype(syntax::TypeDecl::definition)>);
-    return declaration == nullptr ? TypeForm::Other : std::span { Forms }[declaration->definition.index()];
+    auto type = ModuleType { .form = std::span { Forms }[declaration.definition.index()] };
+    for (auto const& parameter: declaration.parameters)
+        type.parameters.push_back(parameter.type == nullptr ? ParameterKind::Type : ParameterKind::Value);
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&declaration.definition))
+        for (auto const& each: choice->cases)
+            type.cases.push_back(each.name.name);
+    return type;
 }
 
 std::string definitionKey(NameEntry const& entry)
@@ -165,14 +161,10 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
         known.setUnknown();
 }
 
-void NameTable::addType(std::string_view name,
-                        TypeRef const& type,
-                        std::span<std::string const> cases,
-                        TypeForm form,
-                        syntax::TypeDecl const* declaration)
+void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType const& description)
 {
     auto inside = std::make_shared<NameTable>(pathOf(name));
-    for (auto const& item: cases)
+    for (auto const& item: description.cases)
     {
         auto const target = CaseRef { .type = type, .name = item };
         auto const entry = NameEntry {
@@ -185,8 +177,8 @@ void NameTable::addType(std::string_view name,
         { .kind = NameKind::Type,
           .target = type,
           .inside = std::move(inside),
-          .form = form,
-          .declaration = declaration });
+          .form = description.form,
+          .parameters = description.parameters });
 }
 
 void NameTable::addAll(NameTable const& other)
@@ -243,16 +235,16 @@ NameTable namesOf(Catalogue const& catalogue)
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }
-    auto const addType = [&](std::string_view name, std::vector<std::string> const& cases, TypeForm form) {
+    auto const addType = [&](std::string_view name, ModuleType const& description) {
         names.addType(
-            name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, cases, form);
+            name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, description);
     };
     for (auto const name: languageTypes())
         addType(name,
-                languageCases(name),
-                std::ranges::contains(NumberTypes, name) ? TypeForm::Number : TypeForm::Other);
+                { .form = std::ranges::contains(NumberTypes, name) ? TypeForm::Number : TypeForm::Other,
+                  .cases = languageCases(name) });
     for (auto const& type: catalogue.types())
-        addType(type.name, casesOf(type.declaration), formOf(type.declaration));
+        addType(type.name, type.declaration == nullptr ? ModuleType {} : describe(*type.declaration));
     return names;
 }
 
@@ -262,19 +254,20 @@ std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string
     for (auto const& [name, value]: interface.values)
     {
         auto const place = placeOf(*names, name);
+        auto const target = Target { ImportRef { .module = interface.name, .name = name } };
+        auto const isRead = value.kind != ValueKind::WriteOnly;
+        auto const isWritten = value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite;
         place.table.add(place.name,
                         { .kind = NameKind::Value,
-                          .target = ImportRef { .module = interface.name, .name = name },
-                          .visibility = value.visibility });
+                          .target = isRead ? std::optional { target } : std::nullopt,
+                          .setter = isWritten ? std::optional { target } : std::nullopt,
+                          .visibility = value.visibility,
+                          .isProperty = value.kind != ValueKind::Value });
     }
-    for (auto const& [name, cases]: interface.types)
+    for (auto const& [name, type]: interface.types)
     {
         auto const place = placeOf(*names, name);
-        // The interface does not tell a record from a named type over a base.
-        place.table.addType(place.name,
-                            { .module = interface.name, .name = name },
-                            cases,
-                            cases.empty() ? TypeForm::Named : TypeForm::Union);
+        place.table.addType(place.name, { .module = interface.name, .name = name }, type);
     }
     for (auto const& name: interface.lostNames)
     {

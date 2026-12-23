@@ -68,7 +68,7 @@ namespace
         {
             auto const& name = type.name.name;
             auto const path = names.path().empty() ? name : std::format("{}.{}", names.path(), name);
-            names.addType(name, { .module = {}, .name = path }, casesOf(&type), formOf(&type), &type);
+            names.addType(name, { .module = {}, .name = path }, describe(type));
         }
 
         void add(syntax::ImportStmt const& import, NameTable& names) const
@@ -96,7 +96,7 @@ namespace
     {
         for (auto const& statement: statements)
             if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
-                interface.types.emplace(prefix + type->name.name, casesOf(type));
+                interface.types.emplace(prefix + type->name.name, describe(*type));
             else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 addTypes(statementsOf(*module), std::format("{}{}.", prefix, module->name.name), interface);
             else if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
