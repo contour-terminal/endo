@@ -118,6 +118,7 @@ constexpr auto Text = std::string_view { "let trim x = x\n"
         TestModule { .name = "Both", .source = "type Port = i64 where self > 0\nlet tryPort x = x\n" },
         TestModule { .name = "Line", .source = "let line x = x\nlet pair x = x\nlet length x = x\n" },
         TestModule { .name = "Rec", .source = "type Port = { a: i64 }\n" },
+        TestModule { .name = "Net", .source = "type Port = i64 where self > 1\n" },
         TestModule { .name = "Secret",
                      .source = "let x = 1\nlet private secret = 3\ntype T = i64 where self > 0\n" },
         TestModule { .name = "Tools", .source = "let t = 1\nmodule Make =\n    let m = 1\n" },
@@ -570,6 +571,10 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
           "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 try :Port" },
         { "import E\nopen E\nlet x = tryPort 1", "3:5 top 0, 3:9 try E:Port" },
         { "import E\nopen E with (Port)\nlet x = tryPort 1", "3:5 top 0, 3:9 try E:Port" },
+        // With its module in front it is clear, whatever is opened.
+        { "import E\nimport Net\nopen E\nopen Net\nlet x = E.tryPort 1", "5:5 top 0, 5:9 try E:Port" },
+        { "import E\nimport Net\nimport Rec\nopen Net\nopen Rec\nlet x = E.tryPort 1",
+          "6:5 top 0, 6:9 try E:Port" },
         { "import E\nopen E\nlet tryPort = 1\nlet x = tryPort", "3:5 top 0, 4:5 top 1, 4:9 top 0" },
         { "let tryPort x = x\nmodule M =\n    type Port = i64 where self > 0\n    let x = tryPort 1",
           "1:5 top 0, 1:13 local 0, 1:17 local 0, 3:17 type builtin:i64, 3:27 condition self, 4:9 top 1, "
@@ -779,6 +784,45 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
     }));
     CAPTURE(failed.source);
     CHECK_THAT(errorsIn(failed.source, modules), Equals(std::string { failed.expected }));
+}
+
+TEST_CASE("Resolver: the names that a hint suggests for an unclear one are accepted", "[frontend][resolver]")
+{
+    /// A program with `{}` in place of the unclear name.
+    struct Unclear
+    {
+        std::string_view program;
+        std::string_view name;
+        std::vector<std::string_view> suggested;
+    };
+
+    auto const modules = placeModules();
+    auto const unclear = GENERATE(values<Unclear>({
+        { "import E\nimport Both\nopen E\nopen Both\nlet x = {} 1",
+          "tryPort",
+          { "E.tryPort", "Both.tryPort" } },
+        { "import E\nimport Net\nopen E\nopen Net\nlet x = {} 1", "tryPort", { "E.tryPort", "Net.tryPort" } },
+        { "import E\nimport Net\nopen E\nopen Net\nlet x = {} 1", "Port", { "E.Port", "Net.Port" } },
+        { "import E\nimport Net\nopen E\nopen Net\nlet f (x: {}) = 1", "Port", { "E.Port", "Net.Port" } },
+        { "import E\nimport Rec\nopen E\nopen Rec\nlet x = {} 1", "tryPort", { "E.tryPort" } },
+        { "import E\nimport Rec\nopen Rec\nopen E\nlet x = {} 1", "tryPort", { "E.tryPort" } },
+        { "import E\nimport V\nopen E\nopen V\nlet x = {} 1", "tryPort", { "E.tryPort", "V.tryPort" } },
+        { "import A\nimport B\nopen A\nopen B\nlet x = {}.a", "Size", { "A.Size", "B.Size" } },
+        { "import E\nimport Geo\nopen E\nopen Geo\nlet x = {}", "Dot", { "E.Dot", "Geo.Shape.Dot" } },
+    }));
+    auto const with = [&](std::string_view name) {
+        return errorsIn(std::vformat(unclear.program, std::make_format_args(name)), modules);
+    };
+    CAPTURE(unclear.program, unclear.name);
+    auto hint = std::string { "-> write " };
+    for (auto const& name: unclear.suggested)
+        hint += std::format("{}{}", name == unclear.suggested.front() ? "" : " or ", name);
+    CHECK_THAT(with(unclear.name), ContainsSubstring(hint + "\n"));
+    for (auto const& name: unclear.suggested)
+    {
+        CAPTURE(name);
+        CHECK_THAT(with(name), Equals(""));
+    }
 }
 
 TEST_CASE("Resolver: what a module tells about its names", "[frontend][resolver]")
