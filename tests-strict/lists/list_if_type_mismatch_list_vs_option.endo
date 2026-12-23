@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: if-then-else branches: list vs option
+# expect-error: the branches have different types
+# mode: check
+
+let x =
+    if true then [1; 2]
+    else Some 42

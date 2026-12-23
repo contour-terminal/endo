@@ -300,9 +300,9 @@ int main(int argc, char const* argv[])
         return endo::format::runFormatCommand(args.subspan(2), core::platform::NativeFileSystem::instance());
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    // Handle `endo --engine=isoline FILE.tree ARGUMENTS` before general argument parsing
+    // Handle `endo --engine=isoline FILE ARGUMENTS` before general argument parsing
     if (args.size() >= 3 && std::string_view(args[1]) == "--engine=isoline"sv)
-        return endo::engine::runTreeFile(args[2], args.subspan(3));
+        return endo::engine::runFile(args[2], args.subspan(3));
 #endif
 
     // Handle `endo agent <subcommand>` before general argument parsing

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Force via pipeline operator
+# expect: 42
+# expect:
+# mode: check
+
+uses console
+
+let x = lazy 42
+
+x |> force |> println

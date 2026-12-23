@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Stmt while basic
+# mode: check
+
+while true do
+    break

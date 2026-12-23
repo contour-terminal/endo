@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List find empty
+# expect: none
+# mode: check
+
+uses console
+
+match find (_ > 0) [] with
+| Some v -> print v
+| None -> print "none"

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Typed None with string default
+# expect: default
+# mode: check
+
+uses console
+
+let x: option<str> = None
+
+print (x ?| "default")

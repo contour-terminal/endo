@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: pidof without program names exits 2
+# expect-exit: 2
+# mode: check
+
+uses console, process
+
+& pidof

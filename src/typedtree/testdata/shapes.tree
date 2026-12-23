@@ -129,7 +129,7 @@
         (tuple 12 @28:7-28:27
           (cons 8 @28:8-28:23
             (record ("x") 7 @28:8-28:18
-              (bind 2 "px" 4 @28:14-28:16))
+              (bind 2 "px" 4 @28:13-28:15))
             (wildcard 8 @28:22-28:23))
           (wildcard 9 @28:25-28:26))
         (callDirect (builtin "concat") 9 @28:31-28:46 tail (typeArgs)

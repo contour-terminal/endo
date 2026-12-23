@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: fetch with too many arguments should be a type error
+# expect-error: this argument is too much: the function takes 1
+# mode: check
+
+uses net
+
+let r = fetch "a" "b" "c"

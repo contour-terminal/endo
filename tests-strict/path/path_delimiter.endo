@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Path.delimiter is a single-character platform PATH-list separator
+# expect: 1
+# mode: check
+
+uses console
+
+println (grapheme_length Path.delimiter)

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List sortBy duplicates
+# expect: [1; 1; 2; 3; 3]
+# mode: check
+
+uses console
+
+print (sortBy (_) [3; 1; 2; 1; 3])

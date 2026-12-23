@@ -15,7 +15,10 @@
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
+#include <frontend/syntax/StringEscape.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <libunicode/utf8.h>
 
 namespace endo::frontend::syntax
 {
@@ -46,43 +49,6 @@ namespace
         Interpolated, ///< `$"…"`
     };
 
-    /// What a backslash and a character stand for in a string.
-    struct StringEscape
-    {
-        char written;        ///< The character behind the backslash.
-        std::string_view is; ///< What both stand for.
-    };
-
-    constexpr auto StringEscapes = std::array {
-        StringEscape { .written = '"', .is = "\"" }, StringEscape { .written = '\\', .is = "\\" },
-        StringEscape { .written = 'n', .is = "\n" }, StringEscape { .written = 't', .is = "\t" },
-        StringEscape { .written = 'r', .is = "\r" }, StringEscape { .written = '$', .is = "$" },
-        StringEscape { .written = '`', .is = "`" },
-    };
-
-    /// The braces, which start and end a value in an interpolated string. Doubled, or behind a backslash,
-    /// they are text.
-    constexpr auto Braces = std::string_view { "{}" };
-
-    /// @return Text as it is written in an interpolated string.
-    [[nodiscard]] std::string escaped(std::string_view text)
-    {
-        auto result = std::string {};
-        for (auto const character: text)
-        {
-            auto const* const escape = findRowIf(StringEscapes, [&](StringEscape const& row) {
-                return row.is == std::string_view { &character, 1 };
-            });
-            if (Braces.contains(character))
-                result.append(2, character);
-            else if (escape != nullptr)
-                result.append(1, '\\').append(1, escape->written);
-            else
-                result += character;
-        }
-        return result;
-    }
-
     /// Something in a string that a shell would replace. In the texts, `{}` stands for what is written, or
     /// for what to write instead.
     struct ShellReplacement
@@ -104,6 +70,7 @@ namespace
         std::string_view message;          ///< What is wrong.
         std::string_view plainHint;        ///< What to write instead in `"…"`.
         std::string_view interpolatedHint; ///< What to write instead in `$"…"`.
+        std::string_view textHint;         ///< What to write if there is no value to write instead.
     };
 
     using enum ShellReplacement::Kind;
@@ -119,44 +86,51 @@ namespace
                            .onlyIn = std::nullopt,
                            .message = NotReplaced,
                            .plainHint = DollarHint,
-                           .interpolatedHint = "write {} for the value, or \\$ for a dollar sign" },
+                           .interpolatedHint = "write {} for the value, or \\$ for a dollar sign",
+                           .textHint = {} },
         ShellReplacement { .kind = Braced,
                            .characters = {},
                            .onlyIn = std::nullopt,
                            .message = "'${…}' is not available in files",
                            .plainHint = "write $\"…{name}…\" for a value, or \\$ for a dollar sign",
                            .interpolatedHint =
-                               "write {} for the value, or \\${} for a dollar sign in front of it" },
+                               "write {} for the value, or \\${} for a dollar sign in front of it",
+                           .textHint = {} },
         ShellReplacement { .kind = Substitution,
                            .characters = {},
                            .onlyIn = std::nullopt,
                            .message = "'$(…)' is not available in files",
                            .plainHint = "write $\"…{}…\", or \\$ for a dollar sign",
-                           .interpolatedHint = "write {}, or \\$ for a dollar sign" },
+                           .interpolatedHint = "write {}, or \\$ for a dollar sign",
+                           .textHint = DollarHint },
         ShellReplacement { .kind = Backticks,
                            .characters = {},
                            .onlyIn = std::nullopt,
                            .message = "backticks are not available in files",
                            .plainHint = "write $\"…{}…\", or \\` for a backtick",
-                           .interpolatedHint = "write {}, or \\` for a backtick" },
+                           .interpolatedHint = "write {}, or \\` for a backtick",
+                           .textHint = "write \\` for a backtick" },
         ShellReplacement { .kind = Special,
                            .characters = "@*#",
                            .onlyIn = std::nullopt,
                            .message = NotReplaced,
                            .plainHint = ArgumentsHint,
-                           .interpolatedHint = ArgumentsHint },
+                           .interpolatedHint = ArgumentsHint,
+                           .textHint = {} },
         ShellReplacement { .kind = Special,
                            .characters = "?$!",
                            .onlyIn = StringKind::Plain,
                            .message = "'{}' is only available at the prompt",
                            .plainHint = DollarHint,
-                           .interpolatedHint = {} },
+                           .interpolatedHint = {},
+                           .textHint = {} },
         ShellReplacement { .kind = Position,
                            .characters = {},
                            .onlyIn = StringKind::Plain,
                            .message = NotReplaced,
                            .plainHint = ArgumentsHint,
-                           .interpolatedHint = {} },
+                           .interpolatedHint = {},
+                           .textHint = {} },
     };
 
     /// @param source The source from a place in a string on.
@@ -198,15 +172,23 @@ namespace
     }
 
     /// @return What stands in place of a replacement of a shell in an interpolated string.
-    [[nodiscard]] std::string valueInsteadOf(ShellReplacement const& found, std::string_view source)
+    ///         Empty if there is none.
+    [[nodiscard]] std::string valueInsteadOf(ShellReplacement const& found,
+                                             std::string_view source,
+                                             StringKind string)
     {
         if (found.kind == Variable)
-            return std::format("{{{}}}", variableNameIn(source));
+            return std::format("{{{}}}", likelyExpression(variableNameIn(source)));
         if (found.kind != Braced)
-            return std::format("{{{}}}", commandInsteadOf(source, "\"\n"));
+        {
+            auto const place = string == StringKind::Plain ? SubstitutionPlace::PlainString
+                                                           : SubstitutionPlace::Interpolated;
+            auto const expression = readSubstitution(source, place).expression;
+            return expression.empty() ? expression : std::format("{{{}}}", expression);
+        }
         auto const name = variableNameIn(source.substr(1));
         auto const isWhole = !name.empty() && source.substr(name.size() + 2).starts_with('}');
-        return std::format("{{{}}}", isWhole ? name : "…");
+        return std::format("{{{}}}", isWhole ? likelyExpression(name) : "…");
     }
 
     /// What is wrong with a string.
@@ -230,10 +212,11 @@ namespace
         range.endLine = range.line;
         range.endColumn =
             range.column + (found.kind == Backticks ? 1 : static_cast<uint32_t>(written.size()));
+        auto const value = valueInsteadOf(found, source, string);
+        auto const hint = string == StringKind::Plain ? found.plainHint : found.interpolatedHint;
         return { .range = range,
                  .message = filled(found.message, written),
-                 .hint = filled(string == StringKind::Plain ? found.plainHint : found.interpolatedHint,
-                                valueInsteadOf(found, source)) };
+                 .hint = filled(value.empty() ? found.textHint : hint, value) };
     }
 
     /// @return The place behind a text.
@@ -248,6 +231,178 @@ namespace
             text.remove_prefix(length);
         }
         return start;
+    }
+
+    /// What to say about a wrong escape. In the message, `{}` stands for the escape, or for the character
+    /// that is wrong in it.
+    struct EscapeInfo
+    {
+        EscapeMistake mistake;    ///< What is wrong.
+        std::string_view message; ///< How to say it.
+        std::string_view hint;    ///< What to write instead.
+    };
+
+    constexpr auto DigitsHint =
+        std::string_view { "write one to six hexadecimal digits, as in \\u{e9}, and a '}'" };
+
+    constexpr auto EscapeInfos = std::array {
+        EscapeInfo { .mistake = EscapeMistake::Unknown,
+                     .message = "'{}' is no escape",
+                     .hint = "write \\\\{} for a backslash" },
+        EscapeInfo { .mistake = EscapeMistake::NoBrace,
+                     .message = "'{}' is no escape",
+                     .hint = "write the digits of a character in braces, as in \\u{e9}, or \\\\u for a "
+                             "backslash" },
+        EscapeInfo { .mistake = EscapeMistake::NotClosed,
+                     .message = "a '}' is missing behind '{}'",
+                     .hint = DigitsHint },
+        EscapeInfo { .mistake = EscapeMistake::OtherCharacter,
+                     .message = "'{}' is no hexadecimal digit",
+                     .hint = DigitsHint },
+        EscapeInfo {
+            .mistake = EscapeMistake::NoDigits, .message = "'{}' has no digits", .hint = DigitsHint },
+        EscapeInfo { .mistake = EscapeMistake::TooManyDigits,
+                     .message = "'{}' has more than six digits",
+                     .hint = DigitsHint },
+        EscapeInfo { .mistake = EscapeMistake::Surrogate,
+                     .message = "'{}' is no character",
+                     .hint =
+                         "d800 to dfff are halves of a pair; write the number of the whole character, as in "
+                         "\\u{1f600}" },
+        EscapeInfo { .mistake = EscapeMistake::TooLarge,
+                     .message = "'{}' is no character",
+                     .hint = "the last one is \\u{10ffff}" },
+    };
+
+    /// A backslash in a string and what belongs to it.
+    struct ReadEscape
+    {
+        std::string text;                     ///< What it stands for, or what to take for it if it is wrong.
+        std::size_t length;                   ///< How many bytes of the source it has.
+        std::optional<EscapeMistake> mistake; ///< What is wrong with it.
+    };
+
+    /// @param source The source from a backslash on, with at least one more byte.
+    /// @param string The kind of string that it stands in.
+    [[nodiscard]] ReadEscape readEscape(std::string_view source, StringKind string)
+    {
+        auto const written = source[1];
+        if (auto const* const escape = findRow(StringEscapes, written, &StringEscape::written))
+            return { .text = std::string { escape->is }, .length = 2, .mistake = std::nullopt };
+        if (string == StringKind::Interpolated && Braces.contains(written))
+            return { .text = std::string { written }, .length = 2, .mistake = std::nullopt };
+        if (written == CodePointStart[1])
+        {
+            auto const escape = readCodePoint(source);
+            if (escape.result)
+                return { .text = unicode::to_utf8(*escape.result),
+                         .length = escape.length,
+                         .mistake = std::nullopt };
+            auto const isText = escape.result.error() == EscapeMistake::NoBrace;
+            return { .text = std::string { isText ? source.substr(0, escape.length) : Replacement },
+                     .length = escape.length,
+                     .mistake = escape.result.error() };
+        }
+        auto const [character, length] = firstCharacterOf(source.substr(1));
+        auto text = std::string { "\\" };
+        text += character == ReplacementCharacter ? Replacement : source.substr(1, length);
+        return { .text = std::move(text), .length = length + 1, .mistake = EscapeMistake::Unknown };
+    }
+
+    /// @return Whether a character shows something when a message repeats it.
+    [[nodiscard]] bool isVisible(char32_t character) noexcept
+    {
+        auto const look = lookOf(character);
+        return character != U' ' && character != ReplacementCharacter && !isControl(character)
+               && look != CharacterLook::Invisible && look != CharacterLook::DirectionChange;
+    }
+
+    /// @param fragment The source of a part of a string.
+    /// @param offset Where a wrong backslash stands in it.
+    /// @param string The kind of string.
+    /// @return The word around it as it has to be written, if it is a path of Windows. Empty if it is
+    ///         none, or not all of it can be repeated.
+    [[nodiscard]] std::string windowsPathAround(std::string_view fragment,
+                                                std::size_t offset,
+                                                StringKind string)
+    {
+        constexpr auto Ends = std::string_view { " \t\n\"'" };
+        auto const start = fragment.substr(0, offset).find_last_of(Ends) + 1; // 0 if there is none
+        auto word = fragment.substr(start, MaxRepeatedCode + 1);
+        word = word.substr(0, word.find_first_of(Ends));
+        // The backslash of a `\"` does not belong to the path.
+        auto const slashes = word.size() - (word.find_last_not_of('\\') + 1);
+        if (slashes % 2 == 1 && fragment.substr(start + word.size()).starts_with('"'))
+            word.remove_suffix(1);
+        auto const isCut = string == StringKind::Interpolated
+                           && std::ranges::count(word, '{') != std::ranges::count(word, '}');
+        if (word.size() > MaxRepeatedCode || !isWindowsPath(word) || isCut
+            || word.find_first_of("$`") != std::string_view::npos)
+            return {};
+
+        // A path has two backslashes at its start and one elsewhere; some may be doubled already.
+        auto result = std::string { word.starts_with('\\') ? R"(\\)" : "" };
+        auto previous = '\0';
+        for (auto const character: word)
+        {
+            if (character != '\\')
+                result += character;
+            else if (previous != '\\')
+                result += R"(\\)";
+            previous = character;
+        }
+        return result;
+    }
+
+    /// @param fragment The source of a part of a string.
+    /// @param offset Where the escape stands in it.
+    /// @param escape The escape; it is wrong.
+    /// @param range Where it starts.
+    /// @param string The kind of string that it stands in.
+    [[nodiscard]] StringMistake mistakeFor(std::string_view fragment,
+                                           std::size_t offset,
+                                           ReadEscape const& escape,
+                                           SourceRange range,
+                                           StringKind string)
+    {
+        auto const mistake = escape.mistake.value_or(EscapeMistake::Unknown);
+        auto const* const info = findRow(EscapeInfos, mistake, &EscapeInfo::mistake);
+        auto const source = fragment.substr(offset);
+        auto const written = source.substr(0, escape.length);
+        auto const isUnknown = mistake == EscapeMistake::Unknown;
+        range.endLine = range.line;
+        range.endColumn = range.column + (isUnknown ? 2 : static_cast<uint32_t>(written.size()));
+
+        auto const path = isUnknown || mistake == EscapeMistake::NoBrace
+                              ? windowsPathAround(fragment, offset, string)
+                              : std::string {};
+        auto message = filled(info->message, shownCode(written));
+        auto hint = std::string { info->hint };
+        if (isUnknown)
+        {
+            auto const isShown = isVisible(firstCharacterOf(source.substr(1)).value);
+            hint = filled(info->hint, isShown ? written.substr(1) : std::string_view {});
+            if (!isShown)
+            {
+                range.endColumn = range.column + 1;
+                message = "a single '\\' is no escape";
+            }
+        }
+        else if (mistake == EscapeMistake::OtherCharacter)
+        {
+            auto const digits = readCodePoint(source).digits.size();
+            auto const wrong = firstCharacterOf(source.substr(CodePointStart.size() + digits)).value;
+            message =
+                filled(info->message, isVisible(wrong) ? unicode::to_utf8(wrong) : codePointText(wrong));
+        }
+        else if (mistake == EscapeMistake::NotClosed
+                 && characterWithNumber(written.substr(CodePointStart.size())))
+        {
+            hint = std::format("write {}}}", written);
+        }
+        if (!path.empty())
+            hint = std::format("write {} for this path", path);
+        return { .range = range, .message = std::move(message), .hint = std::move(hint) };
     }
 
     /// The text between two values in a string.
@@ -275,14 +430,13 @@ namespace
             if (isBrace ? rest.front() == '{' && !isDoubled
                         : !isInterpolated && !isAtStart && (rest.front() == '$' || rest.front() == '`'))
                 break;
+            auto const offset = fragment.source.size() - rest.size();
+            auto const place = [&] {
+                return placeBehind(fragment.source.substr(0, offset), fragment.range);
+            };
             auto const* const found = part.mistake ? nullptr : findReplacement(rest, string);
             if (found != nullptr)
-                part.mistake =
-                    mistakeFor(*found,
-                               rest,
-                               placeBehind(fragment.source.substr(0, fragment.source.size() - rest.size()),
-                                           fragment.range),
-                               string);
+                part.mistake = mistakeFor(*found, rest, place(), string);
             if (isBrace)
             {
                 part.text += rest.front();
@@ -291,17 +445,12 @@ namespace
             }
             if (rest.front() == '\\' && rest.size() > 1)
             {
-                auto const* const escape = findRow(StringEscapes, rest[1], &StringEscape::written);
-                auto const isEscapedBrace = isInterpolated && Braces.contains(rest[1]);
-                if (escape != nullptr || isEscapedBrace)
-                {
-                    part.text += escape != nullptr ? escape->is : rest.substr(1, 1);
-                    rest.remove_prefix(2);
-                    continue;
-                }
-                // Before anything else, a backslash is text.
-                part.text += '\\';
-                rest.remove_prefix(1);
+                auto const escape = readEscape(rest, string);
+                if (escape.mistake && !part.mistake)
+                    part.mistake = mistakeFor(fragment.source, offset, escape, place(), string);
+                part.text += escape.text;
+                rest.remove_prefix(escape.length);
+                continue;
             }
             auto const [character, length] = firstCharacterOf(rest);
             part.text += character == ReplacementCharacter ? Replacement : rest.substr(0, length);
@@ -390,7 +539,7 @@ ExprPtr Parser::parseDoubleQuoted()
         }
         else if (at(Token::DollarName) || at(Token::DollarBraceName))
         {
-            replacement += std::format("{{{}}}", peek().text);
+            replacement += std::format("{{{}}}", likelyExpression(peek().text));
             if (!variable && !mistake)
                 variable = peek();
         }
@@ -414,7 +563,7 @@ ExprPtr Parser::parseDoubleQuoted()
             fail(wrong.range, std::move(wrong.message), std::move(wrong.hint));
         }
         value += text;
-        replacement += escaped(text);
+        replacement += interpolatedText(text);
         take();
     }
     if (at(Token::EndOfInput) || at(Token::Invalid))
@@ -436,7 +585,7 @@ ExprPtr Parser::parseDoubleQuoted()
                          "{} is not replaced in this string; use $\"{}\"", describe(*variable), replacement)
                    : std::format("{} is not replaced in this string; use $\"…{{{}}}…\"",
                                  describe(*variable),
-                                 variable->text),
+                                 likelyExpression(variable->text)),
                "write \\$ for a dollar sign");
     return make<Expr>(spanFrom(start), StringLit { .value = std::move(value) });
 }
@@ -464,9 +613,15 @@ ExprPtr Parser::parseInterpolated()
         auto const range = peek().range;
         auto part = readFragment(peek(), StringKind::Interpolated);
         take();
+        // What a shell can do with a variable, as in `${x:-y}`, is no expression, and neither is `${type}`.
+        auto const isBeforeHole = part.text.ends_with('$') && at(Token::FStringExprStart);
+        auto const isVariable =
+            isBeforeHole && _cursor.next().isName() && _cursor.ahead(2).kind == Token::FStringExprEnd;
         parts.push_back(make<Expr>(range, StringLit { .value = std::move(part.text) }));
         if (!mistake)
             mistake = std::move(part.mistake);
+        if (mistake && isBeforeHole && !isVariable)
+            fail(mistake->range, std::move(mistake->message), std::move(mistake->hint));
     }
     if (!at(Token::FStringEnd))
         failUnclosedString(start);

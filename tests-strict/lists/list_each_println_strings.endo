@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List each println strings
+# expect: hello
+# expect: world
+# expect: 
+# mode: check
+
+uses console
+
+each println ["hello"; "world"]

@@ -743,7 +743,7 @@ Tests sit next to their source as `*_test.cpp`.
   | `let y: f64 = 1` | `write 1.0` |
   | `let x = 5` then `let f (b: u8) = b` then `f x` | `expected u8, got i64` |
   | `1 + 1.0` | `convert one side` |
-  | `"=" * 40` | `use repeat "=" 40` |
+  | `"=" * 40` | `use repeat 40 "="` |
   | `if 1 then 2 else 3` | `expected bool, got i64` |
   | `if c then 1 else "a"` | `branches have different types` |
   | `let f x = x?` | `write Ok or Some` |

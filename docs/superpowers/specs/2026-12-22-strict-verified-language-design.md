@@ -701,17 +701,21 @@ Separate projects, each with its own plan.
       whole strict grammar from the start. What 1.1 does not check yet (effects, commands, contracts,
       `where`) is kept in the tree and reported as "not checked yet". Named types with `where` are a layer
       over plain types, so 1.1 infers with plain types only.
-   2. Effects, commands and pipelines, and the built-in catalogue.
-   3. Contracts, dependent types, lemmas, measures and proof marks; the formatter; new documentation.
+   2. Effects, commands and pipelines, and the built-in catalogue. Also the rule that recursion ends: every
+      recursive function and every `while` loop has a measure, found or written, or `uses diverge`. A measure that
+      only a proof can confirm is checked at run time until stage 3 is done.
+   3. Contracts, dependent types, lemmas and proof marks; the formatter; new documentation. Not needed for the
+      switch. Until then a file with such clauses is an error, `not supported yet`, never silently accepted.
 2. **Isoline port (parallel session, own design).** Generates code from the typed tree, implements the
    catalogue, and emits a runtime check for each unproven place.
-3. **Verification.** The verifier, the solver interface and Z3. It needs only stage 1.
-4. **The switch.** Needs stages 2 and 3. A front end that turns prompt input into the typed
+3. **Verification.** The verifier, the solver interface and Z3. It needs only stage 1, and comes after the
+   switch (decided by the owner on 2026-12-23, so that both projects reach the main branch sooner).
+4. **The switch.** Needs stages 1.1, 1.2 and 2. Places that need a proof are checked at run time. A front end that turns prompt input into the typed
    tree; the converter; conversion of tests, completers and examples; LSP support. Then the old
    pipeline goes away. This belongs to this project, not to the port.
 
 **The first implementation plan covers 1.1 only.** Every recursive function and loop needs a measure,
-found or written, or `uses diverge` as soon as 1.3 is done.
+found or written, or `uses diverge` as soon as 1.2 is done.
 
 Until the switch:
 
@@ -719,12 +723,13 @@ Until the switch:
 - Code in the new syntax can be checked but **not run**. Today's parser reports a syntax error for it.
 - `endo -o program.wasm` stays as it is; it is switched off or replaced as part of the port.
 
-The full promise, "cannot crash", holds for a file that `endo check` accepts once the switch is done.
+The full promise, "cannot crash", holds for a file that `endo check` accepts once verification is done. Between
+the switch and then, a place without a proof stops the program with a message when its check fails.
 
 ### Migration
 
 - About 1,880 `.endo` files exist, about 1,850 of them under `tests/`. They are converted once, at the
-  switch, when verification already works, so nothing has to be converted twice. Tests of prompt
+  switch. Contracts are added later, where they are useful; that needs no second conversion. Tests of prompt
   syntax move to a test mode that runs prompt input. A converter does the mechanical part. **(call)**
 - Stage 1 delivers its own tests as `.endo` files in a folder of their own, and converts the
   completers, the examples and a selection of the existing language tests there. They show whether the

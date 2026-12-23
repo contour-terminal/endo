@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Tuple dot trd
+# expect: 30
+# mode: check
+
+uses console
+
+let t = (10, 20, 30)
+
+print (t.trd)

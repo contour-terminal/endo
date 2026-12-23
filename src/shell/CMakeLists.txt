@@ -137,6 +137,10 @@ add_library(endo-shell STATIC
     output/OutputParser.cpp
     output/FileTypeStyle.hpp
     output/FileTypeStyle.cpp
+    output/CoreVMTable.hpp
+    output/CoreVMTable.cpp
+    output/MarkdownOutput.hpp
+    output/MarkdownOutput.cpp
     output/TableFormatter.hpp
     output/TableFormatter.cpp
 
@@ -245,7 +249,7 @@ endif()
 
 if(ENDO_ISOLINE_SHELL)
     target_sources(endo-shell PRIVATE engine/Engine.hpp engine/Engine.cpp)
-    target_link_libraries(endo-shell PRIVATE endo-codegen endo-runtime)
+    target_link_libraries(endo-shell PRIVATE endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -298,6 +302,7 @@ if(ENDO_TESTING)
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp
+        output/CoreVMTable_test.cpp
         output/TableFormatter_test.cpp
         DirectoryConfig_test.cpp
         ui/Prompt_test.cpp
@@ -307,6 +312,7 @@ if(ENDO_TESTING)
         ui/modules/HostnameModule_test.cpp
         ui/modules/PathModule_test.cpp
         ui/Gradient_test.cpp
+        builtins/BuiltinCommands_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
@@ -346,18 +352,20 @@ if(ENDO_TESTING)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
-    # "<test>|<tree>|<exit code>|<output>|<whether somebody reads the output>".
+    # "<test>|<file>|<exit code>|<output>|<whether somebody reads the output>".
     # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
     # library and the commands share one object: all native ones work with the environment of the process.
     if(ENDO_ISOLINE_SHELL)
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
             "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
+            "engine-source|tests-strict/arithmetic/exec_arith_div.endo|0|^5$|read"
+            "engine-mistake|tests-strict/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
             "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
             "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: divisionByZero|read"
             "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index|read"
             "engine-missing-file|tests-trees/missing.tree|1|^endo: [^\n]*missing.tree: |read"
-            "engine-invalid-tree|LICENSE.txt|1|LICENSE.txt:1:[0-9]+: expected|read"
+            "engine-invalid-tree|src/shell/engine/testdata/invalid.tree|1|invalid.tree:1:1: expected|read"
             "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
             "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
     else()
@@ -367,7 +375,7 @@ if(ENDO_TESTING)
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")
         list(GET _row 0 _name)
-        list(GET _row 1 _tree)
+        list(GET _row 1 _file)
         list(GET _row 2 _exit)
         list(GET _row 3 _text)
         list(GET _row 4 _output)
@@ -375,7 +383,7 @@ if(ENDO_TESTING)
             NAME ${_name}
             COMMAND ${CMAKE_COMMAND}
                 -DENDO=$<TARGET_FILE:endo-bin>
-                -DTREE=${CMAKE_SOURCE_DIR}/${_tree}
+                -DFILE=${CMAKE_SOURCE_DIR}/${_file}
                 -DEXPECT_EXIT=${_exit}
                 "-DEXPECT_TEXT=${_text}"
                 -DOUTPUT=${_output}
@@ -402,6 +410,13 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
+        # Every old test has a twin in the strict language, or a reason why not.
+        add_test(
+            NAME check-converted-tests
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-converted-tests.py
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(check-converted-tests PROPERTIES TIMEOUT 60)
 
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.

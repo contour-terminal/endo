@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: repeat takes the number first, like replicate
+# expect: ababab
+# expect: =====
+# expect: true
+# expect:
+# mode: check
+
+uses console
+
+println (repeat 3 "ab")
+println ("=" |> repeat 5)
+println (repeat (-1) "ab" == "")

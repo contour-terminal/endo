@@ -1,0 +1,12 @@
+# description: Private function can be called from within module
+# expect: 27
+# mode: check
+
+uses console
+
+module Math =
+    let private sq (x: bigint): bigint = x * x
+    let cube (x: bigint): bigint = (sq x) * x
+
+
+print (Math.cube 3)

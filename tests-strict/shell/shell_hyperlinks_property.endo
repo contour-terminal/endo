@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: shell_hyperlinks is readable and settable from init.endo-style code
+# expect: ok
+# mode: check
+# skip: the strict front end does not have the shell's properties yet
+
+uses console
+
+shell_hyperlinks <- false
+shell_hyperlinks <- true
+println "ok"

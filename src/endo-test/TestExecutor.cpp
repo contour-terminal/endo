@@ -27,6 +27,9 @@
 #include <ranges>
 #include <string_view>
 
+#include "IsolineRunner.hpp"
+#include "OutputCheck.hpp"
+
 #if defined(ENDO_HAS_WASM) && !defined(_WIN32)
     #include <endo-language/CompileToWasm.hpp>
 
@@ -123,51 +126,6 @@ namespace
         return std::pair { std::move(output), exitCode };
     }
 #endif
-
-    /// Joins expected output lines with newlines as separator (not terminator).
-    /// Trailing newlines are normalized during comparison, so a trailing empty
-    /// `# expect:` line is accepted but not required for `println` output.
-    [[nodiscard]] std::string joinExpectedOutput(std::vector<std::string> const& lines)
-    {
-        if (lines.empty())
-            return {};
-
-        std::string result;
-        for (size_t i = 0; i < lines.size(); ++i)
-        {
-            if (i > 0)
-                result += '\n';
-            result += lines[i];
-        }
-        return result;
-    }
-
-    /// Strips trailing newline characters from a string view.
-    [[nodiscard]] constexpr std::string_view rtrimNewlines(std::string_view s) noexcept
-    {
-        while (!s.empty() && s.back() == '\n')
-            s.remove_suffix(1);
-        return s;
-    }
-
-    /// Escapes newlines and other control characters for display.
-    [[nodiscard]] std::string escapeForDisplay(std::string_view s)
-    {
-        std::string result;
-        result.reserve(s.size());
-        for (auto c: s)
-        {
-            if (c == '\n')
-                result += "\\n";
-            else if (c == '\t')
-                result += "\\t";
-            else if (c == '\r')
-                result += "\\r";
-            else
-                result += c;
-        }
-        return result;
-    }
 
     /// One terminal a `# mock-clipboard:` directive can name.
     struct MockClipboardTerminal
@@ -275,67 +233,6 @@ namespace
         return result;
     }
 
-    /// Rewrites standalone `_` tokens in an expect-expr expression to reference
-    /// an internal binding name. In Endo, `_` is the wildcard pattern (and in
-    /// expression position a partial-application placeholder), so it cannot be
-    /// used as a real variable. To let users keep writing `_` in expect-expr,
-    /// we textually replace each standalone `_` (not embedded in a longer
-    /// identifier, not inside a string literal) with the internal name before
-    /// compiling. Escapes inside string literals (`\"`, `\\`) are respected.
-    [[nodiscard]] std::string rewriteUnderscoreTokens(std::string_view expr, std::string_view replacement)
-    {
-        std::string result;
-        result.reserve(expr.size() + replacement.size());
-
-        auto const isIdentChar = [](char c) {
-            return static_cast<bool>(std::isalnum(static_cast<unsigned char>(c))) || c == '_';
-        };
-
-        bool inString = false;
-        char stringQuote = '\0';
-
-        for (size_t i = 0; i < expr.size(); ++i)
-        {
-            auto const ch = expr[i];
-
-            if (inString)
-            {
-                result += ch;
-                if (ch == '\\' && i + 1 < expr.size())
-                {
-                    result += expr[i + 1];
-                    ++i;
-                    continue;
-                }
-                if (ch == stringQuote)
-                    inString = false;
-                continue;
-            }
-
-            if (ch == '"' || ch == '\'')
-            {
-                inString = true;
-                stringQuote = ch;
-                result += ch;
-                continue;
-            }
-
-            if (ch == '_')
-            {
-                bool const prevOk = i == 0 || !isIdentChar(expr[i - 1]);
-                bool const nextOk = i + 1 == expr.size() || !isIdentChar(expr[i + 1]);
-                if (prevOk && nextOk)
-                {
-                    result += replacement;
-                    continue;
-                }
-            }
-
-            result += ch;
-        }
-        return result;
-    }
-
     /// Evaluates an expect-expr directive against actual output.
     /// Constructs and runs an endo program that binds the trimmed output to an
     /// internal name, rewrites standalone `_` in the expression to reference
@@ -387,8 +284,12 @@ TestResult TestExecutor::run(TestFile const& testFile)
     if (testFile.skipReason.has_value())
     {
         result.outcome = TestOutcome::Skip;
+        result.skipReasons.push_back(*testFile.skipReason);
         return result;
     }
+
+    if (testFile.mode == TestMode::Isoline)
+        return runOnIsoline(testFile);
 
     auto const startTime = std::chrono::steady_clock::now();
 
@@ -620,6 +521,8 @@ TestResult TestExecutor::run(TestFile const& testFile)
 #endif
         }
 
+        case TestMode::Isoline: break; // Handled above.
+
         case TestMode::Structured: {
             // Execute with structured command state
             auto execResult = executeSourceWithStructuredState(testFile.source);
@@ -656,18 +559,11 @@ TestResult TestExecutor::run(TestFile const& testFile)
             }
 
             // Check output if expected (trailing newlines are normalized)
-            if (!testFile.expectedOutput.empty())
+            if (auto msg = outputMismatch(testFile, result.actualOutput))
             {
-                auto const expected = joinExpectedOutput(testFile.expectedOutput);
-                if (rtrimNewlines(result.actualOutput) != rtrimNewlines(expected))
-                {
-                    result.outcome = TestOutcome::Fail;
-                    result.failureMessage =
-                        std::format("Output mismatch:\n        Expected: \"{}\"\n        Actual:   \"{}\"",
-                                    escapeForDisplay(rtrimNewlines(expected)),
-                                    escapeForDisplay(rtrimNewlines(result.actualOutput)));
-                    return result;
-                }
+                result.outcome = TestOutcome::Fail;
+                result.failureMessage = std::move(*msg);
+                return result;
             }
 
             // Check expect-expr assertions (every expression must evaluate to true)
@@ -796,18 +692,11 @@ TestResult TestExecutor::run(TestFile const& testFile)
             }
 
             // Check output if expected (trailing newlines are normalized)
-            if (!testFile.expectedOutput.empty())
+            if (auto msg = outputMismatch(testFile, result.actualOutput))
             {
-                auto const expected = joinExpectedOutput(testFile.expectedOutput);
-                if (rtrimNewlines(result.actualOutput) != rtrimNewlines(expected))
-                {
-                    result.outcome = TestOutcome::Fail;
-                    result.failureMessage =
-                        std::format("Output mismatch:\n        Expected: \"{}\"\n        Actual:   \"{}\"",
-                                    escapeForDisplay(rtrimNewlines(expected)),
-                                    escapeForDisplay(rtrimNewlines(result.actualOutput)));
-                    return result;
-                }
+                result.outcome = TestOutcome::Fail;
+                result.failureMessage = std::move(*msg);
+                return result;
             }
 
             // Check expect-expr assertions (every expression must evaluate to true)
@@ -890,12 +779,12 @@ TestResult TestExecutor::run(TestFile const& testFile)
             core::platform::testing::TestWorkingDirectory workingDirectory { initialCwd };
 
             // `clip` talks to a scripted terminal, never to the one running the tests.
-            auto clipboardTerminal = mockClipboardTerminal(testFile.mockClipboard);
+            auto const clipboardName = testFile.mockClipboard.value_or("osc52");
+            auto clipboardTerminal = mockClipboardTerminal(clipboardName);
             if (!clipboardTerminal)
             {
                 result.outcome = TestOutcome::Fail;
-                result.failureMessage =
-                    std::format(R"(Unknown mock-clipboard terminal "{}")", testFile.mockClipboard);
+                result.failureMessage = std::format(R"(Unknown mock-clipboard terminal "{}")", clipboardName);
                 return result;
             }
             core::platform::ManualClock clipboardClock;
@@ -938,18 +827,11 @@ TestResult TestExecutor::run(TestFile const& testFile)
             }
 
             // Check output if expected (trailing newlines are normalized)
-            if (!testFile.expectedOutput.empty())
+            if (auto msg = outputMismatch(testFile, result.actualOutput))
             {
-                auto const expected = joinExpectedOutput(testFile.expectedOutput);
-                if (rtrimNewlines(result.actualOutput) != rtrimNewlines(expected))
-                {
-                    result.outcome = TestOutcome::Fail;
-                    result.failureMessage =
-                        std::format("Output mismatch:\n        Expected: \"{}\"\n        Actual:   \"{}\"",
-                                    escapeForDisplay(rtrimNewlines(expected)),
-                                    escapeForDisplay(rtrimNewlines(result.actualOutput)));
-                    return result;
-                }
+                result.outcome = TestOutcome::Fail;
+                result.failureMessage = std::move(*msg);
+                return result;
             }
 
             // Check expect-expr assertions (every expression must evaluate to true)

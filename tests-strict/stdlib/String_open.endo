@@ -1,0 +1,16 @@
+# description: open String brings names into unqualified scope
+# module-path: STDLIB
+# expect: HELLO
+# expect: olleh
+# expect: hello
+# expect:
+# mode: check
+
+uses console
+
+import String
+open String
+
+println (toUpper "hello")
+println (rev "hello")
+println (toLower "HELLO")

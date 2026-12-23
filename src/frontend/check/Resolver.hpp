@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Modules.hpp>
+#include <frontend/check/Target.hpp>
+#include <frontend/syntax/Syntax.hpp>
+
+namespace endo::frontend
+{
+
+/// What a name at the top level of a file, or of an inline module in it, stands for.
+enum class BindingKind : uint8_t
+{
+    Value,    ///< A value.
+    Function, ///< It has parameters, or its whole right side is a `fun`.
+    Getter,   ///< The `get` of a property.
+    Setter,   ///< The `set` of a property.
+};
+
+/// A function or value of a file. Its index in ResolvedFile::bindings is its number in a TopLevelRef.
+struct ResolvedBinding
+{
+    /// The name, with its inline modules, as in `Inner.x`. Empty for `let use _`.
+    std::string name;
+    BindingKind kind {};              ///< What it is.
+    syntax::Visibility visibility {}; ///< Where it can be seen.
+    syntax::NodeId node {};           ///< The NamePattern; for a property that of the word `get` or `set`.
+    /// The number of locals of a function; more can be numbered from there on. A value has none of its own,
+    /// those in its definition belong to `main`.
+    uint32_t localCount = 0;
+    uint32_t arity = 0; ///< The number of parameters, those of a `fun` included; 0 for a value.
+    /// The number of parameters in front of `...rest`; nothing if there is no such parameter.
+    std::optional<uint32_t> fixedArguments;
+};
+
+/// A file with what its names refer to.
+struct ResolvedFile
+{
+    syntax::File file;           ///< The file.
+    typedtree::FileKind kind {}; ///< What kind of file it is.
+    /// What the names in expressions, patterns and types refer to; a name with an error is not there. For a
+    /// name with modules in front, `M.x` in an expression, it is stored at the Field that names `x`. A
+    /// pattern that defines a name has the target of that definition.
+    std::unordered_map<syntax::NodeId, Target> targets;
+    /// The modules that the file imports itself, by their names in the whole program, in the order in which
+    /// they initialise. Each is there once.
+    std::vector<std::string> imports;
+    /// The statements that are read as something else than what was meant, in the order of their places: they
+    /// have a clause behind the body. This has been reported, and their types would only cause more errors.
+    std::vector<SourceRange> misread;
+    std::vector<ResolvedBinding> bindings; ///< Its functions and values, in the order of their definitions.
+    uint32_t mainLocalCount =
+        0; ///< The number of locals outside of functions, see ResolvedBinding::localCount.
+};
+
+/// Finds out what each name in a file refers to, and reports those that refer to nothing.
+/// @param file The file.
+/// @param kind What kind of file it is.
+/// @param catalogue The built-in names.
+/// @param imported The modules that the file imports. One that is missing there has been reported.
+/// @param diagnostics Receives the errors, in the order of their places.
+/// @return The file with the targets of its names.
+[[nodiscard]] ResolvedFile resolve(syntax::File file,
+                                   typedtree::FileKind kind,
+                                   Catalogue const& catalogue,
+                                   ModuleExports const& imported,
+                                   Diagnostics& diagnostics);
+
+/// @param file A module.
+/// @param name Its name in the whole program, see ImportedModule::name.
+/// @return What other files can know about it.
+[[nodiscard]] ModuleInterface interfaceOf(ResolvedFile const& file, std::string name);
+
+} // namespace endo::frontend

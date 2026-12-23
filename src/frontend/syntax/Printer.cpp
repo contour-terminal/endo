@@ -142,7 +142,7 @@ namespace
 
         void write(ConsPattern const& pattern) { list("::", pattern.head, pattern.tail); }
 
-        void write(FieldPattern const& field) { list(field.name, field.pattern); }
+        void write(FieldPattern const& field) { writeField(field, field.pattern); }
 
         void write(RecordPattern const& pattern)
         {
@@ -203,7 +203,17 @@ namespace
             list("comprehension", comprehension.generators, comprehension.body);
         }
 
-        void write(FieldInit const& field) { list(field.name, field.value); }
+        void write(FieldInit const& field) { writeField(field, field.value); }
+
+        /// @param value What stands behind the `=`, if anything does.
+        template <typename Field, typename Value>
+        void writeField(Field const& field, Value const& value)
+        {
+            if (field.form == FieldForm::Bare)
+                list(field.name);
+            else
+                list(field.name, value);
+        }
 
         void write(Record const& record) { list("record", record.fields); }
 
@@ -444,7 +454,13 @@ namespace
 
         void write(Assume const& statement) { list("assume", statement.condition, statement.reason); }
 
-        void write(ErrorStmt const& /*statement*/) { write("(error)"); }
+        void write(ErrorStmt const& statement)
+        {
+            write("(error");
+            for (auto const& name: statement.names)
+                write(" " + name);
+            write(")");
+        }
 
       private:
         /// The parameters of a function, at least one; in parentheses, unlike those of a lambda.

@@ -15,6 +15,8 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/LostNames.hpp>
+#include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -98,6 +100,11 @@ class Parser
     /// @return The syntax tree.
     [[nodiscard]] File parseFile();
 
+    /// Reads the whole file as one that describes the runtime, see parseNatives(). Can be called once instead
+    /// of parseFile().
+    /// @return What could be read.
+    [[nodiscard]] NativesFile parseNativesFile();
+
   private:
     // {{{ Helper types
 
@@ -153,6 +160,7 @@ class Parser
         Place place = Place::Anywhere; ///< Where in a construct this is.
         Terminator terminator = Terminator::None;         ///< Which words end an expression.
         Surrounding surrounding = Surrounding::Statement; ///< What stands around it.
+        char closer = '\0'; ///< The `]` or `}` that ends the innermost brackets, if they are such.
     };
 
     /// Sets the layout and restores the one before.
@@ -405,7 +413,7 @@ class Parser
     void failTooDeep(SourceRange range);
     void failUnclosedString(SourceRange const& start, std::string_view hint = UnclosedStringHint);
     void failSingleQuotes();
-    [[nodiscard]] bool failInvalidToken();
+    [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
     void expectWord(Word word,
                     std::string_view text,
@@ -415,7 +423,8 @@ class Parser
     void expect(Token kind, std::string_view relation, Opening const& opening, std::string_view hint = {});
     void inspectToken();
     void reportUnclosedComment();
-    void recover(uint32_t statement);
+    [[nodiscard]] std::vector<std::string> recover(uint32_t statement);
+    void recoverIn(std::vector<StmtPtr>& statements, uint32_t statement);
     void failClause(ClausePlace place);
     [[nodiscard]] bool failMisplacedClause();
     [[nodiscard]] bool canClauseFollow() const noexcept;
@@ -441,7 +450,10 @@ class Parser
             failTooDeep(range);
             // The nodes below were the last ones made, so their numbers are free again.
             _nodeCount = firstIdBelow(node, _nodeCount);
-            return make<Tree>(range, ErrorNode<Tree> {});
+            if constexpr (std::is_same_v<Tree, Stmt>)
+                return make<Stmt>(range, ErrorStmt { .names = namesDefinedBy(std::move(node)) });
+            else
+                return make<Tree>(range, ErrorNode<Tree> {});
         }
         auto tree = std::make_unique<Tree>(
             Tree { .id = NodeId { _nodeCount }, .range = range, .height = height, .node = std::move(node) });
@@ -563,12 +575,22 @@ class Parser
     [[nodiscard]] AliasDecl parseAliasDecl();
 
     // }}}
+    // {{{ Descriptions of the runtime (ParserNatives.cpp)
+
+    void parseNativeItem(NativesFile& file);
+    [[nodiscard]] NativeValue parseNativeValue();
+    [[nodiscard]] ClosedType parseClosedType();
+    [[nodiscard]] Identifier parseMemberName(std::string_view what);
+
+    // }}}
     // {{{ Commands (ParserCommand.cpp)
 
     [[nodiscard]] ExprPtr parseCommand();
     void returnToCommand();
     void endCommand(CommandExpr const& command);
-    void checkCommandToken();
+    void checkCommandToken(CommandExpr const& command);
+    [[nodiscard]] bool failForeignPart(CommandPart part, SourceRange const& start);
+    [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
     void checkComment();
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
@@ -577,11 +599,14 @@ class Parser
     void checkComma(CommandArgument const& word);
     [[nodiscard]] FunctionStage parseFunctionStage();
     [[nodiscard]] ExprPtr parseCommandValue();
-    [[nodiscard]] CommandArgument parseCommandArgument();
-    void parseSplat(CommandArgument& argument);
-    void parseWordPart(std::vector<WordPart>& parts);
-    void checkWord(SyntaxToken const& token, WordPosition position);
-    void checkBareWord(WordPosition position);
+    [[nodiscard]] CommandArgument parseCommandArgument(CommandPart part);
+    void parseSplat(CommandArgument& argument, CommandPart part);
+    void parseWordPart(std::vector<WordPart>& parts, CommandPart role);
+    void checkWord(SyntaxToken const& token,
+                   WordPosition position,
+                   SourceRange const& start,
+                   CommandPart part);
+    void checkBareWord(WordPosition position, SourceRange const& start, CommandPart part);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();

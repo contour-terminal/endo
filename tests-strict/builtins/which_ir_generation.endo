@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Which ir generation
+# mode: check
+
+uses fs.read, env
+
+ignore (which "git")

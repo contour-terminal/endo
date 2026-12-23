@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: toLower and toUpper change only ASCII letters, and trim removes only four characters
+# expect: abÄ
+# expect: ABä
+# expect: a b
+# expect: 2
+# expect: true
+# expect:
+# mode: check
+
+uses console
+
+println (toLower "AbÄ")
+println (toUpper "abä")
+println (trim " \t\r\n a b \n")
+println (trim "\u{a0}a" |> codepoint_length)
+println (trim " \t " == "")

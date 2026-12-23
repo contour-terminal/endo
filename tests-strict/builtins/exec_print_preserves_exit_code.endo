@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Verify that print doesn't affect exit code
+# expect: test
+# mode: check
+
+uses console
+
+print "test"
+
+let x = 0

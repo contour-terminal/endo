@@ -20,6 +20,7 @@
 #include <isoline/api/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/SharedModule.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -179,6 +180,15 @@ class Session
     /// @return How the program ended; or why it could not be run, or not be run properly. That is the fault
     ///         of the module or of the host, not of the user's program.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// The same for a module that other sessions use too. It is loaded only once for all of them.
+    /// @param module The module.
+    /// @return How its program ended; or why it could not be run.
+    [[nodiscard]] std::expected<Ending, std::string> run(SharedModule const& module);
+
+    /// @param name The name of a module.
+    /// @return Whether later modules can import from one with this name.
+    [[nodiscard]] bool hasModule(std::string_view name) const;
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.
