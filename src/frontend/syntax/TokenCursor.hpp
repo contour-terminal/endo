@@ -227,6 +227,20 @@ class TokenCursor
     /// @param columns The columns, as in SyntaxToken::layoutColumn.
     void restartBelow(uint32_t line, std::span<uint32_t const> columns);
 
+    /// Looks for the next line of a block, from its text only.
+    /// @param line A line of the block, counted from 1.
+    /// @param column The column of the block, as in SyntaxToken::layoutColumn.
+    /// @return The next line below that starts in the column, or else one further left, which ends the block;
+    ///         behind the last line if there is neither. Empty lines and comments do not count.
+    [[nodiscard]] uint32_t nextLineInBlock(uint32_t line, uint32_t column) const noexcept;
+
+    /// @param line A line, counted from 1.
+    /// @return Its text without the indentation; empty behind the last line.
+    [[nodiscard]] std::string_view textBehindIndentation(uint32_t line) const noexcept;
+
+    /// @return The layoutColumn of a token that starts a line.
+    [[nodiscard]] uint32_t columnOfLine(uint32_t line) const noexcept;
+
     /// @return The start of a comment that is not closed, once the end of the file has been reached.
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
 

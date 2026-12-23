@@ -393,6 +393,9 @@ namespace
         void noteUnknown(SourceRange range, TermId type, TypeConverter const& converter)
         {
             auto const parts = _unifier.partsFirst(type);
+            // A part of it is not known because of an error that has been reported, and maybe this one too.
+            auto const followsFromError =
+                std::ranges::any_of(parts, [&](TermId part) { return _unifier.kind(part) == TermKind::Any; });
             auto const place =
                 Unknown { .range = range, .type = type, .parts = static_cast<uint32_t>(parts.size()) };
             auto first = std::optional<TermId> {};
@@ -400,9 +403,12 @@ namespace
             {
                 if (!converter.isUnknown(part) || _inferred.reported.contains(part))
                     continue;
-                auto const [entry, isNew] = _unknown.try_emplace(part, place);
-                if (!isNew && place.parts < entry->second.parts)
-                    entry->second = place;
+                if (!followsFromError)
+                {
+                    auto const [entry, isNew] = _unknown.try_emplace(part, place);
+                    if (!isNew && place.parts < entry->second.parts)
+                        entry->second = place;
+                }
                 if (first)
                     _sameMistake.insert_or_assign(mistakeOf(part), mistakeOf(*first));
                 else

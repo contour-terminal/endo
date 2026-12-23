@@ -244,6 +244,7 @@ ExprPtr Parser::parseMembers()
         endStatement();
         if (_failed)
             recoverIn(statements, statement);
+        _isQuiet = false;
         _placeholders = placeholders;
     } while (!at(Token::EndOfInput) && !isBehindModule());
     _memberColumns.pop_back();

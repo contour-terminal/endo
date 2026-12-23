@@ -295,6 +295,8 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "f )\n",
                                "x `\n",
                                "let f = (\n",
+                               "let f x =\n    g (\n    g )\n",
+                               "    g (\n    g )\n",
                                "aaaaaaaaaa ",
                                "(* a *) x ",
                                "(* a\n *) x ",
@@ -309,4 +311,17 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "{,",
                                "& a [{,");
     checkRobust(repeated(line, Many));
+}
+
+TEST_CASE("The time to go on in many blocks grows with the size only", "[frontend][parser]")
+{
+    // Each block looks for a line of its own behind the mistake in the innermost one.
+    constexpr auto Levels = std::size_t { 100 };
+    constexpr auto Lines = std::size_t { 2'000 };
+    auto source = std::string {};
+    for (auto const level: std::views::iota(std::size_t { 0 }, Levels))
+        source += std::string(level + 1, ' ') + "for i in x do\n";
+    source += std::string(Levels + 1, ' ') + "g )\n";
+    source += repeated(std::string(Levels + 2, ' ') + "h\n", Lines);
+    CHECK(checkRobust("let f x =\n" + source) == 1);
 }

@@ -449,6 +449,30 @@ void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns)
     _current = read();
 }
 
+uint32_t TokenCursor::nextLineInBlock(uint32_t line, uint32_t column) const noexcept
+{
+    auto const isNext = [&](uint32_t each) {
+        auto const text = textBehindIndentation(each);
+        return !text.empty() && !text.starts_with('#') && !text.starts_with("//") && !text.starts_with("(*")
+               && columnOfLine(each) <= column;
+    };
+    auto const below = std::views::iota(line + 1, std::max(line, static_cast<uint32_t>(_lines.size())) + 1);
+    auto const found = std::ranges::find_if(below, isNext);
+    return found == below.end() ? static_cast<uint32_t>(_lines.size()) + 1 : *found;
+}
+
+std::string_view TokenCursor::textBehindIndentation(uint32_t line) const noexcept
+{
+    auto text = textOf(line - 1);
+    text.remove_prefix(std::min(text.find_first_not_of(Blanks), text.size()));
+    return text;
+}
+
+uint32_t TokenCursor::columnOfLine(uint32_t line) const noexcept
+{
+    return widthOfIndentation(textOf(line - 1)) + 1;
+}
+
 TokenCursor::Predecessor TokenCursor::predecessorOf(SyntaxToken const& token) noexcept
 {
     return { .range = token.range,

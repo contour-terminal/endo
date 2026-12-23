@@ -1039,7 +1039,9 @@ struct Assume
 /// Stands where a statement could not be read. The error has been reported.
 struct ErrorStmt
 {
-    std::vector<std::string> names; ///< What it seems to define. It is no error to use these names.
+    /// What it seems to define. It is no error to use these names. In a block, it stands behind the statement
+    /// with the error, also if there are none.
+    std::vector<std::string> names;
 };
 
 /// A statement.

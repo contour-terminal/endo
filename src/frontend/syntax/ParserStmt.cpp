@@ -119,15 +119,44 @@ bool Parser::hasNextStatement(BlockStyle style)
 /// @return The block, or just the expression if a block without braces has nothing else.
 ExprPtr Parser::parseBlock(BlockStyle style, Item first)
 {
-    if (!hasNextStatement(style))
+    // parseItem() has set the anchor to the first token of the statement.
+    auto const placeholders = _placeholders;
+    auto lostNames = std::optional<std::vector<std::string>> {};
+    auto lostRange = SourceRange {};
+    auto const goesOn = [&] {
+        if (hasNextStatement(style))
+            return true;
+        if (style != BlockStyle::Layout)
+            return false;
+        // Nothing around the block has opened these, so fail while the block can still go on.
+        constexpr auto Closers = std::array { Token::RndClose, Token::BracketClose, Token::BraceClose };
+        if (_layout.surrounding == Surrounding::Statement && std::ranges::contains(Closers, peek().kind))
+            failExpected("the end of the statement");
+        auto const range = _cursor.current().range;
+        lostNames = recoverInBlock(_layout.anchor);
+        lostRange = range;
+        _placeholders = placeholders;
+        return lostNames.has_value();
+    };
+    if (!goesOn())
         return toExpression(std::move(first), style);
 
     auto const start = first.range;
     auto statements = std::vector<StmtPtr> {};
-    statements.push_back(toStatement(std::move(first)));
-    do
-        statements.push_back(toStatement(parseItem()));
-    while (hasNextStatement(style));
+    auto const add = [&](Item item) {
+        statements.push_back(toStatement(std::move(item)));
+        // It also tells the later steps that the lines behind it may be read in a wrong way.
+        if (auto names = std::exchange(lostNames, std::nullopt))
+            statements.push_back(make<Stmt>(lostRange, ErrorStmt { .names = *std::move(names) }));
+    };
+    add(std::move(first));
+    auto isLast = false;
+    while (!isLast)
+    {
+        auto item = parseItem();
+        isLast = !goesOn();
+        add(std::move(item));
+    }
     return make<Expr>(spanFrom(start), Block { .style = style, .statements = std::move(statements) });
 }
 

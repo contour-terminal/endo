@@ -54,6 +54,7 @@ File Parser::parseFile()
         endStatement();
         if (_failed)
             recoverIn(file.statements, statement);
+        _isQuiet = false;
     }
     reportUnclosedComment();
     file.nodeCount = _nodeCount;

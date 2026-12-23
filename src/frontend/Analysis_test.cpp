@@ -359,6 +359,19 @@ TEST_CASE("Analysis: while something is being typed", "[frontend][analysis]")
     CHECK(typeAt("let xs = [1]\nlet ys = xs^ |>") == "list<i64>");
 }
 
+TEST_CASE("Analysis: a mistake in a function leaves the rest of it", "[frontend][analysis]")
+{
+    constexpr auto Front =
+        std::string_view { "let f (x: i64) =\n    let a = x + 1\n    let b = a +\n    let c = a * 2\n" };
+    CHECK(typeAt(std::string { Front } + "    c^\n") == "i64");
+    CHECK(symbolAt(std::string { Front } + "    c^\n") == "local c: i64 @ 4:9-10; 5:5-6");
+    CHECK(visibleAt(std::string { Front } + "    ^\n") == "a b c f x");
+    auto const analysis = analysed(std::string { Front } + "    c + b + d\n");
+    // Whether 'd' is a mistake of its own is not known.
+    CHECK(testing::messages({ std::from_range, analysis.diagnostics() }).starts_with("3:"));
+    CHECK(analysis.diagnostics().size() == 1);
+}
+
 TEST_CASE("Analysis: each name covers exactly its text", "[frontend][analysis]")
 {
     auto const check = [](std::string const& name, std::string const& source, Analysis const& analysis) {
