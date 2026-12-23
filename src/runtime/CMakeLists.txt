@@ -141,6 +141,29 @@ if(ENDO_USE_ISOLINE)
     target_link_libraries(endo-runtime PUBLIC endo-commands endo-http endo-platform endo-typedtree isoline::core
         PRIVATE core::net nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
+    if(CMAKE_CROSSCOMPILING)
+        target_sources(endo-runtime PRIVATE module/NotPrecompiled.cpp)
+    else()
+        # Compiles the runtime module ahead of time, since that takes longer than all the rest of a start.
+        add_executable(endo-precompile module/Precompile.cpp)
+        target_include_directories(endo-precompile PRIVATE ${CMAKE_SOURCE_DIR}/src)
+        target_link_libraries(endo-precompile PRIVATE isoline::core)
+        target_sources(endo-precompile PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/runtime.wat.cpp")
+        enable_sanitizers(endo-precompile)
+        enable_clang_tidy(endo-precompile)
+        enable_static_linking(endo-precompile)
+
+        set(precompiled "${CMAKE_CURRENT_BINARY_DIR}/runtime.precompiled.cpp")
+        add_custom_command(
+            OUTPUT "${precompiled}"
+            COMMAND endo-precompile "${precompiled}"
+            DEPENDS endo-precompile
+            COMMENT "Compiling runtime.wat to machine code"
+            VERBATIM
+        )
+        set_source_files_properties("${precompiled}" PROPERTIES SKIP_LINTING ON)
+        target_sources(endo-runtime PRIVATE "${precompiled}")
+    endif()
     if(APPLE)
         # Isoline has thousands of inline functions, which an executable exports as weak symbols unless told
         # otherwise. The dynamic loader looks each of them up in every library: 17 ms at every start.

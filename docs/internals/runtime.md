@@ -13,35 +13,66 @@ The program gets the environment variables, the working directory and the standa
 it sets with `Env.set` reaches the programs it starts. One thing is missing so far: Ctrl-C ends `endo` at once, without
 cleanup.
 
+## The runtime module as machine code
+
+To compile the runtime module takes longer than all the rest of a start. So the build tool `endo-precompile` compiles it
+when endo is built, and the object of Isoline that it writes becomes part of endo. endo compiles the module itself, as
+its source is in the object as well, if
+
+- endo was cross-compiled, since the tool compiles only for the kind of machine it runs on,
+- Isoline could not compile on the machine that built endo; the build then prints a warning,
+- or Isoline refuses to load the object.
+
+Isoline links only modules that were compiled with the same CPU features. As those of the runtime module are fixed when
+endo is built, they hold for users' programs as well: on x86-64 SSSE3, SSE4.1, SSE4.2 and POPCNT (x86-64-v2), on arm64
+only the base.
+
+An x86-64 processor below x86-64-v2 falls back, without a message. `endo` asks the processor for its features before it
+loads anything, and lets Isoline compile for just those. Isoline then refuses the object, which was compiled for others,
+and never runs code from it. So programs work, but each start takes as long as without the object. This follows from the
+code; a test shows on other machines that Isoline refuses an object with other features, but nobody has tried such a
+processor.
+
+What that costs programs:
+
+- On arm64, Isoline's compiler knows two features more. LSE is for atomic operations, which endo's code does not have;
+  CSSC is for counting bits, and an M1 does not have it. A loop with 300 million steps took 0.72 s with the fixed
+  features and 0.74 s with those of the machine, which is within the noise.
+- On x86-64, nothing was measured. In Isoline's table of instructions, the only ones for numbers that need more than
+  x86-64-v2 count zero bits (LZCNT, BMI1) or multiply to 128 bits (BMI2). endo generates none of these operations. The
+  others are for vectors, which it does not use either.
+
 ## What it costs
 
 These are first numbers. They were taken on 2026-12-23 on an Apple M1 Max with macOS 26.5.1, with Homebrew's Clang
-23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `d9ba66bafa02`. The machine
-was busy with other work (load average between 55 and 70 on 10 cores), so each time is the smallest of many runs, and
-the runs of all rows took turns. x86-64, Linux and Windows have not been measured.
+23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `02f4df4cf`, a commit after
+`d9ba66bafa02` that is needed to load the machine code of the runtime module. The machine was busy with other work (load
+average between 50 and 60 on 10 cores), so each time is the smallest of many runs, and the runs of all rows took turns.
+x86-64, Linux and Windows have not been measured.
 
 ### Size
 
 | `endo` | As built | After `strip -x` |
 |---|---|---|
 | without Isoline | 10,832,360 bytes | 9,240,080 bytes |
-| with Isoline | 20,932,184 bytes | 14,795,984 bytes |
+| with Isoline | 21,168,728 bytes | 15,027,200 bytes |
 
 ### From the start of the process to its end
 
 The smallest of 600 runs:
 
-| Command | Time |
-|---|---|
-| `/usr/bin/true`, for comparison | 2.6 ms |
-| `endo -c ""`, without Isoline | 16.9 ms |
-| `endo -c ""`, with Isoline | 16.9 ms |
-| `endo --engine=isoline` with an empty tree | 47.5 ms |
-| `endo --engine=isoline` with `& echo hello \| cat` | 48.8 ms |
+| Command | Time | If the runtime module is compiled at the start |
+|---|---|---|
+| `/usr/bin/true`, for comparison | 2.7 ms | |
+| `endo -c ""`, without Isoline | 16.9 ms | |
+| `endo --engine=isoline` with an empty tree | 18.2 ms | 45.2 ms |
+| `endo --engine=isoline` with `& echo hello \| cat` | 19.7 ms | 48.6 ms |
 
-- So a start takes about 31 ms longer than today. The limit is 20 ms.
 - Standard input was not a terminal. Then `endo -c ""` starts the shell, says that interactive mode needs a terminal,
   and ends with exit code 1.
+- `endo -c ""` of an `endo` with Isoline was measured later, on a busier machine (load average about 100), and is not
+  slower: 17.4 ms, against 18.7 ms without Isoline in the same measurement. An empty tree took 17.9 ms there and
+  `& echo hello | cat` 20.9 ms. That Isoline was at `9a137c496`.
 - `endo --builtin echo hello`, which runs a built-in command in a process of its own, takes 16.3 ms with Isoline. That was
   measured later, on a busier machine (load average about 120), where `endo -c ""` took 17.1 ms. There is no built-in
   command `true`.
@@ -56,15 +87,14 @@ interpreted while programs are compiled.
 
 | Step | Compiled | Interpreter |
 |---|---|---|
-| Load the runtime module (18,176 bytes) | 29.3 ms | 0.9 ms |
+| Load the runtime module (18,176 bytes) | 1.0 ms | 0.9 ms |
 | Make a session | 0.4 ms | 0.4 ms |
 | Read and validate the tree | 0.05 ms | 0.05 ms |
 | Generate code | 0.3 ms | 0.3 ms |
-| Load and run the program | 0.07 ms | 0.01 ms |
-| The whole process | 41.2 ms | 12.0 ms |
+| Load and run the program | 0.2 ms | 0.01 ms |
+| The whole process | 12.9 ms | 11.6 ms |
 
-The time to compile the runtime module grows with it: when it had 11,442 bytes, earlier on the same day, it took 18.5 ms.
-That was with Isoline at `16bb7f7cf020`.
+Without machine code in endo, the first step took 29.3 ms with the compiled engine. The object has about 230 KB.
 
 How fast programs run on either engine is not part of these numbers.
 

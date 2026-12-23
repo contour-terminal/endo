@@ -169,7 +169,7 @@ fetch it.
 
 - With the option, `endo --engine=isoline FILE.tree` runs a typed tree in its text form. In `src/shell` only
   `engine/Engine.cpp` may use `src/codegen` and `src/runtime`, and no header there names an `isoline::` type.
-- What it costs is in `docs/internals/runtime.md`.
+- What it costs is in `docs/internals/runtime.md`, and why compiled code uses a fixed set of CPU features.
 - It is pinned to a commit in `cmake/EndoThirdParties.cmake`; it has no release yet. To move the pin, change the
   commit and the archive's SHA-256 together, in a commit of its own.
 - **Never work around Isoline from here**, as with core-cpp.

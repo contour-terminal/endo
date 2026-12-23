@@ -14,6 +14,12 @@ namespace endo::runtime
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> runtimeModule() noexcept;
 
+/// The runtime module as machine code, an object of Isoline that module/Precompile.cpp made when endo was
+/// built. It holds the module's bytes, too.
+/// @return The object, valid for as long as the process runs; empty if there is none, as in a cross-compiled
+///         endo.
+[[nodiscard]] std::span<std::byte const> precompiledRuntimeModule() noexcept;
+
 /// How a program ended: the first result of the runtime module's `enter`. A trap is none of these: the call
 /// of `enter` itself fails.
 ///
