@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <array>
+#include <cstddef>
+#include <ranges>
+#include <span>
+#include <string_view>
+#include <utility>
+
+#include <frontend/syntax/Printer.hpp>
+#include <frontend/syntax/Table.hpp>
+
+namespace endo::frontend::syntax
+{
+
+namespace
+{
+    /// The spelling of each BinaryOp, in its order.
+    constexpr auto BinaryOpNames = std::to_array<std::string_view>({
+        "<-", "|>", ">>", "<<", "||", "&&", "::", "@", "==", "!=", "<",
+        "<=", ">",  ">=", "+",  "-",  "*",  "/",  "%", "**", "?|",
+    });
+    static_assert(BinaryOpNames.size() == static_cast<std::size_t>(BinaryOp::Default) + 1);
+
+    /// The spelling of each UnaryOp, in its order.
+    constexpr auto UnaryOpNames = std::to_array<std::string_view>({ "-", "!", "?" });
+
+    /// The word behind `let` for each LetKind, in its order.
+    constexpr auto LetKindNames = std::to_array<std::string_view>({ "", "mut", "use", "manual" });
+
+    /// The name of a quantity in the printed form, in the order of Quantity.
+    constexpr auto QuantityNames = std::to_array<std::string_view>({ "size", "time" });
+
+    /// @return The element of a table whose order is that of an enumeration.
+    template <typename Table, typename Enum>
+    [[nodiscard]] constexpr auto const& entryOf(Table const& table, Enum value) noexcept
+    {
+        return table[static_cast<std::size_t>(value)];
+    }
+
+    /// Writes the nodes. Each overload of write() appends one kind of node.
+    class Writer
+    {
+      public:
+        /// @return What was written.
+        [[nodiscard]] std::string take() && { return std::move(_text); }
+
+        void write(std::string_view text) { _text += text; }
+
+        /// Any node.
+        template <typename Tree>
+            requires detail::IsNode<Tree>
+        void write(Tree const& tree)
+        {
+            std::visit([this](auto const& node) { this->write(node); }, tree.node);
+        }
+
+        /// A child; writes nothing if there is none.
+        template <typename Tree>
+        void write(std::unique_ptr<Tree> const& tree)
+        {
+            if (tree)
+                write(*tree);
+        }
+
+        void write(NamedType const& type) { write(type.name); }
+
+        void write(ErrorType const& /*type*/) { write("(error)"); }
+
+        void write(WildcardPattern const& /*pattern*/) { write("_"); }
+
+        void write(NamePattern const& pattern) { write(pattern.name); }
+
+        void write(LiteralPattern const& pattern) { write(pattern.literal); }
+
+        void write(TuplePattern const& pattern) { list("tuple", pattern.elements); }
+
+        void write(ConstructorPattern const& pattern)
+        {
+            if (pattern.argument)
+                list(pattern.name, pattern.argument);
+            else
+                write(pattern.name);
+        }
+
+        void write(ErrorPattern const& /*pattern*/) { write("(error)"); }
+
+        void write(NumberLit const& literal)
+        {
+            if (literal.unit)
+            {
+                auto const& unit = entryOf(UnitInfos, *literal.unit);
+                list(entryOf(QuantityNames, unit.quantity), literal.text, unit.name);
+            }
+            else
+            {
+                write(literal.text);
+            }
+        }
+
+        void write(StringLit const& literal) { quote(literal.value); }
+
+        void write(BoolLit const& literal) { write(literal.value ? "true" : "false"); }
+
+        void write(UnitLit const& /*literal*/) { write("()"); }
+
+        void write(Name const& name) { write(name.name); }
+
+        void write(Placeholder const& /*placeholder*/) { write("_"); }
+
+        void write(PlaceholderLambda const& lambda) { list("lambda", "_", lambda.body); }
+
+        void write(Paren const& paren) { write(paren.inner); }
+
+        void write(Tuple const& tuple) { list("tuple", tuple.elements); }
+
+        void write(List const& elements) { list("list", elements.elements); }
+
+        void write(Range const& range) { list("range", range.first, range.step, range.last); }
+
+        void write(Generator const& generator)
+        {
+            sequence(generator.pattern, generator.source, generator.guard);
+        }
+
+        void write(Comprehension const& comprehension)
+        {
+            list("comprehension", comprehension.generators, comprehension.body);
+        }
+
+        void write(FieldInit const& field) { list(field.name, field.value); }
+
+        void write(Record const& record) { list("record", record.fields); }
+
+        void write(Update const& update) { list("update", update.base, update.fields); }
+
+        void write(Interpolation const& string) { list("interpolate", string.parts); }
+
+        void write(Unary const& unary) { list(entryOf(UnaryOpNames, unary.op), unary.operand); }
+
+        void write(Binary const& binary)
+        {
+            list(entryOf(BinaryOpNames, binary.op), binary.left, binary.right);
+        }
+
+        void write(Call const& call) { list("call", call.callee, call.arguments); }
+
+        void write(Index const& index) { list("index", index.base, index.index); }
+
+        void write(Field const& field)
+        {
+            list(field.access == FieldAccess::Optional ? "?." : ".", field.base, field.name);
+        }
+
+        void write(Parameter const& parameter)
+        {
+            if (parameter.kind == ParameterKind::Variadic)
+                write("...");
+            if (parameter.type)
+                list(":", parameter.pattern, parameter.type);
+            else
+                write(parameter.pattern);
+        }
+
+        void write(Lambda const& lambda)
+        {
+            if (lambda.type)
+                list("lambda", lambda.parameters, ":", lambda.type, lambda.body);
+            else
+                list("lambda", lambda.parameters, lambda.body);
+        }
+
+        void write(If const& conditional) { branches(conditional.branches, conditional.otherwise); }
+
+        void write(Arm const& arm)
+        {
+            if (arm.guard)
+                list("arm", arm.pattern, "when", arm.guard, arm.body);
+            else
+                list("arm", arm.pattern, arm.body);
+        }
+
+        void write(Match const& match) { list("match", match.subject, match.arms); }
+
+        void write(TryWith const& attempt) { list("try", attempt.body, "with", attempt.arms); }
+
+        void write(TryFinally const& attempt) { list("try", attempt.body, "finally", attempt.cleanup); }
+
+        void write(Lazy const& lazy) { list("lazy", lazy.body); }
+
+        void write(Seq const& sequence) { list("seq", sequence.body); }
+
+        void write(LetIn const& let) { list("in", let.definition, let.body); }
+
+        void write(Block const& block) { list("block", block.statements); }
+
+        void write(ErrorExpr const& /*expr*/) { write("(error)"); }
+
+        void write(ExprStmt const& statement) { write(statement.expr); }
+
+        void write(Binding const& binding)
+        {
+            sequence(binding.target);
+            if (!binding.parameters.empty())
+                sequenceBehind(Parameters { binding.parameters });
+            if (binding.type)
+            {
+                sequenceBehind(":");
+                sequenceBehind(binding.type);
+            }
+            sequenceBehind(binding.body);
+        }
+
+        void write(Let const& let)
+        {
+            auto const kind = entryOf(LetKindNames, let.kind);
+            auto const recursion = std::string_view { let.recursion == Recursion::Recursive ? "rec" : "" };
+            write("(let");
+            for (auto const modifier: { kind, recursion })
+                if (!modifier.empty())
+                    sequenceBehind(modifier);
+            sequenceBehind(let.bindings.front());
+            for (auto const& binding: let.bindings | std::views::drop(1))
+            {
+                sequenceBehind("and");
+                sequenceBehind(binding);
+            }
+            write(")");
+        }
+
+        void write(While const& loop) { list("while", loop.condition, loop.body); }
+
+        void write(For const& loop) { list("for", loop.pattern, loop.source, loop.body); }
+
+        void write(Break const& /*statement*/) { write("(break)"); }
+
+        void write(Continue const& /*statement*/) { write("(continue)"); }
+
+        void write(Yield const& yield)
+        {
+            list(yield.kind == YieldKind::Sequence ? "yield!" : "yield", yield.value);
+        }
+
+        void write(ErrorStmt const& /*statement*/) { write("(error)"); }
+
+      private:
+        /// The parameters of a function, at least one; in parentheses, unlike those of a lambda.
+        struct Parameters
+        {
+            std::span<Parameter const> parameters;
+        };
+
+        void write(Parameters const& list)
+        {
+            write("(");
+            write(list.parameters.front());
+            for (auto const& parameter: list.parameters | std::views::drop(1))
+                sequenceBehind(parameter);
+            write(")");
+        }
+
+        /// Writes a space and then an item.
+        template <typename Item>
+        void sequenceBehind(Item const& item)
+        {
+            write(" ");
+            write(item);
+        }
+
+        /// Writes a space before each element.
+        template <typename Element>
+        void sequenceBehind(std::vector<Element> const& elements)
+        {
+            for (auto const& element: elements)
+                sequenceBehind(element);
+        }
+
+        /// Writes nothing for a child that is not there.
+        template <typename Tree>
+        void sequenceBehind(std::unique_ptr<Tree> const& tree)
+        {
+            if (!tree)
+                return;
+            write(" ");
+            write(*tree);
+        }
+
+        /// Writes items with spaces between them.
+        template <typename First, typename... Rest>
+        void sequence(First const& first, Rest const&... rest)
+        {
+            write(first);
+            (sequenceBehind(rest), ...);
+        }
+
+        /// Writes `(head item …)`.
+        template <typename... Items>
+        void list(std::string_view head, Items const&... items)
+        {
+            write("(");
+            sequence(head, items...);
+            write(")");
+        }
+
+        /// Writes each branch in the `else` of the one before it.
+        void branches(std::span<Branch const> rest, ExprPtr const& otherwise)
+        {
+            auto opening = std::string_view { "(if" };
+            for (auto const& branch: rest)
+            {
+                sequence(opening, branch.condition, branch.body);
+                opening = " (if";
+            }
+            sequenceBehind(otherwise);
+            _text.append(rest.size(), ')');
+        }
+
+        void quote(std::string_view text)
+        {
+            struct Escape
+            {
+                char character;
+                std::string_view written;
+            };
+
+            static constexpr auto Escapes = std::array {
+                Escape { .character = '"', .written = "\\\"" },
+                Escape { .character = '\\', .written = "\\\\" },
+                Escape { .character = '\n', .written = "\\n" },
+                Escape { .character = '\r', .written = "\\r" },
+                Escape { .character = '\t', .written = "\\t" },
+            };
+            write("\"");
+            for (auto const character: text)
+            {
+                auto const* const escape = findRow(Escapes, character, &Escape::character);
+                if (escape != nullptr)
+                    write(escape->written);
+                else
+                    _text += character;
+            }
+            write("\"");
+        }
+
+        std::string _text;
+    };
+} // namespace
+
+std::string print(File const& file)
+{
+    auto writer = Writer {};
+    auto separator = std::string_view {};
+    for (auto const& statement: file.statements)
+    {
+        writer.write(separator);
+        writer.write(statement);
+        separator = "\n";
+    }
+    return std::move(writer).take();
+}
+
+} // namespace endo::frontend::syntax

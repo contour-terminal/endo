@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: Apache-2.0
+// Expressions and statements on one line, ranges and node numbers.
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+#include <frontend/syntax/TestParser.hpp>
+
+using namespace endo::frontend::syntax;
+using endo::frontend::SourceRange;
+using testing::isSound;
+using testing::outcome;
+using testing::parsed;
+using testing::Sample;
+
+namespace
+{
+
+/// Checks that a source has no errors and prints as expected.
+void checkSample(Sample const& sample)
+{
+    CAPTURE(sample.source);
+    CHECK(outcome(sample.source) == sample.printed);
+}
+
+/// The only statement of a source, which must have no errors.
+template <typename Node>
+[[nodiscard]] Node const& only(File const& file)
+{
+    REQUIRE(file.statements.size() == 1);
+    auto const* const node = std::get_if<Node>(&file.statements.front()->node);
+    REQUIRE(node != nullptr);
+    return *node;
+}
+
+/// The place of the expression that is the only statement of a source.
+[[nodiscard]] SourceRange rangeOf(std::string_view source)
+{
+    auto const result = parsed(source);
+    CAPTURE(source);
+    REQUIRE_THAT(result.diagnostics, Catch::Matchers::IsEmpty());
+    return only<ExprStmt>(result.file).expr->range;
+}
+
+[[nodiscard]] SourceRange range(uint32_t line, uint32_t column, uint32_t endLine, uint32_t endColumn)
+{
+    return { .line = line, .column = column, .endLine = endLine, .endColumn = endColumn };
+}
+
+} // namespace
+
+TEST_CASE("Operators bind as specified", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "a + b * c", "(+ a (* b c))" },
+        { "(a + b) * c", "(* (+ a b) c)" },
+        { "a - b - c", "(- (- a b) c)" },
+        { "2 ** 3 ** 2", "(** 2 (** 3 2))" },
+        { "a * b ** c", "(* a (** b c))" },
+        { "a % b / c", "(/ (% a b) c)" },
+        { "-x ** 2", "(** (- x) 2)" },
+        { "2 ** -x", "(** 2 (- x))" },
+        { "!a && b", "(&& (! a) b)" },
+        { "!!a", "(! (! a))" },
+        { "- 5", "(- 5)" },
+        { "1 :: 2 :: xs @ ys", "(:: 1 (:: 2 (@ xs ys)))" },
+        { "xs @ ys @ zs", "(@ (@ xs ys) zs)" },
+        { "a == b && c <> d", "(&& (== a b) (!= c d))" },
+        { "a || b && c || d", "(|| (|| a (&& b c)) d)" },
+        { "a < b + 1", "(< a (+ b 1))" },
+        { "a <= b", "(<= a b)" },
+        { "a >= b", "(>= a b)" },
+        { "x <(y + 1)", "(< x (+ y 1))" },
+        { "x >(y)", "(> x y)" },
+        { "f >> g", "(>> f g)" },
+        { "f << g >> h", "(>> (<< f g) h)" },
+        { "xs |> f >> g", "(|> xs (>> f g))" },
+        { "xs |> filter (_ != 0) |> map f", "(|> (|> xs (call filter (lambda _ (!= _ 0)))) (call map f))" },
+        { "r.value <- r.value + 1", "(<- (. r value) (+ (. r value) 1))" },
+        { "x <- xs |> f", "(<- x (|> xs f))" },
+        { "1..5", "(range 1 5)" },
+        { "[1..5]", "(list (range 1 5))" },
+        { "[10..-1..n-1]", "(list (range 10 -1 (- n 1)))" },
+    })));
+}
+
+TEST_CASE("A minus is a sign or a subtraction", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "n-1", "(- n 1)" },
+        { "n - 1", "(- n 1)" },
+        { "f -1", "(call f -1)" },
+        { "f x -1", "(call f x -1)" },
+        { "f x-1", "(- (call f x) 1)" },
+        { "a -x", "(- a x)" },
+        { "(a)-1", "(- a 1)" },
+        { "xs[0]-1.5", "(- (index xs 0) 1.5)" },
+        { "n-5MB", "(- n (size 5 MB))" },
+        { "3-1-1", "(- (- 3 1) 1)" },
+        { "[1; -1]", "(list 1 -1)" },
+        { "-1", "-1" },
+        // The lexer takes a hyphen before a letter as part of the name.
+        { "n-a", "n-a" },
+        { "open-json x", "(call open-json x)" },
+    })));
+}
+
+TEST_CASE("Application, fields and elements", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "f x y + 1", "(+ (call f x y) 1)" },
+        { "f (g x) y", "(call f (call g x) y)" },
+        { "f ()", "(call f ())" },
+        { "xs[i]", "(index xs i)" },
+        { "f [i]", "(call f (list i))" },
+        { "f xs[i + 1] y", "(call f (index xs (+ i 1)) y)" },
+        { "xs[0][1].name", "(. (index (index xs 0) 1) name)" },
+        { "(g x)?.name ?| \"a\"", "(?| (?. (call g x) name) \"a\")" },
+        { "find p xs ?| -1", "(?| (call find p xs) -1)" },
+        { "a ?| b ?| c", "(?| a (?| b c))" },
+        { "1 + a ?| b + c", "(+ 1 (?| a (+ b c)))" },
+        { "f x?", "(call f (? x))" },
+        { "(f x)?", "(? (call f x))" },
+        { "x.type", "(. x type)" },
+        { "x.if.Some", "(. (. x if) Some)" },
+        { "t.0", "(. t 0)" },
+        { "t.0.1", "(. (. t 0) 1)" },
+        { "Size.fromKB 5", "(call (. Size fromKB) 5)" },
+        { "Some x", "(call Some x)" },
+        { "None", "None" },
+        { "ref []", "(call ref (list))" },
+        { "lazy f x", "(lazy (call f x))" },
+        { "each fun x -> x + 1", "(call each (lambda x (+ x 1)))" },
+    })));
+}
+
+TEST_CASE("Literals", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "42", "42" },
+        { "0xFF", "0xFF" },
+        { "2.5e10", "2.5e10" },
+        { "5MB", "(size 5 MB)" },
+        { "0B", "(size 0 B)" },
+        { "1.5h", "(time 1.5 h)" },
+        { "f 5ms", "(call f (time 5 ms))" },
+        { "true", "true" },
+        { "()", "()" },
+        { "'hello world'", "\"hello world\"" },
+        { "'String'", "\"String\"" },
+        { R"("a\n\"b\"")", R"("a\n\"b\"")" },
+        { R"("cost: \$5")", R"("cost: $5")" },
+        { "\"\"", "\"\"" },
+        { "$\"a{x}b\"", "(interpolate \"a\" x \"b\")" },
+        { "$\"{f \"x\" (a + 1)}{{y}}\"", "(interpolate (call f \"x\" (+ a 1)) \"{y}\")" },
+        { "$\"\"", "(interpolate)" },
+        { "$\"{ { a = 1 } }\"", "(interpolate (record (a 1)))" },
+    })));
+}
+
+TEST_CASE("Tuples, lists and records", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "(1, 2)", "(tuple 1 2)" },
+        { "((1, 2), 3)", "(tuple (tuple 1 2) 3)" },
+        { "[]", "(list)" },
+        { "[1; 2; 3;]", "(list 1 2 3)" },
+        { "[1, 2]", "(list 1 2)" },
+        { "seq {}", "(seq (block))" },
+        { "[for x in xs when p x -> x]", "(comprehension x xs (call p x) x)" },
+        { "[for x in xs -> x * 2]", "(comprehension x xs (* x 2))" },
+        { "[for (a, b) in xs -> for c in 1..a -> c + b]",
+          "(comprehension (tuple a b) xs c (range 1 a) (+ c b))" },
+        { "{ a = 1; b = f x }", "(record (a 1) (b (call f x)))" },
+        { "{ type = 1 }", "(record (type 1))" },
+        { "{ x; y }", "(record (x) (y))" },
+        { "{ r with a = 1 }", "(update r (a 1))" },
+        { "{ f x with a = 1; b = 2; }", "(update (call f x) (a 1) (b 2))" },
+        { "{ let x = 1; x + 1 }", "(block (let x 1) (+ x 1))" },
+        { "{ f x }", "(block (call f x))" },
+        { "Some { a = 1 }", "(call Some (record (a 1)))" },
+        { "seq { yield 1; yield! xs }", "(seq (block (yield 1) (yield! xs)))" },
+    })));
+}
+
+TEST_CASE("A placeholder makes a function", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "(_ + 1)", "(lambda _ (+ _ 1))" },
+        { "(_ * _ + _)", "(lambda _ (+ (* _ _) _))" },
+        { "(_)", "(lambda _ _)" },
+        { "(_.a, _.b)", "(lambda _ (tuple (. _ a) (. _ b)))" },
+        { "_ > 2", "(lambda _ (> _ 2))" },
+        { "f _ 3", "(lambda _ (call f _ 3))" },
+        { "ps |> sortBy _.pid |> map _.name",
+          "(|> (|> ps (call sortBy (lambda _ (. _ pid)))) (call map (lambda _ (. _ name))))" },
+        { "filter (_.status |> contains 'M')",
+          "(call filter (lambda _ (|> (. _ status) (call contains \"M\"))))" },
+        { "_ + 1 >> _ * 2", "(>> (lambda _ (+ _ 1)) (lambda _ (* _ 2)))" },
+        { "each (print _) xs", "(call each (lambda _ (call print _)) xs)" },
+    })));
+}
+
+TEST_CASE("Constructs on one line", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "if a then b elif c then d else e", "(if a b (if c d e))" },
+        { "if a then b", "(if a b)" },
+        { "if a then x <- 1 else break", "(if a (<- x 1) (block (break)))" },
+        { "1 + if a then b else c + 1", "(+ 1 (if a b (+ c 1)))" },
+        { "fun x (y: i64) _ () -> x", "(lambda x (: y i64) _ () x)" },
+        { "fun x (y: str): i64 -> x", "(lambda x (: y str) : i64 x)" },
+        { "fun (a, b) -> a", "(lambda (tuple a b) a)" },
+        { "match x with | 1 -> a | Some (y, _) when y > 1 -> b | _ -> c",
+          "(match x (arm 1 a) (arm (Some (tuple y _)) when (> y 1) b) (arm _ c))" },
+        { "match a, b with | None, \"x\" -> 1 | -1, true -> 2",
+          "(match (tuple a b) (arm (tuple None \"x\") 1) (arm (tuple -1 true) 2))" },
+        { "match c with | Color.Red -> 1", "(match c (arm Color.Red 1))" },
+        { "try f x with | Ok v -> v | Error _ -> 0",
+          "(try (call f x) with (arm (Ok v) v) (arm (Error _) 0))" },
+        { "try f x finally g ()", "(try (call f x) finally (call g ()))" },
+        { "let x = 5 in x + 1", "(in (let x 5) (+ x 1))" },
+        { "f (let x = 5 in x)", "(call f (in (let x 5) x))" },
+        { "while a do b", "(while a b)" },
+        { "for i in 1..3 do print i", "(for i (range 1 3) (call print i))" },
+        { "for (a, _) in xs do f a", "(for (tuple a _) xs (call f a))" },
+        { "a; b; c", "a\nb\nc" },
+        { "if a then b; c", "(if a b)\nc" },
+    })));
+}
+
+TEST_CASE("Definitions", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "let x = 5", "(let x 5)" },
+        { "let x: i64 = 5", "(let x : i64 5)" },
+        { "let mut x = 5", "(let mut x 5)" },
+        { "let use f = g ()", "(let use f (call g ()))" },
+        { "let manual f = g ()", "(let manual f (call g ()))" },
+        { "let f () = 1", "(let f (()) 1)" },
+        { "let f x (y: i64) (a, b): str = z", "(let f (x (: y i64) (tuple a b)) : str z)" },
+        { "let f x ...xs = xs", "(let f (x ...xs) xs)" },
+        { "let rec f x = g x", "(let rec f (x) (call g x))" },
+        { "let rec f x = g x and g y = f y", "(let rec f (x) (call g x) and g (y) (call f y))" },
+        { "let (a, b) = p", "(let (tuple a b) p)" },
+        { "let a, b = p", "(let (tuple a b) p)" },
+        { "let _ = p", "(let _ p)" },
+        { "let requires = 1", "(let requires 1)" },
+        { "let uses open = open", "(let uses (open) open)" },
+        { "let X = 1", "(let X 1)" },
+    })));
+}
+
+TEST_CASE("Ranges start at the first character of a node and end behind its last", "[frontend][parser]")
+{
+    CHECK(rangeOf("a + b") == range(1, 1, 1, 6));
+    CHECK(rangeOf("a + b\n") == range(1, 1, 1, 6));
+    CHECK(rangeOf("a + b # c\n") == range(1, 1, 1, 6));
+    CHECK(rangeOf("(a, b)\n") == range(1, 1, 1, 7));
+    CHECK(rangeOf("f 'x'\r\n") == range(1, 1, 1, 6));
+    CHECK(rangeOf("\n  \nf [1\n  ]\n") == range(3, 1, 4, 4));
+    CHECK(rangeOf("'a\nbc'\n") == range(1, 1, 2, 4));
+    CHECK(rangeOf("\"a\nbc\"\n") == range(1, 1, 2, 4));
+    // Columns count characters, not bytes.
+    CHECK(rangeOf("'\u00FC' + b") == range(1, 1, 1, 8));
+
+    auto const body = [](std::string_view source) {
+        auto const result = parsed(source);
+        return only<Let>(result.file).bindings.front().body->range;
+    };
+    CHECK(body("let inc x = x + 1") == range(1, 13, 1, 18));
+    CHECK(body("let inc x = x + 1\n") == range(1, 13, 1, 18));
+    CHECK(body("let inc x = x + 1\r\n") == range(1, 13, 1, 18));
+    CHECK(body("let \u00FCb x = x + 1\n") == range(1, 12, 1, 17));
+}
+
+TEST_CASE("The parts of an expression have ranges of their own", "[frontend][parser]")
+{
+    auto const result = parsed("t.0.12 + n-1");
+    auto const& sum = std::get<Binary>(only<ExprStmt>(result.file).expr->node);
+    CHECK(sum.op == BinaryOp::Subtract);
+    CHECK(sum.right->range == range(1, 12, 1, 13));
+    auto const& inner = std::get<Binary>(sum.left->node);
+    CHECK(inner.left->range == range(1, 1, 1, 7));
+    CHECK(std::get<Field>(inner.left->node).base->range == range(1, 1, 1, 4));
+
+    auto const text = parsed("$\"ab{c}\nd\"");
+    auto const& parts = std::get<Interpolation>(only<ExprStmt>(text.file).expr->node).parts;
+    REQUIRE(parts.size() == 3);
+    CHECK(parts[0]->range == range(1, 3, 1, 5));
+    CHECK(parts[1]->range == range(1, 6, 1, 7));
+    CHECK(parts[2]->range == range(1, 8, 2, 2));
+}
+
+TEST_CASE("Nodes are numbered from 0 without gaps", "[frontend][parser]")
+{
+    auto const* const source = GENERATE("",
+                                        "let f x (y: i64) = (_ + x) |> { r with a = [y; ()] }",
+                                        "match a, b with | Some 1, _ -> $\"a{b}\" | _ -> { let x = 1; x }",
+                                        "let export X = 1",
+                                        // Also after errors.
+                                        "let f x = (x +\nlet g = 1\nf (let x = 1)\n{ a = }\nlet y = f x )");
+    CAPTURE(source);
+    CHECK(isSound(parsed(source).file));
+}
+
+TEST_CASE("The kind of a file's line breaks and a byte order mark change nothing", "[frontend][parser]")
+{
+    auto const lines = std::string_view { "let f x =\n    if x then\n        'a\nb'\n    else y\n\nf 1\n" };
+    auto const* const printed = "(let f (x) (if x \"a\\nb\" y))\n(call f 1)";
+    auto windows = std::string {};
+    for (auto const character: lines)
+        windows += character == '\n' ? std::string { "\r\n" } : std::string { character };
+
+    checkSample({ .source = lines, .printed = printed });
+    checkSample({ .source = windows, .printed = printed });
+    auto const marked = "\uFEFF" + windows;
+    checkSample({ .source = marked, .printed = printed });
+    CHECK(parsed(marked).file.statements.front()->range == range(1, 1, 5, 11));
+}

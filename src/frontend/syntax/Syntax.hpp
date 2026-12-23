@@ -1,0 +1,799 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <variant>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+
+/// The syntax tree of a strict file. It keeps what was written: nothing is resolved, typed or
+/// desugared.
+///
+/// Every struct that holds children lists the members that do in `Children`. forEachChild() works on
+/// that list, so a new kind of node needs no change there.
+namespace endo::frontend::syntax
+{
+
+/// Identifies an expression, statement, pattern or type within its file. The nodes of a file are
+/// numbered from 0 without gaps.
+enum class NodeId : uint32_t
+{
+};
+
+/// The most levels that a tree has, counting expressions, statements, patterns and types. An error node
+/// stands for what is deeper, so every step that works on a tree can recurse.
+inline constexpr uint32_t MaxDepth = 256;
+
+struct Expr;
+struct Stmt;
+struct Pattern;
+struct TypeExpr;
+
+/// An owned expression. Null only where the member's description says so.
+using ExprPtr = std::unique_ptr<Expr>;
+/// An owned statement. Null only where the member's description says so.
+using StmtPtr = std::unique_ptr<Stmt>;
+/// An owned pattern. Null only where the member's description says so.
+using PatternPtr = std::unique_ptr<Pattern>;
+/// An owned type. Null only where the member's description says so.
+using TypePtr = std::unique_ptr<TypeExpr>;
+
+// {{{ Types
+
+/// A type that is just a name, such as `i64`.
+struct NamedType
+{
+    std::string name; ///< The name.
+};
+
+/// Stands where a type could not be read. The error has been reported.
+struct ErrorType
+{
+};
+
+/// A type as written.
+struct TypeExpr
+{
+    /// All kinds of types.
+    using Node = std::variant<NamedType, ErrorType>;
+
+    NodeId id;         ///< Its number in the file.
+    SourceRange range; ///< Where it stands.
+    uint32_t height;   ///< The number of levels of the tree below and including it.
+    Node node;         ///< What it is.
+};
+
+// }}}
+// {{{ Patterns
+
+/// Matches anything: `_`.
+struct WildcardPattern
+{
+};
+
+/// Matches anything and names it.
+struct NamePattern
+{
+    std::string name; ///< The name.
+};
+
+/// Matches one value: a number, string or truth value, or `()`.
+struct LiteralPattern
+{
+    ExprPtr literal; ///< The value; a literal expression.
+
+    static constexpr auto Children = std::tuple { &LiteralPattern::literal };
+};
+
+/// Matches a tuple.
+struct TuplePattern
+{
+    std::vector<PatternPtr> elements; ///< At least two.
+
+    static constexpr auto Children = std::tuple { &TuplePattern::elements };
+};
+
+/// Matches a case of a union, such as `Some x` or `Empty`.
+struct ConstructorPattern
+{
+    std::string name;    ///< The name of the case.
+    PatternPtr argument; ///< What the case holds; null if nothing was written.
+
+    static constexpr auto Children = std::tuple { &ConstructorPattern::argument };
+};
+
+/// Stands where a pattern could not be read. The error has been reported.
+struct ErrorPattern
+{
+};
+
+/// A pattern.
+struct Pattern
+{
+    /// All kinds of patterns.
+    using Node = std::
+        variant<WildcardPattern, NamePattern, LiteralPattern, TuplePattern, ConstructorPattern, ErrorPattern>;
+
+    NodeId id;         ///< Its number in the file.
+    SourceRange range; ///< Where it stands.
+    uint32_t height;   ///< The number of levels of the tree below and including it.
+    Node node;         ///< What it is.
+};
+
+// }}}
+// {{{ Parts that expressions and statements share
+
+/// What the unit of a literal measures.
+enum class Quantity : uint8_t
+{
+    Size, ///< An amount of memory, as in `5MB`.
+    Time, ///< A time span, as in `1.5h`.
+};
+
+/// The units of size and time literals.
+enum class Unit : uint8_t
+{
+    Bytes,
+    Kilobytes,
+    Megabytes,
+    Gigabytes,
+    Terabytes,
+    Milliseconds,
+    Seconds,
+    Minutes,
+    Hours,
+};
+
+/// How a unit is written and what it measures.
+struct UnitInfo
+{
+    Unit unit;             ///< The unit.
+    std::string_view name; ///< As written behind the number.
+    Quantity quantity;     ///< What it measures.
+};
+
+/// The units, in the order of Unit.
+inline constexpr auto UnitInfos = std::array {
+    UnitInfo { .unit = Unit::Bytes, .name = "B", .quantity = Quantity::Size },
+    UnitInfo { .unit = Unit::Kilobytes, .name = "KB", .quantity = Quantity::Size },
+    UnitInfo { .unit = Unit::Megabytes, .name = "MB", .quantity = Quantity::Size },
+    UnitInfo { .unit = Unit::Gigabytes, .name = "GB", .quantity = Quantity::Size },
+    UnitInfo { .unit = Unit::Terabytes, .name = "TB", .quantity = Quantity::Size },
+    UnitInfo { .unit = Unit::Milliseconds, .name = "ms", .quantity = Quantity::Time },
+    UnitInfo { .unit = Unit::Seconds, .name = "s", .quantity = Quantity::Time },
+    UnitInfo { .unit = Unit::Minutes, .name = "min", .quantity = Quantity::Time },
+    UnitInfo { .unit = Unit::Hours, .name = "h", .quantity = Quantity::Time },
+};
+
+/// Whether a parameter takes one argument or all that are left.
+enum class ParameterKind : uint8_t
+{
+    Single,   ///< `x`
+    Variadic, ///< `...xs`; the argument is a list.
+};
+
+/// A parameter of a function or lambda.
+struct Parameter
+{
+    SourceRange range;  ///< Where it stands, with its parentheses.
+    ParameterKind kind; ///< Whether it takes one argument.
+    PatternPtr pattern; ///< What the argument is bound to.
+    TypePtr type;       ///< Its type; null if not written.
+
+    static constexpr auto Children = std::tuple { &Parameter::pattern, &Parameter::type };
+};
+
+/// `| pattern when guard -> body`
+struct Arm
+{
+    SourceRange range;  ///< Where it stands, from the `|` on.
+    PatternPtr pattern; ///< What it matches.
+    ExprPtr guard;      ///< The condition after `when`; null if there is none.
+    ExprPtr body;       ///< What it does.
+
+    static constexpr auto Children = std::tuple { &Arm::pattern, &Arm::guard, &Arm::body };
+};
+
+/// `name = value` in braces.
+struct FieldInit
+{
+    SourceRange range; ///< Where it stands.
+    std::string name;  ///< The name of the field.
+    ExprPtr value;     ///< Its value; null for a bare `name`, which means the value of that name.
+
+    static constexpr auto Children = std::tuple { &FieldInit::value };
+};
+
+// }}}
+// {{{ Expressions
+
+/// A number, with its unit if it has one.
+struct NumberLit
+{
+    std::string text;         ///< As written, with a leading `-` if it is part of the number.
+    std::optional<Unit> unit; ///< The unit behind it, as in `5MB`.
+};
+
+/// A string, or the text between two holes of an interpolated string.
+struct StringLit
+{
+    std::string value; ///< The text it stands for, without quotes and escapes.
+};
+
+/// `true` or `false`
+struct BoolLit
+{
+    bool value; ///< Which of the two.
+};
+
+/// `()`
+struct UnitLit
+{
+};
+
+/// A name, also `Some`, `None`, `Ok`, `Error` and `ref`.
+struct Name
+{
+    std::string name; ///< The name.
+};
+
+/// A `_` that stands for the parameter of the PlaceholderLambda around it.
+struct Placeholder
+{
+};
+
+/// A function written with `_`, as in `(_ + 1)`. Every `_` in it is the same parameter.
+struct PlaceholderLambda
+{
+    ExprPtr body; ///< The expression that contains the `_`.
+
+    static constexpr auto Children = std::tuple { &PlaceholderLambda::body };
+};
+
+/// An expression in parentheses.
+struct Paren
+{
+    ExprPtr inner; ///< What stands between them.
+
+    static constexpr auto Children = std::tuple { &Paren::inner };
+};
+
+/// `(a, b)`; the parentheses are part of it, except for the subject of a `match`.
+struct Tuple
+{
+    std::vector<ExprPtr> elements; ///< At least two.
+
+    static constexpr auto Children = std::tuple { &Tuple::elements };
+};
+
+/// What separates the elements of a list.
+enum class ListSeparator : uint8_t
+{
+    Semicolon, ///< `[a; b]`, also for lists with less than two elements.
+    Comma,     ///< `[a, b]`
+};
+
+/// `[a; b]`. A list written as a range, `[1..5]`, has the Range as its only element.
+struct List
+{
+    std::vector<ExprPtr> elements; ///< The elements in order.
+    ListSeparator separator;       ///< What stands behind the first element.
+
+    static constexpr auto Children = std::tuple { &List::elements };
+};
+
+/// `first..last` or `first..step..last`
+struct Range
+{
+    ExprPtr first; ///< The first value.
+    ExprPtr step;  ///< The distance; null if not written.
+    ExprPtr last;  ///< The bound.
+
+    static constexpr auto Children = std::tuple { &Range::first, &Range::step, &Range::last };
+};
+
+/// `for pattern in source when guard`
+struct Generator
+{
+    SourceRange range;  ///< Where it stands.
+    PatternPtr pattern; ///< What each element is bound to.
+    ExprPtr source;     ///< Where the elements come from.
+    ExprPtr guard;      ///< The condition after `when`; null if there is none.
+
+    static constexpr auto Children =
+        std::tuple { &Generator::pattern, &Generator::source, &Generator::guard };
+};
+
+/// `[for x in xs -> for y in ys -> x + y]`
+struct Comprehension
+{
+    std::vector<Generator> generators; ///< At least one, the outermost first.
+    ExprPtr body;                      ///< The element.
+
+    static constexpr auto Children = std::tuple { &Comprehension::generators, &Comprehension::body };
+};
+
+/// `{ name = value; … }`
+struct Record
+{
+    std::vector<FieldInit> fields; ///< The fields as written.
+
+    static constexpr auto Children = std::tuple { &Record::fields };
+};
+
+/// `{ base with name = value; … }`
+struct Update
+{
+    ExprPtr base;                  ///< The record that is copied.
+    std::vector<FieldInit> fields; ///< The fields that differ.
+
+    static constexpr auto Children = std::tuple { &Update::base, &Update::fields };
+};
+
+/// `$"text {expression} text"`
+struct Interpolation
+{
+    std::vector<ExprPtr> parts; ///< The texts as StringLit, and what stands in the holes, in order.
+
+    static constexpr auto Children = std::tuple { &Interpolation::parts };
+};
+
+/// The operators with one operand.
+enum class UnaryOp : uint8_t
+{
+    Negate,    ///< `-x`
+    Not,       ///< `!x`
+    Propagate, ///< `x?`
+};
+
+/// An operator with one operand.
+struct Unary
+{
+    UnaryOp op;      ///< The operator.
+    ExprPtr operand; ///< The operand.
+
+    static constexpr auto Children = std::tuple { &Unary::operand };
+};
+
+/// The operators with two operands.
+enum class BinaryOp : uint8_t
+{
+    Assign,          ///< `<-`
+    Pipe,            ///< `|>`
+    ComposeForward,  ///< `>>`
+    ComposeBackward, ///< `<<`
+    Or,              ///< `||`
+    And,             ///< `&&`
+    Cons,            ///< `::`
+    Append,          ///< `@`
+    Equal,           ///< `==`
+    NotEqual,        ///< `!=` or `<>`
+    Less,            ///< `<`
+    LessEqual,       ///< `<=`
+    Greater,         ///< `>`
+    GreaterEqual,    ///< `>=`
+    Add,             ///< `+`
+    Subtract,        ///< `-`
+    Multiply,        ///< `*`
+    Divide,          ///< `/`
+    Remainder,       ///< `%`
+    Power,           ///< `**`
+    Default,         ///< `?|`
+};
+
+/// An operator with two operands.
+struct Binary
+{
+    BinaryOp op;   ///< The operator.
+    ExprPtr left;  ///< The left operand.
+    ExprPtr right; ///< The right operand.
+
+    static constexpr auto Children = std::tuple { &Binary::left, &Binary::right };
+};
+
+/// A function and its arguments, `f x y`.
+struct Call
+{
+    ExprPtr callee;                 ///< The function.
+    std::vector<ExprPtr> arguments; ///< At least one.
+
+    static constexpr auto Children = std::tuple { &Call::callee, &Call::arguments };
+};
+
+/// `base[index]`, without a space before the bracket.
+struct Index
+{
+    ExprPtr base;  ///< The list.
+    ExprPtr index; ///< The position.
+
+    static constexpr auto Children = std::tuple { &Index::base, &Index::index };
+};
+
+/// What a field access does if there is no value.
+enum class FieldAccess : uint8_t
+{
+    Direct,   ///< `x.name`
+    Optional, ///< `x?.name`, which passes `None` on.
+};
+
+/// A field of a record, a position of a tuple, or a member of a module.
+struct Field
+{
+    ExprPtr base;       ///< What it is read from.
+    std::string name;   ///< The name, or the position in a tuple.
+    FieldAccess access; ///< Whether it is `.` or `?.`.
+
+    static constexpr auto Children = std::tuple { &Field::base };
+};
+
+/// `fun x y: type -> body`
+struct Lambda
+{
+    std::vector<Parameter> parameters; ///< At least one.
+    TypePtr type;                      ///< The type of the result; null if not written.
+    ExprPtr body;                      ///< The body.
+
+    static constexpr auto Children = std::tuple { &Lambda::parameters, &Lambda::type, &Lambda::body };
+};
+
+/// `if condition then body`, or the same with `elif`.
+struct Branch
+{
+    SourceRange range; ///< Where it stands, from the `if` or `elif` on.
+    ExprPtr condition; ///< The condition.
+    ExprPtr body;      ///< What it does.
+
+    static constexpr auto Children = std::tuple { &Branch::condition, &Branch::body };
+};
+
+/// `if … then … elif … then … else …`
+struct If
+{
+    std::vector<Branch> branches; ///< The `if` and each `elif`.
+    ExprPtr otherwise;            ///< The body of `else`; null if there is none.
+
+    static constexpr auto Children = std::tuple { &If::branches, &If::otherwise };
+};
+
+/// `match subject with | …`
+struct Match
+{
+    ExprPtr subject;       ///< What is matched.
+    std::vector<Arm> arms; ///< At least one.
+
+    static constexpr auto Children = std::tuple { &Match::subject, &Match::arms };
+};
+
+/// `try body with | …`
+struct TryWith
+{
+    ExprPtr body;          ///< What can fail.
+    std::vector<Arm> arms; ///< At least one.
+
+    static constexpr auto Children = std::tuple { &TryWith::body, &TryWith::arms };
+};
+
+/// `try body finally cleanup`
+struct TryFinally
+{
+    ExprPtr body;    ///< What runs first.
+    ExprPtr cleanup; ///< What runs in any case.
+
+    static constexpr auto Children = std::tuple { &TryFinally::body, &TryFinally::cleanup };
+};
+
+/// `lazy body`
+struct Lazy
+{
+    ExprPtr body; ///< What is computed when it is needed.
+
+    static constexpr auto Children = std::tuple { &Lazy::body };
+};
+
+/// `seq { … }`
+struct Seq
+{
+    ExprPtr body; ///< The Block between the braces.
+
+    static constexpr auto Children = std::tuple { &Seq::body };
+};
+
+/// `let … in body`
+struct LetIn
+{
+    StmtPtr definition; ///< The Let.
+    ExprPtr body;       ///< Where its names are visible.
+
+    static constexpr auto Children = std::tuple { &LetIn::definition, &LetIn::body };
+};
+
+/// How the extent of a block is given.
+enum class BlockStyle : uint8_t
+{
+    Layout, ///< By indentation.
+    Braces, ///< By `{` and `}`.
+};
+
+/// Several statements. A body that is a single expression without braces has no Block around it.
+struct Block
+{
+    BlockStyle style;                ///< How its extent is given.
+    std::vector<StmtPtr> statements; ///< At least one, except in `seq {}`.
+
+    static constexpr auto Children = std::tuple { &Block::statements };
+};
+
+/// Stands where an expression could not be read. The error has been reported.
+struct ErrorExpr
+{
+};
+
+/// An expression.
+struct Expr
+{
+    /// All kinds of expressions.
+    using Node = std::variant<NumberLit,
+                              StringLit,
+                              BoolLit,
+                              UnitLit,
+                              Name,
+                              Placeholder,
+                              PlaceholderLambda,
+                              Paren,
+                              Tuple,
+                              List,
+                              Range,
+                              Comprehension,
+                              Record,
+                              Update,
+                              Interpolation,
+                              Unary,
+                              Binary,
+                              Call,
+                              Index,
+                              Field,
+                              Lambda,
+                              If,
+                              Match,
+                              TryWith,
+                              TryFinally,
+                              Lazy,
+                              Seq,
+                              LetIn,
+                              Block,
+                              ErrorExpr>;
+
+    NodeId id;         ///< Its number in the file.
+    SourceRange range; ///< Where it stands, from its first to its last token.
+    uint32_t height;   ///< The number of levels of the tree below and including it.
+    Node node;         ///< What it is.
+};
+
+// }}}
+// {{{ Statements
+
+/// An expression as a statement.
+struct ExprStmt
+{
+    ExprPtr expr; ///< The expression.
+
+    static constexpr auto Children = std::tuple { &ExprStmt::expr };
+};
+
+/// One definition: a value, or a function if it has parameters.
+struct Binding
+{
+    SourceRange range;                 ///< Where it stands, without the `let` or `and`.
+    PatternPtr target;                 ///< What is defined; a NamePattern if there are parameters.
+    std::vector<Parameter> parameters; ///< The parameters; empty for a value.
+    TypePtr type;                      ///< The type of the value or result; null if not written.
+    ExprPtr body;                      ///< The value.
+
+    static constexpr auto Children =
+        std::tuple { &Binding::target, &Binding::parameters, &Binding::type, &Binding::body };
+};
+
+/// What may happen to a definition after it was made.
+enum class LetKind : uint8_t
+{
+    Plain,   ///< `let`
+    Mutable, ///< `let mut`: it can be assigned to.
+    Use,     ///< `let use`: it is closed at the end of its scope.
+    Manual,  ///< `let manual`: the program closes it.
+};
+
+/// Whether definitions can refer to themselves.
+enum class Recursion : uint8_t
+{
+    None,      ///< `let`
+    Recursive, ///< `let rec`
+};
+
+/// `let` with one definition, or several joined by `and`.
+struct Let
+{
+    LetKind kind;                  ///< What may happen to it.
+    Recursion recursion;           ///< Whether the definitions see themselves and each other.
+    std::vector<Binding> bindings; ///< At least one.
+
+    static constexpr auto Children = std::tuple { &Let::bindings };
+};
+
+/// `while condition do body`
+struct While
+{
+    ExprPtr condition; ///< The condition.
+    ExprPtr body;      ///< The body.
+
+    static constexpr auto Children = std::tuple { &While::condition, &While::body };
+};
+
+/// `for pattern in source do body`
+struct For
+{
+    PatternPtr pattern; ///< What each element is bound to.
+    ExprPtr source;     ///< Where the elements come from.
+    ExprPtr body;       ///< The body.
+
+    static constexpr auto Children = std::tuple { &For::pattern, &For::source, &For::body };
+};
+
+/// `break`
+struct Break
+{
+};
+
+/// `continue`
+struct Continue
+{
+};
+
+/// What a `yield` adds to a sequence.
+enum class YieldKind : uint8_t
+{
+    Element,  ///< `yield x`
+    Sequence, ///< `yield! xs`, all elements of another sequence.
+};
+
+/// `yield value`
+struct Yield
+{
+    YieldKind kind; ///< What it adds.
+    ExprPtr value;  ///< The element or sequence.
+
+    static constexpr auto Children = std::tuple { &Yield::value };
+};
+
+/// Stands where a statement could not be read. The error has been reported.
+struct ErrorStmt
+{
+};
+
+/// A statement.
+struct Stmt
+{
+    /// All kinds of statements.
+    using Node = std::variant<ExprStmt, Let, While, For, Break, Continue, Yield, ErrorStmt>;
+
+    NodeId id;         ///< Its number in the file.
+    SourceRange range; ///< Where it stands, from its first to its last token.
+    uint32_t height;   ///< The number of levels of the tree below and including it.
+    Node node;         ///< What it is.
+};
+
+// }}}
+// {{{ Files
+
+/// One effect of a `uses` line, such as `fs.read`.
+struct Effect
+{
+    SourceRange range; ///< Where it stands.
+    std::string name;  ///< Its name.
+};
+
+/// A `uses` line.
+struct EffectList
+{
+    SourceRange range;           ///< Where it stands.
+    std::vector<Effect> effects; ///< The effects as written.
+};
+
+/// A parsed file.
+struct File
+{
+    std::string name;                ///< The name of the file.
+    std::vector<StmtPtr> statements; ///< The statements at the top level.
+    std::optional<EffectList> uses;  ///< The effects of the statements; none if not written.
+    uint32_t nodeCount;              ///< The number of nodes; every NodeId is below it.
+};
+
+// }}}
+// {{{ Walking the tree
+
+/// Calls a function for each node directly below a part of the tree, in source order.
+/// @param part A node, one of the structs in its variant, a pointer to a node, or a vector of these.
+/// @param visit Called with an Expr, Stmt, Pattern or TypeExpr.
+template <typename Part, typename Visit>
+void forEachChild(Part const& part, Visit const& visit);
+
+namespace detail
+{
+    template <typename T>
+    inline constexpr bool IsNode = std::is_same_v<T, Expr> || std::is_same_v<T, Stmt>
+                                   || std::is_same_v<T, Pattern> || std::is_same_v<T, TypeExpr>;
+
+    /// Visits what a member listed in `Children` holds.
+    template <typename Visit>
+    struct MemberVisitor
+    {
+        Visit const& visit;
+
+        template <typename Node>
+        void operator()(std::unique_ptr<Node> const& child) const
+        {
+            if (child)
+                visit(*child);
+        }
+
+        template <typename Element>
+        void operator()(std::vector<Element> const& elements) const
+        {
+            for (auto const& element: elements)
+                (*this)(element);
+        }
+
+        template <typename Part>
+            requires requires { Part::Children; }
+        void operator()(Part const& part) const
+        {
+            forEachChild(part, visit);
+        }
+    };
+} // namespace detail
+
+template <typename Part, typename Visit>
+void forEachChild(Part const& part, Visit const& visit)
+{
+    if constexpr (detail::IsNode<Part>)
+        std::visit([&](auto const& node) { forEachChild(node, visit); }, part.node);
+    else if constexpr (requires { Part::Children; })
+        std::apply([&](auto... members) { (detail::MemberVisitor<Visit> { visit }(part.*members), ...); },
+                   Part::Children);
+}
+
+/// @param part One of the structs in the variant of a node.
+/// @return The height of the highest child, 0 if there is none.
+template <typename Part>
+[[nodiscard]] uint32_t heightBelow(Part const& part)
+{
+    auto height = uint32_t { 0 };
+    forEachChild(part, [&](auto const& child) { height = std::max(height, child.height); });
+    return height;
+}
+
+/// @param part One of the structs in the variant of a node.
+/// @param otherwise What to return if there is no node below it.
+/// @return The smallest id of the nodes below it.
+template <typename Part>
+[[nodiscard]] uint32_t firstIdBelow(Part const& part, uint32_t otherwise)
+{
+    auto first = otherwise;
+    forEachChild(part, [&](auto const& child) {
+        first = std::min({ first, static_cast<uint32_t>(child.id), firstIdBelow(child, otherwise) });
+    });
+    return first;
+}
+
+// }}}
+
+} // namespace endo::frontend::syntax

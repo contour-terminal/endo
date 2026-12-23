@@ -5,6 +5,20 @@ add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp
+    syntax/Parser.hpp
+    syntax/Parser.cpp
+    syntax/ParserControl.cpp
+    syntax/ParserError.cpp
+    syntax/ParserExpr.cpp
+    syntax/ParserLiteral.cpp
+    syntax/ParserPattern.cpp
+    syntax/ParserStmt.cpp
+    syntax/Printer.hpp
+    syntax/Printer.cpp
+    syntax/Syntax.hpp
+    syntax/Table.hpp
+    syntax/TokenCursor.hpp
+    syntax/TokenCursor.cpp
 )
 
 target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer PRIVATE unicode::unicode)
@@ -20,6 +34,9 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        syntax/ParserExpr_test.cpp
+        syntax/ParserLayout_test.cpp
+        syntax/ParserError_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)

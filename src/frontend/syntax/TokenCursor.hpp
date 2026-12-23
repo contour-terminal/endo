@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <endo-language/lexer/Lexer.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/Utf8.hpp>
+
+namespace endo::frontend::syntax
+{
+
+/// The words with a meaning of their own in the grammar.
+enum class Word : uint8_t
+{
+    None, ///< Any other word, or no word at all.
+    And,
+    As,
+    Break,
+    Continue,
+    Decreases,
+    Do,
+    Elif,
+    Else,
+    Ensures,
+    Export,
+    False,
+    Finally,
+    For,
+    Fun,
+    Global,
+    If,
+    Import,
+    In,
+    Lazy,
+    Let,
+    Manual,
+    Match,
+    Module,
+    Mut,
+    Of,
+    Open,
+    Passthrough,
+    Private,
+    Rec,
+    Requires,
+    Return,
+    Seq,
+    Then,
+    True,
+    Try,
+    Type,
+    Use,
+    Uses,
+    When,
+    While,
+    With,
+    Yield,
+};
+
+/// What a word is to the grammar.
+enum class WordRole : uint8_t
+{
+    Keyword,      ///< It is never a name, except for a field.
+    Continuation, ///< The same, and it only stands inside of a construct, like `else`.
+    Contextual,   ///< It is a name unless the grammar looks for it.
+};
+
+/// A row of the table of words.
+struct WordInfo
+{
+    std::string_view text; ///< How it is written.
+    Word word;             ///< Which one it is.
+    WordRole role;         ///< What it is to the grammar.
+};
+
+/// @param text A word as written.
+/// @return Its row in the table of words, or null if it is an ordinary name.
+[[nodiscard]] WordInfo const* findWord(std::string_view text) noexcept;
+
+/// @param character A character.
+/// @return Whether it can be part of a name. The lexer lets more through.
+[[nodiscard]] constexpr bool isNameCharacter(char32_t character) noexcept
+{
+    constexpr auto FirstBehindNoBreakSpace = char32_t { 0xA1 };
+    return (character >= U'a' && character <= U'z') || (character >= U'A' && character <= U'Z')
+           || (character >= U'0' && character <= U'9') || character == U'_' || character == U'-'
+           || (character >= FirstBehindNoBreakSpace && character != ReplacementCharacter);
+}
+
+/// A token, with what the layout rules need to know about it.
+struct SyntaxToken
+{
+    Token kind = Token::EndOfInput; ///< What it is. Keywords are Token::Identifier with a `word`.
+    Word word = Word::None;         ///< The meaning of the word, if it has one.
+    std::string text;               ///< The name, digits or string contents; empty for punctuation.
+    SourceRange range;              ///< Where it stands.
+    uint32_t layoutColumn = 0;      ///< Its column for comparing indentation. A tab reaches the next
+                                    ///< stop, and a comment before the first token does not count.
+    std::size_t serial = 0;         ///< Counts the tokens of the file.
+    bool isFirstOnLine = false;     ///< Whether no other token stands before it on its line.
+    bool hasSpaceBefore = false;    ///< Whether it does not touch the token before it.
+    bool hasTabInIndent = false;    ///< Whether it is the first on its line, behind a tab.
+
+    /// @return Whether it can be used as a name.
+    [[nodiscard]] bool isName() const noexcept;
+
+    /// @return Whether a statement can start with it, also a wrong one. False for what only continues
+    ///         something, like `else`, `|>` and `)`.
+    [[nodiscard]] bool startsStatement() const noexcept;
+
+    /// @return Whether it starts a definition in the first column. Such a token is never part of what
+    ///         stands above it, not even in brackets, so a missing bracket does not swallow the file.
+    [[nodiscard]] bool startsDefinition() const noexcept;
+};
+
+/// Reads the tokens of a file in expression mode, one at a time.
+///
+/// Line breaks are no tokens; they show in SyntaxToken::isFirstOnLine. The source is read only as far
+/// as asked for, so the caller can change how the lexer reads what follows (see lexer()).
+class TokenCursor
+{
+  public:
+    /// Reads the first token.
+    /// @param source The text of the file.
+    explicit TokenCursor(std::string source);
+
+    ~TokenCursor() = default;
+    TokenCursor(TokenCursor const&) = delete;
+    TokenCursor(TokenCursor&&) = delete;
+    TokenCursor& operator=(TokenCursor const&) = delete;
+    TokenCursor& operator=(TokenCursor&&) = delete;
+
+    /// @return The token to look at.
+    [[nodiscard]] SyntaxToken const& current() const noexcept { return _current; }
+
+    /// @return The range of the token before the current one; the start of the file if there is none.
+    [[nodiscard]] SourceRange const& previousRange() const noexcept { return _previousRange; }
+
+    /// @return The text of the token before the current one, as it can be shown in a message.
+    [[nodiscard]] std::string const& previousText() const noexcept { return _previousText; }
+
+    /// @return The token after the current one. It is read in the mode that is set now.
+    [[nodiscard]] SyntaxToken const& next();
+
+    /// Moves to the next token.
+    void advance();
+
+    /// Splits a number that starts with a minus into the minus, which becomes the current token, and
+    /// the number.
+    void splitMinus();
+
+    /// Continues at the next line below the given one that has a token in its first column, whatever
+    /// state the lexer is in.
+    /// @param line A line, counted from 1.
+    void restartBelow(uint32_t line);
+
+    /// @return The start of a comment that is not closed, once the end of the file has been reached.
+    [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
+
+    /// @param range Where a token stands.
+    /// @return The character it starts with, or -1 at the end of its line.
+    [[nodiscard]] char32_t characterAt(SourceRange const& range) const noexcept;
+
+    /// Gives access to the modes of the lexer. A change holds from the next token that is read, so
+    /// next() must not have been called for the current token.
+    /// @return The lexer.
+    [[nodiscard]] Lexer& lexer() noexcept { return _lexer; }
+
+  private:
+    /// A line of the source.
+    struct Line
+    {
+        std::size_t offset; ///< Where it starts, in bytes.
+        uint32_t length;    ///< Its length in characters, without the line break.
+    };
+
+    [[nodiscard]] static std::string normalized(std::string source);
+    [[nodiscard]] static std::vector<Line> linesOf(std::string_view text);
+    [[nodiscard]] Lexer lexerAt(std::size_t line) const;
+    [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
+    [[nodiscard]] SourceRange rangeOf(SourceLocationRange const& location) const noexcept;
+    [[nodiscard]] SyntaxToken read();
+    void place(SyntaxToken& token) noexcept;
+
+    std::string _text;
+    std::vector<Line> _lines;
+    Lexer _lexer;                     ///< Refers to _text.
+    std::deque<SyntaxToken> _pending; ///< Tokens that were read but are behind the current one.
+    SourceRange _previousRange { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 };
+    std::string _previousText;
+    SourceRange _lastRead;   ///< The range of the last token that was read; line 0 after a restart.
+    std::size_t _serial = 0; ///< The number of tokens read so far.
+    bool _isAtStart = true;  ///< Whether the lexer still has its first token.
+    SyntaxToken _current;    ///< Comes last, because reading it needs the members above.
+};
+
+/// @param token A token.
+/// @return What stands in the source, if it is known, or else a description.
+[[nodiscard]] std::string shownText(SyntaxToken const& token);
+
+/// @param token A token.
+/// @return How it is named in a message, such as `'then'` or `the end of the file`.
+[[nodiscard]] std::string describe(SyntaxToken const& token);
+
+} // namespace endo::frontend::syntax
