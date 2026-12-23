@@ -1,0 +1,30 @@
+(tree 3 "add.endo" script
+  (types
+    (0 unit)
+    (1 (named "builtin" "Error"))
+    (2 (result 0 1))
+    (3 str)
+    (4 i64))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 4)
+      (field "message" 3)))
+  (main (notChecked) (cleanup)
+    (match 0 @2:1-2:26
+      (command print 2 @2:1-2:26
+        (program @2:3-2:26
+          (string "git" 3 @2:3-2:6)
+          (string "add" 3 @2:7-2:10)
+          (string "--verbose" 3 @2:11-2:20)
+          (pattern @2:21-2:26
+            (string "*.cpp" 3 @2:21-2:26))))
+      (arm
+        (case "Ok" 2 @2:1-2:26
+          (bind 0 "" 0 @2:1-2:26))
+        (local 0 0 @2:1-2:26))
+      (arm
+        (case "Error" 2 @2:1-2:26
+          (bind 1 "" 1 @2:1-2:26))
+        (exitWith function 0 @2:1-2:26
+          (case "Error" 2 @2:1-2:26
+            (local 1 1 @2:1-2:26)))))))

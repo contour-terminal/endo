@@ -1,6 +1,6 @@
 ; What the compiler does not accept.
 ; expect-compile-error: not supported yet: comparing values of type str @5:1-5:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 bool)

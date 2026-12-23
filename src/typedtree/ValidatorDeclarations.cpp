@@ -8,6 +8,7 @@
 #include <set>
 #include <span>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include "ValidatorParts.hpp"
@@ -167,6 +168,7 @@ namespace
             }
             for (auto const& used: _tree.usedFunctions())
                 checkUsedFunction(used);
+            checkUsedCommands();
             for (auto const index: std::views::iota(std::size_t { 0 }, _tree.bindings().size()))
                 checkBinding(BindingId { static_cast<uint32_t>(index) });
             checkMain();
@@ -258,11 +260,8 @@ namespace
         [[nodiscard]] bool isClosingResult(TypeId type) const
         {
             if (auto const* result = _facts.as<ResultType>(type))
-            {
-                auto const* const error = _facts.as<NamedType>(result->error);
-                return _facts.primitive(result->ok) == Primitive::Unit && error
-                       && error->module == BuiltinModule && error->name == "Error";
-            }
+                return _facts.primitive(result->ok) == Primitive::Unit
+                       && _facts.isBuiltinError(result->error);
             return _facts.primitive(type) == Primitive::Unit;
         }
 
@@ -279,6 +278,14 @@ namespace
             return known.isType(_facts, used.type) && used.arity == known.arity
                    && used.generics.size() == known.generics
                    && std::ranges::all_of(used.generics, &Generic::empty) && used.marks.empty();
+        }
+
+        void checkUsedCommands()
+        {
+            auto seen = std::unordered_set<std::string_view> {};
+            for (auto const& name: _tree.usedCommands())
+                if (!seen.insert(name).second)
+                    report(std::format("command '{}' is listed twice in uses", name));
         }
 
         void checkUsedFunction(UsedFunction const& used)

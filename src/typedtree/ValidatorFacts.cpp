@@ -27,6 +27,10 @@ namespace
         { .name = "second", .type = Primitive::I64 },
         { .name = "epoch", .type = Primitive::I64 },
     });
+    constexpr auto ErrorFields = std::to_array<BuiltinField>({
+        { .name = "code", .type = Primitive::I64 },
+        { .name = "message", .type = Primitive::Str },
+    });
     constexpr auto FileModeFields =
         std::to_array<BuiltinField>({ { .name = "bits", .type = Primitive::I64 } });
     constexpr auto MarkdownFields =
@@ -35,7 +39,8 @@ namespace
     constexpr auto TimeSpanFields =
         std::to_array<BuiltinField>({ { .name = "milliseconds", .type = Primitive::I64 } });
 
-    /// The records of the module `builtin` that are printed or ordered in a way of their own.
+    /// The records of the module `builtin` that are printed or ordered in a way of their own, and `Error`,
+    /// which commands give and whose fields decide how a script ends.
     constexpr auto BuiltinRecords = std::to_array<BuiltinRecord>({
         {
             .name = "DateTime",
@@ -43,6 +48,7 @@ namespace
             .order = RecordOrder::Ordered,
             .source = RecordSource::OnlyBuiltins,
         },
+        { .name = "Error", .fields = ErrorFields },
         { .name = "FileMode", .fields = FileModeFields },
         { .name = "Markdown", .fields = MarkdownFields },
         { .name = "Size", .fields = SizeFields, .order = RecordOrder::Ordered },
@@ -487,6 +493,12 @@ TypeDecl const* Facts::declarationOf(TypeId id) const
 {
     auto const* const named = as<NamedType>(id);
     return named ? _tree.findTypeDecl(named->module, named->name) : nullptr;
+}
+
+bool Facts::isBuiltinError(TypeId id) const
+{
+    auto const* const type = as<NamedType>(id);
+    return type && type->module == BuiltinModule && type->name == "Error";
 }
 
 std::optional<Signature> Facts::signatureOf(TypeId type, std::size_t count) const

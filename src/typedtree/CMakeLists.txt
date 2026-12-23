@@ -48,6 +48,7 @@ if(ENDO_TESTING)
         test_main.cpp
         TestText.hpp
         TestTree.hpp
+        Commands_test.cpp
         Tables_test.cpp
         Text_test.cpp
         TextErrors_test.cpp
