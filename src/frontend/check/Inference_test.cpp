@@ -307,6 +307,8 @@ TEST_CASE("Inference: the mistakes in the corpus are found")
 {
     constexpr auto Programs = std::to_array<std::string_view>({
         "errors/compare_functions.endo",
+        "errors/generic_integer.endo",
+        "errors/generic_number.endo",
         "errors/mixed_number_types.endo",
         "errors/ref_holding_function.endo",
         "errors/u8_out_of_range.endo",
