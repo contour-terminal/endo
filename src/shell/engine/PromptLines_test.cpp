@@ -415,7 +415,7 @@ TEST_CASE("PromptLines.input")
     };
     CHECK(prompt.runInput(block) == 0);
     CHECK(prompt.around.output.take() == "small\n");
-    CHECK(prompt.runInput({ "\n", "println \"a\"\r\n", "& cd /missing/folder" }) == 1);
+    CHECK(prompt.runInput({ "\n", "println \"a\"\r\n", "& ls /missing/folder" }) == 1);
     CHECK(prompt.around.host.isFlushed);
     CHECK(prompt.around.output.take() == "a\n");
     CHECK(prompt.messages.take().size() == 1);
