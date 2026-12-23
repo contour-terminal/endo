@@ -71,7 +71,7 @@
 | `src/runtime/module/Assemble.cpp` | Build tool: text to a C++ source with the bytes |
 | `src/runtime/Session.{hpp,cpp}` | Store, linking, calls, outcomes |
 | `src/runtime/HostFunctions.{hpp,cpp}` | Host functions of tree version 1 |
-| `src/runtime/Builtins.{hpp,cpp}` | The table of built-ins: name, where it is implemented, name of the import, marks |
+| `src/codegen/Builtins.{hpp,cpp}` | The table of built-ins: name, where it is implemented, name of the import, marks |
 | `src/runtime/Bigint.{hpp,cpp}` | Arithmetic on digits, without Isoline types |
 | `src/codegen/CompiledModule.hpp` | What the compiler hands to the session |
 | `src/codegen/{ModuleBuilder,FunctionBuilder,RuntimeTypes}.{hpp,cpp}` | A module under construction; its functions; the shared types |
@@ -169,7 +169,7 @@ engines, and once more with `collectAtHostCalls`.
 
 ### Task 4: Numbers, direct calls and the test trees
 
-**Files:** Create `src/codegen/{Compiler,Representation,Lowering}.{hpp,cpp}`, `LoweringNumbers.cpp`, `src/runtime/Builtins.{hpp,cpp}`, `src/codegen/Trees_test.cpp`, `tests-trees/`.
+**Files:** Create `src/codegen/{Compiler,Representation,Lowering}.{hpp,cpp}`, `LoweringNumbers.cpp`, `src/codegen/Builtins.{hpp,cpp}`, `src/codegen/Trees_test.cpp`, `tests-trees/`.
 
 - [ ] **Step 1: Write failing trees:** `inc` prints `42`. `int`, `float`, `bool`; `arith` with all operators on `i8`, `u8`, `i64`, `u64`, `f32`, `f64`, `mod` and `pow` on floats included; `negate`; `compare`; `and`, `or`, `not`; `convert` between all pairs; `println` of every simple type, with the inputs of Review Focus 3; the built-ins `shiftLeft` and `shiftRight` with their marks. Each of `overflow`, `divisionByZero`, `narrowing`, `shiftAmount`, `negativeExponent` and `unreachable` has a tree in which its check fails and one where it is `proven` and unchecked. A function with a `notChecked` clause is refused with a message naming it.
 - [ ] **Step 2: Implement.** `Lowering.hpp` has `LocalStorage` from the start. Checked `i64` `add` and `sub` use the sign rule, `u64` a comparison, `mul` the high half through a helper in the runtime module; smaller types compute in `i64` and compare. `pow` multiplies with a check each time. Float `mod` and `pow`, and the shortest digits of a float (`std::to_chars`, one function for each width), are host functions. A built-in with marks gets the numbers of the marks as extra arguments.
