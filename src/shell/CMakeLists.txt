@@ -468,7 +468,7 @@ if(ENDO_TESTING)
     if(ENDO_ISOLINE_SHELL)
         # The formatter of the strict language is chosen by the engine that is asked for.
         add_test(NAME engine-format
-            COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/tests-strict/completers/gh.endo)
+            COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/data/strict/completers/gh.endo)
         set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
     endif()
     foreach(_row IN LISTS _engine_tests)

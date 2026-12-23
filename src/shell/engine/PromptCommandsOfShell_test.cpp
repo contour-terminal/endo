@@ -185,6 +185,6 @@ TEST_CASE("UserVariable.text")
 {
     auto environment = core::platform::testing::TestProcessEnvironment {};
     CHECK(userVariableText(environment, "NAME", "bar") == "\033]1337;SetUserVar=NAME=YmFy\033\\");
-    REQUIRE(environment.set("TMUX", "/tmp/tmux,1,0"));
+    REQUIRE(environment.set("TMUX", "/run/tmux,1,0"));
     CHECK(userVariableText(environment, "NAME", "bar").starts_with("\033Ptmux;"));
 }
