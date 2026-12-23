@@ -1,0 +1,23 @@
+// Classic FizzBuzz using let-in bindings and guarded match arms
+
+uses console
+
+let fizzbuzz (n: i64) =
+    let by3 = n % 3 in
+        let by5 = n % 5 in
+            match 0 with
+            | _ when by3 == 0 && by5 == 0 -> "FizzBuzz"
+            | _ when by3 == 0 -> "Fizz"
+            | _ when by5 == 0 -> "Buzz"
+            | _ -> toText n
+
+println (fizzbuzz 1)
+println (fizzbuzz 2)
+println (fizzbuzz 3)
+println (fizzbuzz 4)
+println (fizzbuzz 5)
+println (fizzbuzz 6)
+println (fizzbuzz 7)
+println (fizzbuzz 10)
+println (fizzbuzz 15)
+println (fizzbuzz 30)
