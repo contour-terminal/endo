@@ -4,6 +4,7 @@
 #include <core/platform/SystemInfo.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
 #include <format>
@@ -16,6 +17,7 @@
 
 using namespace endo::interactive::testing;
 using namespace std::string_view_literals;
+using Catch::Matchers::ContainsSubstring;
 
 TEST_CASE("prompt.unset")
 {
@@ -25,11 +27,11 @@ TEST_CASE("prompt.unset")
     CHECK(prompt("unset MYVAR").exitCode == 0);
     CHECK_FALSE(prompt.env.get("MYVAR").has_value());
     CHECK(prompt("unset NOT_DEFINED").exitCode == 0);
-    CHECK(prompt.take().empty());
+    CHECK(prompt.take() == "");
 
     // shell.builtin.unset_refused_name_is_reported
     CHECK(prompt(R"(unset "A=B")").exitCode == 1);
-    CHECK(prompt.take().contains("cannot unset 'A=B'"));
+    CHECK_THAT(prompt.take(), ContainsSubstring("cannot unset 'A=B'"));
 }
 
 TEST_CASE("prompt.jobs_that_do_not_exist")
@@ -44,7 +46,7 @@ TEST_CASE("prompt.jobs_that_do_not_exist")
     {
         CAPTURE(line);
         CHECK(prompt(line).exitCode != 0);
-        CHECK(prompt.take().contains(message));
+        CHECK_THAT(prompt.take(), ContainsSubstring(message));
     }
 }
 

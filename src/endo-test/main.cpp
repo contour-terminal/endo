@@ -71,7 +71,8 @@ Test File Format:
     # expect-follow-on-error: <substring>  The same, for one that only follows from another error
     # expect-parse-error: <substring>  The same, for an error of the strict parser
     # mode: <mode>               execute (default), ir-only, parse-only, structured, shell, wasm,
-                                 isoline (or check: the strict language on Isoline)
+                                 isoline (or check: the strict language on Isoline),
+                                 prompt (lines typed into the prompt on Isoline)
     # skip: <reason>             Skip this test
     # session-separator: <sep>   Split source into REPL prompts at "# <sep>" lines
     # mock-env: KEY=VALUE        Set mock environment variable
