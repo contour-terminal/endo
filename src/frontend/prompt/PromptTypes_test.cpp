@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/prompt/TestFrontEnd.hpp>
+#include <typedtree/Text.hpp>
+
+using namespace endo::frontend;
+using Catch::Matchers::ContainsSubstring;
+using endo::frontend::testing::End;
+using endo::frontend::testing::TestFrontEnd;
+
+namespace
+{
+
+using Names = std::vector<std::string>;
+
+constexpr auto TextModule = "let twice (x: str): str = x + x\n"
+                            "type Line = { number: i64; text: str }\n"
+                            "type Side = | Left | Right of i64\n"
+                            "let first: Line = { number = 1; text = \"a\" }\n";
+
+/// How a part ends that fails, that could not run at all, and that changes the working directory.
+End const Failed = { .end = PartEnd::Failed, .counted = Names {} };
+End const Lost = { .end = PartEnd::Failed, .counted = {}, .isLost = true };
+
+End movedTo(std::string folder)
+{
+    return { .end = PartEnd::Succeeded, .counted = {}, .isLost = false, .folder = std::move(folder) };
+}
+
+/// A front end with `/work/Text.endo` and the working directory `/work`.
+struct TextFrontEnd: TestFrontEnd
+{
+    TextFrontEnd(): TestFrontEnd { .moduleFolders = { "/lib" }, .folder = "/work" }
+    {
+        files.addFile("/work/Text.endo", TextModule);
+    }
+};
+
+/// Checks that a text has a message in it.
+void checkError(std::string const& text, std::string const& part)
+{
+    CAPTURE(text);
+    CHECK_THAT(text, ContainsSubstring(part));
+}
+
+} // namespace
+
+TEST_CASE("PromptTypes: a module that a line imports is there on the next lines", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    CHECK(test.run("import Text") == "1-12");
+    CHECK(test.modules == Names { "Text" });
+    CHECK(test.notices == Names { "the module 'Text' is '/work/Text.endo'" });
+
+    CHECK(test.run("Text.twice \"a\"") == "1-15");
+    CHECK(test.run("let l: Text.Line = { number = 2; text = \"b\" }; l.text") == "1-46, 48-54");
+    CHECK(test.run("match Text.Right 3 with | Text.Left -> 1 | Text.Right n -> n") == "1-61");
+    CHECK(test.run("open Text; twice \"b\"; first.number; let s = Left") == "1-10, 12-21, 23-35, 37-49");
+    CHECK(test.typeOf("twice") == "str -> str");
+    CHECK(test.run("import Text; Text.twice \"a\"") == "1-12, 14-28");
+    // Its tree and its place come only once.
+    CHECK(test.modules == Names { "Text" });
+    CHECK(test.notices.size() == 1);
+    CHECK(test.released.empty());
+}
+
+TEST_CASE("PromptTypes: a line that imports and uses a module", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    CHECK(test.run("import Text; open Text; twice \"a\"") == "1-12, 14-23, 25-34");
+    CHECK(test.modules == Names { "Text" });
+    checkError(test.run("import Nothing"), "line: there is no module 'Nothing'");
+    checkError(test.run("Text.none 1"), "the module 'Text' has no 'none'");
+}
+
+TEST_CASE("PromptTypes: names that a line opens hide older ones", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    CHECK(test.run("let twice x = x * 2; twice 4") == "1-20, 22-29");
+    CHECK(test.run("import Text; open Text with (twice, Line)") == "1-12, 14-42");
+    CHECK(test.typeOf("twice") == "str -> str");
+    CHECK(test.typeOf("first").empty());
+    CHECK(test.released == Names { "session:1.twice" });
+    CHECK(test.run("let twice x = x * 3") == "1-20");
+    CHECK(test.typeOf("twice") == "i64 -> i64");
+    CHECK(test.run("open Option") == "1-12");
+}
+
+TEST_CASE("PromptTypes: when a module is given out again", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    SECTION("its tree could not run")
+    {
+        CHECK(test.run("import Text; Text.twice \"a\"", { Lost })
+              == "1-12, 'Text' is not there, since the command that brings it did not run");
+        CHECK(test.run("import Text") == "1-12");
+        CHECK(test.modules == Names { "Text", "Text" });
+    }
+    SECTION("its tree could not run, and the file is different then")
+    {
+        CHECK(test.run("import Text", { Lost }) == "1-12");
+        test.files.addFile("/work/Text.endo", "let other = 1\n");
+        CHECK(test.run("import Text; Text.other") == "1-12, 14-24");
+        // Whoever has run a module `Text` does not take another one of that name.
+        CHECK(test.modules == Names { "Text", "./Text" });
+    }
+    SECTION("the tree ran and failed")
+    {
+        CHECK(test.run("import Text", { Failed }) == "1-12");
+        CHECK(test.run("import Text; Text.twice \"a\"") == "1-12, 14-28");
+        CHECK(test.modules == Names { "Text" });
+    }
+}
+
+TEST_CASE("PromptTypes: a module that another one needs is different", "[frontend][prompt][types]")
+{
+    auto test = TestFrontEnd { .folder = "/work" };
+    test.files.addFile("/work/A.endo", "import B\nlet a (): i64 = B.b\n");
+    test.files.addFile("/work/B.endo", "let b: i64 = 1\n");
+    SECTION("both could not run")
+    {
+        CHECK(test.run("import A", { Lost }) == "1-9");
+        CHECK(test.modules == Names { "B", "A" });
+        test.files.addFile("/work/B.endo", "let b: i64 = 2\n");
+        // The old A would go on with the old B.
+        CHECK(test.run("import A") == "1-9");
+        CHECK(test.modules == Names { "B", "A", "./B", "./A" });
+    }
+    SECTION("a new file is found first")
+    {
+        test.files.addFile("/work/C.endo", "import A\nlet c (): i64 = A.a ()\n");
+        CHECK(test.run("import C", { Lost }) == "1-9");
+        CHECK(test.run("import C") == "1-9");
+        CHECK(test.modules == Names { "B", "A", "C", "B", "A", "C" });
+    }
+    SECTION("they ran")
+    {
+        CHECK(test.run("import A") == "1-9");
+        test.files.addFile("/work/B.endo", "let b: i64 = 2\n");
+        test.notices.clear();
+        CHECK(test.run("import A") == "1-9");
+        CHECK(test.notices
+              == Names { "'/work/B.endo' is different now; this shell keeps the version that it has read" });
+        CHECK(test.modules == Names { "B", "A" });
+    }
+}
+
+TEST_CASE("PromptTypes: a module is looked for in the present folder", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    test.files.addFile("/work/project/Text.endo", "let inProject = 1\n");
+    CHECK(test.run("cd project; import Text; Text.inProject", { movedTo("/work/project") })
+          == "1-11, 13-24, 26-40");
+
+    // If the folder is not changed, the module there is not loaded, and no other one takes its place.
+    CHECK(test.run("import Text; Text.inProject") == "1-12, 14-28");
+    test.folder = "/work";
+    CHECK(test.run("cd project && import Text; Text.twice \"a\"", { Failed })
+          == "1-11, 'Text' is not there, since the command that brings it did not run");
+    CHECK(test.run("cd project && import Text && open Text; twice \"a\"; ls", { Failed })
+          == "1-11, the rest of the line does not run, since the 'open' in front of it did not run, and its "
+             "names are not known");
+    CHECK(test.run("Text.inProject") == "1-15");
+}
+
+TEST_CASE("PromptTypes: a line that skips an import or open", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    CHECK(test.run("import Text; let first = 5; let old = 1") == "1-12, 14-27, 29-40");
+    CHECK(test.run("false && open Text; old; first", { Failed })
+          == "1-6, 21-24, 'first' has no value, since the command that defines it did not run");
+    CHECK(test.run("first") == "1-6");
+    CHECK(test.run("false && import Text; Text.twice \"a\"", { Failed })
+          == "1-6, 'Text' is not there, since the command that brings it did not run");
+    CHECK(test.run("false || open Text; first.number", { Failed }) == "1-6, 10-19, 21-33");
+}
+
+TEST_CASE("PromptTypes: where a line looks for a module", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    test.files.addFile("/lib/Text.endo", "let fromLib = 1\n");
+    CHECK(test.run("import Text; Text.fromLib") == "1-12, 14-26");
+    CHECK(test.notices.empty());
+
+    // What a module imports is looked for next to it first.
+    test.files.addFile("/work/Tools.endo", "import Text\nlet t: str = Text.twice \"a\"\n");
+    CHECK(test.run("import Tools; Tools.t; Text.fromLib") == "1-13, 15-22, 24-36");
+    CHECK(test.modules == Names { "Text", "./Text", "Tools" });
+}
+
+TEST_CASE("PromptTypes: two modules of one name", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    test.files.addFile("/other/Text.endo", "type Line = { number: i64; text: str }\nlet two = 2\n");
+    CHECK(test.run("import Text; let line = Text.first") == "1-12, 14-35");
+    test.folder = "/other";
+    CHECK(test.run("import Text; Text.two") == "1-12, 14-22");
+    CHECK(test.modules == Names { "Text", "./Text" });
+    // The older type is another one, and it is not found by its fields.
+    checkError(test.run("let other: Text.Line = line"), "line: ");
+    CHECK(test.run("let made = { number = 1; text = \"\" }; let same: Text.Line = made") == "1-37, 39-65");
+}
+
+TEST_CASE("PromptTypes: a file that changes", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    SECTION("after it was given out")
+    {
+        CHECK(test.run("import Text") == "1-12");
+        test.files.addFile("/work/Text.endo", "let other = 1\n");
+        test.notices.clear();
+        checkError(test.run("import Text; Text.other"), "the module 'Text' has no 'other'");
+        CHECK(test.run("import Text; Text.twice \"a\"") == "1-12, 14-28");
+        CHECK(test.run("import Text") == "1-12");
+        CHECK(test.notices.empty()); // The faulty line has said it.
+        CHECK(test.modules == Names { "Text" });
+    }
+    SECTION("after it had a mistake")
+    {
+        test.files.addFile("/work/Text.endo", "let other: str = 1\n");
+        checkError(test.run("import Text"), "/work/Text.endo:1:18: expected str, got i64");
+        test.files.addFile("/work/Text.endo", "let other = 1\n");
+        CHECK(test.run("import Text; Text.other") == "1-12, 14-24");
+    }
+    SECTION("after it was read, but not given out")
+    {
+        CHECK(test.frontEnd.readLine("import Text", test.folder).status() == InputStatus::Ready);
+        test.files.addFile("/work/Text.endo", "let other = 1\n");
+        CHECK(test.run("import Text; Text.other") == "1-12, 14-24");
+    }
+    SECTION("between the look at the line and its run")
+    {
+        auto input = test.frontEnd.readLine("import Text", test.folder);
+        test.files.addFile("/work/Text.endo", "let other: str = 1\n");
+        auto const part = input.next(PartEnd::Succeeded, test.folder);
+        REQUIRE_FALSE(part.has_value());
+        CHECK_THAT(part.error().front().message, ContainsSubstring("expected str, got i64"));
+        CHECK_FALSE(test.frontEnd.scope().meaningOf("Text").kind == syntax::WordKind::Function);
+    }
+    SECTION("it is there only after the first import")
+    {
+        checkError(test.run("import Late"), "there is no module 'Late'");
+        test.files.addFile("/work/Late.endo", "let late = 1\n");
+        CHECK(test.run("import Late; Late.late") == "1-12, 14-23");
+    }
+}
+
+TEST_CASE("PromptTypes: modules in folders", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    test.files.addFile("/work/Tools.endo", "let tool = 1\n");
+    test.files.addFile("/work/Tools/Text.endo", "import Names\nlet greeting: str = Names.name\n");
+    test.files.addFile("/work/Tools/Names.endo", "let name: str = \"Ada\"\n");
+    CHECK(test.run("import Tools.Text") == "1-18");
+    CHECK(test.modules == Names { "Tools.Names", "Tools.Text" });
+    CHECK(test.run("import Tools.Names; Tools.Names.name; Tools.Text.greeting") == "1-19, 21-37, 39-58");
+    CHECK(test.run("import Tools; Tools.tool; Tools.Text.greeting") == "1-13, 15-25, 27-46");
+    // `Text` alone is another module, and was not imported.
+    checkError(test.run("open Tools.Text; greeting; Text.twice \"a\""), "");
+    CHECK(test.run("open Tools.Text; greeting") == "1-16, 18-26");
+}
+
+TEST_CASE("PromptTypes: an opened module of an earlier line", "[frontend][prompt][types]")
+{
+    auto test = TestFrontEnd {};
+    CHECK(test.run("module Inner = let a = 1") == "1-25");
+    CHECK(test.run("open Inner; a") == "1-11, 13-14");
+    CHECK(test.run("module Inner = let b = 2") == "1-25");
+    // `a` can still be used.
+    CHECK(test.released.empty());
+    CHECK(test.run("a; Inner.b") == "1-2, 4-11");
+    CHECK(test.run("let a = 3") == "1-10");
+    CHECK(test.released == Names { "session:1.Inner.a" });
+}
+
+TEST_CASE("PromptTypes: a function of a module can change the names", "[frontend][prompt][types]")
+{
+    auto test = TestFrontEnd { .folder = "/work" };
+    test.files.addFile("/work/Go.endo", "let go (): result<unit, Error> = & cd \"/work/project\"\n");
+    test.files.addFile("/work/project/Text.endo", "let inProject = 1\n");
+    CHECK(test.run("import Go") == "1-10");
+    CHECK(test.run("Go.go (); import Text; Text.inProject", { movedTo("/work/project") })
+          == "1-9, 11-22, 24-38");
+}
+
+TEST_CASE("PromptTypes: looking at a line reads no module", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    CHECK(test.frontEnd.look("import Text; Text.twice \"a\"").status() == InputStatus::Ready);
+    CHECK(test.frontEnd.look("import Nothing").status() == InputStatus::Ready);
+    CHECK(test.run("import Text") == "1-12");
+    CHECK(test.notices.size() == 1);
+}

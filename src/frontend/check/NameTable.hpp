@@ -131,6 +131,9 @@ class NameTable
     /// function `tryPort`, unless there is a value of that name.
     void addType(std::string_view name, TypeRef const& type, ModuleType const& description);
 
+    /// @return A table with the same names, whose modules are copies too, so that they can get more names.
+    [[nodiscard]] std::shared_ptr<NameTable> copy() const;
+
     /// Adds all names of another table.
     void addAll(NameTable const& other);
 

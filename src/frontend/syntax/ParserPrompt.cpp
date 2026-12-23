@@ -660,12 +660,17 @@ bool Parser::endsPartOfLine()
            || (_layout.division != Division::Never && (at(Token::AmpAmp) || at(Token::PipePipe)));
 }
 
+bool changesNames(std::string_view command) noexcept
+{
+    return std::ranges::contains(NameChangers, command);
+}
+
 /// Remembers that the current part can change the names in scope if it has a command that does.
 /// @param program The name of the program.
 void Parser::noteNameChange(CommandArgument const& program)
 {
     if (program.parts.size() == 1 && program.parts.front().kind == WordPartKind::Text
-        && std::ranges::contains(NameChangers, program.parts.front().text))
+        && changesNames(program.parts.front().text))
         _nameChange = NameChange::Possible;
 }
 

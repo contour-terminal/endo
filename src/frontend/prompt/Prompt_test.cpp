@@ -17,104 +17,15 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/TestFrontEnd.hpp>
 #include <typedtree/Text.hpp>
 
 using namespace endo::frontend;
+using endo::frontend::testing::End;
+using endo::frontend::testing::TestFrontEnd;
 
 namespace
 {
-
-/// How a part ends that a test "runs".
-struct End
-{
-    PartEnd end = PartEnd::Succeeded; ///< How it ends.
-    /// Which of its exported names count; nothing for all of them if it succeeds, and none otherwise.
-    std::optional<std::vector<std::string>> counted;
-    bool isLost = false; ///< Whether the tree could not run at all.
-};
-
-/// A front end over an empty file system.
-struct TestFrontEnd
-{
-    core::platform::testing::InMemoryFileSystem files;
-    PromptFrontEnd frontEnd { Catalogue::builtIn(), files, {} };
-    std::vector<std::string> sessions;             ///< The names of all trees that were given out.
-    std::vector<std::string> released;             ///< What was released, as `session:1.x`.
-    std::optional<endo::typedtree::Tree> lastTree; ///< The tree that was given out last.
-
-    /// Says that a part has run.
-    void finish(PromptPart const& part, End const& end)
-    {
-        using endo::typedtree::BindingId;
-        auto counted = std::vector<BindingId> {};
-        for (auto const& [index, name]: std::views::enumerate(endo::typedtree::exportNamesOf(part.tree)))
-            if (name
-                && (end.counted ? std::ranges::contains(*end.counted, *name) : end.end == PartEnd::Succeeded))
-                counted.push_back(BindingId { static_cast<std::uint32_t>(index) });
-        auto const result = end.isLost ? std::nullopt : std::optional { counted };
-        for (auto const& each: frontEnd.finished(part.session, result, end.end))
-            released.push_back(std::format("{}.{}", each.session, each.name));
-    }
-
-    /// Reads a line and "runs" it.
-    /// @param line The line.
-    /// @param ends How its parts end, in order. All others succeed.
-    /// @return For each part that ran its place and that of its end, as `1-3`; or the message if there is an
-    ///         error, with `line: ` in front if nothing ran. Separated by `, `.
-    std::string run(std::string const& line, std::deque<End> ends = {})
-    {
-        auto input = frontEnd.readLine(line, "/");
-        auto text = std::string {};
-        auto const add = [&](std::string const& each) {
-            text += std::format("{}{}", text.empty() ? "" : ", ", each);
-        };
-        if (input.status() != InputStatus::Ready)
-        {
-            for (auto const& diagnostic: input.diagnostics())
-                add("line: " + diagnostic.message);
-            auto const nothing = input.next(PartEnd::Succeeded, "/");
-            CHECK((nothing && !*nothing));
-            return text;
-        }
-        auto last = PartEnd::Succeeded;
-        while (true)
-        {
-            auto part = input.next(last, "/");
-            if (!part)
-            {
-                for (auto const& diagnostic: part.error())
-                    add(diagnostic.message);
-                last = PartEnd::Failed;
-                continue;
-            }
-            if (!*part)
-                return text;
-            CHECK(testing::mistakesOf((*part)->tree).empty());
-            CHECK((*part)->tree.sessionName() == (*part)->session);
-            CHECK_FALSE(std::ranges::contains(sessions, (*part)->session));
-            sessions.push_back((*part)->session);
-            add(std::format("{}-{}", (*part)->range.column, (*part)->range.endColumn));
-            auto end = End {};
-            if (!ends.empty())
-            {
-                end = ends.front();
-                ends.pop_front();
-            }
-            finish(**part, end);
-            last = end.end;
-            lastTree = std::move((*part)->tree);
-        }
-    }
-
-    /// @return The type of a name in scope; empty if there is none.
-    [[nodiscard]] std::string typeOf(std::string_view name) const
-    {
-        for (auto const& each: frontEnd.scope().names())
-            if (each.name == name)
-                return each.type;
-        return {};
-    }
-};
 
 constexpr auto Failed = End { .end = PartEnd::Failed, .counted = std::nullopt };
 constexpr auto Stopped = End { .end = PartEnd::Stopped, .counted = std::nullopt };

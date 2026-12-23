@@ -52,6 +52,23 @@ struct SessionUses
 /// @return What it holds on to.
 [[nodiscard]] SessionUses usesOf(typedtree::Tree const& tree);
 
+/// The names that a part brings into scope without defining them.
+struct BroughtNames
+{
+    /// What an `import` could load, by the name in its line.
+    ModuleExports imports;
+    std::vector<std::string> failedImports;  ///< The names in the lines of the others.
+    std::shared_ptr<NameTable const> opened; ///< What `open` makes visible; null if there is no `open`.
+    /// The names of those imported modules that can change the names in scope when a function runs.
+    std::set<std::string, std::less<>> nameChangers;
+
+    /// @return Whether it opens a module of which nothing is known.
+    [[nodiscard]] bool opensUnknown() const;
+
+    /// @return The first parts of the names, which nothing stands for if the part does not run.
+    [[nodiscard]] std::vector<std::string> names() const;
+};
+
 /// What the names of the interfaces start with that a line should have defined, but whose command did not
 /// run. No tree has such a name.
 inline constexpr auto NotRunPrefix = std::string_view { "session:not-run-" };
@@ -95,12 +112,14 @@ class PromptScope final: public syntax::WordScope
     /// @param counted The names that count, as ModuleInterface::values has them, such as `x:2`.
     /// @param uses What its tree holds on to.
     /// @param layer Where its names belong.
+    /// @param brought What it imports and opens. Its own definitions hide what it opens, as in a file.
     /// @return What can be released now.
     [[nodiscard]] std::vector<ReleasedDefinition> define(
         std::shared_ptr<ModuleInterface const> const& session,
         std::span<std::string const> counted,
         SessionUses uses,
-        Layer layer);
+        Layer layer,
+        BroughtNames const& brought = {});
 
     /// Notes names that a line should have defined, but did not. As long as nothing else defines them, their
     /// use is an error, and no program of such a name runs.
@@ -118,7 +137,7 @@ class PromptScope final: public syntax::WordScope
     [[nodiscard]] NameTable const& table() const noexcept { return _table; }
 
     /// @param file A file that was resolved with table().
-    /// @return The sessions that it uses, by their names.
+    /// @return The sessions and modules that it uses, by their names in the whole program.
     [[nodiscard]] ModuleExports exportsFor(ResolvedFile const& file) const;
 
     /// @param name A name of the environment.
@@ -145,20 +164,54 @@ class PromptScope final: public syntax::WordScope
     struct Meaning
     {
         NameEntry entry; ///< What it is.
-        std::shared_ptr<ModuleInterface const> session;
+        /// The session or module that defines it; without a name if the library does. Never null.
+        std::shared_ptr<ModuleInterface const> origin;
+        std::size_t order {}; ///< When it came. Meanings that came together do not hide each other.
         Layer layer {};
-        /// The values that nothing can use any more without this meaning: itself, or those of the module.
-        std::vector<std::string> exports;
+        /// Of a module the name by which it can be used, such as `Tools.Text`; else empty.
+        std::string modulePath;
+        /// The values of sessions that can be used by this meaning: itself, or those of the module.
+        std::vector<ReleasedDefinition> exports;
     };
 
+    /// Meanings that come together.
+    struct Arrival
+    {
+        std::size_t order {}; ///< See Meaning::order.
+        Layer layer {};       ///< Where they belong.
+    };
+
+    [[nodiscard]] static bool hides(Meaning const& newer, Meaning const& older);
     [[nodiscard]] static bool isHidden(std::vector<Meaning> const& meanings, std::size_t index);
     [[nodiscard]] static std::vector<Meaning const*> visibleOf(std::vector<Meaning> const& meanings);
     [[nodiscard]] syntax::WordKind kindInLibrary(NameEntry const& entry) const;
     [[nodiscard]] syntax::WordKind kindOfSession(std::string_view head, NameEntry const& entry) const;
-    [[nodiscard]] std::optional<NameEntry> find(std::string_view name) const;
+
+    /// What find() has found.
+    struct Finding
+    {
+        std::optional<NameEntry> entry; ///< What the whole name means.
+        bool isLost = false;            ///< Whether an earlier part of the line should have defined it.
+    };
+
+    [[nodiscard]] Finding find(std::string_view name) const;
     [[nodiscard]] ModuleValue const* valueOf(std::string_view name, NameEntry const& entry) const;
+    [[nodiscard]] std::shared_ptr<ModuleInterface const> originOf(
+        NameEntry const& entry, std::shared_ptr<ModuleInterface const> const& session) const;
+    void import(ModuleExports const& imports, Arrival arrival);
+    void open(NameTable const& opened,
+              std::shared_ptr<ModuleInterface const> const& session,
+              Arrival arrival);
+    void add(std::string const& name,
+             NameEntry entry,
+             std::shared_ptr<ModuleInterface const> origin,
+             std::string modulePath,
+             Arrival arrival);
+    void tidy(std::vector<ReleasedDefinition>& released);
     void show(std::string const& name);
-    void drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released) const;
+    [[nodiscard]] static NameEntry joinedModule(std::string const& name,
+                                                std::span<Meaning const* const> modules);
+    void drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released);
     void release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const;
 
     Catalogue const& _catalogue;
@@ -166,6 +219,9 @@ class PromptScope final: public syntax::WordScope
     NameTable _table;
     /// The meanings of each name that can be visible now or when a layer is closed, the newest last.
     std::map<std::string, std::vector<Meaning>, std::less<>> _meanings;
+    std::set<std::string, std::less<>> _changed;      ///< The names with new meanings, up to the next tidy().
+    std::size_t _lastOrder = 0;                       ///< The highest Meaning::order.
+    std::map<ReleasedDefinition, std::size_t> _named; ///< How many meanings each value has.
     /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
     std::set<ReleasedDefinition> _used;
 
@@ -177,7 +233,8 @@ class PromptScope final: public syntax::WordScope
     };
 
     std::map<std::string, Undefined, std::less<>> _undefined;
-    std::set<std::string, std::less<>> _nameChangers; ///< The sessions that can change the names in scope.
+    /// The sessions and modules that can change the names in scope.
+    std::set<std::string, std::less<>> _nameChangers;
 };
 
 } // namespace endo::frontend

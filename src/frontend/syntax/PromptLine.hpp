@@ -80,6 +80,10 @@ struct ParsedLine
     std::vector<LineToken> tokens;
 };
 
+/// @param command The name of a command.
+/// @return Whether it can change which names are in scope.
+[[nodiscard]] bool changesNames(std::string_view command) noexcept;
+
 /// Divides a line into its parts and reads each. Stops at the first error.
 ///
 /// All parts are read with the same names, those from before the line. In `let f a = a; f 3`, the second part

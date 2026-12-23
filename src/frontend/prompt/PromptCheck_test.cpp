@@ -123,9 +123,6 @@ TEST_CASE("PromptCheck: mistakes", "[frontend][prompt][tree]")
 {
     CHECK_THAT(shapeOfLine("let mut xs = []"), ContainsSubstring("let mut xs: list<i64> = "));
     CHECK_THAT(shapeOfLine("let mut m = None"), ContainsSubstring("let mut m: option<i64> = "));
-    // Without effect, they would be lost silently.
-    CHECK_THAT(shapeOfLine("import Text"), ContainsSubstring("'import' is not supported yet"));
-    CHECK_THAT(shapeOfLine("open Option"), ContainsSubstring("'open' is not supported yet"));
     CHECK_THAT(shapeOfLine("let f x = match x with | 1 -> 2"),
                ContainsSubstring("not every value has an arm"));
     CHECK_THAT(shapeOfLine("let private x = 1"), ContainsSubstring("'private' has no meaning at the prompt"));

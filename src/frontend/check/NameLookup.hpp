@@ -74,6 +74,10 @@ class NameLookup
     /// States that a module was opened whose names are not known.
     void openUnknown() { _frames.back().hasUnknownNames = true; }
 
+    /// @return What is opened in the innermost module around the current place, or in the file. If a module
+    ///         without known names is among it, isUnknown() is true.
+    [[nodiscard]] NameTable openedNames() const;
+
     /// Looks for a name.
     ///
     /// The places where it can be defined, from inside to outside; the first one that defines it counts:

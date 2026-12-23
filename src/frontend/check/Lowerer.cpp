@@ -52,12 +52,13 @@ Lowerer::Lowerer(TypedFile const& file,
                  Catalogue const& catalogue,
                  ModuleExports const& imported,
                  Diagnostics& diagnostics,
-                 SessionPart const* part):
+                 SessionPart const* part,
+                 std::string moduleName):
     _file { file },
     _part { part },
     _diagnostics { diagnostics },
     _imported { imported },
-    _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file, part) },
+    _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file, part), std::move(moduleName) },
     _declarations { file, imported, _tree },
     _uses { catalogue, _declarations, _tree }
 {
