@@ -948,7 +948,9 @@ TEST_CASE("Resolver: every program of the corpus", "[frontend][resolver][corpus]
     auto source = FileModuleSource { files, {} };
     for (auto const& program: programs)
     {
-        if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
+        // The last one holds several files in one, which endo-test takes apart.
+        if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty()
+            || !syntax::testing::valuesOf(program, "# aux-file:").empty())
             continue;
         INFO(program.name);
         auto const text = messagesOf(program, source);

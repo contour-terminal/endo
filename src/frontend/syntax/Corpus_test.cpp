@@ -30,10 +30,14 @@ namespace
 /// This list must be empty before the branch is merged.
 constexpr auto KnownProblems = std::array<std::string_view, 0> {};
 
-/// @return Every program of the corpus, ordered by name.
+/// @return Every program of the corpus, ordered by name. Those with `# aux-file:` hold several files in one,
+/// so
+///         they are left to endo-test, which takes them apart.
 [[nodiscard]] std::vector<Program> corpus()
 {
-    return testing::corpus(ENDO_STRICT_TESTS_DIR);
+    auto programs = testing::corpus(ENDO_STRICT_TESTS_DIR);
+    std::erase_if(programs, [](Program const& program) { return program.source.contains("\n# aux-file:"); });
+    return programs;
 }
 
 /// @return The messages that the parser must report for a program; none if it must parse.
