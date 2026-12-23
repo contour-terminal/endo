@@ -15,7 +15,8 @@ everything a consumer needs: what the tree contains, what it means when run, and
   which clauses are [left out](#unchecked-clauses), and `main` does the same.
 
 Words used below: a *function* is a top-level function or a lambda. `main` is the list of the file's
-top-level statements. A tree has the kind `script`, `module` or `session`.
+top-level statements. A tree has the kind `script`, `module` or `session`. What only a `session` has is described
+under [Prompt commands](#prompt-commands).
 
 ## Types
 
@@ -64,7 +65,8 @@ generic lists it or one that implies it: `ordered` implies both others, and `com
 **Named types** are identified by module and name. Built-in ones such as `Error` have the module
 `builtin`. A type declared by a module has as its module the file name without directories and
 `.endo`. The name of a module begins with an upper-case letter, because only such files can be imported. So no
-module is called `builtin`. A type declared by a script or session file has the module `""`.
+module is called `builtin`. A type declared by a script has the module `""`, one declared by a session the name of
+[the session](#name-and-exports).
 
 A type declaration is one of these. `parameters` is the number of type parameters.
 
@@ -121,7 +123,7 @@ including all lambdas inside it, so a lambda refers to a captured local by the n
 A top-level binding is a function or a value. It is a function if its definition has parameters, or if it has
 none and its whole right side is a `fun`, whose parameters then count; otherwise it is a value. It is immutable
 or mutable; only values can be mutable. A binding marked `private` is not exported. A binding also has
-`outlivesCommand`, which is false in every file and used by the prompt later. A binding of an inline module is a
+`outlivesCommand`, which only a session can have; see [Name and exports](#name-and-exports). A binding of an inline module is a
 top-level binding named `Module.name`.
 In a tree of kind `module`, each name occurs once among the top-level bindings, private ones included, so an import
 always means one binding. In a script or session, a later binding can have the name of an earlier one; a program
@@ -155,7 +157,7 @@ that it needs no other file.
 | imported module | `(module "name")` |
 | type | a type declaration as above, with module, name, fields, cases and closing function |
 | built-in function or value | `(builtin "name" (type t) (arity a) (generics …) [(marks kind…)])` |
-| imported function or value | `(import "module" "name" (type t) (arity a) (generics …))` |
+| imported function or value | `(import "module" "name" [mutable] (type t) (arity a) (generics …))`; `mutable` only as described under [Imports from earlier sessions](#imports-from-earlier-sessions) |
 | built-in command | `(command "name")`, one entry for each name that a `builtinCommand` in the tree has |
 
 `arity` is the number of parameters; a value has arity 0. `(marks …)` lists the kinds of
@@ -303,7 +305,7 @@ a node of this kind can have; see [Marks](#marks). Calls are in the table above.
 | `block` | `(block t (cleanup (n target)…)` | one or more; the last is the block's value | | the type of the last child; all others have type `unit` |
 | `let` | `(let n "name" [mutable] t` | the value | | `unit`; a statement in a `block` |
 | `initTopLevel` | `(initTopLevel n t` | the value | | `unit` |
-| `assign` | `(assign target t` | the new value | | `unit`; `target` is `(local n)` or `(topLevel n)` of a mutable one |
+| `assign` | `(assign target t` | the new value | | `unit`; `target` is `(local n)` or `(topLevel n)` of a mutable one, or a [mutable import](#imports-from-earlier-sessions) |
 | `newRef` | `(newRef t` | the value | | a `ref` |
 | `readRef` | `(readRef t` | the ref | | the type in the `ref` |
 | `writeRef` | `(writeRef t` | the ref, the value | | `unit` |
@@ -355,7 +357,7 @@ guard, then the body.
 to a named target: `(try n)` or `function`, through all cleanup in between. With `function`, the value has the
 function's result type and becomes its result. In `main` the value may have any `option` or `result` type; the
 program first runs cleanup, then prints to standard error, and then ends. The value decides what it prints and its
-exit code:
+exit code. In a session it only decides [how the command fails](#how-a-prompt-command-ends).
 
 | The value | Printed to standard error | Exit code |
 |---|---|---|
@@ -628,6 +630,89 @@ As a statement, the command stands in a `match` that leaves with its `Error`:
             (local 1 1 @2:1-2:26)))))))
 ```
 
+## Prompt commands
+
+A tree of kind `session` is a command typed at the prompt, or a file that runs in the prompt's session, such as
+`init.endo`. Everything above holds for it too. This section says what is different. A line with `&&`, `||` or `;` at
+its top level is several trees, which the consumer runs one by one.
+
+### Name and exports
+
+```
+(tree 4 "file name" session "session:17"
+```
+
+- The string after `session` is the name of the session tree. It is `session:` and at least one more character. No
+  other tree of the same prompt ever has it, also not another run of the same file. It is no module name, since that
+  has no `:`, and it never appears in output.
+- The file name of a typed command is `""`. Messages about it then start without a place.
+- Types that the tree declares have the name of the tree as their module. All of them are exported.
+- The bindings with `outlivesCommand` are exported, unless they are `private`. They keep their values when the
+  command has ended. All other bindings end with the command.
+- An export has the name of its binding. If several exported bindings have the same name, the first is `x`, the second
+  `x:2`, the third `x:3`, in the order of their numbers. So each can be imported, also if a later one never got its
+  value.
+
+### Imports from earlier sessions
+
+- A session refers to what an earlier one exports as to an import: `(import "session:16" "x")`, and
+  `(named "session:16" "Point")` for a type. It lists them under `uses`. There is no `module` entry for a session.
+- `mutable` in the entry of an imported value says that it can be assigned to:
+  `(import "session:16" "x" mutable (type 0) (arity 0) (generics))`. Then `(import "session:16" "x")` can be the
+  target of `assign`, and every function that uses `x` sees the new value. An entry for anything but a value of a
+  session has no `mutable`.
+- A session can use a module that an earlier session has imported. It has a `module` entry only for its own `import`
+  lines, so an import can be from a module without an entry. A module is initialised once for the whole prompt.
+- The producer imports only what [counts](#what-counts-after-a-command). Validating a tree does not check it.
+
+### What counts after a command
+
+After each tree the consumer tells the producer which exported bindings count, by their numbers, however the command
+ended:
+
+- A value counts if its `initTopLevel` has run.
+- A function counts if every value with a lower number has its value, whether or not it is exported.
+- Types always count, unless the tree could not be run at all; then nothing counts.
+
+The producer decides which names are visible. After a failure, the prompt and `init.endo` keep what counts. A
+directory config keeps nothing.
+
+### Resources that outlive the command
+
+An entry `(n target)` in the `cleanup` of `main` whose binding has `outlivesCommand` is not closed when the command
+ends. The consumer compiles these entries to a function of its own, which the module exports. It closes, in reverse
+order, those that have their value. The shell runs it once: when it ends, when the directory is left whose config the
+tree was, or at once if a config failed. It runs as cleanup under the rules of [Stopping](#meaning). All other entries
+are closed at the end of the command, as in a script.
+
+### How a prompt command ends
+
+An `exitWith` with `function` in `main` runs cleanup and ends the command, but not the shell, and the program prints
+nothing. The consumer gets the exit code and the text that a script would have printed. The built-in `exit` ends the
+shell. So `false` and `exit 1` end differently.
+
+### Built-ins and commands of the prompt
+
+These occur only in sessions. The producer guarantees that; validating a tree does not check it.
+
+| In the tree | Type | Meaning |
+|---|---|---|
+| built-in `Prompt.show` | `'a -> unit`, arity 1 | Shows the value of a bare expression. The least a consumer does is to print it like `println`. A bare expression of type `unit` is only evaluated. |
+| built-in `Prompt.lastExitCode` | `i64`, arity 0 | `$?`: how the tree before this one ended. It does not change while a tree runs. |
+| built-in `Prompt.set` | `str -> 'a -> unit`, arity 2 | Sets a property of the shell to a plain value. |
+| built-in `Prompt.setFunction` | `str -> (unit -> str) -> unit`, arity 2 | Sets a property that the shell asks for each time it needs it. |
+| commands `unset`, `jobs`, `fg`, `bg`, `wait` | | `builtinCommand` stages. The catalogue marks them as commands of the prompt. `unset`, `fg`, `bg` and `wait` are the only stage of their `command`. |
+
+None of the built-ins has marks. The first argument of `Prompt.set` and `Prompt.setFunction` is a `string` node with
+the name of the property, such as `Prompt.indicator`. One table of the catalogue lists the properties, with the type
+of each and which of the two built-ins sets it.
+
+**Background.** `(command print background t` is a `command` with `&` at its end. `background` stands after the mode,
+only with `print`, and only in the `main` of a session. Steps 1 to 6 of
+[What running a command does](#what-running-a-command-does) are the same; then the program goes on, and the stages
+become a job of the shell. The result is `Ok ()` if every stage has started, otherwise the `Error` of the last one
+that has not.
+
 ## Patterns
 
 Every pattern is written as `(kind payload type @range children…)`. In the table, `t` stands for
@@ -786,7 +871,7 @@ A quoted string uses the escapes `\" \\ \n \t \r`, and `\u{…}` for other contr
 The text form holds a whole tree. It can be written by hand and is validated when read.
 
 ```
-(tree version "file name" kind
+(tree version "file name" kind ["session name"]
   (types (id type)…)
   (uses entry…)
   type declarations…
@@ -794,8 +879,17 @@ The text form holds a whole tree. It can be written by hand and is validated whe
   (main (notChecked "kind"…) (cleanup (n target)…) statements…))
 ```
 
-The version of this document is 3. A reader rejects a tree with any other version. `kind` is `script`,
-`module` or `session`. `types`, `uses` and `main` are always written, also when empty, and so are the
+The version of this document is 4. It differs from version 3 only in what a session can contain. So a script or module
+is still written with version 3, and a session with version 4 and its name:
+
+| `version` | `kind` | Name of the session |
+|---|---|---|
+| 3 | `script` or `module` | none |
+| 3 | `session` | none: it exports nothing, its types have the module `""`, and `outlivesCommand` has no effect |
+| 4 | `session` | always |
+
+A reader rejects everything else. The third row is the only form for new session trees; the second is there so that
+trees of version 3 stay valid. `kind` is `script`, `module` or `session`. `types`, `uses` and `main` are always written, also when empty, and so are the
 `notChecked` and `cleanup` clauses of `main`. Everywhere else in a tree, a type is its id.
 
 **Orders.** Three lists have one written order, whatever order the tree has them in:
@@ -880,4 +974,4 @@ Its tree:
 
 A change is a pull request of its own, agreed by both sessions (the one that builds the checker and the one
 that builds the Isoline port), that raises the version number in the text form. Version 1 was agreed by both
-sessions on 2026-12-22, versions 2 and 3 on 2026-12-23.
+sessions on 2026-12-22, versions 2 and 3 on 2026-12-23. Version 4 is a proposal of 2026-12-23.
