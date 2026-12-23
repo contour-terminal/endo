@@ -95,13 +95,11 @@ namespace
     /// @return Whether an expression that does not fit starts on the line of what it belongs to.
     [[nodiscard]] bool opensOnSameLine(Expr const& expr) noexcept
     {
-        // A brace opens on the line of the word in front of it, also behind `lazy` or `fun x ->`.
+        // A brace opens on the line of the word in front of it, also behind `lazy`.
         if (isBraced(expr))
             return true;
         if (auto const* const delayed = std::get_if<Lazy>(&expr.node))
             return isBraced(*delayed->body);
-        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
-            return isBraced(*lambda->body);
         // A function with a last argument that opens so, such as `time fun () ->`.
         if (auto const* const call = std::get_if<Call>(&expr.node))
         {

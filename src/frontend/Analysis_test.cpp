@@ -327,7 +327,7 @@ TEST_CASE("Analysis: errors in an imported module are not those of the file", "[
 {
     auto const files = std::vector<FileEntry> { { .path = "/p/Tools.endo",
                                                   .content = "let bad = 1 + \"a\"\nlet good = 1\n" } };
-    auto const analysis = analysed("import Tools\nlet a = Tools.good\n", files);
+    auto const analysis = analysed("import Tools\nprintln Tools.good\n", files);
     CHECK(analysis.diagnostics().empty());
     CHECK(analysis.modules().modules.front().diagnostics.hasErrors());
     CHECK(symbolAt("import Tools\nlet a = Tools.go^od\n", files)
@@ -340,7 +340,7 @@ TEST_CASE("Analysis: two modules that import each other", "[frontend][analysis]"
         { .path = "/p/Left.endo", .content = "import Right\nlet one = 1\nlet two = Right.two\n" },
         { .path = "/p/Right.endo", .content = "import Left\nlet two = 2\nlet one = Left.one\n" }
     };
-    auto const analysis = analysed("import Left\nimport Right\nlet a = Left.one\n", files);
+    auto const analysis = analysed("import Left\nimport Right\nprintln Left.one\n", files);
     CHECK(analysis.diagnostics().empty());
     REQUIRE(analysis.modules().modules.size() == 2);
     CHECK(std::ranges::any_of(analysis.modules().modules,
@@ -583,7 +583,8 @@ TEST_CASE("Analyzer: only some files change", "[frontend][analysis]")
         auto const analysis = analyzer.analyze("/p/t.endo", std::string { source });
         return testing::messages({ std::from_range, analysis.diagnostics() });
     };
-    constexpr auto Source = std::string_view { "import Base\nimport Tools\nlet a = Base.one + Tools.two\n" };
+    constexpr auto Source =
+        std::string_view { "import Base\nimport Tools\nprintln (Base.one + Tools.two)\n" };
     auto const changed = [&](std::filesystem::path const& path) {
         analyzer.filesChanged(std::array { path });
     };
@@ -631,7 +632,7 @@ TEST_CASE("Analysis: a prompt has no path", "[frontend][analysis]")
 {
     auto fs = InMemoryFileSystem {};
     auto modules = FileModuleSource { fs, {} };
-    auto const analysis = Analyzer { Catalogue::builtIn(), modules }.analyze({}, "let x = 1");
+    auto const analysis = Analyzer { Catalogue::builtIn(), modules }.analyze({}, "let _x = 1");
     CHECK(analysis.diagnostics().empty());
     CHECK(analysis.symbols().size() == 1);
 }
