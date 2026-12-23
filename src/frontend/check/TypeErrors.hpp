@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,12 @@ class TypeErrors
 {
   public:
     /// @param unifier Has the types.
-    explicit TypeErrors(Unifier const& unifier): _unifier { unifier } {}
+    /// @param misread The places whose errors do not count, see ResolvedFile::misread; must outlive this
+    ///                object.
+    TypeErrors(Unifier const& unifier, std::span<SourceRange const> misread):
+        _unifier { unifier }, _misread { misread }
+    {
+    }
 
     /// Reports an error.
     /// @param range The place.
@@ -69,6 +75,7 @@ class TypeErrors
     [[nodiscard]] std::string hintFor(syntax::Expr const* expr, TermId expected, TermId actual) const;
 
     Unifier const& _unifier;
+    std::span<SourceRange const> _misread;
     std::vector<Entry> _entries;
 };
 

@@ -142,6 +142,7 @@ if(ENDO_TESTING)
         check/Library_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
+        check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
         check/Unifier_test.cpp

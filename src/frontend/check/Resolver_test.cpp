@@ -22,6 +22,7 @@
 
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
+#include <frontend/check/TestProgram.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestHint.hpp>
@@ -66,42 +67,6 @@ struct Sample
     std::string_view source;   ///< The source.
     std::string_view expected; ///< Its targets or messages.
 };
-
-/// Resolves a program of the corpus with its modules.
-/// @return The messages of all its files.
-[[nodiscard]] std::string messagesOf(syntax::testing::Program const& program, ModuleSource& source)
-{
-    auto diagnostics = Diagnostics { program.name };
-    auto file = syntax::parse(program.source, program.name, diagnostics);
-    auto graph = loadImports(file, "/" + program.name, source, diagnostics);
-    auto interfaces = std::vector<std::shared_ptr<ModuleInterface const>> {};
-    auto const exportsFor = [&](ModuleImports const& imports) {
-        auto exports = ModuleExports {};
-        for (auto const& [name, index]: imports)
-            exports.emplace(name, interfaces.at(index));
-        return exports;
-    };
-    auto text = std::string {};
-    for (auto& module: graph.modules)
-    {
-        auto const result = resolve(std::move(module.file),
-                                    typedtree::FileKind::Module,
-                                    Catalogue::builtIn(),
-                                    exportsFor(module.imports),
-                                    module.diagnostics);
-        interfaces.push_back(std::make_shared<ModuleInterface>(interfaceOf(result, module.name)));
-        for (auto const& diagnostic: module.diagnostics.all())
-            text += formatDiagnostic(diagnostic, module.source);
-    }
-    std::ignore = resolve(std::move(file),
-                          fileKindOf(program.name),
-                          Catalogue::builtIn(),
-                          exportsFor(graph.imports),
-                          diagnostics);
-    for (auto const& diagnostic: diagnostics.all())
-        text += formatDiagnostic(diagnostic, program.source);
-    return text;
-}
 
 /// @return The source `count` times, with the number of the round in place of each `{0}`.
 [[nodiscard]] std::string repeated(std::string_view pattern, std::size_t count)
@@ -951,7 +916,7 @@ TEST_CASE("Resolver: every program of the corpus", "[frontend][resolver][corpus]
         if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
             continue;
         INFO(program.name);
-        auto const text = messagesOf(program, source);
+        auto const text = testing::messagesOf(program, source, testing::CheckedUntil::Names);
         auto const expected = syntax::testing::valuesOf(program, "# expect-error:");
         if (!std::ranges::contains(ProgramsWithWrongNames, program.name))
             CHECK_THAT(text, Equals(std::string {}));

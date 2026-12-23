@@ -281,54 +281,6 @@ TEST_CASE("Inference: errors")
     CHECK(std::ranges::count(messages, '\n') == 1);
 }
 
-TEST_CASE("Inference: a correct program has no errors")
-{
-    auto complete = std::size_t { 0 };
-    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
-    {
-        auto const hasError =
-            program.source.contains("# expect-error:") || program.source.contains("# expect-parse-error:");
-        auto const hasImport = program.source.contains("\nimport ");
-        if (hasError || hasImport)
-            continue;
-        CAPTURE(program.name);
-        auto const result = inferred(program.source);
-        CHECK(testing::messages(result.diagnostics).empty());
-        complete += result.diagnostics.empty() ? 1 : 0;
-    }
-    CAPTURE(complete);
-    CHECK(complete > 280);
-}
-
-TEST_CASE("Inference: the mistakes in the corpus are found")
-{
-    constexpr auto Programs = std::to_array<std::string_view>({
-        "errors/ambiguous_field.endo",
-        "errors/compare_functions.endo",
-        "errors/copied_datetime.endo",
-        "errors/datetime_by_hand.endo",
-        "errors/generic_integer.endo",
-        "errors/generic_number.endo",
-        "errors/mixed_number_types.endo",
-        "errors/ref_holding_function.endo",
-        "errors/u8_out_of_range.endo",
-        "errors/wrong_argument_type.endo",
-    });
-    auto found = std::size_t { 0 };
-    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
-    {
-        if (!std::ranges::contains(Programs, program.name))
-            continue;
-        CAPTURE(program.name);
-        ++found;
-        auto const messages = typeErrorsIn(program.source);
-        CHECK(std::ranges::count(messages, '\n') == 1);
-        for (auto const& expected: syntax::testing::valuesOf(program, "# expect-error:"))
-            CHECK_THAT(messages, ContainsSubstring(expected));
-    }
-    CHECK(found == Programs.size());
-}
-
 TEST_CASE("Inference: an error causes no others")
 {
     CHECK(typeErrorsIn("let f (x: i64): str = x\nlet y = f \"a\"\nlet z = f 1 + \"a\"")

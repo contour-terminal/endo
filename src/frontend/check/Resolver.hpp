@@ -50,6 +50,9 @@ struct ResolvedFile
     /// The modules that the file imports itself, by their names in the whole program, in the order in which
     /// they initialise. Each is there once.
     std::vector<std::string> imports;
+    /// The statements that are read as something else than what was meant, in the order of their places: they
+    /// have a clause behind the body. This has been reported, and their types would only cause more errors.
+    std::vector<SourceRange> misread;
     std::vector<ResolvedBinding> bindings; ///< Its functions and values, in the order of their definitions.
     uint32_t mainLocalCount =
         0; ///< The number of locals outside of functions, see ResolvedBinding::localCount.

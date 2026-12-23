@@ -79,6 +79,14 @@ std::string asFraction(syntax::Expr const& expr)
 
 void TypeErrors::report(SourceRange range, std::string message, std::string hint)
 {
+    auto const start = [](SourceRange const& each) {
+        return std::pair { each.line, each.column };
+    };
+    auto const next = std::ranges::upper_bound(_misread, start(range), {}, start);
+    if (next != _misread.begin())
+        if (auto const& last = *std::ranges::prev(next);
+            start(range) < std::pair { last.endLine, last.endColumn })
+            return;
     _entries.push_back({ .range = range, .message = std::move(message), .hint = std::move(hint) });
 }
 

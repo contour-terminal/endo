@@ -139,6 +139,8 @@ namespace
                 forEachDefinedName(*statement,
                                    [&](std::string_view name) { _lookup.current().later().remove(name); });
                 std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
+                if (_errors.isMuted())
+                    _result.misread.push_back(statement->range);
                 _errors.unmute();
             }
         }
