@@ -2,6 +2,7 @@
 # src/typedtree. It must not depend on CoreVM; src/CMakeLists.txt checks that.
 
 add_library(endo-frontend STATIC
+    Analysis.hpp
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp

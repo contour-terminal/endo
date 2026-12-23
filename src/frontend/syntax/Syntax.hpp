@@ -1071,6 +1071,30 @@ struct Stmt
 // }}}
 // {{{ Files
 
+/// How a comment is written.
+enum class CommentForm : uint8_t
+{
+    Line,  ///< `# text` or `// text`, up to the end of the line.
+    Block, ///< `(* text *)`, also over several lines, and with others in it.
+};
+
+/// What stands on the lines of a comment besides it. Other comments do not count.
+enum class CommentPlace : uint8_t
+{
+    OwnLine,    ///< Nothing.
+    BehindCode, ///< Something in front of it, and maybe behind it too.
+    BeforeCode, ///< Something behind it only.
+};
+
+/// A comment. No node of the tree has it.
+struct Comment
+{
+    SourceRange range;     ///< Where it stands, with its `#`, `//` or `(*` and `*)`.
+    CommentForm form {};   ///< How it is written.
+    CommentPlace place {}; ///< Whether it has its lines for itself.
+    std::string text;      ///< As written, with `#` and so on; line breaks are `\n`.
+};
+
 /// A parsed file.
 struct File
 {
@@ -1078,6 +1102,9 @@ struct File
     std::vector<StmtPtr> statements; ///< The statements at the top level.
     std::optional<EffectList> uses;  ///< The effects of the statements; none if not written.
     uint32_t nodeCount;              ///< The number of nodes; every NodeId is below it.
+    /// All comments, in the order of their places. In what the parser skips after an error, they are found as
+    /// if there were only expressions, so a `#` in a word of a command can be taken for one.
+    std::vector<Comment> comments = {};
 };
 
 // }}}
