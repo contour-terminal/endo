@@ -45,10 +45,10 @@ What that costs programs:
 ## What it costs
 
 These are first numbers. They were taken on 2026-12-23 on an Apple M1 Max with macOS 26.5.1, with Homebrew's Clang
-23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `02f4df4cf`, a commit after
-`d9ba66bafa02` that is needed to load the machine code of the runtime module. The machine was busy with other work (load
-average between 50 and 60 on 10 cores), so each time is the smallest of many runs, and the runs of all rows took turns.
-x86-64, Linux and Windows have not been measured.
+23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `02f4df4cf`. endo uses
+`29830117c` since, which adds an interface for debuggers; nothing was measured again with it. The machine was busy with
+other work (load average between 50 and 60 on 10 cores), so each time is the smallest of many runs, and the runs of all
+rows took turns. x86-64, Linux and Windows have not been measured.
 
 ### Size
 
