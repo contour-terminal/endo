@@ -34,6 +34,7 @@ if(ENDO_TESTING)
         Trees_test.cpp
     )
     target_link_libraries(test-endo-codegen endo-codegen endo-runtime core::testing Catch2::Catch2)
+    target_compile_definitions(test-endo-codegen PRIVATE ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees")
     add_test(NAME test-endo-codegen COMMAND test-endo-codegen)
     enable_sanitizers(test-endo-codegen)
     enable_clang_tidy(test-endo-codegen)

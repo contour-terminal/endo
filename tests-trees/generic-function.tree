@@ -1,0 +1,79 @@
+; Values of every simple type pass through a generic function, which boxes them.
+; expect: 127
+; expect: 32767
+; expect: 2147483647
+; expect: 9223372036854775807
+; expect: 255
+; expect: 65535
+; expect: 4294967295
+; expect: 18446744073709551615
+; expect: -0.0
+; expect: nan
+; expect: false
+; expect: ()
+; expect: 7
+(tree 1 "test.endo" script
+  (types
+    (0 (var 0))
+    (1 (fun 0 0))
+    (2 unit)
+    (3 i8)
+    (4 i16)
+    (5 i32)
+    (6 i64)
+    (7 u8)
+    (8 u16)
+    (9 u32)
+    (10 u64)
+    (11 f32)
+    (12 f64)
+    (13 bool)
+    (14 str)
+    (15 (fun 0 2))
+    (16 (fun 0 14)))
+  (uses
+    (builtin "println" (type 15) (arity 1) (generics ()))
+    (builtin "toText" (type 16) (arity 1) (generics ())))
+  (function 0 "identity" (type 1) (arity 1) (generics ()) (params (0 "x" 0)) (captures) (notChecked)
+    (local 0 0 @1:1-1:9))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @4:1-4:9 (typeArgs 3)
+      (callDirect (topLevel 0) 3 @3:1-3:9 (typeArgs 3)
+        (int 127 3 @2:1-2:9)))
+    (callDirect (builtin "println") 2 @7:1-7:9 (typeArgs 4)
+      (callDirect (topLevel 0) 4 @6:1-6:9 (typeArgs 4)
+        (int 32767 4 @5:1-5:9)))
+    (callDirect (builtin "println") 2 @10:1-10:9 (typeArgs 5)
+      (callDirect (topLevel 0) 5 @9:1-9:9 (typeArgs 5)
+        (int 2147483647 5 @8:1-8:9)))
+    (callDirect (builtin "println") 2 @13:1-13:9 (typeArgs 6)
+      (callDirect (topLevel 0) 6 @12:1-12:9 (typeArgs 6)
+        (int 9223372036854775807 6 @11:1-11:9)))
+    (callDirect (builtin "println") 2 @16:1-16:9 (typeArgs 7)
+      (callDirect (topLevel 0) 7 @15:1-15:9 (typeArgs 7)
+        (int 255 7 @14:1-14:9)))
+    (callDirect (builtin "println") 2 @19:1-19:9 (typeArgs 8)
+      (callDirect (topLevel 0) 8 @18:1-18:9 (typeArgs 8)
+        (int 65535 8 @17:1-17:9)))
+    (callDirect (builtin "println") 2 @22:1-22:9 (typeArgs 9)
+      (callDirect (topLevel 0) 9 @21:1-21:9 (typeArgs 9)
+        (int 4294967295 9 @20:1-20:9)))
+    (callDirect (builtin "println") 2 @25:1-25:9 (typeArgs 10)
+      (callDirect (topLevel 0) 10 @24:1-24:9 (typeArgs 10)
+        (int 18446744073709551615 10 @23:1-23:9)))
+    (callDirect (builtin "println") 2 @28:1-28:9 (typeArgs 11)
+      (callDirect (topLevel 0) 11 @27:1-27:9 (typeArgs 11)
+        (float -0.0 11 @26:1-26:9)))
+    (callDirect (builtin "println") 2 @31:1-31:9 (typeArgs 12)
+      (callDirect (topLevel 0) 12 @30:1-30:9 (typeArgs 12)
+        (float nan 12 @29:1-29:9)))
+    (callDirect (builtin "println") 2 @34:1-34:9 (typeArgs 13)
+      (callDirect (topLevel 0) 13 @33:1-33:9 (typeArgs 13)
+        (bool false 13 @32:1-32:9)))
+    (callDirect (builtin "println") 2 @37:1-37:9 (typeArgs 2)
+      (callDirect (topLevel 0) 2 @36:1-36:9 (typeArgs 2)
+        (unit 2 @35:1-35:9)))
+    (callDirect (builtin "println") 2 @41:1-41:9 (typeArgs 14)
+      (callDirect (topLevel 0) 14 @40:1-40:9 (typeArgs 14)
+        (callDirect (builtin "toText") 14 @39:1-39:9 (typeArgs 6)
+          (int 7 6 @38:1-38:9))))))

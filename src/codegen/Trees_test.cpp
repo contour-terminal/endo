@@ -11,11 +11,16 @@
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
+#include <list>
 #include <optional>
 #include <ranges>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -38,11 +43,12 @@
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/TestTree.hpp>
+#include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
 #include <typedtree/Validator.hpp>
 
-/// Compiles trees and runs them. The trees are built in C++ until their text form can be read; each stands
-/// next to what is expected of it, so that both can move to a file in tests-trees/ then.
+/// Compiles trees and runs them. Those written by hand are the files of tests-trees/; those here are
+/// generated from tables, or are about more than what a program does.
 
 using namespace endo::codegen;
 using namespace endo::typedtree;
@@ -84,7 +90,6 @@ struct Program: test::TestTree
 
     uint32_t lastLine = 0;
     std::vector<ExprId> statements;
-    std::vector<uint32_t> proven; ///< The numbers of the marks that are proven.
 
     ExprId node(ExprKind kind, TypeId type, std::vector<ExprId> children = {})
     {
@@ -177,21 +182,6 @@ struct Program: test::TestTree
     /// Adds a statement that prints a value.
     void print(ExprId value) { statements.push_back(println(value)); }
 
-    /// Says that the marks of a node are proven.
-    void prove(ExprId id)
-    {
-        for (auto const mark: tree.expr(id).marks)
-            proven.push_back(std::to_underlying(mark));
-    }
-
-    [[nodiscard]] ProofTable proofs() const
-    {
-        auto table = ProofTable {};
-        for (auto const mark: proven)
-            table.emplace(MarkId { mark }, MarkState::Proven);
-        return table;
-    }
-
     /// The failure of the check of @p kind at @p id.
     [[nodiscard]] runtime::Ending failureAt(ExprId id, MarkKind kind) const
     {
@@ -235,7 +225,7 @@ CompiledModule compiled(Program& program)
 {
     program.main(program.statements);
     CHECK(program.messages() == test::Messages {});
-    auto module = compile(program.tree, program.proofs());
+    auto module = compile(program.tree, {});
     INFO((module ? std::string {} : module.error().message));
     REQUIRE(module.has_value());
     return *std::move(module);
@@ -265,7 +255,7 @@ constexpr auto Setups = std::to_array<Setup>({
 /// A session with a host of its own.
 struct Machine
 {
-    explicit Machine(Setup const& setup)
+    explicit Machine(Setup const& setup): name { setup.name }
     {
         auto created = runtime::Session::create(
             { .engine = setup.engine, .collectGarbage = setup.collectGarbage }, host);
@@ -287,6 +277,7 @@ struct Machine
         CHECK(*ending == expected.ending);
     }
 
+    std::string_view name; ///< The name of the setup.
     TestHost host;
     std::optional<runtime::Session> session;
 };
@@ -440,97 +431,236 @@ void runArithmetic(std::vector<ArithRow> const& rows)
 
 } // namespace
 
-// ---- The first program
+// ---- The files of tests-trees/
 
-TEST_CASE("Trees.inc")
+namespace
 {
-    // The tree of src/typedtree/testdata/inc.tree.
-    auto program = Program { FileKind::Script, "inc.endo" };
+
+namespace fs = std::filesystem;
+
+constexpr auto TreesFolder = std::string_view { ENDO_TREES_FOLDER };
+
+std::string textOf(SourceRange const& range)
+{
+    return std::format("@{}:{}-{}:{}", range.line, range.column, range.endLine, range.endColumn);
+}
+
+/// What the comment lines at the top of a file say.
+struct Expectations
+{
+    std::string output;                      ///< `expect`: a line of output each.
+    std::optional<std::string> failure;      ///< `expect-failure`: file, kind of mark and range.
+    std::optional<std::string> abandoned;    ///< `expect-abandoned`: the reason, a trap.
+    std::optional<std::string> compileError; ///< `expect-compile-error`: the message, and the range if any.
+    ProofTable proofs;                       ///< `proven`: the numbers of the proven marks.
+};
+
+/// A directive: what it is called, and what it does with the text after its name.
+struct Directive
+{
+    std::string_view name;
+    void (*apply)(Expectations&, std::string const& text);
+};
+
+constexpr auto Directives = std::to_array<Directive>({
+    { .name = "expect",
+      .apply = [](Expectations& all, std::string const& text) { all.output += text + "\n"; } },
+    { .name = "expect-failure",
+      .apply = [](Expectations& all, std::string const& text) { all.failure = text; } },
+    { .name = "expect-abandoned",
+      .apply = [](Expectations& all, std::string const& text) { all.abandoned = text; } },
+    { .name = "expect-compile-error",
+      .apply = [](Expectations& all, std::string const& text) { all.compileError = text; } },
+    { .name = "proven",
+      .apply =
+          [](Expectations& all, std::string const& text) {
+              auto numbers = std::istringstream { text };
+              for (auto const number: std::views::istream<uint32_t>(numbers))
+                  all.proofs.emplace(MarkId { number }, MarkState::Proven);
+              REQUIRE(numbers.eof());
+          } },
+});
+
+/// Reads the comment lines at the top of a file: `; name: text` is a directive, any other line describes the
+/// tree.
+Expectations readExpectations(std::string const& text)
+{
+    auto expectations = Expectations {};
+    auto lines = std::istringstream { text };
+    for (auto line = std::string {}; std::getline(lines, line) && line.starts_with(';');)
+    {
+        auto const colon = line.find(':');
+        auto const name = std::string_view { line }.substr(0, colon);
+        // A name is one word in lower case.
+        if (colon == std::string::npos || !name.starts_with("; ")
+            || name.substr(2).find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != std::string_view::npos)
+            continue;
+        INFO(line);
+        auto const* const directive = std::ranges::find(Directives, name.substr(2), &Directive::name);
+        REQUIRE(directive != Directives.end());
+        directive->apply(expectations, line.substr(std::min(colon + 2, line.size())));
+    }
+    return expectations;
+}
+
+/// A tree of tests-trees/ with what is expected of it.
+struct TreeFile
+{
+    std::string name;
+    Tree tree;
+    Expectations expected;
+};
+
+TreeFile readTreeFile(fs::path const& path)
+{
+    auto file = std::ifstream { path, std::ios::binary };
+    auto const text = std::string { std::istreambuf_iterator<char> { file }, {} };
+    auto tree = fromText(text);
+    INFO(path.string());
+    INFO((tree ? std::string {}
+               : std::format("line {}: {}", tree.error().front().line, tree.error().front().message)));
+    REQUIRE(tree.has_value());
+    return { .name = path.stem().string(), .tree = *std::move(tree), .expected = readExpectations(text) };
+}
+
+/// Creates a session for each setup.
+std::list<Machine> makeMachines()
+{
+    auto machines = std::list<Machine> {};
+    for (auto const& setup: Setups)
+        machines.emplace_back(setup);
+    return machines;
+}
+
+/// Compiles the trees at @p path, a file or a folder, and runs them in every setup. Creating a session takes
+/// longer than running most trees, so files share @p machines; a folder gets sessions of its own.
+void runTreeFiles(fs::path const& path, std::list<Machine>& machines)
+{
+    auto files = std::vector<TreeFile> {};
+    if (!fs::is_directory(path))
+    {
+        files.push_back(readTreeFile(path));
+    }
+    else
+    {
+        auto order = std::ifstream { path / "order" };
+        for (auto const& name: std::views::istream<std::string>(order))
+            files.push_back(readTreeFile(path / (name + ".tree")));
+        // The file `order` and those it names.
+        REQUIRE(!files.empty());
+        REQUIRE(std::ranges::distance(fs::directory_iterator { path }) == std::ssize(files) + 1);
+    }
+
+    auto modules = std::vector<std::pair<CompiledModule, Expectations>> {};
+    for (auto& [name, tree, expected]: files)
+    {
+        INFO(name);
+        auto module = compile(tree, expected.proofs);
+        auto error = std::optional<std::string> {};
+        if (!module)
+            error = module.error().range
+                        ? std::format("{} {}", module.error().message, textOf(*module.error().range))
+                        : module.error().message;
+        CHECK(error == expected.compileError);
+        if (module)
+            modules.emplace_back(*std::move(module), std::move(expected));
+    }
+    if (modules.empty())
+        return;
+    auto own = fs::is_directory(path) ? makeMachines() : std::list<Machine> {};
+    for (auto& machine: own.empty() ? machines : own)
+    {
+        for (auto const& [module, expected]: modules)
+        {
+            INFO(machine.name << ": " << module.file);
+            machine.host.output.clear();
+            auto const ending = machine.session->run(module);
+            INFO((ending ? describe(*ending) : ending.error()));
+            REQUIRE(ending.has_value());
+            CHECK(machine.host.output == expected.output);
+            CHECK(machine.host.errors.empty());
+
+            auto failure = std::optional<std::string> {};
+            if (auto const* const failed = std::get_if<Failure>(&*ending))
+                failure =
+                    std::format("{} {} {}", failed->file, toString(failed->kind), textOf(failed->range));
+            CHECK(failure == expected.failure);
+            auto abandoned = std::optional<std::string> {};
+            if (auto const* const stopped = std::get_if<runtime::Abandoned>(&*ending))
+                abandoned = stopped->reason;
+            CHECK(abandoned == expected.abandoned);
+            CHECK(std::holds_alternative<Completed>(*ending) == (!expected.failure && !expected.abandoned));
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Trees.files")
+{
+    auto paths = std::vector<fs::path> {};
+    for (auto const& entry: fs::directory_iterator { fs::path { TreesFolder } })
+        paths.push_back(entry.path());
+    std::ranges::sort(paths);
+    REQUIRE(!paths.empty());
+    auto machines = makeMachines();
+    for (auto const& path: paths)
+    {
+        INFO(path.stem().string());
+        runTreeFiles(path, machines);
+    }
+}
+
+TEST_CASE("Trees.what_the_session_needs_to_know")
+{
     auto const at = [](uint32_t line, uint32_t column, uint32_t endColumn) {
         return SourceRange { .line = line, .column = column, .endLine = line, .endColumn = endColumn };
     };
-    auto const add = [&](ExprKind kind,
-                         TypeId type,
-                         SourceRange range,
-                         std::vector<ExprId> children = {},
-                         std::vector<MarkId> marks = {}) {
-        return program.tree.addExpr({ .kind = std::move(kind),
-                                      .type = type,
-                                      .range = range,
-                                      .children = std::move(children),
-                                      .marks = std::move(marks) });
-    };
-    auto const println = program.use("println", program.fun({ program.variable(0) }, program.unit), 1);
-    auto const mark = program.tree.addMark({ .kind = Overflow, .range = at(1, 13, 18) });
-    auto const sum = add(ArithExpr { Add },
-                         program.i64,
-                         at(1, 13, 18),
-                         { add(LocalExpr { LocalId { 0 } }, program.i64, at(1, 13, 14)),
-                           add(IntExpr { "1" }, program.i64, at(1, 17, 18)) },
-                         { mark });
-    auto const inc = program.function("inc", { Program::param(0, program.i64) }, sum);
-    auto const call = add(CallDirectExpr { .target = TopLevelRef { inc }, .typeArguments = {} },
-                          program.i64,
-                          at(2, 10, 16),
-                          { add(IntExpr { "41" }, program.i64, at(2, 14, 16)) });
-    program.statements = { add(CallDirectExpr { .target = println, .typeArguments = { program.i64 } },
-                               program.unit,
-                               at(2, 1, 17),
-                               { call }) };
-    auto const module = compiled(program);
+    auto const inc = readTreeFile(fs::path { TreesFolder } / "inc.tree");
+    auto const compilation = compile(inc.tree, {});
+    REQUIRE(compilation.has_value());
+    auto const& module = *compilation;
+    CHECK(module.name.empty());
+    CHECK(module.file == "inc.endo");
+    REQUIRE(module.marks.size() == 1);
+    CHECK(module.marks[0].range == at(1, 13, 18));
 
-    SECTION("prints 42")
+    auto const decoded = wasm::decodeModule(module.bytes, isoline::FeatureSet::wasm3());
+    REQUIRE(decoded.has_value());
+    auto const imported = static_cast<uint32_t>(decoded->importedCount(wasm::ExternKind::Func));
+    REQUIRE(module.localNames.size() == 1);
+    CHECK(module.localNames[0].function == imported);
+    CHECK(module.localNames[0].local == 0);
+    CHECK(module.localNames[0].name == "x");
+
+    // Every instruction has the range of the node it comes from.
+    auto const instructions = decoded->code.at(0).body.size() + decoded->code.at(1).body.size();
+    CHECK(module.positions.size() == instructions);
+    CHECK(std::ranges::is_sorted(module.positions, {}, [](SourcePosition const& position) {
+        return std::pair { position.function, position.instruction };
+    }));
+    for (auto const& [function, instruction, range]: module.positions)
     {
-        for (auto const& setup: Setups)
-        {
-            INFO(setup.name);
-            Machine { setup }.run(module, { .output = "42\n" });
-        }
+        auto const& code = decoded->code.at(function - imported).body.at(instruction);
+        INFO(function << ":" << instruction << " " << wasm::opcodeInfo(code.opcode).text);
+        CHECK(range.line == function - imported + 1);
+        if (code.opcode == wasm::Opcode::I64Add || code.opcode == wasm::Opcode::Throw)
+            CHECK(range == at(1, 13, 18));
+        if (code.opcode == wasm::Opcode::LocalGet && instruction == 0)
+            CHECK(range == at(1, 13, 14));
+        if (code.opcode == wasm::Opcode::I64Const && function == imported + 1)
+            CHECK(range == at(2, 14, 16));
     }
-    SECTION("says what the session needs to know")
-    {
-        CHECK(module.name.empty());
-        CHECK(module.file == "inc.endo");
-        REQUIRE(module.marks.size() == 1);
-        CHECK(module.marks[0].range == at(1, 13, 18));
 
-        auto const decoded = wasm::decodeModule(module.bytes, isoline::FeatureSet::wasm3());
-        REQUIRE(decoded.has_value());
-        auto const imported = static_cast<uint32_t>(decoded->importedCount(wasm::ExternKind::Func));
-        REQUIRE(module.localNames.size() == 1);
-        CHECK(module.localNames[0].function == imported);
-        CHECK(module.localNames[0].local == 0);
-        CHECK(module.localNames[0].name == "x");
-
-        // Every instruction has the range of the node it comes from.
-        auto const instructions = decoded->code.at(0).body.size() + decoded->code.at(1).body.size();
-        CHECK(module.positions.size() == instructions);
-        CHECK(std::ranges::is_sorted(module.positions, {}, [](SourcePosition const& position) {
-            return std::pair { position.function, position.instruction };
-        }));
-        for (auto const& [function, instruction, range]: module.positions)
-        {
-            auto const& code = decoded->code.at(function - imported).body.at(instruction);
-            INFO(function << ":" << instruction << " " << wasm::opcodeInfo(code.opcode).text);
-            CHECK(range.line == function - imported + 1);
-            if (code.opcode == wasm::Opcode::I64Add || code.opcode == wasm::Opcode::Throw)
-                CHECK(range == at(1, 13, 18));
-            if (code.opcode == wasm::Opcode::LocalGet && instruction == 0)
-                CHECK(range == at(1, 13, 14));
-            if (code.opcode == wasm::Opcode::I64Const && function == imported + 1)
-                CHECK(range == at(2, 14, 16));
-        }
-
-        auto const section =
-            std::ranges::find(decoded->customs, wasm::NameSectionName, &wasm::CustomSection::name);
-        REQUIRE(section != decoded->customs.end());
-        auto const names = wasm::decodeNameSection(section->bytes);
-        REQUIRE(names.has_value());
-        CHECK(names->module == "inc.endo");
-        CHECK(names->direct.at(std::to_underlying(wasm::NameKind::Function))
-              == std::vector { wasm::NameAssoc { .index = imported, .name = "inc" },
-                               wasm::NameAssoc { .index = imported + 1, .name = "main" } });
-    }
+    auto const section =
+        std::ranges::find(decoded->customs, wasm::NameSectionName, &wasm::CustomSection::name);
+    REQUIRE(section != decoded->customs.end());
+    auto const names = wasm::decodeNameSection(section->bytes);
+    REQUIRE(names.has_value());
+    CHECK(names->module == "inc.endo");
+    CHECK(names->direct.at(std::to_underlying(wasm::NameKind::Function))
+          == std::vector { wasm::NameAssoc { .index = imported, .name = "inc" },
+                           wasm::NameAssoc { .index = imported + 1, .name = "main" } });
 }
 
 // ---- Literals and printing
@@ -838,7 +968,7 @@ TEST_CASE("Trees.negate")
     runTrees(failures);
 }
 
-// ---- Comparison and logic
+// ---- Comparison
 
 TEST_CASE("Trees.compare")
 {
@@ -905,57 +1035,6 @@ TEST_CASE("Trees.compare")
                     (left == right) == (op == Eq));
     add(Unit, Eq, "()", "()", true);
     add(Unit, Ne, "()", "()", false);
-    runPrinted(rows);
-}
-
-TEST_CASE("Trees.logic")
-{
-    auto rows = std::vector<Printed> {};
-    auto const text = [](bool value) {
-        return std::string { value ? "true" : "false" };
-    };
-    auto const literal = [=](Program& p, bool value) {
-        return p.literal(Bool, text(value));
-    };
-    for (auto const left: { false, true })
-    {
-        rows.push_back(
-            { .name = "not",
-              .build = [=](Program& p) { return p.node(NotExpr {}, p.boolean, { literal(p, left) }); },
-              .text = text(!left) });
-        for (auto const right: { false, true })
-        {
-            rows.push_back({ .name = "and",
-                             .build =
-                                 [=](Program& p) {
-                                     return p.node(
-                                         AndExpr {}, p.boolean, { literal(p, left), literal(p, right) });
-                                 },
-                             .text = text(left && right) });
-            rows.push_back({ .name = "or",
-                             .build =
-                                 [=](Program& p) {
-                                     return p.node(
-                                         OrExpr {}, p.boolean, { literal(p, left), literal(p, right) });
-                                 },
-                             .text = text(left || right) });
-        }
-    }
-    // The right side is not evaluated if the left one decides.
-    rows.push_back({ .name = "and stops early",
-                     .build =
-                         [=](Program& p) {
-                             return p.node(
-                                 AndExpr {}, p.boolean, { literal(p, false), p.unreachable(p.boolean) });
-                         },
-                     .text = "false" });
-    rows.push_back({ .name = "or stops early",
-                     .build =
-                         [=](Program& p) {
-                             return p.node(
-                                 OrExpr {}, p.boolean, { literal(p, true), p.unreachable(p.boolean) });
-                         },
-                     .text = "true" });
     runPrinted(rows);
 }
 
@@ -1168,54 +1247,6 @@ TEST_CASE("Trees.shifts")
 
 // ---- Marks
 
-TEST_CASE("Trees.proven_marks_are_not_checked")
-{
-    // Every proof here is wrong, so what the programs do shows that the check is gone.
-    auto const proven = [](std::function<ExprId(Program&)> const& build, Expected const& expected) {
-        return [=](Program& p) {
-            auto const value = build(p);
-            p.prove(value);
-            p.print(value);
-            return expected;
-        };
-    };
-    auto const arith = [](ArithOp op, Primitive type, std::string const& left, std::string const& right) {
-        return [=](Program& p) {
-            return p.arith(op, p.literal(type, left), p.literal(type, right));
-        };
-    };
-    auto const trap = [](std::string const& reason) {
-        return Expected { .output = "", .ending = runtime::Abandoned { reason } };
-    };
-    runTrees({
-        { .name = "overflow, i64",
-          .build =
-              proven(arith(Add, I64, "9223372036854775807", "1"), { .output = "-9223372036854775808\n" }) },
-        { .name = "overflow, u64",
-          .build = proven(arith(Mul, U64, "4294967296", "4294967296"), { .output = "0\n" }) },
-        { .name = "overflow, i32",
-          .build = proven(arith(Add, I32, "2147483647", "1"), { .output = "-2147483648\n" }) },
-        { .name = "overflow and negativeExponent",
-          .build = proven(arith(Pow, I64, "2", "64"), { .output = "0\n" }) },
-        { .name = "negativeExponent", .build = proven(arith(Pow, I64, "1", "-1"), { .output = "1\n" }) },
-        { .name = "divisionByZero",
-          .build = proven(arith(Div, I64, "1", "0"), trap("integer divide by zero")) },
-        { .name = "divisionByZero of mod",
-          .build = proven(arith(Mod, U8, "1", "0"), trap("integer divide by zero")) },
-        { .name = "overflow of div",
-          .build = proven(arith(Div, I64, "-9223372036854775808", "-1"), trap("integer overflow")) },
-        { .name = "narrowing",
-          .build = proven([](Program& p) { return p.convert(I32, p.literal(I64, "4294967297")); },
-                          { .output = "1\n" }) },
-        { .name = "shiftAmount",
-          .build = proven(
-              [](Program& p) { return p.shift("shiftLeft", p.literal(I64, "1"), p.literal(I64, "65")); },
-              { .output = "2\n" }) },
-        { .name = "unreachable",
-          .build = proven([](Program& p) { return p.unreachable(p.i64); }, trap("unreachable")) },
-    });
-}
-
 TEST_CASE("Trees.only_proven_marks_lose_their_check")
 {
     auto const state = GENERATE(as<std::optional<MarkState>> {},
@@ -1238,203 +1269,7 @@ TEST_CASE("Trees.only_proven_marks_lose_their_check")
           == (state == MarkState::Proven ? 0 : 1));
 }
 
-TEST_CASE("Trees.failures")
-{
-    runTrees({
-        { .name = "unreachable",
-          .build =
-              [](Program& p) {
-                  p.print(p.literal(I64, "1"));
-                  auto const value = p.unreachable(p.i64);
-                  p.print(value);
-                  return Expected { .output = "1\n", .ending = p.failureAt(value, Unreachable) };
-              } },
-        { .name = "unreachable as a statement",
-          .build =
-              [](Program& p) {
-                  auto const value = p.unreachable(p.unit);
-                  p.statements.push_back(value);
-                  p.print(p.literal(I64, "1"));
-                  return Expected { .output = "", .ending = p.failureAt(value, Unreachable) };
-              } },
-        { .name = "operands are evaluated from left to right",
-          .build =
-              [](Program& p) {
-                  auto const left = p.arith(Div, p.literal(I64, "1"), p.literal(I64, "0"));
-                  p.print(p.arith(Add, left, p.unreachable(p.i64)));
-                  return Expected { .output = "", .ending = p.failureAt(left, DivisionByZero) };
-              } },
-        { .name = "arguments are evaluated from left to right",
-          .build =
-              [](Program& p) {
-                  auto const first = p.node(LocalExpr { LocalId { 0 } }, p.i64);
-                  auto const f =
-                      p.function("f", { Program::param(0, p.i64), Program::param(1, p.f32) }, first);
-                  auto const left = p.negate(p.literal(I64, "-9223372036854775808"));
-                  p.print(p.callOf(TopLevelRef { f }, p.i64, { left, p.unreachable(p.f32) }));
-                  return Expected { .output = "", .ending = p.failureAt(left, Overflow) };
-              } },
-        { .name = "the mark is told from others of the file",
-          .build =
-              [](Program& p) {
-                  p.print(p.arith(Add, p.literal(I64, "1"), p.literal(I64, "1")));
-                  auto const second = p.arith(Pow, p.literal(I64, "2"), p.literal(I64, "64"));
-                  p.print(second);
-                  return Expected { .output = "2\n", .ending = p.failureAt(second, Overflow) };
-              } },
-    });
-}
-
-TEST_CASE("Trees.failure_names_the_right_file")
-{
-    auto const failing = [](std::string const& file) {
-        auto program = Program { FileKind::Script, file };
-        auto const value = program.unreachable(program.i64);
-        program.print(value);
-        auto const ending = program.failureAt(value, Unreachable);
-        return std::pair { compiled(program), Expected { .output = "", .ending = ending } };
-    };
-    auto const first = failing("first.endo");
-    auto const second = failing("second.endo");
-    for (auto const& setup: Setups)
-    {
-        INFO(setup.name);
-        auto machine = Machine { setup };
-        machine.run(first.first, first.second);
-        machine.run(second.first, second.second);
-    }
-}
-
-// ---- Calls
-
-TEST_CASE("Trees.calls")
-{
-    runTrees({
-        { .name = "parameters and results of every simple type",
-          .build =
-              [](Program& p) {
-                  auto expected = Expected {};
-                  auto const show = [&](Primitive type, std::string const& text) {
-                      auto const id = p.primitive(type);
-                      auto const f = p.function(
-                          "same", { Program::param(3, id) }, p.node(LocalExpr { LocalId { 3 } }, id));
-                      p.print(p.callOf(TopLevelRef { f }, id, { p.literal(type, text) }));
-                      expected.output += text + "\n";
-                  };
-                  for (auto const& [type, least, most]: wholeTypes())
-                      show(type, least);
-                  show(F32, "0.1");
-                  show(F64, "0.1");
-                  show(Bool, "true");
-                  show(Unit, "()");
-                  return expected;
-              } },
-        { .name = "str as parameter and result",
-          .build =
-              [](Program& p) {
-                  auto const f = p.function(
-                      "same", { Program::param(0, p.str) }, p.node(LocalExpr { LocalId { 0 } }, p.str));
-                  p.print(p.callOf(TopLevelRef { f }, p.str, { p.toText(p.literal(I64, "7")) }));
-                  return Expected { .output = "7\n" };
-              } },
-        { .name = "parameters of type unit are not passed",
-          .build =
-              [](Program& p) {
-                  auto const second = p.node(LocalExpr { LocalId { 2 } }, p.f64);
-                  auto const f = p.function("f",
-                                            { Program::param(0, p.unit),
-                                              Program::param(1, p.i64),
-                                              Program::param(2, p.f64),
-                                              Program::param(3, p.unit) },
-                                            second);
-                  p.print(p.callOf(TopLevelRef { f },
-                                   p.f64,
-                                   { p.println(p.literal(I64, "1")),
-                                     p.literal(I64, "2"),
-                                     p.literal(F64, "2.5"),
-                                     p.println(p.literal(I64, "3")) }));
-                  return Expected { .output = "1\n3\n2.5\n" };
-              } },
-        { .name = "a function that does nothing",
-          .build =
-              [](Program& p) {
-                  auto const f = p.function("f", { Program::param(0, p.unit) }, p.literal(Unit, "()"));
-                  p.statements.push_back(p.callOf(TopLevelRef { f }, p.unit, { p.literal(Unit, "()") }));
-                  return Expected {};
-              } },
-        { .name = "a generic function",
-          .build =
-              [](Program& p) {
-                  auto expected = Expected {};
-                  auto const variable = p.variable(0);
-                  auto const f = p.function("identity",
-                                            { Program::param(0, variable) },
-                                            p.node(LocalExpr { LocalId { 0 } }, variable),
-                                            { {} });
-                  auto const show = [&](ExprId argument, std::string const& text) {
-                      auto const type = p.tree.expr(argument).type;
-                      p.print(p.callOf(TopLevelRef { f }, type, { argument }, { type }));
-                      expected.output += text + "\n";
-                  };
-                  for (auto const& [type, least, most]: wholeTypes())
-                      show(p.literal(type, most), most);
-                  for (auto const& [type, text]: std::vector<std::pair<Primitive, std::string>> {
-                           { F32, "-0.0" }, { F64, "nan" }, { Bool, "false" }, { Unit, "()" } })
-                      show(p.literal(type, text), text);
-                  show(p.toText(p.literal(I64, "7")), "7");
-                  return expected;
-              } },
-        { .name = "calls of later functions of a group",
-          .build =
-              [](Program& p) {
-                  auto const first = p.tree.nextBindingId();
-                  auto const second = BindingId { std::to_underlying(first) + 1 };
-                  auto const x = p.node(LocalExpr { LocalId { 0 } }, p.i64);
-                  auto const f = p.function("first",
-                                            { Program::param(0, p.i64) },
-                                            p.node(CallDirectExpr { .target = TopLevelRef { second },
-                                                                    .typeArguments = {},
-                                                                    .position = CallPosition::Tail },
-                                                   p.i64,
-                                                   { x }),
-                                            {},
-                                            first);
-                  p.function("second",
-                             { Program::param(0, p.i64) },
-                             p.arith(Mul,
-                                     p.node(LocalExpr { LocalId { 0 } }, p.i64),
-                                     p.node(LocalExpr { LocalId { 0 } }, p.i64)),
-                             {},
-                             first);
-                  p.print(p.callOf(TopLevelRef { f }, p.i64, { p.literal(I64, "-7") }));
-                  return Expected { .output = "49\n" };
-              } },
-    });
-}
-
-TEST_CASE("Trees.tail_calls_need_no_stack")
-{
-    // countdown n = n = 0 or countdown (n - 1)
-    runTrees({ { .name = "countdown", .build = [](Program& p) {
-                    auto const self = p.tree.nextBindingId();
-                    auto const n = [&] {
-                        return p.node(LocalExpr { LocalId { 0 } }, p.i64);
-                    };
-                    auto const isZero = p.compare(Eq, n(), p.literal(I64, "0"));
-                    auto const next = p.node(CallDirectExpr { .target = TopLevelRef { self },
-                                                              .typeArguments = {},
-                                                              .position = CallPosition::Tail },
-                                             p.boolean,
-                                             { p.arith(Sub, n(), p.literal(I64, "1")) });
-                    p.function("countdown",
-                               { Program::param(0, p.i64) },
-                               p.node(OrExpr {}, p.boolean, { isZero, next }));
-                    p.print(p.callOf(TopLevelRef { self }, p.boolean, { p.literal(I64, "100000") }));
-                    return Expected { .output = "true\n" };
-                } } });
-}
-
-// ---- What is refused
+// ---- Defects
 
 namespace
 {
@@ -1444,100 +1279,12 @@ namespace
 CompileError refusal(Program& program)
 {
     program.main(program.statements);
-    auto const module = compile(program.tree, program.proofs());
+    auto const module = compile(program.tree, {});
     REQUIRE_FALSE(module.has_value());
     return module.error();
 }
 
 } // namespace
-
-TEST_CASE("Trees.refuses_unchecked_clauses")
-{
-    auto program = Program {};
-    SECTION("of a function")
-    {
-        auto const body = program.literal(I64, "1");
-        program.tree.addBinding(
-            { .name = "half",
-              .type = program.fun({ program.i64 }, program.i64),
-              .generics = {},
-              .definition = Function { .params = { Program::param(0, program.i64) },
-                                       .body = body,
-                                       .captures = {},
-                                       .notChecked = { ClauseKind::Requires, ClauseKind::Assume },
-                                       .group = {} } });
-        auto const error = refusal(program);
-        CHECK(error.message == "the function 'half' has clauses that are not checked yet: requires, assume");
-        CHECK(error.range == program.tree.expr(body).range);
-    }
-    SECTION("of the file")
-    {
-        program.tree.setMain({ .statements = {}, .notChecked = { ClauseKind::Assert }, .cleanup = {} });
-        auto const module = compile(program.tree, {});
-        REQUIRE_FALSE(module.has_value());
-        CHECK(module.error().message
-              == "the top level of the file has clauses that are not checked yet: assert");
-    }
-}
-
-TEST_CASE("Trees.refuses_what_is_not_supported_yet")
-{
-    auto program = Program {};
-    auto const refusedAt = [&](ExprId id, std::string const& message) {
-        program.print(id);
-        auto const error = refusal(program);
-        CHECK(error.message == message);
-        CHECK(error.range == program.tree.expr(id).range);
-    };
-    SECTION("a kind of node")
-    {
-        refusedAt(program.node(TupleExpr {},
-                               program.tuple({ program.i64, program.i64 }),
-                               { program.literal(I64, "1"), program.literal(I64, "2") }),
-                  "not supported yet: tuple");
-    }
-    SECTION("a type")
-    {
-        refusedAt(program.unreachable(program.list(program.i64)), "not supported yet: values of type list");
-    }
-    SECTION("a number type")
-    {
-        refusedAt(program.literal(BigInt, "1"), "not supported yet: values of type bigint");
-    }
-    SECTION("a built-in")
-    {
-        auto const unknown = program.use("frobnicate", program.fun({ program.i64 }, program.i64), 1, {});
-        refusedAt(program.callOf(unknown, program.i64, { program.literal(I64, "1") }),
-                  "not supported yet: the built-in 'frobnicate'");
-    }
-    SECTION("an imported function")
-    {
-        auto const target = ImportRef { .module = "lib", .name = "f" };
-        program.tree.useModule("lib");
-        program.tree.useFunction({ .target = target,
-                                   .type = program.fun({ program.i64 }, program.i64),
-                                   .arity = 1,
-                                   .generics = {},
-                                   .marks = {} });
-        refusedAt(program.callOf(target, program.i64, { program.literal(I64, "1") }),
-                  "not supported yet: calls of imported functions");
-    }
-    SECTION("comparing strings")
-    {
-        refusedAt(program.compare(Eq,
-                                  program.toText(program.literal(I64, "1")),
-                                  program.toText(program.literal(I64, "2"))),
-                  "not supported yet: comparing values of type str");
-    }
-    SECTION("a parameter")
-    {
-        auto const body = program.literal(I64, "1");
-        program.function("f", { Program::param(0, program.option(program.i64)) }, body);
-        auto const error = refusal(program);
-        CHECK(error.message == "not supported yet: values of type option");
-        CHECK(error.range == program.tree.expr(body).range);
-    }
-}
 
 TEST_CASE("Trees.defects_become_errors")
 {
