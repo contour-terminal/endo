@@ -159,8 +159,8 @@ namespace
     /// How a mistake in a word is found.
     struct MistakeRule
     {
-        bool (*isIn)(std::string_view text, WordPosition position); ///< Whether a word has it.
-        WordMistake mistake;                                        ///< What to say.
+        bool (*isIn)(std::string_view text, WordPosition position) = nullptr; ///< Whether a word has it.
+        WordMistake mistake;                                                  ///< What to say.
     };
 
     constexpr auto MistakeRules = std::array {
@@ -293,11 +293,13 @@ bool isVariableName(std::string_view text) noexcept
     });
 }
 
-std::string commandInsteadOf(std::string_view source)
+std::string commandInsteadOf(std::string_view source, std::string_view ends)
 {
     constexpr auto MaxRepeatedCommand = std::size_t { 60 };
     auto const isBacktick = source.starts_with('`');
-    auto const rest = source.substr(0, source.find('\n')).substr(isBacktick ? 1 : 2);
+    // Only the start matters, and the source can be long.
+    source = source.substr(0, MaxRepeatedCommand + 3);
+    auto const rest = source.substr(0, source.find_first_of(ends)).substr(isBacktick ? 1 : 2);
     auto const command = rest.substr(0, rest.find(isBacktick ? '`' : ')'));
     // If there are others in it, this is not where it ends.
     auto const isSimple = command.size() < std::min(rest.size(), MaxRepeatedCommand)

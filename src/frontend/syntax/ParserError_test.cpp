@@ -19,11 +19,22 @@
 using namespace endo::frontend::syntax;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::IsEmpty;
-using testing::checkMistake;
 using testing::isSound;
 using testing::Mistake;
 using testing::parsed;
 using testing::shown;
+
+namespace
+{
+
+/// Checks that there is one error, and what it says.
+void checkMistake(Mistake const& mistake)
+{
+    CAPTURE(mistake.source, mistake.line, mistake.column, mistake.message, mistake.hint);
+    CHECK_THAT(testing::differenceFrom(mistake), Catch::Matchers::IsEmpty());
+}
+
+} // namespace
 
 TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
 {

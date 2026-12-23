@@ -33,8 +33,9 @@ struct WordMistake
 [[nodiscard]] bool isVariableName(std::string_view text) noexcept;
 
 /// @param source The source from a `$(` or a backtick on.
+/// @param ends The characters behind which the command cannot go on.
 /// @return What files write instead of the command in it, such as `(& date)?`.
-[[nodiscard]] std::string commandInsteadOf(std::string_view source);
+[[nodiscard]] std::string commandInsteadOf(std::string_view source, std::string_view ends);
 
 /// Looks for something in a bare word that a shell would read differently.
 /// @param text The word.

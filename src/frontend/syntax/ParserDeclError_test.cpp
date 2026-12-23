@@ -3,7 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
 #include <array>
@@ -19,7 +19,6 @@
 #include <frontend/syntax/TestPrograms.hpp>
 
 using namespace endo::frontend::syntax;
-using testing::checkMistake;
 using testing::Mistake;
 using testing::parsed;
 using testing::Programs;
@@ -28,6 +27,13 @@ using testing::shown;
 
 namespace
 {
+
+/// Checks that there is one error, and what it says.
+void checkMistake(Mistake const& mistake)
+{
+    CAPTURE(mistake.source, mistake.line, mistake.column, mistake.message, mistake.hint);
+    CHECK_THAT(testing::differenceFrom(mistake), Catch::Matchers::IsEmpty());
+}
 
 /// Programs without strings and comments of several lines, into which clauses are put.
 constexpr auto ClausePrograms = std::to_array<std::string_view>({

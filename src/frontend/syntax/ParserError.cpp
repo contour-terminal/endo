@@ -385,7 +385,7 @@ bool Parser::failInvalidToken()
         auto const isSubstitution = at(Token::DollarRndOpen) || at(Token::Backtick);
         fail(token.range,
              filled(foreign->message, token.text),
-             isSubstitution ? std::format("write {}", commandInsteadOf(_cursor.restOfLine(token.range)))
+             isSubstitution ? std::format("write {}", commandInsteadOf(_cursor.restOfLine(token.range), "\n"))
                             : filled(foreign->hint, token.text));
         return true;
     }

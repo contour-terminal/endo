@@ -418,7 +418,10 @@ void Parser::checkProgramParts(CommandArgument const& program)
     auto const& last = program.parts.back();
     auto name = std::string {};
     for (auto const& part: program.parts)
-        name += part.value ? "…" : part.kind == WordPartKind::Home ? "~" + part.text : part.text;
+    {
+        name += part.kind == WordPartKind::Home ? "~" : "";
+        name += part.value ? "…" : part.text;
+    }
     auto const isResult = last.kind == WordPartKind::Glob && last.text == "?" && program.parts.size() == 2
                           && program.parts.front().kind == WordPartKind::Text;
     fail(program.range,

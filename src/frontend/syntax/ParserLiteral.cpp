@@ -203,7 +203,7 @@ namespace
         if (found.kind == Variable)
             return std::format("{{{}}}", variableNameIn(source));
         if (found.kind != Braced)
-            return std::format("{{{}}}", commandInsteadOf(source.substr(0, source.find('"'))));
+            return std::format("{{{}}}", commandInsteadOf(source, "\"\n"));
         auto const name = variableNameIn(source.substr(1));
         auto const isWhole = !name.empty() && source.substr(name.size() + 2).starts_with('}');
         return std::format("{{{}}}", isWhole ? name : "…");
