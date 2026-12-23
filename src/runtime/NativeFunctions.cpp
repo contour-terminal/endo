@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
@@ -13,8 +14,12 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include <commands/CommandError.hpp>
+#include <commands/Patterns.hpp>
+#include <commands/SystemText.hpp>
 #include <runtime/NativeFunctions.hpp>
 #include <runtime/Values.hpp>
 #include <runtime/natives/Json.hpp>
@@ -64,6 +69,12 @@ namespace
         }
 
         [[nodiscard]] natives::Library& library() const { return *_services.library; }
+
+        /// What running commands needs; null if the session cannot run any.
+        [[nodiscard]] commands::Services const* commands() const
+        {
+            return _services.commands ? &*_services.commands : nullptr;
+        }
 
         [[nodiscard]] SessionHost& host() const { return _services.host; }
 
@@ -623,6 +634,62 @@ std::vector<NativeFunction> systemFunctions()
             "Path.delimiter", +[](Call& call) { return string { pathDelimiter(call.library().pathStyle) }; }),
         native(
             "DateTime.now", +[](Call& call) { return call.library().clock.now(); }),
+    };
+}
+
+namespace
+{
+    /// `Prompt.words`: what stands between blanks, tabs and line breaks.
+    vector<string> splitWords(Text text)
+    {
+        constexpr auto Blanks = std::string_view { " \t\r\n" };
+        auto words = vector<string> {};
+        for (auto start = text.find_first_not_of(Blanks); start != Text::npos;
+             start = text.find_first_not_of(Blanks))
+        {
+            text.remove_prefix(start);
+            auto const length = std::min(text.find_first_of(Blanks), text.size());
+            words.emplace_back(text.substr(0, length));
+            text.remove_prefix(length);
+        }
+        return words;
+    }
+
+    using Paths = expected<vector<string>, natives::CommandError>;
+
+    /// `Prompt.expand`: the paths that a pattern matches.
+    Stoppable<Paths> expandPattern(Call& call, Text pattern)
+    {
+        auto const* const services = call.commands();
+        auto const fail = [](int64_t code, string message) {
+            return Stoppable<Paths> { Paths {
+                std::unexpect, natives::CommandError { .code = code, .message = std::move(message) } } };
+        };
+        if (services == nullptr)
+            return fail(1, "this session cannot look for files");
+        auto const directory = commands::currentDirectory(services->workingDirectory);
+        if (!directory)
+            return fail(1, directory.error());
+        auto found =
+            commands::expand(pattern, services->files, *directory, services->patternStyle, call.stop());
+        if (!found)
+        {
+            auto const* const error = std::get_if<commands::CommandError>(&found.error());
+            return error != nullptr ? fail(error->code, commands::toValidUtf8(error->message))
+                                    : Stoppable<Paths> {};
+        }
+        // Names need not be UTF-8, but a `str` is.
+        for (auto& path: *found)
+            path = commands::toValidUtf8(std::move(path));
+        return { Paths { *std::move(found) } };
+    }
+} // namespace
+
+std::vector<NativeFunction> promptNatives()
+{
+    return {
+        native("Prompt.words", splitWords),
+        native("Prompt.expand", expandPattern),
     };
 }
 

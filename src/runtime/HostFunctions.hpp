@@ -20,6 +20,7 @@
 #include <runtime/Interrupts.hpp>
 #include <runtime/SessionHost.hpp>
 #include <runtime/ShellProperties.hpp>
+#include <runtime/ValueDisplay.hpp>
 
 namespace endo::runtime
 {
@@ -48,6 +49,16 @@ struct RuntimeCalls
 /// Function values by a name, kept alive after the program that made them.
 using KeptFunctions = std::map<std::string, isoline::api::OwnedRoot, std::less<>>;
 
+/// Function values by the name of the property of the shell that they were set as.
+using ShellFunctions = std::map<std::string, std::shared_ptr<isoline::api::OwnedRoot const>, std::less<>>;
+
+/// Whether a host function keeps values of programs when it has returned.
+enum class Handles : uint8_t
+{
+    Released, ///< It does not, so a handle left behind is a mistake.
+    Kept,     ///< It can.
+};
+
 /// What the host functions of a session work with. All of it outlives them.
 struct HostServices
 {
@@ -63,6 +74,10 @@ struct HostServices
     int const& lastExitCode;        ///< `$?`.
     ShellProperties* properties;    ///< The properties of the shell; null if the session has none.
     natives::Library* library;      ///< The system; null if the session has none.
+    ValueDisplay* display;          ///< Shows values of the prompt; null if they are printed as text.
+    ShellFunctions& shellFunctions; ///< What programs have given to the shell to call.
+    /// Finds what is constant in a table that a program shows, as findCommand; null if there is none.
+    std::function<codegen::TableDescription const*(int32_t module, int32_t table)> const& findTable;
     /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
     /// none.
     std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> const& findCommand;
@@ -77,6 +92,7 @@ struct HostFunction
     isoline::api::FuncType type; ///< Its type.
     /// Makes the function for one session. Like every host function, it must not throw.
     std::function<std::shared_ptr<isoline::api::IHostFunction>(HostServices)> make;
+    Handles handles = Handles::Released; ///< Whether it keeps values.
 };
 
 /// The host functions every session has:
@@ -148,7 +164,7 @@ using GuardedFunction = std::expected<void, isoline::api::Abrupt> (*)(HostServic
 
 /// Makes a host function that collects garbage before each call of @p function, to find references that are
 /// not kept properly. If @p function leaves a handle to an object behind, the call fails with hostFailure().
-/// Only a function that returns no reference is checked for that.
+/// Only a function that returns no reference and has Handles::Released is checked for that.
 /// @param function What to call; its `make` is used up.
 /// @param services The session's services.
 /// @return The host function.

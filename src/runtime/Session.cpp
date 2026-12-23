@@ -128,12 +128,14 @@ namespace
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
         RuntimeCalls calls;            ///< See HostServices.
         KeptFunctions completers;      ///< See HostServices.
+        ShellFunctions shellFunctions; ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
         int lastExitCode = 0;          ///< See HostServices.
         /// See HostServices. Files stay open from one command of a prompt to the next, but not longer than
         /// the session.
         std::unique_ptr<natives::Library, CloseFiles> library;
         std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
+        std::function<codegen::TableDescription const*(int32_t module, int32_t table)> findTable;
         std::optional<commands::Services> commands;
     };
 
@@ -145,7 +147,23 @@ namespace
         std::string session; ///< Its name if it is a prompt command; else empty.
         std::vector<typedtree::Mark> marks;
         std::vector<codegen::CommandDescription> commands;
+        std::vector<codegen::TableDescription> tables;
     };
+
+    /// What stands at the position @p index of a list in the record of the module @p owner; null if there
+    /// is nothing.
+    template <typename Item>
+    Item const* findIn(std::vector<ModuleRecord> const& records,
+                       std::vector<Item> ModuleRecord::* list,
+                       int32_t owner,
+                       int32_t index)
+    {
+        auto const position = static_cast<uint32_t>(index);
+        if (static_cast<uint32_t>(owner) >= records.size())
+            return nullptr;
+        auto const& items = records[static_cast<uint32_t>(owner)].*list;
+        return position < items.size() ? &items[position] : nullptr;
+    }
 
     /// What a message about a place in @p file starts with. A command typed at the prompt is in no file.
     std::string placeIn(std::string const& file, typedtree::SourceRange const& range)
@@ -423,13 +441,11 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                            placeIn(records->at(static_cast<uint32_t>(number)).file, failed->range),
                            toString(failed->kind));
     };
-    state->hostSide->findCommand =
-        [records = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
-        auto const position = static_cast<uint32_t>(command);
-        if (static_cast<uint32_t>(number) >= records->size())
-            return nullptr;
-        auto const& all = records->at(static_cast<uint32_t>(number)).commands;
-        return position < all.size() ? &all[position] : nullptr;
+    state->hostSide->findCommand = [records = &state->records](int32_t number, int32_t command) {
+        return findIn(*records, &ModuleRecord::commands, number, command);
+    };
+    state->hostSide->findTable = [records = &state->records](int32_t number, int32_t table) {
+        return findIn(*records, &ModuleRecord::tables, number, table);
     };
     auto const services = HostServices {
         .store = *state->store,
@@ -443,6 +459,9 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .lastExitCode = state->hostSide->lastExitCode,
         .properties = options.properties,
         .library = options.library,
+        .display = options.display,
+        .shellFunctions = state->hostSide->shellFunctions,
+        .findTable = state->hostSide->findTable,
         .findCommand = state->hostSide->findCommand,
         .commands = state->hostSide->commands,
     };
@@ -452,6 +471,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
             functions.push_back(std::move(native.function));
     };
     addNatives(pureFunctions());
+    addNatives(promptNatives());
     if (options.library != nullptr)
         addNatives(systemFunctions());
     functions.insert(functions.end(), options.moreHostFunctions.begin(), options.moreHostFunctions.end());
@@ -607,10 +627,12 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
     module.commands.shrink_to_fit();
+    module.tables.shrink_to_fit();
     records.push_back({ .file = std::move(module.file),
                         .session = module.session ? module.name : std::string {},
                         .marks = std::move(module.marks),
-                        .commands = std::move(module.commands) });
+                        .commands = std::move(module.commands),
+                        .tables = std::move(module.tables) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
     if (!instance)
     {
@@ -651,7 +673,8 @@ std::expected<Ending, std::string> Session::State::enterProgram(api::Function co
         if (messages == Messages::Printed)
         {
             if (!words.empty())
-                hostSide->host.write(Stream::Error, words);
+                // The program is over, so it does not matter whether anybody reads this.
+                static_cast<void>(hostSide->host.write(Stream::Error, words));
             return endingOf(*results);
         }
         if (words.ends_with('\n'))
@@ -909,6 +932,16 @@ bool Session::isLoaded(std::string_view name) const
 std::expected<Ending, std::string> Session::close(std::string_view name)
 {
     return _state->close(name);
+}
+
+ShellFunctions const& Session::shellFunctions() const noexcept
+{
+    return _state->hostSide->shellFunctions;
+}
+
+void Session::setShellFunctions(ShellFunctions functions) noexcept
+{
+    _state->hostSide->shellFunctions = std::move(functions);
 }
 
 api::OwnedRoot const* Session::completer(std::string_view command) const

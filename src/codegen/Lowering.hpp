@@ -152,6 +152,14 @@ class ModuleContext
     /// @return Them, by number.
     [[nodiscard]] std::vector<CommandDescription> takeCommands() noexcept { return std::move(_commands); }
 
+    /// Adds a table that the module shows.
+    /// @param table What is constant in it.
+    /// @return Its number.
+    [[nodiscard]] uint32_t addTable(TableDescription table);
+
+    /// @return The tables added, by number. They are gone afterwards.
+    [[nodiscard]] std::vector<TableDescription> takeTables() noexcept { return std::move(_tables); }
+
     /// Makes a top-level function known, so that it can be called.
     /// @param binding The function in the tree.
     /// @param target The function in the module.
@@ -207,6 +215,7 @@ class ModuleContext
     Known<DataRef> _literalData;
     Known<GlobalRef> _literalGlobals;
     std::vector<CommandDescription> _commands;
+    std::vector<TableDescription> _tables; ///< By their numbers.
     Objects _objects;
     FunctionValues _functionValues;
 };

@@ -167,6 +167,8 @@ struct SessionOptions
     std::optional<commands::Services> commands = std::nullopt;
     /// The properties of the shell; must outlive the session. Without it, programs that use one are faulty.
     ShellProperties* properties = nullptr;
+    /// Shows the values of the prompt; must outlive the session. Without it, they are printed as text.
+    ValueDisplay* display = nullptr;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -247,6 +249,17 @@ class Session
     /// @param name The name of the prompt command.
     /// @return As run() does; Completed if nothing is open, also if this was called before.
     [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
+
+    /// @return The functions that programs have set as properties of the shell, by the name of the property,
+    /// for
+    ///         call(). They live as long as somebody has them, but not longer than the session. Valid until
+    ///         the next program or call.
+    [[nodiscard]] ShellFunctions const& shellFunctions() const noexcept;
+
+    /// Replaces all of them, such as by those from before a directory config. Must not be called while a
+    /// program runs.
+    /// @param functions Some that shellFunctions() of this session returned.
+    void setShellFunctions(ShellFunctions functions) noexcept;
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.

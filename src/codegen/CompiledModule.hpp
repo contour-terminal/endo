@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include <runtime/ValueDisplay.hpp>
 #include <typedtree/Tree.hpp>
 
 /// What the compiler hands to the session that runs its modules.
@@ -65,6 +66,13 @@ struct CommandDescription
     std::vector<StageDescription> stages;     ///< One or more stages.
 };
 
+/// What is constant in a table that a prompt command shows.
+struct TableDescription
+{
+    std::vector<runtime::TableColumn> columns; ///< At least one.
+    bool hasFiles = false;                     ///< Whether its rows are values of the type `FileInfo`.
+};
+
 /// A top-level binding of a session, as far as it matters to what counts once the session has ended.
 struct SessionBinding
 {
@@ -112,6 +120,7 @@ struct CompiledModule
     std::vector<LocalName> localNames;        ///< Invented locals are left out.
     std::vector<typedtree::Mark> marks;       ///< By number, for failure messages.
     std::vector<CommandDescription> commands; ///< By the number that a program runs them with.
+    std::vector<TableDescription> tables;     ///< By the number that a program shows them with.
     std::optional<SessionParts> session;      ///< Nothing for all but a session with a name.
 };
 

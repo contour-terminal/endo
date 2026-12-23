@@ -369,6 +369,7 @@ namespace
             .localNames = {},
             .marks = tree.marks() | std::ranges::to<std::vector>(),
             .commands = module.takeCommands(),
+            .tables = module.takeTables(),
             .session = std::move(session),
         };
         for (auto const& function: builder.functions())

@@ -504,7 +504,8 @@ void checkPrinted(Machine& machine, std::vector<Printed> const& rows)
 TEST_CASE("Library.is_the_catalogue")
 {
     auto described = std::map<std::string, std::string, std::less<>> {};
-    for (auto const& functions: { runtime::pureFunctions(), runtime::systemFunctions() })
+    for (auto const& functions:
+         { runtime::pureFunctions(), runtime::promptNatives(), runtime::systemFunctions() })
         for (auto const& native: functions)
             CHECK(described.emplace(native.function.name, native.type).second);
 

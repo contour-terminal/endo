@@ -192,6 +192,10 @@
   (import "host" "poll" (func $poll (param $phase i32) (result i32)))
 
   ;; Writes text, an array of i8, to a Stream.
+  ;; Shows a value of the prompt, given as text.
+  (import "host" "prompt_show_text" (func $show_text (param $text (ref array))))
+  ;; A float as a cell of a table has it: with one digit behind the point.
+  (import "host" "prompt_format_cell" (func $format_cell (param f64) (result (ref array))))
   (import "host" "write" (func $write (param $stream i32) (param $text (ref array))))
   ;; Prints, to standard error, the check of a module and mark that failed during cleanup.
   (import "host" "report_failure" (func $report_failure (param $module i32) (param $mark i32)))
@@ -1421,6 +1425,56 @@
       (local.set $tasks (struct.get $task $next (local.get $tasks)))
       (br $next))
     (unreachable))
+
+  ;; ---- Values shown by the prompt
+
+  ;; Shows any value as text: as println, but a string in quotes.
+  (func (export "show") (param $value eqref)
+    (call $show_text
+      (if (result (ref $string)) (ref.test (ref $string) (local.get $value))
+        (then (call $quoted (ref.cast (ref $string) (local.get $value))))
+        (else (call $to_text (local.get $value))))))
+  ;; A value as a cell of a table.
+  (func $cell_text (param $value eqref) (result (ref $string))
+    (if (ref.test (ref $box_f64) (local.get $value))
+      (then (return (ref.cast (ref $string)
+        (call $format_cell (struct.get $box_f64 0 (ref.cast (ref $box_f64) (local.get $value))))))))
+    (if (ref.test (ref $box_f32) (local.get $value))
+      (then (return (ref.cast (ref $string)
+        (call $format_cell
+          (f64.promote_f32 (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $value)))))))))
+    (call $to_text (local.get $value)))
+  ;; The cells of a table, row by row: the first $columns fields of each object in $list.
+  (func (export "table_cells") (param $list (ref null $cell)) (param $columns i32) (result (ref $arguments))
+    (local $cells (ref $arguments)) (local $cell (ref null $cell)) (local $next i32)
+    (local $fields (ref $values)) (local $column i32)
+    (local.set $cell (local.get $list))
+    (block $counted
+      (loop $row
+        (br_if $counted (ref.is_null (local.get $cell)))
+        (call $count)
+        (local.set $next (i32.add (local.get $next) (local.get $columns)))
+        (local.set $cell (struct.get $cell $tail (local.get $cell)))
+        (br $row)))
+    (local.set $cells (array.new_default $arguments (local.get $next)))
+    (local.set $next (i32.const 0))
+    (local.set $cell (local.get $list))
+    (block $done
+      (loop $row
+        (br_if $done (ref.is_null (local.get $cell)))
+        (local.set $fields
+          (call $fields_of (ref.cast (ref $object) (struct.get $cell $head (local.get $cell)))))
+        (local.set $column (i32.const 0))
+        (loop $field
+          (call $count)
+          (array.set $arguments (local.get $cells) (local.get $next)
+            (call $cell_text (array.get $values (local.get $fields) (local.get $column))))
+          (local.set $next (i32.add (local.get $next) (i32.const 1)))
+          (local.set $column (i32.add (local.get $column) (i32.const 1)))
+          (br_if $field (i32.lt_u (local.get $column) (local.get $columns))))
+        (local.set $cell (struct.get $cell $tail (local.get $cell)))
+        (br $row)))
+    (local.get $cells))
 
   ;; The built-in println: writes any value as text, and a line end, to standard output, in one go.
   (func (export "println") (param $value eqref)

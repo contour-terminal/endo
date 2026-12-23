@@ -69,6 +69,7 @@
 #include <runtime/Session.hpp>
 #include <runtime/ShellProperties.hpp>
 #include <runtime/TestLibrary.hpp>
+#include <runtime/ValueDisplay.hpp>
 #include <typedtree/TestTree.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
@@ -500,6 +501,52 @@ class TestProperties final: public runtime::ShellProperties
     std::map<std::string, runtime::PropertyValue, std::less<>> _values;
 };
 
+/// Prints what it is to show, with all that belongs to it.
+class TestDisplay final: public runtime::ValueDisplay
+{
+  public:
+    explicit TestDisplay(TestHost& host) noexcept: _host { host } {}
+
+    [[nodiscard]] endo::platform::WriteResult table(runtime::Table const& table) noexcept override
+    {
+        // In the order of ColumnKind.
+        constexpr auto Kinds = std::array { "Text", "Number", "Size", "Time", "Mode", "Bool" };
+        auto text = std::string { "table:" };
+        for (auto const& column: table.columns)
+            text += std::format("{} {} {}",
+                                &column == &table.columns.front() ? "" : ",",
+                                column.name,
+                                Kinds.at(std::to_underlying(column.kind)));
+        for (auto const& row: table.rows)
+        {
+            text += "\n";
+            for (auto const& cell: row.cells)
+                text += (&cell == &row.cells.front() ? "" : "|") + cell;
+            if (row.file)
+                text += std::format(" {}{}{}{} mode {}",
+                                    row.file->path,
+                                    row.file->target,
+                                    row.file->isDirectory ? " directory" : "",
+                                    row.file->isSymlink ? " link" : "",
+                                    row.file->mode);
+        }
+        return _host.write(runtime::Stream::Output, text + "\n");
+    }
+
+    [[nodiscard]] endo::platform::WriteResult markdown(std::string_view content) noexcept override
+    {
+        return _host.write(runtime::Stream::Output, std::format("markdown: {}\n", content));
+    }
+
+    [[nodiscard]] endo::platform::WriteResult text(std::string_view text) noexcept override
+    {
+        return _host.write(runtime::Stream::Output, std::format("text: {}\n", text));
+    }
+
+  private:
+    TestHost& _host;
+};
+
 /// A session with a host of its own.
 struct Machine
 {
@@ -512,6 +559,7 @@ struct Machine
                 .library = &system.library,
                 .commands = surroundings.services(),
                 .properties = &properties,
+                .display = &display,
             },
             host);
         INFO((created ? std::string {} : created.error()));
@@ -559,6 +607,7 @@ struct Machine
     runtime::testing::TestLibrary system { &commands::testing::nativeProcesses() };
     TestHost host;
     TestProperties properties { host };
+    TestDisplay display { host };
     bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
 };
@@ -1440,6 +1489,61 @@ TEST_CASE("Trees.a_kept_function_called_often_leaves_nothing_behind")
             !result || !result->value)
             ++failed;
     CHECK(failed == 0);
+}
+
+TEST_CASE("Trees.values_are_shown_as_text_without_a_display")
+{
+    auto host = TestHost {};
+    auto options = runtime::SessionOptions {};
+    options.engine = GENERATE(runtime::EngineKind::Compiled, runtime::EngineKind::Interpreter);
+    auto session = runtime::Session::create(options, host);
+    REQUIRE(session.has_value());
+    auto const file = readTreeFile(fs::path { TreesFolder } / "values-shown-by-the-prompt.tree");
+    auto const ending = session->run(compile(file.tree, {}).value());
+    REQUIRE(ending.has_value());
+    CHECK(describe(*ending) == "completed");
+    CHECK(host.output
+          == "\"a\\\"b\"\n5\nrun\n<function>\n[1; 2]\n"
+             "[{ name = \"x y\"; ratio = 0.25; good = true; tags = [1]; other = 7 }; "
+             "{ name = \"\"; ratio = 1000000.0; good = false; tags = []; other = 8 }]\n"
+             "[]\n[(1, \"one\")]\n# Title\n[Some 1]\n");
+}
+
+TEST_CASE("Trees.the_shell_calls_the_functions_it_was_given")
+{
+    // With garbage collected at every call, so that only what is kept is there later.
+    auto const& setup = GENERATE(from_range(Setups));
+    auto host = TestHost {};
+    auto options = runtime::SessionOptions {};
+    options.engine = setup.engine;
+    options.collectGarbage = setup.collectGarbage;
+    auto session = runtime::Session::create(options, host);
+    REQUIRE(session.has_value());
+    auto const run = [&](std::string_view name) {
+        auto const file = readTreeFile(fs::path { TreesFolder } / "functions-given-to-the-shell"
+                                       / std::format("{}.tree", name));
+        auto const ending = session->run(compile(file.tree, {}).value());
+        REQUIRE(ending.has_value());
+        CHECK(describe(*ending) == "completed");
+    };
+    auto const call = [&](std::string_view name) {
+        auto const& functions = session->shellFunctions();
+        auto const found = functions.find(name);
+        REQUIRE(found != functions.end());
+        auto const called = session->call<std::string>(*found->second, std::chrono::seconds { 10 });
+        REQUIRE(called.has_value());
+        return called->value.value_or("nothing");
+    };
+    run("first");
+    CHECK(call("Prompt.indicator") == "> ");
+    CHECK(call("Prompt.colorPath") == "red");
+    // As for a directory config, after which the ones from before come back.
+    auto const before = session->shellFunctions();
+    run("second");
+    CHECK(call("Prompt.indicator") == "$ ");
+    CHECK(call("Prompt.colorPath") == "red");
+    session->setShellFunctions(before);
+    CHECK(call("Prompt.indicator") == "> ");
 }
 
 TEST_CASE("Trees.values_of_prompt_commands_do_not_pile_up")
