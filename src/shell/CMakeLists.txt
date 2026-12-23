@@ -256,7 +256,9 @@ if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
     target_sources(endo-shell PRIVATE
         engine/EngineCommand.hpp engine/EngineCommand.cpp
-        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
+        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
+        interactive/InputLine.hpp interactive/ShellSession.hpp
+        interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp)
     target_link_libraries(endo-shell PRIVATE endo-engine endo-codegen endo-runtime)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
@@ -369,6 +371,14 @@ if(ENDO_TESTING)
         enable_sanitizers(test-endo-display)
         enable_clang_tidy(test-endo-display)
         enable_static_linking(test-endo-display)
+
+        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp)
+        target_link_libraries(test-endo-interactive endo-shell core::testing Catch2::Catch2)
+        add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
+        set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)
+        enable_sanitizers(test-endo-interactive)
+        enable_clang_tidy(test-endo-interactive)
+        enable_static_linking(test-endo-interactive)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
@@ -428,6 +438,11 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
+        add_test(
+            NAME check-interactive-includes
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-includes.py
+        )
+        set_tests_properties(check-interactive-includes PROPERTIES TIMEOUT 60)
 
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
