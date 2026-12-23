@@ -311,8 +311,8 @@ class Shell final: public core::platform::SignalCallback
     void reportJobStatus();
 
     CoreVmLineLanguage
-        _promptLanguage; ///< The language of the prompt; in front of it, since it is used there.
-    Prompt prompt { _promptLanguage };
+        promptLanguage; ///< The language of the prompt; in front of it, since it is used there.
+    Prompt prompt { promptLanguage };
     std::vector<ProcessGroup> processGroups;
     JobTable jobTable; ///< Table of background jobs
 
