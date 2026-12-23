@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Pipeline with expression on left side
+# mode: check
+
+let double (x: bigint) = x * 2
+
+let result = (3 + 2) |> double

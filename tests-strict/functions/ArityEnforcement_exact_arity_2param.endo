@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 2-param function called with exactly 2 args must succeed
+# expect: 7
+# mode: check
+
+uses console
+
+let add (x: bigint) (y: bigint): bigint = x + y
+
+print (add 3 4)

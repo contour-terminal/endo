@@ -8,6 +8,7 @@
     #include <cerrno>
     #include <ctime>
     #include <string>
+    #include <utility>
     #include <vector>
 
     #include <sys/sysctl.h>
@@ -41,35 +42,50 @@ namespace
         return 0.0;
     }
 
+    /// Asks this system, see DarwinProcessProvider::Question.
+    int askSystem(void* table, std::size_t* size)
+    {
+        int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+        return sysctl(mib, 3, table, size, nullptr, 0) == 0 ? 0 : errno;
+    }
+
     /// All processes as the system describes them; none only if it refuses to tell.
-    std::vector<kinfo_proc> allProcesses()
+    std::vector<kinfo_proc> allProcesses(DarwinProcessProvider::Question const& ask)
     {
         // New processes can start between asking for the size and reading, and then not all of them fit. So
         // there is room for more, and for even more each time that was not enough.
         for (auto const room: { size_t { 64 }, size_t { 1'024 }, size_t { 16'384 }, size_t { 262'144 } })
         {
-            int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
             auto size = size_t { 0 };
-            if (sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0)
+            if (ask(nullptr, &size) != 0)
                 return {};
             auto result = std::vector<kinfo_proc>((size / sizeof(kinfo_proc)) + room);
             size = result.size() * sizeof(kinfo_proc);
-            if (sysctl(mib, 3, result.data(), &size, nullptr, 0) == 0)
+            auto const error = ask(result.data(), &size);
+            if (error == 0)
             {
                 result.resize(size / sizeof(kinfo_proc));
                 return result;
             }
-            if (errno != ENOMEM)
+            if (error != ENOMEM)
                 return {};
         }
         return {};
     }
 } // namespace
 
+DarwinProcessProvider::DarwinProcessProvider(): DarwinProcessProvider { &askSystem }
+{
+}
+
+DarwinProcessProvider::DarwinProcessProvider(Question question): _question { std::move(question) }
+{
+}
+
 std::vector<ProcessEntry> DarwinProcessProvider::listProcesses() const
 {
     // Step 1: Get all kinfo_proc entries via sysctl(KERN_PROC_ALL)
-    auto const processes = allProcesses();
+    auto const processes = allProcesses(_question);
 
     auto const uptimeSeconds = getSystemUptimeSeconds();
 

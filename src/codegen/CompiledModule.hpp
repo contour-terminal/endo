@@ -66,9 +66,10 @@ struct CommandDescription
 /// A file, or a command typed at the prompt, as a WebAssembly module.
 struct CompiledModule
 {
-    std::string name;                         ///< The module's name; empty for a script and a prompt command.
-    std::string file;                         ///< The file name, for messages.
-    std::vector<std::string> imports;         ///< The modules it imports, in the order of its import lines.
+    std::string name; ///< The module's name; empty for a script and a prompt command.
+    std::string file; ///< The file name, for messages.
+    std::vector<std::string>
+        imports; ///< The modules it imports: those of the library, then the others by import line.
     std::vector<std::byte> bytes;             ///< The module.
     std::vector<SourcePosition> positions;    ///< By function and instruction; some have none.
     std::vector<LocalName> localNames;        ///< Invented locals are left out.
@@ -76,11 +77,19 @@ struct CompiledModule
     std::vector<CommandDescription> commands; ///< By the number that a program runs them with.
 };
 
+/// Whose fault an error of the compiler is. None is that of the user, whose program was checked before.
+enum class CompileErrorKind : uint8_t
+{
+    Defect,       ///< The tree is wrong, or the compiler is.
+    NotSupported, ///< A later version of the compiler will accept the tree.
+};
+
 /// Why a tree was not compiled.
 struct CompileError
 {
-    std::string message;                         ///< The reason.
-    std::optional<typedtree::SourceRange> range; ///< The place, if it is about one.
+    std::string message;                              ///< The reason.
+    std::optional<typedtree::SourceRange> range;      ///< The place, if it is about one.
+    CompileErrorKind kind = CompileErrorKind::Defect; ///< Whose fault it is.
 };
 
 } // namespace endo::codegen

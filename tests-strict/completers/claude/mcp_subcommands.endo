@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Claude completer: mcp subcommands
+# expect: add
+# expect: list
+# expect: get
+# expect: remove
+# expect: serve
+# expect: start
+# expect: stop
+# expect: reset
+# expect:
+# source-file: tests-strict/completers/claude.endo
+# mode: check
+
+uses console
+
+claude_complete ["mcp"] "" |> each (println _.text)

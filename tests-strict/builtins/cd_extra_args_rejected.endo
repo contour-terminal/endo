@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cd with too many positional arguments emits a clear arity error
+# expect-error: no overload of builtin 'cd' takes 2 arguments
+# skip: the checker does not check the arguments or redirections of the built-in command 'cd'
+# mode: check
+
+uses console, process
+
+& cd /tmp /foo

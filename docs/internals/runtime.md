@@ -4,14 +4,56 @@
 it is configured with `-DENDO_ISOLINE_SHELL=ON`; the default is `OFF`. Such a build has one hidden command more:
 
 ```bash
-endo --engine=isoline FILE.tree ARGUMENTS
+endo --engine=isoline FILE ARGUMENTS
 ```
 
-It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.
+It reads a program in the strict language, checks it, compiles it, runs it and ends with its exit code. Errors go to
+standard error, one in each line, as `file:line:column: message`. A file whose name ends with `.tree` has a
+[typed tree](typed-tree.md) in its text form instead.
+
+Not every program in the strict language can be compiled yet. Such a program does not run; the message says which part of
+the language is "not supported yet". `src/program` joins the steps: `compile()` makes a program of a source file and the
+modules it imports, and `run()` runs it in a session.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
 it sets with `Env.set` reaches the programs it starts. One thing is missing so far: Ctrl-C ends `endo` at once, without
 cleanup.
+
+## The library written in Endo
+
+`map`, `Option.bind` and other functions are written in Endo, in `src/runtime/library/Prelude.endo` and `Seq.endo`. Each
+file becomes a module, `library/Prelude` and `library/Seq`, and a program that uses one of its functions imports it. A
+program that uses none does not need the modules.
+
+`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. For now that is `LibraryCompiler`:
+it compiles a module when a program of the process needs it for the first time. The sessions of a process share the module
+and its machine code.
+
+## Tests
+
+`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests-strict/`:
+
+```bash
+endo-test --dir tests-strict
+```
+
+A program that cannot be compiled yet is skipped, never passed, and has to be listed in the `skipped.txt` of its folder.
+At the end, the skipped ones are counted by reason. The directives `# mock-clipboard`, `# expect-clipboard…`, `#
+unused-detection` and `# session-separator` are not supported in this mode; a file with one of them is skipped, too.
+
+Some directives mean something else here, or are only here:
+
+| Directive | Meaning in this mode |
+|---|---|
+| `# mock-system: structured` | `ls` and `File` see only the three files of the mode `structured`, in `/tmp`, which is also the home directory, and `ps` its three processes. `Process.kill` sends nothing. |
+| `# mock-which: NAME=PATH` | With at least one of them, a search by name finds only these programs. |
+| `# mock-env: NAME=VALUE` | Set in addition to `PATH`, also for the programs that the test starts. Without one for `HOME`, the home directory is an empty one of the test. |
+| `# only-on: posix` | Skipped on Windows, or with `windows` everywhere else. The skip lists do not have such a test. |
+| `# aux-file: NAME` | A file in the working directory, which is deleted after the test. The main file imports modules from there. |
+| `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
+| `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |
+| `# expect-follow-on-error: TEXT` | As `# expect-error:`, for one that only follows from another error. |
+| `# expect-expr: EXPR` | In the strict language, for example `(parseI64 _ ?\| 0) > 0`. |
 
 ## What it costs
 

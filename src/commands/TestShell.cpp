@@ -13,7 +13,13 @@
 /// between them and ` &` at the
 ///   end. In front of it can stand `capture`, `script` (without jobs), `input TEXT` and `loop` (up to five
 ///   times, until it is stopped).
+///
+/// The variable `ENDO_TEST_GAP` makes a moment last until Ctrl-C is pressed, and `gap` is written then:
+///
+/// - `job`: the process of a job has the terminal, but still handles signals as this shell does.
+/// - `timeout`: `timeout` goes on after Ctrl-C already, but its program does not exist yet.
 
+#include <core/Environment.hpp>
 #include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
@@ -26,17 +32,20 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -56,6 +65,7 @@
 #if !defined(_WIN32)
     #include <sys/ioctl.h>
 
+    #include <pthread.h>
     #include <termios.h>
     #include <unistd.h>
 #endif
@@ -85,6 +95,41 @@ void ownTerminal()
     std::signal(SIGTSTP, SIG_IGN);
 #endif
 }
+
+#if !defined(_WIN32)
+
+/// Says that a process is between two moments, and stays there until Ctrl-C was pressed, at most ten seconds.
+void waitForKeyInGap()
+{
+    constexpr auto Message = std::string_view { "gap\n" };
+    std::ignore = write(STDOUT_FILENO, Message.data(), Message.size());
+    for ([[maybe_unused]] auto const each: std::views::iota(0, 1000))
+    {
+        auto pending = sigset_t {};
+        auto const pause = timespec { .tv_sec = 0, .tv_nsec = 10'000'000 };
+        // Either the key waits for this process, or its handler has just run.
+        if ((sigpending(&pending) == 0 && sigismember(&pending, SIGINT) == 1)
+            || nanosleep(&pause, nullptr) != 0)
+            return;
+    }
+}
+
+/// Makes the moments last in which a key can fall between two processes, see `ENDO_TEST_GAP` above.
+void stretchGap(std::string_view firstArgument)
+{
+    auto const isBuiltin = firstArgument == BuiltinOption;
+    auto const gap = core::LiveEnvironment {}.get("ENDO_TEST_GAP").value_or("");
+    if (gap == "job" && !isBuiltin)
+        pthread_atfork(nullptr, nullptr, [] {
+            while (tcgetpgrp(STDIN_FILENO) != getpid())
+                usleep(1000);
+            waitForKeyInGap();
+        });
+    if (gap == "timeout" && isBuiltin)
+        pthread_atfork(&waitForKeyInGap, nullptr, nullptr);
+}
+
+#endif
 
 bool echoesKeys()
 {
@@ -294,6 +339,9 @@ class Shell
 int main(int argc, char const* argv[])
 {
     auto const arguments = std::span { argv, static_cast<std::size_t>(argc) };
+#if !defined(_WIN32)
+    stretchGap(arguments.size() > 1 ? arguments[1] : "");
+#endif
     if (auto const exitCode = runBuiltinProcess(arguments.subspan(1)))
         return *exitCode;
 

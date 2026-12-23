@@ -136,6 +136,15 @@ class Files
     /// @return All modes of open().
     [[nodiscard]] static std::span<Mode const> modes();
 
+    /// @return Where a relative path leads: from Dependencies::directory, which can be another directory than
+    ///         that of the process, from where the file system starts.
+    [[nodiscard]] std::filesystem::path fromDirectory(std::filesystem::path const& path) const;
+
+    /// @param action What is to be done, for the message.
+    /// @return The path for the file system, or why there is none.
+    [[nodiscard]] std::expected<std::filesystem::path, std::string> placeOf(std::string_view action,
+                                                                            std::string_view path) const;
+
     /// Describes one entry.
     [[nodiscard]] std::expected<FileInfo, std::error_code> describe(std::filesystem::path const& path,
                                                                     std::string name,

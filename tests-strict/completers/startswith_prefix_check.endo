@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: startsWith with data-last convention for prefix checking
+# expect: true
+# mode: check
+
+uses console
+
+print (startsWith "-" "--preset")

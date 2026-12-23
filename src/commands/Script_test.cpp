@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <expected>
+#include <filesystem>
 #include <optional>
 #include <set>
 #include <span>
@@ -205,3 +206,61 @@ TEST_CASE("ls, ps and which", "[commands]")
         CHECK(refused.errors.contains("write \"" + std::string { command } + "\" in quotes"));
     }
 }
+
+TEST_CASE("which with several names and options", "[commands]")
+{
+    auto services = Services {};
+    for (auto const* const path: { "/bin/one", "/bin/two" })
+    {
+        REQUIRE(services.files.writeFile(path, "").has_value());
+        REQUIRE(services.files.setPermissions(path, std::filesystem::perms::all).has_value());
+    }
+    REQUIRE(services.environment.set("PATH", "/bin").has_value());
+    REQUIRE(services.environment.set("PATHEXT", ".EXE").has_value());
+
+    auto const help = runWith(services, { "which" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("# which"));
+    auto const longHelp = runWith(services, { "which", "--help" });
+    CHECK(longHelp.exitCode == 0);
+    for (auto const* const text: { "## Usage", "--all", "--read-alias", "--help", "## Exit Status" })
+    {
+        CAPTURE(text);
+        CHECK(longHelp.output.contains(text));
+    }
+
+#if !defined(_WIN32) // There, programs need an ending.
+    CHECK(runWith(services, { "which", "one", "two" }) == Outcome { .output = "/bin/one\n/bin/two\n" });
+    auto const mixed = runWith(services, { "which", "one", "none" });
+    CHECK(mixed.exitCode == 1);
+    CHECK(mixed.output == "/bin/one\n");
+    CHECK(runWith(services, { "which", "--", "one" }) == Outcome { .output = "/bin/one\n" });
+    CHECK(runWith(services, { "which", "-ai", "one" }).exitCode == 0);
+    auto const alias = runWith(services, { "which", "-i", "one" });
+    CHECK(alias.exitCode == 0);
+    CHECK(alias.output == "/bin/one\n");
+    CHECK(alias.errors.contains("--read-alias"));
+#endif
+    CHECK(runWith(services, { "which", "-x", "--", "one" }).exitCode == 1);
+}
+
+TEST_CASE("read has help and refuses options", "[commands]")
+{
+    auto services = Services {};
+    auto const help = runWith(services, { "read", "--help" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("# read"));
+
+    auto const refused = runWith(services, { "read", "--invalid-option" });
+    CHECK(refused.exitCode == 1);
+    CHECK(refused.errors.contains("'--invalid-option'"));
+}
+
+#if defined(_WIN32)
+TEST_CASE("The home directory is USERPROFILE on Windows", "[commands]")
+{
+    auto const environment =
+        core::platform::testing::TestProcessEnvironment { { { "USERPROFILE", R"(C:\Users\me)" } } };
+    CHECK(endo::platform::nativeSystemInformation().homeDirectory({}, environment) == R"(C:\Users\me)");
+}
+#endif

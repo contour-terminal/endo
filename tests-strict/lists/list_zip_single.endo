@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List zip single
+# expect: [(1, 2)]
+# mode: check
+
+uses console
+
+print (zip [1] [2])

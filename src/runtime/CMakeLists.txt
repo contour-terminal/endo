@@ -100,6 +100,8 @@ if(ENDO_USE_ISOLINE)
         Session.hpp
         SessionHost.cpp
         SessionHost.hpp
+        SharedModule.cpp
+        SharedModule.hpp
         SharedRuntime.cpp
         SharedRuntime.hpp
         Values.cpp

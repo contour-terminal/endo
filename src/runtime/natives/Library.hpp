@@ -49,6 +49,7 @@ class Library
         SystemConventions conventions;                     ///< What the system does its own way.
         Colors colors = Colors::No;                        ///< Whether to print with colors.
         std::vector<std::string> arguments;                ///< What the script was started with.
+        StandardStreams streams = {};                      ///< What the programs of `exec` read and write.
     };
 
     /// @param dependencies The system.

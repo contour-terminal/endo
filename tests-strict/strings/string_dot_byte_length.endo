@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String dot byte_length property
+# expect: 5
+# mode: check
+
+uses console
+
+let s = "café"
+
+print s.byte_length

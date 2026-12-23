@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: braces without a comma or two dots, and quoted braces, stay as written
+# expect: {a}
+# expect: {} x{y}z
+# expect: {a,b} {1..3}
+# expect:
+# mode: check
+
+uses console
+
+& echo {a}
+& echo {} x{y}z
+& echo "{a,b}" '{1..3}'
