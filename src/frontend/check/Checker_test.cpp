@@ -130,17 +130,23 @@ class Counter
     void countIn(Member const& member)
     {
         if constexpr (requires { member.valueless_by_exception(); })
+        {
             std::visit([&](auto const& part) { countIn(part); }, member);
+        }
         else if constexpr (requires { member.begin(); })
+        {
             for (auto const& element: member)
                 countIn(element);
+        }
         else if constexpr (requires { *member; })
         {
             if (member)
                 countIn(*member);
         }
         else
+        {
             count(member);
+        }
     }
 };
 
@@ -183,7 +189,7 @@ TEST_CASE("Checker: a program and its modules in a fixed order")
         CHECK(result.reported == Reported::First);
         CHECK(!result.source.empty());
         REQUIRE(result.tree);
-        CHECK(testing::mistakesOf(*result.tree) == "");
+        CHECK(testing::mistakesOf(*result.tree).empty());
         CHECK(result.tree->fileName() == result.file);
     }
 }
@@ -492,7 +498,7 @@ TEST_CASE("Checker: every program of the corpus")
 
         if (result.tree)
         {
-            CHECK(testing::mistakesOf(*result.tree) == "");
+            CHECK(testing::mistakesOf(*result.tree).empty());
             ++trees;
         }
         auto const isReason = [](NotChecked const& entry) {
