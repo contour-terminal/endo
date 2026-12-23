@@ -267,34 +267,37 @@ inline constexpr auto FormOf<LocalExpr> = form(std::tuple { Plain { &LocalExpr::
 template <>
 inline constexpr auto FormOf<TopLevelExpr> =
     form(std::tuple { Plain { &TopLevelExpr::target } },
-         std::tuple { Clause { "typeArgs", &TopLevelExpr::typeArguments } });
+         std::tuple { Clause { .name = "typeArgs", .member = &TopLevelExpr::typeArguments } });
 template <>
 inline constexpr auto FormOf<ImportExpr> =
     form(std::tuple { Plain { &ImportExpr::target } },
-         std::tuple { Clause { "typeArgs", &ImportExpr::typeArguments } });
+         std::tuple { Clause { .name = "typeArgs", .member = &ImportExpr::typeArguments } });
 template <>
 inline constexpr auto FormOf<BuiltinExpr> =
     form(std::tuple { Plain { &BuiltinExpr::target } },
-         std::tuple { Clause { "typeArgs", &BuiltinExpr::typeArguments } });
+         std::tuple { Clause { .name = "typeArgs", .member = &BuiltinExpr::typeArguments } });
 template <>
 inline constexpr auto FormOf<CallDirectExpr> =
     form(std::tuple { Plain { &CallDirectExpr::target } },
-         std::tuple { Clause { "typeArgs", &CallDirectExpr::typeArguments } },
-         std::tuple { Flag { "tail", &CallDirectExpr::position } });
+         std::tuple { Clause { .name = "typeArgs", .member = &CallDirectExpr::typeArguments } },
+         std::tuple { Flag { .word = "tail", .member = &CallDirectExpr::position } });
 template <>
 inline constexpr auto FormOf<PartialExpr> =
     form(std::tuple { Plain { &PartialExpr::target } },
-         std::tuple { Clause { "typeArgs", &PartialExpr::typeArguments } });
+         std::tuple { Clause { .name = "typeArgs", .member = &PartialExpr::typeArguments } });
 template <>
 inline constexpr auto FormOf<CallIndirectExpr> =
-    form(std::tuple {}, std::tuple {}, std::tuple { Flag { "tail", &CallIndirectExpr::position } });
+    form(std::tuple {},
+         std::tuple {},
+         std::tuple { Flag { .word = "tail", .member = &CallIndirectExpr::position } });
 template <>
-inline constexpr auto FormOf<LambdaExpr> = form(std::tuple {},
-                                                std::tuple {
-                                                    Clause { "params", &LambdaExpr::params },
-                                                    Clause { "captures", &LambdaExpr::captures },
-                                                    Clause { "notChecked", &LambdaExpr::notChecked },
-                                                });
+inline constexpr auto FormOf<LambdaExpr> =
+    form(std::tuple {},
+         std::tuple {
+             Clause { .name = "params", .member = &LambdaExpr::params },
+             Clause { .name = "captures", .member = &LambdaExpr::captures },
+             Clause { .name = "notChecked", .member = &LambdaExpr::notChecked },
+         });
 /// The names stand in front of the children.
 template <>
 inline constexpr auto FormOf<LetRecExpr> = form();
@@ -304,10 +307,12 @@ template <>
 inline constexpr auto FormOf<CompareExpr> = form(std::tuple { Plain { &CompareExpr::op } });
 template <>
 inline constexpr auto FormOf<BlockExpr> =
-    form(std::tuple {}, std::tuple { Clause { "cleanup", &BlockExpr::cleanup } });
+    form(std::tuple {}, std::tuple { Clause { .name = "cleanup", .member = &BlockExpr::cleanup } });
 template <>
-inline constexpr auto FormOf<LetExpr> = form(std::tuple {
-    Binds { &LetExpr::local }, Plain { &LetExpr::name }, Flag { "mutable", &LetExpr::isMutable } });
+inline constexpr auto FormOf<LetExpr> =
+    form(std::tuple { Binds { &LetExpr::local },
+                      Plain { &LetExpr::name },
+                      Flag { .word = "mutable", .member = &LetExpr::isMutable } });
 template <>
 inline constexpr auto FormOf<InitTopLevelExpr> = form(std::tuple { Plain { &InitTopLevelExpr::binding } });
 template <>
@@ -334,14 +339,15 @@ template <>
 inline constexpr auto FormOf<FieldExpr> = form(std::tuple { Plain { &FieldExpr::name } });
 template <>
 inline constexpr auto FormOf<LazyExpr> =
-    form(std::tuple {}, std::tuple { Clause { "captures", &LazyExpr::captures } });
+    form(std::tuple {}, std::tuple { Clause { .name = "captures", .member = &LazyExpr::captures } });
 template <>
 inline constexpr auto FormOf<SeqExpr> =
-    form(std::tuple {}, std::tuple { Clause { "captures", &SeqExpr::captures } });
+    form(std::tuple {}, std::tuple { Clause { .name = "captures", .member = &SeqExpr::captures } });
 /// The arms follow the children.
 template <>
-inline constexpr auto FormOf<TryWithExpr> = form(std::tuple { Plain { &TryWithExpr::number } },
-                                                 std::tuple { Clause { "catches", &TryWithExpr::catches } });
+inline constexpr auto FormOf<TryWithExpr> =
+    form(std::tuple { Plain { &TryWithExpr::number } },
+         std::tuple { Clause { .name = "catches", .member = &TryWithExpr::catches } });
 template <>
 inline constexpr auto FormOf<ExitWithExpr> = form(std::tuple { Plain { &ExitWithExpr::target } });
 
@@ -428,21 +434,21 @@ inline constexpr auto FormOf<TypeDecl> = form(std::tuple {
     Plain { &TypeDecl::module },
     Plain { &TypeDecl::name },
     Plain { &TypeDecl::parameters },
-    OptionalClause { "closedBy", &TypeDecl::closedBy },
+    OptionalClause { .name = "closedBy", .member = &TypeDecl::closedBy },
 });
 /// The reference is part of the name of the form.
 template <>
 inline constexpr auto FormOf<UsedFunction> = form(std::tuple {
-    Clause { "type", &UsedFunction::type },
-    Clause { "arity", &UsedFunction::arity },
-    Clause { "generics", &UsedFunction::generics },
-    OptionalClause { "marks", &UsedFunction::marks },
+    Clause { .name = "type", .member = &UsedFunction::type },
+    Clause { .name = "arity", .member = &UsedFunction::arity },
+    Clause { .name = "generics", .member = &UsedFunction::generics },
+    OptionalClause { .name = "marks", .member = &UsedFunction::marks },
 });
 /// The statements follow.
 template <>
 inline constexpr auto FormOf<Main> = form(std::tuple {
-    Clause { "notChecked", &Main::notChecked },
-    Clause { "cleanup", &Main::cleanup },
+    Clause { .name = "notChecked", .member = &Main::notChecked },
+    Clause { .name = "cleanup", .member = &Main::cleanup },
 });
 
 /// A function or value with what its form says besides. The writer and the reader have their own types for

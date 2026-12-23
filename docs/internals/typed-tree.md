@@ -463,8 +463,9 @@ a tree, a type is its id.
 - `uses`: modules, types, built-ins, imports. Modules stand in the order of the `import` lines. Types, built-ins
   and imports are each sorted by module, then name, compared by bytes.
 
-A reader accepts the entries of `captures` and `notChecked`, and the entries within each group of `uses`, in any
-order.
+A reader accepts the entries of `captures` and `notChecked`, and the entries within the types, built-ins and
+imports of `uses`, in any order. The modules keep the order they stand in. The groups of `uses` themselves must
+stand in the order modules, types, built-ins, imports, also when reading.
 
 **Accepted text.** A reader takes at most 16 MiB of UTF-8 with at most 1,000 levels of nested parentheses.
 Lines end with a line feed, or a carriage return and a line feed. A byte order mark is an error, and so is,

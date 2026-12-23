@@ -58,7 +58,10 @@ struct TestTree
 
     TypeId option(TypeId value) { return tree.types().intern(OptionType { value }); }
 
-    TypeId result(TypeId ok, TypeId error) { return tree.types().intern(ResultType { ok, error }); }
+    TypeId result(TypeId ok, TypeId error)
+    {
+        return tree.types().intern(ResultType { .ok = ok, .error = error });
+    }
 
     TypeId tuple(std::vector<TypeId> elements)
     {
@@ -73,14 +76,15 @@ struct TestTree
 
     TypeId named(std::string module, std::string name, std::vector<TypeId> arguments = {})
     {
-        return tree.types().intern(NamedType { std::move(module), std::move(name), std::move(arguments) });
+        return tree.types().intern(NamedType {
+            .module = std::move(module), .name = std::move(name), .arguments = std::move(arguments) });
     }
 
     /// @return The curried type of a function.
     TypeId fun(std::vector<TypeId> const& parameters, TypeId result)
     {
         for (auto const parameter: parameters | std::views::reverse)
-            result = tree.types().intern(FunctionType { parameter, result });
+            result = tree.types().intern(FunctionType { .parameter = parameter, .result = result });
         return result;
     }
 

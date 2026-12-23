@@ -23,6 +23,11 @@
 using namespace endo::typedtree;
 using namespace endo::typedtree::test;
 
+std::string endo::typedtree::test::readGolden(std::string_view name)
+{
+    return readFile(std::string { ENDO_TYPEDTREE_TESTDATA "/" }.append(name).append(".tree"));
+}
+
 namespace
 {
 
