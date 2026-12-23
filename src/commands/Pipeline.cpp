@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
@@ -45,12 +46,22 @@ namespace
     constexpr auto SignalBase = 128;
 
     /// These have the same numbers on every system that has them.
+    constexpr auto InterruptSignal = 2;
     constexpr auto KillSignal = 9;
     constexpr auto PipeSignal = 13;
     constexpr auto TerminateSignal = 15;
 
     /// How long programs may take to end after they were asked to.
     constexpr auto Patience = std::chrono::seconds { 1 };
+
+    /// How often a pipeline asks for Ctrl-C.
+    constexpr auto InterruptInterval = std::chrono::milliseconds { 50 };
+
+    /// How much later than a program endo can learn of Ctrl-C.
+    constexpr auto InterruptDelay = std::chrono::milliseconds { 100 };
+
+    /// What Windows ends a program with that does not handle Ctrl-C (STATUS_CONTROL_C_EXIT).
+    constexpr auto WindowsInterrupted = std::bit_cast<int>(0xC000'013AU);
 
     // --- Handles ---
 
@@ -132,7 +143,7 @@ namespace
     /// A stage that is ready to start.
     struct PreparedStage
     {
-        std::string_view name;                       ///< As it was written.
+        std::string name;                            ///< As it was written.
         std::vector<std::string> arguments;          ///< Without the name; patterns are expanded.
         CommandDescription const* command = nullptr; ///< Null for a program.
         std::filesystem::path program;               ///< The file of a program.
@@ -140,8 +151,8 @@ namespace
         bool writesToPipe = false;                   ///< Whether the next stage reads its output or errors.
     };
 
-    /// Either of the two ends the pipeline before it has begun.
-    using Refusal = std::variant<CommandError, Stopped>;
+    /// Each of these ends the pipeline before it has begun.
+    using Refusal = std::variant<CommandError, Stopped, Abandoned>;
 
     /// Turns arguments into texts.
     std::expected<std::vector<std::string>, Refusal> expandArguments(std::span<Argument const> arguments,
@@ -158,11 +169,16 @@ namespace
             auto const directory = currentDirectory(services.workingDirectory);
             if (!directory)
                 return std::unexpected(CommandError { .code = 1, .message = directory.error() });
+            auto press = Interrupt::None;
             auto files = expand(argument.text, services.files, *directory, services.patternStyle, [&] {
-                return services.takeInterrupt() != Interrupt::None;
+                press = services.takeInterrupt();
+                return press != Interrupt::None;
             });
+            if (press == Interrupt::Abandon)
+                return std::unexpected(Abandoned {});
             if (!files)
-                return std::unexpected(std::move(files.error()));
+                return std::unexpected(
+                    std::visit([](auto& reason) { return Refusal { std::move(reason) }; }, files.error()));
             std::ranges::move(*files, std::back_inserter(result));
         }
         return result;
@@ -377,77 +393,13 @@ namespace
     /// How a stage ended.
     struct Ending
     {
-        CommandError error;        ///< Only if it failed.
-        bool hasFailed = false;    ///< Whether the pipeline fails with it.
-        bool hasReadInput = false; ///< Whether it is known to have read its input to the end.
-    };
-
-    /// A program that runs.
-    struct RunningProgram
-    {
-        core::platform::ProcessId process = core::platform::InvalidProcessId; ///< Its number.
-        std::optional<platform::WaitResult> result; ///< How it ended, if not its own thread found out.
-    };
-
-    /// What all threads of a pipeline share.
-    struct State
-    {
-        std::mutex mutex;                                    ///< Guards all but the flags.
-        std::condition_variable hasChanged;                  ///< Something has ended.
-        std::vector<std::optional<Ending>> endings;          ///< Of the stages that have ended.
-        std::vector<std::optional<RunningProgram>> programs; ///< Those that run, by their stages.
-        std::size_t endedCount = 0;                          ///< How many stages have ended.
-        std::string captured;                                ///< The output read so far.
-        bool isCaptureComplete = true;                       ///< Whether nothing more will be read.
-        bool hasCaptureFailed = false;                       ///< Whether the system could not read all of it.
-        bool isTooLarge = false;                             ///< Whether it was more than allowed.
-
-        std::atomic<bool> stopCommands = false; ///< Asks the built-in commands to end.
-        std::atomic<bool> stopStreams = false;  ///< Asks those who feed the input and read the output to end.
-    };
-
-    /// One pipeline while it runs.
-    class Run
-    {
-      public:
-        Run(Pipeline const& pipeline, Services& services, Plan plan);
-
-        /// Starts everything and waits for its end.
-        [[nodiscard]] PipelineResult execute();
-
-      private:
-        void start();
-        void startThread(std::size_t index);
-        void feedInput(SharedStream const& writer);
-        void readOutput(SharedStream const& reader);
-
-        /// Runs a stage and says how it ended. Its streams are closed after that has been noted.
-        void runStage(std::size_t index, PreparedStage stage);
-        [[nodiscard]] Ending runCommand(PreparedStage const& stage);
-        [[nodiscard]] Ending runProgram(std::size_t index, PreparedStage& stage);
-        [[nodiscard]] Ending endingOf(std::size_t index,
-                                      PreparedStage const& stage,
-                                      platform::WaitResult const& result);
-        /// Whether the next stage has ended before this one, for ClosedPipeRule::Order.
-        [[nodiscard]] bool hasNextStoppedReading(std::size_t index);
-        void note(std::size_t index, Ending ending);
-
-        void endStages(std::unique_lock<std::mutex>& lock);
-        [[nodiscard]] PipelineResult result();
-
-        Pipeline const* _pipeline;
-        Services* _services;
-        Plan _plan;
-        State _state;
-        std::function<bool()> const _isStopping = [this] {
-            return _state.stopCommands.load();
-        };
-        std::function<bool()> const _areStreamsStopping = [this] {
-            return _state.stopStreams.load();
-        };
-        std::mutex _terminalMutex; ///< Held while the terminal is asked.
-        std::vector<std::thread> _stageThreads;
-        std::vector<std::thread> _streamThreads;
+        CommandError error;          ///< Only if it failed.
+        bool hasFailed = false;      ///< Whether the pipeline fails with it.
+        bool needsReader = false;    ///< Whether it has not failed if the next stage ended before it.
+        bool wasInterrupted = false; ///< Whether Ctrl-C ended it.
+        bool hasReadInput = false;   ///< Whether it is known to have read its input to the end.
+        std::uint64_t exitTime = 0;  ///< Of a program, see platform::WaitResult.
+        std::size_t endedBefore = 0; ///< How many stages were known to have ended before it.
     };
 
     Ending failed(int64_t code, std::string message)
@@ -460,87 +412,295 @@ namespace
         return failed(NotStarted, std::format("cannot start '{}': {}", name, reason));
     }
 
-    /// What the exit code of a built-in command means.
-    Ending endingOfCommand(std::string_view name, int exitCode, platform::WriteResult written)
+    Ending failedWithCode(std::string_view name, int exitCode)
     {
-        if (written == platform::WriteResult::Closed)
-            return {};
-        if (written == platform::WriteResult::Failed)
-            return failed(exitCode != 0 ? toErrorCode(exitCode) : 1,
-                          std::format("'{}' could not write its output", name));
-        if (exitCode == 0)
-            return {};
         auto const code = toErrorCode(exitCode);
         return failed(code, std::format("'{}' failed with exit code {}", name, code));
     }
 
+    /// What all threads of a pipeline share. Those that wait for programs can live longer than the pipeline,
+    /// and use nothing else.
+    struct State
+    {
+        std::mutex mutex;                           ///< Guards what follows, up to the flags.
+        std::condition_variable hasChanged;         ///< Something has ended.
+        std::vector<std::optional<Ending>> endings; ///< Of the stages that have ended.
+        std::vector<std::optional<core::platform::ProcessId>> programs; ///< Those that run, by their stages.
+        std::size_t runningStreams = 0; ///< Threads for the input and the captured output.
+        std::size_t changes = 0;        ///< Counts what has ended.
+        std::string captured;           ///< The output read so far.
+        bool isCaptureComplete = true;  ///< Whether nothing more will be read.
+        bool hasCaptureFailed = false;  ///< Whether the system could not read all of it.
+        bool isTooLarge = false;        ///< Whether it was more than allowed.
+
+        std::atomic<bool> stopCommands = false; ///< Asks the built-in commands to end.
+        std::atomic<bool> stopStreams = false;  ///< Asks those who feed the input and read the output to end.
+
+        platform::ProcessManager* processes = nullptr;          ///< Never null. Outlives all threads.
+        ClosedPipeRule closedPipeRule = ClosedPipeRule::Signal; ///< When a stage has not failed.
+
+        /// Whether all stages have ended. The mutex has to be held.
+        [[nodiscard]] bool haveAllEnded() const
+        {
+            return std::ranges::all_of(endings, [](auto const& ending) { return ending.has_value(); });
+        }
+
+        /// Says how a stage has ended.
+        void note(std::size_t index, Ending ending)
+        {
+            {
+                auto const lock = std::scoped_lock { mutex };
+                ending.endedBefore = static_cast<std::size_t>(
+                    std::ranges::count_if(endings, [](auto const& other) { return other.has_value(); }));
+                endings[index] = std::move(ending);
+                ++changes;
+            }
+            hasChanged.notify_all();
+        }
+    };
+
+    /// Whether a stage ended before the program that wrote into its input, for ClosedPipeRule::Order.
+    bool endedBefore(Ending const& reader, Ending const& writer)
+    {
+        // Whoever has read everything ended because the other one did, even if that was noticed first.
+        if (reader.hasReadInput)
+            return false;
+        if (reader.exitTime != 0 && writer.exitTime != 0 && reader.exitTime != writer.exitTime)
+            return reader.exitTime < writer.exitTime;
+        return reader.endedBefore < writer.endedBefore;
+    }
+
+    /// What the end of a program means.
+    Ending endingOfProgram(PreparedStage const& stage,
+                           platform::WaitResult const& result,
+                           ClosedPipeRule rule)
+    {
+        if (!result.signaled && result.exitCode == 0)
+            return {};
+        auto const byPipe =
+            result.signaled ? result.signal == PipeSignal : result.exitCode == SignalBase + PipeSignal;
+        if (stage.writesToPipe && rule == ClosedPipeRule::Signal && byPipe)
+            return {};
+        auto ending = result.signaled
+                          ? failed(SignalBase + result.signal,
+                                   std::format("'{}' was ended by signal {}", stage.name, result.signal))
+                          : failedWithCode(stage.name, result.exitCode);
+        ending.needsReader = stage.writesToPipe && rule == ClosedPipeRule::Order;
+        return ending;
+    }
+
+    /// Whether Ctrl-C ended a program, and not the program itself.
+    bool wasInterrupted(platform::WaitResult const& result)
+    {
+        if (result.signaled)
+            return result.signal == InterruptSignal;
+        return result.exitCode == StoppedExitCode || result.exitCode == WindowsInterrupted;
+    }
+
+    /// Runs a program and waits for its end.
+    Ending runProgram(State& state,
+                      std::size_t index,
+                      PreparedStage& stage,
+                      platform::EnvironmentOverlay const& variables)
+    {
+        auto config = platform::SpawnConfig {};
+        config.program = std::move(stage.program);
+        config.arguments = std::move(stage.arguments);
+        config.stdinFd = stage.streams.input->handle();
+        config.stdoutFd = stage.streams.output->handle();
+        config.stderrFd = stage.streams.errors->handle();
+        config.environmentOverlay = variables;
+        auto const process = state.processes->spawn(config);
+        // The program has its own copies, or needs none. With these open, the stages around it would not
+        // learn that it has ended.
+        stage.streams = {};
+        if (!process)
+            return notStarted(stage.name,
+                              process.error() == PlatformError::InvalidArgument
+                                  ? "an argument for a batch file contains a line break"
+                                  : core::platform::toString(process.error()));
+
+        {
+            auto const lock = std::scoped_lock { state.mutex };
+            state.programs[index] = *process;
+        }
+        auto const result = state.processes->wait(*process);
+        {
+            auto const lock = std::scoped_lock { state.mutex };
+            state.programs[index].reset();
+        }
+        if (!result)
+            return failed(1, std::format("it is unknown how '{}' ended", stage.name));
+        auto ending = endingOfProgram(stage, *result, state.closedPipeRule);
+        ending.wasInterrupted = wasInterrupted(*result);
+        ending.exitTime = result->exitTime;
+        return ending;
+    }
+
+    /// The thread of a program. It owns all it uses.
+    void runProgramThread(std::shared_ptr<State> const& state,
+                          std::size_t index,
+                          PreparedStage stage,
+                          platform::EnvironmentOverlay const& variables)
+    {
+        state->note(index, runProgram(*state, index, stage, variables));
+    }
+
+    /// One pipeline while it runs.
+    class Run
+    {
+      public:
+        Run(Pipeline const& pipeline, Services& services, Plan plan);
+
+        /// Starts everything and waits for its end.
+        [[nodiscard]] PipelineResult execute();
+
+      private:
+        using Lock = std::unique_lock<std::mutex>;
+
+        void start();
+        void startStream(void (Run::*run)(SharedStream const&), SharedStream stream);
+        void startStage(std::size_t index);
+
+        void feedInput(SharedStream const& writer);
+        void readOutput(SharedStream const& reader);
+
+        /// The thread of a built-in command.
+        void runCommandThread(std::size_t index, PreparedStage const& stage);
+        [[nodiscard]] Ending runCommand(PreparedStage const& stage);
+
+        /// Waits until the output is read as well.
+        /// @return How the pipeline ended, if Ctrl-C decided that.
+        [[nodiscard]] std::optional<PipelineResult> wait(Lock& lock);
+
+        /// Decides what Ctrl-C means once all stages have ended.
+        /// @param press What is known so far.
+        [[nodiscard]] Interrupt settle(Lock& lock, Interrupt press);
+
+        /// Asks for Ctrl-C, without holding the lock.
+        [[nodiscard]] Interrupt takeInterrupt(Lock& lock);
+
+        void endStages(Lock& lock);
+
+        /// Ends the built-in commands and what feeds and reads them, but not the programs.
+        void endThreads(Lock& lock);
+        [[nodiscard]] PipelineResult result();
+
+        Pipeline const* _pipeline;
+        Services* _services;
+        Plan _plan;
+        std::shared_ptr<State> _state = std::make_shared<State>();
+        std::function<bool()> const _isStopping = [this] {
+            return _state->stopCommands.load();
+        };
+        std::function<bool()> const _areStreamsStopping = [this] {
+            return _state->stopStreams.load();
+        };
+        std::mutex _terminalMutex;                ///< Held while the terminal is asked.
+        std::vector<std::thread> _programThreads; ///< Those that wait for programs.
+        std::vector<std::thread> _commandThreads; ///< Those of built-in commands.
+        std::vector<std::thread> _streamThreads;  ///< Those that feed the input and read the output.
+        std::vector<std::size_t> _commands;       ///< The stages that are built-in commands.
+    };
+
     Run::Run(Pipeline const& pipeline, Services& services, Plan plan):
         _pipeline { &pipeline }, _services { &services }, _plan { std::move(plan) }
     {
-        _state.endings.resize(_plan.stages.size());
-        _state.programs.resize(_plan.stages.size());
-        _state.isCaptureComplete = _plan.capturedOutput == nullptr;
+        _state->endings.resize(_plan.stages.size());
+        _state->programs.resize(_plan.stages.size());
+        _state->isCaptureComplete = _plan.capturedOutput == nullptr;
+        _state->processes = &services.processes;
+        _state->closedPipeRule = services.closedPipeRule;
     }
 
     PipelineResult Run::execute()
     {
         start();
+        auto stopped = std::optional<PipelineResult> {};
         {
-            auto lock = std::unique_lock { _state.mutex };
-            _state.hasChanged.wait(lock, [this] {
-                return _state.isTooLarge
-                       || (_state.endedCount == _state.endings.size() && _state.isCaptureComplete);
-            });
-            if (_state.isTooLarge)
+            auto lock = Lock { _state->mutex };
+            stopped = wait(lock);
+            if (_state->isTooLarge)
                 endStages(lock);
+            endThreads(lock);
         }
-        for (auto& thread: _stageThreads)
-            thread.join();
-        // Processes that a stage left behind can still hold the other ends of these.
-        _state.stopStreams = true;
-        for (auto& thread: _streamThreads)
-            thread.join();
-        return result();
+        for (auto* const threads: { &_commandThreads, &_streamThreads })
+            for (auto& thread: *threads)
+                thread.join();
+        for (auto& thread: _programThreads)
+        {
+            // Nobody waits any more for programs that go on running.
+            if (stopped && std::holds_alternative<Abandoned>(*stopped))
+                thread.detach();
+            else
+                thread.join();
+        }
+        return stopped ? *std::move(stopped) : result();
     }
 
     void Run::start()
     {
         // These come first: if they cannot start, their ends of the pipes are closed, and nobody waits for
         // them.
+        if (_plan.inputWriter)
+            startStream(&Run::feedInput, std::exchange(_plan.inputWriter, nullptr));
+        if (_plan.capturedOutput)
+            startStream(&Run::readOutput, std::exchange(_plan.capturedOutput, nullptr));
+        for (auto const index: std::views::iota(std::size_t { 0 }, _plan.stages.size()))
+            startStage(index);
+    }
+
+    void Run::startStream(void (Run::*run)(SharedStream const&), SharedStream stream)
+    {
+        auto const lock = std::scoped_lock { _state->mutex };
         try
         {
-            if (_plan.inputWriter)
-                _streamThreads.emplace_back(&Run::feedInput, this, std::exchange(_plan.inputWriter, nullptr));
-            if (_plan.capturedOutput)
-                _streamThreads.emplace_back(
-                    &Run::readOutput, this, std::exchange(_plan.capturedOutput, nullptr));
+            _streamThreads.emplace_back([this, run, own = std::move(stream)]() mutable {
+                (this->*run)(own);
+                own.reset();
+                {
+                    auto const endLock = std::scoped_lock { _state->mutex };
+                    --_state->runningStreams;
+                    ++_state->changes;
+                }
+                _state->hasChanged.notify_all();
+            });
+            ++_state->runningStreams;
         }
         catch (std::system_error const&)
         {
             // As if the memory was too small for the output.
-            auto const lock = std::scoped_lock { _state.mutex };
-            _state.isTooLarge = true;
+            _state->isTooLarge = true;
         }
-        for (auto const index: std::views::iota(std::size_t { 0 }, _plan.stages.size()))
-            startThread(index);
     }
 
-    void Run::startThread(std::size_t index)
+    void Run::startStage(std::size_t index)
     {
-        auto const name = _plan.stages[index].name;
+        auto stage = std::exchange(_plan.stages[index], {});
+        auto const name = stage.name;
         try
         {
-            _stageThreads.emplace_back(&Run::runStage, this, index, std::exchange(_plan.stages[index], {}));
+            if (stage.command == nullptr)
+            {
+                _programThreads.emplace_back(
+                    runProgramThread, _state, index, std::move(stage), _pipeline->variables);
+            }
+            else
+            {
+                _commandThreads.emplace_back(&Run::runCommandThread, this, index, std::move(stage));
+                _commands.push_back(index);
+            }
         }
         catch (std::system_error const& error)
         {
-            note(index, notStarted(name, error.code().message()));
+            _state->note(index, notStarted(name, toValidUtf8(error.code().message())));
         }
     }
 
     void Run::feedInput(SharedStream const& writer)
     {
-        feedPipe(writer->handle(), *_pipeline->input, _areStreamsStopping);
+        // If nobody reads it, the rest is dropped.
+        std::ignore = writeUnlessStopped(writer->handle(), *_pipeline->input, _areStreamsStopping);
     }
 
     void Run::readOutput(SharedStream const& reader)
@@ -551,28 +711,24 @@ namespace
             auto lines = LineReader { reader->handle(), _areStreamsStopping };
             auto output = lines.all(_services->captureLimit);
             isTooLarge = output && output->size() > _services->captureLimit;
-            auto const lock = std::scoped_lock { _state.mutex };
-            _state.hasCaptureFailed = !output;
+            auto const lock = std::scoped_lock { _state->mutex };
+            _state->hasCaptureFailed = !output;
             if (output && !isTooLarge)
-                _state.captured = *std::move(output);
+                _state->captured = *std::move(output);
         }
         catch (std::bad_alloc const&)
         {
             isTooLarge = true;
         }
-        {
-            auto const lock = std::scoped_lock { _state.mutex };
-            _state.isCaptureComplete = true;
-            _state.isTooLarge = _state.isTooLarge || isTooLarge;
-        }
-        _state.hasChanged.notify_all();
+        auto const lock = std::scoped_lock { _state->mutex };
+        _state->isCaptureComplete = true;
+        _state->isTooLarge = _state->isTooLarge || isTooLarge;
     }
 
-    void Run::runStage(std::size_t index, PreparedStage stage)
+    void Run::runCommandThread(std::size_t index, PreparedStage const& stage)
     {
-        auto ending = stage.command != nullptr ? runCommand(stage) : runProgram(index, stage);
-        // Before the streams of a built-in command are closed: the stage in front of it then ends after it.
-        note(index, std::move(ending));
+        // Before the streams are closed: the stage in front of it then ends after it.
+        _state->note(index, runCommand(stage));
     }
 
     Ending Run::runCommand(PreparedStage const& stage)
@@ -588,145 +744,171 @@ namespace
                 auto const lock = std::scoped_lock { _terminalMutex };
                 return sixel();
             };
-        auto clipboard = _services->makeClipboard();
-        auto context = Context { .files = _services->files,
-                                 .workingDirectory = _services->workingDirectory,
-                                 .environment = _services->environment,
-                                 .variables = _pipeline->variables,
-                                 .processes = _services->processes,
-                                 .processList = _services->processList,
-                                 .system = _services->system,
-                                 .highlighters = _services->highlighters,
-                                 .clipboard = clipboard,
-                                 .input = stage.streams.input->handle(),
-                                 .output = stage.streams.output->handle(),
-                                 .errors = stage.streams.errors->handle(),
-                                 .terminal = std::move(terminal),
-                                 .stop = _isStopping };
-        auto ending = [&] {
-            try
+        try
+        {
+            auto clipboard = _services->makeClipboard();
+            auto context = Context { .files = _services->files,
+                                     .workingDirectory = _services->workingDirectory,
+                                     .environment = _services->environment,
+                                     .variables = _pipeline->variables,
+                                     .processes = _services->processes,
+                                     .processList = _services->processList,
+                                     .system = _services->system,
+                                     .highlighters = _services->highlighters,
+                                     .clipboard = clipboard,
+                                     .input = stage.streams.input->handle(),
+                                     .output = stage.streams.output->handle(),
+                                     .errors = stage.streams.errors->handle(),
+                                     .terminal = std::move(terminal),
+                                     .stop = _isStopping,
+                                     .writeWait = WriteWait::UntilStopped };
+            auto const exitCode = stage.command->run(context, arguments);
+
+            // A command that was told to stop can end with any error, since its reading or writing was cut
+            // short.
+            if (context.wasWriteStopped || (_isStopping() && exitCode != 0))
             {
-                return endingOfCommand(stage.name, stage.command->run(context, arguments), context.written);
+                auto ending = failedWithCode(stage.name, StoppedExitCode);
+                ending.wasInterrupted = true;
+                return ending;
             }
-            catch (std::exception const& error)
+            auto ending = Ending {};
+            if (context.written == platform::WriteResult::Failed)
             {
-                return failed(1, toValidUtf8(std::format("'{}' failed: {}", stage.name, error.what())));
+                ending = failed(exitCode != 0 ? toErrorCode(exitCode) : 1,
+                                std::format("'{}' could not write its output", stage.name));
             }
-        }();
-        ending.hasReadInput = context.reader && context.reader->hasEnded();
-        return ending;
-    }
-
-    Ending Run::runProgram(std::size_t index, PreparedStage& stage)
-    {
-        auto config = platform::SpawnConfig {};
-        config.program = std::move(stage.program);
-        config.arguments = std::move(stage.arguments);
-        config.stdinFd = stage.streams.input->handle();
-        config.stdoutFd = stage.streams.output->handle();
-        config.stderrFd = stage.streams.errors->handle();
-        config.environmentOverlay = _pipeline->variables;
-        auto const process = _services->processes.spawn(config);
-        // The program has its own copies, or needs none. With these open, the stages around it would not
-        // learn that it has ended.
-        stage.streams = {};
-        if (!process)
-            return notStarted(stage.name,
-                              process.error() == PlatformError::InvalidArgument
-                                  ? "an argument for a batch file contains a line break"
-                                  : core::platform::toString(process.error()));
-
-        {
-            auto const lock = std::scoped_lock { _state.mutex };
-            _state.programs[index] = RunningProgram { .process = *process };
+            else if (context.written == platform::WriteResult::Complete && exitCode != 0)
+            {
+                ending = failedWithCode(stage.name, exitCode);
+            }
+            ending.wasInterrupted = exitCode == StoppedExitCode;
+            ending.hasReadInput = context.reader && context.reader->hasEnded();
+            return ending;
         }
-        auto result = _services->processes.wait(*process);
+        catch (std::exception const& error)
         {
-            auto const lock = std::scoped_lock { _state.mutex };
-            if (auto const program = std::exchange(_state.programs[index], std::nullopt); program->result)
-                result = *program->result;
+            return failed(1, toValidUtf8(std::format("'{}' failed: {}", stage.name, error.what())));
         }
-        if (!result)
-            return failed(1, std::format("it is unknown how '{}' ended", stage.name));
-        return endingOf(index, stage, *result);
     }
 
-    Ending Run::endingOf(std::size_t index, PreparedStage const& stage, platform::WaitResult const& result)
+    std::optional<PipelineResult> Run::wait(Lock& lock)
     {
-        if (!result.signaled && result.exitCode == 0)
-            return {};
-        if (stage.writesToPipe)
+        auto press = Interrupt::None;
+        auto haveEnded = false;
+        while (!_state->isTooLarge)
         {
-            auto const byPipe =
-                result.signaled ? result.signal == PipeSignal : result.exitCode == SignalBase + PipeSignal;
-            if (_services->closedPipeRule == ClosedPipeRule::Signal ? byPipe : hasNextStoppedReading(index))
-                return {};
+            auto const changes = _state->changes;
+            if (!haveEnded && _state->haveAllEnded())
+            {
+                haveEnded = true;
+                press = settle(lock, press);
+            }
+            else if (auto const next = takeInterrupt(lock); next != Interrupt::None)
+            {
+                press = next;
+            }
+
+            if (press == Interrupt::Abandon)
+                return Abandoned {};
+            // Only a process that a stage left behind still holds the output, and it need not end by Ctrl-C.
+            if (haveEnded && press == Interrupt::Noted)
+                return Stopped {};
+            if (haveEnded && _state->isCaptureComplete)
+                break;
+
+            if (press == Interrupt::Noted)
+            {
+                _state->stopCommands = true;
+                for (auto& thread: _commandThreads)
+                    wakeThread(thread);
+            }
+            // While Ctrl-C was asked for, something can have ended.
+            _state->hasChanged.wait_for(lock, InterruptInterval, [&] { return _state->changes != changes; });
         }
-        if (result.signaled)
-            return failed(SignalBase + result.signal,
-                          std::format("'{}' was ended by signal {}", stage.name, result.signal));
-        auto const code = toErrorCode(result.exitCode);
-        return failed(code, std::format("'{}' failed with exit code {}", stage.name, code));
+        return std::nullopt;
     }
 
-    bool Run::hasNextStoppedReading(std::size_t index)
+    Interrupt Run::settle(Lock& lock, Interrupt press)
     {
-        auto const lock = std::scoped_lock { _state.mutex };
-        // Whoever has read everything ended because this stage did, and not the other way round, even if that
-        // was noticed first.
-        if (auto const& next = _state.endings[index + 1])
-            return !next->hasReadInput;
-        // It can have ended without its thread knowing yet. Whoever asks first gets the result.
-        auto& next = _state.programs[index + 1];
-        if (!next)
-            return false;
-        if (auto const ended = _services->processes.wait(next->process, platform::WaitFlag::NoHang); !ended)
-            return true;
-        else if (!ended->running)
-            next->result = *ended;
-        return next->result.has_value();
-    }
-
-    void Run::note(std::size_t index, Ending ending)
-    {
+        // A press right before the end is not known yet.
+        if (press == Interrupt::None)
+            press = takeInterrupt(lock);
+        auto const wasInterrupted = std::ranges::any_of(
+            _state->endings, [](std::optional<Ending> const& ending) { return ending->wasInterrupted; });
+        // The program can learn of it before endo does.
+        auto const deadline = std::chrono::steady_clock::now() + InterruptDelay;
+        while (wasInterrupted && press == Interrupt::None && std::chrono::steady_clock::now() < deadline)
         {
-            auto const lock = std::scoped_lock { _state.mutex };
-            ++_state.endedCount;
-            _state.endings[index] = std::move(ending);
+            _state->hasChanged.wait_for(lock, std::chrono::milliseconds { 5 });
+            press = takeInterrupt(lock);
         }
-        _state.hasChanged.notify_all();
+        // Programs that went on have dealt with it themselves. Built-in commands never do: one that was
+        // faster than Ctrl-C has not handled it.
+        auto const hasPrograms = !_programThreads.empty();
+        return press == Interrupt::Noted && !wasInterrupted && hasPrograms ? Interrupt::None : press;
     }
 
-    void Run::endStages(std::unique_lock<std::mutex>& lock)
+    Interrupt Run::takeInterrupt(Lock& lock)
     {
-        _state.stopCommands = true;
-        auto const haveAllEnded = [this] {
-            return _state.endedCount == _state.endings.size();
-        };
+        lock.unlock();
+        auto const result = _services->takeInterrupt();
+        lock.lock();
+        return result;
+    }
+
+    void Run::endStages(Lock& lock)
+    {
+        _state->stopCommands = true;
         // A program can start while this runs, so it is told again and again.
         auto const deadline = std::chrono::steady_clock::now() + Patience;
-        while (!haveAllEnded())
+        while (!_state->haveAllEnded())
         {
             auto const signal = std::chrono::steady_clock::now() < deadline ? TerminateSignal : KillSignal;
-            for (auto const& program: _state.programs)
+            for (auto const& program: _state->programs)
                 // If it has just ended, there is nothing left to do.
-                if (program && !program->result)
-                    std::ignore = _services->processes.sendSignal(program->process, signal);
-            _state.hasChanged.wait_for(lock, std::chrono::milliseconds { 100 }, haveAllEnded);
+                if (program)
+                    std::ignore = _services->processes.sendSignal(*program, signal);
+            for (auto& thread: _commandThreads)
+                wakeThread(thread);
+            _state->hasChanged.wait_for(lock, InterruptInterval);
+        }
+    }
+
+    void Run::endThreads(Lock& lock)
+    {
+        auto const isRunning = [this] {
+            return _state->runningStreams != 0 || std::ranges::any_of(_commands, [this](std::size_t index) {
+                       return !_state->endings[index];
+                   });
+        };
+        _state->stopCommands = true;
+        // Processes that a stage left behind can still hold the other ends of the pipes.
+        _state->stopStreams = true;
+        while (isRunning())
+        {
+            for (auto* const threads: { &_commandThreads, &_streamThreads })
+                for (auto& thread: *threads)
+                    wakeThread(thread);
+            _state->hasChanged.wait_for(lock, InterruptInterval);
         }
     }
 
     PipelineResult Run::result()
     {
-        if (_state.isTooLarge)
+        if (_state->isTooLarge)
             return TooLarge {};
-        for (auto& ending: _state.endings | std::views::reverse)
-            if (ending->hasFailed)
+        auto const* next = static_cast<Ending const*>(nullptr);
+        for (auto& ending: _state->endings | std::views::reverse)
+        {
+            if (ending->hasFailed && !(ending->needsReader && endedBefore(*next, *ending)))
                 return std::move(ending->error);
+            next = &*ending;
+        }
 
-        if (_state.hasCaptureFailed)
+        if (_state->hasCaptureFailed)
             return CommandError { .code = 1, .message = "cannot read the output" };
-        auto& output = _state.captured;
+        auto& output = _state->captured;
         if (auto const size = validUtf8Size(output); size != output.size())
             return CommandError { .code = 1,
                                   .message =

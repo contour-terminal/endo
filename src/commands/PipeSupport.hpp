@@ -10,7 +10,11 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
+#include <thread>
+
+#include <platform/Streams.hpp>
 
 namespace endo::commands
 {
@@ -42,10 +46,20 @@ class ClosedPipeGuard
     std::unique_ptr<Previous> _previous; ///< Null where nothing was changed.
 };
 
-/// Writes a text into a pipe until all of it is written, nobody reads any more, or there is no use in it.
-/// @param pipe The end to write to. It does not wait any more after this call, so it must not be shared.
+/// Writes a text, unless it has to stop while the other side does not read. On Windows it also needs
+/// wakeThread().
+/// @param output Where to write: a pipe, a file or a terminal.
 /// @param text The bytes to write.
-/// @param stop Whether to give up. Asked while the pipe is full.
-void feedPipe(core::platform::NativeHandle pipe, std::string_view text, std::function<bool()> const& stop);
+/// @param stop Whether to give up. Asked again and again.
+/// @return What platform::writeAll() returns, or nothing if it had to stop.
+[[nodiscard]] std::optional<platform::WriteResult> writeUnlessStopped(core::platform::NativeHandle output,
+                                                                      std::string_view text,
+                                                                      std::function<bool()> const& stop);
+
+/// Ends the read or write that a thread is waiting in, so that it asks whether to stop. Does nothing where
+/// nobody waits without asking. Has to be repeated until the thread has ended, since it may just be about to
+/// wait.
+/// @param thread A thread that was not joined yet.
+void wakeThread(std::thread& thread);
 
 } // namespace endo::commands

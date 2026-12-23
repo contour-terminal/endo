@@ -7,12 +7,14 @@
 
 #include <core/Environment.hpp>
 
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #if defined(_WIN32)
     #include <fcntl.h>
@@ -47,6 +49,12 @@ int main(int argc, char const* argv[])
     if (action == "variable")
     {
         std::cout << core::LiveEnvironment {}.get(value).value_or("(none)");
+        return 0;
+    }
+    if (action == "wait")
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds { toNumber(value) });
+        std::cout << "done\n";
         return 0;
     }
     if (action == "copy")

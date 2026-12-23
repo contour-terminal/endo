@@ -17,6 +17,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -32,6 +33,7 @@
 #include <commands/SystemText.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
 
 using namespace endo::commands;
@@ -134,6 +136,8 @@ std::string describe(PipelineResult const& result)
                 return std::format("{}: {}", value.code, value.message);
             else if constexpr (std::is_same_v<Value, TooLarge>)
                 return "too large";
+            else if constexpr (std::is_same_v<Value, Abandoned>)
+                return "abandoned";
             else
                 return "stopped";
         },
@@ -174,7 +178,7 @@ class Fixture
             .files = files,
             .workingDirectory = _workingDirectory,
             .environment = environment,
-            .processes = nativeProcesses(),
+            .processes = *processes,
             .processList = _processList,
             .system = endo::platform::nativeSystemInformation(),
             .highlighters = _highlighters,
@@ -190,7 +194,7 @@ class Fixture
             .standard = { .input = input, .output = output, .errors = errors },
             .closedPipeRule = closedPipeRule,
             .captureLimit = captureLimit,
-            .takeInterrupt = [] { return Interrupt::None; },
+            .takeInterrupt = takeInterrupt,
         };
         return describe(endo::commands::run(pipeline, services));
     }
@@ -212,6 +216,10 @@ class Fixture
     core::testing::ScopedTempDir directory { "endo_pipeline" };
     core::platform::NativeFileSystem files;
     core::platform::testing::TestProcessEnvironment environment;
+    endo::platform::ProcessManager* processes = &nativeProcesses();
+    std::function<Interrupt()> takeInterrupt = [] {
+        return Interrupt::None;
+    };
     ClosedPipeRule closedPipeRule = nativeClosedPipeRule();
     std::size_t captureLimit = 1'000'000;
     NativeHandle input;
@@ -232,6 +240,14 @@ class Fixture
     endo::platform::testing::MockProcessProvider _processList;
     core::tui::SyntaxHighlighterRegistry _highlighters;
 };
+
+/// Ctrl-C is pressed once, right before the runner asks for the n-th time.
+std::function<Interrupt()> pressAt(int question, Interrupt press = Interrupt::Noted)
+{
+    return [question, press, asked = 0]() mutable {
+        return ++asked == question ? press : Interrupt::None;
+    };
+}
 
 constexpr auto Windows = NativePathStyle == PathStyle::Windows;
 
@@ -446,4 +462,93 @@ TEST_CASE("commands.Pipeline.programThatDoesNotStart")
                         command("tee", { fixture.path("ran") }) })
           == std::format("126: cannot start '{}': exec failed", fixture.path("script")));
     CHECK(fixture.read("ran").empty());
+}
+
+TEST_CASE("commands.Pipeline.exitTimes")
+{
+    // On Windows, the times tell which of two programs ended first, whatever the order in which that is
+    // noticed.
+    using endo::platform::WaitResult;
+    for (auto const& [nextEnd, expected]:
+         { std::pair { 200, "3: 'P' failed with exit code 3" }, std::pair { 50, "ok: " } })
+    {
+        auto fixture = Fixture {};
+        auto manager = endo::platform::testing::MockProcessManager {};
+        manager.onSpawn([](auto const& config) {
+            return static_cast<core::platform::ProcessId>(config.arguments.front() == "first" ? 1 : 2);
+        });
+        manager.onWait([nextEnd](auto process, auto) {
+            return process == 1 ? WaitResult { .exitCode = 3, .exitTime = 100 }
+                                : WaitResult { .exitTime = static_cast<std::uint64_t>(nextEnd) };
+        });
+        fixture.processes = &manager;
+        fixture.closedPipeRule = ClosedPipeRule::Order;
+        CHECK(fixture.run({ program({ "first" }), program({ "second" }) }, OutputMode::Print) == expected);
+    }
+}
+
+TEST_CASE("commands.Pipeline.interrupt.commands")
+{
+    // Rule 1: this waits for input that never comes, and the other one for a program that does not read.
+    auto fixture = Fixture {};
+    auto const silent = endo::platform::createPipe();
+    REQUIRE(silent);
+    auto const previous = std::exchange(fixture.input, (*silent)->reader());
+    fixture.takeInterrupt = pressAt(3);
+    CHECK(fixture.run({ command("cat") }) == "stopped");
+    fixture.input = previous;
+
+    fixture.takeInterrupt = pressAt(3);
+    CHECK(fixture.run({ command("echo", { std::string(500'000, 'x') }), program({ "wait", "500" }) })
+          == "stopped");
+
+    // One that is faster than Ctrl-C has not handled it.
+    fixture.takeInterrupt = pressAt(1);
+    CHECK(fixture.run({ command("echo", { "x" }) }) == "stopped");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.programs")
+{
+    auto fixture = Fixture {};
+    // Rule 2, also if endo learns of it a little later than the program.
+    fixture.takeInterrupt = pressAt(5);
+    CHECK(fixture.run({ program({ "exit", "130" }), program({ "copy" }) }) == "stopped");
+    if (!Windows)
+    {
+        fixture.takeInterrupt = pressAt(5);
+        CHECK(fixture.run({ program({ "signal", "2" }) }) == "stopped");
+    }
+    fixture.takeInterrupt = pressAt(0);
+    CHECK(fixture.run({ program({ "exit", "130" }) }) == "130: 'P' failed with exit code 130");
+
+    // Rule 3: it goes on.
+    fixture.takeInterrupt = pressAt(2);
+    CHECK(fixture.run({ program({ "wait", "300" }) }) == "ok: done");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.processLeftBehind")
+{
+    if (Windows)
+        SKIP("there is no shell that starts it");
+    // Rule 4: the first press comes while the program runs, and is for that; the second one ends the waiting.
+    auto fixture = Fixture {};
+    fixture.takeInterrupt = [asked = 0]() mutable {
+        ++asked;
+        return asked == 2 || asked == 20 ? Interrupt::Noted : Interrupt::None;
+    };
+    REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
+    auto const start = std::chrono::steady_clock::now();
+    CHECK(fixture.run({ programNamed("sh", { "-c", "sleep 8 & sleep 0.3" }) }) == "stopped");
+    auto const duration = std::chrono::steady_clock::now() - start;
+    CHECK(duration > std::chrono::milliseconds { 500 });
+    CHECK(duration < std::chrono::seconds { 6 });
+}
+
+TEST_CASE("commands.Pipeline.interrupt.abandon")
+{
+    auto fixture = Fixture {};
+    fixture.takeInterrupt = pressAt(3, Interrupt::Abandon);
+    auto const start = std::chrono::steady_clock::now();
+    CHECK(fixture.run({ program({ "wait", "4000" }), command("cat") }) == "abandoned");
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 3 });
 }
