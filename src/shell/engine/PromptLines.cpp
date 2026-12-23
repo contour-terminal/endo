@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include <commands/SystemText.hpp>
 #include <frontend/prompt/Prompt.hpp>
 
 namespace endo::engine
@@ -186,7 +187,7 @@ void PromptLines::show(Outcome const& outcome)
 
 std::filesystem::path PromptLines::folder() const
 {
-    return _directory->currentDirectory();
+    return commands::currentDirectory(*_directory).value_or(std::filesystem::path {});
 }
 
 } // namespace endo::engine

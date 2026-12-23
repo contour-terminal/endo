@@ -121,10 +121,20 @@ struct Engine::State
         std::map<std::string, SetFunction, std::less<>> functions; ///< By the name of the property.
     };
 
+    /// A module that ran to its end. It does not run again, although leaving a directory config undoes what
+    /// it has done to the environment.
+    struct LoadedModule
+    {
+        std::string name;
+        std::vector<std::string> imports;             ///< The names of those that it imports itself.
+        std::map<std::string, std::string> variables; ///< Those that it has set, with their values.
+    };
+
     runtime::Host* host;                             ///< Never null.
     core::platform::ProcessEnvironment* environment; ///< Never null.
     runtime::Session session;                        ///< What runs the programs.
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
+    std::vector<LoadedModule> loadedModules;         ///< In the order they ran, so imported ones come first.
 
     /// See Engine::run(), without what is different for a directory config.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -134,6 +144,13 @@ struct Engine::State
     /// Compiles and runs the modules that are not loaded.
     /// @return Completed; or how the first one ended that did not run to its end.
     [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
+
+    /// @return All variables with their values.
+    [[nodiscard]] std::map<std::string, std::string> variables() const;
+
+    /// Sets the variables again that the modules of a tree have set, in the order the modules ran.
+    /// @param tree Imports the modules, directly or not.
+    void restoreVariables(typedtree::Tree const& tree);
 
     /// Notes what a directory config has changed.
     /// @param variablesBefore The names of the variables before it ran.
@@ -165,10 +182,40 @@ Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
     if (!order)
         return abandoned(order.error());
     for (auto const position: *order)
-        if (auto outcome = outcomeOf(session.run(std::move(compiled[position])));
-            outcome.kind != Kind::Completed)
+    {
+        auto& module = compiled[position];
+        auto loaded = LoadedModule { .name = module.name, .imports = module.imports, .variables = {} };
+        auto const before = variables();
+        if (auto outcome = outcomeOf(session.run(std::move(module))); outcome.kind != Kind::Completed)
             return outcome;
+        // Both are sorted, by name and then by value.
+        std::ranges::set_difference(
+            variables(), before, std::inserter(loaded.variables, loaded.variables.end()));
+        loadedModules.push_back(std::move(loaded));
+    }
     return {};
+}
+
+std::map<std::string, std::string> Engine::State::variables() const
+{
+    auto all = std::map<std::string, std::string> {};
+    for (auto& name: environment->keys())
+        if (auto value = environment->get(name))
+            all.emplace(std::move(name), *std::move(value));
+    return all;
+}
+
+void Engine::State::restoreVariables(typedtree::Tree const& tree)
+{
+    auto needed = tree.usedModules() | std::ranges::to<std::set<std::string>>();
+    // Whoever imports a module ran after it.
+    for (auto const& module: loadedModules | std::views::reverse)
+        if (needed.contains(module.name))
+            needed.insert_range(module.imports);
+    for (auto const& module: loadedModules)
+        if (needed.contains(module.name))
+            for (auto const& [name, value]: module.variables)
+                std::ignore = environment->setAndExport(name, value);
 }
 
 Outcome Engine::State::run(typedtree::Tree const& tree,
@@ -181,6 +228,8 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
         return abandoned(module.error().message);
     if (auto loaded = load(modules); loaded.kind != Kind::Completed)
         return loaded;
+    if (layer != frontend::Layer::Prompt)
+        restoreVariables(tree);
     auto const canStayOpen = module->session && !module->session->closedLater.empty();
     auto outcome = outcomeOf(session.run(*std::move(module)));
     outcome.counted = session.definitions().transform(
@@ -258,7 +307,8 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
         return Engine { std::make_unique<State>(State { .host = &surroundings.host,
                                                         .environment = &surroundings.services.environment,
                                                         .session = std::move(session),
-                                                        .layers = {} }) };
+                                                        .layers = {},
+                                                        .loadedModules = {} }) };
     });
 }
 

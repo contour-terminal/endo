@@ -3,6 +3,9 @@
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/TestSurroundings.hpp>
 
+#include <core/platform/Types.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <expected>
@@ -260,4 +263,34 @@ TEST_CASE("PromptLines.what_does_not_run")
     CHECK(messages.take() == Texts { "a mistake in 'incomplete'" });
     CHECK(fixture.run({ { printingLastExitCode("one") } }).exitCode == 0);
     CHECK(around.output.take() == "1\n");
+}
+
+TEST_CASE("PromptLines.without_a_working_directory")
+{
+    /// A directory that is deleted while it is the working directory.
+    class Deleted final: public core::platform::WorkingDirectory
+    {
+      public:
+        [[nodiscard]] std::expected<void, core::platform::PlatformError> changeDirectory(
+            std::filesystem::path const& /*path*/) override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::filesystem::path currentDirectory() const override
+        {
+            throw std::filesystem::filesystem_error {
+                "deleted", std::make_error_code(std::errc::no_such_file_or_directory)
+            };
+        }
+    };
+
+    auto fixture = Fixture {};
+    auto const deleted = Deleted {};
+    auto lines = PromptLines { fixture.engine, fixture.trees, deleted, fixture.messages };
+    fixture.trees.lines.insert_or_assign("line", FakeLine { .parts = { { printing("a", "a") } } });
+    CHECK(lines.runLine("line").exitCode == 0);
+    CHECK(fixture.around.output.take() == "a\n");
+    REQUIRE_FALSE(fixture.trees.folders.empty());
+    CHECK(fixture.trees.folders.front().empty());
 }

@@ -353,3 +353,87 @@ TEST_CASE("Engine.a_thousand_lines_leave_no_handles")
     }
     CHECK(completed == 1'000);
 }
+
+TEST_CASE("Engine.modules_that_do_not_complete")
+{
+    auto prompt = Prompt {};
+    auto lines = 0;
+    auto const import = [&](std::string const& module, Tree const& tree) {
+        return prompt.run(sessionTree({ .name = std::format("import-{}", ++lines),
+                                        .modules = std::format(R"((module "{}"))", module),
+                                        .statements = printText("imported") }),
+                          { &tree, 1 });
+    };
+
+    // It fails with an `Error`, which does not end the shell, and can be run again once it is corrected.
+    CHECK(import("Needy", moduleTree("Needy", R"((exitWith function 0 @2:3-2:9 (case "Error" 7 @2:3-2:9
+        (record ("code" "message") 6 @2:3-2:9 (int 5 1 @2:3-2:9) (string "missing" 2 @2:3-2:9)))))"))
+          == "failed 5 Needy.endo:2:3: missing");
+    CHECK(prompt.counted() == "could not run");
+    CHECK(import("Needy", moduleTree("Needy", printText("corrected"))) == "completed 0 ");
+    CHECK(prompt.around.output.take() == "corrected\nimported\n");
+    CHECK(prompt.around.errors.take().empty());
+
+    // The built-in `exit` does end it.
+    CHECK(import("Leaving",
+                 moduleTree("Leaving",
+                            R"((callDirect (builtin "exit") 0 @1:1-1:9 (typeArgs 0) (int 4 1 @1:1-1:9)))"))
+          == "exited 4 ");
+}
+
+TEST_CASE("Engine.errors_that_were_told")
+{
+    // What the program has written stands for its own error, but not for what the user makes of it.
+    auto prompt = Prompt {};
+    auto lines = 0;
+    auto const fail = [&](std::string_view message, std::string const& file) {
+        auto const statements = std::format(R"((match 0 @1:1-1:9
+      (command print 7 @1:1-1:9 (program @1:1-1:9 (string "endo-test-program" 2 @1:1-1:9)
+        (string "exit" 2 @1:1-1:9) (string "4" 2 @1:1-1:9)))
+      (arm (case "Ok" 7 @1:1-1:9 (bind 0 "" 0 @1:1-1:9)) (local 0 0 @1:1-1:9))
+      (arm (case "Error" 7 @1:1-1:9 (record ("message") 6 @1:1-1:9 (bind 1 "text" 2 @1:1-1:9)))
+        (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9
+          (record ("code" "message") 6 @1:1-1:9 (int 4 1 @1:1-1:9) {}))))))",
+                                            message);
+        return prompt.run(sessionTree({ .name = std::format("fail-{}", ++lines),
+                                        .file = file,
+                                        .uses = R"((builtin "concat" (type 24) (arity 2) (generics)))",
+                                        .statements = statements }));
+    };
+    constexpr auto Same = std::string_view { "(local 1 2 @1:1-1:9)" };
+    constexpr auto Own = std::string_view {
+        R"((callDirect (builtin "concat") 2 @1:1-1:9 (typeArgs) (string "backup failed: " 2 @1:1-1:9) (local 1 2 @1:1-1:9)))"
+    };
+    CHECK(fail(Same, "") == "failed 4 ");
+    CHECK(fail(Same, "init.endo") == "failed 4 ");
+    CHECK(fail(Own, "").starts_with("failed 4 backup failed: "));
+    CHECK(fail(Own, "init.endo").starts_with("failed 4 init.endo:1:1: backup failed: "));
+}
+
+TEST_CASE("Engine.variables_of_modules")
+{
+    auto prompt = Prompt {};
+    auto& variables = prompt.around.system.variables;
+    auto lines = 0;
+    // The front end gives out each module once.
+    auto const enter = [&](std::span<Tree const> modules) {
+        return prompt.run(sessionTree({ .name = std::format("config-{}", ++lines),
+                                        .modules = R"((module "Outer"))",
+                                        .statements = printText("config") }),
+                          modules,
+                          Config);
+    };
+    auto trees = std::vector<Tree> {};
+    trees.push_back(moduleTree("Outer", setVariable("SHARED", "outer"), R"((module "Inner"))"));
+    trees.push_back(moduleTree("Inner", setVariable("SHARED", "inner") + setVariable("INNER", "1")));
+    CHECK(enter(trees) == "completed 0 ");
+    CHECK(prompt.engine.leave(Config) == Outcome {});
+    CHECK_FALSE(variables.get("INNER"));
+
+    CHECK(enter({}) == "completed 0 ");
+    CHECK(variables.get("INNER") == "1");
+    CHECK(variables.get("SHARED") == "outer");
+    CHECK(prompt.engine.leave(Config) == Outcome {});
+    CHECK_FALSE(variables.get("INNER"));
+    CHECK_FALSE(variables.get("SHARED"));
+}

@@ -114,10 +114,11 @@ class Engine
     /// Compiles and runs a prompt command or a session file, and sets `$?`.
     ///
     /// If a directory config, so anything of another layer than Layer::Prompt, does not run to its end, it
-    /// leaves nothing behind: what it has opened is closed, its new variables are unset, and none of its
-    /// definitions counts.
+    /// leaves nothing open and nothing defined: what it has opened is closed, its new variables are unset,
+    /// and none of its definitions counts. Variables that it has changed or removed stay so.
     /// @param tree The tree, of kind session.
-    /// @param modules The modules it needs. Those that ran to their end before are not run again.
+    /// @param modules The modules it needs. Those that ran to their end before are not run again. A directory
+    ///                config gets the variables back that they had set, also if they are not given here.
     /// @param layer What its resources and variables belong to.
     /// @return How it ended; if a module did not run to its end, how that ended.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,

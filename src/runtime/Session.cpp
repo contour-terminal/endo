@@ -330,6 +330,7 @@ struct Session::State
     std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                            ///< By module number.
     std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
+    std::string runningFile; ///< The file of the module that was run last; empty for a typed line.
     std::string message; ///< Of the `Error` that left the statements of the last prompt command, if one did.
     std::map<std::string, OpenResources, std::less<>> open; ///< What closes what outlives a session, by name.
     bool isRunning = false;                                 ///< Whether a program is running.
@@ -642,6 +643,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { ready.error() };
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
+    runningFile = module.file;
     module.marks.shrink_to_fit();
     module.commands.shrink_to_fit();
     module.tables.shrink_to_fit();
@@ -662,7 +664,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { describeRefusal(*loaded, instance.error()) };
     }
     auto ending = enterProgram(instance->function(MainName).value(),
-                               module.session ? Messages::Kept : Messages::Printed);
+                               module.name.empty() ? Messages::Printed : Messages::Kept);
     if (module.session)
     {
         // Whatever ended the command, nothing can use them any more.
@@ -800,6 +802,31 @@ std::expected<Ending, std::string> Session::State::callKept(
     }
 }
 
+namespace
+{
+    /// Whether the text of an `Error` only repeats what a command has written already.
+    /// @param message The text, as the runtime module makes it: the place, if it is in a file, and the
+    /// message.
+    /// @param file The file; empty for a typed line.
+    /// @param spoken What the command has written; empty if nothing.
+    bool isTold(std::string_view message, std::string_view file, std::string_view spoken)
+    {
+        if (spoken.empty() || !message.ends_with(spoken))
+            return false;
+        auto place = message.substr(0, message.size() - spoken.size());
+        if (file.empty())
+            return place.empty();
+        // The file, a line and a column. Anything more is what the user has put in front.
+        constexpr auto End = std::string_view { ": " };
+        if (!place.starts_with(file) || !place.ends_with(End))
+            return false;
+        place.remove_prefix(file.size());
+        place.remove_suffix(std::min(place.size(), End.size()));
+        return std::ranges::count(place, ':') == 2
+               && place.find_first_not_of(":0123456789") == std::string_view::npos;
+    }
+} // namespace
+
 std::expected<Ending, std::string> Session::State::endingOf(
     std::tuple<int32_t, int32_t, int32_t> const& results)
 {
@@ -825,7 +852,7 @@ std::expected<Ending, std::string> Session::State::endingOf(
         }
         case EndingKind::Failed: {
             auto const& spoken = hostSide->spokenError;
-            auto const hasSpoken = !spoken.empty() && message.ends_with(spoken);
+            auto const hasSpoken = isTold(message, runningFile, spoken);
             return Failed { .code = first, .message = std::exchange(message, {}), .hasSpoken = hasSpoken };
         }
         case EndingKind::Exit: return Exited { .code = first };

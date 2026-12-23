@@ -196,7 +196,7 @@ inline typedtree::Tree sessionTree(SessionText const& text)
     (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (named "builtin" "Completion")) (11 (list 10))
     (12 (fun 2 11)) (13 (list 2)) (14 (fun 13 12)) (15 (fun 14 0)) (16 (fun 2 15)) (17 (fun 2 10))
     (18 (named "session:{}" "Door")) (19 (fun 18 0))
-    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)))
+    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)) (23 (fun 2 2)) (24 (fun 2 23)))
   (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2)) {}
     (builtin "println" (type 5) (arity 1) (generics ())) {} {})
   {}
@@ -211,6 +211,34 @@ inline typedtree::Tree sessionTree(SessionText const& text)
                               text.declarations,
                               text.cleanup,
                               text.statements));
+}
+
+/// Makes a tree of a module, whose types have the numbers of sessionTree() up to 9.
+/// @param imports The modules it imports, as `module` entries.
+inline typedtree::Tree moduleTree(std::string_view name,
+                                  std::string_view statements,
+                                  std::string_view imports = {})
+{
+    return treeOf(std::format(R"((tree 3 "{}.endo" module
+  (types (0 unit) (1 i64) (2 str) (3 bool) (4 (var 0)) (5 (fun 4 0)) (6 (named "builtin" "Error"))
+    (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (fun 1 4)))
+  (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2))
+    (builtin "Env.set" (type 9) (arity 2) (generics))
+    (builtin "exit" (type 10) (arity 1) (generics ()))
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (main (notChecked) (cleanup) {})))",
+                              name,
+                              imports,
+                              statements));
+}
+
+/// A statement that sets a variable; the tree must use `Env.set`.
+inline std::string setVariable(std::string_view name, std::string_view value)
+{
+    return std::format(R"((callDirect (builtin "Env.set") 0 @1:1-1:9 (typeArgs)
+    (string "{}" 2 @1:1-1:9) (string "{}" 2 @1:1-1:9)))",
+                       name,
+                       value);
 }
 
 /// A statement that prints a text.

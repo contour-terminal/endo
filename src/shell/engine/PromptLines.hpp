@@ -178,6 +178,7 @@ class PromptLines
     Result run(InputTrees& input, std::string_view source, Ending ending);
     void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
     void show(Outcome const& outcome);
+    /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
     [[nodiscard]] std::filesystem::path folder() const;
 
     Engine* _engine;                                    ///< Never null.

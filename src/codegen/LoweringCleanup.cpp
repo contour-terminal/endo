@@ -282,8 +282,10 @@ void Exits::leaveFunction(Representation const& representation)
 void Exits::leaveMain()
 {
     jumpTo({ .number = FunctionTarget, .scopes = 0, .jump = [this] {
-                callRuntime(_lowering,
-                            _lowering.module().tree().sessionName().empty() ? "leave_main" : "leave_session");
+                // Only a script ends its process with that. A module is loaded by a script or by a shell, and
+                // that decides.
+                auto const isScript = _lowering.module().tree().moduleName().empty();
+                callRuntime(_lowering, isScript ? "leave_main" : "leave_loaded");
                 _lowering.code().emit(Unreachable);
             } });
 }
