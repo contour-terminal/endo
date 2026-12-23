@@ -162,7 +162,8 @@ class ProcessManager
     /// @param path Path to the file
     /// @param flags Open flags (O_RDONLY, O_WRONLY, etc.)
     /// @param mode File mode for creation (default 0644)
-    /// @return File descriptor/handle on success, or an error
+    /// @return File descriptor/handle on success, or an error: FileNotFound, PermissionDenied, or IoError for
+    ///         every other reason
     [[nodiscard]] virtual std::expected<core::platform::NativeHandle, core::platform::PlatformError> openFile(
         std::filesystem::path const& path, int flags, int mode = 0644) = 0;
 

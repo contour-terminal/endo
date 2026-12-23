@@ -70,6 +70,19 @@ namespace
         return block;
     }
 
+    /// Why the system could not open a file, as far as there is an error for it.
+    core::platform::PlatformError openErrorOf(DWORD reason)
+    {
+        using enum core::platform::PlatformError;
+        switch (reason)
+        {
+            case ERROR_FILE_NOT_FOUND:
+            case ERROR_PATH_NOT_FOUND: return FileNotFound;
+            case ERROR_ACCESS_DENIED: return PermissionDenied;
+            default: return IoError;
+        }
+    }
+
     /// What a process ended with.
     WaitResult resultOf(HANDLE process)
     {
@@ -335,7 +348,7 @@ std::expected<core::platform::NativeHandle, core::platform::PlatformError> Windo
                                     nullptr);
 
     if (handle == INVALID_HANDLE_VALUE)
-        return std::unexpected(core::platform::PlatformError::IoError);
+        return std::unexpected(openErrorOf(GetLastError()));
 
     if (flags & O_APPEND)
         SetFilePointer(handle, 0, nullptr, FILE_END);

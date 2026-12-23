@@ -95,6 +95,18 @@ namespace
         }
     }
 
+    /// Why the system could not open a file, as far as there is an error for it.
+    PlatformError openErrorOf(int reason)
+    {
+        switch (reason)
+        {
+            case ENOENT: return PlatformError::FileNotFound;
+            case EACCES:
+            case EPERM: return PlatformError::PermissionDenied;
+            default: return PlatformError::IoError;
+        }
+    }
+
     /// Makes @p source the descriptor @p target of this process, if it is one.
     void redirect(core::platform::NativeHandle source, core::platform::NativeHandle target)
     {
@@ -371,7 +383,7 @@ std::expected<core::platform::NativeHandle, core::platform::PlatformError> Posix
 {
     core::platform::NativeHandle const fd = open(path.c_str(), flags, mode);
     if (fd == core::platform::InvalidHandle)
-        return std::unexpected(core::platform::PlatformError::IoError);
+        return std::unexpected(openErrorOf(errno));
     return fd;
 }
 

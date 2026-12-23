@@ -177,6 +177,21 @@ TEST_CASE("PosixProcessManager.spawn_redirects_errors_to_the_old_output", "[plat
     CHECK(contentOf(directory / "old") == "errors\n");
 }
 
+TEST_CASE("PosixProcessManager.openFile_says_why", "[platform]")
+{
+    using core::platform::PlatformError;
+
+    auto const directory = core::testing::ScopedTempDir { "endo_open" };
+    auto& manager = PosixProcessManager::instance();
+    CHECK(manager.openFile(directory / "missing", O_RDONLY).error() == PlatformError::FileNotFound);
+    CHECK(manager.openFile(directory.path(), O_WRONLY).error() == PlatformError::IoError);
+    if (geteuid() == 0)
+        SKIP("nothing is forbidden for root");
+    std::ofstream { directory / "secret" } << "x";
+    std::filesystem::permissions(directory / "secret", std::filesystem::perms::none);
+    CHECK(manager.openFile(directory / "secret", O_RDONLY).error() == PlatformError::PermissionDenied);
+}
+
 #else
 
 namespace
