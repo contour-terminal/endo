@@ -50,6 +50,7 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/command_in_function.endo",
     "errors/command_without_ampersand.endo",
     "errors/import_script.endo",
+    "errors/let_and_without_rec.endo",
     "errors/minus_without_spaces.endo",
     "errors/misplaced_open.endo",
     "errors/opened_name_before_definition.endo",
@@ -115,6 +116,10 @@ constexpr auto Text = std::string_view { "let trim x = x\n"
         TestModule { .name = "V", .source = "let tryPort x = x\nlet length x = x\n" },
         TestModule { .name = "W", .source = "let private tryPort x = x\n" },
         TestModule { .name = "Both", .source = "type Port = i64 where self > 0\nlet tryPort x = x\n" },
+        TestModule { .name = "Line", .source = "let line x = x\nlet pair x = x\nlet length x = x\n" },
+        TestModule { .name = "Rec", .source = "type Port = { a: i64 }\n" },
+        TestModule { .name = "Secret",
+                     .source = "let x = 1\nlet private secret = 3\ntype T = i64 where self > 0\n" },
         TestModule { .name = "Tools", .source = "let t = 1\nmodule Make =\n    let m = 1\n" },
         TestModule { .name = "Tools.Text.Deep", .source = "let d = 1" },
         TestModule { .name = "G",
@@ -522,6 +527,17 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
         { "import E\nopen E\nlet Dot = Dot", "3:5 top 0, 3:11 import E:Dot" },
         { "import E\nopen E\nlet f () =\n    let Dot = Dot\n    Dot",
           "3:5 top 0, 4:9 local 0, 4:15 import E:Dot, 5:5 local 0" },
+        // That there is one more definition further down does not matter.
+        { "import Line\nopen Line\nlet line = line 1\nlet line = line + 1",
+          "3:5 top 0, 3:12 import Line:line, 4:5 top 1, 4:12 top 0" },
+        { "import Line\nopen Line\nlet f () =\n    let line = line 1\n    let line = line + 1\n    line",
+          "3:5 top 0, 4:9 local 0, 4:16 import Line:line, 5:9 local 1, 5:16 local 0, 6:5 local 1" },
+        // A name inside a definition hides that of its partner.
+        { "let f x =\n    let g = x\n    g\nand g x = x",
+          "1:5 top 0, 1:7 local 0, 2:9 local 1, 2:13 local 0, 3:5 local 1, 4:5 top 1, 4:7 local 0, "
+          "4:11 local 0" },
+        { "let f g = g\nand g x = x",
+          "1:5 top 0, 1:7 local 0, 1:11 local 0, 2:5 top 1, 2:7 local 0, 2:11 local 0" },
         // What the file defines above the place counts, whatever is further down.
         { "let Dot = 1\nmodule M =\n    let a = Dot\n    let Dot = 2",
           "1:5 top 0, 3:9 top 1, 3:13 top 0, 4:9 top 2" },
@@ -592,9 +608,6 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
           "4:5 top 0, 4:9 import E:Tools.helper, 5:5 top 1, 5:9 import Tools.Text:u" },
         { "import Tools.Text\nmodule Tools =\n    let own = 1\nlet x = Tools.own\nlet y = Tools.Text.u",
           "3:9 top 0, 4:5 top 1, 4:9 top 0, 5:5 top 2, 5:9 import Tools.Text:u" },
-        { "import Tools.Text\nmodule Tools =\n    module Text =\n        let own = 1\n    let x = "
-          "Text.own\nlet y = Tools.Text.own\nlet z = Tools.Text.u",
-          "4:13 top 0, 5:9 top 1, 5:13 top 0, 6:5 top 2, 6:9 top 0, 7:5 top 3, 7:9 import Tools.Text:u" },
         { "import Tools.Text.Deep\nmodule Tools =\n    module Text =\n        let own = 1\nlet x = "
           "Tools.Text.own\nlet y = Tools.Text.Deep.d",
           "4:13 top 0, 5:5 top 1, 5:9 top 0, 6:5 top 2, 6:9 import Tools.Text.Deep:d" },
@@ -627,6 +640,11 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
         { "import Broken\nimport D\nopen Broken\nopen D\nlet x = In.gone", "" },
         { "import V\nimport E\nopen V\nopen E\nlet x = tryPort 1",
           "5:9 'tryPort' is in more than one opened module -> write V.tryPort or E.tryPort\n" },
+        // The function of a type is as unclear as the type.
+        { "import E\nimport Rec\nopen E\nopen Rec\nlet x = tryPort 1",
+          "5:9 'Port' is in more than one opened module -> write E.tryPort\n" },
+        { "import E\nimport Rec\nopen E\nopen Rec\nlet x = Port 1",
+          "5:9 'Port' is in more than one opened module -> write E.Port or Rec.Port\n" },
         { "import R\nimport S\nopen R\nopen S\nlet x = Option.map",
           "5:9 'Option' is in more than one opened module -> write R.Option or S.Option\n" },
         // An inline module and a file of the same name that both define it.
@@ -641,7 +659,7 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
         { "import G\nimport G.B\nopen G.B\nlet y = x",
           "4:9 'x' is defined in G.endo and in G/B.endo -> rename one of them\n" },
         { "import G.B\nmodule G =\n    module B =\n        let x = 1\nlet y = G.B.x",
-          "5:9 'x' is defined in this file and in G/B.endo -> rename one of them\n" },
+          "3:12 the module 'G.B' has the name of the imported file G/B.endo -> write another name\n" },
         { "import G\nimport G.B\nopen G.B.C\nlet y = c",
           "3:6 'C' is defined in G.endo and in G/B.endo -> rename one of them\n" },
         // The file E/Tools.endo cannot be loaded, so it could have the name.
@@ -650,6 +668,51 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
         // A misplaced 'open' is the only error, whichever of the two has the name.
         { "import G\nimport G.B\nlet f () =\n    open G.B\n    i + j",
           "4:5 'open' cannot be used here -> move it to the top level of the file\n" },
+        // The other definitions of a 'let' without 'rec', whatever else has the name.
+        { "import Line\nopen Line\nlet f x = pair x\nand pair x = x",
+          "3:11 'pair' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n" },
+        { "import Line\nopen Line\nlet h () =\n    let f x = pair x\n    and pair x = x\n    f 1",
+          "4:15 'pair' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n" },
+        { "let f x = length x\nand length x = 1",
+          "1:11 'length' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n" },
+        { "let g x = x\nlet f x = g x\nand g x = f x",
+          "2:11 'g' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n3:11 'f' cannot be used in the 'let' that defines it -> to let the functions use "
+          "each other, write let rec\n" },
+        { "let h g =\n    let f x = g x\n    and g x = x\n    f 1",
+          "2:15 'g' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n" },
+        { "import Line\nopen Line\nlet f x =\n    let pair = pair x\n    pair\nand pair x = x",
+          "4:16 'pair' cannot be used in the 'let' that defines it -> to let the functions use each other, "
+          "write let rec\n" },
+        // A definition inside another one of the same name is one further down.
+        { "import Line\nopen Line\nlet line x =\n    let a = line x\n    let line = a\n    line",
+          "4:13 'line' is defined further down -> move its definition above this line\n" },
+        { "import Line\nopen Line\nlet f () =\n    let g () =\n        let line = 1\n        line\n"
+          "    let a = line g\n    let line = 3\n    a",
+          "7:13 'line' is defined further down -> move its definition above this line\n" },
+        { "import Line\nopen Line\nlet f () =\n    let g () =\n        let line = line 1\n        line\n"
+          "    let line = 3\n    g",
+          "5:20 'line' is defined further down -> move its definition above this line\n" },
+        { "import Line\nopen Line\nlet f () =\n    let a = let line = line 1 in line\n    let line = 3\n    "
+          "a",
+          "4:24 'line' is defined further down -> move its definition above this line\n" },
+        { "import Line\nopen Line\nmodule M =\n    let line = line 1\nlet line = 2",
+          "4:16 'line' is defined further down -> move its definition above this line\n" },
+        // A module with the name of an imported file is the only error, whatever is used of either.
+        { "import Secret\nmodule Secret =\n    let b = secret\nlet a = Secret.x\nlet c = Secret.b",
+          "2:8 the module 'Secret' has the name of the imported file Secret.endo -> write another name\n" },
+        { "import Secret\nlet a = Secret.x\nopen Secret\nmodule Secret =\n    let x = 1\nlet b = Secret.x",
+          "4:8 the module 'Secret' has the name of the imported file Secret.endo -> write another name\n" },
+        { "module Secret =\n    type T = i64 where self > 0\nimport Secret\nlet f (x: Secret.T) = 1",
+          "1:8 the module 'Secret' has the name of the imported file Secret.endo -> write another name\n" },
+        { "import G\nimport G.B\nmodule G =\n    module B =\n        let x = 1\nlet y = G.B.x",
+          "3:8 the module 'G' has the name of the imported file G.endo -> write another name\n" },
+        { "import Gone\nmodule Gone =\n    let x = 1",
+          "2:8 the module 'Gone' has the name of the imported file Gone.endo -> write another name\n" },
         // What the file or the block defines further down hides what is opened.
         { "import E\nopen E\nlet f () = Dot\nlet Dot = 3",
           "3:12 'Dot' is defined further down -> move its definition above this line\n" },

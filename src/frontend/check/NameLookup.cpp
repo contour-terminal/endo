@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -69,10 +70,11 @@ namespace
         return { .result = LookupResult::Found, .entry = *first };
     }
 
-    /// @return Whether a meaning is the function `tryPort` of a type.
-    [[nodiscard]] bool isTryFunction(NameEntry const& entry)
+    /// @param function The function `tryPort` of a type.
+    /// @return Whether it is that of this type.
+    [[nodiscard]] bool isOfType(NameEntry const& function, NameEntry const& type)
     {
-        return entry.kind == NameKind::Value && entry.target && std::holds_alternative<TryRef>(*entry.target);
+        return type.target == Target { std::get<TryRef>(*function.target).type };
     }
 
     /// Looks for the meanings of the first part of a name.
@@ -128,7 +130,7 @@ namespace
     }
 } // namespace
 
-NameLookup::NameLookup(NameTable const& builtins, NameTable& file, NameCounts const& laterLocals):
+NameLookup::NameLookup(NameTable const& builtins, NameTable& file, std::deque<NameCounts> const& laterLocals):
     _builtins { builtins }, _laterLocals { laterLocals }
 {
     enter(file);
@@ -192,19 +194,21 @@ std::vector<NameLookup::Place> NameLookup::places() const
 /// @return Whether a value of that name is defined further down, in the file or in a block around the place.
 bool NameLookup::isDefinedLater(std::string_view name) const
 {
-    return _laterLocals.contains(name) || std::ranges::any_of(_frames, [&](Frame const& frame) {
-               return frame.own->later().contains(name);
-           });
+    auto const isIn = [&](NameCounts const& later) {
+        return later.contains(name);
+    };
+    return std::ranges::any_of(_laterLocals, isIn)
+           || std::ranges::any_of(
+               _frames, isIn, [](Frame const& frame) -> NameCounts const& { return frame.own->later(); });
 }
 
 /// @param function The function `tryPort` of a type.
-/// @return Whether another type `Port` hides that one, so that its function is hidden too.
-bool NameLookup::isTypeHidden(NameEntry const& function) const
+/// @return What `Port` finds.
+Lookup NameLookup::findTypeOf(NameEntry const& function) const
 {
     auto const& type = std::get<TryRef>(*function.target).type;
     auto const name = std::string_view { type.name }.substr(type.name.rfind('.') + 1);
-    auto const found = findFirst(std::array { name }, Types);
-    return found.result == LookupResult::Found && found.entry->target != Target { type };
+    return findFirst(std::array { name }, Types);
 }
 
 /// @return Why there is no meaning of a name that no place defines.
@@ -236,7 +240,10 @@ Lookup NameLookup::findFirst(std::span<std::string_view const> parts, std::span<
         std::erase_if(entries, [&](NameEntry const* entry) {
             if (entry->kind == NameKind::Type)
                 return isValue && !isDotted && !isCallable(entry->form);
-            return isTryFunction(*entry) && isTypeHidden(*entry);
+            if (!isTryFunction(*entry))
+                return false;
+            auto const type = findTypeOf(*entry);
+            return type.result == LookupResult::Found && !isOfType(*entry, *type.entry);
         });
         auto const isLost = [&](NameTable const* table) {
             return isLostIn(*table, name) || (place.kind == PlaceKind::Own && table->isUnknown());
@@ -248,7 +255,16 @@ Lookup NameLookup::findFirst(std::span<std::string_view const> parts, std::span<
             return { .result = LookupResult::Later };
         if (isAnyLost)
             return { .result = LookupResult::Lost };
-        return isDotted ? findMember(entries, place.audience, parts, kinds) : selected(entries, kinds);
+        auto const found =
+            isDotted ? findMember(entries, place.audience, parts, kinds) : selected(entries, kinds);
+        if (found.result != LookupResult::Found || !isTryFunction(*found.entry))
+            return found;
+        auto const type = findTypeOf(*found.entry);
+        if (type.result != LookupResult::Ambiguous)
+            return found;
+        return { .result = LookupResult::Ambiguous,
+                 .entry = found.entry,
+                 .other = isOfType(*found.entry, *type.entry) ? type.other : type.entry };
     }
     return explainMissing(name, isDotted ? wanted : kinds);
 }
