@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -50,10 +52,21 @@ struct TypedFile
     /// Where each command stands, at the node of the CommandExpr. A Statement has the type unit, but what
     /// runs is a result<unit, Error> whose `Error` leaves the function, `try` or file.
     std::unordered_map<syntax::NodeId, CommandPlace> commands;
+    /// What the types that the file declares are made of, by their names; `Inner.T` for one of an inline
+    /// module. A type whose declaration has an error can be missing.
+    std::map<std::string, TypeParts, std::less<>> declared;
     /// The types of what other files can use, by the names in ResolvedFile::bindings. A name is not there if
     /// its definition has an error.
     std::unordered_map<std::string, Scheme> exports;
 };
+
+/// @param file A file with its types.
+/// @param name Its name, see ImportedModule::name.
+/// @param imported The modules that it imports.
+/// @return What other files can know about it.
+[[nodiscard]] ModuleInterface interfaceOf(TypedFile const& file,
+                                          std::string name,
+                                          ModuleExports const& imported);
 
 /// Finds out the types in a file, and reports what does not fit.
 /// @param file The file.

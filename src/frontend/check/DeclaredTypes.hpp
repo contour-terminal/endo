@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -32,11 +33,12 @@ enum class TypeOrigin : uint8_t
 {
     BuiltIn, ///< A type of the catalogue.
     Program, ///< One that the file declares or imports.
+    Reached, ///< One of a module that only other modules import. A value can have it, but not name it.
 };
 
-/// The type parameters of a type: null for a type variable, and the type of its values for a value parameter
-/// such as `'n: bigint`.
-using TypeParameters = std::vector<syntax::TypeExpr const*>;
+/// The type parameters of a type: nothing for a type variable, and the type of its values for a value
+/// parameter such as `'n: bigint`.
+using TypeParameters = std::vector<std::optional<TermId>>;
 
 /// A record type.
 struct DeclaredRecord
@@ -91,7 +93,7 @@ enum class FieldMatch : uint8_t
 class DeclaredTypes
 {
   public:
-    /// Adds the name of a type, so that others can mention it.
+    /// Adds the name of a type, so that others can mention it. A second call replaces the parameters.
     /// @param parameters Its type parameters.
     void addName(TypeName const& name, TypeParameters parameters);
 
@@ -112,6 +114,15 @@ class DeclaredTypes
 
     /// @return The type with a condition that has a name, or null if there is none.
     [[nodiscard]] DeclaredAlias const* findAlias(TypeName const& name) const;
+
+    /// @return All records, by their names.
+    [[nodiscard]] auto const& records() const noexcept { return _records; }
+
+    /// @return All unions, by their names.
+    [[nodiscard]] auto const& unions() const noexcept { return _unions; }
+
+    /// @return All types with a condition, by their names.
+    [[nodiscard]] auto const& aliases() const noexcept { return _aliases; }
 
     /// @return Whether there is any type with a condition.
     [[nodiscard]] bool hasAliases() const noexcept { return !_aliases.empty(); }

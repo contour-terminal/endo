@@ -19,7 +19,7 @@
 #include <frontend/check/BuiltinSchemes.hpp>
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/DeclaredTypes.hpp>
-#include <frontend/check/NotSupported.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/TypeAliases.hpp>
 #include <frontend/check/TypeErrors.hpp>
@@ -56,17 +56,20 @@ struct InferredTypes
 /// InferrerStatement.cpp statements, InferrerExpr.cpp expressions, InferrerBranch.cpp what has several
 /// branches, InferrerOperator.cpp operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp
 /// records and fields, InferrerUnion.cpp unions and types with a condition, InferrerExit.cpp what can fail,
+/// InferrerImport.cpp what other files define,
 /// InferrerSequence.cpp what runs later or gives several values, and InferrerCommand.cpp commands.
 class Inferrer
 {
   public:
     /// @param file The file.
     /// @param catalogue The built-in names.
+    /// @param imported The modules that the file imports; must outlive this object.
     /// @param declared Receives the types with a name.
     /// @param unifier Receives the types.
     /// @param errors Receives the errors.
     Inferrer(ResolvedFile const& file,
              Catalogue const& catalogue,
+             ModuleExports const& imported,
              DeclaredTypes& declared,
              Unifier& unifier,
              TypeErrors& errors);
@@ -109,8 +112,8 @@ class Inferrer
     /// Gives an expression the type of what its name refers to.
     void use(syntax::Expr const& expr, TermId expected);
     /// @return The type of what a target refers to; null after an error, which has been reported.
-    [[nodiscard]] InferredScheme const* schemeOf(syntax::Expr const& expr, Target const& target);
-    [[nodiscard]] InferredScheme const* schemeOfType(syntax::Expr const& expr, TypeRef const& type);
+    [[nodiscard]] InferredScheme const* schemeOf(Target const& target);
+    [[nodiscard]] InferredScheme const* schemeOfType(TypeRef const& type);
 
     // }}}
     // {{{ Helpers
@@ -131,7 +134,6 @@ class Inferrer
     [[nodiscard]] bool reportMissingConversion(syntax::Expr const& expr, TermId expected, TermId actual);
     /// Marks an expression as wrong, after an error.
     void giveUp(syntax::Expr const& expr, TermId expected);
-    void notSupported(SourceRange range, std::string_view what);
     /// Adds a limit to the type of an expression, or reports that it does not meet it.
     void limit(syntax::Expr const& expr, TermId type, TypeLimit limit);
 
@@ -227,6 +229,13 @@ class Inferrer
     /// Finds out what the types with a name are made of, before anything else is looked at.
     void declareTypes();
     void declareBuiltinRecords();
+    /// Declares the types of the modules that the file imports, and of those that they import.
+    void declareImports();
+    void declareImported(ModuleInterface const& module, TypeOrigin origin);
+    /// @return A type of another file, or a function that fits everywhere if it has an error there.
+    [[nodiscard]] InferredScheme importPart(std::optional<Scheme> const& type);
+    /// Defines the functions and values of other files that the file uses.
+    void defineImports();
     void declareRecord(syntax::TypeDecl const& type, syntax::RecordDecl const& record, TypeName const& name);
     /// Reads a part of a type.
     /// @param self The type.
@@ -340,7 +349,7 @@ class Inferrer
     /// Checks a value that is an argument of a type.
     /// @param argument The value.
     /// @param type The type that it must have.
-    void checkValueArgument(syntax::TypeExpr const& argument, syntax::TypeExpr const& type);
+    void checkValueArgument(syntax::TypeExpr const& argument, TermId type);
 
     // }}}
     // {{{ Statements
@@ -601,6 +610,7 @@ class Inferrer
 
     ResolvedFile const& _file;
     Catalogue const& _catalogue;
+    ModuleExports const& _imported;
     DeclaredTypes& _declared;
     Unifier& _unifier;
     TypeErrors& _errors;
@@ -611,6 +621,7 @@ class Inferrer
     uint32_t _level = 0;                              ///< How deep the current definition or statement is.
     Locals _locals;                                   ///< Those of the current function or `main`.
     std::vector<std::optional<Definition>> _topLevel; ///< By BindingId.
+    std::map<ImportRef, Definition> _importedValues;  ///< What the file uses of other files.
     std::vector<OpenUse> _openUses;
     /// The functions at the top level that are defined so far, the last one of each name.
     std::map<std::string, typedtree::BindingId, std::less<>> _functionsByName;

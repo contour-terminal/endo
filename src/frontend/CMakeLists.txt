@@ -31,6 +31,7 @@ add_library(endo-frontend STATIC
     check/InferrerDefinition.cpp
     check/InferrerExit.cpp
     check/InferrerExpr.cpp
+    check/InferrerImport.cpp
     check/InferrerOperator.cpp
     check/InferrerPattern.cpp
     check/InferrerProperty.cpp
@@ -52,7 +53,6 @@ add_library(endo-frontend STATIC
     check/NameReporter.cpp
     check/NameTable.hpp
     check/NameTable.cpp
-    check/NotSupported.hpp
     check/NumberText.hpp
     check/NumberText.cpp
     check/RepeatedNames.hpp
@@ -131,6 +131,7 @@ if(ENDO_TESTING)
         check/InferenceAlias_test.cpp
         check/InferenceCommand_test.cpp
         check/InferenceExit_test.cpp
+        check/InferenceModule_test.cpp
         check/InferenceProperty_test.cpp
         check/InferenceSound_test.cpp
         check/InferenceRecord_test.cpp

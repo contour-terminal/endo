@@ -68,6 +68,16 @@ namespace
         return isFunction ? DefinitionKind::Function : DefinitionKind::Value;
     }
 
+    /// @return The number of parameters in front of `...rest`; nothing if there is no such parameter.
+    [[nodiscard]] std::optional<uint32_t> fixedArgumentsOf(syntax::Binding const& binding)
+    {
+        auto const rest =
+            std::ranges::find(binding.parameters, syntax::ParameterKind::Variadic, &syntax::Parameter::kind);
+        if (rest == binding.parameters.end())
+            return std::nullopt;
+        return static_cast<uint32_t>(rest - binding.parameters.begin());
+    }
+
     /// Finds the names of a file. The statements are visited in order, one after the other; only what is
     /// nested in the syntax tree leads to nested calls.
     class Resolver
@@ -320,6 +330,7 @@ namespace
             bindPattern(*binding.target, [&](std::string_view name, syntax::NodeId node) {
                 auto const target = addBinding(
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
+                _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -1090,7 +1101,9 @@ namespace
 
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
-    auto interface = ModuleInterface { .name = std::move(name), .values = {}, .types = {}, .lostNames = {} };
+    auto interface = ModuleInterface {
+        .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
+    };
     for (auto const& binding: file.bindings)
     {
         // A module defines each name once, so a second binding is the other half of a property.
@@ -1098,7 +1111,9 @@ ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
         interface.values.insert_or_assign(
             binding.name,
             ModuleValue { .visibility = binding.visibility,
-                          .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite });
+                          .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
+                          .fixedArguments = binding.fixedArguments,
+                          .type = {} });
     }
     addTypesTo(file.file.statements, interface);
     return interface;

@@ -28,6 +28,17 @@ inline constexpr auto TypeLimitCount = std::size_t { 5 };
 /// @return Its name, as it is written in Natives.endoi and in messages.
 [[nodiscard]] std::string_view toString(TypeLimit limit) noexcept;
 
+/// The name of a type that a file or the catalogue declares.
+struct TypeName
+{
+    std::string module; ///< As in typedtree::NamedType.
+    std::string name;   ///< The name in there.
+    auto operator<=>(TypeName const&) const = default;
+};
+
+/// @return The name of a type as messages write it: with its module, if that is another one.
+[[nodiscard]] std::string toString(TypeName const& name);
+
 /// The type of a function or value, which can have variables. It has its own table of types, so it can be
 /// copied into the one of any file.
 struct Scheme

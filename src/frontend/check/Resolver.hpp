@@ -34,6 +34,8 @@ struct ResolvedBinding
     /// The number of locals of a function; more can be numbered from there on. A value has none of its own,
     /// those in its definition belong to `main`.
     uint32_t localCount = 0;
+    /// The number of parameters in front of `...rest`; nothing if there is no such parameter.
+    std::optional<uint32_t> fixedArguments;
 };
 
 /// A file with what its names refer to.

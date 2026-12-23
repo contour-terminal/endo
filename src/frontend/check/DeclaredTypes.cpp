@@ -21,7 +21,7 @@ DeclaredCase const* DeclaredUnion::find(std::string_view caseName) const
 
 void DeclaredTypes::addName(TypeName const& name, TypeParameters parameters)
 {
-    _parameters.emplace(name, std::move(parameters));
+    _parameters.insert_or_assign(name, std::move(parameters));
 }
 
 TypeParameters const* DeclaredTypes::parametersOf(TypeName const& name) const

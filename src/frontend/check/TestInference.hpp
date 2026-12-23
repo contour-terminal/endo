@@ -26,21 +26,52 @@ struct Inferred
 };
 
 /// Parses, resolves and infers a source.
-[[nodiscard]] inline Inferred inferred(std::string_view source)
+/// @param source The source.
+/// @param imported The modules that it imports.
+/// @param kind What kind of file it is.
+[[nodiscard]] inline Inferred inferredWith(std::string_view source,
+                                           ModuleExports const& imported,
+                                           typedtree::FileKind kind = typedtree::FileKind::Script)
 {
-    auto names = resolved(source);
+    auto names = resolvedWith(source, imported, kind);
     auto diagnostics = Diagnostics { "t.endo" };
-    auto file = infer(std::move(names.file), Catalogue::builtIn(), {}, diagnostics);
+    auto file = infer(std::move(names.file), Catalogue::builtIn(), imported, diagnostics);
     auto const types = diagnostics.all();
     auto all = std::move(names.diagnostics);
     all.insert(all.end(), types.begin(), types.end());
     return { .file = std::move(file), .diagnostics = std::move(all) };
 }
 
-/// @return The type of the last function or value of a source, or the messages if there are any.
-[[nodiscard]] inline std::string lastType(std::string_view source)
+/// @param modules Modules; each one can import those in front of it.
+/// @return What other files can know about them.
+[[nodiscard]] inline ModuleExports exportsOf(std::vector<TestModule> const& modules)
 {
-    auto const result = inferred(source);
+    auto exports = ModuleExports {};
+    for (auto const& module: modules)
+    {
+        auto known = ModuleExports {};
+        for (auto const& [name, interface]: exports)
+            if (module.source.contains(std::format("import {}\n", name)))
+                known.emplace(name, interface);
+        auto const result = inferredWith(module.source, known, typedtree::FileKind::Module);
+        exports.emplace(
+            module.name,
+            std::make_shared<ModuleInterface>(interfaceOf(result.file, std::string { module.name }, known)));
+    }
+    return exports;
+}
+
+/// Parses, resolves and infers a source without imports.
+[[nodiscard]] inline Inferred inferred(std::string_view source)
+{
+    return inferredWith(source, {});
+}
+
+/// @return The type of the last function or value of a source, or the messages if there are any.
+/// @param imported The modules that it imports.
+[[nodiscard]] inline std::string lastType(std::string_view source, ModuleExports const& imported = {})
+{
+    auto const result = inferredWith(source, imported);
     if (!result.diagnostics.empty())
         return messages(result.diagnostics);
     auto const& bindings = result.file.resolved.bindings;
@@ -74,9 +105,10 @@ struct Inferred
 }
 
 /// @return What is reported for a source, and which code in the hints does not parse.
-[[nodiscard]] inline std::string typeErrorsIn(std::string_view source)
+/// @param imported The modules that it imports.
+[[nodiscard]] inline std::string typeErrorsIn(std::string_view source, ModuleExports const& imported = {})
 {
-    auto const result = inferred(source);
+    auto const result = inferredWith(source, imported);
     auto text = messages(result.diagnostics);
     for (auto const& diagnostic: result.diagnostics)
         for (auto const& code: syntax::testing::codeIn(diagnostic.hint))
