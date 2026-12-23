@@ -15,6 +15,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Modules.hpp>
 #include <platform/ProgramSearch.hpp>
 
 namespace endo::engine
@@ -386,7 +387,8 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
         say(std::format("endo: {} has changed while it was read, so it does not run", shown(config.path)));
         return std::nullopt;
     }
-    auto const source = frontend::PromptSource { .file = config.path.generic_string(), .text = *text };
+    auto const source =
+        frontend::PromptSource { .file = frontend::pathForMessage(config.path), .text = *text };
     // One that was allowed can get a mistake later, if a module in the shell's own folders has changed.
     if (input->status() == frontend::InputStatus::Faulty
         || input->status() == frontend::InputStatus::Incomplete)
