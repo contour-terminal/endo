@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Fstring bool conversion
+# expect: flag=true
+# mode: check
+
+uses console
+
+print $"flag={true}"

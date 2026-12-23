@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Fstring concatenation
+# expect: ab
+# mode: check
+
+uses console
+
+let a = $"a"
+
+let b = $"b"
+
+print (a + b)

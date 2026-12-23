@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: lines splits text by newlines
+# expect: 3
+# mode: check
+
+uses console
+
+print (lines "a\nb\nc" |> length)
