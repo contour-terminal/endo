@@ -102,7 +102,7 @@ class LineLanguage
     /// @param text The line.
     /// @param cursor The byte offset of the cursor.
     /// @param candidate The text of the candidate, or the start that several have in common.
-    /// @return The new line.
+    /// @return The new line; the old one if the candidate cannot be written there.
     [[nodiscard]] virtual std::string inserted(std::string_view text,
                                                std::size_t cursor,
                                                std::string_view candidate) = 0;

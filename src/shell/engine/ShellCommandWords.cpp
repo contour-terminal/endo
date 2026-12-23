@@ -27,7 +27,8 @@ namespace
     [[nodiscard]] CompletionContextType typeOf(ide::CompletionSpot const& spot)
     {
         if (spot.place == CompletionPlace::Program)
-            return CompletionContextType::Command;
+            return CompletionContextAnalyzer::looksLikeFilePath(spot.prefix) ? CompletionContextType::FilePath
+                                                                             : CompletionContextType::Command;
         if (spot.place == CompletionPlace::Path)
             return CompletionContextType::Redirect;
         if (spot.prefix.starts_with('-'))
@@ -44,6 +45,7 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
                                      RegisteredCompletion registered):
     _processes { createNativeProcessProvider() },
     _programs { environment, files },
+    _files { std::make_unique<FileCompleter>(environment, files) },
     _earlierLines { std::make_unique<HistoryCompleter>(history, environment, workingDirectory, files) },
     _registered { std::move(registered) }
 {
@@ -51,7 +53,6 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
         std::make_unique<CommandCompleter>(_programs, environment, history, BuiltinNames::Omitted));
     _providers.push_back(std::make_unique<BuiltinArgumentCompleter>());
     _providers.push_back(createCommandSpecCompleter(*_processes, _programs, environment));
-    _providers.push_back(std::make_unique<FileCompleter>(environment, files));
 }
 
 std::vector<CompletionItem> ShellCommandWords::complete(ide::CompletionSpot const& spot,
@@ -74,9 +75,11 @@ std::vector<CompletionItem> ShellCommandWords::complete(ide::CompletionSpot cons
             return items;
     }
 
+    // In quotes, a `~` is a file of that name, and not the home directory.
+    auto const isTildeName = spot.prefix.starts_with('~') && !spot.written.starts_with('~');
     auto const context = CompletionContext {
         .type = typeOf(spot),
-        .prefix = spot.prefix,
+        .prefix = isTildeName ? "./" + spot.prefix : spot.prefix,
         .prefixStart = cursor - spot.written.size(),
         .cursorPosition = cursor,
         .command = spot.command.empty() ? std::nullopt : std::optional { spot.command },
@@ -91,6 +94,18 @@ std::vector<CompletionItem> ShellCommandWords::complete(ide::CompletionSpot cons
             return more;
         std::ranges::move(more, std::back_inserter(items));
     }
+    if (_files->canHandle(context.type))
+        std::ranges::move(filesFor(context), std::back_inserter(items));
+    return items;
+}
+
+std::vector<CompletionItem> ShellCommandWords::filesFor(CompletionContext const& context)
+{
+    auto items = _files->complete(context);
+    for (auto& item: items)
+        // Such a name would be an option, or the home directory.
+        if (item.text.starts_with('-') || (item.text.starts_with('~') && !context.prefix.starts_with('~')))
+            item.text.insert(0, "./");
     return items;
 }
 
@@ -119,7 +134,7 @@ std::vector<Completion> const& ShellCommandWords::offeredFor(ide::CompletionSpot
     {
         auto answer = _registered(spot.command, spot.arguments, spot.prefix);
         if (!answer)
-            _errors.push_back(std::move(answer.error()));
+            _errors = { std::move(answer.error()) };
         _offered = Offered { .command = spot.command,
                              .arguments = spot.arguments,
                              .isOption = isOption,

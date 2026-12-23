@@ -93,6 +93,7 @@ class TestWords final: public CommandWords
                                                        std::size_t /*cursor*/,
                                                        Purpose /*purpose*/) override
     {
+        ++asked;
         return offered;
     }
 
@@ -101,6 +102,7 @@ class TestWords final: public CommandWords
     [[nodiscard]] std::vector<std::string> takeErrors() override { return {}; }
 
     std::vector<CompletionItem> offered; ///< What complete() returns.
+    int asked = 0;                       ///< How many times it was called.
     std::optional<std::string> line;     ///< What earlierLine() returns.
 };
 
@@ -254,6 +256,7 @@ TEST_CASE("StrictLineLanguage: the folder of ls", "[strict-line]")
     CHECK(prompt.offers("ls ~/my^", "~/my dir/"));
     CHECK(prompt.inserted("ls 'my^", "my dir/") == "ls 'my dir/");
     CHECK(prompt.inserted("ls my^", "my dir/") == "ls \"my dir/");
+    CHECK(prompt.inserted("ls my^ |> map f", "my dir/") == "ls \"my dir/\" |> map f");
     CHECK_FALSE(prompt.offers("println (ls \"my^\")", "my dir/"));
 }
 
@@ -281,13 +284,118 @@ TEST_CASE("StrictLineLanguage: a candidate gets the quotes that it needs", "[str
     auto prompt = Prompt {};
     CHECK(prompt.inserted("cat my^", "myfile") == "cat myfile");
     CHECK(prompt.inserted("cat my^", "my file") == "cat \"my file\"");
-    CHECK(prompt.inserted("cat my^", "my dir/") == "cat \"my dir/");
+    CHECK(prompt.inserted("rm rep^", "report*.txt") == "rm \"report*.txt\"");
     CHECK(prompt.inserted("cat 'my^", "my file") == "cat 'my file'");
-    CHECK(prompt.inserted("cat 'my^'", "my dir/") == "cat 'my dir/'");
-    CHECK(prompt.inserted("cat 'my^' b", "my file") == "cat 'my file' b");
-    CHECK(prompt.inserted("cat ~/my^", "~/my file") == "cat ~/\"my file\"");
-    CHECK(prompt.inserted("cat a^ b", "abc") == "cat abc b");
     CHECK(prompt.inserted("let a = ear^", "earlier") == "let a = earlier");
+    // The home directory only where the user has written it.
+    CHECK(prompt.inserted("cd ~^", "~/") == "cd ~/");
+    CHECK(prompt.inserted("cat ~/my^", "~/my file") == "cat ~/\"my file\"");
+    CHECK(prompt.inserted("cat ~/'my^", "~/my file") == "cat ~/'my file'");
+    CHECK(prompt.inserted("rm -r ^", "~/") == "rm -r \"~/");
+}
+
+TEST_CASE("StrictLineLanguage: a candidate replaces the whole word", "[strict-line]")
+{
+    auto prompt = Prompt {};
+    CHECK(prompt.inserted("cat src/ma^in.cpp b", "src/main.hpp") == "cat src/main.hpp b");
+    CHECK(prompt.inserted("cat \"my^ fi\" b", "my file") == "cat \"my file\" b");
+    CHECK(prompt.inserted("let a = ea^rl + 1", "earlier") == "let a = earlier + 1");
+    // In a folder the quotes stay open, unless something follows.
+    CHECK(prompt.inserted("cat my^", "my dir/") == "cat \"my dir/");
+    CHECK(prompt.inserted("cat 'my^'", "my dir/") == "cat 'my dir/");
+    CHECK(prompt.inserted("cat 'my^' b", "my dir/") == "cat 'my dir/' b");
+}
+
+TEST_CASE("StrictLineLanguage: a name stays one word, whatever is in it", "[strict-line]")
+{
+    // What the parser makes of the argument in `cat …`.
+    auto const wordIn = [](std::string const& line) -> std::optional<std::string> {
+        auto diagnostics = frontend::Diagnostics { "" };
+        auto const read = parseLine(line, frontend::syntax::testing::TestWordScope { "" }, diagnostics);
+        if (diagnostics.hasErrors() || read.parts.size() != 1)
+            return std::nullopt;
+        auto const& statement =
+            std::get<frontend::syntax::ExprStmt>(read.parts[0].file.statements.at(0)->node);
+        auto const& command = std::get<frontend::syntax::CommandExpr>(statement.expr->node);
+        auto const& program = std::get<frontend::syntax::ProgramStage>(command.stages.at(0));
+        if (command.stages.size() != 1 || program.arguments.size() != 1 || !program.redirects.empty())
+            return std::nullopt;
+        auto text = std::string {};
+        for (auto const& part: program.arguments[0].parts)
+        {
+            using enum frontend::syntax::WordPartKind;
+            if (part.kind != Text && part.kind != Quoted)
+                return std::nullopt;
+            text +=
+                part.kind == Text ? part.text : std::get<frontend::syntax::StringLit>(part.value->node).value;
+        }
+        return text;
+    };
+
+    auto prompt = Prompt {};
+    for (auto const* const name: { "xa b",
+                                   "x'a",
+                                   "x\"a",
+                                   "x$HOME",
+                                   "x$(rm y)",
+                                   "x{a,b}",
+                                   "x{a}",
+                                   "x*",
+                                   "x?",
+                                   "x[ab]",
+                                   "x]",
+                                   "x;rm y",
+                                   "x&",
+                                   "x|y",
+                                   "x>y",
+                                   "x<y",
+                                   "x(y)",
+                                   "x`y`",
+                                   "x\\y",
+                                   "x\\",
+                                   "x#y",
+                                   "x\ny",
+                                   "x\ty",
+                                   "x'; rm y; echo '",
+                                   "x\"; rm y; echo \"",
+                                   "x'\"$a{b}",
+                                   "x...",
+                                   "x=~/y",
+                                   "x!",
+                                   "x//y",
+                                   "x\u00E4 b",
+                                   "~",
+                                   "~x",
+                                   "-x",
+                                   "#x",
+                                   "//x",
+                                   "(*x",
+                                   "...x",
+                                   "*",
+                                   "'",
+                                   "\"",
+                                   "$",
+                                   " ",
+                                   "\n" })
+        for (auto const* const quote: { "", "'", "\"", "$\"" })
+        {
+            auto const line = std::string { "cat " } + quote;
+            CAPTURE(name, line);
+            auto const completed = prompt.language.inserted(line, line.size(), name);
+            CAPTURE(completed);
+            CHECK(wordIn(completed) == name);
+
+            // The user has written a home directory then, and no name.
+            if (*quote == '\0' && *name == '~')
+                continue;
+            // The grey text is taken as it is, and then the user closes the quote.
+            prompt.words.offered = { { .text = name, .score = 50 } };
+            auto const start = line + std::string { name }.substr(0, 1);
+            if (auto const rest = prompt.language.suggest(start, start.size()))
+                CHECK(wordIn(start + *rest
+                             + (*quote == '\0' ? "" : quote + std::string_view { quote }.size() - 1))
+                      == name);
+        }
 }
 
 TEST_CASE("StrictLineLanguage: the grey suggestion", "[strict-line]")
@@ -300,6 +408,15 @@ TEST_CASE("StrictLineLanguage: the grey suggestion", "[strict-line]")
 
     prompt.words.offered = { { .text = "my file", .score = 50 } };
     CHECK(prompt.suggested("cat my^") == std::nullopt);
+    CHECK(prompt.suggested("cat 'my^") == " file");
+
+    // Without a word, nothing is looked for, and a line is read once.
+    auto const asked = prompt.words.asked;
+    CHECK(prompt.suggested("cat ^") == std::nullopt);
+    CHECK(prompt.words.asked == asked);
+    auto const examined = prompt.reader.examined;
+    std::ignore = prompt.suggested("cat m^");
+    CHECK(prompt.reader.examined == examined + 1);
 
     prompt.words.line = "let a = early + 1";
     CHECK(prompt.suggested("let a = ear^") == "ly + 1");

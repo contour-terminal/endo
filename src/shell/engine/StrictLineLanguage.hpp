@@ -143,9 +143,10 @@ class StrictLineLanguage final: public LineLanguage
         ide::CompletionSpot spot; ///< What it is.
     };
 
-    [[nodiscard]] std::vector<core::tui::completer::CompletionItem> candidatesFor(std::string_view text,
-                                                                                  std::size_t cursor,
-                                                                                  Purpose purpose);
+    /// @param analysis What the place was found in, see find().
+    /// @return What fits at the last place that find() has looked at, the best first.
+    [[nodiscard]] std::vector<core::tui::completer::CompletionItem> candidatesIn(
+        frontend::Analysis const& analysis, std::string_view text, std::size_t cursor, Purpose purpose);
 
     /// Finds out what a place is, and remembers it.
     /// @return What the place was found in.

@@ -14,6 +14,8 @@ add_library(endo-ide STATIC
     Hover.cpp
     Members.hpp
     Members.cpp
+    WordText.hpp
+    WordText.cpp
     Words.hpp
     Words.cpp
 )

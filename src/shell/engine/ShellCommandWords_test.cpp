@@ -83,6 +83,26 @@ TEST_CASE("ShellCommandWords: files", "[strict-line]")
     CHECK(shell.offered(redirect, "cat > /work/read") == expected);
 }
 
+TEST_CASE("ShellCommandWords: a file as the program", "[strict-line]")
+{
+    auto shell = TestShell {};
+    auto program = argument("", {}, "/work/readm");
+    program.place = CompletionPlace::Program;
+    CHECK(shell.offered(program, "/work/readm") == std::vector<std::string> { "/work/readme.md" });
+}
+
+TEST_CASE("ShellCommandWords: files whose names mean something else", "[strict-line]")
+{
+    auto shell = TestShell {};
+    std::ignore = shell.files.writeFile("./-rf", "");
+    std::ignore = shell.files.writeFile("./~", "");
+    auto const found = shell.offered(argument("rm", {}, ""), "rm ");
+    CHECK(std::ranges::contains(found, "./-rf"));
+    CHECK(std::ranges::contains(found, "./~"));
+    CHECK_FALSE(std::ranges::contains(found, "-rf"));
+    CHECK_FALSE(std::ranges::contains(found, "~"));
+}
+
 TEST_CASE("ShellCommandWords: options of a built-in command", "[strict-line]")
 {
     auto shell = TestShell {};

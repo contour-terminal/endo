@@ -67,9 +67,13 @@ class ShellCommandWords final: public CommandWords
     /// @return What the function of the user offers for the place; none if there is no function.
     [[nodiscard]] std::vector<Completion> const& offeredFor(ide::CompletionSpot const& spot);
 
+    /// @return Files, written so that none is an option or the home directory.
+    [[nodiscard]] std::vector<CompletionItem> filesFor(CompletionContext const& context);
+
     std::unique_ptr<ProcessProvider> _processes;                 ///< For the names of running programs.
     PathCommandIndex _programs;                                  ///< The programs in the search path.
     std::vector<std::unique_ptr<CompletionProvider>> _providers; ///< In the order in which they are asked.
+    std::unique_ptr<CompletionProvider> _files;                  ///< Asked last.
     std::unique_ptr<CompletionProvider> _earlierLines;
     RegisteredCompletion _registered;
     std::optional<Offered> _offered; ///< The last answer, used again while a word is typed.

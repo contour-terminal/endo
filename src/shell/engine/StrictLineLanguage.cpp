@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/completion/CompletionAdapter.hpp>
 #include <shell/engine/StrictLineLanguage.hpp>
-#include <shell/util/ShellQuoting.hpp>
 
 #if defined(__clang__)
     #pragma clang diagnostic push
@@ -23,6 +22,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <ide/Completion.hpp>
 #include <ide/Hover.hpp>
+#include <ide/WordText.hpp>
 
 namespace endo::engine
 {
@@ -91,21 +91,28 @@ namespace
                || place == CompletionPlace::Path;
     }
 
-    /// Writes a word of a command.
-    /// @param word What it stands for; a `~` at its start is the home directory.
-    /// @param quotes Those that the user has opened.
-    /// @return The word with the quotes that it needs. Behind the name of a folder they stay open.
-    [[nodiscard]] std::string written(std::string_view word, WordQuotes quotes)
+    /// @param spot A word of a command.
+    /// @param candidate What it shall become.
+    /// @return What that stands for. A `~` is the home directory only if the user has written it so.
+    [[nodiscard]] ide::WordText meantBy(CompletionSpot const& spot, std::string_view candidate)
     {
-        // In quotes, `~` is an ordinary character.
-        auto const slash = word.starts_with('~') ? word.find('/') : std::string_view::npos;
-        auto const home = word.substr(0, slash == std::string_view::npos ? 0 : slash + 1);
-        auto const rest = word.substr(home.size());
-        auto const mark = quotes == WordQuotes::Single ? '\'' : '"';
-        if (quotes == WordQuotes::None)
-            return std::string { home } + quoteCompletionValue(rest, '\0');
-        return std::string { home } + (quotes == WordQuotes::Interpolated ? "$" : "") + mark
-               + quoteCompletionValue(rest, mark);
+        auto const isHome = candidate.starts_with('~') && spot.written.starts_with('~');
+        return { .text = std::string { candidate },
+                 .tilde = isHome ? ide::Tilde::Home : ide::Tilde::Character };
+    }
+
+    /// @param quotes Quotes that are open.
+    /// @return What closes them.
+    [[nodiscard]] std::string_view closingOf(WordQuotes quotes)
+    {
+        switch (quotes)
+        {
+            case WordQuotes::None: break;
+            case WordQuotes::Single: return "'";
+            case WordQuotes::Double:
+            case WordQuotes::Interpolated: return "\"";
+        }
+        return {};
     }
 
     /// Adds candidates that are not there yet.
@@ -246,16 +253,15 @@ std::optional<std::string> StrictLineLanguage::describe(std::string const& text,
 
 std::vector<CompletionItem> StrictLineLanguage::complete(std::string_view text, std::size_t cursor)
 {
-    return candidatesFor(text, cursor, Purpose::List);
+    auto const analysis = find(text, cursor);
+    return analysis ? candidatesIn(*analysis, text, cursor, Purpose::List) : std::vector<CompletionItem> {};
 }
 
-std::vector<CompletionItem> StrictLineLanguage::candidatesFor(std::string_view text,
-                                                              std::size_t cursor,
-                                                              Purpose purpose)
+std::vector<CompletionItem> StrictLineLanguage::candidatesIn(frontend::Analysis const& analysis,
+                                                             std::string_view text,
+                                                             std::size_t cursor,
+                                                             Purpose purpose)
 {
-    auto const analysis = find(text, cursor);
-    if (!analysis)
-        return {};
     auto const& spot = _found->spot;
     auto const position = SourceLines { std::string { text } }.positionAt(cursor);
 
@@ -264,7 +270,7 @@ std::vector<CompletionItem> StrictLineLanguage::candidatesFor(std::string_view t
         append(items, fitting(earlierNames(_reader.names(), place), spot.prefix));
         append(items,
                fitting(ide::candidatesAt(place,
-                                         *analysis,
+                                         analysis,
                                          _catalogue,
                                          position,
                                          [&](std::string_view folder) { return _reader.modulesIn(folder); }),
@@ -305,19 +311,22 @@ std::optional<std::string> StrictLineLanguage::suggest(std::string_view text, st
     if (auto const line = _words.earlierLine(text))
         return line->substr(text.size());
 
-    auto const items = candidatesFor(text, cursor, Purpose::Suggestion);
-    auto const& spot = spotAt(text, cursor);
-    if (spot.prefix.empty())
+    // Without a word there is nothing to go on with, and looking for candidates takes time.
+    auto const analysis = find(text, cursor);
+    auto const& spot = _found->spot;
+    if (!analysis || spot.prefix.empty())
         return std::nullopt;
-    for (auto const& item: items)
+    for (auto const& item: candidatesIn(*analysis, text, cursor, Purpose::Suggestion))
     {
         if (!item.text.starts_with(spot.prefix) || item.text.size() == spot.prefix.size())
             continue;
-        // What needs quotes cannot just follow the cursor.
-        if (isInCommand(spot.place) && spot.quotes == WordQuotes::None
-            && written(item.text, WordQuotes::None) != item.text)
+        auto rest = item.text.substr(spot.prefix.size());
+        // It just follows the cursor, so it has to mean the same there.
+        if (isInCommand(spot.place)
+            && ide::readWord((spot.written + rest).append(closingOf(spot.quotes)))
+                   != meantBy(spot, item.text))
             continue;
-        return item.text.substr(spot.prefix.size());
+        return rest;
     }
     return std::nullopt;
 }
@@ -332,15 +341,23 @@ std::string StrictLineLanguage::inserted(std::string_view text,
                                          std::string_view candidate)
 {
     auto const& spot = spotAt(text, cursor);
-    auto line = std::string { text.substr(0, cursor - spot.written.size()) };
-    line += isInCommand(spot.place) ? written(candidate, spot.quotes) : std::string { candidate };
-    auto rest = text.substr(cursor);
-    // The word was closed already.
-    if (spot.quotes != WordQuotes::None && !rest.empty() && rest.front() == line.back()
-        && !candidate.ends_with('/'))
-        rest.remove_prefix(1);
-    line += rest;
-    return line;
+    if (spot.place == CompletionPlace::None)
+        return std::string { text };
+    auto const lines = SourceLines { std::string { text } };
+    auto const start = lines.offsetOf(frontend::startOf(spot.replaced));
+    auto const behind = text.substr(lines.offsetOf(frontend::endOf(spot.replaced)));
+    auto word = std::string { candidate };
+    if (isInCommand(spot.place) || spot.fileNames == ide::FileNames::Possible)
+    {
+        auto written = ide::writeWord(meantBy(spot, candidate), spot.quotes);
+        if (!written)
+            return std::string { text }; // nothing that can be typed has this name
+        // The user goes on in a folder, inside of the quotes. Text behind it would become a part of the word.
+        if (written->quotes != WordQuotes::None && candidate.ends_with('/') && behind.empty())
+            written->text.pop_back();
+        word = std::move(written->text);
+    }
+    return std::string { text.substr(0, start) }.append(word).append(behind);
 }
 
 std::optional<frontend::Analysis> StrictLineLanguage::find(std::string_view text, std::size_t cursor)
