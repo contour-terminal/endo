@@ -17,8 +17,8 @@ env:
   LLVM_VERSION: "22"
   # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
   LLVM_WINDOWS_VERSION: "22.1.8"
-  # Whether endo is built with Isoline (ENDO_ISOLINE_SHELL): everywhere but for tags and in the .deb, so that every
-  # platform is seen before endo switches to it. release.yml builds without it.
+  # Whether endo is built with Isoline (ENDO_ISOLINE_SHELL): everywhere but for tags, so that every platform and
+  # package is seen before endo switches to it. release.yml has its own setting.
   ISOLINE_SHELL: ${{ startsWith(github.ref, 'refs/tags/') && 'OFF' || 'ON' }}
 
 jobs:
@@ -113,6 +113,10 @@ jobs:
       if: runner.os == 'macOS'
       working-directory: ${{ matrix.build_dir }}
       run: cpack -G DragNDrop
+
+    - name: Package size
+      if: runner.os == 'macOS'
+      run: ls -l ${{ matrix.build_dir }}/endo-*.dmg ${{ matrix.build_dir }}/src/shell/endo
 
     - name: Upload DMG installer
       if: runner.os == 'macOS'
@@ -240,6 +244,9 @@ jobs:
       run: ctest --output-on-failure --build-config Release
       timeout-minutes: 2
 
+    - name: Package size
+      run: ls -l build/static/src/shell/endo
+
     - name: Upload static binary
       uses: actions/upload-artifact@v4
       with:
@@ -305,6 +312,10 @@ jobs:
       run: |
         cpack -G WIX || (cat _CPack_Packages/win64/WIX/wix.log 2>/dev/null; exit 1)
 
+    - name: Package size
+      shell: bash
+      run: ls -l build/clangcl-release/endo-*.msi
+
     - name: Upload MSI installer
       uses: actions/upload-artifact@v4
       with:
@@ -348,7 +359,10 @@ jobs:
         fetch-depth: 0  # full history + tags so the package version is derived correctly
 
     - name: Build & install-test .deb in Docker
-      run: ./scripts/package-deb.sh dist
+      run: ENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }} ./scripts/package-deb.sh dist
+
+    - name: Package size
+      run: ls -l dist
 
     - name: Upload .deb / .ddeb artifacts
       uses: actions/upload-artifact@v4

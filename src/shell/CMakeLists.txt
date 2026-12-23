@@ -466,6 +466,19 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
 
+# The licences that go with the executable: endo's own, and those of what is linked into it from source. A
+# package that was found on the system brings its own.
+set(_endo_licence_dir ${CMAKE_INSTALL_DATADIR}/doc/endo)
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt DESTINATION ${_endo_licence_dir})
+if(core-cpp_SOURCE_DIR)
+    install(FILES ${core-cpp_SOURCE_DIR}/LICENSE ${core-cpp_SOURCE_DIR}/NOTICE
+            DESTINATION ${_endo_licence_dir}/core-cpp)
+endif()
+if(ENDO_ISOLINE_SHELL)
+    install(FILES ${isoline_SOURCE_DIR}/LICENSE ${isoline_SOURCE_DIR}/NOTICE
+            DESTINATION ${_endo_licence_dir}/isoline)
+endif()
+
 # The icon theme and a desktop entry on freedesktop platforms; a no-op elsewhere.
 enable_freedesktop_integration(endo-bin)
 
@@ -478,6 +491,7 @@ if(ENDO_TESTING AND UNIX AND NOT EMSCRIPTEN)
         COMMAND ${CMAKE_COMMAND}
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
             -DCONFIG=$<CONFIG>
+            -DISOLINE_SHELL=${ENDO_ISOLINE_SHELL}
             -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestInstalledBinary.cmake
     )
     set_tests_properties(installed-binary PROPERTIES TIMEOUT 120)

@@ -11,7 +11,8 @@
 #   scripts/package-deb.sh [OUT_DIR]
 #
 # Environment:
-#   UBUNTU_VERSION   Ubuntu release to build against (default: 26.04)
+#   UBUNTU_VERSION      Ubuntu release to build against (default: 26.04)
+#   ENDO_ISOLINE_SHELL  ON builds endo with Isoline (default: OFF)
 #
 # Requires Docker with buildx (Docker Desktop, or `docker buildx` on Linux). On
 # Windows run this from WSL or Git Bash with Docker Desktop in Linux-container mode.
@@ -19,6 +20,7 @@
 set -euo pipefail
 
 UBUNTU_VERSION="${UBUNTU_VERSION:-26.04}"
+ENDO_ISOLINE_SHELL="${ENDO_ISOLINE_SHELL:-OFF}"
 OUT_DIR="${1:-dist}"
 
 # Resolve repository root from this script's location so it works from any CWD.
@@ -37,6 +39,7 @@ docker buildx build \
     --target tester \
     --build-arg "UBUNTU_VERSION=${UBUNTU_VERSION}" \
     --build-arg "ENDO_VERSION=${ENDO_VERSION}" \
+    --build-arg "ENDO_ISOLINE_SHELL=${ENDO_ISOLINE_SHELL}" \
     -f "${DOCKERFILE}" \
     "${REPO_ROOT}"
 
@@ -45,6 +48,7 @@ docker buildx build \
     --target export \
     --build-arg "UBUNTU_VERSION=${UBUNTU_VERSION}" \
     --build-arg "ENDO_VERSION=${ENDO_VERSION}" \
+    --build-arg "ENDO_ISOLINE_SHELL=${ENDO_ISOLINE_SHELL}" \
     --output "type=local,dest=${OUT_DIR}" \
     -f "${DOCKERFILE}" \
     "${REPO_ROOT}"
