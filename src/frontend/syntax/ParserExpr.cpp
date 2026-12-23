@@ -619,7 +619,7 @@ ExprPtr Parser::makePlaceholderLambda(ExprPtr expr, uint32_t countBefore)
 }
 
 /// @return How a token that starts an expression is read, or null if none starts with it.
-Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) noexcept
+Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) const noexcept
 {
     static constexpr auto NameRule =
         PrimaryRule { .kind = Token::Identifier, .word = Word::None, .parse = &Parser::parseName };
@@ -644,8 +644,21 @@ Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) noe
         PrimaryRule { .kind = Token::Identifier, .word = Word::Try, .parse = &Parser::parseTry },
     };
 
+    // What the prompt has besides, or reads differently.
+    static constexpr auto PromptRules = std::array {
+        PrimaryRule {
+            .kind = Token::DblQuoteStart, .word = Word::None, .parse = &Parser::parseExpandedString },
+        PrimaryRule { .kind = Token::DollarName, .word = Word::None, .parse = &Parser::parseVariable },
+        PrimaryRule { .kind = Token::DollarBraceName, .word = Word::None, .parse = &Parser::parseVariable },
+        PrimaryRule { .kind = Token::DollarQuestion, .word = Word::None, .parse = &Parser::parseExitCode },
+        PrimaryRule { .kind = Token::DollarRndOpen, .word = Word::None, .parse = &Parser::parseSubstitution },
+    };
+
     if (token.isName())
         return &NameRule;
+    if (_dialect == Dialect::Prompt)
+        if (auto const* const rule = findRow(PromptRules, token.kind, &PrimaryRule::kind))
+            return rule;
     return findRowIf(
         Rules, [&](PrimaryRule const& rule) { return rule.kind == token.kind && rule.word == token.word; });
 }

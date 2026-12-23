@@ -184,7 +184,12 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
     {
-        if (builtin->use == CommandUse::PromptOnly)
+        auto const isTyped = _file.kind == typedtree::FileKind::Session && _file.file.name.empty();
+        if (builtin->use == CommandUse::PromptOnly && isTyped)
+        {
+            _errors.report(stage.program.range, std::format("'{}' is not supported yet", builtin->name));
+        }
+        else if (builtin->use == CommandUse::PromptOnly)
         {
             auto const* const info = syntax::findRow(PromptOnlyInfos, builtin->name, &PromptOnlyInfo::name);
             _errors.report(stage.program.range,
@@ -201,7 +206,7 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
         {
             if (auto const* const variable = variableOfRead(stage.arguments))
                 _errors.report(variable->range,
-                               "'read' does not set a variable in files",
+                               std::format("'read' does not set a variable{}", isTyped ? "" : " in files"),
                                "write 'let name = (& read)?'");
         }
     }

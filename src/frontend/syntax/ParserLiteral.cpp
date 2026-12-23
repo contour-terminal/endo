@@ -119,9 +119,16 @@ namespace
                            .interpolatedHint = ArgumentsHint,
                            .textHint = {} },
         ShellReplacement { .kind = Special,
-                           .characters = "?$!",
+                           .characters = "?",
                            .onlyIn = StringKind::Plain,
                            .message = "'{}' is only available at the prompt",
+                           .plainHint = DollarHint,
+                           .interpolatedHint = {},
+                           .textHint = {} },
+        ShellReplacement { .kind = Special,
+                           .characters = "$!",
+                           .onlyIn = StringKind::Plain,
+                           .message = "'{}' is not available",
                            .plainHint = DollarHint,
                            .interpolatedHint = {},
                            .textHint = {} },
@@ -516,6 +523,29 @@ ExprPtr Parser::parseSingleQuoted()
     return make<Expr>(range, StringLit { .value = std::move(value) });
 }
 
+/// Reads a string in which nothing is replaced, where only a text can stand: in a pattern, or as a reason.
+ExprPtr Parser::parsePlainString()
+{
+    if (_failed)
+        return errorExpr();
+    return at(Token::String) ? parseSingleQuoted() : parseDoubleQuoted();
+}
+
+/// Reads an escape in a `"…"` of an expression, and fails if it is wrong.
+/// @param text The text between the quotes.
+/// @param offset Where the `\` stands in it; another character follows.
+/// @param range Where that is in the source.
+EscapeText Parser::readEscapeIn(std::string_view text, std::size_t offset, SourceRange range)
+{
+    auto escape = readEscape(text.substr(offset), StringKind::Plain);
+    if (escape.mistake)
+    {
+        auto mistake = mistakeFor(text, offset, escape, range, StringKind::Plain);
+        fail(mistake.range, std::move(mistake.message), std::move(mistake.hint));
+    }
+    return { .text = std::move(escape.text), .length = escape.length };
+}
+
 /// `"text"`
 ExprPtr Parser::parseDoubleQuoted()
 {
@@ -572,9 +602,7 @@ ExprPtr Parser::parseDoubleQuoted()
     }
     if (at(Token::EndOfInput) || at(Token::Invalid))
         failUnclosedString(start,
-                           outside == OpenString::Interpolated
-                               ? "if this quote ends the string around it, a '}' is missing before it"
-                               : UnclosedStringHint);
+                           outside == OpenString::Interpolated ? UnclosedHoleHint : UnclosedStringHint);
     else if (!at(Token::DblQuoteEnd))
         failExpected("the end of the string");
     take();

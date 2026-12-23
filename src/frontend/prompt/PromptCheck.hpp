@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Modules.hpp>
+#include <frontend/check/SessionPart.hpp>
+#include <frontend/prompt/PromptScope.hpp>
+#include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace endo::frontend
+{
+
+/// A part of a line that was checked.
+struct CheckedPart
+{
+    std::optional<typedtree::Tree> tree; ///< Absent after an error.
+    /// What later commands can use, by the names of typedtree::exportNamesOf(). Null after an error.
+    std::shared_ptr<ModuleInterface const> interface;
+    SessionUses uses;                    ///< What the tree holds on to.
+    std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious.
+};
+
+/// Checks a part of a line, and turns it into a tree that can run.
+/// @param file The part. Its name is empty if it was typed.
+/// @param source The text that its places refer to, for hints.
+/// @param part What the part is, and the name of its tree.
+/// @param scope The names of earlier commands.
+/// @param catalogue The built-in functions and types.
+/// @param imported The modules that the part imports.
+/// @return The tree, or why there is none.
+[[nodiscard]] CheckedPart checkPart(syntax::File file,
+                                    std::string_view source,
+                                    SessionPart const& part,
+                                    PromptScope const& scope,
+                                    Catalogue const& catalogue,
+                                    ModuleExports const& imported);
+
+} // namespace endo::frontend

@@ -42,6 +42,17 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 /// @return The word of a command that a text starts with.
 [[nodiscard]] std::string_view wordOf(std::string_view text) noexcept;
 
+/// @return What a shell would replace at the start of a text: a variable, `$(`, a backtick and the like.
+///         Empty if there is nothing, as for the `$` of `5 $`.
+[[nodiscard]] std::string_view replacedAtStart(std::string_view text) noexcept;
+
+/// @return The name of a variable that a text starts with; empty if it starts with none.
+[[nodiscard]] std::string_view variableName(std::string_view text) noexcept;
+
+/// @return The length of the `$(…)` that a text starts with; nothing if there is none, or if it is not
+///         closed.
+[[nodiscard]] std::optional<std::size_t> substitutionLength(std::string_view text);
+
 /// @return The operator that a text starts with; empty if there is none.
 [[nodiscard]] std::string_view operatorOf(std::string_view text) noexcept;
 

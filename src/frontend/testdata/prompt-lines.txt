@@ -380,8 +380,11 @@
 > echo ${HOME}/bin
 => command
 
-> echo "$LINES:$COLUMNS"
+> echo "$USER:$HOME"
 => command
+
+> echo "$LINES:$COLUMNS"
+=> error: tput lines
 
 > echo $?
 => command

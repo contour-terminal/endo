@@ -110,7 +110,7 @@ enum class ProgramKind : uint8_t
 {
     Name,   ///< A bare name: a built-in command, or else an external program.
     Path,   ///< With a slash, backslash or `~`: an external program.
-    Quoted, ///< At least partly in quotes: an external program.
+    Quoted, ///< At least partly in quotes, or text that is known only when it runs: an external program.
 };
 
 /// A program and its arguments.

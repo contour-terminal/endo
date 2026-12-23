@@ -99,15 +99,17 @@ namespace
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
+        /// @param earlier The names of earlier commands, or null.
         Resolver(ResolvedFile& result,
                  Catalogue const& catalogue,
                  PropertyAccess access,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
-                 Diagnostics& diagnostics):
+                 Diagnostics& diagnostics,
+                 NameTable const* earlier):
             _result { result },
-            _lookup { builtins, names, _laterLocals },
+            _lookup { builtins, names, _laterLocals, earlier },
             _errors { errors },
             _diagnostics { diagnostics },
             _reporter { _lookup, _locals, catalogue, access, errors }
@@ -351,6 +353,7 @@ namespace
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
                 _result.bindings.back().arity = isFunction ? arityOf(binding) : 0;
                 _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
+                _result.bindings.back().isMutable = let.kind == syntax::LetKind::Mutable;
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -1174,7 +1177,8 @@ ResolvedFile resolve(syntax::File file,
                      Catalogue const& catalogue,
                      ModuleExports const& imported,
                      Diagnostics& diagnostics,
-                     PropertyAccess access)
+                     PropertyAccess access,
+                     NameTable const* earlier)
 {
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
@@ -1191,7 +1195,7 @@ ResolvedFile resolve(syntax::File file,
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
     auto const ownAccess = kind == typedtree::FileKind::Session ? access : PropertyAccess::None;
-    Resolver { result, catalogue, ownAccess, builtins, names, errors, others }.run();
+    Resolver { result, catalogue, ownAccess, builtins, names, errors, others, earlier }.run();
     errors.report(others, diagnostics);
     return result;
 }
@@ -1208,21 +1212,48 @@ namespace
     }
 } // namespace
 
+std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file)
+{
+    auto names = std::vector<std::optional<std::string>> {};
+    // The halves of a property are counted for themselves, as they have different names in the tree.
+    auto counts = std::map<std::pair<std::string_view, bool>, uint32_t> {};
+    for (auto const& binding: file.bindings)
+    {
+        if (file.kind != typedtree::FileKind::Session)
+        {
+            names.emplace_back(binding.name);
+            continue;
+        }
+        if (binding.visibility == syntax::Visibility::Private || binding.name.empty())
+        {
+            names.emplace_back();
+            continue;
+        }
+        auto const count = ++counts[{ binding.name, binding.kind == BindingKind::Setter }];
+        names.emplace_back(count == 1 ? binding.name
+                                      : std::format("{}{}{}", binding.name, SessionMark, count));
+    }
+    return names;
+}
+
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
     auto interface = ModuleInterface {
         .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
     };
-    for (auto const& binding: file.bindings)
+    for (auto const& [binding, valueName]: std::views::zip(file.bindings, interfaceNamesOf(file)))
     {
-        // A module defines each name once, so a second binding is the other half of a property.
-        auto const isNew = !interface.values.contains(binding.name);
+        if (!valueName)
+            continue;
+        // Each name is there once, so a second binding is the other half of a property.
+        auto const isNew = !interface.values.contains(*valueName);
         interface.values.insert_or_assign(
-            binding.name,
+            *valueName,
             ModuleValue { .visibility = binding.visibility,
                           .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
                           .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
+                          .isMutable = binding.isMutable && file.kind == typedtree::FileKind::Session,
                           .type = {} });
     }
     addTypesTo(file.file.statements, interface);

@@ -334,11 +334,11 @@ TEST_CASE("Shell functions: which files have them", "[frontend][prompt][properti
     auto const [name, call] = GENERATE(from_range(CallsOfShell));
     auto const kind = GENERATE(FileKind::Script, FileKind::Module);
     CAPTURE(name);
-    auto const inFunction = std::format("let f () =\n    {}\n    Ok ()", call);
+    auto const inFunction = std::format("let f (): result<unit, Error> =\n    {}\n    Ok ()", call);
     auto const inCompleter = reportedIn(inFunction, FileKind::Session, PropertyAccess::ReadOnly);
     if (!std::ranges::contains(SessionFunctions, name))
     {
-        CHECK(reportedIn(inFunction, kind).empty());
+        CHECK(reportedIn(inFunction, kind) == "");
         CHECK(inCompleter.empty());
         return;
     }

@@ -140,6 +140,17 @@ val Command.home : str -> str uses env
 /// The text with a line feed at its end. Unchanged if it is empty or already ends with one.
 val Command.endLine : str -> str
 
+/// Shows the value of a bare expression. How it looks is up to the shell. Only the checker of the prompt writes
+/// it.
+val Prompt.show : 'a -> unit
+
+/// The exit code of the last command that ran, 0 before the first. Only the prompt has it, as `$?`.
+val Prompt.lastExitCode : i64
+
+/// The words of a text, divided at blanks, tabs and line breaks; no word is empty. Only the prompt has it, for
+/// `$(command)` alone.
+val Prompt.words : str -> list<str>
+
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
 /// Entries that disappear meanwhile are left out.

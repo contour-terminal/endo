@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -236,11 +237,25 @@ class TokenCursor
     /// @param mode How to read them.
     void reread(ReadMode mode);
 
-    /// Takes a `"…"` in a command of the prompt; the current token is its first quote. A `\` and what follows
-    /// it does not end the string, and neither does a `"` in the `$(…)` in it. The token behind the string is
-    /// read as a word of a command.
+    /// Takes a `"…"` of the prompt; the current token is its first quote. A `\` and what follows it does not
+    /// end the string, and neither does a `"` in the `$(…)` in it.
+    /// @param behind How the token behind the string is read.
     /// @return The text; nothing if the string is not closed, and then nothing is taken.
-    [[nodiscard]] std::optional<RawString> takeQuoted();
+    [[nodiscard]] std::optional<RawString> takeQuoted(ReadMode behind);
+
+    /// A place between two tokens.
+    class Mark;
+
+    /// @return The place in front of the current token.
+    [[nodiscard]] Mark mark() const;
+
+    /// Goes back to a place.
+    /// @param mark The place. The token behind it becomes the current one.
+    void returnTo(Mark const& mark);
+
+    /// Goes to a place inside of a text that has been taken, and reads a token there as in a command.
+    /// @param place Where the token starts.
+    void jumpInto(SourceRange const& place);
 
     /// Has to be called where a part of a line of the prompt starts, with its first token as the current one.
     /// If the part starts with a path such as `//bin/ls`, which is a comment in an expression, that becomes
@@ -405,6 +420,25 @@ class TokenCursor
     std::size_t _inspectedLines = 0;             ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;                      ///< Whether the lexer still has its first token.
     SyntaxToken _current;                        ///< Comes last, because reading it needs the members above.
+};
+
+/// Remembers what stood in front of the current token.
+class TokenCursor::Mark
+{
+    friend class TokenCursor;
+
+    Mark(SourceRange previousRange, std::string previousText, Predecessor previous, ReadMode mode):
+        _previousRange { previousRange },
+        _previousText { std::move(previousText) },
+        _previous { previous },
+        _mode { mode }
+    {
+    }
+
+    SourceRange _previousRange;
+    std::string _previousText;
+    Predecessor _previous;
+    ReadMode _mode;
 };
 
 /// @param token A token.

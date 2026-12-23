@@ -130,8 +130,11 @@ namespace
     }
 } // namespace
 
-NameLookup::NameLookup(NameTable const& builtins, NameTable& file, std::deque<NameCounts> const& laterLocals):
-    _builtins { builtins }, _laterLocals { laterLocals }
+NameLookup::NameLookup(NameTable const& builtins,
+                       NameTable& file,
+                       std::deque<NameCounts> const& laterLocals,
+                       NameTable const* earlier):
+    _builtins { builtins }, _earlier { earlier }, _laterLocals { laterLocals }
 {
     enter(file);
 }
@@ -187,6 +190,9 @@ std::vector<NameLookup::Place> NameLookup::places() const
     for (auto const& frame: _frames | std::views::reverse)
         places.push_back({ .tables = { frame.own }, .audience = Audience::Module, .kind = PlaceKind::Own });
     places.push_back(openedPlace(Audience::Public));
+    if (_earlier != nullptr)
+        places.push_back(
+            { .tables = { _earlier }, .audience = Audience::Public, .kind = PlaceKind::Earlier });
     places.push_back({ .tables = { &_builtins }, .audience = Audience::Public, .kind = PlaceKind::Builtin });
     return places;
 }
@@ -251,7 +257,8 @@ Lookup NameLookup::findFirst(std::span<std::string_view const> parts, std::span<
         auto const isAnyLost = entries.empty() && std::ranges::any_of(place.tables, isLost);
         if (entries.empty() && !isAnyLost)
             continue;
-        if (place.kind == PlaceKind::Opened && isValue && isDefinedLater(name))
+        auto const isOutside = place.kind == PlaceKind::Opened || place.kind == PlaceKind::Earlier;
+        if (isOutside && isValue && isDefinedLater(name))
             return { .result = LookupResult::Later };
         if (isAnyLost)
             return { .result = LookupResult::Lost };
@@ -388,6 +395,8 @@ void NameLookup::consider(ClosestName& closest, std::span<NameKind const> kinds)
         for (auto const* const table: frame.openTables)
             considerNames(closest, *table, kinds, Audience::Public, PartPlace::First);
     }
+    if (_earlier != nullptr)
+        considerNames(closest, *_earlier, kinds, Audience::Public, PartPlace::First);
     considerNames(closest, _builtins, kinds, Audience::Public, PartPlace::First);
 }
 

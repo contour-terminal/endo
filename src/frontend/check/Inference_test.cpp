@@ -235,6 +235,8 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
       .message = "1:21 this argument is too much: the function takes 1" },
     { .source = "let y = 1 2", .message = "this is no function" },
     { .source = "let f () = 1\nf", .message = "2:1 this function is not called -> write 'f ()' to call it" },
+    { .source = "let check () = true\nlet ok = 4 > 3 && check",
+      .message = "2:19 expected bool, got unit -> bool -> write 'check ()' to call it" },
     { .source = "let f ...xs = 1\nf",
       .message = "2:1 this function is not called -> write 'f ()' to call it" },
     { .source = "let f ...(xs: list<str>) = 1\nf", .message = "2:1 this function is not called" },

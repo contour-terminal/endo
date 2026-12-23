@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Validator.hpp>
@@ -19,10 +20,6 @@ using typedtree::Primitive;
 
 namespace
 {
-    /// The name of the tree of a whole session file. Only its check needs one: at a prompt, whoever runs the
-    /// file names its trees.
-    constexpr auto CheckedSession = std::string_view { "session:file" };
-
     /// @return The types of a file as they are in its tree: those that a module or session declares have its
     ///         name.
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
@@ -42,19 +39,26 @@ namespace
         }
         return result;
     }
+
+    /// @return The name of the tree, which only a session has.
+    [[nodiscard]] std::string sessionNameOf(TypedFile const& file, SessionPart const* part)
+    {
+        if (file.resolved.kind != typedtree::FileKind::Session)
+            return {};
+        return part == nullptr ? std::string { CheckedSession } : part->session;
+    }
 } // namespace
 
 Lowerer::Lowerer(TypedFile const& file,
                  Catalogue const& catalogue,
                  ModuleExports const& imported,
-                 Diagnostics& diagnostics):
+                 Diagnostics& diagnostics,
+                 SessionPart const* part):
     _file { file },
+    _part { part },
     _diagnostics { diagnostics },
     _imported { imported },
-    _tree { file.resolved.file.name,
-            file.resolved.kind,
-            file.resolved.kind == typedtree::FileKind::Session ? std::string { CheckedSession }
-                                                               : std::string {} },
+    _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file, part) },
     _declarations { file, imported, _tree },
     _uses { catalogue, _declarations, _tree }
 {

@@ -147,6 +147,8 @@ add_library(endo-frontend-objects OBJECT
     check/UnionCases.cpp
     prompt/Prompt.hpp
     prompt/Prompt.cpp
+    prompt/PromptCheck.hpp
+    prompt/PromptCheck.cpp
     prompt/PromptScope.hpp
     prompt/PromptScope.cpp
     prompt/PromptTypes.hpp
@@ -156,6 +158,8 @@ add_library(endo-frontend-objects OBJECT
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
+    syntax/DroppedSyntax.cpp
+    syntax/DroppedSyntax.hpp
     syntax/LostNames.hpp
     syntax/LostNames.cpp
     syntax/Natives.hpp
@@ -186,6 +190,7 @@ add_library(endo-frontend-objects OBJECT
     syntax/PromptStartHints.cpp
     syntax/PromptText.hpp
     syntax/PromptText.cpp
+    syntax/PromptVariables.cpp
     syntax/PromptWords.hpp
     syntax/PromptWords.cpp
     syntax/ShellText.hpp
@@ -301,7 +306,11 @@ if(ENDO_TESTING)
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
         prompt/PromptCorpus_test.cpp
+        prompt/PromptCheck_test.cpp
+        prompt/PromptScope_test.cpp
+        prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
+        syntax/DroppedSyntax_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserComment_test.cpp
         syntax/ParserCommandError_test.cpp
@@ -314,6 +323,7 @@ if(ENDO_TESTING)
         syntax/ParserRobust_test.cpp
         syntax/PromptLine_test.cpp
         syntax/PromptStart_test.cpp
+        syntax/PromptVariables_test.cpp
         syntax/PromptWords_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)

@@ -258,7 +258,8 @@ namespace
 
     /// The tokens that can be the end of a part of a word in a command.
     constexpr auto WordParts = std::array {
-        Token::Identifier, Token::String, Token::DblQuoteEnd, Token::FStringEnd, Token::RndClose
+        Token::Identifier, Token::String,     Token::DblQuoteEnd,     Token::FStringEnd,
+        Token::RndClose,   Token::DollarName, Token::DollarBraceName, Token::DollarQuestion,
     };
 
     /// The tokens in a string whose source matters: the lexer removes the backslashes, so its text does not
@@ -280,6 +281,14 @@ namespace
         return character < FirstBehindAscii
                    ? character > U' ' && !std::u32string_view { U"|<>()'\"`;&$" }.contains(character)
                    : isNameCharacter(character);
+    }
+
+    /// @param text The text from a character of a command on.
+    /// @return Whether that is a `$` that stands for itself, as in `a$` and `$.x`.
+    [[nodiscard]] bool isPlainDollar(std::string_view text) noexcept
+    {
+        return text.starts_with('$') && replacedAtStart(text).empty() && !text.starts_with("$'")
+               && !text.starts_with("$\"");
     }
 
     /// @param comment A comment up to the end of the line.
@@ -555,7 +564,7 @@ void TokenCursor::reread(ReadMode mode)
     _current = read();
 }
 
-std::optional<RawString> TokenCursor::takeQuoted()
+std::optional<RawString> TokenCursor::takeQuoted(ReadMode behind)
 {
     auto const last = std::exchange(_last, predecessorOf(_current));
     auto const start = endOfLast();
@@ -574,11 +583,34 @@ std::optional<RawString> TokenCursor::takeQuoted()
     _previousRange = quote.range;
     _previousText = "\"";
     _previous = quote;
-    reread(ReadMode::Command);
+    reread(behind);
     return RawString {
         .text = std::string { text },
         .range = { .line = start.line, .column = start.column, .endLine = end.line, .endColumn = end.column }
     };
+}
+
+TokenCursor::Mark TokenCursor::mark() const
+{
+    return { _previousRange, _previousText, _previous, _mode };
+}
+
+void TokenCursor::returnTo(Mark const& mark)
+{
+    _previousRange = mark._previousRange;
+    _previousText = mark._previousText;
+    _previous = mark._previous;
+    reread(mark._mode);
+}
+
+void TokenCursor::jumpInto(SourceRange const& place)
+{
+    _previous.kind = Token::StringFragment;
+    _previous.range = {
+        .line = place.line, .column = place.column, .endLine = place.line, .endColumn = place.column
+    };
+    _previousRange = _previous.range;
+    reread(ReadMode::Command);
 }
 
 void TokenCursor::startPart()
@@ -836,7 +868,9 @@ std::optional<SyntaxToken> TokenCursor::readWord()
         braces += static_cast<int>(character.value == U'{') - static_cast<int>(character.value == U'}');
         auto const isCloser = character.value == U']' && !isFirstInSet(rest, length);
         brackets += static_cast<int>(character.value == U'[') - static_cast<int>(isCloser);
-        if (!isWordCharacter(character.value) || braces < 0 || brackets < 0)
+        auto const isInWord = isWordCharacter(character.value)
+                              || (_dialect == Dialect::Prompt && isPlainDollar(rest.substr(length)));
+        if (!isInWord || braces < 0 || brackets < 0)
             break;
         length += character.length;
         ++column;
