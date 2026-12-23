@@ -21,7 +21,8 @@ namespace endo::frontend
 struct CheckedPart
 {
     std::optional<typedtree::Tree> tree; ///< Absent after an error.
-    /// What later commands can use, by the names of typedtree::exportNamesOf(). Null after an error.
+    /// What later commands can use, by the names of typedtree::exportNamesOf(). After an error it still has
+    /// all names that the part would define, but without types. Never null.
     std::shared_ptr<ModuleInterface const> interface;
     SessionUses uses;                    ///< What the tree holds on to.
     std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious.
