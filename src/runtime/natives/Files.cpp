@@ -58,18 +58,20 @@ namespace
 std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view path) const
 {
     constexpr auto Action = std::string_view { "list" };
-    auto const place = placeOf(Action, path);
-    if (!place)
-        return std::unexpected(place.error());
+    // The entries get their paths from what is written, and the system is asked at the place that it means.
+    auto const written = systemPath(Action, path);
+    if (!written)
+        return std::unexpected(written.error());
+    auto const place = fromDirectory(*written);
 
-    auto const lastPart = fromSystemPath(place->filename());
+    auto const lastPart = fromSystemPath(written->filename());
     auto const isPattern = core::platform::containsGlobChars(lastPart);
-    if (!isPattern && !_dependencies.files.isDirectory(*place))
+    if (!isPattern && !_dependencies.files.isDirectory(place))
     {
-        auto const absolutePath = absolute(*place);
+        auto const absolutePath = absolute(*written);
         if (!absolutePath)
             return std::unexpected(absolutePath.error());
-        auto file = describe(*place, lastPart, *absolutePath);
+        auto file = describe(place, lastPart, *absolutePath);
         if (!file)
             return std::unexpected(failure(Action, path, file.error().message()));
         auto result = std::vector<FileInfo> {};
@@ -77,10 +79,12 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
         return result;
     }
 
-    auto directory = isPattern ? place->parent_path() : *place;
-    if (directory.empty())
-        directory = ".";
-    auto const absoluteDirectory = absolute(directory);
+    auto const directoryOf = [&](fs::path const& it) {
+        auto directory = isPattern ? it.parent_path() : it;
+        return directory.empty() ? fs::path { "." } : directory;
+    };
+    auto const directory = directoryOf(place);
+    auto const absoluteDirectory = absolute(directoryOf(*written));
     if (!absoluteDirectory)
         return std::unexpected(absoluteDirectory.error());
     auto const entries = platform::listByName(_dependencies.files, directory);

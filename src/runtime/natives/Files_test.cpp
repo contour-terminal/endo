@@ -243,11 +243,14 @@ TEST_CASE("natives.Files.relative_paths_start_at_the_working_directory")
     CHECK(fixture.files.readAll(fixture.path("sub/a.txt")) == "one\n");
     CHECK(fixture.files.readAll("sub/a.txt") == "one\n");
     CHECK(fixture.files.size("sub/a.txt") == 4);
-    CHECK(fixture.files.open("sub/a.txt", "r").has_value());
+    auto const file = fixture.files.open("sub/a.txt", "r");
+    REQUIRE(file.has_value());
+    fixture.files.close(*file); // Windows does not delete an open file.
     auto const list = fixture.files.list("sub");
     REQUIRE(list.has_value());
     REQUIRE(list->size() == 1);
-    CHECK(list->front().path == fixture.path("sub/a.txt"));
+    // With the separators of the system.
+    CHECK(list->front().path == natives::fromSystemPath(fixture.directory.path() / "sub" / "a.txt"));
     CHECK(fixture.files.exists("sub/a.txt"));
     REQUIRE(fixture.files.remove("sub/a.txt"));
     CHECK_FALSE(fixture.files.exists("sub/a.txt"));
