@@ -8,6 +8,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -31,7 +32,8 @@ struct Generics
 /// A file with the types of its parts.
 ///
 /// A part with an error, or one whose type is not known because of an error elsewhere, has no type here.
-/// Without errors, every expression and pattern has one.
+/// Without errors, every expression and pattern has one, except in conditions: those of clauses, `assert`,
+/// `assume` and `where`. They are not looked at yet, since the integers in them follow rules of their own.
 struct TypedFile
 {
     ResolvedFile resolved;      ///< The file.
@@ -45,6 +47,9 @@ struct TypedFile
     std::unordered_map<syntax::NodeId, Generics> generics;
     /// The fields that stand for a function, such as `xs.length`, at the node of the Field.
     std::unordered_map<syntax::NodeId, MemberUse> members;
+    /// Where each command stands, at the node of the CommandExpr. A Statement has the type unit, but what
+    /// runs is a result<unit, Error> whose `Error` leaves the function, `try` or file.
+    std::unordered_map<syntax::NodeId, CommandPlace> commands;
     /// The types of what other files can use, by the names in ResolvedFile::bindings. A name is not there if
     /// its definition has an error.
     std::unordered_map<std::string, Scheme> exports;

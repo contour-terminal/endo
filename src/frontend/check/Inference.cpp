@@ -24,8 +24,9 @@ TypedFile infer(ResolvedFile file,
                                             : declared.meets(type, limit);
     } };
     auto errors = TypeErrors { unifier };
-    auto const types = Inferrer { result.resolved, catalogue, declared, unifier, errors }.run();
+    auto types = Inferrer { result.resolved, catalogue, declared, unifier, errors }.run();
     writeTypes(result, types, unifier, errors);
+    result.commands = std::move(types.commands);
     std::move(errors).moveTo(diagnostics);
     return result;
 }

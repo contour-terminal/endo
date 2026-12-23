@@ -216,9 +216,17 @@ TEST_CASE("Inference of unions: a definition in the type of a value parameter")
     // It adds a list of names with a tick while those around it are being read. How deep the second use is
     // decides whether the lists move.
     auto const declaration =
-        std::string { "type V<'a, 'n: (bigint where (let x = self in x == x))> = list<'a> where true\n" };
+        std::string { "type I<'n: bigint> = i64 where true\n"
+                      "type V<'a, 'n: I<(1 + (let x: bigint = 1 in x))>> = list<'a> where true\n" };
     CHECK(typeErrorsIn(declaration + "let f (v: V<i64, 'k>) = 1").empty());
     CHECK(typeErrorsIn(declaration
                        + "let f () =\n    let g () =\n        let h (v: V<i64, 'k>) = 1\n        h\n    g")
               .empty());
+}
+
+TEST_CASE("Inference of unions: a mistake in the type of a value parameter is reported once")
+{
+    CHECK(typeErrorsIn("type I<'n: bigint> = i64 where true\ntype V<'n: I<(1 == 1)>> = i64 where true\n"
+                       "let f (v: V<'k>) = 1")
+          == "2:15 expected bigint, got bool\n");
 }

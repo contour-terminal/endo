@@ -162,15 +162,13 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
                 "x -> x",
       .expected = "expected Port, got i64" },
     { .source = "let f (r: ref<(i64 -> i64)>) = 1",
-      .expected = "a 'ref' cannot hold a function, and this has the type i64 -> i64" },
-    { .source = "type Run = { run: ref<list<Step>> }", .expected = "a 'ref' cannot hold a function" },
+      .expected = "cannot hold a function, and this has the type i64 -> i64" },
+    { .source = "type Run = { run: ref<list<Step>> }", .expected = "cannot hold a function" },
     { .source = "let g (p: Port) = p.missing", .expected = "'Port' has no field 'missing'" },
     // Declarations
     { .source = "type Loop = list<Loop> where true", .expected = "the type 'Loop' is made of itself" },
     { .source = "type One = list<Two> where true\ntype Two = option<One> where true",
       .expected = "the type 'One' is made of itself" },
-    { .source = "let f (x: i64 where self) = x", .expected = "expected bool, got i64" },
-    { .source = "let f (x: i64 where self > 'n) = x", .expected = "'n is not known here" },
     { .source = "type User = list<Loop> where true\ntype Loop = option<Loop> where true",
       .expected = "the type 'Loop' is made of itself" },
     { .source = "type Bad = list<'a> where true", .expected = "write type Bad<'a>" },
@@ -179,7 +177,7 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let f (v: list<3>) = 1", .expected = "a type is needed here, and this is a value" },
     { .source = "let f (v: Vec<i64, 'n>) (w: Vec<i64, ('n == 1)>) = 1",
       .expected = "expected bigint, got bool" },
-    { .source = "let r = Box 1", .expected = "'Box' is a type, not a function" },
+    { .source = "let r = Box 1", .expected = "'Box' is a type, not a value" },
 });
 
 /// @return A sample behind the declarations.
@@ -206,10 +204,13 @@ TEST_CASE("Inference of types with a condition: errors")
     CHECK(std::ranges::count(messages, '\n') == 1);
 }
 
-TEST_CASE("Inference of types with a condition: the condition of a declaration is not looked at")
+TEST_CASE("Inference of types with a condition: conditions are not looked at")
 {
     // A later plan does so. Until then, such a type is its base type with a constructor.
     CHECK(lastType("type Even = i64 where self\nlet e = Even 2") == "Even");
+    CHECK(lastType("let f (x: i64 where self) = x") == "i64 -> i64");
+    CHECK(lastType("let f (x: i64 where self > 'n) = x") == "i64 -> i64");
+    CHECK(lastType("let f (x: option<i64>) requires x? > 1 = 1") == "option<i64> -> i64");
     CHECK(lastType("type Span = { low: i64; high: i64 } where self.lo\nlet f (s: Span) = s.low")
           == "Span -> i64");
 }

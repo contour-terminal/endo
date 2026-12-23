@@ -3,6 +3,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -16,7 +17,20 @@ namespace endo::frontend
 namespace
 {
     using typedtree::Primitive;
-}
+
+    /// @param text A number that does not fit.
+    /// @param type Its type.
+    /// @return What to write instead.
+    [[nodiscard]] std::string fittingHint(std::string_view text, Primitive type)
+    {
+        auto const isUnsigned = primitiveInfo(type).numberClass == typedtree::NumberClass::Unsigned;
+        if (isUnsigned && text.starts_with('-'))
+            return "write a type that has negative numbers, as in (x: i64)";
+        if (formOf(text) == NumberForm::Fraction)
+            return "write a number closer to 0";
+        return "write a number closer to 0, or a type that is large enough, as in (x: bigint)";
+    }
+} // namespace
 
 InferredTypes Inferrer::run() &&
 {
@@ -30,12 +44,10 @@ InferredTypes Inferrer::run() &&
         auto const& number = std::get<syntax::NumberLit>(literal->node);
         if (_unifier.kind(type) != TermKind::Primitive || fits(number.text, _unifier.primitiveOf(type)))
             continue;
-        auto const name = primitiveInfo(_unifier.primitiveOf(type)).name;
+        auto const primitive = _unifier.primitiveOf(type);
         _errors.report(literal->range,
-                       std::format("{} does not fit in {}", number.text, name),
-                       formOf(number.text) == NumberForm::Whole
-                           ? "write a smaller number, or a type that is large enough, as in (x: bigint)"
-                           : "write a smaller number");
+                       std::format("{} does not fit in {}", number.text, primitiveInfo(primitive).name),
+                       fittingHint(number.text, primitive));
     }
 
     // Values with a condition do not differ from others when the program runs.
@@ -67,7 +79,18 @@ void Inferrer::visitAll(std::span<syntax::StmtPtr const> statements)
 
 void Inferrer::statement(syntax::Stmt const& statement)
 {
-    std::visit([&](auto const& node) { visit(statement, node); }, statement.node);
+    auto const visitNode = [&](auto const& node) {
+        visit(statement, node);
+    };
+    if (_level > 0)
+    {
+        std::visit(visitNode, statement.node);
+        return;
+    }
+    // A type variable that a statement at the top level names is not known behind it.
+    _tickNames.push_back({ .level = _level + 1, .types = {}, .values = {} });
+    std::visit(visitNode, statement.node);
+    _tickNames.pop_back();
 }
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::ExprStmt const& node)
@@ -109,7 +132,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::While const& loo
 {
     deeper([&] {
         check(*loop.condition, primitive(Primitive::Bool));
-        checkLoopBody(loop.clauses, *loop.body);
+        check(*loop.body, primitive(Primitive::Unit));
     });
 }
 
@@ -117,26 +140,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::For const& loop)
 {
     deeper([&] {
         bind(*loop.pattern, checkSource(*loop.source));
-        checkLoopBody(loop.clauses, *loop.body);
-    });
-}
-
-void Inferrer::checkLoopBody(syntax::Clauses const& clauses, syntax::Expr const& body)
-{
-    checkClauses(clauses, {});
-    check(body, primitive(Primitive::Unit));
-}
-
-void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Assert const& node)
-{
-    deeper([&] { checkClause(*node.condition); });
-}
-
-void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Assume const& node)
-{
-    deeper([&] {
-        checkClause(*node.condition);
-        check(*node.reason, primitive(Primitive::Str));
+        check(*loop.body, primitive(Primitive::Unit));
     });
 }
 
