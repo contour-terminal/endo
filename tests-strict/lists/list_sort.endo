@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: sort orders numbers by value and strings by their bytes, and keeps duplicates
+# expect: [-5; -1; 0; 3; 3]
+# expect: ["B"; "a"; "b"]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println (sort [3; -1; 0; -5; 3])
+println (sort ["b"; "a"; "B"])
+println (sort empty)

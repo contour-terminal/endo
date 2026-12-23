@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A simple calculator using functions and pattern matching
+# expect: 10 + 5 = 15
+# expect: 10 - 5 = 5
+# expect: 10 * 5 = 50
+# expect: 10 / 5 = 2
+# expect: 10 / 0 = no result
+# expect: add10 5 = 15
+# expect: double 7 = 14
+# expect: square 9 = 81
+# expect: 5 |> double |> add10 = 20
+# expect: 3 |> square |> double = 18
+# expect: sum 1..10 = 55
+# expect:
+# mode: check
+
+uses console
+
+// The checked operations return None if the result does not fit, or if the divisor is zero.
+
+// Dispatch operations by code using match
+let apply (op: i64) (x: i64) (y: i64): option<i64> =
+    match op with
+    | 1 -> checkedAdd x y
+    | 2 -> checkedSub x y
+    | 3 -> checkedMul x y
+    | 4 -> checkedDiv x y
+    | _ -> None
+
+let show (value: option<i64>): str =
+    match value with
+    | Some n -> toText n
+    | None -> "no result"
+
+print "10 + 5 = "
+println (show (apply 1 10 5))
+print "10 - 5 = "
+println (show (apply 2 10 5))
+print "10 * 5 = "
+println (show (apply 3 10 5))
+print "10 / 5 = "
+println (show (apply 4 10 5))
+print "10 / 0 = "
+println (show (apply 4 10 0))
+
+// Partial application
+let add10 = apply 1 10
+
+let double = apply 3 2
+
+let square (x: i64) = checkedMul x x
+
+print "add10 5 = "
+println (show (add10 5))
+print "double 7 = "
+println (show (double 7))
+print "square 9 = "
+println (show (square 9))
+
+// Pipelines
+print "5 |> double |> add10 = "
+println (5 |> double |> Option.bind add10 |> show)
+print "3 |> square |> double = "
+println (3 |> square |> Option.bind double |> show)
+
+// Tail-recursive accumulator for summing 1..n
+let rec accumulate (n: i64) (acc: i64): option<i64>
+    requires n >= 0
+  =
+    match n with
+    | 0 -> Some acc
+    | _ -> accumulate (n - 1) (checkedAdd acc n)?
+
+print "sum 1..10 = "
+println (show (accumulate 10 0))

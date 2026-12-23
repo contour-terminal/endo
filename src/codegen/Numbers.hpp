@@ -70,6 +70,9 @@ struct Number
         return machine == Machine::SmallSigned || machine == Machine::SmallUnsigned;
     }
 
+    /// @return Whether it has 64 bits.
+    [[nodiscard]] bool isWide() const { return bits == 64; }
+
     /// @return Whether it is an integer, which `bool` is not.
     [[nodiscard]] bool isInteger() const { return !isFloat() && bits != 0; }
 
@@ -100,6 +103,12 @@ struct Number
 /// @param number Its type.
 /// @param value The integer; of `u64`, the one with the same bits.
 void pushInteger(FunctionBuilder& code, Number const& number, int64_t value);
+
+/// The bits of a literal as it stands on the stack.
+/// @param number Its type.
+/// @param kind Any expression of that type.
+/// @return The bits, in the lower half if the value has 32 bits; nothing if it is no literal.
+[[nodiscard]] std::optional<uint64_t> literalBits(Number const& number, typedtree::ExprKind const& kind);
 
 /// Compares the two values on the stack.
 /// @param code The function under construction.

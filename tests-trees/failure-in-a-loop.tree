@@ -3,7 +3,7 @@
 ; expect: 3
 ; expect: 6
 ; expect-failure: test.endo divisionByZero @6:1-6:9
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

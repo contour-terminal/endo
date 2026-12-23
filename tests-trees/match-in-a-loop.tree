@@ -1,0 +1,50 @@
+; A break or continue in an arm is one of the loop. A match can also have no value.
+; expect: 1
+; expect: 3
+; expect: end
+(tree 2 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (option 1))
+    (3 (list 2))
+    (4 (var 0))
+    (5 (fun 4 0))
+    (6 str))
+  (uses
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (forList 0 "x" 0 @1:1-1:9
+      (list 3 @2:1-2:9
+        (case "Some" 2 @3:1-3:9
+          (int 1 1 @4:1-4:9))
+        (case "None" 2 @5:1-5:9)
+        (case "Some" 2 @6:1-6:9
+          (int 3 1 @7:1-7:9))
+        (case "Some" 2 @8:1-8:9
+          (int 4 1 @9:1-9:9))
+        (case "Some" 2 @10:1-10:9
+          (int 5 1 @11:1-11:9)))
+      (block 0 @12:1-12:9 (cleanup)
+        (let 1 "n" 0 @13:1-13:9
+          (match 1 @14:1-14:9
+            (local 0 2 @15:1-15:9)
+            (arm
+              (case "Some" 2 @16:1-16:9
+                (literal 4 1 @17:1-17:9))
+              (break 1 @18:1-18:9))
+            (arm
+              (case "Some" 2 @19:1-19:9
+                (bind 2 "n" 1 @20:1-20:9))
+              (local 2 1 @21:1-21:9))
+            (arm
+              (case "None" 2 @22:1-22:9)
+              (continue 1 @23:1-23:9))))
+        (callDirect (builtin "println") 0 @24:1-24:9 (typeArgs 1)
+          (local 1 1 @25:1-25:9))))
+    (match 0 @26:1-26:9
+      (int 1 1 @27:1-27:9)
+      (arm
+        (wildcard 1 @28:1-28:9)
+        (callDirect (builtin "println") 0 @29:1-29:9 (typeArgs 6)
+          (string "end" 6 @30:1-30:9))))))

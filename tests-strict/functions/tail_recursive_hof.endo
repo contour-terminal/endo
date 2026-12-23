@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Tail-recursive function that applies its function argument n times
+# expect: 120
+# mode: check
+
+uses console
+
+let double (x: bigint) = x * 2
+
+let rec apply_n (f: bigint -> bigint) (n: i64) (x: bigint)
+    requires n >= 0
+  =
+    if n == 0 then x
+    else apply_n f (n - 1) (f x)
+
+print (apply_n double 3 15)

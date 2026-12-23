@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Comment slash
+# expect: 42
+# mode: check
+
+uses console
+
+let x = 42 // comment
+
+print x

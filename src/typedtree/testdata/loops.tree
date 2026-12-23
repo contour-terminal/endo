@@ -1,4 +1,4 @@
-(tree 1 "loops.endo" script
+(tree 2 "loops.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Basic arithmetic and variable bindings
+# expect: 52
+# expect: 14
+# expect: 20
+# expect: 2
+# expect: 1024
+# expect: hello world
+# expect: count: 42
+# expect: true
+# expect: false
+# expect: false
+# expect: true
+# expect: 3
+# expect: 3
+# expect:
+# mode: check
+
+uses console
+
+let x = 42
+
+let y = 10
+
+let sum = x + y
+
+println sum
+
+// Operator precedence
+let a = 2 + 3 * 4
+
+println a
+
+let b = (2 + 3) * 4
+
+println b
+
+let c = 17 % 5
+
+println c
+
+let d = 2 ** 10
+
+println d
+
+// String concatenation
+let greeting = "hello" + " world"
+
+println greeting
+
+// Other values become text in an interpolated string
+let msg = $"count: {x}"
+
+println msg
+
+// Boolean values and operators
+let flag = true
+
+println flag
+
+let negated = !true
+
+println negated
+
+let both = true && false
+
+println both
+
+let either = true || false
+
+println either
+
+// Chained let bindings
+let p = 1
+
+let q = 2
+
+let r = p + q
+
+println r
+
+// Mutable variables with <- assignment
+let mut counter = 0
+
+counter <- counter + 1
+counter <- counter + 1
+counter <- counter + 1
+println counter

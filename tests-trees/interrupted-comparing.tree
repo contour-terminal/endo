@@ -1,0 +1,28 @@
+; It asks while it goes over the list, after the two questions of range.
+; interrupts: not-pressed not-pressed pressed
+; expect-cancelled: Ctrl-C
+; expect-questions: 3
+(tree 2 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (list 1))
+    (3 (var 0))
+    (4 (list 3))
+    (5 (fun 3 4))
+    (6 (fun 3 5))
+    (7 bool)
+    (8 (fun 3 0)))
+  (uses
+    (builtin "println" (type 8) (arity 1) (generics ()))
+    (builtin "range" (type 6) (arity 2) (generics ())))
+  (main (notChecked) (cleanup)
+    (block 0 @1:1-1:9 (cleanup)
+      (let 0 "xs" 0 @2:1-2:9
+        (callDirect (builtin "range") 2 @3:1-3:9 (typeArgs 1)
+          (int 1 1 @4:1-4:9)
+          (int 2048 1 @5:1-5:9)))
+      (callDirect (builtin "println") 0 @6:1-6:9 (typeArgs 7)
+        (compare eq 7 @7:1-7:9
+          (local 0 2 @8:1-8:9)
+          (local 0 2 @9:1-9:9))))))

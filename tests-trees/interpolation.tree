@@ -1,7 +1,7 @@
 ; What $"{n} {s}, {b} {u}" becomes, with the example of docs/internals/typed-tree.md in it.
 ; expect: 7 dwarfs
 ; expect: true ()!
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

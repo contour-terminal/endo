@@ -96,7 +96,7 @@ class Objects
     [[nodiscard]] std::expected<void, CompileError> defineDeclared();
 
     /// Finds the descriptor of a form: from the module that declares the type, or one of this module's own
-    /// for a type that none declares.
+    /// for a type that none declares, such as a built-in one.
     /// @param form The form.
     /// @return A constant global; or the error that it is not supported yet.
     [[nodiscard]] std::expected<GlobalRef, CompileError> descriptor(ObjectForm const& form);
@@ -125,6 +125,15 @@ class Objects
     /// `u8`.
     std::map<std::vector<std::string_view>, FunctionRef> _unpack;
 };
+
+/// How the elements of a list look in its cells.
+inline constexpr auto Element = GenericRepresentation;
+
+/// Replaces the cell on the stack with one of its fields.
+/// @param module The module under construction.
+/// @param code The function under construction.
+/// @param field The field.
+void readCell(ModuleContext& module, FunctionBuilder& code, CellField field);
 
 /// Replaces the object on the stack with the number of its case.
 /// @param module The module under construction.

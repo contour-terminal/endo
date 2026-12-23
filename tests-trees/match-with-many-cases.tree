@@ -1,0 +1,103 @@
+; With more than four cases the first arm for the case is chosen at once. If it does not match, the next ones follow.
+; expect: large
+; expect: three
+; expect: rest
+; expect: short
+; expect: short
+; expect: x
+; expect: rest
+; expect: 1b
+; expect: halt
+(tree 2 "test.endo" script
+  (types
+    (0 i64)
+    (1 str)
+    (2 (named "" "Op"))
+    (3 (fun 2 1))
+    (4 bool)
+    (5 (fun 1 1))
+    (6 (fun 1 5))
+    (7 (var 0))
+    (8 (fun 7 1))
+    (9 unit)
+    (10 (list 2))
+    (11 (fun 7 9)))
+  (uses
+    (builtin "concat" (type 6) (arity 2) (generics))
+    (builtin "println" (type 11) (arity 1) (generics ()))
+    (builtin "toText" (type 8) (arity 1) (generics ())))
+  (union "" "Op" 0
+    (case "Push" (field "n" 0))
+    (case "Add")
+    (case "Name" (field "s" 1))
+    (case "Pair" (field "a" 0) (field "b" 1))
+    (case "Pop")
+    (case "Halt"))
+  (function 0 "show" (type 3) (arity 1) (generics) (params (0 "op" 2)) (captures) (notChecked)
+    (match 1 @1:1-1:9
+      (local 0 2 @2:1-2:9)
+      (arm
+        (case "Push" 2 @3:1-3:9
+          (bind 1 "n" 0 @4:1-4:9))
+        (guard
+          (compare gt 4 @5:1-5:9
+            (local 1 0 @6:1-6:9)
+            (int 10 0 @7:1-7:9)))
+        (string "large" 1 @8:1-8:9))
+      (arm
+        (or 2 @9:1-9:9
+          (case "Add" 2 @10:1-10:9)
+          (case "Pop" 2 @11:1-11:9))
+        (string "short" 1 @12:1-12:9))
+      (arm
+        (case "Name" 2 @13:1-13:9
+          (literal "x" 1 @14:1-14:9))
+        (string "x" 1 @15:1-15:9))
+      (arm
+        (as 2 "op" 2 @16:1-16:9
+          (case "Push" 2 @17:1-17:9
+            (literal 3 0 @18:1-18:9)))
+        (string "three" 1 @19:1-19:9))
+      (arm
+        (case "Pair" 2 @20:1-20:9
+          (bind 3 "a" 0 @21:1-21:9)
+          (bind 4 "b" 1 @22:1-22:9))
+        (callDirect (builtin "concat") 1 @23:1-23:9 tail (typeArgs)
+          (callDirect (builtin "toText") 1 @24:1-24:9 (typeArgs 0)
+            (local 3 0 @25:1-25:9))
+          (local 4 1 @26:1-26:9)))
+      (arm
+        (bind 5 "other" 2 @27:1-27:9)
+        (guard
+          (compare eq 4 @28:1-28:9
+            (int 1 0 @29:1-29:9)
+            (int 2 0 @30:1-30:9)))
+        (string "one" 1 @31:1-31:9))
+      (arm
+        (case "Halt" 2 @32:1-32:9)
+        (string "halt" 1 @33:1-33:9))
+      (arm
+        (wildcard 2 @34:1-34:9)
+        (string "rest" 1 @35:1-35:9))))
+  (main (notChecked) (cleanup)
+    (forList 0 "op" 9 @36:1-36:9
+      (list 10 @37:1-37:9
+        (case "Push" 2 @38:1-38:9
+          (int 11 0 @39:1-39:9))
+        (case "Push" 2 @40:1-40:9
+          (int 3 0 @41:1-41:9))
+        (case "Push" 2 @42:1-42:9
+          (int 4 0 @43:1-43:9))
+        (case "Add" 2 @44:1-44:9)
+        (case "Pop" 2 @45:1-45:9)
+        (case "Name" 2 @46:1-46:9
+          (string "x" 1 @47:1-47:9))
+        (case "Name" 2 @48:1-48:9
+          (string "y" 1 @49:1-49:9))
+        (case "Pair" 2 @50:1-50:9
+          (int 1 0 @51:1-51:9)
+          (string "b" 1 @52:1-52:9))
+        (case "Halt" 2 @53:1-53:9))
+      (callDirect (builtin "println") 9 @54:1-54:9 (typeArgs 1)
+        (callDirect (topLevel 0) 1 @55:1-55:9 (typeArgs)
+          (local 0 2 @56:1-56:9))))))

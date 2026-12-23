@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that captures the output of a command
+# expect: hello
+# mode: check
+
+uses console
+
+let f () = (& echo hello)
+
+print (f ())?

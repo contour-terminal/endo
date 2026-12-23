@@ -1,0 +1,138 @@
+; They print the same inside other values, Markdown unchanged.
+; expect: 0 B
+; expect: -2048 B
+; expect: 1023 B
+; expect: 1 KB
+; expect: 1 KB
+; expect: 1.5 KB
+; expect: 1023.9 KB
+; expect: 1 MB
+; expect: 5 GB
+; expect: 2048 TB
+; expect: 8388607.9 TB
+; expect: 0ms
+; expect: 1h 30m
+; expect: 1d 1h 1m 1s 1ms
+; expect: -1m 30s
+; expect: 1s
+; expect: -106751991167d 7h 12m 55s 808ms
+; expect: rwxr-xr-x
+; expect: rw-r--r--
+; expect: ---------
+; expect: rwxrwxrwx
+; expect: # "a"
+; expect: (1 B, Some 1ms, [a
+; expect: "b])
+(tree 2 "test.endo" script
+  (types
+    (0 i64)
+    (1 (named "builtin" "Size"))
+    (2 (fun 0 1))
+    (3 (named "builtin" "TimeSpan"))
+    (4 (fun 0 3))
+    (5 (named "builtin" "FileMode"))
+    (6 (fun 0 5))
+    (7 unit)
+    (8 (var 0))
+    (9 (fun 8 7))
+    (10 (named "builtin" "Markdown"))
+    (11 str)
+    (12 (option 3))
+    (13 (list 10))
+    (14 (tuple 1 12 13)))
+  (uses
+    (record "builtin" "FileMode" 0
+      (field "bits" 0))
+    (record "builtin" "Markdown" 0
+      (field "content" 11))
+    (record "builtin" "Size" 0
+      (field "bytes" 0))
+    (record "builtin" "TimeSpan" 0
+      (field "milliseconds" 0))
+    (builtin "println" (type 9) (arity 1) (generics ())))
+  (function 0 "makeSize" (type 2) (arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked)
+    (record ("bytes") 1 @1:1-1:9
+      (local 0 0 @2:1-2:9)))
+  (function 1 "makeTimeSpan" (type 4) (arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked)
+    (record ("milliseconds") 3 @3:1-3:9
+      (local 0 0 @4:1-4:9)))
+  (function 2 "makeFileMode" (type 6) (arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked)
+    (record ("bits") 5 @5:1-5:9
+      (local 0 0 @6:1-6:9)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 7 @7:1-7:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @8:1-8:9 (typeArgs)
+        (int 0 0 @9:1-9:9)))
+    (callDirect (builtin "println") 7 @10:1-10:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @11:1-11:9 (typeArgs)
+        (int -2048 0 @12:1-12:9)))
+    (callDirect (builtin "println") 7 @13:1-13:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @14:1-14:9 (typeArgs)
+        (int 1023 0 @15:1-15:9)))
+    (callDirect (builtin "println") 7 @16:1-16:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @17:1-17:9 (typeArgs)
+        (int 1024 0 @18:1-18:9)))
+    (callDirect (builtin "println") 7 @19:1-19:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @20:1-20:9 (typeArgs)
+        (int 1075 0 @21:1-21:9)))
+    (callDirect (builtin "println") 7 @22:1-22:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @23:1-23:9 (typeArgs)
+        (int 1536 0 @24:1-24:9)))
+    (callDirect (builtin "println") 7 @25:1-25:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @26:1-26:9 (typeArgs)
+        (int 1048575 0 @27:1-27:9)))
+    (callDirect (builtin "println") 7 @28:1-28:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @29:1-29:9 (typeArgs)
+        (int 1048576 0 @30:1-30:9)))
+    (callDirect (builtin "println") 7 @31:1-31:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @32:1-32:9 (typeArgs)
+        (int 5368709120 0 @33:1-33:9)))
+    (callDirect (builtin "println") 7 @34:1-34:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @35:1-35:9 (typeArgs)
+        (int 2251799813685248 0 @36:1-36:9)))
+    (callDirect (builtin "println") 7 @37:1-37:9 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @38:1-38:9 (typeArgs)
+        (int 9223372036854775807 0 @39:1-39:9)))
+    (callDirect (builtin "println") 7 @40:1-40:9 (typeArgs 3)
+      (callDirect (topLevel 1) 3 @41:1-41:9 (typeArgs)
+        (int 0 0 @42:1-42:9)))
+    (callDirect (builtin "println") 7 @43:1-43:9 (typeArgs 3)
+      (callDirect (topLevel 1) 3 @44:1-44:9 (typeArgs)
+        (int 5400000 0 @45:1-45:9)))
+    (callDirect (builtin "println") 7 @46:1-46:9 (typeArgs 3)
+      (callDirect (topLevel 1) 3 @47:1-47:9 (typeArgs)
+        (int 90061001 0 @48:1-48:9)))
+    (callDirect (builtin "println") 7 @49:1-49:9 (typeArgs 3)
+      (callDirect (topLevel 1) 3 @50:1-50:9 (typeArgs)
+        (int -90000 0 @51:1-51:9)))
+    (callDirect (builtin "println") 7 @52:1-52:9 (typeArgs 3)
+      (callDirect (topLevel 1) 3 @53:1-53:9 (typeArgs)
+        (int 1000 0 @54:1-54:9)))
+    (callDirect (builtin "println") 7 @55:1-55:9 (typeArgs 3)
+      (callDirect (topLevel 1) 3 @56:1-56:9 (typeArgs)
+        (int -9223372036854775808 0 @57:1-57:9)))
+    (callDirect (builtin "println") 7 @58:1-58:9 (typeArgs 5)
+      (callDirect (topLevel 2) 5 @59:1-59:9 (typeArgs)
+        (int 493 0 @60:1-60:9)))
+    (callDirect (builtin "println") 7 @61:1-61:9 (typeArgs 5)
+      (callDirect (topLevel 2) 5 @62:1-62:9 (typeArgs)
+        (int 420 0 @63:1-63:9)))
+    (callDirect (builtin "println") 7 @64:1-64:9 (typeArgs 5)
+      (callDirect (topLevel 2) 5 @65:1-65:9 (typeArgs)
+        (int 0 0 @66:1-66:9)))
+    (callDirect (builtin "println") 7 @67:1-67:9 (typeArgs 5)
+      (callDirect (topLevel 2) 5 @68:1-68:9 (typeArgs)
+        (int -1 0 @69:1-69:9)))
+    (callDirect (builtin "println") 7 @70:1-70:9 (typeArgs 10)
+      (record ("content") 10 @71:1-71:9
+        (string "# \"a\"" 11 @72:1-72:9)))
+    (callDirect (builtin "println") 7 @73:1-73:9 (typeArgs 14)
+      (tuple 14 @74:1-74:9
+        (record ("bytes") 1 @75:1-75:9
+          (int 1 0 @76:1-76:9))
+        (case "Some" 12 @77:1-77:9
+          (record ("milliseconds") 3 @78:1-78:9
+            (int 1 0 @79:1-79:9)))
+        (list 13 @80:1-80:9
+          (record ("content") 10 @81:1-81:9
+            (string "a\n\"b" 11 @82:1-82:9)))))))

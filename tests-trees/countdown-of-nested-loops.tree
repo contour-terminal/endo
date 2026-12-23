@@ -1,6 +1,6 @@
 ; Nested loops count together: 32 of the outer one and 32 times 31 of the inner one.
 ; expect-questions: 1
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64))

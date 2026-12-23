@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Bool false
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+println false

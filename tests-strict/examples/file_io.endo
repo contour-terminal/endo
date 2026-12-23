@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Read and write files with the File module
+# expect: File written successfully
+# expect: true
+# expect: The file size is 30 B
+# expect: Hello from Endo!
+# expect: Line 2
+# expect: Line 3
+# expect: Hello from Endo!
+# expect: Line 2
+# expect: Line 3
+# expect:
+# mode: check
+
+uses console, fs.read, fs.write, diverge
+
+let path = "/tmp/endo_example_file_io.txt"
+
+# --- Write a file ---
+match File.writeAll path "Hello from Endo!\nLine 2\nLine 3" with
+| Ok _ -> println "File written successfully"
+| Error e -> println e
+
+# --- Check existence and size ---
+println (File.exists path)
+
+match File.size path with
+| Ok n -> println $"The file size is {Size.fromBytes n}"
+| Error e -> println e
+
+# --- Read entire file ---
+match File.readAll path with
+| Ok content -> println content
+| Error e -> println e
+
+# --- Read line by line ---
+# Nothing says that a file has an end, so this function declares that it may not finish.
+let rec printLines (file: FileHandle): unit
+    uses console, fs.read, diverge
+  =
+    match File.readLine file with
+    | Some line ->
+        println line
+        printLines file
+    | None -> ()
+
+# The file is closed at the end of the arm.
+match File.open path "r" with
+| Ok file -> printLines file
+| Error e -> println e
+
+# --- Cleanup ---
+File.delete path |> ignore

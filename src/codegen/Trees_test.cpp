@@ -274,23 +274,23 @@ struct Setup
     runtime::GarbageCollection collectGarbage;
 };
 
+/// Both engines. The compiled one also collects garbage at every call of the host.
 constexpr auto Setups = std::to_array<Setup>({
     { .name = "compiled",
       .engine = runtime::EngineKind::Compiled,
-      .collectGarbage = runtime::GarbageCollection::WhenNeeded },
+      .collectGarbage = runtime::GarbageCollection::AtHostCalls },
     { .name = "interpreter",
       .engine = runtime::EngineKind::Interpreter,
       .collectGarbage = runtime::GarbageCollection::WhenNeeded },
-    { .name = "compiled, collecting",
-      .engine = runtime::EngineKind::Compiled,
-      .collectGarbage = runtime::GarbageCollection::AtHostCalls },
 });
 
-/// Both engines: the first two setups. Enough for trees that only compute.
-constexpr auto Engines = std::span { Setups }.first<2>();
-
-/// For trees that take minutes in the interpreter.
-constexpr auto CompiledOnly = std::span { Setups }.last<1>();
+/// For trees that run long: in the interpreter they take minutes, and so they do if garbage is collected at
+/// each of their thousands of questions for Ctrl-C.
+constexpr auto CompiledOnly = std::array { Setup {
+    .name = "compiled, long",
+    .engine = runtime::EngineKind::Compiled,
+    .collectGarbage = runtime::GarbageCollection::WhenNeeded,
+} };
 
 /// A session with a host of its own.
 struct Machine
@@ -364,7 +364,7 @@ void runTrees(std::vector<TreeCase> const& cases)
         auto expected = build(program);
         prepared.push_back({ .name = name, .module = compiled(program), .expected = std::move(expected) });
     }
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         auto& machine = machineFor(setup);
         for (auto const& [name, module, expected]: prepared)
@@ -385,14 +385,13 @@ struct Printed
 
 /// Runs many statements that print one line each in one program.
 /// @param rows The statements.
-/// @param setups Where to run it: all Setups if the statements themselves allocate.
-void runPrinting(std::vector<Printed> const& rows, std::span<Setup const> setups = Engines)
+void runPrinting(std::vector<Printed> const& rows)
 {
     auto program = Program {};
     for (auto const& row: rows)
         program.statements.push_back(row.build(program));
     auto const module = compiled(program);
-    for (auto const& setup: setups)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         auto& machine = machineFor(setup);
@@ -415,14 +414,13 @@ void runPrinting(std::vector<Printed> const& rows, std::span<Setup const> setups
 
 /// Prints the values of many expressions in one program.
 /// @param rows The expressions.
-/// @param setups Where to run it: all Setups if the expressions themselves allocate.
-void runPrinted(std::vector<Printed> rows, std::span<Setup const> setups = Engines)
+void runPrinted(std::vector<Printed> rows)
 {
     for (auto& row: rows)
         row.build = [build = std::move(row.build)](Program& program) {
             return program.println(build(program));
         };
-    runPrinting(rows, setups);
+    runPrinting(rows);
 }
 
 /// A row of an arithmetic table. Where the result is a mark, the check fails.
@@ -681,8 +679,9 @@ Expectations readExpectations(std::string const& text)
             || name.substr(2).find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != std::string_view::npos)
             continue;
         INFO(line);
-        auto const directive = std::ranges::find(Directives, name.substr(2), &Directive::name);
-        REQUIRE(directive != Directives.end());
+        auto const directives = std::span { Directives };
+        auto const directive = std::ranges::find(directives, name.substr(2), &Directive::name);
+        REQUIRE(directive != directives.end());
         directive->apply(expectations, line.substr(std::min(colon + 2, line.size())));
     }
     return expectations;
@@ -740,6 +739,8 @@ void runTreeFiles(fs::path const& path)
         if (!module)
             continue;
         CHECK_THAT(forgottenCountdowns(decodedModule(*module)), IsEmpty());
+        CHECK(std::ranges::none_of(module->positions,
+                                   [](SourcePosition const& it) { return it.range == SourceRange {}; }));
         modules.emplace_back(*std::move(module), std::move(expected));
     }
     if (modules.empty())
@@ -792,6 +793,24 @@ TEST_CASE("Trees.files")
         {
             runTreeFiles(path);
         }
+    }
+}
+
+TEST_CASE("Trees.programs_of_the_front_end")
+{
+    // Written by the checker for the sources beside them.
+    auto const fizzbuzz =
+        std::string { "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n" };
+    for (auto const& [name, output]:
+         { std::pair { "gcd", std::string { "6\n" } }, std::pair { "fizzbuzz", fizzbuzz } })
+    {
+        INFO(name);
+        auto const file =
+            readTreeFile(fs::path { ENDO_TREES_OF_THE_FRONT_END } / std::format("{}.tree", name));
+        auto const module = compile(file.tree, {});
+        REQUIRE(module.has_value());
+        for (auto const& setup: Setups)
+            machineFor(setup).run(*module, { .output = output });
     }
 }
 
@@ -932,7 +951,7 @@ TEST_CASE("Trees.toText_of_every_simple_type")
         rows.push_back({ .name = text,
                          .build = [=](Program& p) { return p.toText(p.literal(type, text)); },
                          .text = text });
-    runPrinted(rows, Setups);
+    runPrinted(rows);
 }
 
 // ---- Arithmetic
@@ -1640,7 +1659,7 @@ TEST_CASE("Trees.forRange")
             expected.output += counted + "\n";
     }
     auto const module = compiled(program);
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, expected);
@@ -1773,6 +1792,62 @@ TEST_CASE("Trees.concat_of_more_than_an_array_can_hold")
 
 // ---- Lists and objects
 
+TEST_CASE("Trees.large_values_are_compared_and_printed")
+{
+    // Two lists of a million elements, and two values nested a hundred thousand deep. Neither fits on the
+    // stack of calls. The texts are too long to look at, so only their lengths are.
+    auto program = Program {};
+    auto& p = program;
+    auto const nest = p.named("", "Nest");
+    p.tree.addTypeDecl(
+        { .module = "",
+          .name = "Nest",
+          .closedBy = std::nullopt,
+          .definition = UnionDecl { { { .name = "End", .fields = {} },
+                                      { .name = "Deep", .fields = { { .name = "", .type = nest } } } } } });
+    auto const elements = p.list(p.variable(0));
+    auto const range = p.use("range", p.fun({ p.variable(0), p.variable(0) }, elements), 2);
+    auto const byteLength = p.use("byte_length", p.fun({ p.str }, p.i64), 1, {});
+    auto const number = [&](std::string const& text) {
+        return p.literal(I64, text);
+    };
+    auto const let = [&](uint32_t local, ExprId value) {
+        return p.node(
+            LetExpr { .local = LocalId { local }, .name = "v", .isMutable = true }, p.unit, { value });
+    };
+    auto const deepen = [&](uint32_t local, uint32_t counter) {
+        auto const deeper = p.node(CaseExpr { "Deep" }, nest, { p.local(local, nest) });
+        return p.node(ForRangeExpr { .local = LocalId { counter }, .name = "n" },
+                      p.unit,
+                      { number("1"),
+                        number("1"),
+                        number("100000"),
+                        p.node(AssignExpr { LocalRef { LocalId { local } } }, p.unit, { deeper }) });
+    };
+    auto const list = [&] {
+        return p.callOf(range, p.list(p.i64), { number("1"), number("1000000") }, { p.i64 });
+    };
+    auto const lengthOfText = [&](uint32_t local, TypeId type) {
+        return p.println(p.callOf(byteLength, p.i64, { p.toText(p.local(local, type)) }));
+    };
+    auto const isEqual = [&](uint32_t left, uint32_t right, TypeId type) {
+        return p.println(p.compare(Eq, p.local(left, type), p.local(right, type)));
+    };
+    p.statements.push_back(p.block(
+        { let(0, list()), let(1, list()), isEqual(0, 1, p.list(p.i64)), lengthOfText(0, p.list(p.i64)) }));
+    p.statements.push_back(p.block({ let(2, p.node(CaseExpr { "End" }, nest)),
+                                     let(3, p.node(CaseExpr { "End" }, nest)),
+                                     deepen(2, 4),
+                                     deepen(3, 5),
+                                     isEqual(2, 3, nest),
+                                     lengthOfText(2, nest) }));
+    // Only compiled, and without a collection at every question for Ctrl-C, which would take minutes.
+    auto machine = Machine { { .name = "compiled",
+                               .engine = runtime::EngineKind::Compiled,
+                               .collectGarbage = runtime::GarbageCollection::WhenNeeded } };
+    machine.run(compiled(program), { .output = "true\n7888896\ntrue\n500003\n" });
+}
+
 TEST_CASE("Trees.range_of_every_type")
 {
     auto program = Program {};
@@ -1812,10 +1887,44 @@ TEST_CASE("Trees.range_of_every_type")
             add("-1", "1", { "-1", "0", "1" });
     }
     auto const module = compiled(program);
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, expected);
+    }
+}
+
+TEST_CASE("Trees.long_literal")
+{
+    // Isoline does not compile a function that builds as many elements one by one.
+    constexpr auto Count = 5000;
+    auto program = Program {};
+    auto& p = program;
+    auto const numbers = p.list(p.i64);
+    auto elements = std::vector<ExprId> {};
+    for (auto const number: std::views::iota(0, Count))
+        elements.push_back(p.literal(I64, std::to_string(number * -3)));
+    auto const setSum = p.node(AssignExpr { LocalRef { LocalId { 1 } } },
+                               p.unit,
+                               { p.arith(Add, p.local(1, p.i64), p.local(2, p.i64)) });
+    auto const last =
+        p.node(IndexExpr {}, p.i64, { p.local(0, numbers), p.literal(I64, std::to_string(Count - 1)) });
+    p.statements.push_back(p.block(
+        { p.node(LetExpr { .local = LocalId { 0 }, .name = "list" },
+                 p.unit,
+                 { p.node(ListExpr {}, numbers, elements) }),
+          p.node(LetExpr { .local = LocalId { 1 }, .name = "sum", .isMutable = true },
+                 p.unit,
+                 { p.literal(I64, "0") }),
+          p.node(
+              ForListExpr { .local = LocalId { 2 }, .name = "n" }, p.unit, { p.local(0, numbers), setSum }),
+          p.println(p.local(1, p.i64)),
+          p.println(last) }));
+    auto const module = compiled(program);
+    for (auto const& setup: Setups)
+    {
+        INFO(setup.name);
+        machineFor(setup).run(module, { .output = "-37492500\n-14997\n" });
     }
 }
 
@@ -2186,11 +2295,79 @@ TEST_CASE("Objects.descriptors_and_fields")
         "2\nMixed\nFull\n1\ngröße\n\nflag\n0.5\n200\ntrue\n3\n3\n");
 
     auto const module = printer.finish();
-    // Both engines, one of them collecting garbage.
-    for (auto const& setup: std::span { Setups }.last<2>())
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, expected);
+    }
+}
+
+TEST_CASE("Objects.date_times")
+{
+    // Written by hand, as only built-in functions make a DateTime. Printing and ordering go by `epoch`, so
+    // the other fields are left at 0.
+    auto const examples = std::vector<std::pair<int64_t, std::string_view>> {
+        { 0, "1970-01-01 00:00:00" },
+        { -1, "1969-12-31 23:59:59" },
+        { 1700000000, "2023-11-14 22:13:20" },
+        { 253402300800, "10000-01-01 00:00:00" },
+        { -62167219200, "0000-01-01 00:00:00" },
+        { -62167219201, "-0001-12-31 23:59:59" },
+        { 951782400, "2000-02-29 00:00:00" },
+        { -2203891200, "1900-03-01 00:00:00" },
+        { 9223372036854775807, "292277026596-12-04 15:30:07" },
+        { std::numeric_limits<int64_t>::min(), "-292277022657-01-27 08:29:52" },
+    };
+    auto const types = RuntimeTypes::read(runtime::runtimeModule());
+    REQUIRE(types.has_value());
+    auto program = Program {};
+    auto fields = std::vector<Field> {};
+    for (auto const* const name: { "year", "month", "day", "hour", "minute", "second", "epoch" })
+        fields.push_back({ .name = name, .type = program.i64 });
+    program.tree.useType({ .module = "builtin",
+                           .name = "DateTime",
+                           .closedBy = std::nullopt,
+                           .definition = RecordDecl { fields } });
+    auto const proofs = ProofTable {};
+    auto builder = ModuleBuilder {};
+    auto module = ModuleContext { program.tree, proofs, *types, builder };
+    auto& code = builder.addFunction(module.runtimeType("program"), "main");
+    builder.exportAs("main", code.ref());
+    auto const form = formsOf(module, program.named("builtin", "DateTime")).front();
+    auto const push = [&](int64_t epoch) {
+        code.emit(wasm::Opcode::GlobalGet, module.objects().descriptor(form).value());
+        for ([[maybe_unused]] auto const other: std::views::iota(0, 6))
+            code.constI64(0);
+        code.constI64(epoch);
+        code.emit(wasm::Opcode::StructNew, form.layout.type);
+    };
+    auto expected = Expected {};
+    for (auto const& [epoch, text]: examples)
+    {
+        push(epoch);
+        code.emit(wasm::Opcode::Call, module.runtimeFunction("println"));
+        expected.output += std::format("{}\n", text);
+    }
+    push(-1);
+    push(0);
+    code.emit(wasm::Opcode::Call, module.runtimeFunction("order_values"));
+    changeRepresentation(module,
+                         code,
+                         representationOf(module, program.primitive(I32)).value(),
+                         { .layout = Layout::Generic, .value = GenericValue });
+    code.emit(wasm::Opcode::Call, module.runtimeFunction("println"));
+    expected.output += "1\n";
+
+    auto const compiledModule = CompiledModule { .name = {},
+                                                 .file = "dates.endo",
+                                                 .bytes = wasm::encodeModule(builder.finish()),
+                                                 .positions = {},
+                                                 .localNames = {},
+                                                 .marks = {} };
+    for (auto const& setup: Setups)
+    {
+        INFO(setup.name);
+        machineFor(setup).run(compiledModule, expected);
     }
 }
 

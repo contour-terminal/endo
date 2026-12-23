@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Exec arith neg
+# expect: -10
+# mode: check
+
+uses console
+
+let x = 10
+
+print (0 - x)

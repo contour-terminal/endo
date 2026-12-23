@@ -19,6 +19,7 @@ if(ENDO_TESTING)
         LoweringData.cpp
         LoweringFunctions.cpp
         LoweringNumbers.cpp
+        LoweringPatterns.cpp
         LoweringStrings.cpp
         ModuleBuilder.cpp
         ModuleBuilder.hpp
@@ -44,7 +45,10 @@ if(ENDO_TESTING)
         Trees_test.cpp
     )
     target_link_libraries(test-endo-codegen endo-codegen endo-runtime core::testing Catch2::Catch2)
-    target_compile_definitions(test-endo-codegen PRIVATE ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees")
+    target_compile_definitions(test-endo-codegen PRIVATE
+        ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
+        ENDO_TREES_OF_THE_FRONT_END="${CMAKE_SOURCE_DIR}/src/typedtree/testdata"
+    )
     add_test(NAME test-endo-codegen COMMAND test-endo-codegen)
     enable_sanitizers(test-endo-codegen)
     enable_clang_tidy(test-endo-codegen)

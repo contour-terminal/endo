@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two independent placeholder lambdas
+# expect: 7.0
+# mode: check
+
+uses console
+
+let f = (_ * 2.0)
+
+let g = (_ + 1.0)
+
+print (g (f 3.0))

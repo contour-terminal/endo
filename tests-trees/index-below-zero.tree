@@ -1,6 +1,6 @@
 ; An index is not negative.
 ; expect-failure: test.endo index @2:1-2:9
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

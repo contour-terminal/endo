@@ -1,0 +1,148 @@
+; They look into tuples, options and lists of types they do not know. The last call goes through 12000 elements, more than calls can be nested.
+; expect: 1
+; expect: a
+; expect: ()
+; expect: 7
+; expect: 1
+; expect: 255
+; expect: 0
+; expect: 50.5
+; expect: 12000
+(tree 2 "test.endo" script
+  (types
+    (0 (var 0))
+    (1 (var 1))
+    (2 (tuple 0 1))
+    (3 (fun 2 0))
+    (4 (option 0))
+    (5 (fun 0 0))
+    (6 (fun 4 5))
+    (7 (list 0))
+    (8 (fun 7 5))
+    (9 unit)
+    (10 i64)
+    (11 (fun 0 9))
+    (12 str)
+    (13 (tuple 10 12))
+    (14 (tuple 12 10))
+    (15 (tuple 9 10))
+    (16 (option 10))
+    (17 u8)
+    (18 (option 17))
+    (19 (fun 7 10))
+    (20 (list 10))
+    (21 (option 20))
+    (22 f32)
+    (23 (option 22))
+    (24 (tuple 10 23))
+    (25 (option 24))
+    (26 (fun 12 12))
+    (27 (fun 12 26))
+    (28 (fun 0 12))
+    (29 (fun 0 7))
+    (30 (fun 0 29)))
+  (uses
+    (builtin "concat" (type 27) (arity 2) (generics))
+    (builtin "length" (type 19) (arity 1) (generics ()))
+    (builtin "println" (type 11) (arity 1) (generics ()))
+    (builtin "range" (type 30) (arity 2) (generics ()))
+    (builtin "toText" (type 28) (arity 1) (generics ())))
+  (function 0 "fst" (type 3) (arity 1) (generics () ()) (params (0 "pair" 2)) (captures) (notChecked)
+    (match 0 @1:1-1:9
+      (local 0 2 @2:1-2:9)
+      (arm
+        (tuple 2 @3:1-3:9
+          (bind 1 "a" 0 @4:1-4:9)
+          (wildcard 1 @5:1-5:9))
+        (local 1 0 @6:1-6:9))))
+  (function 1 "orElse" (type 6) (arity 2) (generics ()) (params (0 "x" 4) (1 "other" 0)) (captures) (notChecked)
+    (match 0 @7:1-7:9
+      (local 0 4 @8:1-8:9)
+      (arm
+        (case "Some" 4 @9:1-9:9
+          (bind 2 "v" 0 @10:1-10:9))
+        (local 2 0 @11:1-11:9))
+      (arm
+        (case "None" 4 @12:1-12:9)
+        (local 1 0 @13:1-13:9))))
+  (function 2 "last" (type 8) (arity 2) (generics ()) (params (0 "xs" 7) (1 "other" 0)) (captures) (notChecked)
+    (match 0 @14:1-14:9
+      (local 0 7 @15:1-15:9)
+      (arm
+        (list 7 @16:1-16:9)
+        (local 1 0 @17:1-17:9))
+      (arm
+        (list 7 @18:1-18:9
+          (bind 2 "x" 0 @19:1-19:9))
+        (local 2 0 @20:1-20:9))
+      (arm
+        (cons 7 @21:1-21:9
+          (wildcard 0 @22:1-22:9)
+          (bind 3 "rest" 7 @23:1-23:9))
+        (callDirect (topLevel 2) 0 @24:1-24:9 tail (typeArgs 0)
+          (local 3 7 @25:1-25:9)
+          (local 1 0 @26:1-26:9)))))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 9 @27:1-27:9 (typeArgs 10)
+      (callDirect (topLevel 0) 10 @28:1-28:9 (typeArgs 10 12)
+        (tuple 13 @29:1-29:9
+          (int 1 10 @30:1-30:9)
+          (string "a" 12 @31:1-31:9))))
+    (callDirect (builtin "println") 9 @32:1-32:9 (typeArgs 12)
+      (callDirect (topLevel 0) 12 @33:1-33:9 (typeArgs 12 10)
+        (tuple 14 @34:1-34:9
+          (string "a" 12 @35:1-35:9)
+          (int 1 10 @36:1-36:9))))
+    (callDirect (builtin "println") 9 @37:1-37:9 (typeArgs 9)
+      (callDirect (topLevel 0) 9 @38:1-38:9 (typeArgs 9 10)
+        (tuple 15 @39:1-39:9
+          (unit 9 @40:1-40:9)
+          (int 1 10 @41:1-41:9))))
+    (callDirect (builtin "println") 9 @42:1-42:9 (typeArgs 10)
+      (callDirect (topLevel 1) 10 @43:1-43:9 (typeArgs 10)
+        (case "Some" 16 @44:1-44:9
+          (int 7 10 @45:1-45:9))
+        (int 1 10 @46:1-46:9)))
+    (callDirect (builtin "println") 9 @47:1-47:9 (typeArgs 10)
+      (callDirect (topLevel 1) 10 @48:1-48:9 (typeArgs 10)
+        (case "None" 16 @49:1-49:9)
+        (int 1 10 @50:1-50:9)))
+    (callDirect (builtin "println") 9 @51:1-51:9 (typeArgs 17)
+      (callDirect (topLevel 1) 17 @52:1-52:9 (typeArgs 17)
+        (case "Some" 18 @53:1-53:9
+          (int 255 17 @54:1-54:9))
+        (int 1 17 @55:1-55:9)))
+    (callDirect (builtin "println") 9 @56:1-56:9 (typeArgs 10)
+      (callDirect (builtin "length") 10 @57:1-57:9 (typeArgs 10)
+        (callDirect (topLevel 1) 20 @58:1-58:9 (typeArgs 20)
+          (case "Some" 21 @59:1-59:9
+            (list 20 @60:1-60:9))
+          (list 20 @61:1-61:9
+            (int 1 10 @62:1-62:9)))))
+    (callDirect (builtin "println") 9 @63:1-63:9 (typeArgs 12)
+      (match 12 @64:1-64:9
+        (case "Some" 25 @65:1-65:9
+          (tuple 24 @66:1-66:9
+            (int 5 10 @67:1-67:9)
+            (case "Some" 23 @68:1-68:9
+              (float 0.5 22 @69:1-69:9))))
+        (arm
+          (case "Some" 25 @70:1-70:9
+            (tuple 24 @71:1-71:9
+              (bind 0 "n" 10 @72:1-72:9)
+              (case "Some" 23 @73:1-73:9
+                (bind 1 "x" 22 @74:1-74:9))))
+          (callDirect (builtin "concat") 12 @75:1-75:9 (typeArgs)
+            (callDirect (builtin "toText") 12 @76:1-76:9 (typeArgs 10)
+              (local 0 10 @77:1-77:9))
+            (callDirect (builtin "toText") 12 @78:1-78:9 (typeArgs 22)
+              (local 1 22 @79:1-79:9))))
+        (arm
+          (wildcard 25 @80:1-80:9)
+          (string "none" 12 @81:1-81:9))))
+    (callDirect (builtin "println") 9 @82:1-82:9 (typeArgs 10)
+      (callDirect (topLevel 2) 10 @83:1-83:9 (typeArgs 10)
+        (callDirect (builtin "range") 20 @84:1-84:9 (typeArgs 10)
+          (int 1 10 @85:1-85:9)
+          (int 12000 10 @86:1-86:9))
+        (int 0 10 @87:1-87:9)))))

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Direct match with different constructor variants — no function inlining
+# expect: 0
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of i64
+    | Rectangle of i64 * i64
+    | Point
+
+let s = Point
+
+let r =
+    match s with
+    | Circle r -> r * r
+    | Rectangle (w, h) -> w * h
+    | Point -> 0
+
+print r

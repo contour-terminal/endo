@@ -1,0 +1,19 @@
+; No value of it exists, but a parameter can have the type.
+; expect: compiled
+(tree 2 "test.endo" script
+  (types
+    (0 (named "" "Never"))
+    (1 i64)
+    (2 (fun 0 1))
+    (3 unit)
+    (4 str)
+    (5 (var 0))
+    (6 (fun 5 3)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (union "" "Never" 0)
+  (function 0 "absurd" (type 2) (arity 1) (generics) (params (0 "x" 0)) (captures) (notChecked)
+    (int 1 1 @1:1-1:9))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 3 @2:1-2:9 (typeArgs 4)
+      (string "compiled" 4 @3:1-3:9))))

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: sortBy orders by a key, and keeps the order of elements with equal keys
+# expect: [3; 2; 1]
+# expect: [3; 6; 1; 4; 5; 2]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [3; 1; 2]
+let empty: list<i64> = []
+
+println (numbers |> sortBy (0 - _))
+println (sortBy (_ % 3) [5; 3; 1; 4; 2; 6])
+println (sortBy (_ % 3) empty)

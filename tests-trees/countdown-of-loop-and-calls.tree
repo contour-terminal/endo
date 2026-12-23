@@ -1,7 +1,7 @@
 ; A loop and the recursive function it calls count together: 512 iterations and 512 calls.
 ; expect: done
 ; expect-questions: 1
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

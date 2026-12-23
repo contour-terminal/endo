@@ -1,6 +1,6 @@
 ; The type of a top-level value names the value and the place where it gets it.
 ; expect-compile-error: not supported yet: values of type seq, such as the top-level value 'x' @1:1-1:9
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 (seq 0))

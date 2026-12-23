@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <memory>
 #include <ranges>
@@ -292,12 +293,15 @@ TEST_CASE("Tables.ordered_types_that_are_not_numbers")
         t.function("f", { TestTree::param(0, type) }, compare);
         return t.messages();
     };
-    for (auto const* const name: { "Size", "TimeSpan", "DateTime" })
+    auto const span = [](TestTree& t) {
+        return t.builtinRecord("TimeSpan", { { .name = "milliseconds", .type = t.i64 } });
+    };
+    for (auto const& listed:
+         std::vector<std::function<TypeId(TestTree&)>> { &TestTree::size, span, &TestTree::dateTime })
     {
-        INFO(name);
         auto t = TestTree {};
-        t.tree.useType({ .module = "builtin", .name = name, .definition = OpaqueDecl {} });
-        CHECK(lessThan(t, t.named("builtin", name)).empty());
+        auto const type = listed(t);
+        CHECK(lessThan(t, type).empty());
     }
 
     auto t = TestTree {};

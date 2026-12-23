@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -51,8 +52,9 @@ namespace
 
     Represented ofPrimitive(ModuleContext& module, Primitive primitive)
     {
-        auto const row = std::ranges::find(PrimitiveRows, primitive, &PrimitiveRow::primitive);
-        if (row == PrimitiveRows.end())
+        auto const rows = std::span { PrimitiveRows };
+        auto const row = std::ranges::find(rows, primitive, &PrimitiveRow::primitive);
+        if (row == rows.end())
             return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
         return Representation {
             .layout = row->layout,
@@ -94,17 +96,23 @@ namespace
         }
     }
 
-    /// Whether the values of a type are objects: see formsOf().
-    bool isObject(ModuleContext& module, typedtree::Type const& type)
+    /// Whether the values of a type are objects whose struct depends on their case.
+    bool hasCases(ModuleContext& module, typedtree::Type const& type)
     {
         if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
-        {
-            auto const* const declaration = module.tree().findTypeDecl(named->module, named->name);
-            return !std::holds_alternative<typedtree::OpaqueDecl>(declaration->definition);
-        }
-        return std::holds_alternative<typedtree::TupleType>(type)
-               || std::holds_alternative<typedtree::OptionType>(type)
+            return std::holds_alternative<typedtree::UnionDecl>(
+                module.tree().findTypeDecl(named->module, named->name)->definition);
+        return std::holds_alternative<typedtree::OptionType>(type)
                || std::holds_alternative<typedtree::ResultType>(type);
+    }
+
+    /// Whether the values of a type are objects that all have the same struct.
+    bool hasOneStruct(ModuleContext& module, typedtree::Type const& type)
+    {
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+            return std::holds_alternative<typedtree::RecordDecl>(
+                module.tree().findTypeDecl(named->module, named->name)->definition);
+        return std::holds_alternative<typedtree::TupleType>(type);
     }
 } // namespace
 
@@ -151,15 +159,16 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
         return Representation { .layout = Object,
                                 .value = refOrNullTo(module.runtimeType("cell")),
                                 .runtimeType = "cell" };
-    if (!isObject(module, type))
-        return notSupported(describeValues(type));
-    auto const forms = formsOf(module, id);
-    // The cases of a union can have different structs.
-    if (forms.front().kind == runtime::ObjectKind::Case)
+    // Not by its forms: a union can have none, and this is asked for every expression.
+    if (hasCases(module, type))
         return Representation { .layout = Object,
                                 .value = refTo(module.runtimeType("object")),
                                 .runtimeType = "object" };
-    return Representation { .layout = Object, .value = refTo(forms.front().layout.type), .runtimeType = {} };
+    if (hasOneStruct(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(formsOf(module, id).front().layout.type),
+                                .runtimeType = {} };
+    return notSupported(describeValues(type));
 }
 
 BlockShape shapeOf(Representation const& representation) noexcept

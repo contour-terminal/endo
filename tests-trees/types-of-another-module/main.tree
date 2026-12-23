@@ -1,7 +1,9 @@
-; Builds values of them.
+; Builds values of them. The case number in the imported descriptor says where the field is.
 ; expect: 5
-; expect: 3
-(tree 1 "test.endo" script
+; expect: 2
+; expect: 6
+; expect: 7
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)
@@ -11,15 +13,21 @@
     (5 (named "Shapes" "Shape"))
     (6 (list 2))
     (7 (fun 6 1))
-    (8 (list 5)))
+    (8 (list 5))
+    (9 (named "Shapes" "Sized"))
+    (10 (list 9))
+    (11 str))
   (uses
     (module "Shapes")
     (record "Shapes" "Point" 0
       (field "x" 1)
       (field "y" 1))
     (union "Shapes" "Shape" 0
-      (case "Dot" (field "at" 4))
-      (case "Nowhere"))
+      (case "Nowhere")
+      (case "Dot" (field "at" 4)))
+    (union "Shapes" "Sized" 0
+      (case "Named" (field "size" 1) (field "name" 11))
+      (case "Labelled" (field "name" 11) (field "size" 1)))
     (builtin "length" (type 7) (arity 1) (generics ()))
     (builtin "println" (type 3) (arity 1) (generics ())))
   (main (notChecked) (cleanup)
@@ -37,5 +45,15 @@
           (case "Dot" 5 @12:1-12:9
             (record ("x" "y") 4 @13:1-13:9
               (int 1 1 @14:1-14:9)
-              (int 2 1 @15:1-15:9)))
-          (case "Nowhere" 5 @16:1-16:9))))))
+              (int 2 1 @15:1-15:9))))))
+    (forList 0 "it" 0 @16:1-16:9
+      (list 10 @17:1-17:9
+        (case "Named" 9 @18:1-18:9
+          (int 6 1 @19:1-19:9)
+          (string "a" 11 @20:1-20:9))
+        (case "Labelled" 9 @21:1-21:9
+          (string "b" 11 @22:1-22:9)
+          (int 7 1 @23:1-23:9)))
+      (callDirect (builtin "println") 0 @24:1-24:9 (typeArgs 1)
+        (field "size" 1 @25:1-25:9
+          (local 0 9 @26:1-26:9))))))

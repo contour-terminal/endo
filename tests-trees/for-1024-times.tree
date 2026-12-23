@@ -1,6 +1,6 @@
 ; As many iterations as it takes to ask for Ctrl-C once.
 ; expect-questions: 1
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64))

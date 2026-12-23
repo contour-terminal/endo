@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: nth counts from 0, and gives None outside of the list
+# expect: Some 10
+# expect: Some 30
+# expect: None
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+let numbers = [10; 20; 30]
+
+println (nth 0 numbers)
+println (nth 2 numbers)
+println (nth 3 numbers)
+println (nth (-1) numbers)

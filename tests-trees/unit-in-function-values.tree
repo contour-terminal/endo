@@ -3,7 +3,7 @@
 ; expect: hello
 ; expect: ()
 ; expect: ()
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 (fun 0 0))

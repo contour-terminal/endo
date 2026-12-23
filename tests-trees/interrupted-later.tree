@@ -2,7 +2,7 @@
 ; interrupts: not-pressed not-pressed pressed
 ; expect-questions: 3
 ; expect-cancelled:
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 bool))

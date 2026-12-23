@@ -55,6 +55,12 @@ enum class ObjectKind : uint8_t
     Tuple = 0,  ///< A tuple.
     Record = 1, ///< A declared record.
     Case = 2,   ///< A case of a declared union, of an option or of a result.
+    // The records of the module `builtin` that are printed in a way of their own.
+    Size = 3,     ///< A Size.
+    TimeSpan = 4, ///< A TimeSpan.
+    DateTime = 5, ///< A DateTime.
+    FileMode = 6, ///< A FileMode.
+    Markdown = 7, ///< A Markdown.
 };
 
 } // namespace endo::runtime

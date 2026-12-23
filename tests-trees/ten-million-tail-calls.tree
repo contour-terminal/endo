@@ -4,7 +4,7 @@
 ; expect: 10000000
 ; expect: 20000000
 ; expect: 7
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

@@ -37,6 +37,11 @@ constexpr auto BytesPerLine = std::size_t { 8 };
 /// @return Its content, never empty; or a message saying why not.
 std::expected<std::string, std::string> readFile(std::filesystem::path const& path)
 {
+    // Windows does not open a directory, but says that its size is 0. Elsewhere it is the other way around: a
+    // directory can be opened, but has no size.
+    auto file = std::ifstream { path, std::ios::binary };
+    if (!file)
+        return std::unexpected { std::format("{}: error: cannot read the file", path.string()) };
     auto failure = std::error_code {};
     auto const size = std::filesystem::file_size(path, failure);
     if (failure)
@@ -45,7 +50,6 @@ std::expected<std::string, std::string> readFile(std::filesystem::path const& pa
     if (size == 0)
         return std::unexpected { std::format("{}: error: the file is empty", path.string()) };
 
-    auto file = std::ifstream { path, std::ios::binary };
     auto content = std::string(static_cast<std::size_t>(size), '\0');
     // Sets the stream's state to failed unless it reads all of them.
     if (!file.read(content.data(), static_cast<std::streamsize>(content.size())))

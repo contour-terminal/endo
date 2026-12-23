@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -330,25 +331,48 @@ namespace
 
     // ---- Comparison and logic
 
+    /// The answers of `order_values` in runtime.wat for which each operator holds, by CompareOp;
+    /// Eq and Ne do not use it.
+    constexpr auto OrdersThatHold = std::array { 0b000, 0b000, 0b001, 0b011, 0b100, 0b110 };
+
+    /// Compares two values of any type, which stand on the stack as GenericValue.
+    void emitGenericComparison(Lowering& lowering, CompareOp op)
+    {
+        auto& code = lowering.code();
+        if (op == CompareOp::Eq || op == CompareOp::Ne)
+        {
+            lowering.call(lowering.module().runtimeFunction("equal_values"));
+            if (op == CompareOp::Ne)
+                code.emit(I32Eqz);
+            return;
+        }
+        lowering.call(lowering.module().runtimeFunction("order_values"));
+        code.constI32(OrdersThatHold.at(std::to_underlying(op)));
+        code.emit(I32And);
+        code.constI32(0);
+        code.emit(I32Ne);
+    }
+
     Lowered lowerCompare(Lowering& lowering, Expr const& expr, CompareExpr const& compare)
     {
         auto const type = lowering.expr(expr.children.front()).type;
         return representationOf(lowering.module(), type)
             .and_then([&](Representation const& representation) -> Lowered {
-                auto const& types = lowering.module().tree().types();
                 auto const number = numberOf(lowering, type);
                 auto const isUnit = representation.layout == Layout::Nothing;
-                auto const isString = types[type] == Type { PrimitiveType { Primitive::Str } };
-                if (!number && !isUnit && !isString)
-                    return notSupported(std::format("comparing {}", describeValues(types[type])));
+                auto const isString =
+                    lowering.module().tree().types()[type] == Type { PrimitiveType { Primitive::Str } };
+                // Objects and lists look the same in a generic position.
                 return lowering.lowerAll(expr.children).transform([&] {
                     if (number)
                         emitComparison(lowering.code(), *number, compare.op);
                     else if (isString)
                         emitStringComparison(lowering, compare.op);
-                    else
+                    else if (isUnit)
                         // There is only one value.
                         lowering.code().constI32(compare.op == CompareOp::Eq ? 1 : 0);
+                    else
+                        emitGenericComparison(lowering, compare.op);
                 });
             });
     }
@@ -500,6 +524,19 @@ namespace
         rule<NotExpr, lowerNot>(),         rule<ConvertExpr, lowerConvert>(),
     };
 } // namespace
+
+std::optional<uint64_t> literalBits(Number const& number, ExprKind const& kind)
+{
+    if (auto const* const integer = std::get_if<IntExpr>(&kind))
+        return static_cast<uint64_t>(number.isSigned() ? parsed<int64_t>(integer->value)
+                                                       : parsed<uint64_t>(integer->value));
+    if (auto const* const boolean = std::get_if<BoolExpr>(&kind))
+        return boolean->value ? 1 : 0;
+    if (auto const* const real = std::get_if<FloatExpr>(&kind))
+        return number.machine == Machine::F32 ? std::bit_cast<uint32_t>(static_cast<float>(real->value))
+                                              : std::bit_cast<uint64_t>(real->value);
+    return std::nullopt;
+}
 
 std::span<LoweringRule const> numberRules() noexcept
 {

@@ -1,6 +1,6 @@
 ; A loop goes on counting where the one before stopped, however that was left: 1000 + 23 + 1.
 ; expect-questions: 1
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

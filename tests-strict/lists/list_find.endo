@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: find gives the first element that matches, or None
+# expect: Some 2
+# expect: None
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+let numbers = [1; 2; 4; 6]
+let empty: list<i64> = []
+
+println (find (_ % 2 == 0) numbers)
+println (find (_ > 10) numbers)
+println (find (_ > 0) empty)

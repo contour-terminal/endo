@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A module that exports a function without types
+# expect-error: spell out
+# mode: check
+
+let half x = x / 2.0

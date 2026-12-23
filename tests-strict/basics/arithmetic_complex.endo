@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Complex arithmetic with precedence
+# expect: 7
+# expect: 9
+# expect:
+# mode: check
+
+uses console
+
+println (1 + 2 * 3)
+println ((1 + 2) * 3)

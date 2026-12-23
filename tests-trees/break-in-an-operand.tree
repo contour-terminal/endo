@@ -1,7 +1,7 @@
 ; A break in the middle of an expression drops what was computed so far.
 ; expect: 1.
 ; expect: done
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 i64)

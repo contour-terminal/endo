@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unit constructor matches correctly, no payload extraction
+# expect: 0
+# mode: check
+
+uses console
+
+type Option2 =
+    | Nothing
+    | Just of i64
+
+let x = Nothing
+
+let r =
+    match x with
+    | Nothing -> 0
+    | Just n -> n
+
+print r

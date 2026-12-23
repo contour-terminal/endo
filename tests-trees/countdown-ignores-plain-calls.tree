@@ -1,6 +1,6 @@
 ; A function that is not recursive does not count.
 ; expect-questions: 0
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

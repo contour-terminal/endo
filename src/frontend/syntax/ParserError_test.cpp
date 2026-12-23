@@ -1,0 +1,593 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the parser says about sources with mistakes, and how it goes on.
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/syntax/TestMistake.hpp>
+#include <frontend/syntax/TestParser.hpp>
+
+using namespace endo::frontend::syntax;
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::IsEmpty;
+using testing::isSound;
+using testing::Mistake;
+using testing::parsed;
+using testing::shown;
+
+namespace
+{
+
+/// Checks that there is one error, and what it says.
+void checkMistake(Mistake const& mistake)
+{
+    CAPTURE(mistake.source, mistake.line, mistake.column, mistake.message, mistake.hint);
+    CHECK_THAT(testing::differenceFrom(mistake), Catch::Matchers::IsEmpty());
+}
+
+} // namespace
+
+TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let x = 1\nprint \"Hello, $name\"", 2, 15, "use $\"Hello, {name}\"", "\\$" },
+        { "f \"${a} {b} \\\"c\\\"\"", 1, 4, "use $\"{a} {{b}} \\\"c\\\"\"", "" },
+        { "f \"a $(date)\"\ng", 1, 6, "'$(…)' is not available in files", "(& date)?" },
+        { "f $HOME", 1, 3, "'$HOME' is not available in files", "env \"HOME\"" },
+        { "f $1", 1, 3, "'$1' is not available in files", "'args'" },
+        { "f `date`", 1, 3, "backticks are not available in files", "(& date)?" },
+        { "return 1", 1, 1, "'return' is not available in files", "the last expression" },
+        { "let f x =\n    return 1\nf 1", 2, 5, "'return' is not available in files", "" },
+        { "let f x =\n\tlet y = x\n\ty\nf 1", 2, 1, "use spaces for indentation", "" },
+        { "let x=5", 1, 5, "'x=5' is read as one word", "put spaces around the '='" },
+        { "f xs@ys", 1, 3, "'xs@ys' is read as one word", "put spaces around the '@'" },
+        { "f 5kg", 1, 4, "'kg' is not a unit", "KB" },
+        { "f 0x", 1, 3, "the number '0x' is not complete", "" },
+        { "f 'abc\ng", 1, 3, "the string that starts here is not closed", "" },
+        { "f \"abc\ng", 1, 3, "the string that starts here is not closed", "" },
+        { "f $\"abc{x}\ng", 1, 3, "the string that starts here is not closed", "" },
+        { "f 1\n(* abc\ng", 2, 1, "the comment that starts here is not closed", "'*)'" },
+        { "f (1\n(* abc\ng", 2, 1, "the comment that starts here is not closed", "'*)'" },
+        { "$\"a{$\"b\"}\"", 1, 5, "an interpolated string cannot stand inside", "'let'" },
+        { "f \xFF", 1, 3, "not valid UTF-8", "" },
+        { "f a\u00A0b", 1, 3, "the character U+00A0", "" },
+        { "f 1 = 2", 1, 5, "expected the end of the statement, but found '='", "'x == …' compares" },
+        { "f x <- 1", 1, 1, "the left side of '<-' cannot be changed", "let mut" },
+        { "let mutable x = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let mutable x: i64 = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let export mutable X = 1", 1, 12, "'mutable'", "write 'let mut'" },
+        { "let private mutable x = 1", 1, 13, "'mutable'", "write 'let mut'" },
+        { "let mutable (a, b) = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let mutable [a; b] = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let mutable { a = b } = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let as = 1", 1, 5, "'as' is a reserved word", "choose another name" },
+        { "let f (as: i64) = 1", 1, 8, "'as' is a reserved word", "choose another name" },
+        { "fun as -> 1", 1, 5, "'as' is a reserved word", "choose another name" },
+        { "type as = i64", 1, 6, "'as' is a reserved word", "choose another name" },
+        { "x + as", 1, 5, "'as' is a reserved word", "choose another name" },
+        { "let mut use x = 1", 1, 9, "'use' cannot follow", "" },
+        { "xs.[0]", 1, 4, "expected the name of a field, but found '['", "xs[i]" },
+        { "x ^ 2", 1, 3, "but found '^'", "'**'" },
+    })));
+}
+
+TEST_CASE("A dollar sign in a string has to be meant", "[frontend][parser]")
+{
+    constexpr auto Text = std::string_view { "\\$" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "\"a $@\"", 1, 4, "'$@' is not replaced in this string", "'args'" },
+        { "\"$*\"", 1, 2, "'$*' is not replaced in this string", Text },
+        { "\"$#\"", 1, 2, "'$#' is not replaced in this string", "'args'" },
+        { "\"a\n$1\"", 2, 1, "'$1' is not replaced in this string", "'args'" },
+        { "\"$1a\"", 1, 2, "'$1' is not replaced in this string", Text },
+        { "\"$?\"", 1, 2, "'$?' is only available at the prompt", Text },
+        { "\"$$\"", 1, 2, "'$$' is only available at the prompt", Text },
+        { "\"$!\"", 1, 2, "'$!' is only available at the prompt", Text },
+        { "\"$(date)\"", 1, 2, "'$(…)' is not available in files", "$\"…{(& date)?}…\"" },
+        { "\"${A:-b}\"", 1, 2, "'${…}' is not available in files", "$\"…{name}…\"" },
+        { "\"${}\"", 1, 2, "'${…}' is not available in files", Text },
+        { "\"${\"", 1, 2, "'${…}' is not available in files", Text },
+        { "\"`date`\"", 1, 2, "backticks are not available in files", "$\"…{(& date)?}…\"" },
+        { "\"\\\\$@\"", 1, 4, "'$@' is not replaced in this string", "" },
+        { "\"a\\$b `$c $d\"", 1, 7, "backticks are not available in files", "\\`" },
+        { "\"\\$a $b\"", 1, 6, "use $\"\\$a {b}\"", "" },
+        { "match x with | \"$@\" -> 1", 1, 17, "'$@' is not replaced in this string", "" },
+        { "$\"a $name {x}\"", 1, 5, "'$name' is not replaced in this string", "write {name}" },
+        { "$\"{x} $name\"", 1, 7, "'$name' is not replaced in this string", Text },
+        { "$\"a\n $_x\"", 2, 2, "'$_x' is not replaced in this string", "write {_x}" },
+        { "$\"${x}\"", 1, 3, "'${…}' is not available in files", "write {x}" },
+        { "$\"a${x + 1}\"", 1, 4, "'${…}' is not available in files", "\\${" },
+        { "$\"${{x}}\"", 1, 3, "'${…}' is not available in files", "\\${" },
+        { "$\"$(date)\"", 1, 3, "'$(…)' is not available in files", "write {(& date)?}" },
+        { "$\"$@\"", 1, 3, "'$@' is not replaced in this string", "'args'" },
+        { "$\"$*\"", 1, 3, "'$*' is not replaced in this string", "'args'" },
+        { "$\"$#\"", 1, 3, "'$#' is not replaced in this string", "'args'" },
+        { "$\"a `date`\"", 1, 5, "backticks are not available in files", "write {(& date)?}" },
+        { "$\"$$x\"", 1, 4, "'$x' is not replaced in this string", "" },
+        { "$\"\\\\$x\"", 1, 5, "'$x' is not replaced in this string", "" },
+        { "$\"{f \"$x\"}\"", 1, 7, "'$x' is not replaced in this string", "" },
+        { "$\"{& a $\"b\"}\"", 1, 8, "an interpolated string cannot stand inside", "" },
+        { "& a $\"$x\"", 1, 7, "'$x' is not replaced in this string", "" },
+    })));
+}
+
+TEST_CASE("Something is missing", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let f (x: int, y: int) = x",
+          1,
+          14,
+          "expected ')'",
+          "in parentheses of its own: (x: i64) (y: i64)" },
+        { "{ name: \"a\" }", 1, 7, "expected '='", "name = \"a\"" },
+        { "{ r with name: 1 }", 1, 14, "expected '='", "name = \"a\"" },
+        // if
+        { "if a b\nf",
+          1,
+          7,
+          "expected 'then' after the condition of the 'if' at 1:1, but found the end of the line",
+          "" },
+        { "if a = 1 then b",
+          1,
+          6,
+          "expected 'then' after the condition of the 'if' at 1:1, but found '='",
+          "'=='" },
+        { "if then b", 1, 4, "expected an expression after 'if', but found 'then'", "" },
+        { "if a then\nf", 1, 10, "expected a body after the 'then' of the 'if' at 1:1", "further right" },
+        { "if a then b else",
+          1,
+          17,
+          "expected a body after the 'else' of the 'if' at 1:1, but found the end of the file",
+          "" },
+        { "if a then b elif c d", 1, 21, "expected 'then' after the condition of the 'elif' at 1:13", "" },
+        { "else b", 1, 1, "expected an expression, but found 'else'", "" },
+        // match and try
+        { "match x\n| 1 -> 2",
+          1,
+          8,
+          "expected 'with' after the value of the 'match' at 1:1, but found the end of the line",
+          "" },
+        { "match x with\nf", 1, 13, "expected '| pattern -> value' for the 'match' at 1:1", "" },
+        { "match x with | 1 2",
+          1,
+          18,
+          "expected '->' after the pattern of the '|' at 1:14, but found '2'",
+          "" },
+        { "match x with | 1 => 2", 1, 18, "expected '->' after the pattern", "not '=' or '=>'" },
+        { "match x with | 1 when a = 2", 1, 25, "expected '->' after the condition of the '|' at 1:14", "" },
+        { "match x with | -> 2", 1, 16, "expected a name or pattern, but found '->'", "" },
+        { "match x with | 1 ->\nf", 1, 20, "expected a body after the '->' of the '|' at 1:14", "" },
+        { "try a\nf", 1, 6, "expected 'with' or 'finally' after the body of the 'try' at 1:1", "" },
+        // definitions
+        { "let x 5", 1, 7, "expected '=' after the name in the 'let' at 1:1, but found '5'", "" },
+        { "let x\nf",
+          1,
+          6,
+          "expected '=' after the name in the 'let' at 1:1, but found the end of the line",
+          "" },
+        { "let x =\nf", 1, 8, "expected a body after the '=' of the 'let' at 1:1", "" },
+        { "let = 5", 1, 5, "expected a name or pattern, but found '='", "" },
+        { "let type = 5", 1, 5, "expected a name, but found 'type'", "choose another name" },
+        { "let f (x = 5", 1, 10, "expected ')' to close the '(' at 1:7, but found '='", "" },
+        { "let f (x: ) = 5", 1, 11, "expected a type, but found ')'", "" },
+        { "f (let x = 5)", 1, 13, "expected 'in' after the 'let' at 1:4, but found ')'", "" },
+        // lambdas and loops
+        { "fun -> 1", 1, 5, "expected a parameter behind the 'fun' at 1:1", "fun () -> value" },
+        { "fun x = 1", 1, 7, "expected '->' after the parameters of the 'fun' at 1:1", "" },
+        { "while a\n    b\nc", 1, 8, "expected 'do' after the condition of the 'while' at 1:1", "" },
+        { "for x xs do b", 1, 7, "expected 'in' after the name in the 'for' at 1:1, but found 'xs'", "" },
+        { "for x in xs\nb", 1, 12, "expected 'do' after the list in the 'for' at 1:1", "" },
+        { "a + while b do c",
+          1,
+          5,
+          "expected an expression after '+', but found 'while'",
+          "a statement, not a value" },
+        // brackets
+        { "f (a + b\nlet g = 1",
+          1,
+          9,
+          "expected ')' to close the '(' at 1:3, but found the end of the line",
+          "" },
+        { "f (a + b", 1, 9, "expected ')' to close the '(' at 1:3, but found the end of the file", "" },
+        { "f (a]", 1, 5, "expected ')' to close the '(' at 1:3, but found ']'", "" },
+        { "f a)", 1, 4, "expected the end of the statement, but found ')'", "" },
+        { "[1 2)", 1, 5, "expected ']' to close the '[' at 1:1, but found ')'", "separated by ';'" },
+        { "xs[1; 2]", 1, 5, "expected ']' to close the '[' at 1:3, but found ';'", "a space before" },
+        { "[for x in xs x]", 1, 15, "expected '->' after the list in the 'for' at 1:2", "" },
+        { "{}", 1, 1, "there is nothing between the braces", "()" },
+        { "{ a = 1, b = 2 }",
+          1,
+          8,
+          "expected '}' to close the '{' at 1:1, but found ','",
+          "separated by ';'" },
+        { "{ a = }", 1, 7, "expected an expression after '=', but found '}'", "" },
+        { "{ r with }", 1, 10, "expected a field in the '{' at 1:1, but found '}'", "" },
+        { "{ let x = 1\nlet y = 2",
+          1,
+          12,
+          "expected '}' to close the '{' at 1:1, but found the end of the line",
+          "" },
+        { "$\"a{b\"", 1, 6, "the string that starts here is not closed", "'}' is missing" },
+        { "$\"a{}\"", 1, 5, "expected an expression after '{', but found '}'", "" },
+        { "seq [1]", 1, 5, "expected '{' after the 'seq' at 1:1, but found '['", "" },
+        // operators
+        { "a +\nb", 1, 4, "expected an expression after '+', but found the end of the line", "" },
+        { "a + * b", 1, 5, "expected an expression after '+', but found '*'", "" },
+        { "a.", 1, 3, "expected the name of a field, but found the end of the file", "" },
+        // layout
+        { "let f x =\n        a\n    b\nf 1",
+          3,
+          5,
+          "the indentation of this line matches no statement above it",
+          "" },
+        { "let f x =\n    let y = 1\n      let z = 2\n    y\nf 1",
+          3,
+          7,
+          "indented further than the statement above it",
+          "" },
+    })));
+}
+
+TEST_CASE("A missing 'then' or 'do' is reported where the condition ends", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "while x < 5\n    x <- x + 1",
+          1,
+          12,
+          "expected 'do' after the condition of the 'while' at 1:1",
+          "" },
+        { "while x < 5\nx <- x + 1", 1, 12, "expected 'do' after the condition of the 'while' at 1:1", "" },
+        { "while x < 5\n    let y = 1\n    f y",
+          1,
+          12,
+          "expected 'do' after the condition of the 'while'",
+          "" },
+        { "if x < 5\n    x <- 1", 1, 9, "expected 'then' after the condition of the 'if' at 1:1", "" },
+        { "if x < 5\n    f x\nelse g", 1, 9, "expected 'then' after the condition of the 'if' at 1:1", "" },
+        { "if a then b\nelif x\n    y <- 1",
+          2,
+          7,
+          "expected 'then' after the condition of the 'elif' at 2:1",
+          "" },
+        { "for x in xs\n    y <- x", 1, 12, "expected 'do' after the list in the 'for' at 1:1", "" },
+        { "match x\n| 1 -> a", 1, 8, "expected 'with' after the value of the 'match' at 1:1", "" },
+        { "match x, y\n| _ -> a", 1, 11, "expected 'with' after the value of the 'match' at 1:1", "" },
+        { "while x < 5 x <- 1",
+          1,
+          15,
+          "expected 'do' after the condition of the 'while' at 1:1, but found '<-'",
+          "" },
+        { "while x <- 5 do f",
+          1,
+          9,
+          "expected 'do' after the condition of the 'while' at 1:1, but found '<-'",
+          "" },
+        // An operator at the start of a line continues the condition.
+        { "while a\n  && b\n    x <- 1",
+          2,
+          7,
+          "expected 'do' after the condition of the 'while' at 1:1",
+          "" },
+        { "while f a\n    b\n    && c\n    x <- 1", 3, 9, "expected 'do' after the condition of", "" },
+        { "if xs\n   |> isEmpty\n    f x", 2, 14, "expected 'then' after the condition of", "" },
+        // The condition of the inner `if` is complete.
+        { "while (if a\n  b then c)\n    x <- 1",
+          2,
+          12,
+          "expected 'do' after the condition of the 'while' at 1:1",
+          "" },
+    })));
+}
+
+TEST_CASE("A condition can go on in the next line", "[frontend][parser]")
+{
+    auto const* const source =
+        GENERATE("while f a\n    b do c", "if a\n    && b then c", "match a |>\n    f with | _ -> 1");
+    CAPTURE(source);
+    CHECK_THAT(parsed(source).diagnostics, IsEmpty());
+}
+
+TEST_CASE("Lines and arms that fit nowhere", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let r = match a with\n        | 0 -> b\n    | _ -> c",
+          3,
+          5,
+          "this arm is in the column of no arm above it",
+          "same column" },
+        { "match a with\n| 0 ->\n    let r = match b with\n            | 1 -> c\n        | 2 -> d",
+          5,
+          9,
+          "this arm is in the column of no arm above it",
+          "same column" },
+        { "xs\n@ ys", 2, 1, "a line that starts with '@' in this column continues nothing", "indent it" },
+        { "x\n:: ys", 2, 1, "a line that starts with '::' in this column continues nothing", "indent it" },
+        { "let f x =\n    xs\n    @ ys",
+          3,
+          5,
+          "a line that starts with '@' in this column continues nothing",
+          "indent it" },
+        { "let f x =\n    a\n    == b\nf", 3, 5, "a line that starts with '==' in this column", "indent it" },
+        { "let r =\n    xs\n|> f", 3, 1, "a line that starts with '|>' in this column", "indent it" },
+        { "while a do f\n|> g", 2, 1, "a line that starts with '|>' in this column", "indent it" },
+        { "while a do\n    f\n|> g", 2 + 1, 1, "a line that starts with '|>' in this column", "indent it" },
+    })));
+}
+
+TEST_CASE("Indented lines with an operator behind a body on the line", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "while p do f\n    |> g", 2, 5, "a 'while' has no value", "put the body on lines of its own" },
+        { "let h x =\n    while p do f\n      |> g\n    x", 3, 7, "a 'while' has no value", "of its own" },
+        { "for x in xs do f\n    && g", 2, 5, "a 'for' has no value", "put the body on lines of its own" },
+        { "if a then b\n    |> f\nelse c", 2, 5, "this line belongs to the whole 'if'", "lines of its own" },
+        { "if a then b\n|> f\nelse c", 2, 1, "this line belongs to the whole 'if'", "lines of its own" },
+        { "if q then\n    if a then b\n      |> f\n    else c",
+          3,
+          7,
+          "whole 'if', but the 'else' at 4:5",
+          "" },
+        { "let r =\n    if a then b\n      |> f\n    elif c then d",
+          3,
+          7,
+          "this line belongs to the whole 'if', but the 'elif' at 4:5 still belongs to it",
+          "lines of its own" },
+        // In brackets, the line applies to everything in them.
+        { "(if a then b\n    && c\n else d)", 2, 5, "whole 'if', but the 'else' at 3:2", "of its own" },
+        { "(if a then\n    b\n   && c\n elif d then e)", 3, 4, "whole 'if', but the 'elif'", "" },
+        { "(match a with\n | A -> b\n        && c\n | B -> d)",
+          3,
+          9,
+          "this line belongs to the whole 'match', but the '|' at 4:2 still belongs to it",
+          "put the body on lines of its own" },
+        { "match a with\n| A -> b\n       && c\n| B -> d",
+          3,
+          8,
+          "this line belongs to the whole 'match', but the '|' at 4:1 still belongs to it",
+          "put the body on lines of its own" },
+        { "(try a with\n | A -> b\n        && c\n | B -> d)", 3, 9, "belongs to the whole 'try'", "" },
+        { "(fun x -> while a do b\n   |> c)", 2, 4, "a 'while' has no value", "of its own" },
+        { "(fun x ->\n   while a do b\n   |> c)", 3, 4, "a 'while' has no value", "" },
+        { "(fun x ->\n   for y in x do\n       b\n     |> c)", 4, 6, "a 'for' has no value", "" },
+    })));
+}
+
+TEST_CASE("A line in brackets beside one with an operator", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "(a\n |> f\n b)", 3, 2, "not further right than the one that starts with '|>' at 2:2", "indent" },
+        { "(a\n   && b\n c)", 3, 2, "not further right than the one that starts with '&&' at 2:4", "" },
+        { "(a\n && b\n == c)", 3, 2, "not further right than the one that starts with '&&' at 2:2", "" },
+        { "(if a then b else c\n   |> f\n   d)", 3, 4, "that starts with '|>' at 2:4", "" },
+        { "(match a with | _ -> b\n   |> f\n  d)", 3, 3, "that starts with '|>' at 2:4", "" },
+        { "(lazy a\n   |> f\n   d)", 3, 4, "that starts with '|>' at 2:4", "" },
+        { "(fun x -> x\n   |> f\n   d)", 3, 4, "that starts with '|>' at 2:4", "" },
+        { "import as", 1, 8, "'as' is a reserved word", "" },
+        { "module as = 1", 1, 8, "'as' is a reserved word", "" },
+        { "fun x as -> 1", 1, 7, "'as' is a reserved word", "" },
+    })));
+}
+
+TEST_CASE("Characters that look like others or like nothing", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "print \u201Chello\u201D",
+          1,
+          7,
+          "the character '\u201C' has no meaning here",
+          "use straight quotes" },
+        { "print \u201Chello world\u201D", 1, 7, "the character '\u201C'", "use straight quotes" },
+        { "let a = don\u2019t", 1, 12, "the character '\u2019'", "use straight quotes" },
+        { "let a = \u2018b\u2019", 1, 9, "the character '\u2018'", "use straight quotes" },
+        { "let a\u200Bb = 1", 1, 6, "invisible character U+200B", "delete it" },
+        { "f \u200B x", 1, 3, "invisible character U+200B", "delete it" },
+        { "f x\u200D", 1, 4, "invisible character U+200D", "" },
+        { "f\u200F x", 1, 2, "invisible character U+200F", "" },
+        { "f\u2060 x", 1, 2, "invisible character U+2060", "" },
+        { "f\n\uFEFFx", 2, 1, "invisible character U+FEFF", "" },
+        { "f a\u202Eb", 1, 4, "invisible character U+202E", "" },
+        { "f a\u061Cb", 1, 4, "invisible character U+061C", "direction" },
+        { "f \"a\u061Cb\"", 1, 5, "invisible character U+061C", "direction" },
+        { "let \u2066a = 1", 1, 5, "invisible character U+2066", "" },
+        { "5\u200B", 1, 2, "invisible character U+200B", "" },
+        // In strings and comments, those that change the direction.
+        { "f \"a\u202Eb\"", 1, 5, "invisible character U+202E", "direction" },
+        { "f 'a\u2069b'", 1, 5, "invisible character U+2069", "direction" },
+        { "f $\"a\u202A{b}\"", 1, 6, "invisible character U+202A", "direction" },
+        { "f // a\u2067b", 1, 7, "invisible character U+2067", "direction" },
+        { "(* a\n \u2066 *) f", 2, 2, "invisible character U+2066", "direction" },
+        { "f\n# \u202D", 2, 3, "invisible character U+202D", "direction" },
+        // One for a line is enough.
+        { "f \"\u202E \u2066 b\u2069\"", 1, 4, "invisible character U+202E", "direction" },
+    })));
+}
+
+TEST_CASE("Typographic characters in strings and comments", "[frontend][parser]")
+{
+    auto const* const source = GENERATE("f \"\u201Ca\u201D \u2019 \u200B\"",
+                                        "f 'a\u200Db' // \u201Ca\u201D \u200B",
+                                        "\uFEFFf x",
+                                        "f \u00E4\u00F6");
+    CAPTURE(source);
+    CHECK_THAT(parsed(source).diagnostics, IsEmpty());
+}
+
+TEST_CASE("A character that changes the direction is found behind other mistakes", "[frontend][parser]")
+{
+    auto const result = parsed("f (\n // \u202E\nlet x = 1\n(* \u2066 *)");
+    REQUIRE(result.diagnostics.size() == 3);
+    // The missing ')' is noticed after line 2 has been read.
+    CHECK(result.diagnostics[0].range.line == 2);
+    CHECK(result.diagnostics[1].range.line == 1);
+    CHECK(result.diagnostics[2].range.line == 4);
+}
+
+TEST_CASE("Mistakes in patterns", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "match x with | [a, b] -> 1",
+          1,
+          18,
+          "expected ']' to close the '[' at 1:16, but found ','",
+          "separated by ';'" },
+        { "match x with | [a; rest...] -> 1", 1, 24, "expected ']' to close", "first :: rest" },
+        { "match x with | [a -> 1", 1, 19, "expected ']' to close the '[' at 1:16", "" },
+        { "match x with | {} -> 1", 1, 17, "expected the name of a field, but found '}'", "" },
+        { "match x with | { a, b } -> 1", 1, 19, "expected '}' to close", "separated by ';'" },
+        { "match x with | { a: 1 } -> 1", 1, 19, "expected '}' to close", "name = pattern" },
+        { "match x with | { 1 } -> 1", 1, 18, "expected the name of a field, but found '1'", "" },
+        { "match x with | { if } -> 1", 1, 18, "expected the name of a field, but found 'if'", "" },
+        { "match x with | a :: -> 1", 1, 21, "expected a name or pattern, but found '->'", "" },
+        { "match x with | 1 | -> 1", 1, 20, "expected a name or pattern, but found '->'", "" },
+        { "match x with | 1 as 2 -> 1", 1, 21, "expected a name after 'as', but found '2'", "" },
+    })));
+}
+
+TEST_CASE("Mistakes in types", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let f (x: string) = x", 1, 11, "there is no type 'string'", "use 'str'" },
+        { "let f (x: list<string>) = x", 1, 16, "there is no type 'string'", "use 'str'" },
+        { "let x: list<i64 where self > 0> = 1",
+          1,
+          17,
+          "a condition inside '<…>' needs parentheses",
+          "(i64 where self > 0)" },
+        { "let x: list<i64 -> i64> = 1", 1, 17, "a function type inside '<…>' needs parentheses", "" },
+        { "let x: list<i64 = 1", 1, 17, "expected '>' to close the '<' at 1:12, but found '='", "" },
+        { "let x: list<> = 1", 1, 13, "expected a type, but found '>'", "" },
+        { "let x: = 1", 1, 8, "expected a type, but found '='", "" },
+        { "let x: { a: i64 } = 1", 1, 8, "expected a type, but found '{'", "type Point" },
+        { "let x: (i64, str = 1", 1, 18, "expected ')' to close the '(' at 1:8", "" },
+        { "let x: (a: i64) = 1", 1, 8, "only the parameters of a function type can have names", "" },
+        { "let x: i64 where = 1", 1, 18, "expected an expression after 'where'", "" },
+        { "let x: str where self != 'abc' = 1",
+          1,
+          26,
+          "a string in a type or clause cannot have single quotes",
+          "write \"abc\"" },
+        { "let x: str where self != 'Abc' = 1",
+          1,
+          26,
+          "a string in a type or clause cannot have single quotes",
+          "write \"Abc\"" },
+        { "let x: i64 != 3", 1, 12, "expected '=' after the name in the 'let' at 1:1, but found '!='", "" },
+        { "let f (g: a -> b uses) = 1",
+          1,
+          22,
+          "expected an effect such as 'fs.read', or 'none', but found ')'",
+          "" },
+        { "let f (g: a -> b uses net, none) = 1", 1, 28, "'none' stands alone", "" },
+        { "let f (g: a -> b uses none, net) = 1", 1, 23, "'none' stands alone", "" },
+    })));
+}
+
+TEST_CASE("The parser goes on after an error", "[frontend][parser]")
+{
+    auto const* const broken = GENERATE("let f x = (x + 1",
+                                        "let f x =",
+                                        "let f x = x +",
+                                        "let f x =\n    if x then\n    2",
+                                        "let f x = [1; 2",
+                                        "let f x = { a = 1",
+                                        "let f x = $\"a{x",
+                                        "let f x = $\"a{x \"",
+                                        "let f x = \"a $(b",
+                                        "let f x = $((1 + 2",
+                                        "let f x = 'a",
+                                        "let f x = \"a",
+                                        "let f x = (\n    1 +\n)",
+                                        "let f x =\n    match x with\n    | 1 = 2\n    | 3 -> 4");
+    auto const source = std::string { broken } + "\nlet g y = y + 1\ng 2\n";
+    auto const result = parsed(source);
+    CAPTURE(source, shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    REQUIRE(result.file.statements.size() == 3);
+    // What could be read of the broken function is there, so its name is known.
+    auto const& function = std::get<Let>(result.file.statements.front()->node).bindings.front();
+    CHECK(std::get<NamePattern>(function.target->node).name == "f");
+    CHECK_THAT(print(result.file), Catch::Matchers::EndsWith("(let g (y) (+ y 1))\n(call g 2)"));
+}
+
+TEST_CASE("The parser goes on after an error in a module", "[frontend][parser]")
+{
+    auto const* const broken =
+        GENERATE("let f x = (x + 1",
+                 "let f x =",
+                 "let f x = x +",
+                 "let f x =\n            if x then\n            2",
+                 "let f x = [1; 2",
+                 "let f x = { a = 1",
+                 "let f x = $\"a{x \"",
+                 "let f x = 'a",
+                 "let f x = \"a",
+                 "let f x = 1 )",
+                 "let f x = 1\n          ensures x",
+                 "let f x =\n            match x with\n            | 1 = 2\n            | 3 -> 4",
+                 "type T = i64",
+                 "let f x = 1\n      ensures x",
+                 "let f x = 1\n      f x",
+                 "print 1",
+                 "import Math )",
+                 "module C =\n            let = 1");
+    // At the start, in the middle and at the end of the inner module.
+    auto const [before, after] = GENERATE(values<std::pair<std::string_view, std::string_view>>({
+        { "", "        let g = 1\n        let h = 2\n" },
+        { "        let g = 1\n", "        (* a\n comment *)\n\n        let h = 2\n" },
+        { "        let g = 1\n        let h = 2\n", "" },
+    }));
+    auto const source = std::format(
+        "module A =\n    module B =\n{}        {}\n{}    let i = 3\nlet j = 4\n", before, broken, after);
+    auto const result = parsed(source);
+    CAPTURE(source, shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK(isSound(result.file));
+    CHECK(result.file.statements.size() == 2);
+    auto const printed = print(result.file);
+    CHECK_THAT(printed, Catch::Matchers::StartsWith("(module A (block (module B (block "));
+    CHECK_THAT(printed, ContainsSubstring("(let g 1)"));
+    CHECK_THAT(printed, ContainsSubstring("(let h 2)"));
+    CHECK_THAT(printed, Catch::Matchers::EndsWith(")) (let i 3)))\n(let j 4)"));
+}
+
+TEST_CASE("Each mistake in a module is reported", "[frontend][parser]")
+{
+    auto const* const source = "module A =\n"
+                               "    let a = )\n"
+                               "    let b = 1\n"
+                               "    print b\n"
+                               "    module B =\n"
+                               "        let c = 1 1 )\n"
+                               "        let d = (\n"
+                               "    let e = return 1\n"
+                               "f )\n";
+    auto const result = parsed(source);
+    auto lines = std::vector<uint32_t> {};
+    for (auto const& diagnostic: result.diagnostics)
+        lines.push_back(diagnostic.range.line);
+    CAPTURE(shown(result, source));
+    CHECK(lines == std::vector<uint32_t> { 2, 4, 6, 7, 8, 9 });
+}
+
+TEST_CASE("Each mistake is reported once", "[frontend][parser]")
+{
+    auto const* const source = "let a = \"$x\" + \"$y\"\n"
+                               "let b = (1\n"
+                               "let c = return 1\n"
+                               "let d = 1 1 )\n";
+    auto const result = parsed(source);
+    auto lines = std::vector<uint32_t> {};
+    for (auto const& diagnostic: result.diagnostics)
+        lines.push_back(diagnostic.range.line);
+    CAPTURE(shown(result, source));
+    CHECK(lines == std::vector<uint32_t> { 1, 1, 2, 3, 4 });
+}

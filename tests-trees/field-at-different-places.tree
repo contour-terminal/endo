@@ -6,7 +6,7 @@
 ; expect: 5
 ; expect: 6
 ; expect: 7
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 str)

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Optional chain some
+# expect: Alice
+# mode: check
+
+uses console
+
+type P = { name: str; age: i64 }
+
+let x = Some { name = "Alice"; age = 30 }
+
+print (x?.name ?| "none")

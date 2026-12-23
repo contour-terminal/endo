@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A variadic function that is called with its fixed arguments only gets an empty list
+# expect: []
+# expect: a, b
+# expect:
+# mode: check
+
+uses console
+
+let joined (separator: str) ...words = join separator words
+
+let nothing = joined ", "
+
+println $"[{nothing}]"
+println (joined ", " "a" "b")
