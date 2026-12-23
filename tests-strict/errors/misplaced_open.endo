@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: open inside a function
+# expect-error: 'open' cannot be used here
+# mode: check
+
+uses console
+
+module Units =
+    let kilo = 1000.0
+
+let scaled (x: f64) =
+    open Units
+    x * kilo
+
+println (scaled 2.0)

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A script cannot be imported
+# expect-error: 'deploy' is a script and cannot be imported
+# mode: check
+
+import deploy

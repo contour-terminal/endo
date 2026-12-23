@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: A name that is defined further down
-# expect-error: unknown name 'total'
+# expect-error: 'total' is defined further down
 # mode: check
 
 uses console

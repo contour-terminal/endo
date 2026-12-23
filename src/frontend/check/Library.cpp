@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <cstddef>
+#include <expected>
+#include <filesystem>
+#include <iterator>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Resolver.hpp>
+#include <frontend/syntax/Parser.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    [[nodiscard]] std::vector<Diagnostic> all(Diagnostics const& diagnostics)
+    {
+        return diagnostics.all() | std::ranges::to<std::vector>();
+    }
+} // namespace
+
+std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<LibraryFile const> files)
+{
+    // First as a whole, since this reports what is wrong with the declarations.
+    if (auto loaded = Catalogue::load(files); !loaded)
+        return std::unexpected { std::move(loaded).error() };
+
+    auto limits = FunctionLimits {};
+    auto checked = std::vector<CheckedLibraryFile> {};
+    for (auto const count: std::views::iota(std::size_t { 0 }, files.size()))
+    {
+        auto const& file = files[count];
+        if (std::filesystem::path { file.name }.extension() == ".endoi")
+            continue;
+        auto catalogue = Catalogue::load(files.first(count), limits);
+        if (!catalogue)
+            return std::unexpected { std::move(catalogue).error() };
+
+        auto diagnostics = Diagnostics { file.name };
+        auto resolved = resolve(syntax::parse(file.content, file.name, diagnostics),
+                                typedtree::FileKind::Module,
+                                *catalogue,
+                                {},
+                                diagnostics);
+        auto typed = infer(std::move(resolved), *catalogue, {}, diagnostics);
+        if (!diagnostics.all().empty())
+            return std::unexpected { all(diagnostics) };
+        for (auto const& [name, type]: typed.exports)
+            limits.emplace(libraryNameOf(file.name, name), type.variables);
+        checked.push_back({ .name = file.name, .file = std::move(typed) });
+    }
+    return Catalogue::load(files, limits).transform([&](Catalogue catalogue) {
+        return CheckedLibrary { .catalogue = std::move(catalogue), .files = std::move(checked) };
+    });
+}
+
+CheckedLibrary const& builtInLibrary()
+{
+    // The files are a part of the program and tested, so an error in them is one of the programmer.
+    static auto const library = checkLibrary(embeddedLibraryFiles()).value();
+    return library;
+}
+
+} // namespace endo::frontend

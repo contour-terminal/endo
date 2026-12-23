@@ -17,6 +17,7 @@
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
@@ -24,50 +25,6 @@ namespace endo::frontend::syntax
 
 namespace
 {
-    /// A token that has a meaning in other shells or in an expression, but none in a command. `{}` in the
-    /// message stands for the token.
-    struct ForeignOperator
-    {
-        Token kind;               ///< The token.
-        std::string_view message; ///< What is wrong.
-        std::string_view hint;    ///< What to write instead.
-    };
-
-    constexpr auto NoMeaning = std::string_view { "{} has no meaning in a command" };
-    constexpr auto QuoteHint =
-        std::string_view { "if it belongs to an argument, put the argument in quotes" };
-    constexpr auto SeparatorHint =
-        std::string_view { "write each command on a line of its own, or put it in parentheses" };
-    constexpr auto NoHereDocument = std::string_view { "'<<' is only available at the prompt" };
-    constexpr auto InputHint = std::string_view { "read the input from a file with '<', or from a command" };
-
-    constexpr auto ForeignOperators = std::array {
-        ForeignOperator { .kind = Token::AmpAmp,
-                          .message = "'&&' between commands is only available at the prompt",
-                          .hint = "write each command on a line of its own; one that fails ends the rest" },
-        ForeignOperator { .kind = Token::PipePipe,
-                          .message = "'||' between commands is only available at the prompt",
-                          .hint = "handle the error with 'try … with', or 'match (& command) with'" },
-        ForeignOperator { .kind = Token::Ampersand,
-                          .message = "running a command in the background is only available at the prompt",
-                          .hint = QuoteHint },
-        ForeignOperator { .kind = Token::LessLess, .message = NoHereDocument, .hint = InputHint },
-        ForeignOperator { .kind = Token::LessLessDash, .message = NoHereDocument, .hint = InputHint },
-        ForeignOperator { .kind = Token::LessLessLess,
-                          .message = "'<<<' is only available at the prompt",
-                          .hint = InputHint },
-        ForeignOperator { .kind = Token::Semicolon,
-                          .message = "';' does not separate commands in files",
-                          .hint = SeparatorHint },
-        ForeignOperator { .kind = Token::DblSemicolon,
-                          .message = "';' does not separate commands in files",
-                          .hint = SeparatorHint },
-        ForeignOperator { .kind = Token::GreaterEqual, .message = NoMeaning, .hint = QuoteHint },
-        ForeignOperator { .kind = Token::LessEqual, .message = NoMeaning, .hint = QuoteHint },
-        ForeignOperator { .kind = Token::LeftArrow, .message = NoMeaning, .hint = QuoteHint },
-        ForeignOperator { .kind = Token::NotEqual, .message = NoMeaning, .hint = QuoteHint },
-    };
-
     /// The tokens that start a word or a value.
     constexpr auto ArgumentStarts = std::array {
         Token::Identifier, Token::String, Token::DblQuoteStart, Token::FStringStart, Token::RndOpen
@@ -178,32 +135,6 @@ namespace
         });
     }
 
-    /// Finds the end of a value that is written as in other shells: `"a b"`, `'a b'` or a bare word.
-    /// @param text The source from the value on, up to the end of the line.
-    /// @return The value as an expression, or `…` if that is not certain.
-    [[nodiscard]] std::string valueExpression(std::string_view text)
-    {
-        constexpr auto Unknown = std::string_view { "…" };
-        constexpr auto MaxLength = std::size_t { 60 };
-        auto const isQuoted = text.starts_with('"') || text.starts_with('\'');
-        auto const quote = isQuoted ? text.find(text.front(), 1) : std::string_view::npos;
-        if (isQuoted && quote == std::string_view::npos)
-            return std::string { Unknown };
-        auto const value =
-            text.substr(0, isQuoted ? quote + 1 : std::min(text.find_first_of(" \t"), text.size()));
-        auto const rest = text.substr(value.size());
-        auto const isWhole = rest.empty() || rest.starts_with(' ') || rest.starts_with('\t');
-        // What is special in one of the notations would make the other one mean something else.
-        auto const inside = isQuoted ? value.substr(1, value.size() - 2) : value;
-        auto const isSpecial =
-            inside.find_first_of(isQuoted ? "$`\\" : "$`\"'()|&;<>") != std::string_view::npos;
-        if (!isWhole || value.size() > MaxLength || (isSpecial && !value.starts_with('\'')))
-            return std::string { Unknown };
-        if (isQuoted)
-            return std::string { value };
-        return value.contains('\\') ? std::format("'{}'", value) : std::format("\"{}\"", value);
-    }
-
     /// @return How the name of a program is written.
     [[nodiscard]] ProgramKind kindOf(CommandArgument const& program) noexcept
     {
@@ -283,28 +214,11 @@ void Parser::endCommand(CommandExpr const& command)
              std::format("{} closes nothing", describe(token)),
              std::format("if it belongs to an argument, put the {} in quotes", describe(token)));
     else
-        checkCommandToken();
+        checkCommandToken(command);
     if (_failed)
         return;
     _cursor.reread(ReadMode::Expression);
     readFirst();
-}
-
-/// Fails if the current token has no meaning in a command.
-void Parser::checkCommandToken()
-{
-    if (isBoundary(peek()))
-        return;
-    auto const& token = peek();
-    if (auto const* const foreign = findRow(ForeignOperators, token.kind, &ForeignOperator::kind))
-    {
-        auto const message = foreign->message == NoMeaning
-                                 ? std::format("{} has no meaning in a command", describe(token))
-                                 : std::string { foreign->message };
-        fail(token.range, message, std::string { foreign->hint });
-        return;
-    }
-    static_cast<void>(failInvalidToken());
 }
 
 /// Fails if a comment behind the last word was probably meant as a path.
@@ -329,7 +243,7 @@ std::vector<EnvBinding> Parser::parseEnvironment()
             fail(field.range,
                  std::format("'{}' is not the name of an environment variable", field.name),
                  "it consists of letters, digits and '_', and does not start with a digit");
-        else if (!field.value)
+        else if (field.form == FieldForm::Bare)
             fail(field.range,
                  std::format("expected '=' and a value after '{}'", field.name),
                  "write & { NAME = value } program");
@@ -357,7 +271,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     auto const isMissing = isBoundary(peek()) || !std::ranges::contains(ArgumentStarts, peek().kind);
     if (at(Token::Ampersand) && !isBoundary(peek()))
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
-    else if (isMissing && !isBoundary(peek()) && failInvalidToken())
+    else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program, start))
         return stage;
     else if (isMissing)
         failExpected(std::format("a command after '{}'", opener));
@@ -365,7 +279,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     if (_failed)
         return stage;
 
-    stage.program = parseCommandArgument();
+    stage.program = parseCommandArgument(CommandPart::Program);
     if (stage.program.kind != ArgumentKind::Word)
         fail(stage.program.range,
              "the name of a program cannot be a value",
@@ -378,7 +292,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         if (startsRedirect())
             stage.redirects.push_back(parseRedirect());
         else if (std::ranges::contains(ArgumentStarts, peek().kind))
-            stage.arguments.push_back(parseCommandArgument());
+            stage.arguments.push_back(parseCommandArgument(CommandPart::Argument));
         else
             break;
     }
@@ -399,9 +313,7 @@ void Parser::checkProgramName()
     else if (variable.size() != text.size() && isVariableName(variable))
         fail(token.range,
              "a variable for a command stands in braces",
-             std::format("write & {{ {} = {} }} program",
-                         variable,
-                         valueExpression(_cursor.restOfLine(token.range).substr(variable.size() + 1))));
+             assignmentHint(variable, _cursor.restOfLine(token.range).substr(variable.size() + 1)));
 }
 
 /// Fails if the name of a program can stand for several files, or for a home directory.
@@ -426,7 +338,7 @@ void Parser::checkProgramParts(CommandArgument const& program)
                           && program.parts.front().kind == WordPartKind::Text;
     fail(program.range,
          std::format("'{}' cannot be the name of a program", name),
-         isResult ? std::format("to get what it prints, write (& {})?", program.parts.front().text)
+         isResult ? std::format("to get what it prints, write (& {})?", shownCode(program.parts.front().text))
                   : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
 }
 
@@ -469,7 +381,8 @@ ExprPtr Parser::parseCommandValue()
 }
 
 /// Reads an argument, the name of a program or the target of a redirect.
-CommandArgument Parser::parseCommandArgument()
+/// @param part Which of them it is.
+CommandArgument Parser::parseCommandArgument(CommandPart part)
 {
     auto const start = peek().range;
     auto argument =
@@ -479,7 +392,7 @@ CommandArgument Parser::parseCommandArgument()
     };
     if (at(Token::Identifier) && peek().text.starts_with("..."))
     {
-        parseSplat(argument);
+        parseSplat(argument, part);
     }
     else if (at(Token::RndOpen))
     {
@@ -489,7 +402,7 @@ CommandArgument Parser::parseCommandArgument()
     else
     {
         do
-            parseWordPart(argument.parts);
+            parseWordPart(argument.parts, part);
         while (isTouched() && !at(Token::RndOpen));
     }
     if (isTouched())
@@ -513,7 +426,7 @@ CommandArgument Parser::parseCommandArgument()
 
 /// Reads `...name` or `...(expr)`. Three dots in front of something else, as in `.../x`, are a word like
 /// others.
-void Parser::parseSplat(CommandArgument& argument)
+void Parser::parseSplat(CommandArgument& argument, CommandPart part)
 {
     auto token = peek();
     auto const rest = std::string_view { token.text }.substr(3);
@@ -535,18 +448,19 @@ void Parser::parseSplat(CommandArgument& argument)
     }
     if (!rest.empty() && rest.front() != '/' && rest.front() != '.')
         fail(token.range, std::format("{} is no list of arguments", describe(token)), "write ...(list)");
-    checkWord(token, WordPosition::Start);
+    checkWord(token, WordPosition::Start, token.range, part);
     argument.parts = splitWord(token.text, token.range, WordPosition::Start);
 }
 
 /// Reads a bare word or a string, and adds what it consists of.
 /// @param parts The parts of the word so far.
-void Parser::parseWordPart(std::vector<WordPart>& parts)
+/// @param role What the word is to the command.
+void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
 {
     if (at(Token::Identifier))
     {
         auto const position = parts.empty() ? WordPosition::Start : WordPosition::BehindString;
-        checkBareWord(position);
+        checkBareWord(position, parts.empty() ? peek().range : parts.front().range, role);
         auto const token = peek();
         std::ranges::move(splitWord(token.text, token.range, position), std::back_inserter(parts));
         take();
@@ -572,16 +486,11 @@ void Parser::parseWordPart(std::vector<WordPart>& parts)
     parts.push_back(std::move(part));
 }
 
-/// Fails if a bare word contains something that a shell would read differently.
-void Parser::checkWord(SyntaxToken const& token, WordPosition position)
-{
-    if (auto const mistake = findWordMistake(token.text, position))
-        fail(token.range, std::string { mistake->message }, std::string { mistake->hint });
-}
-
 /// Fails if the current token, a bare word, contains something that means something else than it seems to.
 /// @param position Where it stands in the argument.
-void Parser::checkBareWord(WordPosition position)
+/// @param start Where the argument starts.
+/// @param part What the argument is.
+void Parser::checkBareWord(WordPosition position, SourceRange const& start, CommandPart part)
 {
     auto const& token = peek();
     auto const text = std::string_view { token.text };
@@ -589,7 +498,7 @@ void Parser::checkBareWord(WordPosition position)
     if (_layout.ifColumn != NoColumn && std::ranges::contains(BranchWords, token.word))
         failConstructWord(range, text);
 
-    checkWord(token, position);
+    checkWord(token, position, start, part);
 
     // The lexer divides `->` and `=>` like this, and `>` would create a file.
     auto const isArrow = (text.ends_with('-') || text.ends_with('=')) && _cursor.next().kind == Token::Greater
@@ -671,11 +580,11 @@ Redirect Parser::parseRedirect()
         auto const isTarget = !isBoundary(peek()) && std::ranges::contains(ArgumentStarts, peek().kind)
                               && !(at(Token::Identifier) && peek().text.starts_with("..."));
         if (!isTarget && !isBoundary(peek()))
-            static_cast<void>(failInvalidToken());
+            static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
             failExpected(std::format("a file after '{}'", written));
         if (!_failed)
-            redirect.target = parseCommandArgument();
+            redirect.target = parseCommandArgument(CommandPart::Target);
     }
     redirect.range = spanFrom(start);
     return redirect;

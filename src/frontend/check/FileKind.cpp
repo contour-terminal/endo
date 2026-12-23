@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/Utf8Path.hpp>
+
+#include <algorithm>
+#include <array>
+#include <string_view>
+
+#include <frontend/check/FileKind.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    /// The files with any path that run in the session of the user.
+    constexpr auto SessionFiles = std::to_array<std::string_view>({ "init.endo", ".local-env.endo" });
+
+    /// The folder of the files that complete the arguments of commands.
+    constexpr auto CompletersFolder = std::string_view { "completers" };
+} // namespace
+
+typedtree::FileKind fileKindOf(std::filesystem::path const& path)
+{
+    auto const file = path.lexically_normal();
+    auto const name = core::pathToUtf8(file.filename());
+    if (name.ends_with(EndoExtension))
+    {
+        auto const stem = std::string_view { name }.substr(0, name.size() - EndoExtension.size());
+        if (syntax::isCapitalized(stem) && syntax::isNameText(stem))
+            return typedtree::FileKind::Module;
+    }
+    if (std::ranges::contains(SessionFiles, std::string_view { name })
+        || core::pathToUtf8(file.parent_path().filename()) == CompletersFolder)
+        return typedtree::FileKind::Session;
+    return typedtree::FileKind::Script;
+}
+
+} // namespace endo::frontend

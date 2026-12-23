@@ -5,31 +5,144 @@ add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp
+    catalogue/BuiltinCommands.hpp
+    catalogue/Catalogue.hpp
+    catalogue/Catalogue.cpp
+    catalogue/LibraryFile.hpp
+    check/BuiltinSchemes.hpp
+    check/BuiltinSchemes.cpp
+    check/ClosestName.hpp
+    check/ClosestName.cpp
+    check/CommandPlaces.hpp
+    check/CommandPlaces.cpp
+    check/DeclaredTypes.hpp
+    check/DeclaredTypes.cpp
+    check/Exhaustiveness.hpp
+    check/Exhaustiveness.cpp
+    check/FileKind.hpp
+    check/FileKind.cpp
+    check/FileNames.hpp
+    check/FileNames.cpp
+    check/ImportGraph.hpp
+    check/ImportGraph.cpp
+    check/Inference.hpp
+    check/Inference.cpp
+    check/Inferrer.hpp
+    check/InferrerBranch.cpp
+    check/InferrerCommand.cpp
+    check/InferrerDefinition.cpp
+    check/InferrerExit.cpp
+    check/InferrerExpr.cpp
+    check/InferrerImport.cpp
+    check/InferrerOperator.cpp
+    check/InferrerPattern.cpp
+    check/InferrerProperty.cpp
+    check/InferrerQuantity.cpp
+    check/InferrerRecord.cpp
+    check/InferrerSequence.cpp
+    check/InferrerStatement.cpp
+    check/InferrerTypeDecl.cpp
+    check/InferrerUnion.cpp
+    check/Library.hpp
+    check/Library.cpp
+    check/LocalNames.hpp
+    check/LocalNames.cpp
+    check/Modules.hpp
+    check/Modules.cpp
+    check/NameErrors.hpp
+    check/NameErrors.cpp
+    check/NameLookup.hpp
+    check/NameLookup.cpp
+    check/NameReporter.hpp
+    check/NameReporter.cpp
+    check/NameTable.hpp
+    check/NameTable.cpp
+    check/NumberText.hpp
+    check/NumberText.cpp
+    check/PatternMatrix.hpp
+    check/PatternMatrix.cpp
+    check/PatternShape.hpp
+    check/PatternShape.cpp
+    check/Reports.hpp
+    check/RepeatedNames.hpp
+    check/RepeatedNames.cpp
+    check/Resolver.hpp
+    check/Resolver.cpp
+    check/RuleCaptures.cpp
+    check/RuleExports.cpp
+    check/RuleParts.hpp
+    check/RulePlaces.cpp
+    check/RuleRecursiveTypes.cpp
+    check/RuleResources.cpp
+    check/RuleUnused.cpp
+    check/RuleWalk.hpp
+    check/RuleYields.cpp
+    check/Rules.hpp
+    check/Rules.cpp
+    check/Scheme.hpp
+    check/Scheme.cpp
+    check/Target.hpp
+    check/TypeAliases.hpp
+    check/TypeAliases.cpp
+    check/TypeErrors.hpp
+    check/TypeErrors.cpp
+    check/TypeOutput.hpp
+    check/TypeOutput.cpp
+    check/Unifier.hpp
+    check/Unifier.cpp
+    check/UnionCases.hpp
+    check/UnionCases.cpp
+    prompt/Prompt.hpp
+    prompt/Prompt.cpp
+    prompt/PromptScope.hpp
+    prompt/PromptScope.cpp
+    prompt/PromptTypes.hpp
+    prompt/PromptView.hpp
+    prompt/PromptView.cpp
+    prompt/PromptViewContents.hpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
+    syntax/LostNames.hpp
+    syntax/LostNames.cpp
+    syntax/Natives.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp
+    syntax/ParserCommandError.cpp
     syntax/ParserControl.cpp
     syntax/ParserDecl.cpp
     syntax/ParserError.cpp
     syntax/ParserExpr.cpp
     syntax/ParserLet.cpp
     syntax/ParserLiteral.cpp
+    syntax/ParserNatives.cpp
     syntax/ParserPattern.cpp
     syntax/ParserStmt.cpp
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/ShellText.hpp
+    syntax/ShellText.cpp
+    syntax/StringEscape.hpp
     syntax/Syntax.hpp
     syntax/Table.hpp
     syntax/TokenCursor.hpp
     syntax/TokenCursor.cpp
+    syntax/WordScope.hpp
 )
 
-target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer PRIVATE unicode::unicode)
+target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer core::platform PRIVATE core::base unicode::unicode)
 target_include_directories(endo-frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+
+# The built-in functions and types. The files belong to the runtime, but it is not needed to read them.
+include(EmbedFiles)
+endo_embed_files(endo-frontend
+    FUNCTION endo::frontend::embeddedLibraryFiles
+    HEADER frontend/catalogue/LibraryFile.hpp
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/runtime/library"
+    FILES Natives.endoi Prelude.endo Seq.endo
+)
 
 # Enable sanitizers and clang-tidy for the production library (always).
 enable_sanitizers(endo-frontend)
@@ -41,6 +154,29 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        catalogue/Catalogue_test.cpp
+        check/ClosestName_test.cpp
+        check/Exhaustiveness_test.cpp
+        check/FileKind_test.cpp
+        check/ImportGraph_test.cpp
+        check/Inference_test.cpp
+        check/InferenceAlias_test.cpp
+        check/InferenceCommand_test.cpp
+        check/InferenceExit_test.cpp
+        check/InferenceModule_test.cpp
+        check/InferenceProperty_test.cpp
+        check/InferenceSound_test.cpp
+        check/InferenceRecord_test.cpp
+        check/InferenceSequence_test.cpp
+        check/InferenceUnion_test.cpp
+        check/Library_test.cpp
+        check/Modules_test.cpp
+        check/NumberText_test.cpp
+        check/Program_test.cpp
+        check/RepeatedNames_test.cpp
+        check/Resolver_test.cpp
+        check/Rules_test.cpp
+        check/Unifier_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp
@@ -48,6 +184,7 @@ if(ENDO_TESTING)
         syntax/ParserDeclError_test.cpp
         syntax/ParserExpr_test.cpp
         syntax/ParserLayout_test.cpp
+        syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
     )

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <filesystem>
+#include <string_view>
+
+#include <typedtree/Tree.hpp>
+
+namespace endo::frontend
+{
+
+/// What the names of files with Endo source end with.
+inline constexpr auto EndoExtension = std::string_view { ".endo" };
+
+/// Tells from the name of a file how it is used:
+/// - Module: `Name.endo`, where `Name` can be a name in a program and starts with a capital letter.
+/// - Session: `init.endo`, `.local-env.endo`, and every file in a folder `completers` that is no module.
+/// - Script: any other file.
+/// @param path The path of the file. A folder that it does not name is not known here, so for the files in
+///             `completers` it has to name that.
+/// @return The kind. The file need not exist.
+[[nodiscard]] typedtree::FileKind fileKindOf(std::filesystem::path const& path);
+
+} // namespace endo::frontend

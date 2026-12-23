@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A clause behind the body of a function
+# expect-error: in front of the '='
+# mode: check
+
+uses console
+
+let double (n: bigint): bigint = n * 2 ensures result == n + n
+
+println (double 4)

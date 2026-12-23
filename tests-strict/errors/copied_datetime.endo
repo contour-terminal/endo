@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A copy of a DateTime with another year would not fit its other fields
+# expect-error: a DateTime cannot be put together by hand
+# mode: check
+
+uses console
+
+let nextYear (day: DateTime) = { day with year = day.year + 1 }
+
+println (nextYear (DateTime.fromEpoch 0))

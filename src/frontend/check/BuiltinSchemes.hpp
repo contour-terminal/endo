@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Unifier.hpp>
+
+namespace endo::frontend
+{
+
+/// Tells what is known about the types of the catalogue, see NamedTypeRule.
+/// @param catalogue The types.
+/// @param type One of them.
+/// @param limit Comparable, Ordered or FunctionFree.
+/// @return Whether the type meets it.
+[[nodiscard]] bool builtinTypeMeets(Catalogue const& catalogue, TypeName const& type, TypeLimit limit);
+
+/// The types of all built-in names. Each one is made when it is first asked for.
+class BuiltinSchemes
+{
+  public:
+    /// @param catalogue The built-in functions; must outlive this object.
+    /// @param unifier Receives the types; must outlive this object.
+    BuiltinSchemes(Catalogue const& catalogue, Unifier& unifier):
+        _catalogue { catalogue }, _unifier { unifier }
+    {
+    }
+
+    /// @param name A function or value of the catalogue, or a value of the language such as `ref`.
+    /// @return Its type, or null if there is none.
+    [[nodiscard]] InferredScheme const* value(std::string_view name);
+
+    /// @param name A case of a type of the language: `Some`, `None`, `Ok` or `Error`.
+    /// @return Its type as a function or value, or null if there is none.
+    [[nodiscard]] InferredScheme const* unionCase(std::string_view name);
+
+    /// @param type A number type.
+    /// @return The type of the function that converts any number to it.
+    [[nodiscard]] InferredScheme const& conversion(typedtree::Primitive type);
+
+  private:
+    using Cache = std::map<std::string, InferredScheme, std::less<>>;
+
+    Catalogue const& _catalogue;
+    Unifier& _unifier;
+    Cache _values;
+    Cache _cases;
+    std::map<typedtree::Primitive, InferredScheme> _conversions;
+};
+
+} // namespace endo::frontend

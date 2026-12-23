@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+/// The syntax of the strict language.
+namespace endo::frontend::syntax
+{
+
+/// What a name can be used for at the start of a command.
+enum class WordKind : uint8_t
+{
+    Unknown,          ///< Nothing of this name is in scope.
+    Value,            ///< A value that is neither a list nor a function.
+    List,             ///< A list.
+    Function,         ///< A function with parameters.
+    UnitFunction,     ///< A function `unit -> T`.
+    VariadicFunction, ///< A function with `...rest`.
+    Module,           ///< A module.
+    Type,             ///< A type.
+};
+
+/// Who defines a name.
+enum class WordOrigin : uint8_t
+{
+    User,    ///< An earlier command, `init.endo` or a directory config.
+    Library, ///< Endo itself.
+};
+
+/// What a name means.
+struct WordMeaning
+{
+    WordKind kind {};     ///< What it can be used for.
+    WordOrigin origin {}; ///< Who defines it.
+};
+
+/// The names that the parser of the prompt has to know, since they decide what a line is.
+class WordScope
+{
+  public:
+    WordScope() = default;
+    WordScope(WordScope const&) = default;
+    WordScope& operator=(WordScope const&) = default;
+    WordScope(WordScope&&) = default;
+    WordScope& operator=(WordScope&&) = default;
+    virtual ~WordScope() = default;
+
+    /// @param name A name, with its module if it has one, as in `Text.trim`.
+    /// @return What it means.
+    [[nodiscard]] virtual WordMeaning meaningOf(std::string_view name) const = 0;
+};
+
+} // namespace endo::frontend::syntax

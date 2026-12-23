@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a range of characters is empty if it goes down or an end is not one code point
+# expect: []
+# expect: ["a"]
+# expect: []
+# expect: []
+# expect: ["à"; "á"; "â"]
+# expect: 2
+# expect:
+# mode: check
+
+uses console
+
+println ['e'..'a']
+println ['a'..'a']
+println (charRange "" "b")
+println (charRange "a" "bc")
+println (charRange "à" "â")
+println (charRange "\u{d7ff}" "\u{e000}" |> length)

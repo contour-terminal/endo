@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that two opened modules have
+# expect-error: write Left.size or Right.size
+# mode: check
+
+uses console
+
+module Left =
+    let size = 1
+
+module Right =
+    let size = 2
+
+open Left
+open Right
+
+println size

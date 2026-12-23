@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: File.readLine tells the end of a file from an error
+# expect: Ok Some "one\r"
+# expect: Ok Some ""
+# expect: Ok Some "two"
+# expect: Ok None
+# expect: error
+# expect:
+# mode: check
+
+uses console, fs.read, fs.write
+
+let path = "/tmp/endo_file_read_line.txt"
+
+File.writeAll path "one\r\n\ntwo" |> ignore
+
+match File.open path "r" with
+| Error e -> println e
+| Ok file ->
+    println (File.readLine file)
+    println (File.readLine file)
+    println (File.readLine file)
+    println (File.readLine file)
+
+// A file that is opened to append cannot be read.
+match File.open path "a" with
+| Error e -> println e
+| Ok file ->
+    match File.readLine file with
+    | Ok _ -> println "read"
+    | Error _ -> println "error"
+
+File.delete path |> ignore

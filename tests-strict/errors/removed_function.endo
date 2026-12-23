@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that Endo no longer has
+# expect-error: write toText
+# mode: check
+
+uses console
+
+println (string_of_int 5)
