@@ -402,3 +402,68 @@ TEST_CASE("cat lists its options", "[commands]")
             CHECK(help.output.contains(option));
     }
 }
+
+TEST_CASE("grep's exit codes and file selection", "[commands]")
+{
+    auto services = Services {};
+    REQUIRE(services.files.writeFile("/d/a.txt", "hello from a\n").has_value());
+    REQUIRE(services.files.writeFile("/d/b.cpp", "hello from b\n").has_value());
+    REQUIRE(services.files.writeFile("/d/other", "world\n").has_value());
+    REQUIRE(services.files.writeFile("/d/build/out.txt", "hello from build\n").has_value());
+
+    CHECK(runWith(services, { "grep", "-q", "hello" }, "hello\n") == Outcome {});
+    CHECK(runWith(services, { "grep", "-q", "xyz" }, "hello\n") == Outcome { .exitCode = 1 });
+    CHECK(runWith(services, { "grep", "xyz", "/d/a.txt" }) == Outcome { .exitCode = 1 });
+    CHECK(runWith(services, { "grep", "-H", "hello", "/d/a.txt" }).output == "/d/a.txt:hello from a\n");
+    CHECK(runWith(services, { "grep", "-h", "hello", "/d/a.txt", "/d/b.cpp" }).output
+          == "hello from a\nhello from b\n");
+
+    auto const without = runWith(services, { "grep", "-L", "hello", "/d/a.txt", "/d/other" });
+    CHECK_FALSE(without.output.contains("a.txt"));
+    CHECK(without.output.contains("other"));
+
+    auto const included = runWith(services, { "grep", "-r", "--include=*.txt", "hello", "/d" });
+    CHECK(included.output.contains("a.txt"));
+    CHECK_FALSE(included.output.contains("b.cpp"));
+
+    auto const excluded = runWith(services, { "grep", "-rH", "--exclude-dir=build", "hello", "/d" });
+    CHECK(excluded.output.contains("a.txt"));
+    CHECK_FALSE(excluded.output.contains("out.txt"));
+
+    auto const missing = runWith(services, { "grep", "hello", "/none" });
+    CHECK(missing.exitCode == 2);
+    services.files.denyAccess("/d/a.txt");
+    for (auto const* const flag: { "-n", "-I" })
+    {
+        CAPTURE(flag);
+        auto const locked = runWith(services, { "grep", flag, "hello", "/d/a.txt" });
+        CHECK(locked.exitCode == 2);
+        CHECK(locked.errors.contains("Permission denied"));
+    }
+
+    auto const help = runWith(services, { "grep", "--help" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("Usage"));
+}
+
+TEST_CASE("clip refuses more than it can copy", "[commands]")
+{
+    auto services = Services {};
+    auto const source = newPipe();
+    auto const errors = newPipe();
+    {
+        auto const feeder = std::jthread { [&source] {
+            auto const block = std::string(65536, 'y');
+            while (endo::platform::writeAll(source->writer(), block) == WriteResult::Complete)
+            {
+            }
+        } };
+        CHECK(services
+                  .run({ "clip" }, source->reader(), core::platform::standardOutput(), errors->writer())
+                  .first
+              == 1);
+        source->closeReader();
+    }
+    errors->closeWriter();
+    CHECK(readAll(*errors).contains("too large"));
+}
