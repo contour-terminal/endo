@@ -27,6 +27,7 @@ using core::escape;
 #include <shell/output/TableFormatter.hpp>
 #include <shell/testing/InjectedShell.hpp>
 
+#include <endo-language/LogCategories.hpp>
 #include <endo-language/ide/CompletionContext.hpp>
 
 #include <http/LocalTcpListener.hpp>
@@ -125,6 +126,22 @@ TEST_CASE("shell.syntax.exit")
     CHECK(shell("exit").exitCode == 0);
     CHECK(shell("exit 1").exitCode == 1);
     CHECK(shell("exit 123").exitCode == 123);
+}
+
+TEST_CASE("shell.instruction_logger_only_while_tracing")
+{
+    // Formatting every instruction for a disabled log made programs about 200 times slower.
+    TestShell shell;
+    auto& vmTrace = endo::log::vmTrace();
+    auto const wasEnabled = vmTrace.isEnabled();
+
+    vmTrace.disable();
+    CHECK_FALSE(static_cast<bool>(shell.shell.instructionLogger()));
+
+    vmTrace.enable();
+    CHECK(static_cast<bool>(shell.shell.instructionLogger()));
+
+    vmTrace.enable(wasEnabled);
 }
 
 // ============================================================================

@@ -26,7 +26,7 @@ jobs:
       # Build WASM playground
       - name: Pre-generate libunicode tablegen files
         run: |
-          cmake -B build/native -DCPM_SOURCE_CACHE=.cache/cpm -DCMAKE_BUILD_TYPE=Release -GNinja
+          cmake -B build/native -DCPM_SOURCE_CACHE=.cache/cpm -DCMAKE_BUILD_TYPE=Release -DENDO_TESTING=OFF -GNinja
           cmake --build build/native --target unicode
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@v14

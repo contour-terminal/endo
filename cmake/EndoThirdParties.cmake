@@ -39,6 +39,7 @@ macro(EndoThirdPartiesSummary2)
     message(STATUS "libunicode          ${THIRDPARTY_BUILTIN_libunicode}")
     message(STATUS "boxed-cpp           ${THIRDPARTY_BUILTIN_boxed_cpp}")
     message(STATUS "core-cpp            ${THIRDPARTY_BUILTIN_core_cpp}")
+    message(STATUS "Isoline             ${THIRDPARTY_BUILTIN_isoline}")
     if(NOT EMSCRIPTEN)
         message(STATUS "nlohmann_json       ${THIRDPARTY_BUILTIN_nlohmann_json}")
         message(STATUS "CURL                ${THIRDPARTY_BUILTIN_CURL}")
@@ -370,5 +371,49 @@ CPMAddPackage(
         "CORE_CPP_WITH_TLS OFF"
         "CORE_CPP_WITH_SYSTEMD OFF"
         "CORE_CPP_WITH_TUI ${_endo_core_cpp_native}"
+        # Isoline's WASI library links core::text. endo builds neither, but Isoline's configure needs
+        # the target to exist.
+        "CORE_CPP_WITH_TEXT ${_endo_core_cpp_native}"
 )
 set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
+
+# ==============================================================================
+# Isoline - WebAssembly runtime
+# ==============================================================================
+# Endo's future runtime, which will replace CoreVM. Only a test uses it so far, so a build without
+# tests does not fetch it. Pinned to a commit: Isoline has no release yet. Fetched as an archive, since
+# CPM would clone the whole history to reach a commit. A defect in Isoline is fixed there and picked up
+# by moving the pin, never worked around here.
+#
+# ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP: Isoline hashes core-cpp's MANIFEST into the identity of
+# compiled code it caches, and only a vendored core-cpp has that file. With this switch a changed
+# core-cpp no longer invalidates such a cache, so endo must not keep one on disk while it is on.
+if(ENDO_TESTING AND NOT EMSCRIPTEN)
+    set(_endo_isoline_commit 16bb7f7cf020a1ef69390a2f5303b68d36752a7f)
+    # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
+    # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
+    set(_endo_isoline_sanitize "")
+    if(ENABLE_ASAN)
+        set(_endo_isoline_sanitize "address")
+    elseif(ENABLE_TSAN)
+        set(_endo_isoline_sanitize "thread")
+    endif()
+    CPMAddPackage(
+        NAME isoline
+        URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
+        URL_HASH SHA256=fcc4bb1842d1cdfee8cfde949d822c2735faae157f1f82a9651d27d88c534f40
+        EXCLUDE_FROM_ALL YES
+        SYSTEM YES
+        OPTIONS
+            "ISOLINE_TESTING OFF"
+            "ISOLINE_INSTALL OFF"
+            "ISOLINE_C_API OFF"
+            "ISOLINE_BUILD_EXAMPLES OFF"
+            "ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP ON"
+            "ISOLINE_SANITIZE ${_endo_isoline_sanitize}"
+    )
+    string(SUBSTRING ${_endo_isoline_commit} 0 12 _endo_isoline_short_commit)
+    set(THIRDPARTY_BUILTIN_isoline "CPM (${_endo_isoline_short_commit})")
+else()
+    set(THIRDPARTY_BUILTIN_isoline "not used")
+endif()
