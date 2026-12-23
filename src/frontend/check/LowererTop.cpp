@@ -253,11 +253,11 @@ void Lowerer::exportVariable(syntax::Pattern const& name, SourceRange range)
 {
     auto const text = add(typedtree::StringExpr { std::get<syntax::NamePattern>(name.node).name },
                           primitive(typedtree::Primitive::Str),
-                          name.range);
+                          range);
     auto const value = add(
         typedtree::TopLevelExpr { .target = std::get<TopLevelRef>(*targetOf(name.id)), .typeArguments = {} },
         typeOf(name.id),
-        name.range);
+        range);
     _main.push_back(callBuiltin("Env.set", {}, { text, value }, _unit, range, Position::Inner));
 }
 

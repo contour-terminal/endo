@@ -25,7 +25,6 @@ inline constexpr auto NotLoweredNodes = std::tuple {
     NotLoweredNode<syntax::Comprehension> { "comprehensions" },
     NotLoweredNode<syntax::Lazy> { "'lazy'" },
     NotLoweredNode<syntax::Seq> { "'seq'" },
-    NotLoweredNode<syntax::CommandExpr> { "commands" },
     // Statements
     NotLoweredNode<syntax::PropertyDecl> { "properties" },
     NotLoweredNode<syntax::Yield> { "'yield'" },

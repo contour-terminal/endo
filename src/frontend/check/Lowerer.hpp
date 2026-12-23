@@ -507,6 +507,38 @@ class Lowerer
     [[nodiscard]] static bool isCaseTest(std::string_view name);
 
     // }}}
+    // {{{ LowererCommand.cpp: commands
+
+    struct Pipeline;
+    struct Operand;
+    struct StagePlan;
+    ExprId visit(syntax::Expr const& expr, syntax::CommandExpr const& node, Position position);
+    /// Lowers the stages from one on. A function among them divides them into several nodes `command`.
+    /// @param input What the first of them reads, if a function computes it.
+    [[nodiscard]] ExprId stagesFrom(Pipeline& pipeline,
+                                    std::size_t first,
+                                    std::optional<typedtree::CommandInput> input);
+    /// Lowers some stages without functions.
+    [[nodiscard]] ExprId command(Pipeline& pipeline,
+                                 std::span<syntax::Stage const> stages,
+                                 std::optional<typedtree::CommandInput> input,
+                                 typedtree::CommandMode mode,
+                                 TypeId type);
+    [[nodiscard]] ExprId callStage(syntax::FunctionStage const& stage, ExprId text);
+    [[nodiscard]] ExprId withLineEnd(ExprId text, SourceRange range);
+    /// @return A value as a text.
+    [[nodiscard]] ExprId textOf(syntax::Expr const& expr);
+    [[nodiscard]] Operand operandOf(syntax::CommandArgument const& argument);
+    /// Makes the arguments of an operand from its words.
+    void assemble(Operand& operand);
+    /// Moves what has to be computed before the command, so that each thing is computed once and in the
+    /// order in which it is written.
+    void arrange(std::vector<Operand>& operands, std::vector<ExprId>& before);
+    /// @return Another node for an expression without parts that can be computed at any time.
+    [[nodiscard]] ExprId again(ExprId constant);
+    [[nodiscard]] TypeId resultWithError(TypeId ok);
+
+    // }}}
     // {{{ LowererOperator.cpp: operators
 
     struct OperatorInfo;

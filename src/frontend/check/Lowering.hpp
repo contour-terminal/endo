@@ -19,8 +19,8 @@ namespace endo::frontend
 /// @param catalogue The built-in functions that the file was checked with.
 /// @param imported The modules that the file imports.
 /// @param diagnostics Receives an error for each kind of construct that NotLowered.hpp lists, at its first
-///                    place in the file.
-/// @return The tree; nothing if the file uses such a construct.
+///                    place in the file, and for each mistake in the braces of a command.
+/// @return The tree; nothing if there is an error.
 [[nodiscard]] std::optional<typedtree::Tree> lower(TypedFile const& file,
                                                    Catalogue const& catalogue,
                                                    ModuleExports const& imported,

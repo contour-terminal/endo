@@ -110,7 +110,9 @@ struct Lowered
     auto const finish = [&] {
         if (word.starts_with('@'))
         {
-            words.pop_back();
+            // The parts of a command have a range but no type.
+            if (std::ranges::all_of(words.back(), [](char digit) { return digit >= '0' && digit <= '9'; }))
+                words.pop_back();
             word.erase(0, std::min(word.find(')'), word.size()));
             if (!words.empty())
                 words.back() += std::exchange(word, {});
