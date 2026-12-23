@@ -62,6 +62,9 @@ constexpr auto Correct = "let ratio (a: i64) (b: i64): i64\n"
                          "    let manual file = h\n"
                          "    file\n";
 
+/// A correct program without a tree, and with one clause.
+constexpr auto NotSupported = "let p = tryPort 1\ntype Port = i64 where self > 0\n";
+
 constexpr auto WithTypeError = "let x: i64 = \"a\"\nprintln x\n";
 constexpr auto TypeErrorPlace = std::string_view { ":1:14\n  | let x: i64 = \"a\"\n                 ^^^\n" };
 
@@ -185,13 +188,15 @@ TEST_CASE("CheckCommand: a warning is no error")
 TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
 {
     auto files = InMemoryFileSystem {};
-    files.addFile("/p/a.endo", "let f (a: i64) (b: i64): i64 = a / b\nprintln (f 6 2)\n& git status\n");
+    files.addFile("/p/a.endo",
+                  "let f (a: i64) (b: i64): i64 = a / b\nprintln (f 6 2)\n"
+                  "let p = tryPort 1\ntype Port = i64 where self > 0\n");
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.empty());
     CHECK(outcome.out
           == "ok: 1 file, no errors\n"
              "not verified: number unknown, 1 file has no tree yet\n"
-             "not supported yet: commands; there may be more inside them\n"
+             "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
              "not checked yet: 1 clause\n");
     CHECK(outcome.status == 0);
 
@@ -200,7 +205,7 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     CHECK(run(files, { "/p" }).out
           == "ok: 2 files, no errors\n"
              "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
-             "not supported yet: commands; there may be more inside them\n"
+             "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
              "not checked yet: 2 clauses\n"
              "manual resources: 1\n");
 }
@@ -208,16 +213,20 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
 TEST_CASE("CheckCommand: what is not supported yet is named, not counted")
 {
     auto files = InMemoryFileSystem {};
-    files.addFile("/p/a.endo", "& git status\n& git log\nlet xs = lazy 1\n");
+    files.addFile("/p/a.endo",
+                  "let p = tryPort 1\nlet q = tryPort 2\ntype Port = i64 where self > 0\n"
+                  "let opened (): FileHandle = unreachable\nlet use (a as b) = opened ()\n");
     CHECK(run(files, { "/p" })
-              .out.contains("\nnot supported yet: 'lazy', commands; there may be more inside them\n"));
-    files.addFile("/p/b.endo", "& git status\n");
+              .out.contains("\nnot supported yet: 'let use' that takes a value apart at the top level, 'try' "
+                            "in front of the name of a type; there may be more inside them\n"));
+    files.addFile("/p/b.endo", NotSupported);
     CHECK(run(files, { "/p" })
-              .out.contains(
-                  "\nnot supported yet: 'lazy', commands (2 files); there may be more inside them\n"));
+              .out.contains("\nnot supported yet: 'let use' that takes a value apart at the top level, 'try' "
+                            "in front of the name of a type (2 files); there may be more inside them\n"));
     files.addFile("/p/c.endo", WithTypeError);
     CHECK(run(files, { "/p" })
-              .out.contains("\nnot supported yet: 'lazy', commands (2 files); there may be more inside them, "
+              .out.contains("\nnot supported yet: 'let use' that takes a value apart at the top level, 'try' "
+                            "in front of the name of a type (2 files); there may be more inside them, "
                             "errors in 1 file\n"));
 }
 
@@ -250,11 +259,12 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
           == "failed: 2 files, 2 errors\n"
              "not counted because of errors in 2 files: places to prove, kinds not supported yet\n"
              "not counted because of errors in 1 file: clauses, manual resources\n");
-    files.addFile("/p/b.endo", "& git status\n");
+    files.addFile("/p/b.endo", NotSupported);
     CHECK(run(files, { "/p" }).out
           == "failed: 2 files, 1 error\n"
              "not verified: number unknown, errors in 1 file, 1 file has no tree yet\n"
-             "not supported yet: commands; there may be more inside them, errors in 1 file\n"
+             "not supported yet: 'try' in front of the name of a type; there may be more inside them, errors "
+             "in 1 file\n"
              "not checked yet: at least 1 clause, errors in 1 file\n"
              "manual resources: number unknown, errors in 1 file\n");
 }
@@ -509,7 +519,7 @@ TEST_CASE("CheckCommand: JSON")
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo", Correct);
     files.addFile("/p/b.endo", WithTypeError);
-    files.addFile("/p/c.endo", "& git status\n");
+    files.addFile("/p/c.endo", NotSupported);
     auto const outcome = run(files, { "--json", "/p" });
     CHECK(outcome.err.empty());
     CHECK(outcome.status == 1);
@@ -549,7 +559,7 @@ TEST_CASE("CheckCommand: JSON")
 
     auto const& command = reports.at(2);
     REQUIRE(command.at("kindsNotSupported").size() == 1);
-    CHECK(command.at("kindsNotSupported").at(0).at("kind") == "commands");
+    CHECK(command.at("kindsNotSupported").at(0).at("kind") == "'try' in front of the name of a type");
     CHECK(command.at("kindsNotSupported").at(0).at("firstPlace").at("line") == 1);
     // Something else that is not supported can be inside of it.
     CHECK(command.at("kindsNotSupportedKnown") == false);
@@ -585,10 +595,10 @@ TEST_CASE("CheckCommand: the tree")
     CHECK(faulty.status == 1);
 
     // Who asked for a tree and gets none is told so by the status too.
-    files.addFile("/p/c.endo", "& git status\n");
+    files.addFile("/p/c.endo", NotSupported);
     auto const command = run(files, { "/p/c.endo", "--tree" });
-    CHECK(
-        command.err.starts_with("error: there is no tree, not supported yet: commands\n  --> /p/c.endo:1:"));
+    CHECK(command.err.starts_with("error: there is no tree, not supported yet: 'try' in front of the name of "
+                                  "a type\n  --> /p/c.endo:1:"));
     CHECK(command.out.empty());
     CHECK(command.status == 1);
 }
