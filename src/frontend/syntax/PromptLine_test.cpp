@@ -8,13 +8,16 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/prompt/TestPromptLines.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 
 using Catch::Matchers::ContainsSubstring;
 using namespace endo::frontend;
@@ -516,4 +519,22 @@ TEST_CASE("PromptLine: a line that is not typed to its end", "[frontend][prompt]
             CHECK((!read.isIncomplete || diagnostics.hasErrors()));
             CHECK((!diagnostics.hasErrors() || !read.parts.empty() || read.isIncomplete));
         }
+}
+
+TEST_CASE("Prompt line: looking ahead keeps no comment", "[frontend][prompt][comments]")
+{
+    // As the parser does at the start of each part, and in front of `&&`.
+    auto cursor = syntax::TokenCursor { "let a = 1 # one\n(* two *) let b = 2 (* three *)\nb // four\n",
+                                        syntax::Dialect::Prompt };
+    cursor.startPart();
+    while (cursor.current().kind != endo::Token::EndOfInput)
+    {
+        std::ignore = cursor.hasPathBehind();
+        cursor.advance();
+        if (cursor.current().isFirstOnLine)
+            cursor.startPart();
+    }
+    auto const texts = cursor.comments() | std::views::transform(&syntax::Comment::text);
+    CHECK(std::vector<std::string> { std::from_range, texts }
+          == std::vector<std::string> { "# one", "(* two *)", "(* three *)", "// four" });
 }

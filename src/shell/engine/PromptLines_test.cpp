@@ -418,7 +418,7 @@ TEST_CASE("PromptLines.input")
     CHECK(prompt.runInput({ "\n", "println \"a\"\r\n", "& ls /missing/folder" }) == 1);
     CHECK(prompt.around.host.isFlushed);
     CHECK(prompt.around.output.take() == "a\n");
-    CHECK(prompt.messages.take().size() == 1);
+    CHECK(prompt.messages.take().empty());
 
     // What is not whole at the end does not run, and of a block with a mistake, no line does.
     CHECK(prompt.runInput({ "println \"a\"\n", "if true then\n" }) == 1);
