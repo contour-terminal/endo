@@ -44,8 +44,9 @@ class OpenModules final: public frontend::ModuleSource
     std::map<std::filesystem::path, std::string> _texts; ///< By the canonical path.
 };
 
-/// The language server for the strict language: diagnostics, hover, completion and definitions. It takes the
-/// place of LspServer when the strict language does, and announces nothing that it does not have.
+/// The language server for the strict language: diagnostics, hover, completion, definitions and formatting.
+/// It takes the place of LspServer when the strict language does, and announces nothing that it does not
+/// have.
 ///
 /// It speaks JSON-RPC 2.0 over two streams. Documents are sent as a whole at each change.
 class StrictLspServer
@@ -96,6 +97,7 @@ class StrictLspServer
     [[nodiscard]] Json definition(Json const& params);
     [[nodiscard]] Json completion(Json const& params);
     [[nodiscard]] Json resolveCompletion(Json const& params);
+    [[nodiscard]] Json formatting(Json const& params);
 
     void initialized(Json const& params);
     void exit(Json const& params);
