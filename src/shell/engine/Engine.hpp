@@ -1,26 +1,167 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
+
+#include <commands/Pipeline.hpp>
+#include <frontend/prompt/PromptTypes.hpp>
+#include <typedtree/Tree.hpp>
 
 /// @file Engine.hpp
-/// Runs typed trees on Isoline. Nothing else in src/shell knows of src/codegen and src/runtime; both are in
-/// endo only if it is built with ENDO_ISOLINE_SHELL.
+/// Runs the trees of a prompt on Isoline, in one session. The shell knows nothing of src/codegen and
+/// src/runtime but this; both are in endo only if it is built with ENDO_ISOLINE_SHELL.
+
+namespace endo::runtime
+{
+class Host;
+class ShellProperties;
+
+namespace natives
+{
+    class Library;
+} // namespace natives
+} // namespace endo::runtime
 
 namespace endo::engine
 {
 
-/// Compiles and runs a typed tree: the hidden command `endo --engine=isoline FILE.tree ARGUMENTS`.
+/// Where a check failed.
+struct FailurePlace
+{
+    /// The prompt command it is in, which can be an earlier one than that which ran; empty for a module.
+    std::string session;
+    std::string file;             ///< The file it is in; empty for a typed line.
+    typedtree::SourceRange range; ///< The place there.
+    bool operator==(FailurePlace const&) const = default;
+};
+
+/// How a prompt command, a session file or a call ended.
+struct Outcome
+{
+    /// What it was.
+    enum class Kind : uint8_t
+    {
+        Completed,   ///< It ran to its end.
+        Failed,      ///< It left with an `Error` or a `None`, such as that of a command that failed.
+        CheckFailed, ///< A check failed.
+        Exited,      ///< It called `exit`, so the shell ends.
+        Cancelled,   ///< Ctrl-C ended it, or nobody reads its output any more.
+        Abandoned,   ///< It was stopped on the spot, took longer than its limit, or could not run at all.
+    };
+
+    Kind kind = Kind::Completed; ///< How it ended.
+    int exitCode = 0;            ///< `$?`.
+    /// Why, for people, without the place. Empty if there is nothing to say, also if a program or command
+    /// failed that ran, as it has normally said why.
+    std::string message;
+    /// The numbers of the exported definitions that count; nothing if the tree could not run at all. Only
+    /// from Engine::run().
+    std::optional<std::vector<typedtree::BindingId>> counted;
+    std::optional<FailurePlace> place; ///< Only for CheckFailed, and not for all of them.
+    bool operator==(Outcome const&) const = default;
+};
+
+/// A suggestion of a function that completes arguments.
+struct Completion
+{
+    std::string text;        ///< What it inserts.
+    std::string description; ///< What it is; can be empty.
+    std::string detail;      ///< More about it; can be empty.
+    bool operator==(Completion const&) const = default;
+};
+
+/// What an engine works with. All of it must outlive the engine.
+struct Surroundings
+{
+    runtime::Host& host;                ///< Output, errors and Ctrl-C.
+    runtime::natives::Library& library; ///< The system, for the library.
+    commands::Services services;        ///< The system, for commands. Must know the same variables.
+    runtime::ShellProperties* properties = nullptr; ///< The properties of the shell; null if there are none.
+};
+
+/// The session of a prompt. Belongs to the thread that made it.
 ///
-/// The program prints to standard output and standard error. If a check fails, or if the file cannot be read,
-/// compiled or run, standard error says why.
-/// @param path The file, which holds the text form of the tree (typedtree/Text.hpp).
-/// @param arguments What the program sees as `args`.
-/// @return The exit code: 0 if the program ran to its end, its own if it ended itself, 130 after Ctrl-C, 141
-/// if
-///         it was stopped because nobody reads its output any more, and
-///         1 in every other case.
-[[nodiscard]] int runTreeFile(std::string_view path, std::span<char const* const> arguments);
+/// What outlives a command belongs to a layer: that of the prompt, or that of a directory config. Names are
+/// up to the front end; the engine keeps values, open resources and variables.
+class Engine
+{
+  public:
+    /// Starts a session. From then on, writing to a pipe that nobody reads is an error in this process and
+    /// not its end.
+    /// @param surroundings What it works with.
+    /// @return The engine; or why programs cannot run here.
+    [[nodiscard]] static std::expected<Engine, std::string> create(Surroundings const& surroundings);
+
+    Engine(Engine&& other) noexcept;
+    Engine& operator=(Engine&& other) noexcept;
+    Engine(Engine const&) = delete;
+    Engine& operator=(Engine const&) = delete;
+
+    /// Closes nothing that outlives its command; see leaveAll().
+    ~Engine();
+
+    /// Compiles and runs a prompt command or a session file, and sets `$?`.
+    ///
+    /// If a directory config, so anything of another layer than Layer::Prompt, does not run to its end, it
+    /// leaves nothing behind: what it has opened is closed, its new variables are unset, and none of its
+    /// definitions counts.
+    /// @param tree The tree, of kind session.
+    /// @param modules The modules it needs. Those that ran to their end before are not run again.
+    /// @param layer What its resources and variables belong to.
+    /// @return How it ended; if a module did not run to its end, how that ended.
+    [[nodiscard]] Outcome run(typedtree::Tree const& tree,
+                              std::span<typedtree::Tree const> modules,
+                              frontend::Layer layer);
+
+    /// Forgets a Ctrl-C that nothing has reacted to. For the start of each line, so that an older press does
+    /// not end it.
+    void forgetInterrupt();
+
+    /// Sets `$?` for the next trees, for what fails without the engine, such as a line with a mistake.
+    /// @param code The exit code.
+    void setLastExitCode(int code) noexcept;
+
+    /// Drops the values of definitions that no name reaches any more.
+    /// @param definitions The definitions, as the front end names them.
+    void release(std::span<frontend::ReleasedDefinition const> definitions);
+
+    /// Lets the function complete that a program has registered for a command.
+    /// @param command The command.
+    /// @param arguments Its arguments in front of the cursor, without the one that is being typed.
+    /// @param prefix The start of that.
+    /// @param limit How long it may take. After that it ends with all programs that it has started.
+    /// @return The suggestions, none if there is no such function; or how it ended.
+    [[nodiscard]] std::expected<std::vector<Completion>, Outcome> complete(
+        std::string_view command,
+        std::vector<std::string> const& arguments,
+        std::string const& prefix,
+        std::chrono::milliseconds limit);
+
+    /// Closes what the commands of a layer have left open, the last first, and unsets the variables that a
+    /// config has added. `$?` stays as it is.
+    /// @param layer The layer.
+    /// @return Completed; or how the first one ended that was not closed properly. The others are closed all
+    ///         the same.
+    Outcome leave(frontend::Layer layer);
+
+    /// Leaves all layers, the last first and the prompt at the end. For the end of the shell.
+    /// @return As leave().
+    Outcome leaveAll();
+
+  private:
+    struct State;
+
+    explicit Engine(std::unique_ptr<State> state) noexcept;
+
+    std::unique_ptr<State> _state; ///< Null only after a move.
+};
 
 } // namespace endo::engine

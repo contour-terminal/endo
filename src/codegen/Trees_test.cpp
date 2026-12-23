@@ -203,9 +203,10 @@ class Surroundings
         CHECK(takeOutput() == "done\n");
     }
 
-    /// Deletes the files that commands made.
-    void clean() const
+    /// Deletes the files that commands made, and sets the variable back that a tree unsets.
+    void clean()
     {
+        REQUIRE(_environment.set("HOME", commands::fromSystemPath(_work)));
         for (auto const& entry: fs::directory_iterator { _work })
             fs::remove_all(entry.path());
     }
