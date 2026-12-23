@@ -117,7 +117,9 @@ class StrictLineLanguage final: public LineLanguage
 
     [[nodiscard]] bool isIncomplete(std::string const& text) override
     {
-        return _reader.look(text).status == frontend::InputStatus::Incomplete;
+        // An empty line ends an open block.
+        auto const status = _reader.look(text).status;
+        return status == frontend::InputStatus::Incomplete || status == frontend::InputStatus::Open;
     }
 
     [[nodiscard]] std::optional<std::string> describe(std::string const& text, TextPlace place) override;

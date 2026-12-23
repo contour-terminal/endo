@@ -411,6 +411,8 @@ class Parser
     [[nodiscard]] bool at(Token kind) const noexcept { return peek().kind == kind; }
 
     void take();
+    void noteToken();
+    void noteRest();
     void readFirst();
     void findClause();
     [[nodiscard]] SyntaxToken const& behindWord();
@@ -649,6 +651,9 @@ class Parser
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
     [[nodiscard]] Item parseUnitCall();
+    [[nodiscard]] Item parseVariadicCall();
+    void failProgramNeeded(SourceRange const& start, std::string const& name);
+    [[nodiscard]] ExprPtr makeFixedArgument(CommandArgument argument, std::string const& name);
     [[nodiscard]] Item parseStructuredList();
     [[nodiscard]] CommandExpr readBareCommand();
     [[nodiscard]] ExprPtr makeResultValue(SourceRange const& range, ExprPtr expr);
@@ -711,6 +716,7 @@ class Parser
     [[nodiscard]] bool startsWord(SyntaxToken const& token) const noexcept;
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
+    void warnOfFunction(ProgramStage const& stage);
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void endCommand(CommandExpr const& command);
@@ -723,6 +729,7 @@ class Parser
     void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
+    void parseWords(ProgramStage& stage);
     void checkProgramName();
     [[nodiscard]] bool failForeignCommand();
     void failRedirect(SourceRange const& start,
@@ -844,6 +851,7 @@ class Parser
     uint32_t _listNames = 0;                   ///< How often the current part defines `ls` or `ps`.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
+    std::vector<LineToken> _taken;             ///< At the prompt, the tokens so far.
     std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.

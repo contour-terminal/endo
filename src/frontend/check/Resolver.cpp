@@ -1297,6 +1297,37 @@ namespace
             { ValueKind::Value, ValueKind::Value, ValueKind::ReadOnly, ValueKind::WriteOnly });
         return std::span { Kinds }[static_cast<std::size_t>(kind)];
     }
+
+    /// @param binding A definition.
+    /// @return What the function runs, without its words; empty if it is no such function.
+    [[nodiscard]] std::string commandOf(syntax::Binding const& binding)
+    {
+        auto const* const command = std::get_if<syntax::CommandExpr>(&binding.body->node);
+        if (binding.parameters.size() != 1
+            || binding.parameters.front().kind != syntax::ParameterKind::Variadic || command == nullptr
+            || !command->env.empty() || command->stages.size() != 1)
+            return {};
+        auto const* const stage = std::get_if<syntax::ProgramStage>(&command->stages.front());
+        auto const* const rest = std::get_if<syntax::NamePattern>(&binding.parameters.front().pattern->node);
+        if (stage == nullptr || rest == nullptr || !stage->redirects.empty() || stage->arguments.empty())
+            return {};
+        auto const& last = stage->arguments.back();
+        auto const* const words =
+            last.kind == syntax::ArgumentKind::Splat ? std::get_if<syntax::Name>(&last.value->node) : nullptr;
+        if (words == nullptr || words->name != rest->name)
+            return {};
+
+        auto text = std::string { "&" };
+        auto const add = [&](syntax::CommandArgument const& word) {
+            auto const isPlain =
+                word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Text;
+            if (isPlain)
+                text += " " + word.parts.front().text;
+            return isPlain;
+        };
+        auto const fixed = std::span { stage->arguments }.first(stage->arguments.size() - 1);
+        return add(stage->program) && std::ranges::all_of(fixed, add) ? text : std::string {};
+    }
 } // namespace
 
 std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file)
@@ -1328,6 +1359,15 @@ ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
     auto interface = ModuleInterface {
         .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
     };
+    auto commands = std::unordered_map<syntax::NodeId, std::string> {};
+    for (auto const& statement: file.file.statements)
+        if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+            for (auto const& binding: let->bindings)
+                commands.emplace(binding.target->id, commandOf(binding));
+    auto const commandAt = [&](syntax::NodeId node) {
+        auto const found = commands.find(node);
+        return found == commands.end() ? std::string {} : found->second;
+    };
     for (auto const& [binding, valueName]: std::views::zip(file.bindings, interfaceNamesOf(file)))
     {
         if (!valueName)
@@ -1341,7 +1381,8 @@ ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
                           .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
                           .isMutable = binding.isMutable && file.kind == typedtree::FileKind::Session,
-                          .type = {} });
+                          .type = {},
+                          .command = commandAt(binding.node) });
     }
     addTypesTo(file.file.statements, interface);
     return interface;

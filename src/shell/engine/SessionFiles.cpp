@@ -380,8 +380,7 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     auto const input = lines.readFile(*text, config.path, SessionFile::DirectoryConfig, layer);
     // Its modules may have changed since allowedText(). From here on they cannot: next() gives out these
     // texts.
-    if (input->status() == frontend::InputStatus::Ready
-        && hashOf(config.path.parent_path(), input->neededFiles()) != hash)
+    if (canRun(input->status()) && hashOf(config.path.parent_path(), input->neededFiles()) != hash)
     {
         forget();
         say(std::format("endo: {} has changed while it was read, so it does not run", shown(config.path)));

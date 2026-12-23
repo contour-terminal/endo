@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
@@ -19,6 +20,10 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 
 /// @return A text without the blanks at its start.
 [[nodiscard]] std::string_view withoutBlanks(std::string_view text) noexcept;
+
+/// @param line The text of a line.
+/// @return How far its first other character is indented. A tab goes to the next multiple of four.
+[[nodiscard]] uint32_t widthOfIndentation(std::string_view line) noexcept;
 
 /// @return A text without the blanks at its end.
 [[nodiscard]] std::string_view withoutBlanksBehind(std::string_view text) noexcept;

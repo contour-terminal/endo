@@ -82,6 +82,15 @@ struct CommandArgument
     }
 };
 
+/// The words behind a function with `...rest` that is called like a command, as a value of type `list<str>`.
+/// They mean what they mean as arguments of a command. Only the parser of the prompt makes it.
+struct WordList
+{
+    std::vector<CommandArgument> words; ///< The words, at least one.
+
+    static constexpr auto Children = std::tuple { &WordList::words };
+};
+
 /// The ways to redirect input and output.
 enum class RedirectKind : uint8_t
 {

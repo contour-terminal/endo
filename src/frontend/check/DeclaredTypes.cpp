@@ -4,6 +4,7 @@
 #include <utility>
 
 #include <frontend/check/DeclaredTypes.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
@@ -82,6 +83,13 @@ DeclaredRecord const* DeclaredTypes::findRecord(TypeName const& name) const
     return known == _records.end() ? nullptr : &known->second;
 }
 
+/// @return Whether it is a type of an earlier command that is not in scope any more. A value can still have
+/// it.
+bool DeclaredTypes::isHidden(TypeName const& name) const
+{
+    return _shown != nullptr && isSession(name.module) && !_shown->contains(name);
+}
+
 std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::string_view const> fields,
                                                               FieldMatch match,
                                                               TypeOrigin origin) const
@@ -100,7 +108,7 @@ std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::str
     if (fewest == nullptr)
         return found;
     std::ranges::copy_if(*fewest, std::back_inserter(found), [&](DeclaredRecord const* record) {
-        return record->origin == origin
+        return record->origin == origin && !isHidden(record->name)
                && (match == FieldMatch::Some || record->fields.size() == fields.size())
                && std::ranges::all_of(fields,
                                       [&](auto const field) { return record->find(field) != nullptr; });

@@ -217,6 +217,15 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
         checkRedirect(redirect);
 }
 
+bool Inferrer::isTypedAlone(syntax::Expr const& expr) const
+{
+    auto const& file = _file.file;
+    if (_file.kind != typedtree::FileKind::Session || !file.name.empty() || file.statements.size() != 1)
+        return false;
+    auto const* const line = std::get_if<syntax::ExprStmt>(&file.statements.front()->node);
+    return line != nullptr && line->expr->id == expr.id;
+}
+
 TermId Inferrer::checkFunctionStage(syntax::FunctionStage const& stage, StageUse use)
 {
     auto const text = primitive(Primitive::Str);
@@ -226,12 +235,13 @@ TermId Inferrer::checkFunctionStage(syntax::FunctionStage const& stage, StageUse
         return result;
 
     auto const type = _aliases.plain(result);
-    auto const isPrinted = use == StageUse::Printed;
+    auto const isPrinted = use != StageUse::Input;
     // Such as `exit 1`, which has any type.
     if (_unifier.kind(type) == TermKind::Variable && !_unifier.isNumber(type))
         expect(type, isPrinted ? primitive(Primitive::Unit) : text);
     if (_unifier.kind(type) == TermKind::Any || _unifier.is(type, Primitive::Str)
-        || (isPrinted && _unifier.is(type, Primitive::Unit)))
+        || (isPrinted && _unifier.is(type, Primitive::Unit))
+        || (use == StageUse::Shown && _unifier.kind(type) != TermKind::Function))
         return result;
 
     auto write = TermWriter { _unifier };
@@ -282,10 +292,17 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
 
 // }}}
 
+void Inferrer::visit(syntax::Expr const& expr, syntax::WordList const& node, TermId expected)
+{
+    for (auto const& word: node.words)
+        checkCommandArgument(word);
+    give(expr, expected, _unifier.make(TermKind::List, { primitive(Primitive::Str) }));
+}
+
 void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, TermId expected)
 {
     auto const errorsBefore = _errors.count();
-    auto const place = _result.commands.at(expr.id);
+    auto& place = _result.commands.at(expr.id);
     for (auto const& variable: node.env)
     {
         auto const type = infer(*variable.value);
@@ -306,11 +323,19 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
             continue;
         }
         auto const isLast = &stage == &node.stages.back();
-        auto const useOfLast = place == CommandPlace::Value ? StageUse::Value : StageUse::Printed;
+        auto const useOfPrinted = isTypedAlone(expr) ? StageUse::Shown : StageUse::Printed;
+        auto const useOfLast = place == CommandPlace::Value ? StageUse::Value : useOfPrinted;
         auto const type =
             checkFunctionStage(std::get<syntax::FunctionStage>(stage), isLast ? useOfLast : StageUse::Input);
-        if (isLast)
-            value = type;
+        if (!isLast)
+            continue;
+        value = type;
+        auto const plain = _aliases.plain(type);
+        auto const isPrinted = _unifier.kind(plain) == TermKind::Any || _unifier.is(plain, Primitive::Str)
+                               || _unifier.is(plain, Primitive::Unit);
+        // The prompt shows the value of the whole then.
+        if (useOfLast == StageUse::Shown && !isPrinted)
+            place = CommandPlace::Value;
     }
 
     // What is wrong in it can be the reason why it does not fit to what is around it.

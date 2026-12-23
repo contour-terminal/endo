@@ -80,12 +80,26 @@ void Parser::take()
 {
     if (_failed)
         return;
+    noteToken();
     auto const wasPeeked = _peekedWord == _cursor.current().serial;
     _cursor.advance();
     // behindWord() may have read the start of the next line for a clause that there is not.
     if (wasPeeked && _ticks == TickMeaning::String)
         _cursor.rereadTick();
     readFirst();
+}
+
+/// Keeps the current token for ParsedLine::tokens. Files need none.
+void Parser::noteToken()
+{
+    if (_dialect == Dialect::File)
+        return;
+    auto const& token = _cursor.current();
+    _taken.push_back({ .kind = token.kind,
+                       .word = token.word,
+                       .range = token.range,
+                       .isBareWord = token.isBareWord,
+                       .hasSpaceBefore = token.hasSpaceBefore });
 }
 
 /// Looks at a token that has just become the current one.

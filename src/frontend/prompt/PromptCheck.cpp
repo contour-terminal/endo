@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -7,6 +8,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -19,6 +21,7 @@
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend
 {
@@ -112,6 +115,39 @@ namespace
                            exampleOfType(unknown.message));
     }
 
+    /// @param place The function in a pipeline whose value the next command cannot read.
+    /// @return How to pass the value of `cat f | (lines) | (length)` on; empty if no single function follows.
+    [[nodiscard]] std::string hintForPassedValue(TypedFile const& file,
+                                                 std::string_view source,
+                                                 SourceRange const& place)
+    {
+        auto const* const expr = expressionOf(file.resolved.file);
+        auto const* const command = expr == nullptr ? nullptr : std::get_if<syntax::CommandExpr>(&expr->node);
+        if (command == nullptr || command->stages.size() < 2)
+            return {};
+        auto const isInPlace = [&](syntax::Stage const& stage) {
+            auto const* const function = std::get_if<syntax::FunctionStage>(&stage);
+            return function != nullptr && function->function->range.line == place.line
+                   && function->function->range.column <= place.column
+                   && function->function->range.endColumn >= place.endColumn;
+        };
+        auto const& giver = command->stages[command->stages.size() - 2];
+        auto const* const taker = std::get_if<syntax::FunctionStage>(&command->stages.back());
+        if (taker == nullptr || !isInPlace(giver))
+            return {};
+        // Between the two functions stands `) | (`.
+        auto const front = textAt(source,
+                                  { .line = expr->range.line,
+                                    .column = expr->range.column,
+                                    .endLine = place.endLine,
+                                    .endColumn = place.endColumn });
+        auto const* const inner = std::get_if<syntax::Paren>(&taker->function->node);
+        auto const next = textAt(source, inner == nullptr ? taker->function->range : inner->inner->range);
+        if (front.empty() || next.empty())
+            return {};
+        return std::format("({}{}))? |> {}", front.starts_with('&') ? "" : "& ", front, next);
+    }
+
     /// Replaces hints for files by those that fit to a line.
     void sharpen(std::vector<Diagnostic>& diagnostics, TypedFile const& file, std::string_view source)
     {
@@ -120,10 +156,37 @@ namespace
             auto hint = std::string {};
             if (diagnostic.message == "expected bool, got unit")
                 hint = hintForCondition(file, source, diagnostic.range);
+            else if (diagnostic.message.starts_with("the next command reads str"))
+                hint = hintForPassedValue(file, source, diagnostic.range);
             else if (diagnostic.message.starts_with(UnknownTypeMessage))
                 hint = hintForType(file, diagnostic);
             if (!hint.empty())
                 diagnostic.hint = std::move(hint);
+        }
+    }
+
+    /// Says of an unknown name that its definition failed.
+    void explainUndefined(std::vector<Diagnostic>& diagnostics,
+                          PromptScope const& scope,
+                          std::string_view source)
+    {
+        // An unknown name with arguments behind it is taken for a command.
+        constexpr auto Starts =
+            std::to_array<std::string_view>({ "unknown name '", "commands in files start with '&'" });
+        for (auto& diagnostic: diagnostics)
+        {
+            if (std::ranges::none_of(Starts,
+                                     [&](auto const start) { return diagnostic.message.starts_with(start); }))
+                continue;
+            auto const name = syntax::simpleName(textAt(source, diagnostic.range));
+            auto const why = scope.whyUndefined(name);
+            if (why.empty())
+                continue;
+            diagnostic = { .severity = diagnostic.severity,
+                           .message = syntax::undefinedMessage(name, why),
+                           .file = diagnostic.file,
+                           .range = diagnostic.range,
+                           .hint = "write it again" };
         }
     }
 
@@ -156,19 +219,24 @@ namespace
         }
     }
 
+    /// @param name A value whose definition did not run.
+    [[nodiscard]] std::string noValueMessage(std::string_view name)
+    {
+        return std::format("'{}' has no value, since the command that defines it did not run", name);
+    }
+
     /// @param target What a name refers to.
     /// @return The error if that did not run; empty otherwise.
     [[nodiscard]] std::string whyNotRun(Target const& target)
     {
-        constexpr auto Reason = std::string_view { "since the command that defines it did not run" };
         auto const ofType = [&](TypeRef const& type, std::string_view name) {
-            return didNotRun(type.module) ? std::format("'{}' is not defined, {}", name, Reason)
-                                          : std::string {};
+            return didNotRun(type.module)
+                       ? std::format("'{}' is not defined, since the command that defines it did not run",
+                                     name)
+                       : std::string {};
         };
         if (auto const* const value = std::get_if<ImportRef>(&target))
-            return didNotRun(value->module)
-                       ? std::format("'{}' has no value, {}", writtenName(value->name), Reason)
-                       : std::string {};
+            return didNotRun(value->module) ? noValueMessage(writtenName(value->name)) : std::string {};
         if (auto const* const item = std::get_if<CaseRef>(&target))
             return ofType(item->type, item->name);
         if (auto const* const type = std::get_if<TypeRef>(&target))
@@ -178,19 +246,49 @@ namespace
         return {};
     }
 
+    /// @return The name of the variable that the parser has read as `$NAME`; empty if it is something else.
+    [[nodiscard]] std::string_view variableIn(syntax::Expr const& expr)
+    {
+        auto const* const call = std::get_if<syntax::Call>(&expr.node);
+        auto const* const callee =
+            call == nullptr ? nullptr : std::get_if<syntax::BuiltinName>(&call->callee->node);
+        if (callee == nullptr || callee->name != "env" || call->arguments.size() != 1)
+            return {};
+        auto const* const name = std::get_if<syntax::StringLit>(&call->arguments.front()->node);
+        return name == nullptr ? std::string_view {} : name->value;
+    }
+
     /// Reports each name that an earlier part of the line should have defined, but did not. An older
     /// definition never steps in.
-    void checkNotRun(ResolvedFile const& names, Diagnostics& diagnostics)
+    void checkNotRun(ResolvedFile const& names, PromptScope const& scope, Diagnostics& diagnostics)
     {
         auto const visit = [&](this auto const& self, auto const& node) -> void {
             if constexpr (requires { names.targets.find(node.id); })
                 if (auto const target = names.targets.find(node.id); target != names.targets.end())
                     if (auto message = whyNotRun(target->second); !message.empty())
                         diagnostics.error(node.range, std::move(message));
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Expr>)
+                // The tree of a word that is only `$NAME` has it twice.
+                if (auto const name = variableIn(node);
+                    !name.empty() && scope.isMissing(name)
+                    && !std::ranges::contains(diagnostics.all(), node.range, &Diagnostic::range))
+                    diagnostics.error(node.range, noValueMessage(name));
             syntax::forEachChild(node, self);
         };
         for (auto const& statement: names.file.statements)
             visit(*statement);
+    }
+
+    /// Adds the sessions that define types.
+    /// @param types The types.
+    /// @param known The sessions that can define them.
+    /// @param sessions Receives those that do.
+    void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
+    {
+        for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+            if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
+                if (auto const session = known.find(named->module); session != known.end())
+                    sessions.insert(*session);
     }
 } // namespace
 
@@ -216,16 +314,22 @@ CheckedPart checkPart(syntax::File file,
                          &scope.table());
     auto result = CheckedPart {};
     auto notRun = Diagnostics { names.file.name };
-    checkNotRun(names, notRun);
+    checkNotRun(names, scope, notRun);
     if (notRun.hasErrors())
     {
         result.interface = std::make_shared<ModuleInterface const>(interfaceOf(names, part.session));
         result.diagnostics = notRun.all() | std::ranges::to<std::vector>();
         return result;
     }
-    auto known = scope.exportsFor(names);
-    known.insert(imported.begin(), imported.end());
-    auto const typed = infer(std::move(names), catalogue, known, diagnostics);
+    auto needed = scope.exportsFor(names);
+    needed.insert(imported.begin(), imported.end());
+    auto const shown = scope.shownTypes();
+    auto known = needed;
+    known.insert(shown.records.begin(), shown.records.end());
+    result.typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
+    auto const& typed = *result.typed;
+    result.imported = needed;
+    addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, catalogue, known, diagnostics);
     checkRules(typed, catalogue, known, diagnostics, &part);
 
@@ -233,6 +337,7 @@ CheckedPart checkPart(syntax::File file,
         result.tree = lower(typed, catalogue, known, diagnostics, &part);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
     sharpen(result.diagnostics, typed, source);
+    explainUndefined(result.diagnostics, scope, source);
     if (diagnostics.hasErrors())
         result.tree.reset();
     if (!result.tree)
@@ -240,8 +345,11 @@ CheckedPart checkPart(syntax::File file,
         result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed.resolved, part.session));
         return result;
     }
-    result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, known));
+    // Of the records in scope, the interface holds only those that the part uses.
+    addSessionsOf(result.tree->types(), known, needed);
+    result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed));
     result.uses = usesOf(*result.tree);
+    result.uses.nameChange = std::max(part.nameChange, scope.nameChangeOf(*result.tree));
     return result;
 }
 
