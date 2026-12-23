@@ -32,6 +32,7 @@
 #include "Shell.hpp"
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #include "engine/Engine.hpp"
+    #include <format/StrictFormatter.hpp>
 #endif
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <agent/RunCommand.hpp>
@@ -315,7 +316,11 @@ int main(int argc, char const* argv[])
 
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+        return endo::format::runFormatCommand(args.subspan(2), endo::format::formatStrict);
+#else
         return endo::format::runFormatCommand(args.subspan(2));
+#endif
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     // Handle `endo --engine=isoline FILE.tree ARGUMENTS` before general argument parsing

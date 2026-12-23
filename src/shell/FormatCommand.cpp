@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "FormatCommand.hpp"
 
-#include <endo-language/format/FormatConfig.hpp>
 #include <endo-language/format/SourceFormatter.hpp>
 
 #include <algorithm>
@@ -12,6 +11,8 @@
 #include <ranges>
 #include <sstream>
 #include <string>
+
+#include <format/FormatConfig.hpp>
 
 namespace endo::format
 {
@@ -25,6 +26,7 @@ namespace
         bool diff = false;
         bool toStdout = false;
         bool recursive = false;
+        bool isStrict = false; ///< `--engine=isoline`
         std::string configPath;
         std::vector<std::string_view> files;
     };
@@ -38,6 +40,10 @@ namespace
             if (arg == "--check")
             {
                 opts.check = true;
+            }
+            else if (arg == "--engine=isoline")
+            {
+                opts.isStrict = true;
             }
             else if (arg == "--diff")
             {
@@ -69,6 +75,7 @@ Options:
   --stdout           Print formatted output to stdout instead of writing in-place
   --recursive, -r    Recursively find and process all .endo files in directories
   --config PATH      Use a specific .endo-format config file
+  --engine=isoline   Format the strict language (only in builds with that engine)
   -h, --help         Show this help message
 
 Arguments can be files or directories. Directories require --recursive.
@@ -110,9 +117,23 @@ If no files are specified, reads from stdin.
 
 } // namespace
 
-int runFormatCommand(std::span<char const* const> args)
+int runFormatCommand(std::span<char const* const> args, SourceFormat const& strict)
 {
     auto const opts = parseFormatArgs(args);
+    if (opts.isStrict && !strict)
+    {
+        std::print(stderr, "endo format: this build has no formatter for the strict language\n");
+        return EXIT_FAILURE;
+    }
+    // Today's formatter gives back a file that it cannot read as it is.
+    auto const format =
+        opts.isStrict
+            ? strict
+            : SourceFormat { [](std::string_view source,
+                                std::string_view /*name*/,
+                                FormatConfig const& style) -> std::expected<std::string, std::string> {
+                  return SourceFormatter::format(std::string { source }, style);
+              } };
 
     // Load config
     FormatConfig config;
@@ -139,12 +160,17 @@ int runFormatCommand(std::span<char const* const> args)
         std::ostringstream ss;
         ss << std::cin.rdbuf();
         auto const source = ss.str();
-        auto const formatted = SourceFormatter::format(source, config);
+        auto const formatted = format(source, "<stdin>", config);
+        if (!formatted)
+        {
+            std::print(stderr, "{}", formatted.error());
+            return EXIT_FAILURE;
+        }
 
         if (opts.check)
-            return (formatted == source) ? EXIT_SUCCESS : EXIT_FAILURE;
+            return (*formatted == source) ? EXIT_SUCCESS : EXIT_FAILURE;
 
-        std::print("{}", formatted);
+        std::print("{}", *formatted);
         return EXIT_SUCCESS;
     }
 
@@ -177,6 +203,7 @@ int runFormatCommand(std::span<char const* const> args)
     std::ranges::sort(expandedFiles);
 
     auto anyChanged = false;
+    auto anyFailed = false;
     for (auto const& filePath: expandedFiles)
     {
         auto const path = std::filesystem::path(filePath);
@@ -187,7 +214,14 @@ int runFormatCommand(std::span<char const* const> args)
             return EXIT_FAILURE;
         }
 
-        auto const formatted = SourceFormatter::format(source, config);
+        auto const result = format(source, filePath, config);
+        if (!result)
+        {
+            std::print(stderr, "{}", result.error());
+            anyFailed = true;
+            continue;
+        }
+        auto const& formatted = *result;
 
         if (opts.check)
         {
@@ -228,7 +262,7 @@ int runFormatCommand(std::span<char const* const> args)
         }
     }
 
-    return (opts.check && anyChanged) ? EXIT_FAILURE : EXIT_SUCCESS;
+    return (anyFailed || (opts.check && anyChanged)) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 } // namespace endo::format
