@@ -460,13 +460,12 @@ TEST_CASE("Checker: a module with statements")
     CHECK(resultOf(source).notChecked.empty());
 }
 
-TEST_CASE("Checker: a command is listed as not checked")
+TEST_CASE("Checker: a command has a tree and is not listed as not checked")
 {
     auto const result = resultOf("& git status\nprintln \"a\"\n");
     CHECK(result.isCorrect());
-    REQUIRE(!result.notChecked.empty());
-    CHECK(result.notChecked.front().what == "command");
-    CHECK(result.notChecked.front().kind == NotCheckedKind::Unverified);
+    CHECK(result.notChecked.empty());
+    CHECK(result.tree);
 }
 
 TEST_CASE("Checker: a file that needs what is not supported yet has no tree and no error")
@@ -870,7 +869,7 @@ TEST_CASE("Checker: every program of the corpus")
               == counter.clauses);
         CHECK(listed["where"] == counter.conditions);
         CHECK(listed["assert"] + listed["assume"] == counter.claims);
-        CHECK(listed["command"] == counter.commands);
+        CHECK(!listed.contains("command"));
         CHECK(std::ranges::is_sorted(result.notChecked, {}, &NotChecked::range));
         total.uses += counter.uses;
         total.clauses += counter.clauses;

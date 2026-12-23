@@ -210,6 +210,16 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
              "manual resources: 1\n");
 }
 
+TEST_CASE("CheckCommand: a command is nothing that is left to check")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "& git status\nprintln \"a\"\n");
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.err.empty());
+    CHECK(outcome.out == "ok: 1 file, no errors\n");
+    CHECK(outcome.status == 0);
+}
+
 TEST_CASE("CheckCommand: what is not supported yet is named, not counted")
 {
     auto files = InMemoryFileSystem {};
