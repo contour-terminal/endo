@@ -60,6 +60,7 @@ Inferrer::Inferrer(ResolvedFile const& file,
 {
     _result.typeOf.resize(file.file.nodeCount);
     _topLevel.resize(file.bindings.size());
+    _result.commands = commandPlacesIn(file.file);
 }
 
 // {{{ Names

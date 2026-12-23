@@ -51,7 +51,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
 {
     auto const type = inferPlain(*node.operand);
     auto const exit = _exits.back();
-    if (exit.kind == ExitKind::Nothing)
+    if (exit.kind == ExitKind::Nothing || exit.kind == ExitKind::Cleanup)
     {
         _errors.report(expr.range, std::format("'?' cannot be used in {}", exit.name), "use 'match'");
         giveUp(expr, expected);
@@ -79,7 +79,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Result)
         expect(type, _unifier.make(TermKind::Result, { fresh(), _unifier.part(target, 1) }));
     auto const wrapped = wrappedType(*node.operand, type, "?");
-    if (!wrapped || !leaveWith(expr, *wrapped, exit))
+    if (!wrapped || !leaveWith(expr, *wrapped, exit, { .what = "'?'", .hint = "use 'match'" }))
     {
         giveUp(expr, expected);
         return;
@@ -93,7 +93,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     give(expr, expected, value);
 }
 
-bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit)
+bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit, Leaving const& leaving)
 {
     if (exit.kind == ExitKind::File)
         return true;
@@ -107,11 +107,12 @@ bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& e
     auto const passed = isOption ? std::string { "None" }
                                  : std::format("an error of the type {}", write(_unifier.part(wrapped, 1)));
     _errors.report(expr.range,
-                   std::format("'?' passes {} on, but the {} {}",
+                   std::format("{} passes {} on, but the {} {}",
+                               leaving.what,
                                passed,
                                exit.kind == ExitKind::Try ? "'try' handles" : "function gives",
                                write(target)),
-                   "use 'match'");
+                   std::string { leaving.hint });
     return false;
 }
 
@@ -234,7 +235,7 @@ TermId Inferrer::valueOfTry(syntax::Expr const& body, TermId type, TermId handle
 void Inferrer::visit(syntax::Expr const& /*expr*/, syntax::TryFinally const& node, TermId expected)
 {
     check(*node.body, expected);
-    within({ .kind = ExitKind::Nothing, .name = "a 'finally' part" },
+    within({ .kind = ExitKind::Cleanup, .name = "a 'finally' part" },
            [&] { check(*node.cleanup, primitive(Primitive::Unit)); });
 }
 

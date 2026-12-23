@@ -230,11 +230,6 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let (a, b) = (1, 2, 3)", .message = "expected (i64, i64, i64), got ('a, 'b)" },
 });
 
-/// Sources with something that is not handled yet, one for each row of the list and each other use.
-constexpr auto NotSupportedSources = std::to_array<std::string_view>({
-    "let f () = (& git log)",
-});
-
 } // namespace
 
 TEST_CASE("Inference: the type of a definition")
@@ -253,17 +248,8 @@ TEST_CASE("Inference: errors")
     CHECK(std::ranges::count(messages, '\n') == 1);
 }
 
-TEST_CASE("Inference: what is not supported yet is reported")
-{
-    auto const source = GENERATE(from_range(NotSupportedSources));
-    CAPTURE(source);
-    CHECK_THAT(typeErrorsIn(source), ContainsSubstring("not supported yet: "));
-}
-
 TEST_CASE("Inference: a correct program has no errors")
 {
-    // Until everything is supported: no errors but that something is not.
-    constexpr auto NotSupportedYet = std::string_view { "not supported yet" };
     auto complete = std::size_t { 0 };
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
@@ -274,11 +260,7 @@ TEST_CASE("Inference: a correct program has no errors")
             continue;
         CAPTURE(program.name);
         auto const result = inferred(program.source);
-        auto others = result.diagnostics | std::views::filter([&](Diagnostic const& diagnostic) {
-                          return !diagnostic.message.starts_with(NotSupportedYet);
-                      })
-                      | std::ranges::to<std::vector>();
-        CHECK(testing::messages(others).empty());
+        CHECK(testing::messages(result.diagnostics).empty());
         complete += result.diagnostics.empty() ? 1 : 0;
     }
     CAPTURE(complete);

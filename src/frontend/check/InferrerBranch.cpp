@@ -58,9 +58,15 @@ void Inferrer::addBranch(SourceRange range, TermId type, Branches& branches)
         return;
     }
     auto write = TermWriter { _unifier };
+    auto const isOne = [&](auto const& matches) {
+        return matches(branches.type) || matches(type);
+    };
+    auto const hasNoResult = isOne([&](TermId id) { return _unifier.kind(id) == TermKind::Result; })
+                             && isOne([&](TermId id) { return _unifier.is(id, Primitive::Unit); });
     _errors.report(
         range,
-        std::format("the branches have different types: {} and {}", write(branches.type), write(type)));
+        std::format("the branches have different types: {} and {}", write(branches.type), write(type)),
+        hasNoResult ? "write Ok () in the one that gives no result, on a line behind the rest" : "");
     _unifier.giveUp(type);
     _unifier.giveUp(branches.type);
     branches.type = _unifier.any();

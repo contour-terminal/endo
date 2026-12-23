@@ -102,6 +102,11 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
 
 void Inferrer::checkExported(syntax::Pattern const& pattern, TermId type)
 {
+    checkTextual(pattern.range, type, { .what = "an exported value", .hint = "" });
+}
+
+void Inferrer::checkTextual(SourceRange range, TermId type, Textual const& textual)
+{
     auto const plain = _aliases.plain(type);
     auto const kind = _unifier.kind(plain);
     if (kind == TermKind::Any || _unifier.isNumber(plain) || _unifier.is(plain, Primitive::Str)
@@ -109,16 +114,17 @@ void Inferrer::checkExported(syntax::Pattern const& pattern, TermId type)
         return;
     if (kind == TermKind::Variable)
     {
-        _errors.report(
-            pattern.range, "the type of this is not known", "add a type annotation, as in (x: str)");
+        _errors.report(range, "the type of this is not known", "add a type annotation, as in (x: str)");
     }
     else
     {
+        auto const conversion =
+            std::string_view { kind == TermKind::Function ? "" : "convert it with 'toText'" };
         auto write = TermWriter { _unifier };
         _errors.report(
-            pattern.range,
-            std::format("an exported value must be a text, a truth value or a number, got {}", write(type)),
-            kind == TermKind::Function ? std::string {} : "convert it with 'toText'");
+            range,
+            std::format("{} must be a text, a truth value or a number, got {}", textual.what, write(type)),
+            std::string { textual.hint.empty() ? conversion : textual.hint });
     }
     _unifier.giveUp(type);
 }

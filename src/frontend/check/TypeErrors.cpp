@@ -121,6 +121,8 @@ std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermI
         return std::format("convert it with '{}'", primitiveInfo(_unifier.primitiveOf(expected)).name);
     if (_unifier.is(expected, Primitive::Str) && _unifier.isNumber(actual))
         return "convert it with 'toText'";
+    if (_unifier.kind(expected) == TermKind::Result && _unifier.is(actual, Primitive::Unit))
+        return "write Ok () behind it, on a line of its own";
     auto const isFunction = _unifier.kind(actual) == TermKind::Function;
     if (isFunction && _unifier.kind(expected) != TermKind::Function
         && _unifier.kind(expected) != TermKind::Variable)
