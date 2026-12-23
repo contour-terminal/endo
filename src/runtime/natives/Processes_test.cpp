@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -130,6 +131,11 @@ TEST_CASE("natives.Processes.exec.errors")
     fixture.manager.onWait(
         [](auto, auto) { return WaitResult { .exitCode = 137, .signaled = true, .signal = 9 }; });
     CHECK(fixture.run("tool") == 137);
+    // Without a press of Ctrl-C, this is an exit code like any other.
+    fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 130 }; });
+    CHECK(fixture.run("tool") == 130);
+    fixture.manager.onWait([](auto, auto) { return std::unexpected(PlatformError::WaitFailed); });
+    CHECK(fixture.run("tool") == 1);
     fixture.manager.onSpawn([](auto const&) { return std::unexpected(PlatformError::ForkFailed); });
     CHECK(fixture.run("tool") == 126);
 }
@@ -170,16 +176,24 @@ TEST_CASE("natives.Processes.exec.realProgram")
 
 TEST_CASE("natives.Processes.exec.stop")
 {
-    auto fixture = Fixture {};
-    // This one ends only when it is forced to.
-    fixture.manager.onWait([&](auto, auto) {
-        auto const& sent = fixture.manager.sentSignals();
-        return !sent.empty() && sent.back().second == 9 ? WaitResult { .signaled = true, .signal = 9 }
-                                                        : StillRuns;
-    });
-    CHECK_FALSE(fixture.processes.exec("tool", {}, [] { return true; }));
-    REQUIRE(fixture.manager.sentSignals().size() == 2);
-    CHECK(fixture.manager.sentSignals().front().second == 15);
+    // Ctrl-C is pressed once, while the program runs.
+    auto const run = [](WaitResult const& ending) {
+        auto fixture = Fixture {};
+        auto looks = 0;
+        auto questions = 0;
+        fixture.manager.onWait([&](auto, auto) { return ++looks < 4 ? StillRuns : ending; });
+        auto const result = fixture.processes.exec("tool", {}, [&] { return ++questions == 2; });
+        CHECK(looks == 4);
+        CHECK(fixture.manager.sentSignals().empty());
+        return result;
+    };
+    CHECK_FALSE(run(WaitResult { .exitCode = 130, .signaled = true, .signal = 2 }));
+    CHECK_FALSE(run(WaitResult { .exitCode = 130 }));
+    CHECK_FALSE(run(WaitResult { .exitCode = std::bit_cast<int>(0xC000'013AU) }));
+
+    auto const handled = run(WaitResult {});
+    REQUIRE(handled);
+    CHECK(*handled);
 }
 
 TEST_CASE("natives.Processes.list")

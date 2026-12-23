@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <chrono>
 #include <format>
-#include <tuple>
 #include <utility>
 
 #include <runtime/natives/Processes.hpp>
@@ -23,18 +22,23 @@ namespace
     constexpr auto SignalBase = int64_t { 128 };
 
     /// These two have the same numbers on every system.
-    constexpr auto KillSignal = 9;
+    constexpr auto InterruptSignal = 2;
     constexpr auto TerminateSignal = 15;
+
+    /// What Windows ends a program with that does not handle Ctrl-C (STATUS_CONTROL_C_EXIT).
+    constexpr auto WindowsInterrupted = std::bit_cast<int>(0xC000'013AU);
 
     /// Between two looks at a running program: short at first, since most programs are quick.
     constexpr auto ShortestPause = milliseconds { 1 };
     constexpr auto LongestPause = milliseconds { 20 };
 
-    /// How long a program may take to end after each of EndingSignals.
-    constexpr auto Patience = milliseconds { 1'000 };
-
-    /// What a program gets, one after the other, until it ends. 0 is no signal.
-    constexpr auto EndingSignals = std::array { 0, TerminateSignal, KillSignal };
+    /// Whether Ctrl-C ended the program, and not the program itself.
+    bool wasInterrupted(platform::WaitResult const& result)
+    {
+        if (result.signaled)
+            return result.signal == InterruptSignal;
+        return result.exitCode == SignalBase + InterruptSignal || result.exitCode == WindowsInterrupted;
+    }
 
     /// What the exit of a program means.
     std::expected<void, CommandError> outcomeOf(std::string_view program, platform::WaitResult const& result)
@@ -84,22 +88,30 @@ std::optional<std::expected<void, CommandError>> Processes::exec(std::string_vie
     if (!process)
     {
         auto const error = process.error();
+        // Only Windows has such arguments; one with the code point 0 was refused above.
+        if (error == core::platform::PlatformError::InvalidArgument)
+            return Result { didNotRun(
+                NotStarted, program, "an argument for a batch file must not contain a line break") };
         auto const code = error == core::platform::PlatformError::ProgramNotFound ? NotFound : NotStarted;
         return Result { didNotRun(code, program, core::platform::toString(error)) };
     }
 
+    // The terminal sends Ctrl-C to the program as well. What it does about that decides whether this stops.
+    auto isStopWanted = false;
     auto pause = ShortestPause;
     while (true)
     {
-        auto const ending = endingOf(*process);
+        auto const ending = _dependencies.manager.wait(*process, platform::WaitFlag::NoHang);
+        // Asked after the look, so that a press that has just ended the program is not missed.
+        isStopWanted = stop() || isStopWanted;
         if (!ending)
-            return Result { didNotRun(NotStarted, program, core::platform::toString(ending.error())) };
-        if (*ending)
-            return outcomeOf(program, **ending);
-        if (stop())
+            return Result { std::unexpected(CommandError {
+                .code = 1, .message = std::format("it is unknown how '{}' ended", program) }) };
+        if (!ending->running)
         {
-            end(*process);
-            return std::nullopt;
+            if (isStopWanted && wasInterrupted(*ending))
+                return std::nullopt;
+            return outcomeOf(program, *ending);
         }
         _dependencies.pauser.pause(pause);
         pause = std::min(pause * 2, LongestPause);
@@ -139,35 +151,6 @@ std::expected<void, std::string> Processes::signal(int64_t signal, int64_t proce
     return sent.transform_error([&](std::string const& reason) {
         return toValidUtf8(std::format("cannot send signal {} to process {}: {}", signal, process, reason));
     });
-}
-
-Processes::Ending Processes::endingOf(core::platform::ProcessId process)
-{
-    return _dependencies.manager.wait(process, platform::WaitFlag::NoHang)
-        .transform([](platform::WaitResult const& result) -> std::optional<platform::WaitResult> {
-            if (result.running)
-                return std::nullopt;
-            return result;
-        });
-}
-
-void Processes::end(core::platform::ProcessId process)
-{
-    for (auto const signal: EndingSignals)
-    {
-        // If it cannot be sent, the process has just ended, which the next look finds out.
-        if (signal != 0)
-            std::ignore = _dependencies.manager.sendSignal(process, signal);
-        auto waited = milliseconds { 0 };
-        while (waited < Patience)
-        {
-            auto const ending = endingOf(process);
-            if (!ending || *ending)
-                return;
-            _dependencies.pauser.pause(LongestPause);
-            waited += LongestPause;
-        }
-    }
 }
 
 } // namespace endo::runtime::natives

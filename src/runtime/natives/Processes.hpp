@@ -62,12 +62,15 @@ class Processes
 
     /// Runs a program and waits for it. It shares standard input, output and error with endo.
     ///
-    /// If it is to stop, the program gets a moment to end by itself, since a terminal tells it about Ctrl-C
-    /// too. After that it is asked to end, and at last it is ended.
+    /// It also is in endo's process group, so a terminal tells it about Ctrl-C itself, and this goes on
+    /// waiting. If the program ends by that, exec() was stopped. Otherwise the program has dealt with it, as
+    /// an editor does, and nothing is left of it.
     /// @param program The name or the path of the program.
     /// @param arguments Its arguments.
-    /// @param stop Is asked again and again while the program runs.
-    /// @return Nothing if it was stopped; otherwise success for the exit code 0, or the error.
+    /// @param stop Is asked again and again while the program runs, also after it said yes.
+    /// @return Nothing if it was stopped; otherwise success for the exit code 0, or the error. That has the
+    /// code
+    ///         1 if the system does not tell how the program ended.
     [[nodiscard]] std::optional<std::expected<void, CommandError>> exec(
         std::string_view program, std::span<std::string const> arguments, StopQuestion const& stop);
 
@@ -86,15 +89,6 @@ class Processes
     [[nodiscard]] std::expected<void, std::string> signal(int64_t signal, int64_t process);
 
   private:
-    /// How a process ended, if it has.
-    using Ending = std::expected<std::optional<platform::WaitResult>, core::platform::PlatformError>;
-
-    /// Looks whether a process has ended.
-    [[nodiscard]] Ending endingOf(core::platform::ProcessId process);
-
-    /// Makes a process end.
-    void end(core::platform::ProcessId process);
-
     Dependencies _dependencies; ///< What the functions work with.
 };
 

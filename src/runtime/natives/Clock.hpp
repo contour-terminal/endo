@@ -15,7 +15,7 @@
 namespace endo::runtime::natives
 {
 
-/// Asks whether to stop, because Ctrl-C was pressed. Whoever gets `true` stops and does not ask again.
+/// Asks whether to stop, because Ctrl-C was pressed since the last question.
 using StopQuestion = std::function<bool()>;
 
 /// Lets time pass.
