@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function without type annotations is generic
+# expect: 42
+# expect: hello
+# expect:
+# mode: check
+
+uses console
+
+let id x = x
+
+println (id 42)
+println (id "hello")

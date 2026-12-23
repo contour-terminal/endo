@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: groupBy orders the groups by their first element
+# expect: [(1, [1; 3]); (0, [2; 4])]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println ([1; 2; 3; 4] |> groupBy (_ % 2))
+println (empty |> groupBy (_ % 2))

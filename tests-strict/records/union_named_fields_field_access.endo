@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Field access on a union value, for a field that every case has
+# expect: 42
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of radius: i64
+    | Ring of radius: i64 * width: i64
+
+let c = Circle 42
+
+print c.radius

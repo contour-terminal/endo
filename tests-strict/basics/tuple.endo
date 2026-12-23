@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Tuple
+# expect: (1, 2)
+# expect:
+# mode: check
+
+uses console
+
+println (1, 2)

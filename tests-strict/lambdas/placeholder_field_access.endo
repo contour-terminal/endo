@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholders with a field, in parentheses and as a bare argument
+# expect: [42; 100]
+# expect: ["firefox"]
+# expect:
+# mode: check
+
+uses console
+
+type Process = { pid: i64; user: str; command: str }
+
+let processes = [
+    { pid = 1; user = "root"; command = "/sbin/init" };
+    { pid = 42; user = "alice"; command = "firefox" };
+    { pid = 100; user = "bob"; command = "vim" }
+]
+
+println (processes |> filter (_.pid > 10) |> map _.pid)
+println (processes |> filter (_.user == "alice") |> map _.command)

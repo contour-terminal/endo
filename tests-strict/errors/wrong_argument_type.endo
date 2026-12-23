@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An i64 passed to a parameter of type u8
+# expect-error: expected u8, got i64
+# mode: check
+
+uses console
+
+let show (level: u8) = println level
+
+let x = 5
+
+show x

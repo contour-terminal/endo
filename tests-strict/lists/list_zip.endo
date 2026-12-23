@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: zip stops at the end of the shorter list
+# expect: [(1, "a"); (2, "b")]
+# expect: [(1, 4); (2, 5)]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println (zip [1; 2; 3] ["a"; "b"])
+println (zip [1; 2] [4; 5; 6])
+println (zip empty [1; 2; 3])

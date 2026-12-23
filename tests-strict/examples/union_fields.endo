@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Discriminated unions with named fields and dot-access
+# expect: c = Circle 42
+# expect: c.radius = 42
+# expect: ring = Ring (10, 2)
+# expect: ring.radius = 10
+# expect: r = Rect (10, 20)
+# expect: r.w = 10
+# expect: r.h = 20
+# expect: a = A 10
+# expect: b = B 99
+# expect: fc = C
+# expect: area = 200
+# expect: doubled.radius = 84
+# expect: circle with radius 42
+# expect: ring with radius 10 and width 2
+# expect: sq area = 25
+# expect: tri area = 12
+# expect:
+# mode: check
+
+uses console
+
+// --- Named fields ---
+// Dot-access works for a field that every case has. For others, use match.
+
+type Shape =
+    | Circle of radius: i64
+    | Ring of radius: i64 * width: i64
+
+let c = Circle 42
+
+print "c = "
+println c
+print "c.radius = "
+println c.radius
+
+let ring = Ring (10, 2)
+
+print "ring = "
+println ring
+print "ring.radius = "
+println ring.radius
+
+// --- Multi-field variant ---
+
+type Rect =
+    | Rect of w: i64 * h: i64
+
+let r = Rect (10, 20)
+
+print "r = "
+println r
+print "r.w = "
+println r.w
+print "r.h = "
+println r.h
+
+// --- Mixed variants (named, unnamed, and unit) ---
+
+type Foo =
+    | A of x: i64
+    | B of i64
+    | C
+
+let a = A 10
+
+let b = B 99
+
+let fc = C
+
+print "a = "
+println a
+print "b = "
+println b
+print "fc = "
+println fc
+
+// --- Dot-access in expressions ---
+
+let area = r.w * r.h
+
+print "area = "
+println area
+
+let doubled = Circle (c.radius * 2)
+
+print "doubled.radius = "
+println doubled.radius
+
+// --- Pattern matching ---
+
+let describe_shape s =
+    match s with
+    | Circle radius -> $"circle with radius {radius}"
+    | Ring (radius, width) -> $"ring with radius {radius} and width {width}"
+
+println (describe_shape c)
+println (describe_shape ring)
+
+// --- Practical example: area computation ---
+// Lengths are bounded, so the products below stay in range.
+
+type Length = i64 where self >= 0 && self <= 1000000
+
+type Figure =
+    | Sq of side: Length
+    | Tri of base: Length * height: Length
+
+let fig_area f =
+    match f with
+    | Sq s -> s * s
+    | Tri (b, h) -> b * h / 2
+
+let sq = Sq (Length 5)
+
+let tri = Tri (Length 6, Length 4)
+
+print "sq area = "
+println (fig_area sq)
+print "tri area = "
+println (fig_area tri)
