@@ -492,7 +492,6 @@ namespace
                 if (seconds && Clock::now() - start >= std::chrono::duration<double> { *seconds })
                     return std::nullopt;
                 passOnInterrupt();
-                endByForce();
                 std::this_thread::sleep_for(Pause);
             }
         }
@@ -525,37 +524,37 @@ namespace
         }
 
       private:
-        /// Sends Ctrl-C to the program, once. In a group of its own it gets none from the terminal.
+        /// Sends each Ctrl-C to the program. In a group of its own it gets none from the terminal.
         ///
-        /// The program decides what that means: if it ends, it is reported as every other end.
+        /// The program decides what that means: if it ends, it is reported as every other end. Only where it
+        /// might not notice, a further press ends it by force, see forcingInterrupt().
         void passOnInterrupt()
         {
-            if (_options->foreground || _wasInterrupted || !_context->stop())
+            // While `stop` keeps saying yes, that is one press.
+            auto const isPressed = _context->stop();
+            auto const isNew = !std::exchange(_wasPressed, isPressed) && isPressed;
+            if (_options->foreground || !isNew)
                 return;
-            _wasInterrupted = true;
-            _interruptedAt = Clock::now();
-            // Windows knows no groups of this kind, but there the process stands for its console group.
-            auto const isGroup = _context->processes.sendSignal(groupOf(_process), SIGINT).has_value();
-            if (!isGroup)
-                std::ignore = _context->processes.sendSignal(_process, SIGINT);
-            std::ignore = _context->processes.sendSignal(isGroup ? groupOf(_process) : _process, SIGCONT);
-        }
 
-        /// Ends the program after a Ctrl-C if it should have ended by itself, see interruptGrace().
-        void endByForce()
-        {
-            auto const grace = _context->processes.interruptGrace();
-            if (!_wasInterrupted || _wasForced || !grace || Clock::now() - _interruptedAt < *grace)
+            auto& processes = _context->processes;
+            if (++_presses == processes.forcingInterrupt())
+            {
+                _wasForced = true;
+                std::ignore = processes.sendSignal(_process, SIGKILL);
                 return;
-            _wasForced = true;
-            std::ignore = _context->processes.sendSignal(_process, SIGKILL);
+            }
+            // Windows knows no groups of this kind, but there the process stands for its console group.
+            auto const isGroup = processes.sendSignal(groupOf(_process), SIGINT).has_value();
+            if (!isGroup)
+                std::ignore = processes.sendSignal(_process, SIGINT);
+            std::ignore = processes.sendSignal(isGroup ? groupOf(_process) : _process, SIGCONT);
         }
 
         Context* _context;
         timeout::TimeoutOptions const* _options;
         ProcessId _process;
-        Clock::time_point _interruptedAt;
-        bool _wasInterrupted = false;
+        int _presses = 0;         ///< How often Ctrl-C was pressed.
+        bool _wasPressed = false; ///< What `stop` said last.
         bool _wasForced = false;
     };
 

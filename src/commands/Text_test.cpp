@@ -22,21 +22,6 @@ using namespace endo::commands;
 using namespace endo::commands::testing;
 using endo::platform::WriteResult;
 
-namespace
-{
-
-/// The one of this system.
-endo::platform::ProcessManager& nativeProcesses()
-{
-#if defined(_WIN32)
-    return endo::platform::WindowsProcessManager::instance();
-#else
-    return endo::platform::PosixProcessManager::instance();
-#endif
-}
-
-} // namespace
-
 TEST_CASE("An endless command ends once head has its lines", "[commands]")
 {
     auto services = Services {};

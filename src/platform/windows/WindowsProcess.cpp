@@ -293,9 +293,9 @@ std::expected<void, core::platform::PlatformError> WindowsProcessManager::sendSi
     return {};
 }
 
-std::optional<std::chrono::milliseconds> WindowsProcessManager::interruptGrace() const noexcept
+std::optional<int> WindowsProcessManager::forcingInterrupt() const noexcept
 {
-    return std::chrono::seconds { 2 };
+    return 2;
 }
 
 auto WindowsProcessManager::terminateByHandle(core::platform::ProcessId pid)

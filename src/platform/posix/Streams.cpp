@@ -74,6 +74,11 @@ std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input)
     return static_cast<std::uintmax_t>(std::max<off_t>(status.st_size - position, 0));
 }
 
+bool unread(core::platform::NativeHandle input, std::size_t count)
+{
+    return ::lseek(input, -static_cast<off_t>(count), SEEK_CUR) >= 0;
+}
+
 WriteResult writeAll(core::platform::NativeHandle output,
                      std::string_view text,
                      std::function<bool()> const& stop)

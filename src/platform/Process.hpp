@@ -5,7 +5,6 @@
 #include <core/platform/PlatformError.hpp>
 #include <core/platform/Types.hpp>
 
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -143,15 +142,13 @@ class ProcessManager
     [[nodiscard]] virtual std::expected<void, core::platform::PlatformError> sendSignal(
         core::platform::ProcessId pid, int signal) = 0;
 
-    /// How long to wait for a program that was sent SIGINT before ending it by force.
+    /// With which Ctrl-C a user ends a program by force that gets them from endo and not from the terminal.
     ///
-    /// On POSIX it may ignore the signal or take as long as it wants. On Windows a program need not notice at
-    /// all: only Ctrl-Break reaches a group of its own, and that needs a console.
-    /// @return The time, or nothing to wait for ever.
-    [[nodiscard]] virtual std::optional<std::chrono::milliseconds> interruptGrace() const noexcept
-    {
-        return std::nullopt;
-    }
+    /// On POSIX with none: SIGINT always arrives, and what comes of it is up to the program. On Windows with
+    /// the second: a program need not notice any, since only Ctrl-Break reaches a group of its own, and that
+    /// needs a console.
+    /// @return The number of the press, counted from 1, or nothing.
+    [[nodiscard]] virtual std::optional<int> forcingInterrupt() const noexcept { return std::nullopt; }
 
     /// Gets the foreground process group of a terminal.
     ///
@@ -232,7 +229,7 @@ class WindowsProcessManager final: public ProcessManager
     waitPgid(core::platform::ProcessId pgid, WaitFlags flags) override;
     [[nodiscard]] std::expected<void, core::platform::PlatformError> sendSignal(core::platform::ProcessId pid,
                                                                                 int signal) override;
-    [[nodiscard]] std::optional<std::chrono::milliseconds> interruptGrace() const noexcept override;
+    [[nodiscard]] std::optional<int> forcingInterrupt() const noexcept override;
     [[nodiscard]] std::expected<core::platform::ProcessId, core::platform::PlatformError> getForegroundPgrp(
         core::platform::NativeHandle fd) override;
     [[nodiscard]] std::expected<void, core::platform::PlatformError> setForegroundPgrp(

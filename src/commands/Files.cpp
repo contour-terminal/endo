@@ -287,6 +287,44 @@ namespace
         std::ignore = context.write(text);
     }
 
+    /// Gives a new file or link the name of an old one, which is gone only if that works.
+    /// @param temporary The new one, in the same directory. In any case nothing has this name any more
+    /// afterwards.
+    /// @return Nothing, or why it failed. The old one is still there then.
+    [[nodiscard]] std::error_code moveIntoPlace(std::filesystem::path const& temporary,
+                                                std::filesystem::path const& target)
+    {
+        namespace fs = std::filesystem;
+        auto ignored = std::error_code {};
+        auto error = std::error_code {};
+        fs::rename(temporary, target, error);
+        if (error && fs::is_symlink(fs::symlink_status(target, ignored)))
+        {
+            // Windows does not replace a link to a directory.
+            fs::remove(target, ignored);
+            fs::rename(temporary, target, error);
+        }
+        // Renaming does nothing, without an error, if both are already the same file.
+        fs::remove(temporary, ignored);
+        return error;
+    }
+
+    /// Copies a symbolic link itself, and not what it leads to. FileSystem cannot do that, so this uses the
+    /// real file system.
+    [[nodiscard]] std::expected<void, std::string> copyLink(std::filesystem::path const& from,
+                                                            std::filesystem::path const& target)
+    {
+        auto const temporary = target.parent_path() / randomName(".link.");
+        auto error = std::error_code {};
+        std::filesystem::copy_symlink(from, temporary, error);
+        if (!error)
+            error = moveIntoPlace(temporary, target);
+        if (error)
+            return std::unexpected(
+                std::format("Cannot copy the link '{}': {}", normalizePath(from), error.message()));
+        return {};
+    }
+
     /// Why a file or directory was not copied.
     struct CopyFailure
     {
@@ -550,13 +588,21 @@ namespace
         { .letters = "v", .longName = "--verbose", .apply = [](CpOptions& o) { o.verbose = true; } },
     };
 
+    /// @return Whether there is something at @p path, be it a link that leads nowhere.
+    [[nodiscard]] bool isTaken(core::platform::FileSystem const& files, std::filesystem::path const& path)
+    {
+        return files.exists(path) || files.isSymlink(path);
+    }
+
     /// @return Whether @p path is @p directory or would be somewhere below it.
-    [[nodiscard]] bool isWithin(core::platform::FileSystem const& files,
+    [[nodiscard]] bool isWithin(Context const& context,
                                 std::filesystem::path const& path,
                                 std::filesystem::path const& directory)
     {
-        auto const inner = files.weaklyCanonical(path);
-        auto outer = files.weaklyCanonical(directory);
+        // Some libraries leave a relative path relative if nothing of it exists.
+        auto const current = context.workingDirectory.currentDirectory();
+        auto const inner = context.files.weaklyCanonical(current / path);
+        auto outer = context.files.weaklyCanonical(current / directory);
         if (!outer.has_filename())
             outer = outer.parent_path();
         return std::ranges::mismatch(outer, inner).in1 == outer.end();
@@ -571,7 +617,7 @@ namespace
                                                           CpOptions const& options)
     {
         auto const from = std::filesystem::path(source);
-        if (isWithin(context.files, target, from))
+        if (isWithin(context, target, from))
         {
             context.error(std::format(
                 "cp: cannot copy a directory, '{}', into itself, '{}'", source, normalizePath(target)));
@@ -592,15 +638,22 @@ namespace
             if (context.stop())
                 return std::unexpected(ReadError::Stopped);
             auto const entryTarget = target / entry.path.lexically_relative(from);
-            if (!entry.isDirectory && options.noClobber && context.files.exists(entryTarget))
+            auto const isDirectory = entry.isDirectory && !entry.isSymlink;
+            if (!isDirectory && options.noClobber && isTaken(context.files, entryTarget))
                 continue;
-            if (auto const copied = copyEntry(context, entry, entryTarget, options.policy()); !copied)
+            auto const copied =
+                entry.isSymlink
+                    ? copyLink(entry.path, entryTarget).transform_error([&](std::string const& reason) {
+                          return CopyFailure { .action = "copy", .path = entry.path, .reason = reason };
+                      })
+                    : copyEntry(context, entry, entryTarget, options.policy());
+            if (!copied)
             {
                 auto const& [action, path, reason] = copied.error();
                 context.error(std::format("cp: cannot {} '{}': {}", action, normalizePath(path), reason));
                 allCopied = false;
             }
-            else if (options.verbose && !entry.isDirectory)
+            else if (options.verbose && !isDirectory)
             {
                 report(context,
                        std::format("'{}' -> '{}'\n", normalizePath(entry.path), normalizePath(entryTarget)));
@@ -623,7 +676,9 @@ namespace
                                                              CpOptions const& options)
     {
         auto const from = std::filesystem::path(source);
-        if (!context.files.exists(from))
+        // With -r, links stay links. But `link/` stands for the directory behind the link.
+        auto const isLink = options.recursive && from.has_filename() && context.files.isSymlink(from);
+        if (!isLink && !context.files.exists(from))
         {
             context.error(std::format("cp: cannot stat '{}': No such file or directory", source));
             return false;
@@ -635,11 +690,13 @@ namespace
             return false;
         }
 
-        if (isDirectory)
+        if (isDirectory && !isLink)
             return copyTree(context, source, target, options);
-        if (options.noClobber && context.files.exists(target))
+        if (options.noClobber && isTaken(context.files, target))
             return true;
-        if (auto const copied = context.files.copyFile(from, target, options.policy()); !copied)
+        if (auto const copied =
+                isLink ? copyLink(from, target) : context.files.copyFile(from, target, options.policy());
+            !copied)
         {
             context.error(std::format(
                 "cp: cannot copy '{}' to '{}': {}", source, normalizePath(target), copied.error()));
@@ -731,23 +788,6 @@ namespace
         ReadError error = ReadError::Failed; ///< Whether it was asked to end.
         std::string reason;                  ///< What failed otherwise.
     };
-
-    /// Copies a symbolic link itself, and not what it leads to. FileSystem cannot do that, so this uses the
-    /// real file system.
-    [[nodiscard]] std::expected<void, std::string> copyLink(std::filesystem::path const& from,
-                                                            std::filesystem::path const& target)
-    {
-        namespace fs = std::filesystem;
-        auto error = std::error_code {};
-        if (auto const status = fs::symlink_status(target, error);
-            fs::exists(status) && !fs::is_directory(status))
-            fs::remove(target, error);
-        fs::copy_symlink(from, target, error);
-        if (error)
-            return std::unexpected(
-                std::format("Cannot copy the link '{}': {}", normalizePath(from), error.message()));
-        return {};
-    }
 
     /// Copies a file or a directory to another file system. Links stay links. Ends at the first error, since
     /// a source that was copied only in part must not be removed.
@@ -900,7 +940,7 @@ int runMv(Context& context, std::span<std::string const> arguments)
             continue;
         }
 
-        auto const target = intoDirectory && !onlyChangesCase ? destination / from.filename() : destination;
+        auto const target = intoDirectory && !onlyChangesCase ? destination / lastPart(from) : destination;
         if (options.existing != Existing::Replace && !onlyChangesCase && context.files.exists(target))
         {
             if (options.existing == Existing::Keep)
@@ -1121,18 +1161,9 @@ namespace
         auto const temporary = link.parent_path() / randomName(".ln.");
         if (error = makeLink(target, temporary, options); error)
             return std::unexpected(error.message());
-        fs::rename(temporary, link, error);
-        if (error && fs::is_symlink(status))
-        {
-            // Windows does not replace a link to a directory.
-            fs::remove(link, error);
-            fs::rename(temporary, link, error);
-        }
-        if (!error)
-            return {};
-        auto ignored = std::error_code {};
-        fs::remove(temporary, ignored);
-        return std::unexpected(error.message());
+        if (error = moveIntoPlace(temporary, link); error)
+            return std::unexpected(error.message());
+        return {};
     }
 
     /// Creates one link.

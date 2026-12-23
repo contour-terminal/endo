@@ -39,6 +39,7 @@ add_library(endo-commands STATIC
     Pipeline.hpp
     Rendering.cpp
     Rendering.hpp
+    Script.cpp
     StopCheck.hpp
     System.cpp
     SystemText.cpp
@@ -48,6 +49,8 @@ add_library(endo-commands STATIC
     Text.cpp
     TimeoutCommand.cpp
     TimeoutCommand.hpp
+    Words.cpp
+    Words.hpp
 )
 if(WIN32)
     target_sources(endo-commands PRIVATE windows/PipeSupport.cpp)
@@ -81,6 +84,7 @@ if(ENDO_TESTING)
         PkillCommand_test.cpp
         Processes_test.cpp
         Reader_test.cpp
+        Script_test.cpp
         System_test.cpp
         TestServices.hpp
         Text_test.cpp

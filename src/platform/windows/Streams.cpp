@@ -61,6 +61,13 @@ std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input)
     return static_cast<std::uintmax_t>(std::max<LONGLONG>(size.QuadPart - position.QuadPart, 0));
 }
 
+bool unread(core::platform::NativeHandle input, std::size_t count)
+{
+    auto distance = LARGE_INTEGER {};
+    distance.QuadPart = -static_cast<LONGLONG>(count);
+    return SetFilePointerEx(input, distance, nullptr, FILE_CURRENT) != 0;
+}
+
 WriteResult writeAll(core::platform::NativeHandle output,
                      std::string_view text,
                      std::function<bool()> const& /*stop*/)

@@ -7,6 +7,7 @@
 /// The only source. Adding a command takes one row in Table.cpp and one function. The shell builds its own
 /// table from this one, and from that its completion and the entries for the language server.
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,6 +46,16 @@ struct InlinePositionalQuery
     std::string_view overrideQueryTag; ///< Query tag used while overrideFlag is present
 };
 
+/// Where a command can be used.
+enum class Availability : std::uint8_t
+{
+    Everywhere,
+
+    /// Only in commands of the strict language. The prompt of today's shell has a function of this name that
+    /// does something else, and must not take this one.
+    StrictLanguage,
+};
+
 /// All there is to know about a command.
 struct CommandDescription
 {
@@ -60,6 +71,7 @@ struct CommandDescription
     /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
     /// entirely inside endo, where the block cannot reach.
     bool spawnsChild = false;
+    Availability availability = Availability::Everywhere; ///< Where it can be used.
 };
 
 /// @return All commands of this library, sorted by name.

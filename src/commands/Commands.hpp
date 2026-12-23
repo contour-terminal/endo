@@ -80,6 +80,19 @@ namespace endo::commands
 /// `whoami`: shows the user's name.
 [[nodiscard]] int runWhoami(Context& context, std::span<std::string const> arguments);
 
+// Script.cpp
+
+/// `cd`: changes the working directory of the process.
+[[nodiscard]] int runCd(Context& context, std::span<std::string const> arguments);
+/// `ls`: lists the names in directories.
+[[nodiscard]] int runLs(Context& context, std::span<std::string const> arguments);
+/// `ps`: lists processes.
+[[nodiscard]] int runPs(Context& context, std::span<std::string const> arguments);
+/// `read`: passes on one line.
+[[nodiscard]] int runRead(Context& context, std::span<std::string const> arguments);
+/// `which`: finds programs.
+[[nodiscard]] int runWhich(Context& context, std::span<std::string const> arguments);
+
 // Text.cpp
 
 /// `basename`: strips directory and suffix from a path.

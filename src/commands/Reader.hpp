@@ -107,4 +107,12 @@ class LineReader
     bool _hasEnded = false;    ///< The input has ended at least once.
 };
 
+/// Reads one line and takes nothing more from the input, so that the next reader gets what follows. That
+/// makes it slow for pipes and terminals, which cannot give anything back.
+/// @param input The handle to read.
+/// @param stop Whether the command has to end soon.
+/// @return The line with its line feed. At the end of the input the line feed can be missing, or all of it.
+[[nodiscard]] std::expected<std::string, ReadError> readSingleLine(core::platform::NativeHandle input,
+                                                                   std::function<bool()> const& stop);
+
 } // namespace endo::commands

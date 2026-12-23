@@ -63,14 +63,8 @@ int Shell::runCommand(commands::CommandDescription const& command,
                       core::platform::NativeHandle outputFd,
                       core::platform::NativeHandle inputFd)
 {
-#if defined(__linux__)
-    // Here asking takes all pending signals, among them the one for the end of a program. The shell would
-    // then wait for that program itself, and the command would never learn how it ended.
-    auto const mayAsk = !command.spawnsChild;
-#else
-    auto const mayAsk = true;
-#endif
-    auto context = commandContext(outputFd, inputFd, mayAsk ? _stopCommand : _neverStopCommand);
+    auto context =
+        commandContext(outputFd, inputFd, command.spawnsChild ? _stopCommandWithProgram : _stopCommand);
     auto const exitCode = commands::runCommand(command, context, args);
     // A command only asks whether Ctrl-C was pressed. Now that it has ended, the press is dealt with. A press
     // during a program was for that program, whatever it made of it.

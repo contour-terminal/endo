@@ -726,6 +726,18 @@ Shell::Shell(TTY& tty,
         core::platform::SignalHandler::processSignalFd();
         return core::platform::SignalHandler::hasPendingSigint();
     } },
+    _stopCommandWithProgram { [] {
+#if defined(__linux__)
+        // Here asking takes all pending signals, among them the one for the end of a program. The shell would
+        // then wait for that program itself, and the command would never learn how it ended.
+        return false;
+#else
+        auto const isPressed = core::platform::SignalHandler::hasPendingSigint();
+        if (isPressed)
+            core::platform::SignalHandler::clearPendingSigint();
+        return isPressed;
+#endif
+    } },
     _commandHooks {
         .jobGroup = [this](int id) -> std::optional<core::platform::ProcessId> {
             auto const* const job = jobTable.getJob(id);
