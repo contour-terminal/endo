@@ -274,7 +274,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 |---|---|
 | `unit` | nothing is shown |
 | `result<T, E>` | `Error` ends the part as a failure, with its code and message. `Ok ()` shows nothing, another `Ok` is shown |
-| a command as the part | as `(& cmd)?`: it prints, and the value of a function stage is shown |
+| a command as the part | as `(& cmd)?`: it prints, and the value of a function stage is shown, as in `ls \| (lines)`. A text is printed as it is. If the command fails, its code counts and nothing is shown. In front of `&&` and `\|\|` the command decides, or the value if it is a `bool`. Not inside of a block |
 | a function | an error that shows its type: `'f' needs an argument: i64 -> str` (`<function>` helps nobody) |
 | any other | `Prompt.show`; of `None` and `[]`, the missing part of the type does not matter |
 

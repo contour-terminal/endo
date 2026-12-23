@@ -116,7 +116,11 @@ void Lowerer::lowerBareValue(syntax::Expr const& expr)
         { .form = BareForm::Function, .effect = &Lowerer::shown },
         { .form = BareForm::Other, .effect = &Lowerer::shown },
     });
-    auto const value = lower(expr);
+    auto value = lower(expr);
+    // A command that ends in a function: if it fails, its code counts, and otherwise the value is a bare one.
+    if (auto const command = _file.commands.find(expr.id);
+        command != _file.commands.end() && command->second == CommandPlace::Value)
+        value = valueOrExit(value, expr.range);
     auto const form = bareFormOf(_tree.types()[_tree.expr(value).type]);
     auto const* const row = std::ranges::find(Effects, form, &EffectRow::form);
     _main.push_back(row->effect == nullptr ? value : (this->*row->effect)(value, expr.range));

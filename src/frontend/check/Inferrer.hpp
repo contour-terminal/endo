@@ -585,8 +585,12 @@ class Inferrer
     {
         Input,   ///< The next command reads it.
         Printed, ///< It is printed.
-        Value,   ///< It is the value of the whole.
+        Shown, ///< A text is printed, and any other value shown: at the end of a command alone at the prompt.
+        Value, ///< It is the value of the whole.
     };
+
+    /// @return Whether an expression is all of a typed part, and not in a file.
+    [[nodiscard]] bool isTypedAlone(syntax::Expr const& expr) const;
 
     /// Checks a name or target, or an argument that is a word.
     void checkWord(syntax::CommandArgument const& word);
