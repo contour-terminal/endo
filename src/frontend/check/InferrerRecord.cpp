@@ -353,7 +353,7 @@ std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field
             return syntax::findRow(each.parts, std::string_view { node.name }, &DeclaredField::name)
                    != nullptr;
         });
-    if (type != nullptr && std::cmp_equal(casesWith, type->cases.size()))
+    if (casesWith > 0 && std::cmp_equal(casesWith, type->cases.size()))
         return unionField(expr, *type, node.name, base);
     if (kind == TermKind::Tuple && node.name.front() >= '0' && node.name.front() <= '9')
         return tuplePart(expr, node, base);

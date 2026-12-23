@@ -380,7 +380,11 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, syntax::Type
     {
         // It has the type of the first place where it is used.
         if (!has(&TickNames::values))
-            _tickNames.back().values.emplace(parameter->name, typeFrom(type));
+        {
+            // A condition in the type can have definitions, which move _tickNames.
+            auto const valueType = typeFrom(type);
+            _tickNames.back().values.emplace(parameter->name, valueType);
+        }
         return;
     }
     auto const* const named = std::get_if<syntax::NamedType>(&argument.node);

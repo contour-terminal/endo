@@ -111,16 +111,18 @@ void Inferrer::declareBuiltinRecords()
 std::vector<TermId> Inferrer::enterTypeParameters(syntax::TypeDecl const& type)
 {
     auto variables = std::vector<TermId> {};
-    auto& known = _tickNames.emplace_back();
+    _tickNames.emplace_back();
     for (auto const& parameter: type.parameters)
     {
         if (parameter.type)
         {
-            known.values.insert_or_assign(parameter.name, typeFrom(*parameter.type));
+            // A condition in the type can have definitions, which move _tickNames.
+            auto const valueType = typeFrom(*parameter.type);
+            _tickNames.back().values.insert_or_assign(parameter.name, valueType);
             continue;
         }
         variables.push_back(_unifier.rigid(_level, parameter.name));
-        known.types.insert_or_assign(parameter.name, variables.back());
+        _tickNames.back().types.insert_or_assign(parameter.name, variables.back());
     }
     return variables;
 }
