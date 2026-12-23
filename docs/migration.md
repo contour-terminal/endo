@@ -106,7 +106,7 @@ let ll ...args = & exa -l ...args
 let export EDITOR = "nvim"
 let export PATH = $"/usr/local/bin:{env "PATH" ?| ""}"
 
-Shell.bind "ctrl+y" "yank"
+(Shell.bind "ctrl+y" "yank")?
 ```
 
 What is different:
@@ -197,15 +197,35 @@ available for now.
 
 ### Commands of the prompt in init.endo
 
+In `init.endo` and in files that you `source`, the rules of files hold: a command needs its `&`, and some commands of
+the prompt are functions there. The functions give a `result`, so a `?` stands behind them.
+
 | Before | After |
 |---|---|
-| `bind ctrl+y yank` | `Shell.bind "ctrl+y" "yank"` |
-| `source-env "vcvarsall.bat"` | `Shell.loadEnvironment "vcvarsall.bat"` |
-| `set-user-var` | a function too; the message names it |
+| `source work.endo` | `& source "work.endo"` |
+| `bind ctrl+t transpose` | `(Shell.bind "ctrl+t" "transpose")?` |
+| `source-env "vcvarsall.bat" x64` | `(Shell.loadEnvironment "vcvarsall.bat" ["x64"])?` |
+| `set-user-var NAME VALUE` | `& set-user-var NAME VALUE`, or `(Shell.setUserVariable "NAME" "VALUE")?` |
+| `jobs`, `fg`, `bg`, `wait`, `history`, `unset`, `dirconfig` | only at the prompt |
 
-`source` and `.` still work in `init.endo` and in files that you `source`, but only in top-level code, also inside
-an `if`, `match`, `for` or `try`. In a function they are an error. For definitions that several files share, use
-`import`, see [Modules](#modules).
+`source` without `&` is an error that shows how to write it. `& bind` and `& source-env` are errors that name the
+function. At the prompt, you type all these commands without `&`, as before.
+
+`source` and `.` can only be used in top-level code, also inside an `if`, `match`, `for` or `try`. In a function they
+are an error.
+
+<!-- strict: unchecked -->
+<!-- endo-no-check -->
+```endo
+uses process, env, state, fs.read
+
+if File.exists "work.endo" then
+    & source "work.endo"
+
+(Shell.bind "ctrl+t" "transpose")?
+```
+
+For definitions that several files share, use `import`, see [Modules](#modules).
 
 ### Directory configurations
 
@@ -213,7 +233,7 @@ A directory configuration is written in the new language, so you have to allow e
 always called `.local-env.endo`.
 
 - `dirconfig allow` shows the names that the file defines, with those that hide a command at the end. Then it asks
-  `y/N`. Without a terminal it needs `--yes`. `dirconfig` itself can only be used in a typed line.
+  `y/N`. Without a terminal it needs `--yes`.
 - The approval ends if the file changes, as today. Now it also ends if a module changes that the file imports.
   Modules from your own module folders and from the library do not count for that.
 - Programs that the file starts are not part of the approval. Endo does not notice if they change.

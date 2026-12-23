@@ -395,12 +395,12 @@ bind --reset            # back to the defaults
 bind --help             # actions and names of keys
 ```
 
-In `init.endo`, use the function:
+In `init.endo`, use the function. It gives a `result`, so a `?` stands behind it:
 
 <!-- strict: stand-in -->
 <!-- endo-no-check -->
 ```endo
-Shell.bind "ctrl+y" "yank"
+(Shell.bind "ctrl+y" "yank")?
 ```
 
 ### Key Format
