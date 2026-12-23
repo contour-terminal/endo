@@ -63,14 +63,6 @@ namespace
 
     using Planned = std::expected<Path, CompileError>;
 
-    /// Puts @p piece in front of @p path.
-    Path startingWith(WriteCode piece, Path path)
-    {
-        path.pieces.push_back(std::move(piece));
-        path.target = std::nullopt;
-        return path;
-    }
-
     /// The body of a sequence, which becomes the function `$next` of its frames.
     ///
     /// A `yield` leaves the function, which later has to go on behind it. So everything that contains a
@@ -281,10 +273,10 @@ namespace
         /// @return The statement and what follows it.
         Planned plan(ExprId id, Path after, Surroundings const& surroundings)
         {
-            if (!_yielding.contains(id))
-                return startingWith([this, id] { return _lowering.lower(id); }, std::move(after));
-
             auto const& expr = _lowering.expr(id);
+            if (!_yielding.contains(id))
+                return startingWith(expr, [this, &expr] { return _lowering.lower(expr); }, std::move(after));
+
             auto planned = std::visit(
                 core::Overloaded {
                     [&](BlockExpr const&) { return planBlock(expr, std::move(after), surroundings); },
@@ -334,7 +326,7 @@ namespace
             auto otherwise = plan(expr.children[2], goTo(end), surroundings);
             if (!otherwise)
                 return otherwise;
-            return ending([this, &expr, first = *std::move(then), second = *std::move(otherwise)] {
+            return ending(expr, [this, &expr, first = *std::move(then), second = *std::move(otherwise)] {
                 return _lowering.lower(expr.children[0]).and_then([&] {
                     return _code.ifElse(
                         {}, [&] { return writePath(first); }, [&] { return writePath(second); });
@@ -355,7 +347,7 @@ namespace
                     return body;
                 bodies.emplace(arm.body, *std::move(body));
             }
-            return ending([this, &expr, paths = std::move(bodies)] {
+            return ending(expr, [this, &expr, paths = std::move(bodies)] {
                 return lowerMatchWith(
                     _lowering, expr, [&](ExprId body) { return writePath(paths.at(body)); });
             });
@@ -364,7 +356,7 @@ namespace
         Planned planYield(Expr const& expr, Path after, Surroundings const& surroundings)
         {
             auto const next = segmentOf(std::move(after), surroundings);
-            return ending([this, &expr, next] {
+            return ending(expr, [this, &expr, next] {
                 return element()
                     .write(_code,
                            [&] { return _lowering.lowerAs(expr.children.front(), GenericRepresentation); })
@@ -379,12 +371,12 @@ namespace
             if (std::holds_alternative<ListType>(type))
                 return planYieldAllOfList(expr, std::move(after), surroundings);
             if (after.target == EndSegment)
-                return ending([this, child] { return handOver(child); });
+                return ending(expr, [this, child] { return handOver(child); });
 
             auto const end = segmentOf(std::move(after), surroundings);
             auto const position = keep(frameRepresentation(_module));
             auto const next = addSegment({}, surroundings);
-            _segments[next].path = ending([this, position, next, end] {
+            _segments[next].path = ending(expr, [this, position, next, end] {
                 auto const inner = slot(position);
                 advanceTraversal(_lowering, inner);
                 inner.read(_code);
@@ -399,6 +391,7 @@ namespace
                     .transform([&] { give(next); });
             });
             return startingWith(
+                expr,
                 [this, position, child] {
                     return slot(position).write(_code, [&] {
                         return _lowering.lower(child).transform([&] { startTraversal(_lowering); });
@@ -415,7 +408,7 @@ namespace
                 .transform([&](Representation const& list) {
                     auto const position = keep(list);
                     auto const next = addSegment({}, surroundings);
-                    _segments[next].path = ending([this, position, next, end] {
+                    _segments[next].path = ending(expr, [this, position, next, end] {
                         auto const rest = slot(position);
                         auto const pushPart = [&](CellField field) {
                             return [&, field] {
@@ -433,6 +426,7 @@ namespace
                             .transform([&] { give(next); });
                     });
                     return startingWith(
+                        expr,
                         [this, position, child] {
                             return slot(position).write(_code, [&] { return _lowering.lower(child); });
                         },
@@ -469,20 +463,21 @@ namespace
                                     | std::ranges::to<std::vector>();
                 return write(LoopParts { .lowering = _lowering, .expr = expr, .state = places });
             };
-            _segments[start].path = ending([this, rule, withLoop, end, inside, path = *std::move(body)] {
-                return withLoop([&](LoopParts const& loop) {
-                    return _code
-                        .block({},
-                               [&](Label none) {
-                                   return rule->enter(loop, none).and_then([&] {
-                                       return writeWithin(inside, path);
-                                   });
-                               })
-                        .transform([&] { jump(end); });
+            _segments[start].path =
+                ending(expr, [this, rule, withLoop, end, inside, path = *std::move(body)] {
+                    return withLoop([&](LoopParts const& loop) {
+                        return _code
+                            .block({},
+                                   [&](Label none) {
+                                       return rule->enter(loop, none).and_then([&] {
+                                           return writeWithin(inside, path);
+                                       });
+                                   })
+                            .transform([&] { jump(end); });
+                    });
                 });
-            });
             if (rule->advance != nullptr)
-                _segments[next].path = ending([this, rule, withLoop, start, end] {
+                _segments[next].path = ending(expr, [this, rule, withLoop, start, end] {
                     return withLoop([&](LoopParts const& loop) {
                         _code.block({}, [&](Label another) {
                             rule->advance(loop, another);
@@ -492,7 +487,7 @@ namespace
                         return Lowered {};
                     });
                 });
-            return ending([this, rule, withLoop, start, end] {
+            return ending(expr, [this, rule, withLoop, start, end] {
                 return withLoop([&](LoopParts const& loop) {
                     auto const evaluated = rule->evaluate != nullptr ? rule->evaluate(loop) : Lowered {};
                     return evaluated.transform([&] {
@@ -525,8 +520,19 @@ namespace
                               expr.kind);
         }
 
+        /// Puts @p piece, which has the source range of @p expr, in front of @p path.
+        Path startingWith(Expr const& expr, WriteCode piece, Path path)
+        {
+            path.pieces.emplace_back([this, &expr, write = std::move(piece)] {
+                auto const scope = _code.within(expr.range);
+                return write();
+            });
+            path.target = std::nullopt;
+            return path;
+        }
+
         /// A path of one piece.
-        static Path ending(WriteCode piece) { return startingWith(std::move(piece), {}); }
+        Path ending(Expr const& expr, WriteCode piece) { return startingWith(expr, std::move(piece), {}); }
 
         // ---- Writing
 

@@ -227,7 +227,7 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     if (fgResult->stopped)
         debugLog()()("child process stopped with signal {}\n", fgResult->exitCode);
     else
-        debugLog()()("child process exited with code {}\n", _exitCode);
+        debugLog()()("child process exited with code {}\n", int { _exitCode });
 
     context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
 }
@@ -275,6 +275,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         _exitCode = EXIT_FAILURE;
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -286,6 +288,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
                                                               : executeEndoScript(*programPath, scriptArgs);
         context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -387,7 +391,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
             }
             else
             {
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
             }
         }
 
@@ -399,7 +403,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         // If any process was stopped, add the whole pipeline to job table
         if (anyStopped)
         {
-            (void) jobTable.addJob(pgid, _currentProcessGroupPids, command);
+            (void) addJob(pgid, _currentProcessGroupPids, command);
             // Mark the job as stopped
             WaitResult stoppedResult { .exitCode = 0, .stopped = true };
             jobTable.updateJobState(_currentProcessGroupPids.front(), stoppedResult);
@@ -423,7 +427,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
             if (waitResult->signaled)
                 debugLog()()("child process {} exited with signal {}\n", processPid, waitResult->signal);
             else
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
         }
 #endif
         _currentProcessGroupPids.clear();
