@@ -1,0 +1,196 @@
+---
+title: Functions
+description: Definitions, parameters, functions as values, placeholders, recursion and calls behind a dot.
+---
+
+# Functions
+
+## Definitions
+
+<!-- tests-strict/docs/functions.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let area (width: f64) (height: f64): f64 = width * height
+
+println (area 2.0 3.5)
+# => 7.0
+
+let greeting () = "hello"
+
+println (greeting ())
+# => hello
+
+let hypotenuseSquared a b =
+    let square x = x * x
+    square a + square b
+
+println (hypotenuseSquared 3 4)
+# => 25
+```
+
+- The parameters stand behind the name, separated by spaces. So do the arguments of a call: `area 2.0 3.5`. An
+  argument that is itself a call needs parentheses: `println (area 2.0 3.5)`.
+- The last expression is the result. There is no `return`.
+- `let f () = …` defines a function without parameters, and `f ()` calls it. In a file, `f` alone is an error, or
+  the function itself where a value is expected.
+- Types can be left out where the body tells them, except for the [exported functions of a
+  module](modules-and-imports.md#modules). An operator whose operands stay open uses `i64`, so `hypotenuseSquared`
+  works on `i64`.
+- A parameter can be a pattern that always fits, as in `let sum (a, b) = a + b`, or `_` if it is not needed.
+- There are no default values for parameters.
+- A function can be defined inside of another one, and uses the names around it. A `let mut` around it is the
+  exception, see [Variables and bindings](variables-and-bindings.md#names-that-change).
+
+A function without an annotation that works for any type can be used with several, see [Type
+parameters](type-system.md#type-parameters).
+
+What a function does outside of itself, and what it demands and promises, stands between its signature and the `=`:
+`uses`, `requires`, `ensures`, `decreases`, in this order. `endo check` reads these clauses, but does not check them
+yet; see [What is checked](index.md#what-is-checked).
+
+## Functions as Values
+
+<!-- tests-strict/docs/function_values.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
+let double (x: bigint) = x * 2
+let addFive = add 5
+
+println (addFive 1)
+# => 6
+
+println (3 |> addFive |> double)
+# => 16
+
+let both = addFive >> double
+
+println (both 3)
+# => 16
+
+println ([1; 2; 3] |> map (fun x -> x * x))
+# => [1; 4; 9]
+
+let isLong (limit: i64) = fun (word: str) -> byte_length word > limit
+
+println (["tree"; "cat"] |> filter (isLong 3))
+# => ["tree"]
+```
+
+- `fun x -> …` is a function without a name. `fun (x: i64) (y: i64) -> …` has two parameters with types.
+- A call with fewer arguments than parameters gives a function that takes the rest. One with too many is an error.
+- `x |> f` is `f x`, and `x |> f a` is `f a x`. So functions take the value that usually comes from a pipe last.
+- `f >> g` is the function that calls `f` first and then `g`. `f << g` calls `g` first.
+- This sample uses `bigint`, since nothing limits what the functions are called with. With `i64` it would do the
+  same, and `endo check` would count more places that need a proof.
+
+A block of code that is passed to a function is written with `fun () ->`:
+
+<!-- endo-no-check -->
+```endo
+uses console, clock
+
+let elapsed = time fun () ->
+    println "working"
+
+println (elapsed >= 0ms)
+# => true
+```
+
+The form `time { … }` of today does not exist any more.
+
+## Placeholders
+
+<!-- tests-strict/docs/placeholders.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+type Person = { name: str; age: i64 }
+
+let people = [{ name = "Alice"; age = 30 }; { name = "Bob"; age = 12 }]
+
+println (people |> filter (_.age >= 18) |> map _.name)
+# => ["Alice"]
+
+let square: f64 -> f64 = _ * _
+
+println (square 3.0)
+# => 9.0
+```
+
+- In `_ + 1`, the `_` stands for the parameter, so it means `fun x -> x + 1`. `_.name` reads a field.
+- Every `_` of one such function is the same parameter: `_ * _` is a square, and not a function with two parameters.
+- The function reaches to the nearest parentheses or argument around the `_`. So `filter (_.age >= 18)` needs
+  parentheses, and `map _.name` does not.
+
+## Recursion
+
+<!-- tests-strict/docs/recursion.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let rec sumTo (n: i64): i64 = if n <= 0 then 0 else n + sumTo (n - 1)
+
+println (sumTo 10)
+# => 55
+
+let rec isEven (n: i64): bool = if n == 0 then true else isOdd (n - 1)
+and isOdd (n: i64): bool = if n == 0 then false else isEven (n - 1)
+
+println (isEven 10)
+# => true
+```
+
+- A function that calls itself needs `let rec`. Without it, `endo check` proposes that.
+- Functions that call each other are joined with `and`.
+- `let rec` is only for functions, not for other values.
+
+It is planned that a recursive function must be shown to end, or say `uses diverge`. Today one that never ends is
+not reported.
+
+## Any Number of Arguments
+
+`...name` as the last parameter takes all further arguments as a list:
+
+<!-- endo-no-check -->
+```endo
+uses console
+
+let joined (separator: str) ...words = join separator words
+
+println (joined ", " "a" "b" "c")
+# => a, b, c
+
+println $"[{joined ", "}]"
+# => []
+```
+
+- A call with only the arguments in front gives an empty list for the rest, and no function.
+- If `...name` is the only parameter, `f ()` calls the function with an empty list.
+- With fewer than the arguments in front, it gives a function, like any other call.
+- A list cannot be spread over the arguments of a function. `...list` exists only in a
+  [command](command-execution.md#arguments).
+
+## Behind a Dot
+
+<!-- tests-strict/docs/dot_calls.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let double (x: i64): i64 = x * 2
+
+let width = 21
+
+println (width.double, " a ".trim, [1; 2; 3].length)
+# => (42, "a", 3)
+```
+
+`x.f` is `f x`, if the type of `x` is known and has no field of that name. It works for functions of the file and
+built-in ones whose first parameter fits. `map` and `filter` take the list last, so they are written with `|>`.
