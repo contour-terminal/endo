@@ -4,10 +4,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
 #include <filesystem>
 #include <initializer_list>
+#include <iterator>
+#include <ranges>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "FormatCommand.hpp"
@@ -22,6 +24,13 @@ namespace
 {
 
 namespace fs = std::filesystem;
+
+/// A formatted line as a file of this system has it.
+#if defined(_WIN32)
+constexpr auto FormattedLine = std::string_view { "let x = 1\r\n" };
+#else
+constexpr auto FormattedLine = std::string_view { "let x = 1\n" };
+#endif
 
 /// Runs `endo format` with these arguments.
 [[nodiscard]] int format(core::platform::FileSystem const& files, std::initializer_list<std::string> args)
@@ -81,7 +90,7 @@ TEST_CASE("FormatCommand: a file is replaced, its permissions and links stay", "
     fs::create_symlink(file, link, withoutLinks);
 
     CHECK(format(native(), { withoutLinks ? file.string() : link.string() }) == 0);
-    CHECK(native().readFile(file).value_or("") == "let x = 1\n");
+    CHECK(native().readFile(file).value_or("") == FormattedLine);
     CHECK(folder.entries() == (withoutLinks ? 1 : 2));
     if (!withoutLinks)
         CHECK(fs::is_symlink(link));
@@ -96,7 +105,7 @@ TEST_CASE("FormatCommand: a write that fails leaves the old file", "[format][com
     auto const folder = TemporaryFolder {};
     auto const file = folder.path / "a.endo";
     auto source = std::string {};
-    for (auto line = 0; line < 4000; ++line)
+    for ([[maybe_unused]] auto const line: std::views::iota(0, 4000))
         source += "let   x = 1\n";
     REQUIRE(native().writeFile(file, source));
 
