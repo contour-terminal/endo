@@ -10,6 +10,8 @@ setup(
     entry_points={
         "pygments.lexers": [
             "endo = pygments_endo.lexer:EndoLexer",
+            "endo-strict = pygments_endo.lexer_strict:EndoStrictLexer",
+            "endo-prompt = pygments_endo.lexer_strict:EndoPromptLexer",
         ],
     },
 )
