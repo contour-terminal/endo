@@ -80,6 +80,9 @@ namespace
     /// The value of `# module-path:` that stands for the folder of the library that comes with endo.
     constexpr auto StandardLibraryPath = std::string_view { "STDLIB" };
 
+    /// That folder, for the strict language.
+    constexpr auto StrictLibraryFolder = std::string_view { "data/strict/stdlib" };
+
     /// The message if a source is accepted that should not be.
     constexpr auto ErrorNotFound = std::string_view { "Expected an error, but the source has none" };
 
@@ -247,6 +250,7 @@ namespace
     {
         fs::path path; ///< Its imports are looked for from here.
         std::string text;
+        std::vector<fs::path> searchPaths; ///< Where they are looked for then.
     };
 
     /// @return The result of a test whose source has no program.
@@ -505,22 +509,33 @@ namespace
             if (!written)
                 return std::unexpected { std::format("cannot write '{}': {}", name, written.error()) };
         }
-        if (test.sourceFiles.empty())
-            return Source { .path = test.auxiliaryFiles.empty() ? test.path
-                                                                : workspace.work / test.path.filename(),
-                            .text = test.wholeSource };
-
-        auto sources = std::vector<std::string> {};
-        for (auto const& name: test.sourceFiles)
+        auto source = Source { .path = test.path, .text = test.wholeSource, .searchPaths = {} };
+        for (auto const& path: test.modulePaths)
+            source.searchPaths.push_back(path == StandardLibraryPath
+                                             ? fs::path { ENDO_SOURCE_DIR } / StrictLibraryFolder
+                                             : fs::path { path });
+        if (!test.sourceFiles.empty())
         {
-            auto source = files.readFile(fs::path { ENDO_SOURCE_DIR } / name);
-            if (!source)
-                return std::unexpected { std::format("cannot read '{}': {}", name, source.error()) };
-            sources.push_back(*std::move(source));
+            auto sources = std::vector<std::string> {};
+            for (auto const& name: test.sourceFiles)
+            {
+                auto text = files.readFile(fs::path { ENDO_SOURCE_DIR } / name);
+                if (!text)
+                    return std::unexpected { std::format("cannot read '{}': {}", name, text.error()) };
+                sources.push_back(*std::move(text));
+            }
+            sources.push_back(test.wholeSource);
+            source.path = fs::path { ENDO_SOURCE_DIR } / test.sourceFiles.front();
+            source.text = joinSources(sources);
         }
-        sources.push_back(test.wholeSource);
-        return Source { .path = fs::path { ENDO_SOURCE_DIR } / test.sourceFiles.front(),
-                        .text = joinSources(sources) };
+        if (!test.auxiliaryFiles.empty())
+        {
+            // An auxiliary file comes before one of the same name beside the source file.
+            if (!test.sourceFiles.empty())
+                source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
+            source.path = workspace.work / source.path.filename();
+        }
+        return source;
     }
 
     /// Checks, compiles and runs a test.
@@ -542,11 +557,8 @@ namespace
         auto source = prepareSource(test, workspace);
         if (!source)
             return failed(source.error());
-        auto searchPaths = std::vector<fs::path> {};
-        for (auto const& path: test.modulePaths)
-            searchPaths.emplace_back(path == StandardLibraryPath ? std::string { ENDO_STDLIB_DIR } : path);
-        auto modules = frontend::FileModuleSource { core::platform::NativeFileSystem::instance(),
-                                                    std::move(searchPaths) };
+        auto modules =
+            frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), source->searchPaths };
         auto program =
             program::compile(source->path, source->text, modules, program::LibraryCompiler::instance());
         if (!program)

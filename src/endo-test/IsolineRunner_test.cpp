@@ -174,6 +174,17 @@ TEST_CASE("IsolineRunner.a_test_can_have_several_files")
     CHECK(joined.outcome == TestOutcome::Pass);
 }
 
+TEST_CASE("IsolineRunner.an_auxiliary_file_comes_first")
+{
+    // `ssh.endo` imports SshHosts, which is also beside it.
+    auto const result = resultOf("# mode: check\n# source-file: tests-strict/completers/ssh.endo\n"
+                                 "# expect: [\"mine\"]\n# aux-file: SshHosts.endo\n"
+                                 "let ssh_hosts (): list<str> = [\"mine\"]\n# main-file:\nuses console\n"
+                                 "println (ssh_complete [] \"\" |> map Completion.text)");
+    CAPTURE(result.failureMessage);
+    CHECK(result.outcome == TestOutcome::Pass);
+}
+
 TEST_CASE("IsolineRunner.warnings_are_compared_if_expected")
 {
     auto const source = std::string {

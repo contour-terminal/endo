@@ -61,7 +61,6 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-test PRIVATE endo-program core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-test PRIVATE
-        ENDO_STDLIB_DIR="${CMAKE_SOURCE_DIR}/data/stdlib"
         ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME test-endo-test COMMAND test-endo-test)
     enable_sanitizers(test-endo-test)
