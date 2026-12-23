@@ -100,7 +100,9 @@ namespace
             }
             else if (auto const* const top = targetOf<TopLevelRef>(name.id);
                      top != nullptr && isOwn(visibility))
+            {
                 _topLevel.emplace_back(top->binding, &name);
+            }
         }
 
         /// @return Whether only this file can use a name of the top level.
