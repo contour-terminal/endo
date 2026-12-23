@@ -5,25 +5,17 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
-#include <iterator>
-#include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <variant>
 
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
-#include <frontend/check/Exhaustiveness.hpp>
-#include <frontend/check/FileKind.hpp>
-#include <frontend/check/ImportGraph.hpp>
-#include <frontend/check/Inference.hpp>
-#include <frontend/check/Lowering.hpp>
-#include <frontend/check/Resolver.hpp>
-#include <frontend/check/Rules.hpp>
-#include <frontend/syntax/Parser.hpp>
+#include <frontend/check/Checker.hpp>
+#include <frontend/check/NotChecked.hpp>
+#include <frontend/check/NotLowered.hpp>
 #include <program/Program.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -33,86 +25,52 @@ namespace endo::program
 namespace
 {
     using frontend::Diagnostic;
-    using frontend::Diagnostics;
     using frontend::Severity;
 
     /// The exit code of a program that Ctrl-C ended.
     constexpr auto CancelledExitCode = 130;
-
-    /// A file with its types and everything that was reported about it.
-    struct CheckedFile
-    {
-        std::string module; ///< Its name in the whole program if it is a module; else empty.
-        frontend::TypedFile file;
-        frontend::ModuleExports imported; ///< What it imports.
-        Diagnostics diagnostics;
-    };
 
     [[nodiscard]] bool isError(Diagnostic const& diagnostic)
     {
         return diagnostic.severity == Severity::Error;
     }
 
-    void append(std::vector<Diagnostic>& all, std::span<Diagnostic const> more)
+    /// @return How a message begins because of its severity. An error is the normal case.
+    [[nodiscard]] constexpr std::string_view severityIn(Severity severity)
     {
-        all.insert(all.end(), more.begin(), more.end());
-    }
-
-    /// Checks a file that is parsed.
-    /// @param module Its name in the whole program if it is a module; else empty.
-    [[nodiscard]] CheckedFile check(std::string module,
-                                    frontend::syntax::File file,
-                                    typedtree::FileKind kind,
-                                    frontend::ModuleExports imported,
-                                    Diagnostics diagnostics)
-    {
-        auto const& catalogue = frontend::Catalogue::builtIn();
-        auto names = frontend::resolve(std::move(file), kind, catalogue, imported, diagnostics);
-        auto typed = frontend::infer(std::move(names), catalogue, imported, diagnostics);
-        frontend::checkExhaustiveness(typed, diagnostics);
-        frontend::checkRules(typed, catalogue, diagnostics);
-        return { .module = std::move(module),
-                 .file = std::move(typed),
-                 .imported = std::move(imported),
-                 .diagnostics = std::move(diagnostics) };
-    }
-
-    /// Parses and checks a file and everything that it imports.
-    /// @return The files in the order in which they run; the file itself is last.
-    [[nodiscard]] std::vector<CheckedFile> checkAll(std::filesystem::path const& path,
-                                                    std::string source,
-                                                    frontend::ModuleSource& modules)
-    {
-        auto name = frontend::pathForMessage(path);
-        auto diagnostics = Diagnostics { name };
-        auto file = frontend::syntax::parse(std::move(source), std::move(name), diagnostics);
-        auto graph = frontend::loadImports(file, path, modules, diagnostics);
-
-        auto checked = std::vector<CheckedFile> {};
-        auto interfaces = std::vector<std::shared_ptr<frontend::ModuleInterface const>> {};
-        auto const exportsOf = [&](frontend::ModuleImports const& imports) {
-            auto exports = frontend::ModuleExports {};
-            for (auto const& [imported, index]: imports)
-                exports.emplace(imported, interfaces.at(index));
-            return exports;
-        };
-        for (auto& module: graph.modules)
+        switch (severity)
         {
-            checked.push_back(check(std::move(module.name),
-                                    std::move(module.file),
-                                    typedtree::FileKind::Module,
-                                    exportsOf(module.imports),
-                                    std::move(module.diagnostics)));
-            auto const& last = checked.back();
-            interfaces.push_back(std::make_shared<frontend::ModuleInterface>(
-                frontend::interfaceOf(last.file, last.module, last.imported)));
+            case Severity::Error: return "";
+            case Severity::Warning: return "warning: ";
+            case Severity::Note: return "note: ";
         }
-        checked.push_back(check(std::move(graph.name),
-                                std::move(file),
-                                frontend::fileKindOf(path),
-                                exportsOf(graph.imports),
-                                std::move(diagnostics)));
-        return checked;
+        std::unreachable();
+    }
+
+    /// @return The files of a program in the order in which they run; the file itself is last.
+    [[nodiscard]] std::vector<frontend::CheckResult> checkAll(std::filesystem::path const& path,
+                                                              std::string source,
+                                                              frontend::ModuleSource& modules)
+    {
+        // A new one for each program: it leaves out modules that it has reported before.
+        auto checker = frontend::Checker { frontend::Catalogue::builtIn(), modules };
+        auto files = checker.check(std::move(source), path);
+        std::ranges::rotate(files, files.begin() + 1);
+        return files;
+    }
+
+    /// @return Why a file without errors has no tree.
+    [[nodiscard]] std::vector<Diagnostic> notSupportedIn(frontend::CheckResult const& file)
+    {
+        auto reasons = std::vector<Diagnostic> {};
+        for (auto const& [range, what]: file.notChecked)
+            if (what.starts_with(frontend::NotLoweredPrefix))
+                reasons.push_back({ .severity = Severity::Error,
+                                    .message = what,
+                                    .file = file.file,
+                                    .range = range,
+                                    .hint = {} });
+        return reasons;
     }
 
     /// The error of the code generator about a file.
@@ -137,35 +95,37 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           frontend::ModuleSource& modules,
                                           LibraryModules& library)
 {
-    auto files = checkAll(path, std::move(source), modules);
+    auto const files = checkAll(path, std::move(source), modules);
     auto reported = std::vector<Diagnostic> {};
     for (auto const& file: files)
-        append(reported, file.diagnostics.all());
+        reported.append_range(file.diagnostics);
     if (std::ranges::any_of(reported, isError))
         return std::unexpected { Rejection { .kind = RejectionKind::Mistake,
                                              .diagnostics = std::move(reported) } };
 
     // Everything that is not supported is reported, not only what the first file uses.
-    auto trees = std::vector<typedtree::Tree> {};
     auto missing = std::vector<Diagnostic> {};
-    for (auto const& [module, file, imported, unused]: files)
+    for (auto const& file: files)
     {
-        auto diagnostics = Diagnostics { file.resolved.file.name };
-        if (auto tree = frontend::lower(file, frontend::Catalogue::builtIn(), imported, diagnostics))
-            trees.push_back(*std::move(tree));
-        else
-            append(missing, diagnostics.all());
+        if (file.tree)
+            continue;
+        auto reasons = notSupportedIn(file);
+        if (reasons.empty())
+            return std::unexpected { rejectionOf(
+                { .message = "the front end gives neither a tree nor a reason", .range = std::nullopt },
+                file.file) };
+        missing.append_range(std::move(reasons));
     }
-    if (trees.size() != files.size())
+    if (!missing.empty())
         return std::unexpected { Rejection { .kind = RejectionKind::NotSupported,
                                              .diagnostics = std::move(missing) } };
 
     auto compiled = std::vector<codegen::CompiledModule> {};
-    for (auto const& [file, tree]: std::views::zip(files, trees))
+    for (auto const& file: files)
     {
-        auto module = codegen::compile(tree, {});
+        auto module = codegen::compile(*file.tree, {});
         if (!module)
-            return std::unexpected { rejectionOf(std::move(module).error(), tree.fileName()) };
+            return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
         // The code generator only knows the name of the file, not the folders in front of it.
         module->name = file.module;
         compiled.push_back(*std::move(module));
@@ -176,8 +136,7 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
             return program;
         })
         .transform_error([&](std::string message) {
-            return rejectionOf({ .message = std::move(message), .range = std::nullopt },
-                               files.back().file.resolved.file.name);
+            return rejectionOf({ .message = std::move(message), .range = std::nullopt }, files.back().file);
         });
 }
 
@@ -218,8 +177,9 @@ std::string toLine(Diagnostic const& diagnostic)
         diagnostic.range.line == 0
             ? diagnostic.file
             : std::format("{}:{}:{}", diagnostic.file, diagnostic.range.line, diagnostic.range.column);
+    auto const severity = severityIn(diagnostic.severity);
     auto const hint = diagnostic.hint.empty() ? std::string {} : std::format(" ({})", diagnostic.hint);
-    return std::format("{}: {}{}", place, diagnostic.message, hint);
+    return std::format("{}: {}{}{}", place, severity, diagnostic.message, hint);
 }
 
 std::expected<runtime::Ending, std::string> run(runtime::Session& session, Program program)

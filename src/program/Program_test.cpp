@@ -142,6 +142,16 @@ TEST_CASE("Program.mistakes_have_their_places")
     CHECK(outcomeOf("42").starts_with("rejected 0\n/w/t.endo:1:1: this value is not used"));
 }
 
+TEST_CASE("Program.a_warning_says_that_it_is_one")
+{
+    auto const program =
+        compiled("let f (b: bool) =\n    match b with\n    | _ -> 1\n    | true -> 2\nprintln (f true)");
+    REQUIRE(program.has_value());
+    REQUIRE(program->warnings.size() == 1);
+    CHECK(program::toLine(program->warnings.front())
+          == "/w/t.endo:4:7: warning: this pattern is never reached (remove it)");
+}
+
 TEST_CASE("Program.mistakes_in_modules_name_their_file")
 {
     CHECK(outcomeOf("import Bad\nprintln Bad.one").starts_with("rejected 0\n/w/Bad.endo:1:16: expected str"));

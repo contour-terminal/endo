@@ -66,7 +66,9 @@ struct Rejection
                                                        LibraryModules& library);
 
 /// @param diagnostic A message.
-/// @return It in one line, as `file:line:column: message`; a hint follows in brackets.
+/// @return It in one line, as `file:line:column: message`, with `warning: ` or `note: ` in front of the
+/// message
+///         if it is one; a hint follows in brackets.
 [[nodiscard]] std::string toLine(frontend::Diagnostic const& diagnostic);
 
 /// Runs the modules of a program, up to the first one that does not complete. Modules of the library that the
