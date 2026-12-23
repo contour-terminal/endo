@@ -157,8 +157,8 @@ These built-ins are new in the catalogue. **(call: all)**
 | 1 | Evaluate all children in the order listed. | as for any expression |
 | 2 | Write out what `print` and `println` have buffered. | |
 | 3 | Expand all patterns, in the order listed. | Nothing starts. `Error` 1 of the first that fails. |
-| 4 | Find all external programs, as `which` does. If a `set` names `PATH`, its value counts. | Nothing starts. `Error` 127 of the last one not found. |
-| 5 | Open the files of all redirects, in the order listed. | Nothing starts. `Error` 126. Files opened before stay as they are, possibly emptied. |
+| 4 | Find all external programs, as `which` does. If a `set` names `PATH`, its value counts. | Nothing starts. `Error` 127 of the last one not found. A file that exists but may not be executed: `Error` 126, except for a `.endo` file, which needs no such permission. |
+| 5 | Look for the code point 0 in arguments, names of programs and values of `set`; then open the files of all redirects, in the order listed. | Nothing starts. `Error` 126. Files opened before stay as they are, possibly emptied. |
 | 6 | Connect the stages and start all of them. They run at the same time. | A stage that cannot start counts as failed with 126. The others run on. |
 | 7 | Wait until every stage has ended. For `capture`, also read the output to its end. | |
 | 8 | Handle Ctrl-C, see [below](#ctrl-c-and-cleanup). | |
@@ -175,7 +175,7 @@ That nothing starts if step 3, 4 or 5 fails is a **(call)**: a pipeline that can
   stages go to the standard error of Endo, also with `capture`.
 - **Variables** are added to the inherited environment of every `program`, and of the program that the built-in command
   `timeout` starts. Other built-in commands do not see them. Endo's own environment does not change.
-- **Arguments** reach a program exactly as they are. One with the code point 0 cannot, which is `Error` 126. **(call)**
+- **Arguments** reach a program exactly as they are. One with the code point 0 cannot, see step 5. **(call)**
 - **Endo scripts.** A `program` whose file name ends with `.endo` runs as `endo file arguments`, in a process of its own.
   **(call: Windows cannot start it
   otherwise, and `cd`, variables and Ctrl-C of the two scripts stay apart; the price is a start of Endo for each)**
@@ -357,13 +357,16 @@ pipeline, whichever ended first.
 | cannot start, or its file cannot be opened | 126 | `cannot open 'out.txt': permission denied` |
 | ends because the next stage stopped reading | not failed | |
 
-**Stopped reading (call).** A stage that is not the last has not failed if
+**Stopped reading (call).** A stage that is not the last, and whose output or errors still go into the pipe, has not failed if
 
 - it is a built-in command whose writing failed because the pipe was closed;
 - on Unix, signal 13 (`SIGPIPE`) ended it, or its exit code is 141, which a shell in between makes of that. The port must
   start programs with the default action for `SIGPIPE`;
 - on Windows, which has no such signal, the next stage ended before it, whatever its exit code. Otherwise `git log | head`
   would fail there. The price: a real failure in the same case goes unnoticed.
+
+A built-in command that cannot write for another reason, such as a full disk, has failed: with its own exit code, or 1 if that
+is 0, and the message `'cat' could not write its output`.
 
 With `print`, a built-in command as the last stage has not failed either if nobody reads the standard output of Endo any
 more, as in `endo x.endo | head`. It stops quietly, as `println` does.
