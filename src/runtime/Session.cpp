@@ -128,6 +128,7 @@ namespace
         KeptFunctions completers;      ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
         int lastExitCode = 0;          ///< See HostServices.
+        std::string spokenError;       ///< See HostServices.
         /// See HostServices. Files stay open from one command of a prompt to the next, but not longer than
         /// the session.
         std::unique_ptr<natives::Library, CloseFiles> library;
@@ -426,6 +427,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .completers = state->hostSide->completers,
         .defined = state->hostSide->defined,
         .lastExitCode = state->hostSide->lastExitCode,
+        .spokenError = state->hostSide->spokenError,
         .properties = options.properties,
         .library = options.library,
         .findCommand = state->hostSide->findCommand,
@@ -654,6 +656,7 @@ std::expected<void, std::string> Session::State::prepare(std::optional<std::chro
     return resetRuntime().transform([this, limit] {
         hostSide->interrupts.startProgram(limit);
         hostSide->complaint.clear();
+        hostSide->spokenError.clear();
         hostSide->defined.clear();
     });
 }
@@ -728,7 +731,9 @@ std::expected<Ending, std::string> Session::State::endingOf(
         }
         case EndingKind::Failed:
             return lastWords().transform([&](std::string message) -> Ending {
-                return Failed { .code = first, .message = std::move(message) };
+                auto const& spoken = hostSide->spokenError;
+                auto const hasSpoken = !spoken.empty() && message.ends_with(spoken);
+                return Failed { .code = first, .message = std::move(message), .hasSpoken = hasSpoken };
             });
         case EndingKind::Exit: return Exited { .code = first };
         case EndingKind::Cancelled:

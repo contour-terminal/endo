@@ -328,22 +328,24 @@ namespace
             results[3] = api::I32 { std::to_underlying(answer) };
             return {};
         };
-        return std::visit(
-            core::Overloaded {
-                [&](std::string const& output) { return finish(0, 0, output); },
-                [&](commands::CommandError const& error) { return finish(1, error.code, error.message); },
-                [&](commands::Stopped const&) {
-                    if (answer != InterruptAnswer::Abandon)
-                        answer = InterruptAnswer::Cancel;
-                    return finish(1, 0, {});
-                },
-                [&](commands::Abandoned const&) {
-                    answer = InterruptAnswer::Abandon;
-                    return finish(1, 0, {});
-                },
-                [&](commands::TooLarge const&) -> Outcome { return outOfMemory(); },
-            },
-            result);
+        return std::visit(core::Overloaded {
+                              [&](std::string const& output) { return finish(0, 0, output); },
+                              [&](commands::CommandError const& error) {
+                                  services.spokenError = error.hasSpoken ? error.message : std::string {};
+                                  return finish(1, error.code, error.message);
+                              },
+                              [&](commands::Stopped const&) {
+                                  if (answer != InterruptAnswer::Abandon)
+                                      answer = InterruptAnswer::Cancel;
+                                  return finish(1, 0, {});
+                              },
+                              [&](commands::Abandoned const&) {
+                                  answer = InterruptAnswer::Abandon;
+                                  return finish(1, 0, {});
+                              },
+                              [&](commands::TooLarge const&) -> Outcome { return outOfMemory(); },
+                          },
+                          result);
     }
 
     /// Computes a built-in function of commands.

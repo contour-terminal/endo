@@ -61,8 +61,9 @@ struct HostServices
     KeptFunctions& completers;      ///< The functions that complete arguments, by command.
     std::vector<uint32_t>& defined; ///< The top-level values that got their value in this run, by number.
     int const& lastExitCode;        ///< `$?`.
-    ShellProperties* properties;    ///< The properties of the shell; null if the session has none.
-    natives::Library* library;      ///< The system; null if the session has none.
+    std::string& spokenError;    ///< The message of the last command that failed, if it has spoken; or empty.
+    ShellProperties* properties; ///< The properties of the shell; null if the session has none.
+    natives::Library* library;   ///< The system; null if the session has none.
     /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
     /// none.
     std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> const& findCommand;

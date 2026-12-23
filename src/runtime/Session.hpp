@@ -58,6 +58,9 @@ struct Failed
 {
     int code;            ///< The exit code.
     std::string message; ///< What a script would have printed, without the line end; can be empty.
+    /// Whether that is only the exit code of a command that ran, which has normally said itself what is
+    /// wrong.
+    bool hasSpoken = false;
     bool operator==(Failed const&) const = default;
 };
 
