@@ -95,6 +95,12 @@ namespace
         return row != rows.end() ? std::optional { row->text } : std::nullopt;
     }
 
+    /// Closes the files that programs left open.
+    struct CloseFiles
+    {
+        void operator()(natives::Library* library) const { library->files.closeAll(); }
+    };
+
     /// The part of a session that host functions refer to, so it never moves.
     struct HostSide
     {
@@ -102,32 +108,13 @@ namespace
         std::string complaint; ///< Why a host function failed; empty if none did.
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
-        RuntimeCalls calls;                  ///< See HostServices.
-        KeptFunctions completers;            ///< See HostServices.
-        natives::Library* library = nullptr; ///< See HostServices.
+        RuntimeCalls calls;       ///< See HostServices.
+        KeptFunctions completers; ///< See HostServices.
+        /// See HostServices. Files stay open from one command of a prompt to the next, but not longer than
+        /// the session.
+        std::unique_ptr<natives::Library, CloseFiles> library;
         std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
         std::optional<commands::Services> commands;
-    };
-
-    /// Tells the library when a program has ended, however it does.
-    class ProgramRun
-    {
-      public:
-        explicit ProgramRun(natives::Library* library) noexcept: _library { library } {}
-
-        ProgramRun(ProgramRun const&) = delete;
-        ProgramRun(ProgramRun&&) = delete;
-        ProgramRun& operator=(ProgramRun const&) = delete;
-        ProgramRun& operator=(ProgramRun&&) = delete;
-
-        ~ProgramRun()
-        {
-            if (_library != nullptr)
-                _library->programEnded();
-        }
-
-      private:
-        natives::Library* _library;
     };
 
     /// What a session keeps of a module, for failure messages and to run commands. There is one for each
@@ -317,7 +304,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                                                           .describeFailure = {},
                                                           .calls = {},
                                                           .completers = {},
-                                                          .library = options.library,
+                                                          .library { options.library },
                                                           .findCommand = {},
                                                           .commands = options.commands }),
         .store = *std::move(store),
@@ -515,7 +502,6 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
 
     if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    auto const programRun = ProgramRun { hostSide->library };
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
@@ -565,7 +551,6 @@ std::expected<Ending, std::string> Session::State::callKept(
     auto const running = Setting { isRunning };
     if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    auto const programRun = ProgramRun { hostSide->library };
 
     auto const scope = api::RootScope { *store };
     try
@@ -638,6 +623,9 @@ std::expected<void, std::string> Session::State::resetRuntime()
 
 std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error)
 {
+    // No cleanup has run, so nobody else closes them.
+    if (hostSide->library)
+        CloseFiles {}(hostSide->library.get());
     if (auto const ready = resetRuntime(); !ready)
         return std::unexpected { ready.error() };
 
@@ -671,11 +659,19 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
     auto const asSession = [](std::unique_ptr<State> state) {
         return Session { std::move(state) };
     };
-    if (options.engine)
-        return State::create(*options.engine, options, host).transform(asSession);
-    return State::create(EngineKind::Compiled, options, host)
-        .or_else([&](std::string const&) { return State::create(EngineKind::Interpreter, options, host); })
-        .transform(asSession);
+    try
+    {
+        if (options.engine)
+            return State::create(*options.engine, options, host).transform(asSession);
+        return State::create(EngineKind::Compiled, options, host)
+            .or_else(
+                [&](std::string const&) { return State::create(EngineKind::Interpreter, options, host); })
+            .transform(asSession);
+    }
+    catch (std::bad_alloc const&)
+    {
+        return std::unexpected { std::string { "out of memory" } };
+    }
 }
 
 std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)

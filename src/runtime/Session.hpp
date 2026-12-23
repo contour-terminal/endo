@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -177,14 +178,21 @@ class Session
                                                                       Arguments const&... arguments)
     {
         auto value = std::optional<Result> {};
-        return callKept(function,
-                        describeArguments(arguments...),
-                        [&](ValueReader const& reader, isoline::api::Value const& returned) {
-                            value.emplace(Crossing<Result>::readGeneric(reader, returned));
-                        })
-            .transform([&](Ending const& ending) {
-                return CallResult<Result> { .ending = ending, .value = std::move(value) };
-            });
+        try
+        {
+            auto const ending = callKept(function,
+                                         describeArguments(arguments...),
+                                         [&](ValueReader const& reader, isoline::api::Value const& returned) {
+                                             value.emplace(Crossing<Result>::readGeneric(reader, returned));
+                                         });
+            if (!ending)
+                return std::unexpected { ending.error() };
+            return CallResult<Result> { .ending = *ending, .value = std::move(value) };
+        }
+        catch (std::bad_alloc const&)
+        {
+            return CallResult<Result> { .ending = Abandoned { .reason = "out of memory" }, .value = {} };
+        }
     }
 
     /// @return How the session runs programs.

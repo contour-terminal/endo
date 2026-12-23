@@ -150,7 +150,10 @@ class TestHost final: public runtime::Host
 /// A program that calls functions of the catalogue.
 struct Program: test::TestTree
 {
-    Program() = default;
+    explicit Program(FileKind kind = FileKind::Script, std::string fileName = "test.endo"):
+        TestTree { kind, std::move(fileName) }
+    {
+    }
 
     std::vector<ExprId> statements;
 
@@ -706,13 +709,43 @@ TEST_CASE("Library.output")
     CHECK(machine.host.errors.contains("A=B"));
 }
 
-TEST_CASE("Library.files_are_closed_when_a_program_ends")
+TEST_CASE("Library.open_files_live_on_in_a_session")
 {
     auto machine = Machine { eachEngine() };
-    auto program = Program {};
-    program.print(program.of("File.open", { program.text("file"), program.text("r") }));
-    CHECK(machine.run(program) == "completed");
-    // The first handle has the number 1.
+    // As `let manual file = File.open "file" "r"` at a prompt, and a completer.
+    auto opening = Program { FileKind::Module, "Opening.endo" };
+    auto const type = opening.typeOf("result<FileHandle, str>");
+    auto const file = opening.value("file", type);
+    auto const nothing = opening.listOf(opening.typeOf("Completion"), {});
+    auto const completer = opening.lambda(
+        { Program::param(0, opening.list(opening.str)), Program::param(1, opening.str) }, nothing);
+    opening.statements = {
+        opening.init(file, opening.of("File.open", { opening.text("file"), opening.text("r") })),
+        opening.of("Completion.register", { opening.text("git"), completer }),
+    };
+    REQUIRE(machine.run(opening) == "completed");
+
+    auto const* const kept = machine.session.completer("git");
+    REQUIRE(kept != nullptr);
+    CHECK(machine.session
+              .call<std::vector<natives::Completion>>(*kept, std::vector<std::string> {}, std::string {})
+              .has_value());
+
+    auto reading = Program {};
+    auto const target = ImportRef { .module = "Opening", .name = "file" };
+    auto const imported = reading.typeOf("result<FileHandle, str>");
+    reading.tree.useModule("Opening");
+    reading.tree.useFunction({ .target = target, .type = imported, .arity = 0, .generics = {}, .marks = {} });
+    reading.printOk(reading.add(ImportExpr { .target = target, .typeArguments = {} }, imported),
+                    [&](ExprId handle) { return reading.of("File.readLine", { handle }); });
+    CHECK(machine.run(reading) == "completed");
+    CHECK(machine.host.output == "Ok Some \"one\"\n");
+
+    // After a trap no cleanup has run, so they are closed. The first file has the number 1.
+    CHECK(machine.system.library.files.readLine(1));
+    auto trapping = Program {};
+    trapping.print(trapping.of("repeat", { trapping.integer("1099511627776"), trapping.text("a") }));
+    REQUIRE(machine.run(trapping) == "out of memory");
     CHECK_FALSE(machine.system.library.files.readLine(1));
 }
 

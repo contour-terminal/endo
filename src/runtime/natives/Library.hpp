@@ -60,9 +60,6 @@ class Library
     Library& operator=(Library&&) = delete;
     ~Library() = default;
 
-    /// To be called whenever a program has ended: closes the files that it left open.
-    void programEnded() { files.closeAll(); }
-
     PathStyle pathStyle;                ///< How paths are written.
     Colors colors;                      ///< Whether to print with colors.
     std::vector<std::string> arguments; ///< `args`.

@@ -14,7 +14,8 @@ namespace endo::runtime::natives
 {
 
 /// Answers a request.
-/// Gets the path that was requested, and returns the body of the answer, or nothing to end the server.
+/// Gets the path that was requested, and returns the body of the answer. Nothing if it failed: then the
+/// answer has the status 500, and the server ends.
 using RequestHandler = std::function<std::optional<std::string>(std::string_view path)>;
 
 /// Serves HTTP on this computer.

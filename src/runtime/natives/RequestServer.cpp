@@ -18,13 +18,24 @@ namespace
     /// How long Ctrl-C can go unnoticed.
     constexpr auto BetweenQuestions = std::chrono::milliseconds { 50 };
 
-    /// Stops @p loop once @p stop says so. Takes pointers, as references would not live as long as the
-    /// coroutine.
-    core::async::Task<void> watch(core::net::EventLoop* loop, StopQuestion const* stop)
+    /// What the server and the coroutine beside it share.
+    struct Serving
     {
-        while (!(*stop)())
-            co_await loop->delay(BetweenQuestions);
-        loop->requestStop();
+        core::net::EventLoop& loop;
+        StopQuestion const& stop;
+        bool hasFailed = false; ///< Whether the handler wants the server to end.
+    };
+
+    /// Stops the loop once it is asked to, or the handler has failed. Takes a pointer, as a reference would
+    /// look as if it lived as long as the coroutine.
+    core::async::Task<void> watch(Serving const* serving)
+    {
+        while (!serving->hasFailed && !serving->stop())
+            co_await serving->loop.delay(BetweenQuestions);
+        // Leaves the last answer time to get out.
+        if (serving->hasFailed)
+            co_await serving->loop.delay(BetweenQuestions);
+        serving->loop.requestStop();
     }
 } // namespace
 
@@ -38,12 +49,14 @@ std::expected<void, std::string> NetRequestServer::serve(uint16_t port,
     if (!listener)
         return std::unexpected { listener.error().toString() };
 
-    loop.spawn(watch(&loop, &stop));
+    auto serving = Serving { .loop = loop, .stop = stop };
+    loop.spawn(watch(&serving));
     auto const answer = [&](core::net::HttpRequest const& request) {
-        auto body = handler(request.path);
-        if (!body)
-            loop.requestStop();
-        return core::net::HttpResponse::ok(std::move(body).value_or(""));
+        auto body = serving.hasFailed ? std::nullopt : handler(request.path);
+        if (body)
+            return core::net::HttpResponse::ok(*std::move(body));
+        serving.hasFailed = true;
+        return core::net::HttpResponse::withStatus(500, "");
     };
     try
     {

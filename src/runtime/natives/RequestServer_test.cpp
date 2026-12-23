@@ -42,6 +42,20 @@ TEST_CASE("natives.RequestServer")
     CHECK(client.get() == "body");
     CHECK(requested == "/a?b");
 
+    // A handler that fails ends the server without a press of Ctrl-C.
+    auto status = std::future<int64_t> {};
+    auto const goOn = [&] {
+        if (!status.valid())
+            status = std::async(std::launch::async, [port] {
+                auto const response =
+                    endo::http::HttpClient {}.get(std::format("http://127.0.0.1:{}/", port));
+                return response ? int64_t { response->statusCode } : int64_t { 0 };
+            });
+        return false;
+    };
+    CHECK(server.serve(port, [](std::string_view) { return std::nullopt; }, goOn));
+    CHECK(status.get() == 500);
+
     auto occupied = endo::http::LocalTcpListener {};
     auto const taken = occupied.start();
     REQUIRE(taken);

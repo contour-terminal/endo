@@ -246,26 +246,34 @@ namespace
                                        std::span<api::Value> results) noexcept -> Outcome {
                     try
                     {
-                        auto call = Call { services, context };
-                        body(services, call, args, results);
-                        return {};
-                    }
-                    catch (ProgramEnded const& ended)
-                    {
-                        return std::unexpected { ended.reason };
+                        try
+                        {
+                            auto call = Call { services, context };
+                            body(services, call, args, results);
+                            return {};
+                        }
+                        catch (ProgramEnded const& ended)
+                        {
+                            return std::unexpected { ended.reason };
+                        }
+                        catch (std::length_error const&)
+                        {
+                            // A text or list with more elements than there can be bytes.
+                            return outOfMemory();
+                        }
+                        catch (std::bad_alloc const&)
+                        {
+                            return outOfMemory();
+                        }
+                        catch (std::exception const& error)
+                        {
+                            return hostFailure(services, name, error.what());
+                        }
                     }
                     catch (std::bad_alloc const&)
                     {
+                        // Even the message found no room.
                         return outOfMemory();
-                    }
-                    catch (std::length_error const&)
-                    {
-                        // A text or list with more elements than there can be bytes.
-                        return outOfMemory();
-                    }
-                    catch (std::exception const& error)
-                    {
-                        return hostFailure(services, name, error.what());
                     }
                 });
         };

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <ranges>
+#include <vector>
+
 #include <runtime/natives/Library.hpp>
+#include <runtime/natives/SystemText.hpp>
 
 namespace endo::runtime::natives
 {
@@ -7,7 +11,8 @@ namespace endo::runtime::natives
 Library::Library(Dependencies const& dependencies):
     pathStyle { dependencies.conventions.pathStyle },
     colors { dependencies.colors },
-    arguments { dependencies.arguments },
+    arguments { dependencies.arguments | std::views::transform(toValidUtf8)
+                | std::ranges::to<std::vector>() },
     random { dependencies.random },
     environment { dependencies.variables, dependencies.files, dependencies.conventions },
     files { { .files = dependencies.files,
