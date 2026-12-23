@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/completion/BuiltinArgumentCompleter.hpp>
+#include <shell/completion/BuiltinSpecs.hpp>
 #include <shell/completion/CommandCompleter.hpp>
-#include <shell/completion/Completer.hpp>
 #include <shell/completion/CompletionAdapter.hpp>
 #include <shell/completion/FileCompleter.hpp>
 #include <shell/completion/HistoryCompleter.hpp>

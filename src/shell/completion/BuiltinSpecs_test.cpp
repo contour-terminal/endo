@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/completion/BuiltinSpecs.hpp>
-#include <shell/completion/Completer.hpp>
 #include <shell/completion/CompletionTestSupport.hpp>
 
 #include <core/platform/testing/InMemoryFileSystem.hpp>

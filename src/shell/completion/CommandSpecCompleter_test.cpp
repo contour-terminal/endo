@@ -923,7 +923,7 @@ endo::CommandSpecCompleter createProcessNameCompleter(endo::ProcessProvider cons
 
 TEST_CASE("CommandSpecCompleter.top_level_dynamic_query_is_exclusive")
 {
-    // Specs generated from InlineCommandDescriptor keep their positionals at the *top level*
+    // Specs made from the tables of commands keep their positionals at the *top level*
     // (no subcommands), which isExclusiveFor() used to ignore -- so FileCompleter mixed local
     // filenames into pgrep/pidof/pkill (and `which`) results. Path-shaped prefixes must still
     // opt out, since those commands accept a path too.

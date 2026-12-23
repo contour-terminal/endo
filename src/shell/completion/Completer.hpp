@@ -29,18 +29,6 @@
 namespace endo
 {
 
-/// @brief Makes the completer for the options, subcommands and arguments of the commands that Endo knows.
-/// @param processProvider Lists running programs; must outlive the result.
-/// @param pathCommands Lists the programs in the search path; must outlive the result.
-/// @param env The environment; must outlive the result.
-/// @param language Whose commands it knows, see createBuiltinSpecs().
-/// @return The completer.
-[[nodiscard]] std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
-    ProcessProvider& processProvider,
-    PathCommandIndex const& pathCommands,
-    core::platform::ProcessEnvironment const& env,
-    commands::Availability language);
-
 /// @brief What the language of the prompt tells the completers of commands.
 struct CommandKnowledge
 {
