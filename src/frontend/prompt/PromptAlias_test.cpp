@@ -58,6 +58,7 @@ class Prompt
                                     Catalogue::builtIn(),
                                     {},
                                     diagnostics,
+                                    PropertyAccess::Full,
                                     &_scope.table());
             auto const imported = _scope.exportsFor(resolved);
             std::ignore = infer(std::move(resolved), Catalogue::builtIn(), imported, diagnostics);
