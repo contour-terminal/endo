@@ -114,6 +114,19 @@ TEST_CASE("PromptEscape: a backslash makes plain text of a character", "[fronten
     CHECK(wordsOf(R"(/opt/my\ app/run a)") == Words { "/opt/my app/run", "a" });
 }
 
+TEST_CASE("PromptEscape: each character with a meaning can lose it", "[frontend][prompt][escape]")
+{
+    for (auto const character: std::string_view { " *?[]{}$\"'#&|;<>()\\`~" })
+    {
+        CAPTURE(character);
+        auto const plain = std::string { character };
+        CHECK(wordsOf("echo a\\" + plain + "b c") == Words { "echo", "a" + plain + "b", "c" });
+        CHECK(wordsOf("echo \\" + plain + " c") == Words { "echo", plain, "c" });
+        CHECK(wordsOf("echo a\\" + plain) == Words { "echo", "a" + plain });
+    }
+    CHECK(wordsOf(R"(echo a\ b\*c)") == Words { "echo", "a b*c" });
+}
+
 TEST_CASE("PromptEscape: what stands beside a backslash keeps its meaning", "[frontend][prompt][escape]")
 {
     CHECK(wordsOf(R"(rm My\ */*.{c,h})") == Words { "rm", "My <*>/<*>.<{c,h}>" });
