@@ -7,12 +7,12 @@
 # expect: /test/dst/sub/b.txt
 # mode: check
 
-uses console, process, fs.read, fs.write
-
 # aux-file: src/a.txt
 alpha
 # aux-file: src/sub/b.txt
 beta
 # main-file:
+uses console, process, fs.read, fs.write
+
 & cp -r /test/src /test/dst
 & find /test/dst | sort

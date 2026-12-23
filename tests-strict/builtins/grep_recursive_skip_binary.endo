@@ -4,11 +4,11 @@
 # expect: /test/dir/b.txt:has a needle
 # mode: check
 
-uses console, process, fs.read
-
 # aux-file: dir/a.txt
 nothing to see here
 # aux-file: dir/b.txt
 has a needle
 # main-file:
+uses console, process, fs.read
+
 & grep -rI --color=never needle /test/dir

@@ -5,13 +5,13 @@
 # expect: /test/bin/cat
 # mode: check
 
-uses console, process, fs.read, env
-
 # aux-file: bin/ls
 #!/bin/sh
 # aux-file: bin/cat
 #!/bin/sh
 # main-file:
+uses console, process, fs.read, env
+
 # Resolve two absolute paths in one call to exercise the variadic overload. Using
 # paths (not bare names) keeps the test deterministic: which resolves a path
 # argument against the injected (in-memory) filesystem rather than the host PATH,

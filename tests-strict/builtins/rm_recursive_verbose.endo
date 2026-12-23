@@ -5,9 +5,9 @@
 # expect: removed '/test/tree'
 # mode: check
 
-uses console, process, fs.read, fs.write
-
 # aux-file: tree/a.txt
 alpha
 # main-file:
+uses console, process, fs.read, fs.write
+
 & rm -rv /test/tree

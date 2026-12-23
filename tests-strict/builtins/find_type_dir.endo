@@ -5,11 +5,11 @@
 # expect: /test/sub
 # mode: check
 
-uses console, process, fs.read
-
 # aux-file: a.txt
 alpha
 # aux-file: sub/b.txt
 beta
 # main-file:
+uses console, process, fs.read
+
 & find /test -type d

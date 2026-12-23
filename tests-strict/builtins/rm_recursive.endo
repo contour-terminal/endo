@@ -4,12 +4,12 @@
 # expect: /test
 # mode: check
 
-uses console, process, fs.read, fs.write
-
 # aux-file: tree/a.txt
 alpha
 # aux-file: tree/sub/b.txt
 beta
 # main-file:
+uses console, process, fs.read, fs.write
+
 & rm -r /test/tree
 & find /test
