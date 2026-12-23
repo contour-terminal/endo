@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Zero-arg variadic function at statement level runs the body
+# expect: hello
+# mode: check
+
+uses console
+
+let greet ...xs = print "hello"
+
+greet ()

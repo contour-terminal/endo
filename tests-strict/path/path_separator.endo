@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Path.separator is a single-character platform directory separator
+# expect: 1
+# mode: check
+
+uses console
+
+println (grapheme_length Path.separator)

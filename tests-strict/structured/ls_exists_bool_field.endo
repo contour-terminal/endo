@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: exists with a boolean-field predicate is true when any row matches
+# expect: true
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> exists (_.isDir))

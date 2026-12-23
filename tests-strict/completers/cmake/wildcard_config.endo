@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: CMake completer: config after wildcard arg
+# expect: Debug
+# expect: Release
+# expect: RelWithDebInfo
+# expect: MinSizeRel
+# expect:
+# source-file: tests-strict/completers/cmake.endo
+# mode: check
+
+uses console
+
+cmake_complete ["x"; "--config"] "" |> each (println _.text)

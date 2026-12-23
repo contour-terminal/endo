@@ -1,0 +1,12 @@
+# description: Access multiple value bindings
+# expect: 5
+# mode: check
+
+uses console
+
+module Constants =
+    let pi = 3
+    let e = 2
+
+
+print (Constants.pi + Constants.e)

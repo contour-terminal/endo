@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String concat number left
+# expect: 42 items
+# mode: check
+
+uses console
+
+let s = $"{42} items"
+
+print s

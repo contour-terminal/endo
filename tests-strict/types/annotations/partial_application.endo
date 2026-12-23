@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: TypeAnnotation partial application
+# expect: 7
+# mode: check
+
+uses console
+
+let add (x: bigint) (y: bigint): bigint = x + y
+
+let add3 = add 3
+
+print (add3 4)

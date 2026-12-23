@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Result dot isError
+# expect: true
+# mode: check
+
+uses console
+
+let x: result<str, i64> = Error 1
+
+print x.isError

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: grapheme_length returns grapheme cluster count
+# expect: 4
+# mode: check
+
+uses console
+
+print (grapheme_length "café")

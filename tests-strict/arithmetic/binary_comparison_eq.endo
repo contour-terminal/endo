@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Binary comparison eq
+# mode: check
+
+uses console
+
+let x = 5 == 5
