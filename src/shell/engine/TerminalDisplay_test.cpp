@@ -12,6 +12,7 @@
 #include <core/platform/testing/TestProcessEnvironment.hpp>
 #include <core/platform/testing/TestWorkingDirectory.hpp>
 #include <core/testing/ScopedTempDir.hpp>
+#include <core/tui/Theme.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -27,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -360,6 +362,49 @@ TEST_CASE("engine.TerminalMessages.sameAsShell")
                                        "let x = \"text\" + 1" };
     CHECK(shown(diagnostic, Source, {}) == formatDiagnostic(message, false) + "\n");
     CHECK(shown(diagnostic, Source, &highlightColors) == formatDiagnostic(message, true) + "\n");
+}
+
+TEST_CASE("engine.TerminalMessages.look")
+{
+    auto diagnostic = frontend::Diagnostic {
+        .severity = frontend::Severity::Warning,
+        .message = "these do not fit",
+        .file = "a.endo",
+        .range = { .line = 2, .column = 9, .endLine = 2, .endColumn = 15 },
+        .hint = "use a text",
+    };
+    constexpr auto Source = std::string_view { "let a = 1\nlet x = \"text\" + 1\n" };
+    CHECK(shown(diagnostic, Source, {})
+          == "warning: these do not fit\n"
+             " --> a.endo:2:9\n"
+             "  |\n"
+             "2 | let x = \"text\" + 1\n"
+             "  |         ~~~~~~\n"
+             "  |\n"
+             "  = hint: use a text\n");
+    CHECK(underlinedIn("let x = \"text\" + 1", 9, 15) == "\"text\"");
+
+    // The colors of the line are those that were asked for, and that of the label tells the weight.
+    auto const firstOnly = [](std::string_view /*line*/) {
+        return std::vector { core::tui::RgbColor { .r = 1, .g = 2, .b = 3 } };
+    };
+    auto const& theme = core::tui::currentTheme().colors;
+    using frontend::Severity;
+    for (auto const& [severity, label, color]: { std::tuple { Severity::Error, "error", theme.error },
+                                                 std::tuple { Severity::Warning, "warning", theme.warning },
+                                                 std::tuple { Severity::Note, "note", theme.info } })
+    {
+        CAPTURE(label);
+        diagnostic.severity = severity;
+        auto const all = shown(diagnostic, Source, firstOnly);
+        CHECK(
+            all.starts_with(std::format("\033[1m\033[38;2;{};{};{}m{}: \033[m\033[1mthese do not fit\033[m\n",
+                                        color.r,
+                                        color.g,
+                                        color.b,
+                                        label)));
+        CHECK(all.contains("\033[38;2;1;2;3ml\033[met x = "));
+    }
 }
 
 TEST_CASE("engine.TerminalMessages.behindTheLine")
