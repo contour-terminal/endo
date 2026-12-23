@@ -5,6 +5,7 @@
 #include <array>
 #include <cassert>
 #include <iterator>
+#include <tuple>
 #include <type_traits>
 
 namespace endo::typedtree
@@ -119,6 +120,24 @@ PatternId Tree::addPattern(Pattern pattern)
 MarkId Tree::addMark(Mark mark)
 {
     return append<MarkId>(_marks, mark);
+}
+
+void Tree::reorderMarks(std::span<MarkId const> order)
+{
+    auto marks = std::vector<Mark> {};
+    auto numbers = std::unordered_map<MarkId, MarkId> {};
+    for (auto const old: order)
+    {
+        auto const isNew = numbers.emplace(old, append<MarkId>(marks, mark(old))).second;
+        assert(isNew);
+        std::ignore = isNew;
+    }
+    for (auto& expr: _exprs)
+    {
+        std::erase_if(expr.marks, [&](MarkId mark) { return !numbers.contains(mark); });
+        std::ranges::transform(expr.marks, expr.marks.begin(), [&](MarkId mark) { return numbers.at(mark); });
+    }
+    _marks = std::move(marks);
 }
 
 BindingId Tree::addBinding(Binding binding)

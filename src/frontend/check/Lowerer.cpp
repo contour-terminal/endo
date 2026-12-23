@@ -6,6 +6,7 @@
 
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <typedtree/Text.hpp>
 #include <typedtree/Validator.hpp>
 
 /// The tree, types and locals.
@@ -63,6 +64,8 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     _tree.setMain({ .statements = std::move(_main),
                     .notChecked = notCheckedIn(_body.frames.front()),
                     .cleanup = std::move(_cleanup) });
+    // A mark is made before the node that has it, and that behind its children.
+    typedtree::numberMarks(_tree);
     return std::move(_tree);
 }
 
