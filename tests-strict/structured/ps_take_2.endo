@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: take first 2 processes, map to pids
+# expect: [1; 42]
+# mock-system: structured
+# mode: check
+
+uses console, env
+
+print (ps () |> take 2 |> map (_.pid))

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <expected>
+#include <format>
+#include <functional>
+#include <ranges>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <codegen/Builtins.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/Modules.hpp>
+#include <program/Library.hpp>
+#include <program/Program.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/Session.hpp>
+#include <typedtree/Tree.hpp>
+
+using namespace endo;
+
+namespace
+{
+
+/// Collects what programs print.
+class TestHost final: public runtime::Host
+{
+  public:
+    platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
+    {
+        (stream == runtime::Stream::Output ? output : errors) += text;
+        return platform::WriteResult::Complete;
+    }
+
+    platform::WriteResult flush() noexcept override { return platform::WriteResult::Complete; }
+
+    [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+
+    std::string output;
+    std::string errors;
+};
+
+/// The modules that the sources below import.
+[[nodiscard]] core::platform::testing::InMemoryFileSystem moduleFiles()
+{
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    files.addDirectory("/w");
+    files.addFile("/w/Good.endo", "let twice (x: i64): i64 = x\n");
+    files.addDirectory("/w/Tools");
+    files.addFile("/w/Tools/Text.endo", "import Names\nlet hello (): str = Names.name + \"!\"\n");
+    files.addFile("/w/Tools/Names.endo", "let name: str = \"Ada\"\n");
+    files.addFile("/w/Bad.endo", "let one: str = 1\n");
+    return files;
+}
+
+/// The library, which counts how often it is asked.
+class CountingLibrary final: public program::LibraryModules
+{
+  public:
+    [[nodiscard]] std::expected<program::LibraryModule, std::string> find(std::string_view name) override
+    {
+        names.emplace_back(name);
+        return program::LibraryCompiler::instance().find(name);
+    }
+
+    std::vector<std::string> names; ///< What it was asked for.
+};
+
+[[nodiscard]] std::expected<program::Program, program::Rejection> compiled(
+    std::string source, program::LibraryModules& library = program::LibraryCompiler::instance())
+{
+    auto const files = moduleFiles();
+    auto modules = frontend::FileModuleSource { files, {} };
+    return program::compile("/w/t.endo", std::move(source), modules, library);
+}
+
+/// @return What a source prints and how it ends, or why it is rejected.
+[[nodiscard]] std::string outcomeOf(std::string source)
+{
+    auto result = compiled(std::move(source));
+    if (!result)
+    {
+        auto text = std::format("rejected {}\n", static_cast<int>(result.error().kind));
+        for (auto const& diagnostic: result.error().diagnostics)
+            text += program::toLine(diagnostic) + "\n";
+        return text;
+    }
+    auto host = TestHost {};
+    auto session = runtime::Session::create({}, host);
+    REQUIRE(session.has_value());
+    auto const ending = program::run(*session, *std::move(result));
+    if (!ending)
+        return "defect: " + ending.error();
+    auto const [code, message] = program::exitOf(*ending, "t.endo");
+    return std::format("{}exit {}{}{}", host.output, code, message.empty() ? "" : " ", message);
+}
+
+[[nodiscard]] program::RejectionKind kindOf(std::string source)
+{
+    auto const result = compiled(std::move(source));
+    REQUIRE_FALSE(result.has_value());
+    CHECK(std::ranges::any_of(result.error().diagnostics, [](frontend::Diagnostic const& each) {
+        return each.severity == frontend::Severity::Error;
+    }));
+    return result.error().kind;
+}
+
+} // namespace
+
+TEST_CASE("Program.a_source_runs")
+{
+    CHECK(outcomeOf("let twice (x: i32) = i64 x * 2\nprintln (twice 21)\nprintln \"end\"")
+          == "42\nend\nexit 0");
+}
+
+TEST_CASE("Program.the_functions_for_commands_can_be_called")
+{
+    CHECK(outcomeOf("println (Command.quote \"a*b\")\nprint (Command.endLine \"c\")") == "a\\*b\nc\nexit 0");
+}
+
+TEST_CASE("Program.a_failed_check_names_its_place")
+{
+    CHECK(outcomeOf("#!/usr/bin/env endo\nlet f (x: i64) = 10 / x\nprintln (f 0)")
+              .starts_with("exit 1 /w/t.endo:2:"));
+}
+
+TEST_CASE("Program.mistakes_have_their_places")
+{
+    // Of the parser, the resolver, the inference, the patterns and the rules.
+    CHECK(outcomeOf("let x =\n").starts_with("rejected 0\n/w/t.endo:"));
+    CHECK(outcomeOf("println nothing").starts_with("rejected 0\n/w/t.endo:1:9: "));
+    CHECK(outcomeOf("let x: str = 1").starts_with("rejected 0\n/w/t.endo:1:14: expected str, got i64"));
+    CHECK(outcomeOf("let f (b: bool) =\n    match b with\n    | true -> 1")
+              .starts_with("rejected 0\n/w/t.endo:2:"));
+    CHECK(outcomeOf("42").starts_with("rejected 0\n/w/t.endo:1:1: this value is not used"));
+}
+
+TEST_CASE("Program.a_warning_says_that_it_is_one")
+{
+    auto const program =
+        compiled("let f (b: bool) =\n    match b with\n    | _ -> 1\n    | true -> 2\nprintln (f true)");
+    REQUIRE(program.has_value());
+    REQUIRE(program->warnings.size() == 1);
+    CHECK(program::toLine(program->warnings.front())
+          == "/w/t.endo:4:7: warning: this pattern is never reached (remove it)");
+}
+
+TEST_CASE("Program.mistakes_in_modules_name_their_file")
+{
+    CHECK(outcomeOf("import Bad\nprintln Bad.one").starts_with("rejected 0\n/w/Bad.endo:1:16: expected str"));
+    CHECK(kindOf("import Missing\nprintln Missing.one") == program::RejectionKind::Mistake);
+}
+
+TEST_CASE("Program.modules_run")
+{
+    CHECK(outcomeOf("import Good\nprintln (Good.twice 1)") == "1\nexit 0");
+    CHECK(outcomeOf("import Tools.Text\nprintln (Tools.Text.hello ())") == "Ada!\nexit 0");
+}
+
+TEST_CASE("Program.functions_of_the_library_run")
+{
+    CHECK(outcomeOf("println (map (fun x -> x + 1) [1; 2])") == "[2; 3]\nexit 0");
+    // As a value, and with a result that is a number.
+    CHECK(outcomeOf("println (map not [true; false])") == "[false; true]\nexit 0");
+    CHECK(outcomeOf("let mode = FileMode.owner (FileMode.fromBits 448)\nprintln (mode + 1)") == "8\nexit 0");
+    // Links Seq.endo, which uses Prelude.endo. Nothing calls it, as the front end does not lower `seq` yet.
+    CHECK(outcomeOf("let two (xs: seq<i64>): list<i64> = Seq.take 2 xs\nprintln 1") == "1\nexit 0");
+}
+
+TEST_CASE("Program.the_library_is_only_used_if_needed")
+{
+    auto library = CountingLibrary {};
+    REQUIRE(compiled("println 1", library).has_value());
+    CHECK(library.names.empty());
+
+    auto first = compiled("println (map not [true])\nprintln (filter not [true])", library);
+    REQUIRE(first.has_value());
+    CHECK(library.names == std::vector<std::string> { "library/Prelude" });
+
+    // A session keeps it for the next program.
+    auto second = compiled("println (not true)", library);
+    REQUIRE(second.has_value());
+    CHECK(first->library == second->library);
+    auto host = TestHost {};
+    auto session = runtime::Session::create({}, host);
+    REQUIRE(session.has_value());
+    auto const firstEnding = program::run(*session, *std::move(first));
+    auto const secondEnding = program::run(*session, *std::move(second));
+    CHECK(firstEnding == runtime::Ending { runtime::Completed {} });
+    CHECK(secondEnding == runtime::Ending { runtime::Completed {} });
+    CHECK(host.output == "[false]\n[]\nfalse\n");
+}
+
+TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
+{
+    auto const trees = frontend::lowerLibrary(frontend::builtInLibrary());
+    REQUIRE(trees.has_value());
+    auto names = std::set<std::string, std::less<>> {};
+    for (auto const& tree: *trees)
+        for (auto const& binding:
+             tree.bindings() | std::views::filter(std::not_fn(&typedtree::Binding::isPrivate)))
+        {
+            auto const name = frontend::libraryNameOf(tree.fileName(), binding.name);
+            CAPTURE(name);
+            names.insert(name);
+            auto const* const builtin = codegen::findBuiltin(name);
+            REQUIRE(builtin != nullptr);
+            // `length` and `append` have faster code elsewhere.
+            if (builtin->home != codegen::BuiltinHome::Library)
+                continue;
+            CHECK(builtin->module == codegen::libraryModuleOf(tree.fileName()));
+            CHECK(builtin->import == binding.name);
+        }
+    for (auto const& builtin: codegen::builtins())
+        CHECK((builtin.home != codegen::BuiltinHome::Library || names.contains(builtin.name)));
+}
+
+TEST_CASE("Program.what_is_not_supported_is_no_mistake")
+{
+    // Once the front end lowers these, others take their place.
+    CHECK(outcomeOf("let f () =\n    (& ls)\nignore (f ())").starts_with("rejected 1\n/w/t.endo:2:"));
+    // Those that only the code generator refuses.
+    CHECK(kindOf("let f (x: i64)\n    requires x > 0\n    = x\nprintln (f 1)")
+          == program::RejectionKind::NotSupported);
+}

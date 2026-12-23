@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A command in the condition of a function
+# expect-error: a command cannot run in a condition
+# mode: check
+
+uses console, process
+
+let deploy (host: str): str
+    requires (& ping -c 1 (host)).isOk
+  = $"deployed to {host}"
+
+println (deploy "example.org")

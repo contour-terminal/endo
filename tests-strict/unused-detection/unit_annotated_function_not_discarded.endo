@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Function annotated with : unit is not flagged as discarded return
+# expect: done
+# mode: check
+
+uses console
+
+let f (): unit = print "done"
+
+f ()

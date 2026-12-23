@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cd is not allowed inside a pipeline
+# expect-error: 'cd' must be the only command of its pipeline
+# mode: check
+
+uses console, process
+
+& cd /tmp | echo done

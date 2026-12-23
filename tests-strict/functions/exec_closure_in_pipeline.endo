@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Closure used in pipeline
+# expect: 15
+# mode: check
+
+uses console
+
+let n: bigint = 10
+
+let add_n: bigint -> bigint = _ + n
+
+print (5 |> add_n)

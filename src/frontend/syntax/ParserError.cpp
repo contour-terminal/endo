@@ -7,8 +7,8 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
-#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <libunicode/utf8.h>
 
@@ -39,11 +39,11 @@ namespace
         ForeignToken { .kind = Token::DollarName,
                        .word = Word::None,
                        .message = "'${}' is not available in files",
-                       .hint = "write {} for a value of this file, or env \"{}\" for the environment" },
+                       .hint = "" },
         ForeignToken { .kind = Token::DollarBraceName,
                        .word = Word::None,
                        .message = "'${{}}' is not available in files",
-                       .hint = "write {} for a value of this file, or env \"{}\" for the environment" },
+                       .hint = "" },
         ForeignToken { .kind = Token::DollarBraceParam,
                        .word = Word::None,
                        .message = "'${…}' is only available at the prompt",
@@ -63,7 +63,7 @@ namespace
         ForeignToken { .kind = Token::DollarDollar,
                        .word = Word::None,
                        .message = "'$$' is only available at the prompt",
-                       .hint = "" },
+                       .hint = "the number of the own process is only available at the prompt" },
         ForeignToken { .kind = Token::DollarRndOpen,
                        .word = Word::None,
                        .message = "'$(…)' is not available in files",
@@ -376,17 +376,25 @@ void Parser::failReservedAs()
 
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
+/// @param hint What to write instead, if more is known about it than its kind.
 /// @return Whether it did.
-bool Parser::failInvalidToken()
+bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 {
     auto const& token = peek();
     if (auto const* const foreign = rowOf(ForeignTokens, token))
     {
-        auto const isSubstitution = at(Token::DollarRndOpen) || at(Token::Backtick);
-        fail(token.range,
-             filled(foreign->message, token.text),
-             isSubstitution ? std::format("write {}", commandInsteadOf(_cursor.restOfLine(token.range), "\n"))
-                            : filled(foreign->hint, token.text));
+        auto advice = hint.value_or(filled(foreign->hint, token.text));
+        if (!hint && (at(Token::DollarRndOpen) || at(Token::Backtick)))
+        {
+            advice = readSubstitution(_cursor.restOfLine(token.range), SubstitutionPlace::Code).expression;
+            advice.insert(0, advice.empty() ? "" : "write ");
+        }
+        else if (!hint && (at(Token::DollarName) || at(Token::DollarBraceName)))
+        {
+            auto const name = shownCode(token.text);
+            advice = originHint(canBeInFile(name) ? name : "", std::format("env \"{}\"", name));
+        }
+        fail(token.range, filled(foreign->message, token.text), std::move(advice));
         return true;
     }
     if (token.kind != Token::Invalid)
@@ -398,16 +406,18 @@ bool Parser::failInvalidToken()
         failUnclosedString({ .line = token.range.line,
                              .column = token.range.column,
                              .endLine = token.range.line,
-                             .endColumn = token.range.column + 1 });
+                             .endColumn = token.range.column + 1 },
+                           hint ? std::string_view { *hint } : UnclosedStringHint);
         return true;
     }
 
     if (first == U'$')
     {
-        fail(
-            token.range,
-            "this '$' has no meaning in files",
-            "write '$' in single quotes for the character; the arguments of a script are in the list 'args'");
+        fail(token.range,
+             "this '$' has no meaning in files",
+             hint.value_or(
+                 "write '$' in single quotes for the character; the arguments of a script are in the "
+                 "list 'args'"));
         return true;
     }
 
@@ -522,9 +532,11 @@ bool Parser::canClauseFollow() const noexcept
 /// current place. It continues with a fresh lexer, since the error may have left the old one inside of a
 /// string.
 /// @param statement The first token of the statement with the error.
-void Parser::recover(uint32_t statement)
+/// @return The names that the skipped text seems to define.
+std::vector<std::string> Parser::recover(uint32_t statement)
 {
     auto const& token = _cursor.current();
+    auto const skipped = token.range;
     auto const isNextStatement = _cursor.isAtLineStart() && token.serial != statement
                                  && std::ranges::contains(_memberColumns, token.layoutColumn);
     auto line = _unclosedLine.value_or(isNextStatement ? token.range.line - 1 : token.range.line);
@@ -537,7 +549,18 @@ void Parser::recover(uint32_t statement)
         line = _cursor.current().range.line;
     } while (!at(Token::EndOfInput)
              && (!peek().startsStatement() || !std::ranges::contains(_memberColumns, peek().layoutColumn)));
+    auto const end = _cursor.current().range.line + (_cursor.current().kind == Token::EndOfInput ? 1 : 0);
+    auto names = namesDefinedIn(_cursor.textUpTo(skipped, end));
     readFirst();
+    return names;
+}
+
+/// Does the same in a list of statements. If names were skipped, an ErrorStmt with them is added.
+void Parser::recoverIn(std::vector<StmtPtr>& statements, uint32_t statement)
+{
+    auto const range = _cursor.current().range;
+    if (auto names = recover(statement); !names.empty())
+        statements.push_back(make<Stmt>(range, ErrorStmt { .names = std::move(names) }));
 }
 
 } // namespace endo::frontend::syntax

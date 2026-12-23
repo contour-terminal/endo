@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GH completer: repo subcommands
+# expect: archive
+# expect: clone
+# expect: create
+# expect: delete
+# expect: deploy-key
+# expect: edit
+# expect: fork
+# expect: list
+# expect: rename
+# expect: set-default
+# expect: sync
+# expect: unarchive
+# expect: view
+# expect:
+# source-file: tests-strict/completers/gh.endo
+# mode: check
+
+uses console
+
+gh_complete ["repo"] "" |> each (println _.text)

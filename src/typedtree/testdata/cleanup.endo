@@ -3,8 +3,9 @@ let use log = (File.open "log.txt" "r")?
 let firstLine (path: str): result<str, str> =
     let use file = (File.open path "r")?
     match File.readLine file with
-    | Some line -> Ok line
-    | None -> Ok ""
+    | Ok (Some line) -> Ok line
+    | Ok None -> Ok ""
+    | Error message -> Error message
 
 let numberOr (text: str) (fallback: i64): i64 =
     try (parseI64 text)? with
@@ -18,8 +19,8 @@ let logged (text: str): i64 =
 let sizeOf (path: str): i64 =
     match File.open path "r" with
     | Ok file -> match File.readLine file with
-                 | Some line -> length [line]
-                 | None -> 0
+                 | Ok (Some line) -> length [line]
+                 | _ -> 0
     | Error _ -> -1
 
 let positive (n: i64): i64

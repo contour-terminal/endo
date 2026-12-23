@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Tuple sum pair
+# expect: 7
+# mode: check
+
+uses console
+
+let sum_pair (t: (bigint, bigint)) =
+    match t with
+    | (a, b) -> a + b
+
+print (sum_pair (3, 4))

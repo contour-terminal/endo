@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A private function of a module
+# expect-error: 'secret' is private in the module 'Vault'
+# mode: check
+
+uses console
+
+module Vault =
+    let private secret = 42
+    let size = 1
+
+println Vault.secret

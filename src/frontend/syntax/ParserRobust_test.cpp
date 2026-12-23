@@ -100,7 +100,9 @@ TEST_CASE("Nesting has a limit", "[frontend][parser]")
     REQUIRE(result.diagnostics.size() == 1);
     CHECK_THAT(result.diagnostics.front().message,
                ContainsSubstring("nested too deeply, split this expression"));
-    REQUIRE(result.file.statements.size() == 2);
+    auto const* const last = std::get_if<Let>(&result.file.statements.back()->node);
+    REQUIRE(last != nullptr);
+    CHECK(std::get<NamePattern>(last->bindings.front().target->node).name == "ok");
     CHECK(isSound(result.file));
 }
 
@@ -130,6 +132,8 @@ TEST_CASE("What is flat has no limit", "[frontend][parser]")
                                       "& a" + repeated(" > b", Many),
                                       "& a " + repeated("b'c'\"d\"", Many),
                                       "& a " + repeated("[*{,", Many),
+                                      "$\"" + repeated("\\u{41}", Many) + "\"",
+                                      "$\"" + repeated("\\\\", Many) + "\"",
                                       "{ " + repeated("a = 1; ", Many) + "}",
                                       "match x with" + repeated("\n| 1 -> 2", Many));
     CHECK_THAT(parsed(source).diagnostics, IsEmpty());
@@ -287,6 +291,9 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "\"$(\n",
                                "$\"{\n",
                                "$\"{\"\n",
+                               "$\"\\u{\n",
+                               "\\u{41}",
+                               "\\d",
                                "'\n",
                                "f (\n",
                                "(* a\n",

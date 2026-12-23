@@ -4,14 +4,18 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <string>
 #include <string_view>
 
+#include <frontend/syntax/TestHint.hpp>
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
 using Catch::Matchers::ContainsSubstring;
+using testing::brokenHints;
 using testing::isSound;
 using testing::outcome;
 using testing::parsed;
@@ -38,6 +42,7 @@ void checkMistake(Mistake const& mistake)
     CHECK_THAT(text, ContainsSubstring(std::string { mistake.message }));
     CHECK(result.diagnostics.size() == 1);
     CHECK(isSound(result.file));
+    CHECK(brokenHints(result).empty());
     if (result.diagnostics.empty())
         return;
     CHECK(result.diagnostics.front().range.line == mistake.line);
@@ -229,7 +234,7 @@ TEST_CASE("Words that a shell would read differently are errors", "[frontend][pa
     constexpr auto Quote = std::string_view { "quotes" };
     checkMistake(GENERATE_COPY(values<Mistake>({
         { "& rm a\\*", 1, 6, Backslash },
-        { "& rm a\\*", 1, 6, Quote },
+        { "& rm a\\n", 1, 6, Quote },
         { "& printf a\\nb", 1, 10, Backslash },
         { "& rm x\\{a,b}", 1, 6, Backslash },
         { "& rm --x=C:\\y", 1, 6, Backslash },
@@ -314,8 +319,434 @@ TEST_CASE("The hint for a variable repeats its value", "[frontend][parser][comma
         { "& A=x\\y b", 1, 3, "write & { A = 'x\\y' } program" },
         { "& A= b", 1, 3, "write & { A = \"\" } program" },
         { "& A=\"x\"y b", 1, 3, "write & { A = … } program" },
-        { "& A=$B c", 1, 3, "write & { A = … } program" },
+        { "& A=$B c", 1, 3, "& { A = $\"{env \"B\" ?| \"default\"}\" } program" },
         { "& A=(b) c", 1, 3, "write & { A = … } program" },
         { "& A=\"x", 1, 3, "write & { A = … } program" },
+    })));
+}
+
+TEST_CASE("A hint can be pasted", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        // A home directory in a variable.
+        { "& GOPATH=~/go go build",
+          1,
+          3,
+          "write & { GOPATH = $\"{env \"HOME\" ?| \"default\"}/go\" } program" },
+        { "& A=~ b", 1, 3, "write & { A = $\"{env \"HOME\" ?| \"default\"}\" } program" },
+        { "& A=a:~/b c", 1, 3, "write & { A = $\"a:{env \"HOME\" ?| \"default\"}/b\" } program" },
+        { "& A=a~b c", 1, 3, "write & { A = \"a~b\" } program" },
+        { "& A=~bob/b c", 1, 3, "write & { A = … } program" },
+        { "& A=$B/c d", 1, 3, "write & { A = $\"{env \"B\" ?| \"default\"}/c\" } program" },
+        // Variables in arguments.
+        { "& rm $HOME", 1, 6, "write (HOME) for a value of this file, or (env \"HOME\" ?| \"default\") for" },
+        { "& a > $B", 1, 7, "(env \"B\" ?| \"default\")" },
+        { "& $EDITOR x", 1, 3, "or $\"{env \"EDITOR\" ?| \"default\"}\" for the environment" },
+        { "& docker run -v $PWD:/b img", 1, 17, "$\"{env \"PWD\" ?| \"default\"}:/b\"" },
+        { "& make DESTDIR=$HOME install", 1, 16, "$\"DESTDIR={env \"HOME\" ?| \"default\"}\"" },
+        { "& a ${B}/$C d", 1, 5, "$\"{env \"B\" ?| \"default\"}/{env \"C\" ?| \"default\"}\"" },
+        { "& a ~/$B", 1, 7, "$\"{env \"HOME\" ?| \"default\"}/{env \"B\" ?| \"default\"}\"" },
+        { "& a \"b c\"$D", 1, 10, "$\"b c{env \"D\" ?| \"default\"}\"" },
+        { "& a $B/*.c", 1, 5, "or $\"{env \"B\" ?| \"default\"}/\"*.c for" },
+        { "[& a $B]", 1, 6, "(env \"B\" ?| \"default\")" },
+        { "let x = $HOME", 1, 9, "write HOME for a value of this file, or env \"HOME\" for" },
+        // Commands in arguments and strings.
+        { "& echo $(date)", 1, 8, "write ((& date)?)" },
+        { "& echo `date`", 1, 8, "write ((& date)?)" },
+        { "& echo a$(date)", 1, 9, "write $\"…{(& date)?}…\"" },
+        { "& echo $(date).log", 1, 8, "write $\"…{(& date)?}…\"" },
+        { "& $(date) a", 1, 3, "write $\"{(& date)?}\"" },
+        { "& echo $(a && b)", 1, 8, "write ((& command)?)" },
+        { "& echo \"$(a && b)\"", 1, 9, "write $\"…{(& command)?}…\"" },
+        { "& echo $\"$(cat {f})\"", 1, 10, "write {(& command)?}, or" },
+        { "& echo \"$(cat {f})\"", 1, 9, "write $\"…{(& cat {f})?}…\", or" },
+        // The error for `${` comes before what stands between the braces is read.
+        { "& a $\"${x:-y}\"", 1, 7, "'${…}' is not available in files" },
+        { "& a $\"b ${x##*/}\"", 1, 9, "'${…}' is not available in files" },
+        { "& a $\"${#x}\"", 1, 7, "'${…}' is not available in files" },
+        { "& a $\"${x,,}\"", 1, 7, "'${…}' is not available in files" },
+        // Words with a backslash.
+        { "& echo a\\ b", 1, 8, "write \"a b\"" },
+        { "& cd My\\ Own\\ Files", 1, 6, "write \"My Own Files\"" },
+        { "& find . -name \\*.txt", 1, 16, "write \"*.txt\"" },
+        { "& find . -exec rm {} \\;", 1, 22, "write \";\"" },
+        { "& find . \\( -name a", 1, 10, "write \"(\"" },
+        { "& gcc -DX=\\\"a\\\" a.c", 1, 7, "write '-DX=\"a\"'" },
+        { "& printf %s\\\\n a", 1, 10, "write '%s\\n'" },
+        { "& echo 'a'\\''b'", 1, 11, "write \"a'b\"" },
+        { "& echo 'a b'\\''c d'", 1, 13, "write \"a b'c d\"" },
+        { "& a > b\\ c", 1, 7, "write \"b c\"" },
+        { "& a\\ b", 1, 3, "write \"a b\"" },
+        { "& a b\\ *", 1, 5, "write \"b \"*" },
+        { "& a b\\", 1, 5, "indent the next line to continue the command" },
+        { "& a \\\n    b", 1, 5, "indent the next line to continue the command" },
+        // Quotes.
+        { "& echo it's", 1, 10, "write \"it's\"" },
+        { "& echo it's done", 1, 10, "write \"it's\"" },
+        { "& sort -t$'\\t' a", 1, 10, "write \"\\t\" instead of $'\\t'" },
+        { "& a $'\\x41'", 1, 5, "" },
+        // Syntax without a counterpart.
+        { "& find . -exec rm {} ;", 1, 22, "write \";\"" },
+        { "& kill -9 $$", 1, 11, "the number of the own process is only available at the prompt" },
+        { "& nohup a &", 1, 11, "files have no jobs in the background" },
+    })));
+}
+
+TEST_CASE("There is no hint without a command to suggest", "[frontend][parser][command]")
+{
+    auto const source = GENERATE(as<std::string> {}, "& a $()", "& a ``", "& A=My\\ Dir b", "let x = $()");
+    auto const result = parsed(source);
+    CAPTURE(shown(result, source));
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint.empty());
+}
+
+TEST_CASE("An empty command in a string is no hint", "[frontend][parser][command]")
+{
+    CHECK_THAT(outcome("& a \"$()\""), ContainsSubstring("fix: write \\$ for a dollar sign"));
+    CHECK_THAT(outcome("& a \"``\""), ContainsSubstring("fix: write \\` for a backtick"));
+    CHECK_THAT(outcome("& a $\"$()\""), ContainsSubstring("fix: write \\$ for a dollar sign"));
+}
+
+namespace
+{
+
+/// A command with a mistake, and all of its hint.
+struct Advice
+{
+    std::string_view source;
+    std::string_view hint;
+};
+
+/// Checks what the hint for the first error is, and that it can be pasted.
+void checkAdvice(Advice const& advice)
+{
+    auto const result = parsed(advice.source);
+    CAPTURE(shown(result, advice.source));
+    REQUIRE(!result.diagnostics.empty());
+    CHECK(result.diagnostics.front().hint == advice.hint);
+    CHECK(brokenHints(result).empty());
+    CHECK(isSound(result.file));
+}
+
+constexpr auto Continued =
+    std::string_view { "leave the '\\' out, and indent the next line to continue the command" };
+constexpr auto QuotePart = std::string_view {
+    "put only the part with the '\\' in single quotes, since '~' and patterns are text there; in a path, '/' "
+    "works on every system"
+};
+
+} // namespace
+
+TEST_CASE("Only the part of a word that needs quotes gets them", "[frontend][parser][command]")
+{
+    // What stands behind the `write` is an argument with the same meaning.
+    auto const [source, word] = GENERATE(table<std::string, std::string>({
+        { "& rm -rf ~/it's", "~/\"it's\"" },
+        { "& cp x ~/My\\ Files", "~/\"My Files\"" },
+        { "& mkdir -p ~/a/My\\ Files/b", "~/a/\"My Files\"/b" },
+        { "& rm My\\ Files/*.txt", "\"My Files\"/*.txt" },
+        { "& rm ~/My\\ Files/*.txt", "~/\"My Files\"/*.txt" },
+        { "& rm ~bob/My\\ Files", "~bob/\"My Files\"" },
+        { "& echo it's*", "\"it's\"*" },
+        { "& ls a\\ b*", "\"a b\"*" },
+        { "& ls a\\ b?c", "\"a b\"?c" },
+        { "& ls \"\"*\\ b", "*\" b\"" },
+        { "& ls a\\ [a-z]", "\"a \"[a-z]" },
+        { "& ls a\\ {b,c}", "\"a \"{b,c}" },
+        { "& ls 'a'\\ 'b'/*", "\"a b\"/*" },
+        { "& ls ~/a//b\\ c", "~/\"a//b c\"" },
+        { "& ls .../b\\ *c", "\"...\"/\"b \"*c" },
+        { "& ls a\\ {1..3}", "\"a \"{1..3}" },
+        { "& ls a\\ {...}", "\"a {...}\"" },
+        { "& ls a\\ {..b}", "\"a {..b}\"" },
+        { "& ls a\\ {b..}", "\"a {b..}\"" },
+        { "& ls a\\ [!b]", "\"a \"[!b]" },
+        { "(& rm a\\ b})", "\"a b}\"" },
+        { "& ls a\\ \\~b*", "\"a ~b\"*" },
+        { "& ls ~\\ x", "\"~ x\"" },
+        { "& ls a\\ {b}", "\"a {b}\"" },
+        { "& ls a\\ {}", "\"a {}\"" },
+        { "& rm a\\ b]", "\"a b]\"" },
+        { "(& rm a\\ b])", "\"a b]\"" },
+        { "[& rm a\\ b]", "\"a b\"" },
+        { "& a --x=~\\ b", "\"--x=~ b\"" },
+        { "& a b\\ \"\\$c \\\"d\"", "'b $c \"d'" },
+    }));
+    if (!source.contains("--x=~"))
+        checkAdvice({ .source = source, .hint = "write " + word });
+    CAPTURE(source, outcome("& x " + word));
+    CHECK(parsed("& x " + word).diagnostics.empty());
+}
+
+TEST_CASE("The hint for a word with a home directory in a value replaces it", "[frontend][parser][command]")
+{
+    checkAdvice(GENERATE(values<Advice>({
+        { "& a X=~/b\\ c", "write $\"X={env \"HOME\" ?| \"default\"}/b c\"" },
+        { "& a X=/b\\ c:~/d", "write $\"X=/b c:{env \"HOME\" ?| \"default\"}/d\"" },
+        { "& a X=~/b\\ *", "write $\"X={env \"HOME\" ?| \"default\"}/b \"*" },
+        { "& a X=~bob/b\\ c", QuotePart },
+        { "& a X+=~/b\\ c", "write $\"X+={env \"HOME\" ?| \"default\"}/b c\"" },
+        { "& a ~b\\ ob/$B/x",
+          "write $\"~b ob/{B}/x\" for a value of this file, or $\"~b ob/{env \"B\" ?| \"default\"}/x\" for "
+          "the environment" },
+    })));
+}
+
+TEST_CASE("The general hint for a backslash never quotes what has a meaning", "[frontend][parser][command]")
+{
+    checkAdvice(GENERATE(values<Advice>({
+        { "& rm ~\\x", QuotePart },
+        { "& rm a\\n*", QuotePart },
+        { "& rm a\\n$B", QuotePart },
+        { "& rm {a\\ b,c}", QuotePart },
+        { "& rm a\\n b*",
+          "put the whole argument in single quotes, as in 'my file'; in a path, '/' works on every system" },
+        { "& rm a\\~\\n",
+          "put the whole argument in single quotes, as in 'my file'; in a path, '/' works on every system" },
+        { "& a\\ b/*", QuotePart },
+        { "& ~bob/a\\ b", QuotePart },
+        { "& rm a\\ \"b\\n\"", QuotePart },
+        { "& rm a\\ \"`b`\"", QuotePart },
+        { "& rm a\\ \"$(b)\"", QuotePart },
+    })));
+}
+
+TEST_CASE("A backslash at the end of a line continues the command", "[frontend][parser][command]")
+{
+    checkAdvice(GENERATE(values<Advice>({
+        { "& a \\", Continued },
+        { "& dir a\\", Continued },
+        { "& a (b) \\", Continued },
+        { "& echo a\\\\", "write 'a\\'" },
+        { "& echo a\\ ", "write \"a \"" },
+        { "& echo \\ ", "write \" \"" },
+        { "& a b\\ c\\", "write \"b c\", and indent the next line to continue the command" },
+        { "& a b\\\\\\", "write 'b\\', and indent the next line to continue the command" },
+    })));
+}
+
+TEST_CASE("A reserved word is only the name of a variable of the environment", "[frontend][parser][command]")
+{
+    auto const name = std::string { GENERATE("type",
+                                             "in",
+                                             "match",
+                                             "then",
+                                             "of",
+                                             "end",
+                                             "true",
+                                             "as",
+                                             "return",
+                                             "fun",
+                                             "let",
+                                             "with",
+                                             "while",
+                                             "_") };
+    auto const value = "env \"" + name + R"(" ?| "default")";
+    CAPTURE(name);
+    // `end` is no word of the language.
+    if (name != "end")
+    {
+        auto const alone = "write (" + value + ") for the environment (passed as one argument)";
+        auto const joined = "write $\"{" + value + "}/b\" for the environment";
+        auto const program = "write $\"{" + value + "}\" for the environment";
+        auto const outside = "write env \"" + name + "\" for the environment";
+        checkAdvice({ .source = "& a $" + name, .hint = alone });
+        checkAdvice({ .source = "& a ${" + name + "}", .hint = alone });
+        checkAdvice({ .source = "& a $" + name + "/b", .hint = joined });
+        checkAdvice({ .source = "& $" + name, .hint = program });
+        checkAdvice({ .source = "let x = $" + name, .hint = outside });
+        CHECK_THAT(outcome("& a \"x$" + name + "\""), ContainsSubstring("use $\"x{" + value + "}\""));
+        CHECK_THAT(outcome("& a $\"x$" + name + "\""), ContainsSubstring("write {" + value + "} for"));
+        CHECK_THAT(outcome("& a $\"x${" + name + "}\""), ContainsSubstring("write {" + value + "} for"));
+    }
+    CHECK(brokenHints(parsed("& a $" + name)).empty());
+    CHECK(brokenHints(parsed("& a $\"x${" + name + "}\"")).empty());
+}
+
+TEST_CASE("One reserved word in a word leaves only the environment", "[frontend][parser][command]")
+{
+    checkAdvice({ .source = "& a $B/$type",
+                  .hint = "write $\"{env \"B\" ?| \"default\"}/{env \"type\" ?| \"default\"}\" for the "
+                          "environment" });
+}
+
+TEST_CASE("The hint for a variable covers the whole word", "[frontend][parser][command]")
+{
+    // The form for a value of the file, and what stands for the environment there.
+    auto const [source, word] = GENERATE(table<std::string, std::string>({
+        { "& rm -rf $DIR\" old\"", "$\"{} old\"" },
+        { "& rm -rf ${DIR}\" old\"/x", "$\"{} old/x\"" },
+        { "& a $DIR' o{l}d'", "$\"{} o{{l}}d\"" },
+        { "& a $DIR\\ old", "$\"{} old\"" },
+        { "& a $DIR\"\"", "$\"{}\"" },
+        { "& a $DIR]", "$\"{}]\"" },
+        { "& a ${DIR}]", "$\"{}]\"" },
+        { "(& a $DIR])", "$\"{}]\"" },
+        { "[& a $DIR/x]", "$\"{}/x\"" },
+        { "$\"{& a $DIR/x}\"", "$\"{}/x\"" },
+        { "{ x = & a $DIR/x }", "$\"{}/x\"" },
+        { "& a \"b c\"$DIR", "$\"b c{}\"" },
+        { "& a \"b 'c\"$DIR\" e\"", "$\"b 'c{} e\"" },
+        { "& a > \"b c\"$DIR/x", "$\"b c{}/x\"" },
+        { "& a b\"c d\"$DIR/*.c", "$\"bc d{}/\"*.c" },
+        { "& a ~bob/$DIR", "~bob/$\"{}\"" },
+        { "& a ~/$DIR/*", "~/$\"{}/\"*" },
+        { "& a $DIR#x", "$\"{}#x\"" },
+        { "& a --p=~/$DIR", "$\"--p=~/{}\"" },
+        { "& $DIR/x", "$\"{}/x\"" },
+        { "& a/$DIR", "$\"a/{}\"" },
+        { "& a/$DIR/*", "$\"…{}…\"" },
+        { "& a b\\ $DIR", "$\"b {}\"" },
+        { "& a b\\ \"$DIR\"", "$\"b {}\"" },
+        // Not known: a pattern in the name of a program, a parenthesis, an end that is missing.
+        { "& $DIR/*", "$\"…{}…\"" },
+        { "& a (x)$DIR", "$\"…{}…\"" },
+        { "& a $DIR(x)", "$\"…{}…\"" },
+        { "& a | (x)$DIR", "$\"…{}…\"" },
+        { "& a $DIR\" old", "$\"…{}…\"" },
+        { "& a $DIR$(x)", "$\"…{}…\"" },
+        { "& a ~bob$DIR", "$\"…{}…\"" },
+        { "& a \"b\nc\"$DIR", "$\"…{}…\"" },
+        { "& a ~+/$DIR", "$\"…{}…\"" },
+    }));
+    auto const with = [&](std::string_view value) {
+        auto result = word;
+        return result.replace(result.find("{}"), 2, value);
+    };
+    auto const hint = "write " + with("{DIR}") + " for a value of this file, or "
+                      + with(R"({env "DIR" ?| "default"})") + " for the environment";
+    if (!source.contains("~+"))
+        checkAdvice({ .source = source, .hint = hint });
+    CHECK(brokenHints(parsed(source)).empty());
+}
+
+TEST_CASE("Only an argument of its own is said to be passed as one", "[frontend][parser][command]")
+{
+    constexpr auto Variable = std::string_view {
+        R"(write (B) for a value of this file, or (env "B" ?| "default") for the environment)"
+    };
+    auto const noted = std::string { Variable } + " (passed as one argument)";
+    checkAdvice({ .source = "& a $B", .hint = noted });
+    checkAdvice({ .source = "[& a ${B}]", .hint = noted });
+    checkAdvice({ .source = "{ x = & a $B }", .hint = noted });
+    checkAdvice({ .source = "$\"{& a $B}\"", .hint = noted });
+    checkAdvice({ .source = "& a > $B", .hint = Variable });
+    checkAdvice({ .source = "& kill $(pgrep x)", .hint = "write ((& pgrep x)?) (passed as one argument)" });
+    checkAdvice({ .source = "& a `b`", .hint = "write ((& b)?) (passed as one argument)" });
+    checkAdvice({ .source = "& a > $(b)", .hint = "write ((& b)?)" });
+    checkAdvice({ .source = "& a 2>$(b)", .hint = "write ((& b)?)" });
+    checkAdvice({ .source = "& a x$(b)", .hint = "write $\"…{(& b)?}…\"" });
+    checkAdvice({ .source = "& a $(b)$(c)", .hint = "write $\"…{(& b)?}…\"" });
+    checkAdvice({ .source = "& a $(b)(c)", .hint = "write $\"…{(& b)?}…\"" });
+}
+
+TEST_CASE("Hints repeat only short parts of the source", "[frontend][parser][command]")
+{
+    constexpr auto Most = std::size_t { 400 };
+    auto const repeated = [](std::string_view text, std::size_t count) {
+        auto result = std::string {};
+        for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
+            result += text;
+        return result;
+    };
+    auto const [start, part, end] = GENERATE(table<std::string, std::string, std::string>({
+        { "& a ", "$B/", "" },
+        { "& a ", "b\\ ", "" },
+        { "& a ", "'b'\\ ", "" },
+        { "& a $'", "\\t", "'" },
+        { "& a ", "b", "'s" },
+        { "& a ", "b", "$B" },
+        { "& a $", "b", "" },
+        { "& a ${", "b", "}" },
+        { "& a ", " ", "$B" },
+        { "& a \"$", "b", "\"" },
+        { "& a $\"$", "b", "\"" },
+        { "& a $\"${", "b", "}\"" },
+        { "let x = $", "b", "" },
+        { "& A=", "$B:~/", " c" },
+        { "& A", "A", "=1 b" },
+        { "& a", "a", "?" },
+        { "& a $(", "b", ")" },
+    }));
+    auto const source = start + repeated(part, 1000) + end;
+    auto const result = parsed(source);
+    CAPTURE(start, part, end);
+    REQUIRE(!result.diagnostics.empty());
+    CHECK(result.diagnostics.front().hint.size() < Most);
+    CHECK(brokenHints(result).empty());
+    // Exactly the limit still fits.
+    CHECK_THAT(outcome("& a " + std::string(58, 'b') + "\\ "), ContainsSubstring("write \"bbb"));
+    CHECK_THAT(outcome("& a " + std::string(59, 'b') + "\\ "), ContainsSubstring("put the whole argument"));
+    CHECK_THAT(outcome("& a $'" + std::string(57, 'b') + "'"), ContainsSubstring("write \"bbb"));
+    CHECK(!outcome("& a $'" + std::string(58, 'b') + "'").contains("write \"bbb"));
+}
+
+TEST_CASE("The hint for a string of a shell shows all of it", "[frontend][parser][command]")
+{
+    checkAdvice(GENERATE(values<Advice>({
+        { "& a $'a\\'b'", "write \"a'b\" instead of $'a\\'b'" },
+        { "& a $'x y'/z", "write \"x y\" instead of $'x y'" },
+        { "& a $'a\\\\'", "write 'a\\' instead of $'a\\\\'" },
+    })));
+    // In a shell, these stand for two characters or for something that is not known here.
+    for (auto const* const source: { "& a $'\\$b'", "& a $'\\`b'", "& a $'\\x41'" })
+        CHECK(!outcome(source).contains("instead of"));
+}
+
+TEST_CASE("A ';' ends the command that 'find' runs only once", "[frontend][parser][command]")
+{
+    constexpr auto Pass = std::string_view { "write \";\" to pass it to the program" };
+    constexpr auto Separate =
+        std::string_view { "write each command on a line of its own, or put it in parentheses" };
+    checkAdvice(GENERATE_COPY(values<Advice>({
+        { "& find . -exec rm {} ; ls", Pass },
+        { "& find . -execdir rm {} ;", Pass },
+        { "& find . -ok rm {} ;", Pass },
+        { "& find . -okdir rm {} ;", Pass },
+        { "& find . -exec rm {} \";\" -exec ls {} ;", Pass },
+        { "& find . -exec a + ;", Pass },
+        { "& find . -exec rm {} + ; ls", Separate },
+        { "& find . -exec rm {} \";\" ; ls", Separate },
+        { "& find . -exec rm {} ';' ; ls", Separate },
+        { "& find . -exec a | b ; ls", Separate },
+        { "& find . -name x ; ls", Separate },
+    })));
+}
+
+TEST_CASE("A '&' at the end of a command is not text", "[frontend][parser][command]")
+{
+    constexpr auto NoJobs = std::string_view { "leave the '&' out; files have no jobs in the background" };
+    constexpr auto Quote = std::string_view { "if it belongs to an argument, put the argument in quotes" };
+    checkAdvice(GENERATE_COPY(values<Advice>({
+        { "& nohup a &", NoJobs },
+        { "& nohup a & # note", NoJobs },
+        { "& nohup a & // note", NoJobs },
+        { "& nohup a & (* note *)", NoJobs },
+        { "(& nohup a &)", NoJobs },
+        { "[& nohup a & ]", NoJobs },
+        { "{ x = & a & }", NoJobs },
+        { "& a & b", Quote },
+        { "& a & ]", Quote },
+        { "& a b&", Quote },
+    })));
+}
+
+TEST_CASE("An apostrophe in a word", "[frontend][parser][command]")
+{
+    constexpr auto Unclosed = std::string_view {
+        "add the closing quote; if this one is meant to close a string, its opening quote is missing"
+    };
+    checkAdvice(GENERATE_COPY(values<Advice>({
+        { "& it's a", "write \"it's\"" },
+        { "[& a it's]", "write \"it's\"" },
+        { "& a > it's", "write \"it's\"" },
+        // There is something else around it, or it is no apostrophe.
+        { "& it's* a", Unclosed },
+        { "& a 'q r''s", Unclosed },
+        { "& a 'b''s", Unclosed },
+        { "& a b'", Unclosed },
+        { "& a 'bc\nd''s", Unclosed },
+        { "& a \"b\"'s", Unclosed },
     })));
 }

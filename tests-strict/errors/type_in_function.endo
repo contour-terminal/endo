@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A type inside a function
+# expect-error: move it to the top level of the file
+# mode: check
+
+uses console
+
+let area (width: f64) =
+    type Square = { side: f64 }
+    width * width
+
+println (area 2.0)

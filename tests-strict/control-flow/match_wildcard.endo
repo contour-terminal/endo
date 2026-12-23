@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Match with wildcard pattern
+# expect: 100
+# expect:
+# mode: check
+
+uses console
+
+let r =
+    match 42 with
+    | _ -> 100
+
+println r

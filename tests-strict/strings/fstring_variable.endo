@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Fstring variable
+# expect: Hello, User
+# mode: check
+
+uses console
+
+let name = "User"
+
+print $"Hello, {name}"

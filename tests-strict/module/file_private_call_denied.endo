@@ -1,0 +1,16 @@
+# description: File module private function cannot be called externally
+# expect-error: private
+# mode: check
+
+# aux-file: Priv.endo
+let private helper (x: bigint): bigint = x + 1
+
+let public_fn (x: bigint): bigint = helper x
+
+# main-file:
+
+uses console
+
+import Priv
+
+print (Priv.helper 5)

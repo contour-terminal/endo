@@ -15,7 +15,7 @@
 
 uses console, fs.read, fs.write, diverge
 
-let path = "/tmp/endo_example_file_io.txt"
+let path = "endo_example_file_io.txt"
 
 # --- Write a file ---
 match File.writeAll path "Hello from Endo!\nLine 2\nLine 3" with
@@ -40,10 +40,11 @@ let rec printLines (file: FileHandle): unit
     uses console, fs.read, diverge
   =
     match File.readLine file with
-    | Some line ->
+    | Ok (Some line) ->
         println line
         printLines file
-    | None -> ()
+    | Ok None -> ()
+    | Error e -> println e
 
 # The file is closed at the end of the arm.
 match File.open path "r" with

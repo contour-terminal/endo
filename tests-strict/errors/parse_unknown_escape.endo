@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A backslash that starts no escape, which the parser rejects
+# expect-parse-error: '\d' is no escape
+# mode: check
+
+uses console
+
+println "one digit: \d"

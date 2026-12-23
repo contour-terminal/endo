@@ -310,6 +310,10 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     auto const isOnNewLine = isOperatorOnNewLine(operatorToken);
     auto const isInBrackets = _layout.surrounding != Surrounding::Statement;
     take();
+    auto const spacing =
+        info.op == BinaryOp::Subtract && operatorToken.hasSpaceBefore && !peek().hasSpaceBefore
+            ? OperatorSpacing::TouchesRight
+            : OperatorSpacing::Plain;
     // The function behind a `|>` at the end of a line may stand in the column of the block.
     if ((info.op == BinaryOp::Pipe || isInBrackets) && continuesConstruct(peek()) && !startsDefinition(peek())
         && !startsClause(peek()))
@@ -334,8 +338,9 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
         _placeholders.stage = PlaceholderBinder::Parentheses;
     if (auto const construct = isOnNewLine ? splitConstruct(*left) : ""; !construct.empty())
         failSplit(construct, operatorRange);
-    return make<Expr>(spanFrom(start),
-                      Binary { .op = *info.op, .left = std::move(left), .right = std::move(right) });
+    return make<Expr>(
+        spanFrom(start),
+        Binary { .op = *info.op, .spacing = spacing, .left = std::move(left), .right = std::move(right) });
 }
 
 /// Reads the rest of `first..last` or `first..step..last` behind the first `..`.

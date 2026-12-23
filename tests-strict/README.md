@@ -5,9 +5,14 @@ A first set of programs in the strict language, most of them converted from `tes
 [design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The language".
 How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
 
-For now, only the test `Corpus_test.cpp` in `src/frontend/syntax/` reads these files: each must parse without a
-message, unless it states an error of the parser. Nothing checks their types or runs them yet. `endo-test` learns
-`# mode: check` later. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
+`endo-test --dir tests-strict` runs them on Isoline, and CTest does so in CI. A program that uses what cannot be compiled
+yet is skipped, and counted by reason at the end; see [the runtime](../docs/internals/runtime.md), section "Tests".
+
+The tests `syntax/Corpus_test.cpp`, `check/Resolver_test.cpp` and `check/Program_test.cpp` in `src/frontend/` read these
+files too, but not those that only endo-test can put together (see `syntax/TestCorpus.hpp`): each must parse, its names
+must refer to something, and its types must fit, also those of the modules that it imports, unless it states an error. A
+new program with a mistake in a name also goes into the list in `Resolver_test.cpp`. Today's `endo` cannot read these
+files, so `endo format` skips the folder in CI.
 
 ## Adding a file
 
@@ -16,10 +21,19 @@ message, unless it states an error of the parser. Nothing checks their types or 
   output: with `# expect-error:` if the checker finds the mistake, so that the program parses, and with
   `# expect-parse-error:` if the parser does. The messages of the checker are those of the
   [plan](../docs/superpowers/plans/2026-12-22-strict-front-end-1-1.md), Tasks 10 to 12.
+- Every error has to be expected. One that only follows from another error, which the front end should not report, is
+  stated with `# expect-follow-on-error:`.
+- Without any expectation, a program must not print anything.
+- A program that cannot be compiled yet is listed in the file `skipped.txt` of its folder; the tests
+  `endo-test-strict-…` fail if one is skipped without that, or runs although it is listed. `endo-test --dir tests-strict
+  --write-skipped` writes the lists anew. Look at the difference before you commit it: a new line can also mean that
+  something broke.
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
-  exceptions. `examples/file_io.endo` writes a file to `/tmp` and deletes it again.
+  exceptions. A test runs in an empty folder of its own, where it can write files.
+- A test that needs a program such as `/bin/echo` has `# only-on: posix`. Windows skips it, without an entry in
+  `skipped.txt`.
 
 ## What changed in the conversion
 
@@ -69,7 +83,11 @@ every feature, and some features appear more than once. Some files combine sever
 - in `lists/`, one file for each of the functions `reduce`, `find`, `exists`, `forall`, `sort`, `sortBy`, `distinct`,
   `reverse`, `take`, `drop`, `zip`, `flatten`, `nth`, `last`, `replicate`, `tail` and `isEmpty`, each with an edge case
   such as an empty list; `lists/list_groupBy_pipeline` has one now too;
-- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`.
+- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`;
+- `lists/list_fold`, `lists/list_fold_pipeline`, `lists/list_sort_nan`, `lists/char_range_edges`, `arithmetic/checked_mod`,
+  `arithmetic/try_bigint` and the folder `stdlib/`: the order of arguments and the edge cases of built-in functions, as
+  `src/runtime/library/` states them. Some differ from what today's `endo` does, for example `File.readLine` and
+  `Json.query`, which return a `result`.
 
 Not converted from these folders:
 

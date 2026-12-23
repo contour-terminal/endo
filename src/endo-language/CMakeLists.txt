@@ -155,6 +155,7 @@ if(ENDO_TESTING)
         builtins/JsonQuery_test.cpp
         builtins/RecordWriter_test.cpp
         builtins/StdlibDescriptors_test.cpp
+        builtins/StrictCatalogue_test.cpp
         module/Module_test.cpp
 
         ide/CompletionCandidates_test.cpp
@@ -167,7 +168,8 @@ if(ENDO_TESTING)
 
         format/SourceFormatter_test.cpp
     )
-    target_link_libraries(test-endo-language endo endo-platform core::testing Catch2::Catch2)
+    # The strict front end only for the test that its catalogue has the functions of today.
+    target_link_libraries(test-endo-language endo endo-frontend endo-platform core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-language PRIVATE
         ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
         ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"

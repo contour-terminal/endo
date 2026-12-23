@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: exit accepts only 0 or 1 argument
+# expect-error: too much
+# skip: the checker accepts 'exit 0 1', since the result of exit has any type, also a function's
+# mode: check
+
+exit 0 1
