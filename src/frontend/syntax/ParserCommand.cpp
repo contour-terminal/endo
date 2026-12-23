@@ -242,7 +242,7 @@ std::vector<EnvBinding> Parser::parseEnvironment()
             fail(field.range,
                  std::format("'{}' is not the name of an environment variable", field.name),
                  "it consists of letters, digits and '_', and does not start with a digit");
-        else if (!field.value)
+        else if (field.form == FieldForm::Bare)
             fail(field.range,
                  std::format("expected '=' and a value after '{}'", field.name),
                  "write & { NAME = value } program");

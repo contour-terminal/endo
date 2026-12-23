@@ -210,12 +210,20 @@ struct ConsPattern
     static constexpr auto Children = std::tuple { &ConsPattern::head, &ConsPattern::tail };
 };
 
+/// How a field is written in braces.
+enum class FieldForm : uint8_t
+{
+    Bare,      ///< `name`, which means `name = name`.
+    WithValue, ///< `name = value`
+};
+
 /// `name = pattern` in the braces of a RecordPattern.
 struct FieldPattern
 {
     SourceRange range;  ///< Where it stands.
     std::string name;   ///< The name of the field.
-    PatternPtr pattern; ///< What its value is matched with; null for a bare `name`, which names the value.
+    FieldForm form;     ///< Whether the pattern was written.
+    PatternPtr pattern; ///< What its value is matched with; for a bare `name` the NamePattern of that name.
 
     static constexpr auto Children = std::tuple { &FieldPattern::pattern };
 };
@@ -359,7 +367,8 @@ struct FieldInit
 {
     SourceRange range; ///< Where it stands.
     std::string name;  ///< The name of the field.
-    ExprPtr value;     ///< Its value; null for a bare `name`, which means the value of that name.
+    FieldForm form;    ///< Whether the value was written.
+    ExprPtr value;     ///< Its value; for a bare `name` the Name with that name.
 
     static constexpr auto Children = std::tuple { &FieldInit::value };
 };
@@ -547,12 +556,20 @@ enum class BinaryOp : uint8_t
     Default,         ///< `?|`
 };
 
+/// How the spaces around an operator are placed.
+enum class OperatorSpacing : uint8_t
+{
+    Plain,        ///< In any other way.
+    TouchesRight, ///< A `-` with a space only in front of it: `ls -la` could be a command.
+};
+
 /// An operator with two operands.
 struct Binary
 {
-    BinaryOp op;   ///< The operator.
-    ExprPtr left;  ///< The left operand.
-    ExprPtr right; ///< The right operand.
+    BinaryOp op;                                      ///< The operator.
+    OperatorSpacing spacing = OperatorSpacing::Plain; ///< How it is written.
+    ExprPtr left;                                     ///< The left operand.
+    ExprPtr right;                                    ///< The right operand.
 
     static constexpr auto Children = std::tuple { &Binary::left, &Binary::right };
 };
@@ -1022,6 +1039,7 @@ struct Assume
 /// Stands where a statement could not be read. The error has been reported.
 struct ErrorStmt
 {
+    std::vector<std::string> names; ///< What it seems to define. It is no error to use these names.
 };
 
 /// A statement.

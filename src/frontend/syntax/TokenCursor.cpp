@@ -694,6 +694,16 @@ std::string_view TokenCursor::restOfLine(SourceRange const& range) const noexcep
     return line;
 }
 
+std::string TokenCursor::textUpTo(SourceRange const& range, uint32_t endLine) const
+{
+    if (range.line >= endLine)
+        return {};
+    auto text = std::string { restOfLine(range) } + '\n';
+    for (auto const index: std::views::iota(range.line, endLine - 1))
+        text.append(textOf(index)).push_back('\n');
+    return text;
+}
+
 std::string_view TokenCursor::wordAround(SourceRange const& range) const noexcept
 {
     constexpr auto Ends = std::string_view { " \t|&;<>()" };

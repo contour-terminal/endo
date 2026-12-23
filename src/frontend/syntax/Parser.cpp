@@ -45,7 +45,7 @@ File Parser::parseFile()
         file.uses = parseEffects();
         endStatement();
         if (_failed)
-            recover(line);
+            recoverIn(file.statements, line);
     }
     while (!at(Token::EndOfInput))
     {
@@ -53,7 +53,7 @@ File Parser::parseFile()
         file.statements.push_back(toStatement(parseItem()));
         endStatement();
         if (_failed)
-            recover(statement);
+            recoverIn(file.statements, statement);
     }
     reportUnclosedComment();
     file.nodeCount = _nodeCount;

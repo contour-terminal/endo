@@ -527,9 +527,11 @@ bool Parser::canClauseFollow() const noexcept
 /// current place. It continues with a fresh lexer, since the error may have left the old one inside of a
 /// string.
 /// @param statement The first token of the statement with the error.
-void Parser::recover(uint32_t statement)
+/// @return The names that the skipped text seems to define.
+std::vector<std::string> Parser::recover(uint32_t statement)
 {
     auto const& token = _cursor.current();
+    auto const skipped = token.range;
     auto const isNextStatement = _cursor.isAtLineStart() && token.serial != statement
                                  && std::ranges::contains(_memberColumns, token.layoutColumn);
     auto line = _unclosedLine.value_or(isNextStatement ? token.range.line - 1 : token.range.line);
@@ -542,7 +544,18 @@ void Parser::recover(uint32_t statement)
         line = _cursor.current().range.line;
     } while (!at(Token::EndOfInput)
              && (!peek().startsStatement() || !std::ranges::contains(_memberColumns, peek().layoutColumn)));
+    auto const end = _cursor.current().range.line + (_cursor.current().kind == Token::EndOfInput ? 1 : 0);
+    auto names = namesDefinedIn(_cursor.textUpTo(skipped, end));
     readFirst();
+    return names;
+}
+
+/// Does the same in a list of statements. If names were skipped, an ErrorStmt with them is added.
+void Parser::recoverIn(std::vector<StmtPtr>& statements, uint32_t statement)
+{
+    auto const range = _cursor.current().range;
+    if (auto names = recover(statement); !names.empty())
+        statements.push_back(make<Stmt>(range, ErrorStmt { .names = std::move(names) }));
 }
 
 } // namespace endo::frontend::syntax

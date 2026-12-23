@@ -13,6 +13,8 @@ add_library(endo-frontend STATIC
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
+    syntax/LostNames.hpp
+    syntax/LostNames.cpp
     syntax/Natives.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp

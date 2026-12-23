@@ -15,6 +15,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
@@ -421,7 +422,8 @@ class Parser
     void expect(Token kind, std::string_view relation, Opening const& opening, std::string_view hint = {});
     void inspectToken();
     void reportUnclosedComment();
-    void recover(uint32_t statement);
+    [[nodiscard]] std::vector<std::string> recover(uint32_t statement);
+    void recoverIn(std::vector<StmtPtr>& statements, uint32_t statement);
     void failClause(ClausePlace place);
     [[nodiscard]] bool failMisplacedClause();
     [[nodiscard]] bool canClauseFollow() const noexcept;
@@ -447,7 +449,10 @@ class Parser
             failTooDeep(range);
             // The nodes below were the last ones made, so their numbers are free again.
             _nodeCount = firstIdBelow(node, _nodeCount);
-            return make<Tree>(range, ErrorNode<Tree> {});
+            if constexpr (std::is_same_v<Tree, Stmt>)
+                return make<Stmt>(range, ErrorStmt { .names = namesDefinedBy(std::move(node)) });
+            else
+                return make<Tree>(range, ErrorNode<Tree> {});
         }
         auto tree = std::make_unique<Tree>(
             Tree { .id = NodeId { _nodeCount }, .range = range, .height = height, .node = std::move(node) });

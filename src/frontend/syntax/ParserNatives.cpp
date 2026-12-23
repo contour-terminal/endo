@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -37,7 +38,7 @@ NativesFile Parser::parseNativesFile()
         parseNativeItem(file);
         endStatement();
         if (_failed)
-            recover(statement);
+            std::ignore = recover(statement);
     }
     reportUnclosedComment();
     return file;

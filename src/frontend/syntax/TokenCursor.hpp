@@ -238,6 +238,11 @@ class TokenCursor
     /// @return The text from its start to the end of the line.
     [[nodiscard]] std::string_view restOfLine(SourceRange const& range) const noexcept;
 
+    /// @param range Where a token stands.
+    /// @param endLine A line below it, counted from 1.
+    /// @return The text from the start of the token up to that line, with `\n` behind each line.
+    [[nodiscard]] std::string textUpTo(SourceRange const& range, uint32_t endLine) const;
+
     /// @param range Where a token of a command stands.
     /// @return The text around its start that has no blanks and nothing that ends a word in a shell.
     [[nodiscard]] std::string_view wordAround(SourceRange const& range) const noexcept;
