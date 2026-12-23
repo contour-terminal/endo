@@ -499,7 +499,7 @@ Endo does not have these forms of other shells, and says what to write:
 - **`endo format`** and formatting in editors may come later than the rest. Until then the command says so
   and ends with exit code 1.
 - **Tables from commands** such as `docker ps` and `git log`, and your own definitions for them. You see the
-  plain output of the command.
+  plain output of the command. `jobs |> …` goes with them: `jobs` lists the jobs as text and has no records.
 - **The debugger**, `endo --dap`.
 - **Compiling to WebAssembly**, `endo -o` and `--wasm-no-tail-call`.
 - **In editors:** at first there are error messages, hover, completion and go to definition. Other functions
