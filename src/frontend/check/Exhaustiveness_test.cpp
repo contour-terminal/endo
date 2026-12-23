@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include <frontend/check/Exhaustiveness.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TestCorpus.hpp>

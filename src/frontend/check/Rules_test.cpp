@@ -14,6 +14,7 @@
 
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/FileKind.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/syntax/Table.hpp>

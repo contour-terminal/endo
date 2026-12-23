@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <format>
 #include <map>
@@ -22,6 +21,7 @@
 
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestHint.hpp>
@@ -968,9 +968,7 @@ TEST_CASE("Resolver: a large module is opened in many places in time", "[fronten
     CAPTURE(place);
     auto const timeFor = [&](std::size_t count) {
         auto const source = "module Big =\n" + repeated("    let n{0} = 1\n", count) + repeated(place, count);
-        auto const start = std::chrono::steady_clock::now();
-        std::ignore = resolved(source);
-        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+        return testing::timeOf([&] { std::ignore = resolved(source); });
     };
     constexpr auto Count = std::size_t { 1'000 };
     auto const once = timeFor(Count);
@@ -983,9 +981,9 @@ TEST_CASE("Resolver: many opened modules have a module of the same name", "[fron
         auto const source =
             repeated("module M{0} =\n    module In =\n        let a{0} = 1\nopen M{0}\n", count)
             + "println In.a0\n";
-        auto const start = std::chrono::steady_clock::now();
-        CHECK_THAT(errorsIn(source), ContainsSubstring("'In' is in more than one opened module"));
-        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+        return testing::timeOf([&] {
+            CHECK_THAT(errorsIn(source), ContainsSubstring("'In' is in more than one opened module"));
+        });
     };
     constexpr auto Count = std::size_t { 3'000 };
     auto const once = timeFor(Count);
@@ -1019,9 +1017,7 @@ TEST_CASE("Resolver: the time is in proportion to the size of the file", "[front
     auto const timeFor = [&](std::size_t count) {
         auto const source =
             std::string { large.start } + repeated(large.part, count) + std::string { large.end };
-        auto const start = std::chrono::steady_clock::now();
-        std::ignore = resolved(source);
-        return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
+        return testing::timeOf([&] { std::ignore = resolved(source); });
     };
     CAPTURE(large.part);
     constexpr auto Count = std::size_t { 5'000 };

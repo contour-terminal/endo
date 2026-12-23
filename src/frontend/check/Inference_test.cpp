@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 

@@ -12,6 +12,7 @@
 #include <string_view>
 #include <tuple>
 
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 
 using namespace endo::frontend;
