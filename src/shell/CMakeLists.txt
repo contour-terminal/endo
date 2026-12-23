@@ -263,9 +263,23 @@ if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
     target_sources(endo-shell PRIVATE
         engine/EngineCommand.hpp engine/EngineCommand.cpp
+        engine/CommandsWithoutShell.hpp
+        engine/ProcessHost.hpp engine/ProcessHost.cpp
         engine/ShellCommandWords.hpp engine/ShellCommandWords.cpp
         engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
-        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
+        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
+        engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
+        interactive/InputLine.hpp interactive/ShellSession.hpp
+        interactive/InteractiveCommand.hpp interactive/InteractiveCommand.cpp
+        interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
+        interactive/InterruptKey.hpp
+        interactive/PromptSession.hpp interactive/PromptSession.cpp
+        interactive/TerminalInputLine.hpp interactive/TerminalInputLine.cpp)
+    if(WIN32)
+        target_sources(endo-shell PRIVATE platform/WindowsInterruptKey.cpp)
+    else()
+        target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
+    endif()
     target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
@@ -332,11 +346,13 @@ if(ENDO_TESTING)
         ui/modules/GitModule_test.cpp
         ui/modules/HostnameModule_test.cpp
         ui/modules/PathModule_test.cpp
+        ui/modules/ShellLevelModule_test.cpp
         ui/Gradient_test.cpp
         builtins/BuiltinCommands_test.cpp
         completion/BuiltinSpecs_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
+        completion/FileCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
         completion/CompleterFunctionRegistry_test.cpp
         completion/ScriptedCompleter_test.cpp
@@ -392,6 +408,30 @@ if(ENDO_TESTING)
         enable_sanitizers(test-endo-display)
         enable_clang_tidy(test-endo-display)
         enable_static_linking(test-endo-display)
+
+        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp)
+        target_link_libraries(test-endo-interactive endo-shell core::testing Catch2::Catch2)
+        add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
+        set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)
+        enable_sanitizers(test-endo-interactive)
+        enable_clang_tidy(test-endo-interactive)
+        enable_static_linking(test-endo-interactive)
+
+        # Lines of the prompt on the engine. A program of its own for the same reason as test-endo-display.
+        add_executable(test-endo-prompt
+            test_main.cpp
+            interactive/PromptCommands_test.cpp
+            interactive/PromptControl_test.cpp
+            interactive/PromptValues_test.cpp
+            interactive/PromptWords_test.cpp
+            interactive/TestPrompt.hpp
+        )
+        target_link_libraries(test-endo-prompt endo-shell endo-engine core::testing Catch2::Catch2)
+        add_test(NAME test-endo-prompt COMMAND test-endo-prompt)
+        set_tests_properties(test-endo-prompt PROPERTIES TIMEOUT 300)
+        enable_sanitizers(test-endo-prompt)
+        enable_clang_tidy(test-endo-prompt)
+        enable_static_linking(test-endo-prompt)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
@@ -475,6 +515,11 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
+        add_test(
+            NAME check-interactive-includes
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-includes.py
+        )
+        set_tests_properties(check-interactive-includes PROPERTIES TIMEOUT 60)
         # Every old test has a twin in the strict language, or a reason why not.
         add_test(
             NAME check-converted-tests
@@ -492,6 +537,14 @@ if(ENDO_TESTING)
                     --endo-path $<TARGET_FILE:endo-bin>
             )
             set_tests_properties(check-hangup-exit PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+            if(ENDO_ISOLINE_SHELL)
+                add_test(
+                    NAME check-interactive-shell
+                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-shell.py
+                        --endo-path $<TARGET_FILE:endo-bin>
+                )
+                set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
         endif()
 
         set_tests_properties(check-doc-snippets PROPERTIES

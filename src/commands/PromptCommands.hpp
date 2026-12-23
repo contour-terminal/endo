@@ -58,6 +58,12 @@ class PromptCommands
 ///         `run`.
 [[nodiscard]] std::span<CommandDescription const> promptCommandTable() noexcept;
 
+struct JobInfo;
+
+/// @param job A job.
+/// @return Its line in the output of `jobs`, without the line end.
+[[nodiscard]] std::string describeJob(JobInfo const& job);
+
 /// @param name The name of a built-in command.
 /// @return Whether runPromptCommand() knows it. Such a command is not in commandTable().
 [[nodiscard]] bool isPromptCommand(std::string_view name) noexcept;

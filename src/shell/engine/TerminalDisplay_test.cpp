@@ -12,6 +12,7 @@
 #include <core/platform/testing/TestProcessEnvironment.hpp>
 #include <core/platform/testing/TestWorkingDirectory.hpp>
 #include <core/testing/ScopedTempDir.hpp>
+#include <core/tui/Theme.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -23,10 +24,13 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -205,6 +209,113 @@ std::string shownByEngine(Output output, std::string const& tree)
     });
 }
 
+/// A value that the prompt shows.
+struct ShownValue
+{
+    std::string_view name;
+    std::string tree;        ///< Shows it.
+    std::string_view plain;  ///< What goes to a file.
+    std::string_view framed; ///< What a terminal shows, without the codes for colors.
+};
+
+std::vector<ShownValue> shownValues()
+{
+    return {
+        { .name = "text",
+          .tree = treeShowing(2, R"((string "a b" 2 @1:1-1:9))"),
+          .plain = "\"a b\"\n",
+          .framed = "\"a b\"\n" },
+        { .name = "number",
+          .tree = treeShowing(0, "(int 42 0 @1:1-1:9)"),
+          .plain = "42\n",
+          .framed = "42\n" },
+        { .name = "bool",
+          .tree = treeShowing(7, "(bool true 7 @1:1-1:9)"),
+          .plain = "true\n",
+          .framed = "true\n" },
+        { .name = "list",
+          .tree = treeShowing(3, "(list 3 @1:1-1:9 (int 1 0 @1:1-1:9) (int 2 0 @1:1-1:9))"),
+          .plain = "[1; 2]\n",
+          .framed = "[1; 2]\n" },
+        { .name = "options",
+          .tree = treeShowing(15, R"((list 15 @1:1-1:9 (case "Some" 14 @1:1-1:9 (int 1 0 @1:1-1:9))))"),
+          .plain = "[Some 1]\n",
+          .framed = "[Some 1]\n" },
+        { .name = "tuples",
+          .tree = treeShowing(13, R"((list 13 @1:1-1:9
+            (tuple 12 @1:1-1:9 (int 1 0 @1:1-1:9) (string "a" 2 @1:1-1:9))
+            (tuple 12 @1:1-1:9 (int 22 0 @1:1-1:9) (string "b" 2 @1:1-1:9))))"),
+          .plain = " 1  2\n"
+                   " 1  a\n"
+                   "22  b\n",
+          .framed = "╭────┬───╮\n"
+                    "│  1 │ 2 │\n"
+                    "├────┼───┤\n"
+                    "│  1 │ a │\n"
+                    "│ 22 │ b │\n"
+                    "╰────┴───╯\n" },
+        { .name = "records",
+          .tree = treeShowing(11, R"((list 11 @1:1-1:9
+            (record ("name" "ratio" "good") 10 @1:1-1:9
+              (string "A" 2 @1:1-1:9) (float 0.25 6 @1:1-1:9) (bool true 7 @1:1-1:9))
+            (record ("name" "ratio" "good") 10 @1:1-1:9
+              (string "B\u{e4}r" 2 @1:1-1:9) (float 1000.0 6 @1:1-1:9) (bool false 7 @1:1-1:9))))"),
+          .plain = "name   ratio  good \n"
+                   "A        0.2  true \n"
+                   "B\u00e4r   1000.0  false\n",
+          .framed = "╭──────┬────────┬───────╮\n"
+                    "│ name │  ratio │ good  │\n"
+                    "├──────┼────────┼───────┤\n"
+                    "│ A    │    0.2 │ true  │\n"
+                    "│ B\u00e4r  │ 1000.0 │ false │\n"
+                    "╰──────┴────────┴───────╯\n" },
+    };
+}
+
+/// A tree that shows rendered Markdown.
+std::string treeShowingTitle()
+{
+    return treeShowing(8, R"((callDirect (builtin "markdown") 8 @1:1-1:9 (typeArgs)
+            (string "# Title" 2 @1:1-1:9)))");
+}
+
+/// A tree that shows the files of a folder.
+std::string treeListing(std::string const& folder)
+{
+    return treeShowing(17,
+                       std::format(R"((match 1 @1:1-1:9
+            (callDirect (builtin "ls") 18 @1:1-1:9 (typeArgs) (string "{}" 2 @1:1-1:9))
+            (arm (case "Ok" 18 @1:1-1:9 (bind 0 "files" 17 @1:1-1:9))
+              (callDirect (builtin "Prompt.show") 1 @1:1-1:9 (typeArgs 17) (local 0 17 @1:1-1:9)))
+            (arm (case "Error" 18 @1:1-1:9 (bind 1 "why" 2 @1:1-1:9))
+              (callDirect (builtin "Prompt.show") 1 @1:1-1:9 (typeArgs 2) (local 1 2 @1:1-1:9)))))",
+                                   folder));
+}
+
+/// A folder with a hidden file, another one and a folder.
+class Listing
+{
+  public:
+    Listing()
+    {
+        std::filesystem::create_directory(_directory / "folder");
+        std::ofstream { _directory / "file.txt" } << "text";
+        std::ofstream { _directory / ".hidden" } << std::string(2000, 'x');
+    }
+
+    [[nodiscard]] std::string folder() const { return _directory.path().generic_string(); }
+
+  private:
+    core::testing::ScopedTempDir _directory { "endo_listing" };
+};
+
+/// @return A text without the codes for colors and links, and with line feeds only.
+std::string withoutCodes(std::string const& text)
+{
+    static auto const codes = std::regex { "\033\\[[0-9;:]*m|\033\\]8;[^\033]*\033\\\\|\r" };
+    return std::regex_replace(text, codes, "");
+}
+
 /// Keeps what is written.
 class NotingHost final: public runtime::Host
 {
@@ -258,72 +369,73 @@ std::string underlinedIn(std::string_view line, std::uint32_t column, std::uint3
 
 } // namespace
 
+TEST_CASE("engine.TerminalDisplay.look")
+{
+    for (auto const& row: shownValues())
+    {
+        INFO(row.name);
+        CHECK(shownByEngine(Output::File, row.tree) == row.plain);
+        CHECK(withoutCodes(shownByEngine(Output::Terminal, row.tree)) == row.framed);
+    }
+    // Borders are dim, names of columns are bold.
+    CHECK(shownByEngine(Output::Terminal, shownValues().back().tree)
+              .contains("\033[2m│\033[0m \033[1mname\033[0m \033[2m│\033[0m"));
+
+    auto const inTerminal = shownByEngine(Output::Terminal, treeShowingTitle());
+    CHECK(withoutCodes(inTerminal) == "Title\n");
+    CHECK(inTerminal.starts_with("\033[1m"));
+}
+
+TEST_CASE("engine.TerminalDisplay.files")
+{
+    auto const listing = Listing {};
+    // Size, rights and time are as they are; the runtime tests them.
+    auto const plain = shownByEngine(Output::File, treeListing(listing.folder()));
+    INFO(plain);
+    CHECK(plain.starts_with("name        size  mode "));
+    CHECK(plain.contains("\n.hidden   1.9 KB  "));
+    CHECK(plain.contains("\nfile.txt    4 B   "));
+    CHECK(plain.contains("\nfolder/ "));
+    CHECK_FALSE(plain.contains('\033'));
+
+    auto const framed = shownByEngine(Output::Terminal, treeListing(listing.folder()));
+    INFO(framed);
+    CHECK(framed.contains("/file.txt\033\\"));
+    auto const text = withoutCodes(framed);
+    CHECK(text.contains("\n│ \uF0F6 file.txt │   4 B  │ "));
+    CHECK(text.contains(" folder/  │"));
+}
+
 TEST_CASE("engine.TerminalDisplay.sameAsShell")
 {
-    auto const listing = core::testing::ScopedTempDir { "endo_listing" };
-    std::filesystem::create_directory(listing / "folder");
-    std::ofstream { listing / "file.txt" } << "text";
-    std::ofstream { listing / ".hidden" } << std::string(2000, 'x');
-
-    /// A value that both show.
-    struct Row
-    {
-        std::string_view name;
-        std::string lines; ///< For today's shell.
-        std::string tree;  ///< For the engine.
-    };
-
-    auto const folder = listing.path().generic_string();
-    auto const rows = std::vector<Row> {
-        { .name = "text",
-          .lines = "let s = \"a b\"\ns\n",
-          .tree = treeShowing(2, R"((string "a b" 2 @1:1-1:9))") },
-        { .name = "number", .lines = "42\n", .tree = treeShowing(0, "(int 42 0 @1:1-1:9)") },
-        { .name = "bool", .lines = "let b = true\nb\n", .tree = treeShowing(7, "(bool true 7 @1:1-1:9)") },
-        { .name = "list",
-          .lines = "[1; 2]\n",
-          .tree = treeShowing(3, "(list 3 @1:1-1:9 (int 1 0 @1:1-1:9) (int 2 0 @1:1-1:9))") },
-        { .name = "options",
-          .lines = "[Some 1]\n",
-          .tree = treeShowing(15, R"((list 15 @1:1-1:9 (case "Some" 14 @1:1-1:9 (int 1 0 @1:1-1:9))))") },
-        { .name = "tuples",
-          .lines = "[(1, \"a\"); (22, \"b\")]\n",
-          .tree = treeShowing(13, R"((list 13 @1:1-1:9
-            (tuple 12 @1:1-1:9 (int 1 0 @1:1-1:9) (string "a" 2 @1:1-1:9))
-            (tuple 12 @1:1-1:9 (int 22 0 @1:1-1:9) (string "b" 2 @1:1-1:9))))") },
-        { .name = "records",
-          .lines = "type Row = { name: string; ratio: float; good: bool }\n"
-                   "[{ name = \"A\"; ratio = 0.25; good = true }; { name = \"B\u00e4r\"; ratio = 1000.0; "
-                   "good = false "
-                   "}]\n",
-          .tree = treeShowing(11, R"((list 11 @1:1-1:9
-            (record ("name" "ratio" "good") 10 @1:1-1:9
-              (string "A" 2 @1:1-1:9) (float 0.25 6 @1:1-1:9) (bool true 7 @1:1-1:9))
-            (record ("name" "ratio" "good") 10 @1:1-1:9
-              (string "B\u{e4}r" 2 @1:1-1:9) (float 1000.0 6 @1:1-1:9) (bool false 7 @1:1-1:9))))") },
-        { .name = "files",
-          .lines = std::format("ls {}\n", folder),
-          .tree = treeShowing(17,
-                              std::format(R"((match 1 @1:1-1:9
-            (callDirect (builtin "ls") 18 @1:1-1:9 (typeArgs) (string "{}" 2 @1:1-1:9))
-            (arm (case "Ok" 18 @1:1-1:9 (bind 0 "files" 17 @1:1-1:9))
-              (callDirect (builtin "Prompt.show") 1 @1:1-1:9 (typeArgs 17) (local 0 17 @1:1-1:9)))
-            (arm (case "Error" 18 @1:1-1:9 (bind 1 "why" 2 @1:1-1:9))
-              (callDirect (builtin "Prompt.show") 1 @1:1-1:9 (typeArgs 2) (local 1 2 @1:1-1:9)))))",
-                                          folder)) },
+    auto const listing = Listing {};
+    /// What today's shell shows these values for.
+    auto const lines = std::map<std::string_view, std::string> {
+        { "text", "let s = \"a b\"\ns\n" },
+        { "number", "42\n" },
+        { "bool", "let b = true\nb\n" },
+        { "list", "[1; 2]\n" },
+        { "options", "[Some 1]\n" },
+        { "tuples", "[(1, \"a\"); (22, \"b\")]\n" },
+        { "records",
+          "type Row = { name: string; ratio: float; good: bool }\n"
+          "[{ name = \"A\"; ratio = 0.25; good = true }; { name = \"B\u00e4r\"; ratio = 1000.0; "
+          "good = false "
+          "}]\n" },
     };
     for (auto const output: { Output::Terminal, Output::File })
-        for (auto const& row: rows)
+    {
+        for (auto const& row: shownValues())
         {
             INFO((output == Output::Terminal ? "terminal: " : "file: ") << row.name);
-            auto const shown = shownByEngine(output, row.tree);
-            CHECK_FALSE(shown.empty());
-            CHECK(shown == shownByShell(output, row.lines));
+            CHECK(shownByEngine(output, row.tree) == shownByShell(output, lines.at(row.name)));
         }
+        CHECK(shownByEngine(output, treeListing(listing.folder()))
+              == shownByShell(output, std::format("ls {}\n", listing.folder())));
+    }
 
     // Rendered Markdown always goes to the standard output of the process.
-    CHECK(shownByEngine(Output::File, treeShowing(8, R"((callDirect (builtin "markdown") 8 @1:1-1:9 (typeArgs)
-            (string "# Title" 2 @1:1-1:9)))"))
+    CHECK(shownByEngine(Output::File, treeShowingTitle())
           == shownByShell(Output::File, "let m = markdown \"# Title\"\nm\n"));
 }
 
@@ -360,6 +472,49 @@ TEST_CASE("engine.TerminalMessages.sameAsShell")
                                        "let x = \"text\" + 1" };
     CHECK(shown(diagnostic, Source, {}) == formatDiagnostic(message, false) + "\n");
     CHECK(shown(diagnostic, Source, &highlightColors) == formatDiagnostic(message, true) + "\n");
+}
+
+TEST_CASE("engine.TerminalMessages.look")
+{
+    auto diagnostic = frontend::Diagnostic {
+        .severity = frontend::Severity::Warning,
+        .message = "these do not fit",
+        .file = "a.endo",
+        .range = { .line = 2, .column = 9, .endLine = 2, .endColumn = 15 },
+        .hint = "use a text",
+    };
+    constexpr auto Source = std::string_view { "let a = 1\nlet x = \"text\" + 1\n" };
+    CHECK(shown(diagnostic, Source, {})
+          == "warning: these do not fit\n"
+             " --> a.endo:2:9\n"
+             "  |\n"
+             "2 | let x = \"text\" + 1\n"
+             "  |         ~~~~~~\n"
+             "  |\n"
+             "  = hint: use a text\n");
+    CHECK(underlinedIn("let x = \"text\" + 1", 9, 15) == "\"text\"");
+
+    // The colors of the line are those that were asked for, and that of the label tells the weight.
+    auto const firstOnly = [](std::string_view /*line*/) {
+        return std::vector { core::tui::RgbColor { .r = 1, .g = 2, .b = 3 } };
+    };
+    auto const& theme = core::tui::currentTheme().colors;
+    using frontend::Severity;
+    for (auto const& [severity, label, color]: { std::tuple { Severity::Error, "error", theme.error },
+                                                 std::tuple { Severity::Warning, "warning", theme.warning },
+                                                 std::tuple { Severity::Note, "note", theme.info } })
+    {
+        CAPTURE(label);
+        diagnostic.severity = severity;
+        auto const all = shown(diagnostic, Source, firstOnly);
+        CHECK(
+            all.starts_with(std::format("\033[1m\033[38;2;{};{};{}m{}: \033[m\033[1mthese do not fit\033[m\n",
+                                        color.r,
+                                        color.g,
+                                        color.b,
+                                        label)));
+        CHECK(all.contains("\033[38;2;1;2;3ml\033[met x = "));
+    }
 }
 
 TEST_CASE("engine.TerminalMessages.behindTheLine")

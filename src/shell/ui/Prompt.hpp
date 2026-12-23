@@ -17,6 +17,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace endo
 {
@@ -123,6 +124,10 @@ class Prompt
     /// work (e.g. report completed jobs) without the prompt knowing about it.
     /// @param callback The idle callback, or an empty function to clear it.
     void setOnIdle(std::function<void()> callback);
+
+    /// @brief Sets what is asked on each idle wake during read(), after the callback of setOnIdle().
+    /// @param source Returns lines to show above the prompt, without their ends; empty for none.
+    void setNewsSource(std::function<std::vector<std::string>()> source);
 
     /// @brief Sets the prompt string displayed before user input.
     /// @param promptStr The prompt string.
@@ -287,7 +292,8 @@ class Prompt
     PromptComponent::Action _lastAction = PromptComponent::Action::None; ///< Action from last read() call.
     bool _terminalGone = false;            ///< The terminal's input ended; see terminalGone().
     bool _displayDrewCurrentState = false; ///< True when display() already drew the current state.
-    std::function<void()> _onIdle;         ///< Invoked on each idle wake during read() (see setOnIdle).
+    std::function<std::vector<std::string>()> _newsSource; ///< See setNewsSource().
+    std::function<void()> _onIdle; ///< Invoked on each idle wake during read() (see setOnIdle).
 
     /// Dynamic-field resolver cached before `_promptComponent` is created (the Shell
     /// installs it from its constructor, which runs before `initialize()`). It is
