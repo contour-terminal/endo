@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cstddef>
+#include <deque>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -122,25 +123,54 @@ bool HeldTypes::holds(TypeId type)
     if (auto const known = _known.find(type); known != _known.end())
         return known->second;
 
-    // A generic type can be made of ever larger types of its own kind; at some depth, the answer is no.
+    auto const isFound = search(copy(_file.types, type, {}));
+    _known.emplace(type, isFound);
+    return isFound;
+}
+
+bool HeldTypes::search(TypeId type)
+{
+    // A generic type can be made of ever larger types of its own kind; at some depth, the answer is no. The
+    // types closest to the first one are looked at first, so that those larger ones do not hide them.
     constexpr auto MostTypes = std::size_t { 1000 };
     auto seen = std::set<TypeId> {};
-    auto todo = std::vector { copy(_file.types, type, {}) };
-    auto isFound = false;
-    while (!todo.empty() && !isFound && seen.size() < MostTypes)
+    auto todo = std::deque { type };
+    while (!todo.empty() && seen.size() < MostTypes)
     {
-        auto const next = todo.back();
-        todo.pop_back();
+        auto const next = todo.front();
+        todo.pop_front();
         if (_without.contains(next) || !seen.insert(next).second)
             continue;
         auto const each = _types[next];
-        isFound = _wanted(each);
+        if (_wanted(each))
+            return true;
         std::ranges::copy(contentOf(each), std::back_inserter(todo));
     }
-    if (!isFound)
+    // If it stopped early, nothing is known about the last ones.
+    if (todo.empty())
         _without.merge(seen);
-    _known.emplace(type, isFound);
-    return isFound;
+    return false;
+}
+
+std::optional<std::string_view> HeldTypes::otherFieldHolding(TypeId type,
+                                                             std::set<std::string_view> const& named)
+{
+    auto const own = _types[copy(_file.types, type, {})];
+    auto const* const record = std::get_if<typedtree::NamedType>(&own);
+    auto const parts =
+        record == nullptr ? _parts.end() : _parts.find({ .module = record->module, .name = record->name });
+    auto const* const fields =
+        parts == _parts.end() ? nullptr : std::get_if<std::vector<TypePart>>(&parts->second->definition);
+    if (fields == nullptr)
+        return std::nullopt;
+    for (auto const& field: *fields)
+    {
+        if (named.contains(field.name) || !field.type)
+            continue;
+        if (auto const part = partOf(*field.type, *record); part && search(*part))
+            return field.name;
+    }
+    return std::nullopt;
 }
 
 TypeId HeldTypes::copy(typedtree::TypeTable const& types, TypeId id, Arguments const& arguments)
@@ -181,20 +211,23 @@ std::vector<TypeId> HeldTypes::contentOfNamed(typedtree::NamedType const& type)
         return {};
     auto content = std::vector<TypeId> {};
     for (auto const* const scheme: schemesOf(*parts->second))
-    {
-        auto const* const function = std::get_if<typedtree::FunctionType>(&scheme->types[scheme->type]);
-        auto const* const whole =
-            function == nullptr ? nullptr
-                                : std::get_if<typedtree::NamedType>(&scheme->types[function->parameter]);
-        if (whole == nullptr)
-            continue;
-        auto arguments = Arguments {};
-        for (auto const& [parameter, argument]: std::views::zip(whole->arguments, type.arguments))
-            if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&scheme->types[parameter]))
-                arguments.emplace(variable->index, argument);
-        content.push_back(copy(scheme->types, function->result, arguments));
-    }
+        if (auto const part = partOf(*scheme, type))
+            content.push_back(*part);
     return content;
+}
+
+std::optional<TypeId> HeldTypes::partOf(Scheme const& scheme, typedtree::NamedType const& type)
+{
+    auto const* const function = std::get_if<typedtree::FunctionType>(&scheme.types[scheme.type]);
+    auto const* const whole =
+        function == nullptr ? nullptr : std::get_if<typedtree::NamedType>(&scheme.types[function->parameter]);
+    if (whole == nullptr)
+        return std::nullopt;
+    auto arguments = Arguments {};
+    for (auto const& [parameter, argument]: std::views::zip(whole->arguments, type.arguments))
+        if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&scheme.types[parameter]))
+            arguments.emplace(variable->index, argument);
+    return copy(scheme.types, function->result, arguments);
 }
 
 } // namespace endo::frontend

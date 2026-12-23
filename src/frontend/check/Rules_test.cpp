@@ -297,6 +297,80 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "let s = seq { println [for x in [1] -> { yield x; 1 }] }",
       .message = "'yield' must be a line of its own in a 'seq'",
       .right = "let s = seq { for x in [1] do yield x }" },
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet _ = map f [1]",
+      .message = "2:5 this result is not used",
+      .right = "let f (x: i64): result<i64, str> = Ok x\nlet _ = map (fun x -> f) [1]" },
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet _ = (f 1, 2)",
+      .message = "2:5 this result is not used",
+      .right = "let f (x: i64): result<i64, str> = Ok x\nignore (f 1, 2)" },
+    { .wrong = "let f (x: i64): result<i64, str> = Ok x\nlet (n, _) = (1, Some (f 1))\nprintln n",
+      .message = "2:9 this result is not used",
+      .right = "let (n, _) = (1, Some 1)\nprintln n" },
+    { .wrong = "type P = { left: result<i64, str>; right: i64 }\nlet mk (x: i64): P = { left = Ok x; right = "
+               "x }\nlet { right; _ } = mk 1\nprintln right",
+      .message = "3:5 '_' drops the field 'left', which holds a result -> handle its 'Error'",
+      .right = "type P = { left: i64; right: i64 }\nlet mk (x: i64): P = { left = x; right = x }\nlet { "
+               "right; _ } = mk 1\nprintln right" },
+    { .wrong = "type P = { left: result<i64, str>; right: i64 }\nlet mk (x: i64): P = { left = Ok x; right = "
+               "x }\nlet ({ right; _ }, n) = (mk 1, 2)\nprintln (right + n)",
+      .message = "3:6 '_' drops the field 'left'",
+      .right = "type P = { left: result<i64, str>; right: i64 }\nlet mk (x: i64): P = { left = Ok x; right = "
+               "x }\nlet { left; _ } = mk 1\nprintln left.isOk" },
+    { .wrong = "type Q<'a> = { item: 'a; n: i64 }\nlet mk (x: i64): Q<result<i64, str>> = { item = Ok x; n = "
+               "x }\nlet { n; _ } = mk 1\nprintln n",
+      .message = "'_' drops the field 'item'",
+      .right = "type Q<'a> = { item: 'a; n: i64 }\nlet mk (x: i64): Q<i64> = { item = x; n = x }\nlet { n; _ "
+               "} = mk 1\nprintln n" },
+    // A name for the whole keeps its parts.
+    { .wrong =
+          "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((r, n) as p) = pair 1\nprintln n",
+      .message = "2:7 'r' holds a result",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((r, n) as p) = pair 1\nprintln "
+               "(fst p).isOk" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet g () =\n    let ((_, n) as p) = "
+               "pair 1\n    n",
+      .message = "3:11 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet g () =\n    let ((_, n) as p) = "
+               "pair 1\n    p" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet (((r, m) as q, n) as p) = (pair "
+               "1, 2)\nprintln n",
+      .message = "'r' holds a result",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet (((r, m) as q, n) as p) = (pair "
+               "1, 2)\nprintln (fst q).isOk" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((r, n) as p) = pair 1",
+      .message = "'r' holds a result",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((r, n) as p) = pair 1\nprintln "
+               "r.isOk" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet private ((r, n) as p) = pair 1",
+      .message = "'r' holds a result",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((_, n) as p) = pair 1",
+      .kind = FileKind::Module },
+    // A type that is made of ever larger ones
+    { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<FileHandle>) =\n    "
+               "let u = t\n    1",
+      .message = "5:9 this value holds one that must be closed",
+      .right = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<i64>) =\n    let u = "
+               "t\n    1" },
+    { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<result<i64, str>>) =\n "
+               "   let u = t\n    1",
+      .message = "5:9 'u' holds a result",
+      .right =
+          "type T<'a> =\n    | Leaf\n    | Node of T<('a, 'a)>\nlet f (t: T<i64>) =\n    let u = t\n    1" },
+    // Hints that work at the top level of a module
+    { .wrong = "let private open1 (): FileHandle = unreachable\nlet private fd = open1 ()",
+      .message = "2:13 this value must be closed -> open it in a function",
+      .right = "let private open1 (): FileHandle = unreachable\nlet private g () =\n    let use fd = open1 "
+               "()\n    1",
+      .kind = FileKind::Module },
+    { .wrong =
+          "let private open1 (): FileHandle = unreachable\nmodule M =\n    let private fd = (open1 (), 1)",
+      .message = "3:17 this value holds one that must be closed -> open it in a function",
+      .right = "let one = 1",
+      .kind = FileKind::Module },
+    { .wrong = "let private open1 (): FileHandle = unreachable\nlet one = (let fd = open1 () in 1)",
+      .message = "this value must be closed -> write 'let use'",
+      .right = "let private open1 (): FileHandle = unreachable\nlet one = (let use fd = open1 () in 1)",
+      .kind = FileKind::Module },
     // Values that a module would keep open
     { .wrong = "let private open1 (): FileHandle = unreachable\nlet use fd = open1 ()",
       .message = "2:9 'let use' cannot stand at the top level of a module -> open it in a function",
@@ -356,9 +430,8 @@ constexpr auto Samples = std::to_array<Sample>({
                "-> x + k) [1]" },
     // Open files inside of other values
     { .wrong = "let f () =\n    let all = ((File.open \"a\" \"r\")?, 1)\n    Ok 1",
-      .message =
-          "2:9 this value holds one that must be closed -> take it apart with 'match', and bind that part "
-          "with 'let use'",
+      .message = "2:9 this value holds one that must be closed -> take it apart with 'match': an arm closes "
+                 "what it names",
       .right = "let f () =\n    let use fd = (File.open \"a\" \"r\")?\n    Ok 1" },
     { .wrong = "let f () =\n    let all = [(File.open \"a\" \"r\")?]\n    Ok 1",
       .message = "holds one that must be closed",

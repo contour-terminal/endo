@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <vector>
 
 #include <frontend/check/Inference.hpp>
@@ -36,7 +38,24 @@ class HeldTypes
     /// @return Whether a value of it is of the kind or holds one.
     [[nodiscard]] bool holds(typedtree::TypeId type);
 
+    /// @param type A type of the file.
+    /// @param named The names of some fields.
+    /// @return The first field that is not among them and holds a value of the kind; none if there is none,
+    /// or
+    ///         if the type is no record.
+    [[nodiscard]] std::optional<std::string_view> otherFieldHolding(typedtree::TypeId type,
+                                                                    std::set<std::string_view> const& named);
+
   private:
+    /// Looks for the kind in a type of the own table.
+    [[nodiscard]] bool search(typedtree::TypeId type);
+
+    /// @param scheme The type of a part, as that of a function that takes the whole and returns the part.
+    /// @param type The type of the whole.
+    /// @return The type of the part in it; none after an error.
+    [[nodiscard]] std::optional<typedtree::TypeId> partOf(Scheme const& scheme,
+                                                          typedtree::NamedType const& type);
+
     /// What the variables of a type stand for.
     using Arguments = std::map<uint32_t, typedtree::TypeId>;
 

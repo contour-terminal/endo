@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cstddef>
 #include <format>
+#include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -27,7 +29,13 @@ namespace
     {
       public:
         LostResults(RuleInput const& input, Reports& reports):
-            _file { input.file }, _held { input.file, input.imported, isResult }, _reports { reports }
+            _file { input.file },
+            _held { input.file,
+                    input.imported,
+                    [](typedtree::Type const& type) {
+                        return std::holds_alternative<typedtree::ResultType>(type);
+                    } },
+            _reports { reports }
         {
         }
 
@@ -37,10 +45,7 @@ namespace
             {
                 if (!binding.parameters.empty())
                     continue;
-                checkWildcards(*binding.target);
-                syntax::forEachName(*binding.target, [&](syntax::Pattern const& name) {
-                    define(name, statement.id, let.visibility);
-                });
+                look(*binding.target, { .let = statement.id, .visibility = let.visibility, .whole = {} });
             }
         }
 
@@ -49,7 +54,7 @@ namespace
         {
             auto const* const local = targetOf<LocalRef>(pattern.id);
             if (local != nullptr && !_letNames.contains(pattern.id))
-                forget(local->local);
+                _locals.erase(local->local);
         }
 
         /// To write to a variable is not to look at it.
@@ -63,46 +68,99 @@ namespace
 
         void found(syntax::Expr const& expr, syntax::Field const& /*node*/) { use(expr.id); }
 
-        /// Reports the names that were not used. Call it at the end.
+        /// Reports what was lost. Call it at the end, when all uses are known.
         void finish()
         {
-            for (auto const& unused: _locals | std::views::values)
-                report(unused);
-            for (auto const& [binding, name]: _topLevel)
-                if (!_usedAtTopLevel.contains(binding))
-                    report({ .name = name, .let = {} });
+            for (auto const& [binding, definition]: _topLevel)
+                if (_usedAtTopLevel.contains(binding))
+                    _definitions[definition].isUsed = true;
+            for (auto const& part: _parts)
+                if (!isUsed(part.definition))
+                    std::visit([&](auto const& node) { report(*part.pattern, node); }, part.pattern->node);
         }
 
       private:
-        /// A name that was not used so far.
-        struct Unused
+        /// Where in a `let` a pattern stands.
+        struct Position
         {
-            syntax::Pattern const* name = nullptr; ///< The NamePattern.
-            syntax::NodeId let {};                 ///< The statement that defines it.
+            syntax::NodeId let {}; ///< The statement.
+            syntax::Visibility visibility {};
+            std::optional<std::size_t> whole; ///< The definition of the innermost `as` around it.
         };
 
-        [[nodiscard]] static bool isResult(typedtree::Type const& type)
+        /// A name that a `let` defines.
+        struct Definition
         {
-            return std::holds_alternative<typedtree::ResultType>(type);
+            syntax::NodeId let {};            ///< The statement.
+            std::optional<std::size_t> whole; ///< The definition that names a value with this one in it.
+            bool isUsed = false;
+        };
+
+        /// A pattern that can lose a result: a name, `_`, or a record pattern with `_` for the other fields.
+        struct Part
+        {
+            syntax::Pattern const* pattern = nullptr;
+            std::optional<std::size_t> definition; ///< Of the name, or of the innermost `as` around it.
+        };
+
+        /// Looks at a pattern and what is inside.
+        void look(syntax::Pattern const& pattern, Position position)
+        {
+            if (auto const* const named = std::get_if<syntax::AsPattern>(&pattern.node))
+            {
+                // The patterns inside take the same value, so the name itself loses nothing more.
+                position.whole = define(*named->name, position);
+                look(*named->pattern, position);
+                return;
+            }
+            if (std::holds_alternative<syntax::NamePattern>(pattern.node))
+            {
+                auto const known = _definitions.size();
+                auto const definition = define(pattern, position);
+                // Alternatives define a name several times.
+                if (definition == known)
+                    _parts.push_back({ .pattern = &pattern, .definition = definition });
+                return;
+            }
+            auto const* const record = std::get_if<syntax::RecordPattern>(&pattern.node);
+            if (std::holds_alternative<syntax::WildcardPattern>(pattern.node)
+                || (record != nullptr && record->others == syntax::OtherFields::Ignored))
+                _parts.push_back({ .pattern = &pattern, .definition = position.whole });
+            syntax::forEachChild(pattern, [&](auto const& child) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
+                    look(child, position);
+            });
         }
 
-        void define(syntax::Pattern const& name, syntax::NodeId let, syntax::Visibility visibility)
+        /// @return The index of the definition of a name.
+        std::size_t define(syntax::Pattern const& name, Position const& position)
         {
             _letNames.insert(name.id);
-            if (auto const* const local = targetOf<LocalRef>(name.id))
-            {
-                // Alternatives of a pattern define a name several times.
-                auto const known = _locals.find(local->local);
-                if (known != _locals.end() && known->second.let == let)
-                    return;
-                forget(local->local);
-                _locals.emplace(local->local, Unused { .name = &name, .let = let });
-            }
-            else if (auto const* const top = targetOf<TopLevelRef>(name.id);
-                     top != nullptr && isOwn(visibility))
-            {
-                _topLevel.emplace_back(top->binding, &name);
-            }
+            auto const* const local = targetOf<LocalRef>(name.id);
+            auto const* const top = targetOf<TopLevelRef>(name.id);
+            if (local != nullptr)
+                if (auto const known = _locals.find(local->local);
+                    known != _locals.end() && _definitions[known->second].let == position.let)
+                    return known->second;
+
+            auto const index = _definitions.size();
+            // What other files can use counts as used.
+            _definitions.push_back({ .let = position.let,
+                                     .whole = position.whole,
+                                     .isUsed = top != nullptr && !isOwn(position.visibility) });
+            if (local != nullptr)
+                _locals.insert_or_assign(local->local, index);
+            else if (top != nullptr)
+                _topLevel.emplace(top->binding, index);
+            return index;
+        }
+
+        /// @return Whether a name or one for a value around it is used.
+        [[nodiscard]] bool isUsed(std::optional<std::size_t> definition) const
+        {
+            while (definition && !_definitions[*definition].isUsed)
+                definition = _definitions[*definition].whole;
+            return definition.has_value();
         }
 
         /// @return Whether only this file can use a name of the top level.
@@ -113,46 +171,61 @@ namespace
                        && _file.resolved.kind == typedtree::FileKind::Script);
         }
 
-        /// Ends the search for uses of a name.
-        void forget(typedtree::LocalId local)
-        {
-            if (auto const known = _locals.extract(local))
-                report(known.mapped());
-        }
-
         void use(syntax::NodeId node)
         {
             if (_written.contains(node))
                 return;
             if (auto const* const local = targetOf<LocalRef>(node))
-                _locals.erase(local->local);
+            {
+                if (auto const known = _locals.find(local->local); known != _locals.end())
+                    _definitions[known->second].isUsed = true;
+            }
             else if (auto const* const top = targetOf<TopLevelRef>(node))
+            {
+                // A function can use a name that is defined further down.
                 _usedAtTopLevel.insert(top->binding);
+            }
         }
 
-        void report(Unused const& unused)
+        void report(syntax::Pattern const& pattern, syntax::NamePattern const& name)
         {
-            auto const type = _file.typeOf.find(unused.name->id);
-            if (type != _file.typeOf.end() && _held.holds(type->second))
-                _reports.error(unused.name->range,
-                               std::format("'{}' holds a result that is never looked at",
-                                           std::get<syntax::NamePattern>(unused.name->node).name),
+            if (holdsResult(pattern))
+                _reports.error(pattern.range,
+                               std::format("'{}' holds a result that is never looked at", name.name),
                                std::string { Hint });
         }
 
-        void checkWildcards(syntax::Pattern const& pattern)
+        void report(syntax::Pattern const& pattern, syntax::WildcardPattern const& /*node*/)
         {
-            if (std::holds_alternative<syntax::WildcardPattern>(pattern.node))
-            {
-                auto const* const type = typeOfNode(_file, pattern.id);
-                if (type != nullptr && isResult(*type))
-                    _reports.error(pattern.range, "this result is not used", std::string { Hint });
+            if (holdsResult(pattern))
+                _reports.error(pattern.range, "this result is not used", std::string { Hint });
+        }
+
+        void report(syntax::Pattern const& pattern, syntax::RecordPattern const& record)
+        {
+            auto const type = _file.typeOf.find(pattern.id);
+            if (type == _file.typeOf.end())
                 return;
-            }
-            syntax::forEachChild(pattern, [&](auto const& child) {
-                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
-                    checkWildcards(child);
-            });
+            auto const named =
+                record.fields
+                | std::views::transform([](auto const& field) { return std::string_view { field.name }; })
+                | std::ranges::to<std::set>();
+            if (auto const field = _held.otherFieldHolding(type->second, named))
+                _reports.error(pattern.range,
+                               std::format("'_' drops the field '{}', which holds a result", *field),
+                               std::string { Hint });
+        }
+
+        /// The others lose nothing themselves.
+        template <typename Node>
+        void report(syntax::Pattern const& /*pattern*/, Node const& /*node*/)
+        {
+        }
+
+        [[nodiscard]] bool holdsResult(syntax::Pattern const& pattern)
+        {
+            auto const type = _file.typeOf.find(pattern.id);
+            return type != _file.typeOf.end() && _held.holds(type->second);
         }
 
         /// @return What a node refers to, if it is of a certain kind.
@@ -166,8 +239,11 @@ namespace
         TypedFile const& _file;
         HeldTypes _held;
         Reports& _reports;
-        std::unordered_map<typedtree::LocalId, Unused> _locals;
-        std::vector<std::pair<typedtree::BindingId, syntax::Pattern const*>> _topLevel;
+        std::vector<Definition> _definitions;
+        std::vector<Part> _parts;
+        /// The indices of the definitions that can be used at the current place.
+        std::unordered_map<typedtree::LocalId, std::size_t> _locals;
+        std::unordered_map<typedtree::BindingId, std::size_t> _topLevel; ///< Those of the top level.
         std::unordered_set<typedtree::BindingId> _usedAtTopLevel;
         std::unordered_set<syntax::NodeId> _letNames; ///< The patterns that a `let` defines.
         std::unordered_set<syntax::NodeId> _written;  ///< The names in front of a `<-`.
