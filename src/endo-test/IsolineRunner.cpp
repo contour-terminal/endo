@@ -38,6 +38,7 @@
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/StringEscape.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProgramSearch.hpp>
@@ -542,7 +543,8 @@ namespace
     }
 
     /// Finds the source of a test, and writes its auxiliary files.
-    /// @return The source, or the file that cannot be read or written.
+    /// @return The source, or what is wrong: a file that cannot be read or written, or a kind that does not
+    /// exist.
     [[nodiscard]] std::expected<Source, std::string> prepareSource(TestFile const& test,
                                                                    Workspace const& workspace)
     {
@@ -581,6 +583,15 @@ namespace
             if (!test.sourceFiles.empty())
                 source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
             source.path = workspace.work / source.path.filename();
+        }
+        if (test.sessionFile)
+        {
+            auto path = frontend::syntax::testing::sessionPath(*test.sessionFile, source.path);
+            if (!path)
+                return std::unexpected { std::format("there is no session-file '{}'", *test.sessionFile) };
+            // The folder of a completer is another one, but the modules stay beside the test.
+            source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
+            source.path = *std::move(path);
         }
         return source;
     }
