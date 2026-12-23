@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <map>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include <codegen/Lowering.hpp>
@@ -30,6 +32,19 @@ namespace
             for (auto const& rule: group())
                 if (std::exchange(table.at(rule.kind), rule.lower) != nullptr)
                     throw BuilderMisuse { std::format("node kind {} has two rules", rule.kind) };
+        return table;
+    }
+
+    using BuiltinTable = std::map<std::string_view, LowerFunction>;
+
+    /// The rules for built-ins by their names.
+    BuiltinTable makeBuiltinTable()
+    {
+        auto table = BuiltinTable {};
+        for (auto const group: BuiltinRuleGroups)
+            for (auto const& rule: group())
+                if (!table.emplace(rule.name, rule.lower).second)
+                    throw BuilderMisuse { std::format("the built-in '{}' has two rules", rule.name) };
         return table;
     }
 
@@ -73,11 +88,11 @@ std::unexpected<CompileError> notSupported(std::string_view what, std::optional<
 
 LowerFunction builtinInPlace(std::string_view name)
 {
-    for (auto const group: BuiltinRuleGroups)
-        for (auto const& rule: group())
-            if (rule.name == name)
-                return rule.lower;
-    throw BuilderMisuse { std::format("the built-in '{}' has no rule", name) };
+    static auto const rules = makeBuiltinTable();
+    auto const rule = rules.find(name);
+    if (rule == rules.end())
+        throw BuilderMisuse { std::format("the built-in '{}' has no rule", name) };
+    return rule->second;
 }
 
 // ---- ModuleContext

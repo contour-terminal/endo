@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <functional>
 
 #include <codegen/Builtins.hpp>
 
@@ -24,7 +25,9 @@ namespace
         { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMarks },
         { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },
     });
-    static_assert(std::ranges::is_sorted(Builtins, {}, &Builtin::name));
+    // In order, and none twice.
+    static_assert(std::ranges::adjacent_find(Builtins, std::ranges::greater_equal {}, &Builtin::name)
+                  == Builtins.end());
     // The check of a mark is written where the built-in is called.
     static_assert(std::ranges::all_of(Builtins, [](Builtin const& it) {
         return it.home == InPlace || it.marks.empty();
