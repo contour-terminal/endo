@@ -445,6 +445,7 @@ namespace
         std::function<bool()> const _areStreamsStopping = [this] {
             return _state.stopStreams.load();
         };
+        std::mutex _terminalMutex; ///< Held while the terminal is asked.
         std::vector<std::thread> _stageThreads;
         std::vector<std::thread> _streamThreads;
     };
@@ -582,14 +583,21 @@ namespace
         auto terminal = _services->terminal;
         terminal.inputIsTerminal =
             terminal.inputIsTerminal && stage.streams.input->handle() == _services->standard.input;
+        if (terminal.sixel)
+            terminal.sixel = [this, sixel = std::move(terminal.sixel)] {
+                auto const lock = std::scoped_lock { _terminalMutex };
+                return sixel();
+            };
+        auto clipboard = _services->makeClipboard();
         auto context = Context { .files = _services->files,
                                  .workingDirectory = _services->workingDirectory,
                                  .environment = _services->environment,
                                  .variables = _pipeline->variables,
                                  .processes = _services->processes,
                                  .processList = _services->processList,
+                                 .system = _services->system,
                                  .highlighters = _services->highlighters,
-                                 .clipboard = _services->clipboard,
+                                 .clipboard = clipboard,
                                  .input = stage.streams.input->handle(),
                                  .output = stage.streams.output->handle(),
                                  .errors = stage.streams.errors->handle(),

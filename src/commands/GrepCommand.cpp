@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/GrepCommand.hpp>
-#include <shell/util/GlobMatcher.hpp>
-
 #include <core/platform/FileUri.hpp>
+#include <core/platform/GlobMatch.hpp>
 #include <core/platform/PathUtils.hpp>
 #include <core/tui/TerminalProtocols.hpp>
 
@@ -12,10 +10,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <ranges>
 #include <regex>
 #include <utility>
+
+#include <commands/GrepCommand.hpp>
 
 namespace endo::grep
 {
@@ -478,7 +477,7 @@ std::vector<std::filesystem::path> collectFiles(core::platform::FileSystem const
                                                 GrepOptions const& opts,
                                                 ErrorWriter const& errWriter,
                                                 bool& hasError,
-                                                platform::InterruptThrottle* throttle)
+                                                commands::StopCheck& stop)
 {
     namespace stdfs = std::filesystem;
     std::vector<stdfs::path> result;
@@ -489,7 +488,7 @@ std::vector<std::filesystem::path> collectFiles(core::platform::FileSystem const
     auto const recurseInto = [&](stdfs::path const& root) -> bool {
         for (auto const& entry: fs.walkDirectoryRecursive(root))
         {
-            if (throttle != nullptr && throttle->peek())
+            if (stop())
                 return false;
             if (!entry.isRegularFile)
                 continue;
@@ -609,261 +608,183 @@ std::string FilenamePrefix::render() const
     return out;
 }
 
-size_t searchLines(std::vector<std::string> const& lines,
-                   std::regex const& regex,
-                   GrepOptions const& opts,
-                   std::string_view filename,
-                   bool showFilename,
-                   GrepRenderOptions const& render,
-                   OutputWriter const& writer,
-                   platform::InterruptThrottle* throttle)
+LineSearch::LineSearch(std::regex const& regex,
+                       GrepOptions const& opts,
+                       std::string_view filename,
+                       bool showFilename,
+                       GrepRenderOptions const& render,
+                       OutputWriter writer):
+    _regex { &regex },
+    _options { &opts },
+    _showFilename { showFilename },
+    _useColor { render.useColor },
+    // An empty name disables the prefix, and saves resolving a URI that is never written. Note -l and -L
+    // write the name whatever showFilename says.
+    _prefix { !opts.quiet && (showFilename || opts.filesWithMatches || opts.filesWithoutMatch)
+                  ? filename
+                  : std::string_view {},
+              render },
+    _writer { std::move(writer) }
 {
-    auto const useColor = render.useColor;
-    // Built once per file: a single grep hit can print thousands of lines, and everything but the
-    // line number is identical across them. Skipped altogether when nothing below will print a
-    // name — plain single-file grep, or -q — since an empty name disables the prefix and saves
-    // resolving a URI for output that never happens. Note -l/-L print the name whatever
-    // showFilename says, so they have to be asked separately.
-    auto const printsFilename =
-        !opts.quiet && (showFilename || opts.filesWithMatches || opts.filesWithoutMatch);
-    auto const namePrefix = FilenamePrefix { printsFilename ? filename : std::string_view {}, render };
+}
 
-    auto const beforeCtx = opts.effectiveBeforeContext();
-    auto const afterCtx = opts.effectiveAfterContext();
-    auto const hasContext = beforeCtx > 0 || afterCtx > 0;
-    auto const lineCount = static_cast<int>(lines.size());
+bool LineSearch::writesLines() const noexcept
+{
+    return !_options->quiet && !_options->countOnly && !_options->filesWithMatches
+           && !_options->filesWithoutMatch;
+}
 
-    // Find all matching line indices. Polling here keeps grep on a single huge
-    // file interruptible — regex_search over millions of lines is CPU-bound and
-    // would otherwise ignore Ctrl+C until the whole file is scanned.
-    std::vector<int> matchIndices;
-    for (auto const i: std::views::iota(0, lineCount))
+bool LineSearch::add(std::string_view line)
+{
+    ++_number;
+    auto const isFull = [this] {
+        return _options->maxCount > 0 && _matches >= _options->maxCount;
+    };
+    // Behind the last match that -m allows, lines are only context.
+    auto const isMatch =
+        !isFull()
+        && std::regex_search(line.data(), line.data() + line.size(), *_regex) != _options->invertMatch;
+    if (isMatch)
+        ++_matches;
+
+    if (!writesLines())
     {
-        if (throttle != nullptr && throttle->peek())
-            return matchIndices.size();
-
-        auto const matches = std::regex_search(lines[static_cast<size_t>(i)], regex);
-        auto const isMatch = opts.invertMatch ? !matches : matches;
-        if (isMatch)
-        {
-            matchIndices.push_back(i);
-            if (opts.maxCount > 0 && std::cmp_greater_equal(matchIndices.size(), opts.maxCount))
-                break;
-        }
+        auto const needsAll = _options->countOnly && !_options->quiet;
+        return needsAll ? !isFull() : _matches == 0;
     }
 
-    auto const matchCount = matchIndices.size();
-
-    if (opts.quiet)
-        return matchCount;
-
-    // -c: count only
-    if (opts.countOnly)
+    if (isMatch)
     {
-        std::string output;
-        if (showFilename)
+        for (auto const& [number, text]: _earlier)
+            writeLine(number, text, LineKind::Context);
+        _earlier.clear();
+        writeLine(_number, line, LineKind::Match);
+        _contextLeft = _options->effectiveAfterContext();
+    }
+    else if (_contextLeft > 0)
+    {
+        --_contextLeft;
+        writeLine(_number, line, LineKind::Context);
+    }
+    else if (auto const wanted = _options->effectiveBeforeContext(); wanted > 0)
+    {
+        _earlier.push_back({ .number = _number, .text = std::string { line } });
+        if (std::cmp_greater(_earlier.size(), wanted))
+            _earlier.pop_front();
+    }
+    return _isWritable && (!isFull() || _contextLeft > 0);
+}
+
+bool LineSearch::finish()
+{
+    if (_options->quiet)
+        return _matches > 0;
+    if (_options->countOnly)
+    {
+        auto output = std::string {};
+        if (_showFilename)
         {
-            namePrefix.appendTo(output);
+            _prefix.appendTo(output);
             output += ':';
         }
-        output += std::to_string(matchCount) + "\n";
-        writer(output);
-        return matchCount;
+        write(output + std::to_string(_matches) + "\n");
+    }
+    // Only one of them counts if both are given.
+    else if (_options->filesWithMatches ? _matches > 0 : _options->filesWithoutMatch && _matches == 0)
+    {
+        write(_prefix.render() + "\n");
+    }
+    return _matches > 0;
+}
+
+void LineSearch::write(std::string_view text)
+{
+    _isWritable = _isWritable && _writer(text);
+}
+
+void LineSearch::writeLine(int number, std::string_view line, LineKind kind)
+{
+    auto const hasContext = _options->effectiveBeforeContext() > 0 || _options->effectiveAfterContext() > 0;
+    if (hasContext && _lastWritten > 0 && number > _lastWritten + 1)
+        write(_useColor ? std::format("{}--{}\n", ColorSeparator, ColorReset) : std::string { "--\n" });
+    _lastWritten = number;
+
+    auto const isMatch = kind == LineKind::Match;
+    if (_options->onlyMatching && isMatch)
+    {
+        writeMatches(number, line);
+        return;
     }
 
-    // -l: files with matches
-    if (opts.filesWithMatches)
-    {
-        if (matchCount > 0)
-            writer(namePrefix.render() + "\n");
-        return matchCount;
-    }
-
-    // -L: files without matches
-    if (opts.filesWithoutMatch)
-    {
-        if (matchCount == 0)
-            writer(namePrefix.render() + "\n");
-        return matchCount;
-    }
-
-    // Build set of lines to print (including context)
-    // Each entry: (lineIndex, isMatch)
-    struct OutputLine
-    {
-        int lineIndex;
-        bool isMatch;
+    auto const separator = isMatch ? ':' : '-';
+    auto output = std::string {};
+    auto const appendSeparator = [&] {
+        output += _useColor ? std::format("{}{}{}", ColorSeparator, separator, ColorReset)
+                            : std::string { separator };
     };
-
-    std::vector<OutputLine> outputLines;
-    if (hasContext)
+    if (_showFilename)
     {
-        // Build ranges with context
-        std::vector<bool> shouldPrint(static_cast<size_t>(lineCount), false);
-        std::vector<bool> isMatchLine(static_cast<size_t>(lineCount), false);
-
-        for (auto const matchIdx: matchIndices)
-        {
-            isMatchLine[static_cast<size_t>(matchIdx)] = true;
-            auto const start = std::max(0, matchIdx - beforeCtx);
-            auto const end = std::min(lineCount - 1, matchIdx + afterCtx);
-            for (auto const j: std::views::iota(start, end + 1))
-                shouldPrint[static_cast<size_t>(j)] = true;
-        }
-
-        for (auto const i: std::views::iota(0, lineCount))
-        {
-            if (shouldPrint[static_cast<size_t>(i)])
-                outputLines.push_back({ .lineIndex = i, .isMatch = isMatchLine[static_cast<size_t>(i)] });
-        }
+        _prefix.appendTo(output, number);
+        appendSeparator();
     }
+    if (_options->lineNumbers)
+    {
+        output +=
+            _useColor ? std::format("{}{}{}", ColorLineNumber, number, ColorReset) : std::to_string(number);
+        appendSeparator();
+    }
+    if (_useColor && isMatch && !_options->invertMatch)
+        output += colorized(line);
     else
+        output += line;
+    output += '\n';
+    write(output);
+}
+
+void LineSearch::writeMatches(int number, std::string_view line)
+{
+    auto const* position = line.data();
+    auto const* const end = line.data() + line.size();
+    auto match = std::cmatch {};
+    while (_isWritable && position != end && std::regex_search(position, end, match, *_regex))
     {
-        for (auto const matchIdx: matchIndices)
-            outputLines.push_back({ .lineIndex = matchIdx, .isMatch = true });
-    }
-
-    // Print output lines
-    int lastPrintedLine = -2; // Track for group separators
-    for (auto const& [lineIndex, isMatch]: outputLines)
-    {
-        if (throttle != nullptr && throttle->peek())
-            return matchCount;
-
-        // Print group separator between non-contiguous groups
-        if (hasContext && lastPrintedLine >= 0 && lineIndex > lastPrintedLine + 1)
+        if (match[0].first == match[0].second)
         {
-            if (useColor)
-                writer(std::string(ColorSeparator) + "--" + std::string(ColorReset) + "\n");
-            else
-                writer("--\n");
-        }
-        lastPrintedLine = lineIndex;
-
-        auto const& line = lines[static_cast<size_t>(lineIndex)];
-
-        // -o: only matching (only for match lines)
-        if (opts.onlyMatching && isMatch)
-        {
-            auto searchStart = line.cbegin();
-            while (searchStart != line.cend())
-            {
-                std::smatch match;
-                if (!std::regex_search(searchStart, line.cend(), match, regex))
-                    break;
-
-                std::string output;
-                if (showFilename)
-                {
-                    namePrefix.appendTo(output, lineIndex + 1);
-                    output += ':';
-                }
-                if (opts.lineNumbers)
-                {
-                    if (useColor)
-                        output += std::string(ColorLineNumber) + std::to_string(lineIndex + 1)
-                                  + std::string(ColorReset) + ":";
-                    else
-                        output += std::to_string(lineIndex + 1) + ":";
-                }
-
-                if (useColor)
-                    output += std::string(ColorMatch) + match.str() + std::string(ColorReset);
-                else
-                    output += match.str();
-
-                output += "\n";
-                writer(output);
-                searchStart = match.suffix().first;
-            }
+            // `x*` also matches the nothing between two other characters.
+            position = match[0].second == end ? end : match[0].second + 1;
             continue;
         }
-
-        // Build output line
-        std::string output;
-        if (showFilename)
+        auto output = std::string {};
+        if (_showFilename)
         {
-            namePrefix.appendTo(output, lineIndex + 1);
-
-            // Use : for match lines, - for context lines
-            if (hasContext && !isMatch)
-            {
-                if (useColor)
-                    output += std::string(ColorSeparator) + "-" + std::string(ColorReset);
-                else
-                    output += "-";
-            }
-            else
-            {
-                if (useColor)
-                    output += std::string(ColorSeparator) + ":" + std::string(ColorReset);
-                else
-                    output += ":";
-            }
+            _prefix.appendTo(output, number);
+            output += ':';
         }
-
-        if (opts.lineNumbers)
-        {
-            if (useColor)
-                output +=
-                    std::string(ColorLineNumber) + std::to_string(lineIndex + 1) + std::string(ColorReset);
-            else
-                output += std::to_string(lineIndex + 1);
-
-            if (hasContext && !isMatch)
-            {
-                if (useColor)
-                    output += std::string(ColorSeparator) + "-" + std::string(ColorReset);
-                else
-                    output += "-";
-            }
-            else
-            {
-                if (useColor)
-                    output += std::string(ColorSeparator) + ":" + std::string(ColorReset);
-                else
-                    output += ":";
-            }
-        }
-
-        // Colorize matches in the line
-        if (useColor && isMatch && !opts.invertMatch)
-        {
-            std::string colorized;
-            auto searchStart = line.cbegin();
-            while (searchStart != line.cend())
-            {
-                std::smatch match;
-                if (!std::regex_search(searchStart, line.cend(), match, regex))
-                {
-                    colorized.append(searchStart, line.cend());
-                    break;
-                }
-                colorized.append(searchStart, match[0].first);
-                colorized.append(ColorMatch);
-                colorized += match.str();
-                colorized.append(ColorReset);
-                searchStart = match.suffix().first;
-                if (match.empty())
-                {
-                    if (searchStart != line.cend())
-                        colorized += *searchStart++;
-                    else
-                        break;
-                }
-            }
-            output += colorized;
-        }
-        else
-        {
-            output += line;
-        }
-
-        output += "\n";
-        writer(output);
+        if (_options->lineNumbers)
+            output += _useColor ? std::format("{}{}{}:", ColorLineNumber, number, ColorReset)
+                                : std::format("{}:", number);
+        output += _useColor ? std::format("{}{}{}", ColorMatch, match.str(), ColorReset) : match.str();
+        output += '\n';
+        write(output);
+        position = match[0].second;
     }
+}
 
-    return matchCount;
+std::string LineSearch::colorized(std::string_view line) const
+{
+    auto result = std::string {};
+    auto const* position = line.data();
+    auto const* const end = line.data() + line.size();
+    auto match = std::cmatch {};
+    while (position != end && std::regex_search(position, end, match, *_regex))
+    {
+        result.append(position, match[0].first);
+        result += std::format("{}{}{}", ColorMatch, match.str(), ColorReset);
+        position = match[0].second;
+        if (match[0].first == match[0].second && position != end)
+            result += *position++;
+    }
+    return result.append(position, end);
 }
 
 } // namespace endo::grep

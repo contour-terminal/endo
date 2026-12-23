@@ -60,7 +60,7 @@ Reach for this pattern when you see:
 - Copy-pasted code blocks differing only in literal values (names, flags, descriptions, types)
 - Several features (dispatch, parsing, help text, completion, LSP) that must all be updated together whenever a case is added — a sign they should share one descriptor
 
-Canonical example: builtin metadata is declared once in `static constexpr` descriptor tables and consumed by many features. The `InlineOptionDef[]` tables in `src/commands/Table.cpp` (e.g. `CatOptions`) and, for commands of the shell itself or not moved yet, in `src/shell/builtins/InlineCommandDescriptors.cpp` (e.g. `RmOptions`) declare each builtin's flags a single time, and that one declaration drives dispatch, argument parsing, help generation, completion, and LSP. To teach a builtin a new flag you add a row to its table — no new branching code. See "Adding a New Builtin Function" below for the practical workflow.
+Canonical example: builtin metadata is declared once in `static constexpr` descriptor tables and consumed by many features. The `InlineOptionDef[]` tables in `src/commands/Table.cpp` (e.g. `RmOptions`, `CpOptions`) declare each builtin's flags a single time, and that one declaration drives dispatch, argument parsing, help generation, completion, and LSP. To teach a builtin a new flag you add a row to its table — no new branching code. See "Adding a New Builtin Function" below for the practical workflow.
 
 - Avoid hardcoding values; use configuration, tables, or descriptors
 - Prefer a descriptor table feeding many consumers over parallel hand-maintained code paths

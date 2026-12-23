@@ -176,8 +176,16 @@ class Fixture
             .environment = environment,
             .processes = nativeProcesses(),
             .processList = _processList,
+            .system = endo::platform::nativeSystemInformation(),
             .highlighters = _highlighters,
-            .clipboard = _clipboard,
+            .makeClipboard =
+                [] {
+                    return core::tui::ClipboardWriter { [] -> core::tui::TerminalChannelResult {
+                                                           return std::unexpected(
+                                                               core::tui::TerminalChannelError::NoTerminal);
+                                                       },
+                                                        core::platform::defaultSteadyClock() };
+                },
             .endoProgram = ENDO_TEST_PROGRAM,
             .standard = { .input = input, .output = output, .errors = errors },
             .closedPipeRule = closedPipeRule,
@@ -223,11 +231,6 @@ class Fixture
     core::platform::testing::TestWorkingDirectory _workingDirectory { directory.string() };
     endo::platform::testing::MockProcessProvider _processList;
     core::tui::SyntaxHighlighterRegistry _highlighters;
-    core::tui::ClipboardWriter _clipboard { [] -> core::tui::TerminalChannelResult {
-                                               return std::unexpected(
-                                                   core::tui::TerminalChannelError::NoTerminal);
-                                           },
-                                            core::platform::defaultSteadyClock() };
 };
 
 constexpr auto Windows = NativePathStyle == PathStyle::Windows;

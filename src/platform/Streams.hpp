@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace endo::platform
@@ -25,6 +26,12 @@ enum class InputState : std::uint8_t
 /// @param timeout How long to wait at most. The wait may end earlier without any input.
 /// @return What the wait ended with.
 [[nodiscard]] InputState waitForInput(core::platform::NativeHandle input, std::chrono::milliseconds timeout);
+
+/// @param input An open handle.
+/// @return How many bytes a regular file has behind the current position; nothing for anything else, such as
+/// a
+///         pipe or a terminal.
+[[nodiscard]] std::optional<std::uintmax_t> remainingSize(core::platform::NativeHandle input);
 
 /// What writing to a handle ended with.
 enum class WriteResult : std::uint8_t

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/FindExpression.hpp>
-#include <shell/util/GlobMatcher.hpp>
 
+#include <core/platform/GlobMatch.hpp>
 #include <core/platform/PathUtils.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <format>
+
+#include <commands/FindExpression.hpp>
+#include <commands/GlobText.hpp>
 
 namespace endo::find
 {
@@ -412,8 +414,8 @@ bool PathExpr::evaluate(FindEntry const& entry) const
 {
     auto const pathStr = core::platform::normalizePath(entry.path);
     if (caseInsensitive)
-        return globMatch(toLower(pathStr), toLower(pattern));
-    return globMatch(pathStr, pattern);
+        return commands::globMatch(toLower(pathStr), toLower(pattern));
+    return commands::globMatch(pathStr, pattern);
 }
 
 bool TypeExpr::evaluate(FindEntry const& entry) const

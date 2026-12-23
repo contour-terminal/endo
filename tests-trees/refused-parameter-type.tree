@@ -1,6 +1,6 @@
 ; What the compiler does not accept.
 ; expect-compile-error: not supported yet: values of type option @1:1-1:9
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 (option 0))

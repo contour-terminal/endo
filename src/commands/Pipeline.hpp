@@ -28,6 +28,7 @@
 #include <commands/Programs.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
+#include <platform/SystemInformation.hpp>
 
 namespace endo::commands
 {
@@ -120,14 +121,16 @@ struct Services
     core::Environment const& environment;                     ///< The variables that programs inherit.
     platform::ProcessManager& processes;                      ///< Starts programs and opens files for them.
     platform::ProcessProvider const& processList;             ///< All processes of the system.
+    platform::SystemInformation const& system;                ///< Names, the user, the time.
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
-    core::tui::ClipboardWriter& clipboard;                    ///< Copies to the clipboard.
-    TerminalProperties terminal = {};                         ///< The terminal.
-    std::filesystem::path endoProgram;                        ///< Runs `.endo` files.
-    StandardHandles standard;                                 ///< The streams of endo.
-    ProgramRules programRules = nativeProgramRules();         ///< How programs are found.
-    ClosedPipeRule closedPipeRule = nativeClosedPipeRule();   ///< When a stage has not failed.
-    std::size_t captureLimit = 0x7FFF'FFFF;                   ///< The most bytes to capture.
+    /// Makes what copies to the clipboard. Each command gets its own, since it cannot be shared.
+    std::function<core::tui::ClipboardWriter()> makeClipboard;
+    TerminalProperties terminal = {};  ///< The terminal. Its functions are never called at the same time.
+    std::filesystem::path endoProgram; ///< Runs `.endo` files.
+    StandardHandles standard;          ///< The streams of endo.
+    ProgramRules programRules = nativeProgramRules();       ///< How programs are found.
+    ClosedPipeRule closedPipeRule = nativeClosedPipeRule(); ///< When a stage has not failed.
+    std::size_t captureLimit = 0x7FFF'FFFF;                 ///< The most bytes to capture.
 
     /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
     /// cleanup. Must not be empty.

@@ -3,16 +3,19 @@
 
 #include <core/platform/FileSystem.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <filesystem>
 #include <functional>
 #include <regex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
-#include <platform/InterruptThrottle.hpp>
+#include <commands/StopCheck.hpp>
 
 namespace endo::grep
 {
@@ -131,8 +134,8 @@ struct GrepOptions
     }
 };
 
-/// Callback type for writing output.
-using OutputWriter = std::function<void(std::string_view)>;
+/// Callback type for writing output. Returns false once nobody reads it any more.
+using OutputWriter = std::function<bool(std::string_view)>;
 
 /// Callback type for writing error messages.
 using ErrorWriter = std::function<void(std::string_view)>;
@@ -163,44 +166,79 @@ using ErrorWriter = std::function<void(std::string_view)>;
 ///
 /// Recursion is driven through the injected FileSystem's lazy coroutine walk
 /// (`walkDirectoryRecursive`), so a large tree is enumerated incrementally and
-/// can be aborted: @p throttle polls for a pending Ctrl+C (drained from the OS,
-/// so it works on Linux too) between entries, returning the files gathered so
-/// far when one is observed. The pending flag is left set (peek, not consume) so
-/// the driver consumes it once and exits with code 130.
+/// can be aborted between entries.
 ///
 /// @param fs FileSystem abstraction used to test paths and walk directories.
 /// @param opts Parsed grep options with files and recursion settings.
 /// @param errWriter Callback for error messages.
 /// @param hasError Set to true if any error occurred.
-/// @param throttle Optional throttled, non-consuming interrupt poll shared with the driver; when
-///                 null (the default) the walk runs to completion without polling for Ctrl+C.
-/// @return Vector of file paths to search (possibly partial if interrupted).
-[[nodiscard]] std::vector<std::filesystem::path> collectFiles(
-    core::platform::FileSystem const& fs,
-    GrepOptions const& opts,
-    ErrorWriter const& errWriter,
-    bool& hasError,
-    platform::InterruptThrottle* throttle = nullptr);
+/// @param stop Asked for every entry. Once it says so, the walk ends.
+/// @return Vector of file paths to search (possibly partial if stopped).
+[[nodiscard]] std::vector<std::filesystem::path> collectFiles(core::platform::FileSystem const& fs,
+                                                              GrepOptions const& opts,
+                                                              ErrorWriter const& errWriter,
+                                                              bool& hasError,
+                                                              commands::StopCheck& stop);
 
-/// Searches lines for regex matches and writes formatted output.
-/// @param lines The lines of text to search (without trailing newlines).
-/// @param regex The compiled regex to match against.
-/// @param opts The grep options controlling output format.
-/// @param filename The filename for output prefixing (empty for stdin).
-/// @param showFilename Whether to prefix output with filename.
-/// @param render How to decorate the output (colors, hyperlinks).
-/// @param writer Callback for writing output.
-/// @param throttle Optional throttled, non-consuming interrupt poll; when non-null, searching
-///                 stops early once a pending Ctrl+C is observed (the flag is left set for the
-///                 driver to consume). Null (the default) disables polling.
-/// @return Number of matching lines found (possibly partial if interrupted).
-[[nodiscard]] size_t searchLines(std::vector<std::string> const& lines,
-                                 std::regex const& regex,
-                                 GrepOptions const& opts,
-                                 std::string_view filename,
-                                 bool showFilename,
-                                 GrepRenderOptions const& render,
-                                 OutputWriter const& writer,
-                                 platform::InterruptThrottle* throttle = nullptr);
+/// Searches one file or the standard input line by line, and writes what matches as soon as it is found.
+class LineSearch
+{
+  public:
+    /// @param regex The compiled regex to match against. Must outlive this object.
+    /// @param opts The grep options controlling output format. Must outlive this object.
+    /// @param filename The filename for output prefixing. Must outlive this object.
+    /// @param showFilename Whether to prefix output with filename.
+    /// @param render How to decorate the output (colors, hyperlinks).
+    /// @param writer Callback for writing output.
+    LineSearch(std::regex const& regex,
+               GrepOptions const& opts,
+               std::string_view filename,
+               bool showFilename,
+               GrepRenderOptions const& render,
+               OutputWriter writer);
+
+    /// Searches the next line.
+    /// @param line The line without its line break.
+    /// @return Whether further lines can change anything.
+    [[nodiscard]] bool add(std::string_view line);
+
+    /// Writes what is only known at the end: the count, or the name of the file.
+    /// @return Whether any line matched.
+    [[nodiscard]] bool finish();
+
+  private:
+    /// Whether a line is written because it matches or because it is near one that does.
+    enum class LineKind : std::uint8_t
+    {
+        Context,
+        Match,
+    };
+
+    /// A line that is written if a later one matches.
+    struct EarlierLine
+    {
+        int number = 0;
+        std::string text;
+    };
+
+    [[nodiscard]] bool writesLines() const noexcept;
+    void write(std::string_view text);
+    void writeLine(int number, std::string_view line, LineKind kind);
+    void writeMatches(int number, std::string_view line);
+    [[nodiscard]] std::string colorized(std::string_view line) const;
+
+    std::regex const* _regex;
+    GrepOptions const* _options;
+    bool _showFilename;
+    bool _useColor;
+    FilenamePrefix _prefix;
+    OutputWriter _writer;
+    std::deque<EarlierLine> _earlier; ///< The lines before this one, as many as `-B` wants.
+    int _number = 0;                  ///< Of the line added last, counted from 1.
+    int _lastWritten = 0;             ///< Number of the line written last; 0 if there is none.
+    int _contextLeft = 0;             ///< How many of the next lines `-A` wants.
+    int _matches = 0;
+    bool _isWritable = true;
+};
 
 } // namespace endo::grep

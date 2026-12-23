@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/PgrepCommand.hpp>
-#include <shell/commands/ProcessMatch.hpp>
 
 #include <format>
 #include <string_view>
+
+#include <commands/PgrepCommand.hpp>
+#include <commands/ProcessMatch.hpp>
 
 namespace endo::pgrep_cmd
 {

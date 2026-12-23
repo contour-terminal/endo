@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/PidofCommand.hpp>
-#include <shell/commands/ProcessMatch.hpp>
 
 #include <core/platform/PathUtils.hpp>
 
@@ -8,6 +6,9 @@
 #include <charconv>
 #include <format>
 #include <functional>
+
+#include <commands/PidofCommand.hpp>
+#include <commands/ProcessMatch.hpp>
 
 namespace endo::pidof_cmd
 {

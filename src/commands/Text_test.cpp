@@ -1,158 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <core/platform/Clock.hpp>
-#include <core/platform/testing/InMemoryFileSystem.hpp>
-#include <core/platform/testing/TestWorkingDirectory.hpp>
-#include <core/testing/Environment.hpp>
-#include <core/tui/ClipboardWriter.hpp>
-#include <core/tui/GenericSyntaxHighlighter.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/PathUtils.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
-#include <array>
 #include <chrono>
-#include <cstdint>
-#include <expected>
-#include <functional>
 #include <initializer_list>
-#include <memory>
-#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
-#include <vector>
 
-#include <commands/Table.hpp>
-#include <platform/Pipe.hpp>
-#include <platform/Streams.hpp>
-#include <platform/testing/MockProcessManager.hpp>
-#include <platform/testing/MockProcessProvider.hpp>
+#include <fcntl.h>
 
-#if !defined(_WIN32)
-    #include <csignal>
-#endif
+#include <commands/TestServices.hpp>
 
 using namespace endo::commands;
-using endo::platform::InputState;
-using endo::platform::Pipe;
+using namespace endo::commands::testing;
 using endo::platform::WriteResult;
 
 namespace
 {
 
-using Arguments = std::vector<std::string>;
-
-std::unique_ptr<Pipe> newPipe()
+/// The one of this system.
+endo::platform::ProcessManager& nativeProcesses()
 {
-    auto pipe = endo::platform::createPipe();
-    REQUIRE(pipe.has_value());
-    return std::move(*pipe);
-}
-
-/// Reads what is in a pipe, or waits up to ten seconds for something to arrive.
-std::string readSome(Pipe const& pipe)
-{
-    if (endo::platform::waitForInput(pipe.reader(), std::chrono::seconds { 10 }) != InputState::Ready)
-        return "(nothing arrived)";
-    auto buffer = std::array<char, 4096> {};
-    auto const count = core::platform::platformRead(pipe.reader(), buffer.data(), buffer.size());
-    return { buffer.data(), static_cast<std::size_t>(std::max<std::intptr_t>(count, 0)) };
-}
-
-/// Reads a pipe to its end.
-std::string readAll(Pipe const& pipe)
-{
-    auto result = std::string {};
-    while (true)
-    {
-        auto const next = readSome(pipe);
-        if (next.empty())
-            return result;
-        result += next;
-    }
-}
-
-/// Everything commands share. Two commands may use it at the same time.
-class Services
-{
-  public:
-    Services()
-    {
-#if !defined(_WIN32)
-        // As a process that runs pipelines has to: writing to a closed pipe is an error then, not the end.
-        std::signal(SIGPIPE, SIG_IGN);
+#if defined(_WIN32)
+    return endo::platform::WindowsProcessManager::instance();
+#else
+    return endo::platform::PosixProcessManager::instance();
 #endif
-    }
-
-    /// Runs a command.
-    /// @return Its exit code, and what its last write ended with.
-    std::pair<int, WriteResult> run(Arguments const& arguments,
-                                    core::platform::NativeHandle input,
-                                    core::platform::NativeHandle output,
-                                    core::platform::NativeHandle errors)
-    {
-        auto const* const command = findCommand(arguments.front());
-        if (command == nullptr)
-            return { -1, WriteResult::Failed };
-        auto context = Context { .files = files,
-                                 .workingDirectory = _workingDirectory,
-                                 .environment = _environment,
-                                 .variables = _variables,
-                                 .processes = _processes,
-                                 .processList = _processList,
-                                 .highlighters = _highlighters,
-                                 .clipboard = _clipboard,
-                                 .input = input,
-                                 .output = output,
-                                 .errors = errors,
-                                 .stop = stop };
-        auto const exitCode = command->run(context, arguments);
-        return { exitCode, context.written };
-    }
-
-    core::platform::testing::InMemoryFileSystem files;
-    std::function<bool()> stop = [] {
-        return false;
-    };
-
-  private:
-    core::platform::testing::TestWorkingDirectory _workingDirectory;
-    core::testing::FakeEnvironment _environment;
-    endo::platform::EnvironmentOverlay _variables;
-    endo::platform::testing::MockProcessManager _processes;
-    endo::platform::testing::MockProcessProvider _processList;
-    core::tui::SyntaxHighlighterRegistry _highlighters;
-    core::tui::ClipboardWriter _clipboard { [] -> core::tui::TerminalChannelResult {
-                                               return std::unexpected(
-                                                   core::tui::TerminalChannelError::NoTerminal);
-                                           },
-                                            core::platform::defaultSteadyClock() };
-};
-
-/// What a command that got all of its input at once did.
-struct Outcome
-{
-    int exitCode = 0;
-    std::string output;
-    std::string errors;
-
-    bool operator==(Outcome const&) const = default;
-};
-
-Outcome runWith(Services& services, Arguments const& arguments, std::string_view inputText = {})
-{
-    auto const input = newPipe();
-    auto const output = newPipe();
-    auto const errors = newPipe();
-    REQUIRE(endo::platform::writeAll(input->writer(), inputText) == WriteResult::Complete);
-    input->closeWriter();
-    auto const exitCode = services.run(arguments, input->reader(), output->writer(), errors->writer()).first;
-    output->closeWriter();
-    errors->closeWriter();
-    return { .exitCode = exitCode, .output = readAll(*output), .errors = readAll(*errors) };
 }
 
 } // namespace
@@ -200,6 +80,7 @@ TEST_CASE("Filters give out each line before their input ends", "[commands]")
              { "uniq" },
              { "tr", "a", "b" },
              { "cat", "-E" },
+             { "grep", "[0-9]" },
              { "tee" },
          })
     {
@@ -232,6 +113,8 @@ TEST_CASE("Commands that read end with 130 when asked to", "[commands]")
     for (auto const& arguments: std::initializer_list<Arguments> {
              { "cat" },
              { "cut", "-f", "1" },
+             { "clip" },
+             { "grep", "x" },
              { "head" },
              { "sort" },
              { "tail" },
@@ -305,10 +188,10 @@ TEST_CASE("The text commands", "[commands]")
     }
     CHECK(services.files.readFile("/copy") == "text+");
 
-    // Every missing file is reported, and there is no output.
+    // Missing files are reported, the others are read nevertheless.
     auto const missing = runWith(services, { "head", "/one", "/none", "/two", "/nor-this" });
     CHECK(missing.exitCode == 1);
-    CHECK(missing.output.empty());
+    CHECK(missing.output == "a\nb\nb\nc\n");
     CHECK(missing.errors.starts_with("head: /none: "));
     CHECK(missing.errors.contains("\nhead: /nor-this: "));
 
@@ -316,4 +199,74 @@ TEST_CASE("The text commands", "[commands]")
     CHECK(cat
           == Outcome {
               .exitCode = 1, .output = "b\nc\n", .errors = "cat: /none: No such file or directory\n" });
+}
+
+TEST_CASE("Commands read their own output file only once", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const path = directory.path() / "file";
+    auto const name = path.string();
+    auto& files = core::platform::NativeFileSystem::instance();
+    auto& processes = nativeProcesses();
+
+    for (auto const& arguments: std::initializer_list<Arguments> {
+             { "cat", name },
+             { "uniq", name },
+             { "grep", ".", name },
+             { "tr", "x", "y" },
+             { "cat", "-E" },
+         })
+    {
+        CAPTURE(arguments);
+        REQUIRE(files.writeFile(path, "a\nb\n").has_value());
+        auto const input = processes.openFile(path, O_RDONLY);
+        auto const output = processes.openFile(path, O_WRONLY | O_APPEND);
+        REQUIRE(input.has_value());
+        REQUIRE(output.has_value());
+
+        auto services = Services {};
+        services.fileSystem = &files;
+        // Without the limit, each round adds a few bytes and the command never ends.
+        auto rounds = 0;
+        services.stop = [&rounds] {
+            return ++rounds > 100;
+        };
+        CHECK(services.run(arguments, *input, *output, core::platform::standardError()).first == 0);
+        processes.closeHandle(*input);
+        processes.closeHandle(*output);
+        CHECK(files.readFile(path) == (arguments.back() == "-E" ? "a\nb\na$\nb$\n" : "a\nb\na\nb\n"));
+    }
+}
+
+TEST_CASE("cat ends with the last line of a range", "[commands]")
+{
+    auto const input = newPipe();
+    auto const output = newPipe();
+    REQUIRE(endo::platform::writeAll(input->writer(), "a\nb\n") == WriteResult::Complete);
+    auto services = Services {};
+    // It would wait for a third line.
+    auto asked = 0;
+    services.stop = [&asked] {
+        return ++asked > 3;
+    };
+    CHECK(
+        services
+            .run({ "cat", "-r", "1..2" }, input->reader(), output->writer(), core::platform::standardError())
+            .first
+        == 0);
+    output->closeWriter();
+    CHECK(readAll(*output) == "a\nb\n");
+}
+
+TEST_CASE("The null device is empty input", "[commands]")
+{
+    auto& processes = nativeProcesses();
+    auto const input = processes.openFile(core::platform::resolveDevicePath("/dev/null"), O_RDONLY);
+    REQUIRE(input.has_value());
+    auto const output = newPipe();
+    auto services = Services {};
+    CHECK(services.run({ "cat" }, *input, output->writer(), core::platform::standardError()).first == 0);
+    processes.closeHandle(*input);
+    output->closeWriter();
+    CHECK(readAll(*output).empty());
 }

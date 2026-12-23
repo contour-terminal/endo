@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/GrepCommand.hpp>
 
-#include <core/platform/SignalHandler.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <functional>
+#include <regex>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
-#include <platform/InterruptThrottle.hpp>
+#include <commands/GrepCommand.hpp>
 
 using namespace endo::grep;
 
@@ -344,7 +348,32 @@ TEST_CASE("grep.regex.invalid_pattern", "[grep]")
 namespace
 {
 
-/// Helper to collect output from searchLines into a string.
+/// Searches the lines until the search wants no more.
+/// @return What was written, and how many lines it took.
+std::pair<std::string, std::size_t> searchLines(std::vector<std::string> const& lines,
+                                                std::regex const& regex,
+                                                GrepOptions const& opts,
+                                                std::string_view filename = "",
+                                                bool showFilename = false,
+                                                GrepRenderOptions const& render = {})
+{
+    auto output = std::string {};
+    auto search = LineSearch { regex, opts, filename, showFilename, render, [&output](std::string_view text) {
+                                  output += text;
+                                  return true;
+                              } };
+    auto count = std::size_t { 0 };
+    for (auto const& line: lines)
+    {
+        ++count;
+        if (!search.add(line))
+            break;
+    }
+    std::ignore = search.finish();
+    return { output, count };
+}
+
+/// Helper to collect the output into a string.
 std::string collectOutput(std::vector<std::string> const& lines,
                           std::regex const& regex,
                           GrepOptions const& opts,
@@ -352,11 +381,7 @@ std::string collectOutput(std::vector<std::string> const& lines,
                           bool showFilename = false,
                           GrepRenderOptions const& render = {})
 {
-    std::string output;
-    auto const matchCount = searchLines(
-        lines, regex, opts, filename, showFilename, render, [&](std::string_view sv) { output += sv; });
-    (void) matchCount;
-    return output;
+    return searchLines(lines, regex, opts, filename, showFilename, render).first;
 }
 
 } // namespace
@@ -381,8 +406,7 @@ TEST_CASE("grep.search.no_match", "[grep]")
     auto regex = buildRegex(opts);
     REQUIRE(regex.has_value());
 
-    auto count = searchLines(lines, *regex, opts, "", false, {}, [](std::string_view) {});
-    CHECK(count == 0);
+    CHECK(collectOutput(lines, *regex, opts).empty());
 }
 
 // ============================================================================
@@ -406,7 +430,9 @@ TEST_CASE("grep.collect.recursive_uses_filesystem", "[grep]")
     opts.files = { "/root" };
 
     auto hasError = false;
-    auto const files = collectFiles(fs, opts, [](std::string_view) {}, hasError);
+    auto const never = std::function<bool()> { [] { return false; } };
+    auto stop = endo::commands::StopCheck { never };
+    auto const files = collectFiles(fs, opts, [](std::string_view) {}, hasError, stop);
 
     REQUIRE_FALSE(hasError);
     // Both regular files are collected through the FileSystem's coroutine walk;
@@ -414,29 +440,38 @@ TEST_CASE("grep.collect.recursive_uses_filesystem", "[grep]")
     REQUIRE(files.size() == 2);
 }
 
-TEST_CASE("grep.search.interrupt_aborts_early", "[grep]")
+TEST_CASE("grep.search.reads_no_more_than_it_needs", "[grep]")
 {
-    using core::platform::SignalHandler;
-    core::platform::SignalHandler::clearPendingSigint();
-
-    // More lines than the interrupt poll interval so the throttled check is reached.
-    auto const lines = std::vector<std::string>(1000, "match");
-    GrepOptions opts;
-    opts.patterns = { "match" };
-    auto regex = buildRegex(opts);
+    auto const lines = std::vector<std::string> { "a", "x", "b", "x", "c" };
+    auto opts = GrepOptions {};
+    opts.patterns = { "x" };
+    auto const regex = buildRegex(opts);
     REQUIRE(regex.has_value());
 
-    // Simulate a pending Ctrl+C (consistent with InterruptThrottle_test); the throttle peeks at
-    // it on its first poll and searchLines bails out, leaving the flag set for the caller.
-    core::platform::SignalHandler::simulateSigint();
-    auto throttle = endo::platform::InterruptThrottle {};
+    auto quiet = opts;
+    quiet.quiet = true;
+    CHECK(searchLines(lines, *regex, quiet) == std::pair { std::string {}, 2UZ });
 
-    auto const count = searchLines(lines, *regex, opts, "", false, {}, [](std::string_view) {}, &throttle);
+    auto names = opts;
+    names.filesWithMatches = true;
+    CHECK(searchLines(lines, *regex, names, "f") == std::pair { std::string { "f\n" }, 2UZ });
 
-    // The match loop aborts at the first poll boundary, long before all 1000 lines.
-    CHECK(count < 1000);
-    CHECK(core::platform::SignalHandler::hasPendingSigint()); // peek does not consume the flag
-    core::platform::SignalHandler::clearPendingSigint();      // do not leak into other tests
+    // The second match is only context behind the one that -m allows.
+    auto one = opts;
+    one.maxCount = 1;
+    one.afterContext = 2;
+    one.lineNumbers = true;
+    CHECK(searchLines(lines, *regex, one) == std::pair { std::string { "2:x\n3-b\n4-x\n" }, 4UZ });
+}
+
+TEST_CASE("grep.search.only_matching_skips_empty_matches", "[grep]")
+{
+    auto opts = GrepOptions {};
+    opts.patterns = { "x*" };
+    opts.onlyMatching = true;
+    auto const regex = buildRegex(opts);
+    REQUIRE(regex.has_value());
+    CHECK(collectOutput({ "axxbx", "c" }, *regex, opts) == "xx\nx\n");
 }
 
 TEST_CASE("grep.search.invert_match", "[grep]")

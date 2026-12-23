@@ -188,6 +188,37 @@ std::optional<int> parseNumber(std::string_view text) noexcept
     return value;
 }
 
+std::string_view takeNext(std::span<std::string const>& rest)
+{
+    auto const next = std::string_view { rest.front() };
+    rest = rest.subspan(1);
+    return next;
+}
+
+bool isShortOptions(std::string_view argument) noexcept
+{
+    return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
+}
+
+std::optional<std::vector<std::string>> operandsUnlessHelp(std::span<std::string const> arguments)
+{
+    auto operands = std::vector<std::string> {};
+    auto rest = arguments.subspan(1);
+    while (!rest.empty())
+    {
+        auto const argument = takeNext(rest);
+        if (argument == "--")
+        {
+            operands.insert(operands.end(), rest.begin(), rest.end());
+            break;
+        }
+        if (argument == "--help" || argument == "-h")
+            return std::nullopt;
+        operands.emplace_back(argument);
+    }
+    return operands;
+}
+
 // ---------------------------------------------------------------------------
 // Help text generation
 // ---------------------------------------------------------------------------

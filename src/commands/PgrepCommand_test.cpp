@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/PgrepCommand.hpp>
-#include <shell/commands/ProcessMatch.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
 #include <vector>
+
+#include <commands/PgrepCommand.hpp>
+#include <commands/ProcessMatch.hpp>
 
 using namespace endo::pgrep_cmd;
 using endo::ProcessEntry;
