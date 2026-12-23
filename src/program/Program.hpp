@@ -14,6 +14,7 @@
 #include <codegen/CompiledModule.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/check/Modules.hpp>
+#include <program/Library.hpp>
 #include <runtime/Session.hpp>
 
 namespace endo::program
@@ -22,6 +23,8 @@ namespace endo::program
 /// A compiled program.
 struct Program
 {
+    /// The modules of the library that it uses, each behind those it uses itself.
+    std::vector<LibraryModule> library;
     std::vector<codegen::CompiledModule>
         modules; ///< In the order in which they run; the program itself is last.
     std::vector<frontend::Diagnostic> warnings; ///< What looks wrong in the source.
@@ -48,16 +51,26 @@ struct Rejection
 ///             frontend::fileKindOf(), and where modules are looked for.
 /// @param source Its text.
 /// @param modules Finds the modules.
+/// @param library Has the modules of the library. It is only asked for those that the program uses.
 /// @return The program, or why there is none.
 [[nodiscard]] std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                                         std::string source,
-                                                        frontend::ModuleSource& modules);
+                                                        frontend::ModuleSource& modules,
+                                                        LibraryModules& library);
+
+/// Makes a program of compiled modules.
+/// @param modules The modules in the order in which they run.
+/// @param library Has the modules of the library. It is only asked for those that these modules use.
+/// @return The program; or why a module of the library is missing, which is a defect of endo.
+[[nodiscard]] std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,
+                                                       LibraryModules& library);
 
 /// @param diagnostic A message.
 /// @return It in one line, as `file:line:column: message`; a hint follows in brackets.
 [[nodiscard]] std::string toLine(frontend::Diagnostic const& diagnostic);
 
-/// Runs the modules of a program, up to the first one that does not complete.
+/// Runs the modules of a program, up to the first one that does not complete. Modules of the library that the
+/// session has already do not run again.
 /// @param session Where to run them.
 /// @param program The program.
 /// @return How the last one that ran ended, or why it could not be run; see runtime::Session::run().

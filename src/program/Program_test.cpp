@@ -6,15 +6,24 @@
 #include <algorithm>
 #include <expected>
 #include <format>
+#include <functional>
+#include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <codegen/Builtins.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/check/Modules.hpp>
+#include <program/Library.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <typedtree/Tree.hpp>
 
 using namespace endo;
 
@@ -44,15 +53,32 @@ class TestHost final: public runtime::Host
     auto files = core::platform::testing::InMemoryFileSystem {};
     files.addDirectory("/w");
     files.addFile("/w/Good.endo", "let twice (x: i64): i64 = x\n");
+    files.addDirectory("/w/Tools");
+    files.addFile("/w/Tools/Text.endo", "import Names\nlet hello (): str = Names.name + \"!\"\n");
+    files.addFile("/w/Tools/Names.endo", "let name: str = \"Ada\"\n");
     files.addFile("/w/Bad.endo", "let one: str = 1\n");
     return files;
 }
 
-[[nodiscard]] std::expected<program::Program, program::Rejection> compiled(std::string source)
+/// The library, which counts how often it is asked.
+class CountingLibrary final: public program::LibraryModules
+{
+  public:
+    [[nodiscard]] std::expected<program::LibraryModule, std::string> find(std::string_view name) override
+    {
+        names.emplace_back(name);
+        return program::LibraryCompiler::instance().find(name);
+    }
+
+    std::vector<std::string> names; ///< What it was asked for.
+};
+
+[[nodiscard]] std::expected<program::Program, program::Rejection> compiled(
+    std::string source, program::LibraryModules& library = program::LibraryCompiler::instance())
 {
     auto const files = moduleFiles();
     auto modules = frontend::FileModuleSource { files, {} };
-    return program::compile("/w/t.endo", std::move(source), modules);
+    return program::compile("/w/t.endo", std::move(source), modules, library);
 }
 
 /// @return What a source prints and how it ends, or why it is rejected.
@@ -122,6 +148,70 @@ TEST_CASE("Program.mistakes_in_modules_name_their_file")
     CHECK(kindOf("import Missing\nprintln Missing.one") == program::RejectionKind::Mistake);
 }
 
+TEST_CASE("Program.modules_run")
+{
+    CHECK(outcomeOf("import Good\nprintln (Good.twice 1)") == "1\nexit 0");
+    CHECK(outcomeOf("import Tools.Text\nprintln (Tools.Text.hello ())") == "Ada!\nexit 0");
+}
+
+TEST_CASE("Program.functions_of_the_library_run")
+{
+    CHECK(outcomeOf("println (map (fun x -> x + 1) [1; 2])") == "[2; 3]\nexit 0");
+    // As a value, and with a result that is a number.
+    CHECK(outcomeOf("println (map not [true; false])") == "[false; true]\nexit 0");
+    CHECK(outcomeOf("let mode = FileMode.owner (FileMode.fromBits 448)\nprintln (mode + 1)") == "8\nexit 0");
+    // Links Seq.endo, which uses Prelude.endo. Nothing calls it, as the front end does not lower `seq` yet.
+    CHECK(outcomeOf("let two (xs: seq<i64>): list<i64> = Seq.take 2 xs\nprintln 1") == "1\nexit 0");
+}
+
+TEST_CASE("Program.the_library_is_only_used_if_needed")
+{
+    auto library = CountingLibrary {};
+    REQUIRE(compiled("println 1", library).has_value());
+    CHECK(library.names.empty());
+
+    auto first = compiled("println (map not [true])\nprintln (filter not [true])", library);
+    REQUIRE(first.has_value());
+    CHECK(library.names == std::vector<std::string> { "library/Prelude" });
+
+    // A session keeps it for the next program.
+    auto second = compiled("println (not true)", library);
+    REQUIRE(second.has_value());
+    CHECK(first->library == second->library);
+    auto host = TestHost {};
+    auto session = runtime::Session::create({}, host);
+    REQUIRE(session.has_value());
+    auto const firstEnding = program::run(*session, *std::move(first));
+    auto const secondEnding = program::run(*session, *std::move(second));
+    CHECK(firstEnding == runtime::Ending { runtime::Completed {} });
+    CHECK(secondEnding == runtime::Ending { runtime::Completed {} });
+    CHECK(host.output == "[false]\n[]\nfalse\n");
+}
+
+TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
+{
+    auto const trees = frontend::lowerLibrary(frontend::builtInLibrary());
+    REQUIRE(trees.has_value());
+    auto names = std::set<std::string, std::less<>> {};
+    for (auto const& tree: *trees)
+        for (auto const& binding:
+             tree.bindings() | std::views::filter(std::not_fn(&typedtree::Binding::isPrivate)))
+        {
+            auto const name = frontend::libraryNameOf(tree.fileName(), binding.name);
+            CAPTURE(name);
+            names.insert(name);
+            auto const* const builtin = codegen::findBuiltin(name);
+            REQUIRE(builtin != nullptr);
+            // `length` and `append` have faster code elsewhere.
+            if (builtin->home != codegen::BuiltinHome::Library)
+                continue;
+            CHECK(builtin->module == codegen::libraryModuleOf(tree.fileName()));
+            CHECK(builtin->import == binding.name);
+        }
+    for (auto const& builtin: codegen::builtins())
+        CHECK((builtin.home != codegen::BuiltinHome::Library || names.contains(builtin.name)));
+}
+
 TEST_CASE("Program.what_is_not_supported_is_no_mistake")
 {
     // Once the front end lowers these, others take their place.
@@ -129,5 +219,4 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     // Those that only the code generator refuses.
     CHECK(kindOf("let f (x: i64)\n    requires x > 0\n    = x\nprintln (f 1)")
           == program::RejectionKind::NotSupported);
-    CHECK(kindOf("import Good\nprintln (Good.twice 1)") == program::RejectionKind::NotSupported);
 }

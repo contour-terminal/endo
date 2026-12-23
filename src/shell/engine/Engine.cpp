@@ -22,10 +22,12 @@
 #include <utility>
 #include <vector>
 
+#include <codegen/CompiledModule.hpp>
 #include <codegen/Compiler.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/check/Modules.hpp>
 #include <platform/InstallPaths.hpp>
+#include <program/Library.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
@@ -127,9 +129,11 @@ namespace
         auto module = codegen::compile(*tree, {});
         if (!module)
             return std::unexpected { Messages { std::format("endo: {}", module.error().message) } };
-        auto program = program::Program {};
-        program.modules.push_back(*std::move(module));
-        return program;
+        auto modules = std::vector<codegen::CompiledModule> {};
+        modules.push_back(*std::move(module));
+        return program::link(std::move(modules), program::LibraryCompiler::instance())
+            .transform_error(
+                [](std::string const& error) { return Messages { std::format("endo: {}", error) }; });
     }
 
     /// Reads and compiles a file with source. A `#!` line stays: it is a comment, and the places count it.
@@ -142,7 +146,7 @@ namespace
             return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
 
         auto modules = frontend::FileModuleSource { files, {} };
-        return program::compile(path, *std::move(source), modules)
+        return program::compile(path, *std::move(source), modules, program::LibraryCompiler::instance())
             .transform_error(
                 [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }

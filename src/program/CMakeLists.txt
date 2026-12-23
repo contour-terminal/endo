@@ -2,6 +2,8 @@
 # links it only with ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 if(ENDO_USE_ISOLINE)
     add_library(endo-program STATIC
+        Library.cpp
+        Library.hpp
         Program.cpp
         Program.hpp
         System.cpp

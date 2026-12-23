@@ -13,6 +13,7 @@
 #include <utility>
 #include <variant>
 
+#include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
@@ -41,7 +42,9 @@ namespace
     /// A file with its types and everything that was reported about it.
     struct CheckedFile
     {
+        std::string module; ///< Its name in the whole program if it is a module; else empty.
         frontend::TypedFile file;
+        frontend::ModuleExports imported; ///< What it imports.
         Diagnostics diagnostics;
     };
 
@@ -56,9 +59,11 @@ namespace
     }
 
     /// Checks a file that is parsed.
-    [[nodiscard]] CheckedFile check(frontend::syntax::File file,
+    /// @param module Its name in the whole program if it is a module; else empty.
+    [[nodiscard]] CheckedFile check(std::string module,
+                                    frontend::syntax::File file,
                                     typedtree::FileKind kind,
-                                    frontend::ModuleExports const& imported,
+                                    frontend::ModuleExports imported,
                                     Diagnostics diagnostics)
     {
         auto const& catalogue = frontend::Catalogue::builtIn();
@@ -66,7 +71,10 @@ namespace
         auto typed = frontend::infer(std::move(names), catalogue, imported, diagnostics);
         frontend::checkExhaustiveness(typed, diagnostics);
         frontend::checkRules(typed, catalogue, diagnostics);
-        return { .file = std::move(typed), .diagnostics = std::move(diagnostics) };
+        return { .module = std::move(module),
+                 .file = std::move(typed),
+                 .imported = std::move(imported),
+                 .diagnostics = std::move(diagnostics) };
     }
 
     /// Parses and checks a file and everything that it imports.
@@ -90,16 +98,20 @@ namespace
         };
         for (auto& module: graph.modules)
         {
-            auto const imported = exportsOf(module.imports);
-            checked.push_back(check(std::move(module.file),
+            checked.push_back(check(std::move(module.name),
+                                    std::move(module.file),
                                     typedtree::FileKind::Module,
-                                    imported,
+                                    exportsOf(module.imports),
                                     std::move(module.diagnostics)));
+            auto const& last = checked.back();
             interfaces.push_back(std::make_shared<frontend::ModuleInterface>(
-                frontend::interfaceOf(checked.back().file, std::move(module.name), imported)));
+                frontend::interfaceOf(last.file, last.module, last.imported)));
         }
-        checked.push_back(check(
-            std::move(file), frontend::fileKindOf(path), exportsOf(graph.imports), std::move(diagnostics)));
+        checked.push_back(check(std::move(graph.name),
+                                std::move(file),
+                                frontend::fileKindOf(path),
+                                exportsOf(graph.imports),
+                                std::move(diagnostics)));
         return checked;
     }
 
@@ -122,7 +134,8 @@ namespace
 
 std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           std::string source,
-                                          frontend::ModuleSource& modules)
+                                          frontend::ModuleSource& modules,
+                                          LibraryModules& library)
 {
     auto files = checkAll(path, std::move(source), modules);
     auto reported = std::vector<Diagnostic> {};
@@ -135,10 +148,10 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
     // Everything that is not supported is reported, not only what the first file uses.
     auto trees = std::vector<typedtree::Tree> {};
     auto missing = std::vector<Diagnostic> {};
-    for (auto const& [file, unused]: files)
+    for (auto const& [module, file, imported, unused]: files)
     {
         auto diagnostics = Diagnostics { file.resolved.file.name };
-        if (auto tree = frontend::lower(file, frontend::Catalogue::builtIn(), diagnostics))
+        if (auto tree = frontend::lower(file, frontend::Catalogue::builtIn(), imported, diagnostics))
             trees.push_back(*std::move(tree));
         else
             append(missing, diagnostics.all());
@@ -147,15 +160,55 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
         return std::unexpected { Rejection { .kind = RejectionKind::NotSupported,
                                              .diagnostics = std::move(missing) } };
 
-    auto program = Program { .modules = {}, .warnings = std::move(reported) };
-    for (auto const& tree: trees)
+    auto compiled = std::vector<codegen::CompiledModule> {};
+    for (auto const& [file, tree]: std::views::zip(files, trees))
     {
         auto module = codegen::compile(tree, {});
         if (!module)
-            return std::unexpected { rejectionOf(std::move(module).error(),
-                                                 std::string { tree.fileName() }) };
-        program.modules.push_back(*std::move(module));
+            return std::unexpected { rejectionOf(std::move(module).error(), tree.fileName()) };
+        // The code generator only knows the name of the file, not the folders in front of it.
+        module->name = file.module;
+        compiled.push_back(*std::move(module));
     }
+    return link(std::move(compiled), library)
+        .transform([&](Program program) {
+            program.warnings = std::move(reported);
+            return program;
+        })
+        .transform_error([&](std::string message) {
+            return rejectionOf({ .message = std::move(message), .range = std::nullopt },
+                               files.back().file.resolved.file.name);
+        });
+}
+
+std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,
+                                         LibraryModules& library)
+{
+    auto program = Program {};
+    // The modules of the library import each other only in one direction, so this ends.
+    auto const add = [&](this auto const& self,
+                         codegen::CompiledModule const& importer) -> std::expected<void, std::string> {
+        for (auto const& name: importer.imports)
+        {
+            auto const isKnown = std::ranges::contains(
+                program.library, name, [](LibraryModule const& each) -> std::string const& {
+                    return each->compiled().name;
+                });
+            if (!name.starts_with(codegen::LibraryPrefix) || isKnown)
+                continue;
+            auto module = library.find(name);
+            if (!module)
+                return std::unexpected { std::move(module).error() };
+            if (auto added = self((*module)->compiled()); !added)
+                return added;
+            program.library.push_back(*std::move(module));
+        }
+        return {};
+    };
+    for (auto const& module: modules)
+        if (auto added = add(module); !added)
+            return std::unexpected { std::move(added).error() };
+    program.modules = std::move(modules);
     return program;
 }
 
@@ -172,12 +225,15 @@ std::string toLine(Diagnostic const& diagnostic)
 std::expected<runtime::Ending, std::string> run(runtime::Session& session, Program program)
 {
     auto ending = std::expected<runtime::Ending, std::string> { runtime::Completed {} };
+    auto const isCompleted = [&] {
+        return ending && std::holds_alternative<runtime::Completed>(*ending);
+    };
+    for (auto const& module: program.library)
+        if (isCompleted() && !session.hasModule(module->compiled().name))
+            ending = session.run(*module);
     for (auto& module: program.modules)
-    {
-        ending = session.run(std::move(module));
-        if (!ending || !std::holds_alternative<runtime::Completed>(*ending))
-            break;
-    }
+        if (isCompleted())
+            ending = session.run(std::move(module));
     return ending;
 }
 

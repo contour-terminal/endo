@@ -19,6 +19,16 @@ The program gets the environment variables, the working directory and the standa
 it sets with `Env.set` reaches the programs it starts. Two things are missing so far: Ctrl-C ends `endo` at once, without
 cleanup, and a program goes on when nobody reads its output any more, as in `endo --engine=isoline FILE | head`.
 
+## The library written in Endo
+
+`map`, `Option.bind` and other functions are written in Endo, in `src/runtime/library/Prelude.endo` and `Seq.endo`. Each
+file becomes a module, `library/Prelude` and `library/Seq`, and a program that uses one of its functions imports it. A
+program that uses none does not need the modules.
+
+`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. For now that is `LibraryCompiler`:
+it compiles a module when a program of the process needs it for the first time. The sessions of a process share the module
+and its machine code.
+
 ## Tests
 
 `endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests-strict/`:

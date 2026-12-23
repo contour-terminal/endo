@@ -29,6 +29,7 @@
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/Streams.hpp>
+#include <program/Library.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
@@ -270,7 +271,8 @@ namespace
         if (!source)
             return failed(source.error());
         auto modules = frontend::FileModuleSource { files, {} };
-        auto program = program::compile(test.path, *std::move(source), modules);
+        auto program =
+            program::compile(test.path, *std::move(source), modules, program::LibraryCompiler::instance());
         if (!program)
             return resultOf(test, std::move(program).error());
         if (!test.expectedErrors.empty())
