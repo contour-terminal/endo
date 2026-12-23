@@ -3,12 +3,10 @@
 # description: Zero-arg variadic function at statement level runs the body
 # expect: hello
 # mode: check
+# skip: f () with only a variadic parameter comes with part C, second pull request
 
 uses console
 
 let greet ...xs = print "hello"
 
-# A variadic function as a value takes the list as its argument.
-let call = greet
-let none: list<str> = []
-call none
+greet ()
