@@ -75,7 +75,9 @@ See the [FAQ](../FAQ.md) for a detailed comparison of `|` vs `|>`.
 
 ### Structured Output
 
-`ls` and `ps` give records when a `|>` follows them. The output of other commands is text.
+`ls`, `ls DIR` and `ps` alone are shown as a table, and give records when a `|>` follows them.
+With options, as in `ls -la` or `ps aux`, the system's program runs. The output of other commands
+is text.
 See [Structured Output](structured-output.md) for details.
 
 ## Interactive Features

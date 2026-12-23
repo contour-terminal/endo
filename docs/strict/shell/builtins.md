@@ -23,6 +23,9 @@ uses env, fs.write, console
 `jobs`, `fg`, `bg`, `wait`, `bind`, `history`, `dirconfig`, `source`, `source-env`,
 `set-user-var`, `unset` and `set` cannot be used in files.
 
+In a file, the built-ins such as `cd` and `rm` are commands: `& cd dir`, `& rm f`. There are no
+functions of these names.
+
 ---
 
 ## echo
@@ -190,36 +193,35 @@ unset MY_VAR
 
 ## read
 
-Read input from the user or a file descriptor.
+Read a line of input.
 
 **Syntax:**
 
 ```
-read [options] [variable...]
+read
 ```
 
-**Description:** Reads a line of input and splits it into variables using `$IFS`.
-
-**Flags:**
-
-| Flag | Description |
-|------|-------------|
-| `-p PROMPT` | Display a prompt string before reading |
-| `-r` | Do not interpret backslash escapes |
-| `-s` | Silent mode (do not echo input, useful for passwords) |
-| `-n COUNT` | Read at most COUNT characters |
-| `-t SECONDS` | Timeout after SECONDS (returns failure if exceeded) |
-| `-d DELIM` | Use DELIM as the line delimiter instead of newline |
+**Description:** Reads a line of input and passes it on as its output. In parentheses it gives
+the line as a `result<str, Error>`. `read` sets no variables and has no options.
 
 **Example:**
 
 ```endo-prompt
-read -p "Enter your name: " name
-echo "Hello, $name!"
+print "Name: "
+let name = (& read)?
+echo $"Hello, {name}!"
+```
 
-read -s -p "Password: " password
+```endo
+uses process, console
 
-read -n 1 -p "Continue? (y/n) " answer
+/// Asks for a name and greets.
+let greet (): result<unit, Error>
+    uses process, console
+  =
+    print "Name: "
+    let name = (& read)?
+    Ok (println $"Hello, {name}!")
 ```
 
 ---
@@ -1379,7 +1381,7 @@ rand <min> <max>
 ```
 
 **Description:** Returns a random integer in the inclusive range [min, max]. It is a function with
-the effect `random`. There is no form without arguments.
+the effect `random`. There is no form without arguments: name the range, as in `rand 0 1000000`.
 
 **Example:**
 
@@ -2185,7 +2187,7 @@ wrapped in a tmux passthrough (`DCS tmux ; ... ST`), which needs `set -g allow-p
 `set-user-var` writes to the shell's terminal whenever the shell is attached to one, even when
 its own standard output is redirected (like `clip`); otherwise it does nothing and succeeds. It
 is not affected by the `Shell.integration` setting. It is typed at the prompt. In `init.endo`, it is
-the function `Shell.setUserVariable`; scripts cannot use it.
+the function `Shell.setUserVariable`.
 
 **Options:**
 

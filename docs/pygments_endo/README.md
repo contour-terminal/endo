@@ -20,5 +20,6 @@ git mv -f docs/pygments_endo/lexer_strict.py docs/pygments_endo/lexer.py
 ```
 
 Then, in `lexer.py`, rename the class to `EndoLexer`, its `aliases` to `["endo"]` and `filenames`
-to `["*.endo"]`; remove the `endo-strict` entry point from `setup.py`; and change the defaults of
+to `["*.endo"]`; move `EndoPromptLexer` along; remove the `endo-strict` entry point from
+`setup.py` and point `endo-prompt` at `pygments_endo.lexer:EndoPromptLexer`; and change the defaults of
 `--lexer` and `--grammar` in `check_highlighting.py`. Fences that say `endo-strict` become `endo`.

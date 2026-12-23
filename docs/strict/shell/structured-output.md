@@ -46,9 +46,16 @@ println names
 | `ps` | `ProcessInfo` | `pid`, `ppid`, `user`, `cpu`, `mem`, `command` |
 | `ls` | `FileInfo` | `name`, `size`, `mode`, `mtime`, `isDir`, `isSymlink`, `target`, `path` |
 
-At the prompt, they work directly in front of `|>`:
+At the prompt, `ls`, `ls DIR` and `ps` alone are shown as a table, with icons and links. Hidden
+files are shown, dimmed. The same holds for the result of a pipeline such as `ls |> filter …`.
+With options, as in `ls -la` or `ps aux`, the system's program of that name runs and its output is
+text.
 
 ```endo-prompt
+ls
+ls src
+ps
+
 # Filter processes by CPU usage
 ps |> filter (_.cpu > 5.0) |> sortBy _.cpu
 

@@ -7,6 +7,7 @@ see ``README.md`` in this folder. The words of the language are the table ``Word
 """
 
 from pygments.lexer import RegexLexer, bygroups, include, words
+from pygments.lexers.special import TextLexer
 from pygments.token import Comment, Keyword, Name, Number, Operator, Punctuation, String, Text, Whitespace
 
 
@@ -207,3 +208,11 @@ class EndoStrictLexer(RegexLexer):
             (r"\\", String.Double),
         ],
     }
+
+
+class EndoPromptLexer(TextLexer):
+    """What is typed at the prompt (``endo-prompt`` blocks), shown as plain text."""
+
+    name = "Endo prompt"
+    aliases = ["endo-prompt"]
+    filenames = []
