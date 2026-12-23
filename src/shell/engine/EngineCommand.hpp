@@ -8,6 +8,11 @@
 /// What the program endo does with the option --engine=isoline. It is there only if endo is built with
 /// ENDO_ISOLINE_SHELL.
 
+namespace endo
+{
+class TTY;
+}
+
 namespace endo::engine
 {
 
@@ -23,10 +28,23 @@ namespace endo::engine
 ///         1 in every other case.
 [[nodiscard]] int runTreeFile(std::string_view path, std::span<char const* const> arguments);
 
+/// The same on another terminal, for tests. What the engine itself has to say still goes to the standard
+/// error of the process.
+/// @param tty Where all output goes.
+/// @param path As above.
+/// @param arguments As above.
+/// @return As above.
+[[nodiscard]] int runTreeFile(TTY& tty, std::string_view path, std::span<char const* const> arguments);
+
 /// Reads lines from standard input and runs each as if it was typed at the prompt: the hidden command
 /// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one. There is no prompt,
 /// and no init.endo or directory config is read.
 /// @return The code that `exit` was called with, or else `$?` after the last line.
 [[nodiscard]] int runLines();
+
+/// The same on another terminal, for tests.
+/// @param tty Where the lines come from, and where all output goes.
+/// @return As runLines().
+[[nodiscard]] int runLines(TTY& tty);
 
 } // namespace endo::engine

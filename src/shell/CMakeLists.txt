@@ -253,7 +253,9 @@ endif()
 
 if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
-    target_sources(endo-shell PRIVATE engine/EngineCommand.hpp engine/EngineCommand.cpp)
+    target_sources(endo-shell PRIVATE
+        engine/EngineCommand.hpp engine/EngineCommand.cpp
+        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
     target_link_libraries(endo-shell PRIVATE endo-engine endo-codegen endo-runtime)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
@@ -353,6 +355,19 @@ if(ENDO_TESTING)
     set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 120)
     if(WIN32)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
+    endif()
+
+    # Compares what today's shell and the engine show. A program of its own: the engine makes this process ignore
+    # SIGPIPE, which today's shell relies on.
+    if(ENDO_ISOLINE_SHELL)
+        add_executable(test-endo-display test_main.cpp engine/TerminalDisplay_test.cpp)
+        target_link_libraries(test-endo-display endo-shell endo-engine endo-codegen endo-runtime core::testing
+            Catch2::Catch2)
+        add_test(NAME test-endo-display COMMAND test-endo-display)
+        set_tests_properties(test-endo-display PROPERTIES TIMEOUT 300)
+        enable_sanitizers(test-endo-display)
+        enable_clang_tidy(test-endo-display)
+        enable_static_linking(test-endo-display)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:

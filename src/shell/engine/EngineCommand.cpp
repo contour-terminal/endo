@@ -5,6 +5,9 @@
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/EngineCommand.hpp>
 #include <shell/engine/PromptLines.hpp>
+#include <shell/engine/TerminalDisplay.hpp>
+#include <shell/output/MistakeFormatter.hpp>
+#include <shell/output/TableOutput.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <http/HttpClient.hpp>
@@ -177,8 +180,10 @@ namespace
     class System
     {
       public:
+        /// @param tty The terminal; must outlive this object.
         /// @param arguments What the program was started with.
-        explicit System(std::vector<std::string> arguments): _arguments { std::move(arguments) }
+        System(TTY& tty, std::vector<std::string> arguments):
+            _arguments { std::move(arguments) }, _tty { tty }
         {
             // A new registry refuses only names that core::tui ships itself, and endo's is none of them.
             std::ignore = _highlighters.registerLanguage(endoLanguageDefinition());
@@ -219,7 +224,7 @@ namespace
 
       private:
         std::vector<std::string> _arguments;
-        TTY& _tty = NativeTTY::instance();
+        TTY& _tty;
         core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
         platform::ProcessManager& _processes = NativeProcessManager::instance();
         std::unique_ptr<core::platform::ProcessEnvironment> _variables =
@@ -256,6 +261,13 @@ namespace
             .arguments = _arguments,
         } };
     };
+
+    /// What shows the values of a program. Nothing can change the settings of listings yet, since the
+    /// properties of the shell are missing.
+    TerminalDisplay displayOf(TTY const& tty, core::tui::SyntaxHighlighterRegistry const& highlighters)
+    {
+        return TerminalDisplay { tty, highlighters, [] { return ListingSettings {}; } };
+    }
 
     /// Says why a program failed, unless it did that itself.
     /// @param file The file of the tree.
@@ -299,7 +311,7 @@ namespace
 
 } // namespace
 
-int runTreeFile(std::string_view path, std::span<char const* const> arguments)
+int runTreeFile(TTY& tty, std::string_view path, std::span<char const* const> arguments)
 {
     auto const fail = [](std::string_view message) {
         std::println(stderr, "endo: {}", message);
@@ -323,10 +335,12 @@ int runTreeFile(std::string_view path, std::span<char const* const> arguments)
         return fail(module.error().message);
 
     commands::ignoreClosedPipes();
-    auto system = System { { arguments.begin(), arguments.end() } };
+    auto system = System { tty, { arguments.begin(), arguments.end() } };
     auto options = runtime::SessionOptions {};
     options.library = &system.library();
     options.commands.emplace(system.services());
+    auto display = displayOf(tty, options.commands->highlighters);
+    options.display = &display;
     auto host = ProcessHost { options.commands->standard };
     auto session = runtime::Session::create(options, host);
     if (!session)
@@ -340,26 +354,6 @@ int runTreeFile(std::string_view path, std::span<char const* const> arguments)
 
 namespace
 {
-    /// Writes messages to standard error, after all output that came before.
-    class PlainMessages final: public PromptMessages
-    {
-      public:
-        /// @param host Writes them; must outlive this object.
-        explicit PlainMessages(ProcessHost& host) noexcept: _host { &host } {}
-
-        void show(frontend::Diagnostic const& diagnostic, std::string_view source) override
-        {
-            write(frontend::formatDiagnostic(diagnostic, source));
-        }
-
-        void show(std::string_view text) override { write(std::format("{}\n", text)); }
-
-      private:
-        void write(std::string const& text) { std::ignore = _host->write(runtime::Stream::Error, text); }
-
-        ProcessHost* _host;
-    };
-
     /// The commands of the prompt that need a shell: there is none.
     class NoShell final: public commands::PromptCommands
     {
@@ -375,9 +369,9 @@ namespace
     };
 } // namespace
 
-int runLines()
+int runLines(TTY& tty)
 {
-    auto system = System { {} };
+    auto system = System { tty, {} };
     auto services = system.services();
     std::ignore = std::signal(SIGINT, noteInterrupt);
     services.noteInterrupt = [] {
@@ -389,7 +383,9 @@ int runLines()
     services.jobs = &jobs;
     auto shell = NoShell {};
     services.promptCommands = &shell;
-    auto engine = Engine::create({ .host = host, .library = system.library(), .services = services });
+    auto display = displayOf(tty, services.highlighters);
+    auto engine = Engine::create(
+        { .host = host, .library = system.library(), .services = services, .display = &display });
     if (!engine)
     {
         std::println(stderr, "endo: {}", engine.error());
@@ -397,7 +393,10 @@ int runLines()
     }
     auto frontEnd = frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, {} };
     auto const trees = treesOf(frontEnd);
-    auto messages = PlainMessages { host };
+    auto const noColor = services.environment.get("NO_COLOR").value_or("");
+    auto messages = TerminalMessages {
+        host, tty.isStderrTerminal() && noColor.empty() ? LineColors { &highlightColors } : LineColors {}
+    };
     auto lines = PromptLines { *engine, *trees, services.workingDirectory, messages };
 
     // Read without a buffer: what follows a line belongs to the commands in it.
@@ -427,6 +426,16 @@ int runLines()
     std::ignore = engine->leaveAll();
     std::ignore = host.flush();
     return shellExit.value_or(exitCode);
+}
+
+int runTreeFile(std::string_view path, std::span<char const* const> arguments)
+{
+    return runTreeFile(NativeTTY::instance(), path, arguments);
+}
+
+int runLines()
+{
+    return runLines(NativeTTY::instance());
 }
 
 } // namespace endo::engine
