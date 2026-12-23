@@ -1,0 +1,24 @@
+; The program goes on while the command runs.
+; expect: Ok ()
+; expect-job: endo-test-program wait 300
+(tree 4 "" session "session:background"
+  (types
+    (0 str)
+    (1 unit)
+    (2 i64)
+    (3 (named "builtin" "Error"))
+    (4 (result 1 3))
+    (5 (var 0))
+    (6 (fun 5 1)))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 2)
+      (field "message" 0))
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @1:1-1:9 (typeArgs 4)
+      (command print background 4 @2:1-2:9
+        (program @3:1-3:9
+          (string "endo-test-program" 0 @4:1-4:9)
+          (string "wait" 0 @5:1-5:9)
+          (string "300" 0 @6:1-6:9))))))

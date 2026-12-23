@@ -426,6 +426,13 @@ class IRGenerator final: public ast::Visitor
     bool tryGenerateBuiltinCall(std::string const& name, std::vector<ast::Expr const*> const& argExprs);
 
     /// Dispatches a data-driven builtin call from the registry.
+    /// @param entry The builtin that is called.
+    /// @param args Its arguments, in source order.
+    /// @return The callback to call for these arguments; nothing if one is a text where a list is needed,
+    ///         which is then reported.
+    [[nodiscard]] std::optional<std::string_view> callbackFor(BuiltinCallEntry const& entry,
+                                                              std::span<CoreVM::Value* const> args);
+
     /// Evaluates args, calls the callback, annotates the result.
     /// @return true if dispatched successfully
     bool dispatchBuiltinCall(BuiltinCallEntry const& entry, std::vector<ast::Expr const*> const& argExprs);

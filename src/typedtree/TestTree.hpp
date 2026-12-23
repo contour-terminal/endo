@@ -35,8 +35,10 @@ struct TestTree
 {
     static constexpr auto Range = SourceRange { .line = 1, .column = 1, .endLine = 1, .endColumn = 2 };
 
-    explicit TestTree(FileKind kind = FileKind::Script, std::string fileName = "test.endo"):
-        tree { std::move(fileName), kind }
+    explicit TestTree(FileKind kind = FileKind::Script,
+                      std::string fileName = "test.endo",
+                      std::string sessionName = {}):
+        tree { std::move(fileName), kind, std::move(sessionName) }
     {
     }
 

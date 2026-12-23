@@ -323,7 +323,9 @@ void Inferrer::noField(SourceRange range, TermId type, std::string_view name)
                    std::format("'{}' has no field '{}'", write(type), name),
                    closest.best().empty() ? std::string {}
                                           : std::format("did you mean '{}'?", closest.best()));
-    _unifier.giveUp(type);
+    // That a part of it is not known is no further error. It is not given up: while somebody types the name
+    // of a field, completion needs the type.
+    _result.reported.insert_range(_unifier.partsFirst(type));
 }
 
 std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field const& node, TermId base)

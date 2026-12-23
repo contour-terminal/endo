@@ -237,12 +237,6 @@ std::expected<GlobalRef, CompileError> Objects::descriptor(ObjectForm const& for
         global = define(form);
         _module.builder().exportAs(descriptorName(form), global);
     }
-    else if (form.module->empty())
-    {
-        // An earlier command of the prompt is no module to import from yet.
-        return notSupported(
-            std::format("building values of type {}, which the file does not declare", form.typeName));
-    }
     else
     {
         global = _module.builder().importGlobal(

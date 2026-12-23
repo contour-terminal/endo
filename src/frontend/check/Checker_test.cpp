@@ -235,6 +235,16 @@ TEST_CASE("Checker: the kind of a file comes from its name")
     auto const result = resultOf("let f (n: i64): i64 = n\n", path);
     REQUIRE(result.tree);
     CHECK(result.tree->kind() == kind);
+    CHECK(testing::mistakesOf(*result.tree).empty());
+}
+
+TEST_CASE("Checker: the types of a session file belong to its session")
+{
+    auto const result = resultOf("type Point = { x: i64 }\nlet p = { x = 1 }\nprintln p.x\n", "/init.endo");
+    REQUIRE(result.tree);
+    CHECK(typedtree::isSessionName(result.tree->moduleName()));
+    CHECK(testing::mistakesOf(*result.tree).empty());
+    CHECK(typedtree::toText(*result.tree).contains("(named \"session:file\" \"Point\")"));
 }
 
 TEST_CASE("Checker: a module is checked once and reported in every call")
@@ -836,7 +846,7 @@ TEST_CASE("Checker: every program of the corpus")
     for (auto const& program: programs)
     {
         CAPTURE(program.name);
-        auto const results = checker.check(program.source, "/" + program.name);
+        auto const results = checker.check(program.source, "/" / syntax::testing::pathOf(program));
         auto const& result = results.front();
 
         auto const hasMistake =
@@ -919,4 +929,42 @@ TEST_CASE("Checker: a long chain of modules")
     CHECK(std::ranges::count_if(results, [](auto const& result) { return !result.diagnostics.empty(); })
           == 1);
     CHECK(results.front().faultyModules.size() == 1);
+}
+
+TEST_CASE("Checker: the path of a file tells what it can do with the shell's properties",
+          "[frontend][checker][properties]")
+{
+    auto const set = std::string { "Prompt.spacing <- 0" };
+    auto files =
+        Workspace { { FileEntry { .path = "/c/init.endo", .content = set },
+                      FileEntry { .path = "/c/completers/a.endo", .content = set },
+                      FileEntry { .path = "/c/completers/b.endo", .content = "let x = Prompt.spacing" },
+                      FileEntry { .path = "/c/script.endo", .content = set } } };
+    auto const messagesOf = [&](std::string const& path) {
+        auto const results = files.check(path);
+        REQUIRE(results.size() == 1);
+        CHECK((results.front().tree != nullptr) == results.front().diagnostics.empty());
+        return testing::messages(results.front().diagnostics);
+    };
+    CHECK(messagesOf("/c/init.endo").empty());
+    CHECK(messagesOf("/c/completers/a.endo")
+          == "1:1 a completer cannot set 'Prompt.spacing' -> set it in init.endo\n");
+    CHECK(messagesOf("/c/completers/b.endo").empty());
+    CHECK(
+        messagesOf("/c/script.endo")
+        == "1:1 'Prompt.spacing' belongs to the shell and can only be used in init.endo -> move it there\n");
+}
+
+TEST_CASE("Checker: a 'match' on a property needs all cases", "[frontend][checker][properties]")
+{
+    auto files = Workspace { { FileEntry {
+        .path = "/c/init.endo",
+        .content =
+            "open Prompt\nmatch layout with\n| Layout.Boxed -> ()\n| Prompt.Layout.TwoLine -> ()" } } };
+    auto const results = files.check("/c/init.endo");
+    REQUIRE(results.size() == 1);
+    auto const text = testing::messages(results.front().diagnostics);
+    CAPTURE(text);
+    CHECK(text.contains("missing: "));
+    CHECK(text.contains("Layout.SingleLine"));
 }

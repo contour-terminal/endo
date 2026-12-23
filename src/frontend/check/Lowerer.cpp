@@ -3,6 +3,8 @@
 #include <array>
 #include <format>
 #include <ranges>
+#include <string>
+#include <string_view>
 
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/check/Lowering.hpp>
@@ -17,7 +19,12 @@ using typedtree::Primitive;
 
 namespace
 {
-    /// @return The types of a file as they are in its tree: those that a module declares have its name.
+    /// The name of the tree of a whole session file. Only its check needs one: at a prompt, whoever runs the
+    /// file names its trees.
+    constexpr auto CheckedSession = std::string_view { "session:file" };
+
+    /// @return The types of a file as they are in its tree: those that a module or session declares have its
+    ///         name.
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
                                                   std::string const& module)
     {
@@ -44,7 +51,10 @@ Lowerer::Lowerer(TypedFile const& file,
     _file { file },
     _diagnostics { diagnostics },
     _imported { imported },
-    _tree { file.resolved.file.name, file.resolved.kind },
+    _tree { file.resolved.file.name,
+            file.resolved.kind,
+            file.resolved.kind == typedtree::FileKind::Session ? std::string { CheckedSession }
+                                                               : std::string {} },
     _declarations { file, imported, _tree },
     _uses { catalogue, _declarations, _tree }
 {

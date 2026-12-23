@@ -50,7 +50,9 @@ Ending notStarted(std::string_view name, core::platform::PlatformError reason)
 Ending failedWithCode(std::string_view name, int exitCode)
 {
     auto const code = toErrorCode(exitCode);
-    return failed(code, std::format("'{}' failed with exit code {}", name, code));
+    auto ending = failed(code, std::format("'{}' failed with exit code {}", name, code));
+    ending.error.hasSpoken = true;
+    return ending;
 }
 
 Ending unknownEnding(std::string_view name)

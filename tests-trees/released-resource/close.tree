@@ -1,0 +1,6 @@
+; close-before: session:held
+; expect: close first
+(tree 4 "" session "session:held-close"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

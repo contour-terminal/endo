@@ -10,6 +10,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -20,6 +21,7 @@
 #include <isoline/api/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/Interrupts.hpp>
 #include <runtime/SharedModule.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
@@ -36,7 +38,10 @@ struct Completed
 /// A check failed.
 struct Failure
 {
-    std::string file;             ///< The file it is in.
+    std::string file; ///< The file it is in; empty for a command typed at the prompt.
+    /// The prompt command it is in, which can be an earlier one than that which ran; empty for a file that is
+    /// none.
+    std::string session;
     typedtree::MarkKind kind;     ///< What was checked.
     typedtree::SourceRange range; ///< The place.
     bool operator==(Failure const&) const = default;
@@ -47,6 +52,18 @@ struct RuntimeFailure
 {
     std::string message; ///< What is wrong.
     bool operator==(RuntimeFailure const&) const = default;
+};
+
+/// An `Error` or a `None` left the top-level statements of a session with a name. The command failed, and the
+/// shell goes on. In every other tree this is an Exited, and the program has printed the message.
+struct Failed
+{
+    int code;            ///< The exit code.
+    std::string message; ///< What a script would have printed, without the line end; can be empty.
+    /// Whether that is only the exit code of a command that ran, which has normally said itself what is
+    /// wrong.
+    bool hasSpoken = false;
+    bool operator==(Failed const&) const = default;
 };
 
 /// The program ended itself.
@@ -84,8 +101,22 @@ struct Abandoned
 };
 
 /// How a program ended. LimitReached is only for calls of kept functions, and NobodyReads only for programs.
-using Ending =
-    std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, NobodyReads, LimitReached, Abandoned>;
+using Ending = std::variant<Completed,
+                            Failure,
+                            RuntimeFailure,
+                            Failed,
+                            Exited,
+                            Cancelled,
+                            NobodyReads,
+                            LimitReached,
+                            Abandoned>;
+
+/// A definition that a prompt command exports.
+struct DefinitionName
+{
+    std::string session; ///< The name of the prompt command.
+    std::string name;    ///< What later ones import it as, such as `x` or `x:2`.
+};
 
 /// How a call of a kept function ended.
 /// @tparam Result What it returns.
@@ -139,6 +170,10 @@ struct SessionOptions
     ///
     /// Whoever runs programs with commands has to call commands::ignoreClosedPipes() before.
     std::optional<commands::Services> commands = std::nullopt;
+    /// The properties of the shell; must outlive the session. Without it, programs that use one are faulty.
+    ShellProperties* properties = nullptr;
+    /// Shows the values of the prompt; must outlive the session. Without it, they are printed as text.
+    ValueDisplay* display = nullptr;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -174,6 +209,9 @@ class Session
     /// Later modules can import from this one if it has a name and its program ran to its end. If that ended
     /// in another way, the name stays free, so that the module can be run again once it is corrected.
     ///
+    /// That is different for a prompt command, a session with a name: later ones can import from it however
+    /// it ended, but only what definitions() lists. What outlives it stays open until close().
+    ///
     /// The session stays usable whatever happens. A host must not call this while a program runs.
     /// @param module The module. Its name must not be that of an earlier one, nor `runtime`, `host` or
     ///               `module`.
@@ -186,9 +224,69 @@ class Session
     /// @return How its program ended; or why it could not be run.
     [[nodiscard]] std::expected<Ending, std::string> run(SharedModule const& module);
 
-    /// @param name The name of a module.
-    /// @return Whether later modules can import from one with this name.
-    [[nodiscard]] bool hasModule(std::string_view name) const;
+    /// Says which definitions of a prompt command count once it has ended: the exported values that got their
+    /// value, and the exported functions that can use only such values.
+    /// @return Their numbers in the tree given to run() last, in ascending order; nothing if that was not a
+    ///         prompt command, or if it could not be run at all, so that its types do not count either. Valid
+    ///         until the next program. A trap can end a command before its first definition; then this is an
+    ///         empty list, and isLoaded() is true for its name. If the command could not be run, it is false.
+    [[nodiscard]] std::optional<std::span<typedtree::BindingId const>> definitions() const noexcept;
+
+    /// @return The text of the `Error` that had left the statements of the prompt command run or closed last,
+    ///         when its cleanup ended it in another way, such as by a failed check or a trap. Its ending does
+    ///         not say so, and nothing has printed it: only the shell knows what to show. Empty if there was
+    ///         none. Valid until the next program.
+    [[nodiscard]] std::string const& droppedMessage() const noexcept;
+
+    /// Lets go of the values of definitions that nothing can use any more, so that their memory can be
+    /// reused. Whoever calls this has to know that: a value that is read all the same fails a check. Must not
+    /// be called while a program runs.
+    /// @param definitions The definitions. Ignored are functions, numbers, names that there are not, or not
+    /// any
+    ///                    more, and resources that close() has still to close.
+    void release(std::span<DefinitionName const> definitions);
+
+    /// Sets what `$?` is for the programs that run from now on; 0 at first. The session does not change it by
+    /// itself.
+    /// @param code The exit code.
+    void setLastExitCode(int code) noexcept;
+
+    /// Sets what commands know about the terminal from now on, such as after its window has another size.
+    /// Must not be called while a program runs. Does nothing if the session cannot run commands.
+    /// @param terminal The terminal.
+    void setTerminal(commands::TerminalProperties terminal) noexcept;
+
+    /// @param name The name of a module or prompt command.
+    /// @return Whether later ones can import from it.
+    [[nodiscard]] bool isLoaded(std::string_view name) const;
+
+    /// Closes what outlives a prompt command, the last first. This is like running a program. The session
+    /// does not do it by itself, not even when it is destroyed.
+    /// @param name The name of the prompt command.
+    /// @param presses Whether Ctrl-C during the close() before counts. If that was abandoned, this closes
+    ///                nothing and ends in the same way.
+    /// @return As run() does; Completed if nothing is open, also if this was called before.
+    [[nodiscard]] std::expected<Ending, std::string> close(
+        std::string_view name, Interrupts::Presses presses = Interrupts::Presses::Forgotten);
+
+    /// @return The functions that programs have set as properties of the shell, by the name of the property,
+    /// for
+    ///         call(). They live as long as somebody has them, but not longer than the session. Valid until
+    ///         the next program or call.
+    [[nodiscard]] ShellFunctions const& shellFunctions() const noexcept;
+
+    /// Replaces all of them, such as by those from before a directory config. Must not be called while a
+    /// program runs.
+    /// @param functions Some that shellFunctions() of this session returned.
+    void setShellFunctions(ShellFunctions functions) noexcept;
+
+    /// @return The functions that programs have set to complete the arguments of commands, by command. As
+    ///         shellFunctions().
+    [[nodiscard]] ShellFunctions const& completers() const noexcept;
+
+    /// Replaces all of them. As setShellFunctions().
+    /// @param functions Some that completers() of this session returned.
+    void setCompleters(ShellFunctions functions) noexcept;
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.

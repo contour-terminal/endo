@@ -295,6 +295,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 result.modulePaths.emplace_back(*val);
                 continue;
             }
+            if (auto val = parseDirective(line, "session-file"))
+            {
+                result.sessionFile = std::string(*val);
+                continue;
+            }
             if (auto val = parseDirective(line, "source-file"))
             {
                 result.sourceFiles.emplace_back(*val);

@@ -14,6 +14,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
@@ -30,6 +31,8 @@ struct CatalogueFunction
     uint32_t arity {}; ///< The number of parameters; 0 for a value.
     bool isNative {};  ///< Whether the runtime implements it. Otherwise it is written in Endo.
     std::vector<typedtree::MarkKind> marks; ///< The marks that a call has, in the order of MarkKind.
+    /// A private one is only for the calls that the lowering makes. A program cannot name it.
+    syntax::Visibility visibility {};
 };
 
 /// A built-in type with a name of its own.
@@ -40,8 +43,22 @@ struct CatalogueType
     std::string closedBy;                   ///< The function that closes a value; empty: not disposable.
 };
 
+/// A property of the shell with its type.
+struct CatalogueProperty
+{
+    ShellProperty property; ///< What the table says about it.
+    Scheme type;            ///< Its type.
+};
+
 /// The limits of the type variables of functions, by the names of these.
 using FunctionLimits = std::map<std::string, std::vector<std::vector<TypeLimit>>, std::less<>>;
+
+/// What Catalogue::load() does with a function written in Endo that has no entry in the limits.
+enum class MissingLimits : uint8_t
+{
+    Allowed, ///< It has no limits. Only for who finds the limits out: `sort` would sort functions.
+    Refused, ///< That is an error.
+};
 
 /// The built-in functions and types. The type checker takes them from here, and the code generator
 /// implements them under the same names.
@@ -53,10 +70,16 @@ class Catalogue
     /// start with `X.`
     /// @param files The files. They can use each other's types.
     /// @param limits What the bodies of functions written in Endo need. They are not looked at here, but by
-    ///               checkLibrary(). A function that is not there has no limits.
-    /// @return The catalogue, or all errors, each with its file and place.
+    ///               checkLibrary().
+    /// @param properties The properties of the shell. The files must have their types.
+    /// @param missing What to do about a function that is not in the limits.
+    /// @return The catalogue, or all errors, each with its file and place. The line of an error in a property
+    ///         is its number in `properties`, counted from 1.
     [[nodiscard]] static std::expected<Catalogue, std::vector<Diagnostic>> load(
-        std::span<LibraryFile const> files, FunctionLimits const& limits = {});
+        std::span<LibraryFile const> files,
+        FunctionLimits const& limits = {},
+        std::span<ShellProperty const> properties = {},
+        MissingLimits missing = MissingLimits::Allowed);
 
     /// @return The catalogue of the files in src/runtime/library, which are part of the program.
     [[nodiscard]] static Catalogue const& builtIn();
@@ -68,6 +91,13 @@ class Catalogue
     /// @param name The name of a type.
     /// @return The type, or null if there is none. Types such as `i64` and `list` are not in the catalogue.
     [[nodiscard]] CatalogueType const* findType(std::string_view name) const;
+
+    /// @param name A name with its module.
+    /// @return The property of the shell, or null if there is none.
+    [[nodiscard]] CatalogueProperty const* findProperty(std::string_view name) const;
+
+    /// @return All properties of the shell, sorted by name.
+    [[nodiscard]] auto properties() const { return std::views::values(_properties); }
 
     /// @return All functions and values, sorted by name.
     [[nodiscard]] auto functions() const { return std::views::values(_functions); }
@@ -87,6 +117,7 @@ class Catalogue
     std::vector<syntax::StmtPtr> _declarations; ///< What the types point to.
     std::map<std::string, CatalogueFunction, std::less<>> _functions;
     std::map<std::string, CatalogueType, std::less<>> _types;
+    std::map<std::string, CatalogueProperty, std::less<>> _properties;
 };
 
 /// @param file The name of a library file that is written in Endo.
@@ -110,13 +141,15 @@ enum class ReplacementKind : uint8_t
 {
     Function, ///< A function in the catalogue.
     Field,    ///< A field of a record; the replacement shows how it is read.
+    Advice,   ///< No single thing; the replacement is what to do, in words.
 };
 
 /// A function that Endo had before, and what replaces it.
 struct RemovedFunction
 {
     std::string_view name;        ///< The name.
-    std::string_view replacement; ///< What to write instead: the name of a function, or as in `md.content`.
+    std::string_view replacement; ///< What to write instead: the name of a function, as in `md.content`, or
+                                  ///< what to do.
     ReplacementKind kind {};      ///< Which of them it is.
 };
 

@@ -57,12 +57,16 @@ System::System(Surroundings surroundings):
         std::ignore = _highlighters.registerLanguage(std::move(language));
 }
 
-std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host)
+std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host,
+                                                                   runtime::ValueDisplay* display,
+                                                                   runtime::ShellProperties* properties)
 {
     commands::ignoreClosedPipes();
     auto options = runtime::SessionOptions {};
     options.library = &_library;
     options.commands.emplace(services());
+    options.display = display;
+    options.properties = properties;
     return runtime::Session::create(options, host);
 }
 
@@ -83,11 +87,7 @@ commands::Services System::services()
         .processList = processList(),
         .system = platform::nativeSystemInformation(),
         .highlighters = _highlighters,
-        .makeClipboard =
-            [] {
-                return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
-                                                    core::platform::defaultSteadyClock() };
-            },
+        .makeClipboard = _surroundings.makeClipboard,
         .patternStyle = _surroundings.conventions.pathStyle == runtime::natives::PathStyle::Windows
                             ? commands::PathStyle::Windows
                             : commands::PathStyle::Posix,

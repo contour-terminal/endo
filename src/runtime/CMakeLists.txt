@@ -83,6 +83,12 @@ if(ENDO_USE_ISOLINE)
         BigintFunctions.hpp
         CommandFunctions.cpp
         CommandFunctions.hpp
+        PromptFunctions.cpp
+        PromptFunctions.hpp
+        ShellProperties.hpp
+        ValueDisplay.hpp
+        EmbeddedCode.cpp
+        EmbeddedCode.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
@@ -165,7 +171,7 @@ endo::runtime::Precompilation endo::runtime::precompilation() noexcept
         target_sources(endo-runtime PRIVATE "${notPrecompiled}")
     else()
         # Compiles the runtime module ahead of time, since that takes longer than all the rest of a start.
-        add_executable(endo-precompile module/Precompile.cpp)
+        add_executable(endo-precompile module/Precompile.cpp module/Precompiling.cpp module/Precompiling.hpp)
         target_include_directories(endo-precompile PRIVATE ${CMAKE_SOURCE_DIR}/src)
         target_link_libraries(endo-precompile PRIVATE isoline::core)
         target_sources(endo-precompile PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/runtime.wat.cpp")

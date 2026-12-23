@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include <frontend/catalogue/ShellProperties.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend
@@ -25,5 +26,10 @@ inline constexpr auto EndoExtension = std::string_view { ".endo" };
 ///             `completers` it has to name that.
 /// @return The kind. The file need not exist.
 [[nodiscard]] typedtree::FileKind fileKindOf(std::filesystem::path const& path);
+
+/// Tells from the name of a file what it can do with the properties of the shell.
+/// @param path The path of the file, see fileKindOf().
+/// @return ReadOnly for a completer, Full for the other session files, and None for all others.
+[[nodiscard]] PropertyAccess propertyAccessOf(std::filesystem::path const& path);
 
 } // namespace endo::frontend

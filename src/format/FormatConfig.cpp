@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/format/FormatConfig.hpp>
-
 #include <fstream>
 #include <sstream>
+
+#include <format/FormatConfig.hpp>
 
 namespace endo::format
 {

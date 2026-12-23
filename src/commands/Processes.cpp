@@ -629,8 +629,9 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
     if (!process)
         return process.error();
     auto program = TimedProgram { context, *options, *process };
-    // From the terminal, a Ctrl-C reaches the program only if that exists already. Until then only this
-    // command gets it.
+    // Before the program exists, the terminal gives a Ctrl-C only to this command. Since then both have got
+    // it, and this cannot tell which it was. So the program can get one twice here, which is better than
+    // never.
     if (context.childGroup == ChildGroup::Shared && context.stop())
         std::ignore = context.processes.sendSignal(*process, SIGINT);
 

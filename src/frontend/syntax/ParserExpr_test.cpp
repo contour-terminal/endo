@@ -421,12 +421,12 @@ TEST_CASE("The names in a text that was skipped are kept", "[frontend][parser]")
     checkNames("type T = A | b | C | D of i64", "(type T A)\n(error C D)");
     checkNames("type = A | B", "(type  (error))\n(error A B)");
     checkNames("type =\n    A of i64\n    | B", "(type  (error))\n(error A B)");
-    checkNames("type = A", "(type  (error))");
-    checkNames("type = A || B |> C", "(type  (error))");
+    checkNames("type = A", "(type  (error))\n(error)");
+    checkNames("type = A || B |> C", "(type  (error))\n(error)");
     checkNames("let f x =\n    let y = )\n    let mut z = 2\n    y + z\nf 1",
-               "(let f (x) (block (let y (error))))\n(error z)\n(call f 1)");
+               "(let f (x) (block (let y (error)) (error) (let mut z 2) (+ y z)))\n(call f 1)");
     checkNames("module M =\n    let a = ) || B == c\n    let b = 1",
-               "(module M (block (let a (error)) (let b 1)))");
+               "(module M (block (let a (error)) (error) (let b 1)))");
     checkNames("module M =\n    let a = )\n    and b = 1\n    let c = 1",
                "(module M (block (let a (error)) (error b) (let c 1)))");
 }

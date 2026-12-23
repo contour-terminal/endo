@@ -443,7 +443,8 @@ struct InitTopLevelExpr
 struct AssignExpr
 {
     static constexpr NodeInfo Info { .name = "assign", .children = { .least = 1, .most = 1 } };
-    std::variant<LocalRef, TopLevelRef> target; ///< What is assigned to.
+    std::variant<LocalRef, TopLevelRef, ImportRef>
+        target; ///< What is assigned to; an import only of a session.
 };
 
 /// Creates a `ref` with the child as content.
@@ -644,6 +645,22 @@ enum class RedirectKind : uint8_t
     Errors,         ///< The errors go into the file, which is emptied first.
     AppendErrors,   ///< The errors go to the end of the file.
     ErrorsToOutput, ///< The errors go to where the output goes at this point. Has no target.
+    OutputToErrors, ///< The output goes to where the errors go at this point. Has no target; only in
+                    ///< sessions.
+};
+
+/// @param kind A kind of redirect.
+/// @return Whether it goes to or comes from a file.
+[[nodiscard]] constexpr bool hasTarget(RedirectKind kind) noexcept
+{
+    return kind != RedirectKind::ErrorsToOutput && kind != RedirectKind::OutputToErrors;
+}
+
+/// Whether a program waits for its `command`.
+enum class CommandPlacement : uint8_t
+{
+    Foreground, ///< It does.
+    Background, ///< It goes on, and the stages become a job of the shell. Only in the `main` of a session.
 };
 
 /// A variable for the external programs of a `command`.
@@ -692,7 +709,7 @@ struct Redirect
 {
     RedirectKind kind {};         ///< What it changes.
     SourceRange range;            ///< Where it stands in the source.
-    std::optional<ExprId> target; ///< The name of the file, a `str`; empty for ErrorsToOutput.
+    std::optional<ExprId> target; ///< The name of the file, a `str`; empty where hasTarget() is false.
 };
 
 /// One of the programs and built-in commands that a `command` connects.
@@ -710,6 +727,7 @@ struct CommandExpr
 {
     static constexpr NodeInfo Info { .name = "command", .children = { .least = 0, .most = 0 } };
     CommandMode mode {};                    ///< Where the output goes.
+    CommandPlacement placement {};          ///< Whether the program waits for it.
     std::vector<CommandVariable> variables; ///< The variables, in the order written.
     std::optional<CommandInput> input;      ///< What the first stage reads, if not the standard input.
     std::vector<CommandStage> stages;       ///< One or more stages.
@@ -926,7 +944,7 @@ struct Binding
     TypeId type {};                           ///< Its type; curried for a function.
     std::vector<Generic> generics;            ///< Its generics.
     bool isMutable = false;                   ///< Whether it can be assigned to; only values can.
-    bool outlivesCommand = false;             ///< Used by the prompt; false in every file.
+    bool outlivesCommand = false;             ///< Whether later sessions can use it. Only in a session.
     bool isPrivate = false;                   ///< Whether other modules cannot use it.
     std::variant<Value, Function> definition; ///< What it is.
 };
@@ -965,7 +983,7 @@ struct OpaqueDecl
 /// The declaration of a named type.
 struct TypeDecl
 {
-    std::string module;             ///< The declaring module, `builtin`, or empty for a script or session.
+    std::string module;             ///< The declaring module, `builtin`, a session, or empty for a script.
     std::string name;               ///< The name of the type.
     uint32_t parameters = 0;        ///< The number of type parameters.
     std::optional<Target> closedBy; ///< The closing function of a disposable type.
@@ -980,6 +998,7 @@ struct UsedFunction
     uint32_t arity = 0;            ///< The number of parameters; 0 for a value.
     std::vector<Generic> generics; ///< Its generics.
     std::vector<MarkKind> marks;   ///< The marks that a call of it carries.
+    bool isMutable = false;        ///< Whether it can be assigned to; only values of a session can.
 };
 
 /// An imported or built-in type that the file uses.
@@ -1000,7 +1019,8 @@ class Tree
     /// Creates a tree without content.
     /// @param fileName The name of the file.
     /// @param kind The kind of the file.
-    Tree(std::string fileName, FileKind kind);
+    /// @param sessionName The name of a session, for which isSessionName() is true; else empty.
+    Tree(std::string fileName, FileKind kind, std::string sessionName = {});
 
     Tree(Tree const&) = delete;
     Tree& operator=(Tree const&) = delete;
@@ -1095,6 +1115,14 @@ class Tree
     /// @return The kind of the file.
     [[nodiscard]] FileKind kind() const noexcept { return _kind; }
 
+    /// @return The name of the session; empty for every other kind.
+    [[nodiscard]] std::string const& sessionName() const noexcept { return _sessionName; }
+
+    /// @return The module of the types that the file declares, and the name that others import it by: for a
+    ///         module the file name without directories and `.endo`, for a session its name, else nothing.
+    ///         Valid as long as the tree.
+    [[nodiscard]] std::string_view moduleName() const noexcept;
+
     /// Finds an imported or built-in function or value.
     /// @param target What to look for; a top-level binding is never found.
     /// @return Its first entry, or null if it is not listed. Valid until the next useFunction().
@@ -1116,6 +1144,7 @@ class Tree
 
     std::string _fileName;
     FileKind _kind;
+    std::string _sessionName;
     TypeTable _types;
     std::vector<Expr> _exprs;
     std::vector<Pattern> _patterns;
@@ -1135,5 +1164,25 @@ class Tree
 /// @param reference The reference.
 /// @return The same target.
 [[nodiscard]] Target toTarget(ExternalRef const& reference);
+
+/// @param module What an import or a type says as its module.
+/// @return Whether that is the name of a session: `session:` and more. No module has such a name.
+[[nodiscard]] bool isSessionName(std::string_view module) noexcept;
+
+/// @param builtin The name of a built-in function or value.
+/// @return Whether it belongs to the prompt: only the checker writes it, and only into sessions.
+[[nodiscard]] bool isPromptBuiltin(std::string_view builtin) noexcept;
+
+/// @param command The name of a built-in command.
+/// @return Whether it belongs to the prompt, so that only sessions can run it.
+[[nodiscard]] bool isPromptCommand(std::string_view command) noexcept;
+
+/// Lists what others can import the top-level bindings of a tree as.
+///
+/// A module exports the bindings that are not private, by their names. A session exports those of them that
+/// outlive it. If several have the name `x`, they are `x`, `x:2`, `x:3` and so on.
+/// @param tree The tree.
+/// @return For each binding its name; nothing for one that is not exported.
+[[nodiscard]] std::vector<std::optional<std::string>> exportNamesOf(Tree const& tree);
 
 } // namespace endo::typedtree

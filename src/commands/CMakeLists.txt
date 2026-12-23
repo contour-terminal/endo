@@ -43,6 +43,8 @@ add_library(endo-commands STATIC
     PkillCommand.hpp
     ProcessMatch.cpp
     ProcessMatch.hpp
+    PromptCommands.cpp
+    PromptCommands.hpp
     Processes.cpp
     Reader.cpp
     Reader.hpp

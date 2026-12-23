@@ -1,0 +1,57 @@
+; `$?`, and properties of every type that they can have, set and read.
+; last-exit-code: 3
+; expect: 3
+; expect: spacing is i64 -2
+; expect: hyperlinks is bool true
+; expect: color is str red
+; expect: layout is case 1
+; expect: -2
+; expect: true
+; expect: red
+; expect: TwoLine
+(tree 4 "" session "session:properties"
+  (types
+    (0 i64)
+    (1 unit)
+    (2 str)
+    (3 bool)
+    (4 (named "session:properties" "Layout"))
+    (5 (var 0))
+    (6 (fun 5 1))
+    (7 (fun 2 5))
+    (8 (fun 2 6)))
+  (uses
+    (builtin "Prompt.get" (type 7) (arity 1) (generics ()))
+    (builtin "Prompt.lastExitCode" (type 0) (arity 0) (generics))
+    (builtin "Prompt.set" (type 8) (arity 2) (generics ()))
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (union "session:properties" "Layout" 0
+    (case "SingleLine")
+    (case "TwoLine"))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @1:1-1:9 (typeArgs 0)
+      (builtin "Prompt.lastExitCode" 0 @2:1-2:9 (typeArgs)))
+    (callDirect (builtin "Prompt.set") 1 @3:1-3:9 (typeArgs 0)
+      (string "spacing" 2 @4:1-4:9)
+      (int -2 0 @5:1-5:9))
+    (callDirect (builtin "Prompt.set") 1 @6:1-6:9 (typeArgs 3)
+      (string "hyperlinks" 2 @7:1-7:9)
+      (bool true 3 @8:1-8:9))
+    (callDirect (builtin "Prompt.set") 1 @9:1-9:9 (typeArgs 2)
+      (string "color" 2 @10:1-10:9)
+      (string "red" 2 @11:1-11:9))
+    (callDirect (builtin "Prompt.set") 1 @12:1-12:9 (typeArgs 4)
+      (string "layout" 2 @13:1-13:9)
+      (case "TwoLine" 4 @14:1-14:9))
+    (callDirect (builtin "println") 1 @15:1-15:9 (typeArgs 0)
+      (callDirect (builtin "Prompt.get") 0 @16:1-16:9 (typeArgs 0)
+        (string "spacing" 2 @17:1-17:9)))
+    (callDirect (builtin "println") 1 @18:1-18:9 (typeArgs 3)
+      (callDirect (builtin "Prompt.get") 3 @19:1-19:9 (typeArgs 3)
+        (string "hyperlinks" 2 @20:1-20:9)))
+    (callDirect (builtin "println") 1 @21:1-21:9 (typeArgs 2)
+      (callDirect (builtin "Prompt.get") 2 @22:1-22:9 (typeArgs 2)
+        (string "color" 2 @23:1-23:9)))
+    (callDirect (builtin "println") 1 @24:1-24:9 (typeArgs 4)
+      (callDirect (builtin "Prompt.get") 4 @25:1-25:9 (typeArgs 4)
+        (string "layout" 2 @26:1-26:9)))))

@@ -240,14 +240,20 @@ namespace
         void operator()(AssignExpr const& node)
         {
             expectOwn(Primitive::Unit);
+            // A local is checked where its scope is known.
+            if (std::holds_alternative<LocalRef>(node.target))
+                return;
             auto const* const topLevel = std::get_if<TopLevelRef>(&node.target);
-            auto const definition = topLevel ? _facts.resolve(*topLevel, _id) : std::nullopt;
+            auto const target =
+                topLevel != nullptr ? Target { *topLevel } : Target { std::get<ImportRef>(node.target) };
+            auto const definition = _facts.resolve(target, _id);
             if (!definition)
                 return;
-            auto const& binding = _facts.tree().binding(topLevel->binding);
-            if (!binding.isMutable)
+            auto const& tree = _facts.tree();
+            if (!(topLevel != nullptr ? tree.binding(topLevel->binding).isMutable
+                                      : tree.findUsedFunction(target)->isMutable))
             {
-                report(std::format("'{}' is not mutable", binding.name));
+                report(std::format("'{}' is not mutable", _facts.describe(target)));
                 return;
             }
             expectChild(0, definition->type);
@@ -416,6 +422,8 @@ namespace
         void operator()(CommandExpr const& node)
         {
             checkCommandType(node.mode);
+            if (node.placement == CommandPlacement::Background && node.mode != CommandMode::Print)
+                report("a command in the background captures its output");
             checkVariables(node.variables);
             if (node.input)
                 expectText(node.input->text, "the child of input");
@@ -482,10 +490,14 @@ namespace
 
         void checkRedirect(Redirect const& redirect)
         {
-            auto const needsTarget = redirect.kind != RedirectKind::ErrorsToOutput;
-            if (redirect.target.has_value() != needsTarget)
-                report(needsTarget ? "redirect has no child, expected 1"
-                                   : "redirect errorsToOutput has a child, expected none");
+            if (redirect.kind == RedirectKind::OutputToErrors && _facts.tree().kind() != FileKind::Session)
+                report("redirect outputToErrors stands outside a session");
+            if (redirect.target.has_value() != hasTarget(redirect.kind))
+                report(hasTarget(redirect.kind)
+                           ? "redirect has no child, expected 1"
+                           : std::format("redirect {} has a child, expected none",
+                                         redirect.kind == RedirectKind::ErrorsToOutput ? "errorsToOutput"
+                                                                                       : "outputToErrors"));
             if (redirect.target)
                 expectText(*redirect.target, "the child of redirect");
         }

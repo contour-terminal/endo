@@ -109,4 +109,12 @@ core::tui::LanguageDefinition endoLanguageDefinition()
     };
 }
 
+std::vector<core::tui::RgbColor> highlightColors(std::string_view line)
+{
+    auto colors = std::vector<core::tui::RgbColor> {};
+    for (auto const category: computeHighlightMap(line))
+        colors.push_back(categoryColor(category));
+    return colors;
+}
+
 } // namespace endo

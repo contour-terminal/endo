@@ -78,9 +78,10 @@ Test File Format:
     # mock-which: PROG=/path     Set mock which path; in the isoline mode the only programs that are found
     # mock-system: structured    Fixed files for ls and processes for ps (isoline mode)
     # only-on: posix|windows     Skip the test on other systems (isoline mode)
+    # session-file: <kind>       The test counts as init, directory-config or completer (isoline mode)
     # expect-warning: <substring> Expected warning (isoline mode); -v shows those that are not expected
     # expect-env: KEY=VALUE      Verify environment variable after execution
-    # mock-clipboard: <terminal> Terminal `clip` talks to (shell mode): osc52, osc5522, deny, silent, none
+    # mock-clipboard: <terminal> Terminal `clip` talks to (shell and strict tests): osc52, osc5522, deny, silent, none
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)
     # expect-clipboard-type: <t> Expected MIME type of the last copy (empty for OSC 52)
     # expect-clipboard-target: <s> Expected selection of the last copy: clipboard or primary

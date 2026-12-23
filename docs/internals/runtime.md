@@ -16,8 +16,9 @@ the language is "not supported yet". `src/program` joins the steps: `compile()` 
 modules it imports, and `run()` runs it in a session.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
-it sets with `Env.set` reaches the programs it starts. One thing is missing so far: Ctrl-C ends `endo` at once, without
-cleanup.
+it sets with `Env.set` reaches the programs it starts. Ctrl-C stops it as the [typed tree](typed-tree.md#meaning)
+describes: its cleanup runs, and `endo` ends with exit code 130. If `endo` was started with `SIGINT` ignored, as by
+`endo --engine=isoline FILE &` in `sh`, it stays so.
 
 ## The runtime module as machine code
 
@@ -56,9 +57,25 @@ What that costs programs:
 file becomes a module, `library/Prelude` and `library/Seq`, and a program that uses one of its functions imports it. A
 program that uses none does not need the modules.
 
-`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. For now that is `LibraryCompiler`:
-it compiles a module when a program of the process needs it for the first time. The sessions of a process share the module
-and its machine code.
+`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. That is `EmbeddedLibrary`: the
+build tool `endo-precompile-library` compiles the library and writes the modules and their machine code as C++ source,
+which becomes part of `endo`. The rules for the CPU are those of the runtime module. If the machine code is missing or
+does not fit, `endo` makes it from the embedded WebAssembly when a program needs it. A cross-compiled `endo` has neither;
+there `LibraryCompiler` compiles a module when a program of the process needs it for the first time. The sessions of a
+process share the modules and their machine code.
+
+What that saves, measured on 2026-12-23 on the Apple M1 Max from below, with a load average between 80 and 100, as the
+smallest of 300 runs that took turns:
+
+| `endo --engine=isoline` with | Library embedded | Library compiled at the start |
+|---|---|---|
+| `println 1` | 26.3 ms | 25.9 ms |
+| `println ([1; 2; 3] \|> map (fun x -> x + 1))` | 28.5 ms | 44.3 ms |
+
+The embedded library makes `endo` 0.2 MB larger. When this was measured, the front end
+also checked the source of the library at every start, in both columns, to know what its functions need of their type
+variables, such as `'a: ordered` for `sort`. Now the build tool `endo-write-limits` does that, and the front end only reads
+the declarations. A mistake in the library, or a function whose limits are not known, fails the build.
 
 ## Tests
 
@@ -80,6 +97,7 @@ Some directives mean something else here, or are only here:
 | `# mock-which: NAME=PATH` | With at least one of them, a search by name finds only these programs. |
 | `# mock-env: NAME=VALUE` | Set in addition to `PATH`, also for the programs that the test starts. Without one for `HOME`, the home directory is an empty one of the test. |
 | `# only-on: posix` | Skipped on Windows, or with `windows` everywhere else. The skip lists do not have such a test. |
+| `# session-file: KIND` | The test counts as a file of the user's session: `init` as `init.endo`, `directory-config` as `.local-env.endo`, and `completer` as a file in a folder `completers`. Without it, a test is a script. |
 | `# aux-file: NAME` | A file in the working directory, which is deleted after the test. The main file imports modules from there. |
 | `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
 | `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |
@@ -148,6 +166,49 @@ To repeat them, configure with `-DENDO_ISOLINE_SHELL=ON`, build the target `endo
 endo-startup-benchmark compiled src/codegen/benchmark/empty.tree
 endo-startup-benchmark interpreter src/codegen/benchmark/empty.tree
 ```
+
+### Memory of a prompt
+
+Modules are never unloaded, so every command typed at a prompt costs memory until the shell ends. Measured on
+2026-12-23 on the machine above, again a busy one, by `endo-prompt-benchmark` (`src/codegen/benchmark/`), which links
+only the code generator and the runtime. `print` is a command like `println (1 + 1)`. `define` defines a value and a
+function that use those of the command before. The table has the peak memory footprint that `/usr/bin/time -l` reports,
+the largest of three runs, which differ by less than 1 %:
+
+| Session | Compiled | Interpreter |
+|---|---|---|
+| new | 8.7 MB | 8.7 MB |
+| after 10,000 times `print` | 268.3 MB | 91.9 MB |
+| after 10,000 times `define` | 332.5 MB | 149.2 MB |
+
+- MB is 1,000,000 bytes. So a compiled command costs 26 kB if it only prints and 32 kB if it defines something.
+- The memory grows evenly: 20,000 times `define` needed 660.7 MB.
+- The design allows 256 MB for 10,000 trivial commands. `print` needs 259.6 MB when compiled, which is 247.6 MiB.
+- From the text of the tree to its end, a `print` took 0.2 to 0.3 ms on average, a `define` 0.6 to 1.1 ms.
+
+To repeat it, build the target `endo-prompt-benchmark` and run, on macOS:
+
+```bash
+/usr/bin/time -l endo-prompt-benchmark compiled print 10000
+```
+
+### Values of a prompt
+
+Every instance lives as long as its session, and so does what its top-level values refer to. The heap for strings, lists
+and other objects may reserve 1 GiB. The collector copies between two halves, so a prompt can hold at most 512 MiB of
+values at once. Past that a command ends with `out of memory`, and the shell goes on. Code and modules are not part of
+this limit.
+
+Three things keep values from piling up:
+
+- A value without `outlivesCommand` is cleared when its command has ended, however it did.
+- `Session::release()` clears values that the front end says nothing can use any more, such as an `x` that a later `x`
+  hides. Functions count as users, and so do lambdas, `lazy` and `seq` in other values, and the functions given to
+  the shell: to complete arguments, or as one of its properties. A released value that is read all the same fails a check.
+- Constant strings and bigints that a command has evaluated stay, since functions may need them again. So to release
+  the `x` of `let x = "text"` frees nothing.
+
+Resources of a `let use` that outlive their command are never released, only closed.
 
 ### Exported symbols on macOS
 

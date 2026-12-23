@@ -2,6 +2,7 @@
 #include "IsolineRunner.hpp"
 
 #include <core/Environment.hpp>
+#include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
@@ -31,22 +32,26 @@
 #include <variant>
 #include <vector>
 
+#include "MockClipboard.hpp"
 #include "MockSystem.hpp"
 #include "OutputCheck.hpp"
 #include "TestProcesses.hpp"
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/StringEscape.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProgramSearch.hpp>
 #include <platform/Streams.hpp>
-#include <program/Library.hpp>
+#include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 
 namespace endo::test
 {
@@ -63,14 +68,6 @@ namespace
     };
 
     constexpr auto MissingDirectives = std::array {
-        MissingDirective { .name = "expect-clipboard",
-                           .isUsed =
-                               [](TestFile const& t) {
-                                   return !t.expectedClipboard.empty() || t.expectedClipboardType.has_value()
-                                          || t.expectedClipboardTarget.has_value();
-                               } },
-        MissingDirective { .name = "mock-clipboard",
-                           .isUsed = [](TestFile const& t) { return t.mockClipboard.has_value(); } },
         // With `# source-file:`, the prompts are the parts of one program.
         MissingDirective {
             .name = "session-separator",
@@ -131,6 +128,29 @@ namespace
       private:
         fs::path _path;
         core::platform::NativeHandle _handle = core::platform::InvalidHandle;
+    };
+
+    /// Keeps the properties of the shell that a test sets. Nobody uses them but the test.
+    class KeptProperties final: public runtime::ShellProperties
+    {
+      public:
+        [[nodiscard]] bool set(std::string_view name, runtime::PropertyValue const& value) noexcept override
+        {
+            if (frontend::findShellProperty(name) == nullptr)
+                return false;
+            _values.insert_or_assign(std::string { name }, value);
+            return true;
+        }
+
+        [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override
+        {
+            auto const found = _values.find(name);
+            return found != _values.end() ? std::optional { found->second } : std::nullopt;
+        }
+
+      private:
+        /// Of the values that the shell has at first, those that a test reads.
+        std::map<std::string, runtime::PropertyValue, std::less<>> _values { { "Shell.integration", true } };
     };
 
     /// Writes what programs print at once to where commands write, so everything stays in order.
@@ -358,7 +378,8 @@ namespace
         runtime::Ending ending;
         std::string output;
         std::string errors;
-        std::optional<std::string> variableMismatch; ///< See variableMismatch().
+        std::optional<std::string> variableMismatch;  ///< See variableMismatch().
+        std::optional<std::string> clipboardMismatch; ///< See checkClipboardExpectations().
     };
 
     /// The variables that name the home directory, on one system or another.
@@ -456,15 +477,27 @@ namespace
         if (!programs.empty())
             surroundings.conventions.knownPrograms = &programs;
 
+        // `clip` talks to a scripted terminal, never to the one running the tests.
+        auto const terminalName = test.mockClipboard.value_or(std::string { DefaultClipboardTerminal });
+        auto clipboard = mockClipboardTerminal(terminalName);
+        if (!clipboard)
+            return std::unexpected { std::format("Unknown mock-clipboard terminal \"{}\"", terminalName) };
+        auto clipboardClock = core::platform::ManualClock {};
+        surroundings.makeClipboard = [&clipboard, &clipboardClock] {
+            return core::tui::ClipboardWriter { clipboard->factory(clipboardClock), clipboardClock };
+        };
+
         auto system = program::System { std::move(surroundings) };
         auto host = FileHost { output, errors };
-        return system.createSession(host)
+        auto properties = KeptProperties {};
+        return system.createSession(host, nullptr, &properties)
             .and_then([&](runtime::Session session) { return program::run(session, std::move(program)); })
             .transform([&](runtime::Ending ending) {
                 return Execution { .ending = std::move(ending),
                                    .output = output.content(),
                                    .errors = errors.content(),
-                                   .variableMismatch = variableMismatch(test, environment) };
+                                   .variableMismatch = variableMismatch(test, environment),
+                                   .clipboardMismatch = checkClipboardExpectations(test, *clipboard) };
             });
     }
 
@@ -482,7 +515,7 @@ namespace
                                                     frontend::syntax::escapedText(rtrimNewlines(printed)),
                                                     rewriteUnderscoreTokens(expr, Name)),
                                         modules,
-                                        program::LibraryCompiler::instance());
+                                        program::EmbeddedLibrary::instance());
         if (!program)
             return std::format("expect-expr `{}` has errors:{}", expr, linesOf(program.error().diagnostics));
         auto const execution = execute(TestFile {}, Workspace {}, *std::move(program));
@@ -510,6 +543,7 @@ namespace
         auto const [code, message] = program::exitOf(execution->ending, test.relativePath);
         auto mismatch = mismatchOf(test, execution->output, code, execution->errors + message)
                             .or_else([&] { return execution->variableMismatch; })
+                            .or_else([&] { return execution->clipboardMismatch; })
                             .or_else([&] { return missingWarning(test, warnings); });
         for (auto const& expr: test.expectExprs)
             if (!mismatch)
@@ -544,7 +578,8 @@ namespace
     }
 
     /// Finds the source of a test, and writes its auxiliary files.
-    /// @return The source, or the file that cannot be read or written.
+    /// @return The source, or what is wrong: a file that cannot be read or written, or a kind that does not
+    /// exist.
     [[nodiscard]] std::expected<Source, std::string> prepareSource(TestFile const& test,
                                                                    Workspace const& workspace)
     {
@@ -584,6 +619,15 @@ namespace
                 source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
             source.path = workspace.work / source.path.filename();
         }
+        if (test.sessionFile)
+        {
+            auto path = frontend::syntax::testing::sessionPath(*test.sessionFile, source.path);
+            if (!path)
+                return std::unexpected { std::format("there is no session-file '{}'", *test.sessionFile) };
+            // The folder of a completer is another one, but the modules stay beside the test.
+            source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
+            source.path = *std::move(path);
+        }
         return source;
     }
 
@@ -619,7 +663,7 @@ namespace
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), source->searchPaths };
         auto program =
-            program::compile(source->path, source->text, modules, program::LibraryCompiler::instance());
+            program::compile(source->path, source->text, modules, program::EmbeddedLibrary::instance());
         if (!program)
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))

@@ -1,0 +1,34 @@
+# What an editor or the prompt shows about a source of the strict language: completion, hover and
+# definitions. It knows no protocol and no terminal.
+
+add_library(endo-ide STATIC
+    Completion.hpp
+    Completion.cpp
+    Definition.hpp
+    Definition.cpp
+    Documentation.hpp
+    Documentation.cpp
+    Hover.hpp
+    Hover.cpp
+    Members.hpp
+    Members.cpp
+    Words.hpp
+    Words.cpp
+)
+
+target_link_libraries(endo-ide PUBLIC endo-frontend)
+target_include_directories(endo-ide PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+enable_sanitizers(endo-ide)
+enable_clang_tidy(endo-ide)
+
+if(ENDO_TESTING)
+    add_executable(test-endo-ide
+        test_main.cpp
+        Completion_test.cpp
+        Hover_test.cpp
+    )
+    target_link_libraries(test-endo-ide endo-ide core::testing Catch2::Catch2)
+    add_test(NAME test-endo-ide COMMAND test-endo-ide)
+    enable_sanitizers(test-endo-ide)
+    enable_clang_tidy(test-endo-ide)
+endif()

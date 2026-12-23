@@ -94,6 +94,7 @@ if(ENDO_TESTING)
         EnvironmentBlock_test.cpp
         Process_test.cpp
         Pipe_test.cpp
+        Streams_test.cpp
         ProjectFileTree_test.cpp
         LinuxProcessProvider_test.cpp
         DarwinProcessProvider_test.cpp

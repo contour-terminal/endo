@@ -219,6 +219,14 @@ class Lowerer
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
     void closeAtEnd(syntax::Pattern const& target);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
+
+    /// @return Whether the bindings of the top level stay when the file has run, as those of a session file
+    ///         do: later lines of the prompt use them, and functions that the file has given to the shell.
+    [[nodiscard]] bool outlivesCommand() const noexcept
+    {
+        return _file.resolved.kind == typedtree::FileKind::Session;
+    }
+
     /// Writes the value of a name at the top level into its environment variable.
     /// @param target A name for which TopLevelInfo::exportedAs is set.
     /// @param type Its type.
@@ -670,6 +678,17 @@ class Lowerer
     ExprId cons(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId append(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId defaultValue(syntax::Expr const& expr, syntax::Binary const& node, Position position);
+
+    // }}}
+    // {{{ LowererPrompt.cpp: what only the prompt and its files have
+
+    /// Reads or sets a property of the shell.
+    /// @param type The type of its value.
+    /// @param value What is assigned to it; nothing to read it.
+    [[nodiscard]] ExprId property(ShellProperty const& property,
+                                  TypeId type,
+                                  std::optional<ExprId> value,
+                                  SourceRange range);
 
     // }}}
     // {{{ LowererCall.cpp: calls

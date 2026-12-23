@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <shell/engine/Engine.hpp>
+#include <shell/engine/SourceRequests.hpp>
+
+#include <core/platform/WorkingDirectory.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <commands/Reader.hpp>
+#include <frontend/Diagnostic.hpp>
+#include <frontend/prompt/PromptTypes.hpp>
+#include <runtime/Host.hpp>
+#include <typedtree/Tree.hpp>
+
+/// @file PromptLines.hpp
+/// The loop between the front end of the prompt, which makes trees, and the engine, which runs them.
+
+namespace endo::frontend
+{
+class PromptFrontEnd;
+}
+
+namespace endo::engine
+{
+
+/// A line or file that a PromptTrees has read. See frontend::PromptInput, which has the same functions.
+class InputTrees
+{
+  public:
+    InputTrees() = default;
+    InputTrees(InputTrees const&) = delete;
+    InputTrees(InputTrees&&) = delete;
+    InputTrees& operator=(InputTrees const&) = delete;
+    InputTrees& operator=(InputTrees&&) = delete;
+    virtual ~InputTrees() = default;
+
+    /// @return What can be done with it.
+    [[nodiscard]] virtual frontend::InputStatus status() const = 0;
+
+    /// @return What is wrong or suspicious.
+    [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
+
+    /// @return The statements of a session file that do not run although it is Ready; none for a typed line.
+    [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
+
+    /// @return A session file and the modules that it needs, with their texts: what the user trusts when they
+    ///         trust a directory config. None for a typed line.
+    [[nodiscard]] virtual std::span<frontend::NeededFile const> neededFiles() const = 0;
+
+    /// @param previous How the last part ended; Succeeded for the first call.
+    /// @param folder The working directory now.
+    /// @return The next part to run, nothing at the end, or errors that appeared only now.
+    [[nodiscard]] virtual std::expected<std::optional<frontend::PromptPart>,
+                                        std::vector<frontend::Diagnostic>>
+    next(frontend::PartEnd previous, std::filesystem::path const& folder) = 0;
+};
+
+/// What makes trees of lines: the front end, or a stand-in for tests. See frontend::PromptFrontEnd, which has
+/// the same functions.
+class PromptTrees
+{
+  public:
+    PromptTrees() = default;
+    PromptTrees(PromptTrees const&) = delete;
+    PromptTrees(PromptTrees&&) = delete;
+    PromptTrees& operator=(PromptTrees const&) = delete;
+    PromptTrees& operator=(PromptTrees&&) = delete;
+    virtual ~PromptTrees() = default;
+
+    /// @param source The line.
+    /// @param folder The working directory.
+    /// @return What was read; must not outlive this object.
+    [[nodiscard]] virtual std::unique_ptr<InputTrees> readLine(std::string source,
+                                                               std::filesystem::path const& folder) = 0;
+
+    /// @param source The text of a session file.
+    /// @param path The file.
+    /// @param kind What kind of file it is.
+    /// @param layer What its definitions belong to.
+    /// @return What was read; must not outlive this object.
+    [[nodiscard]] virtual std::unique_ptr<InputTrees> readFile(std::string source,
+                                                               std::filesystem::path const& path,
+                                                               frontend::SessionFile kind,
+                                                               frontend::Layer layer) = 0;
+
+    /// @param session The name of a tree that has run.
+    /// @param counted See Outcome::counted.
+    /// @param end How it ended.
+    /// @return What the engine can drop.
+    [[nodiscard]] virtual std::vector<frontend::ReleasedDefinition> finished(
+        std::string_view session,
+        std::optional<std::vector<typedtree::BindingId>> const& counted,
+        frontend::PartEnd end) = 0;
+
+    /// @param session The name of a tree.
+    /// @return The text it was made of, if it is known.
+    [[nodiscard]] virtual std::optional<frontend::PromptSource> sourceOf(std::string_view session) const = 0;
+};
+
+/// @param frontEnd The front end; must outlive the result.
+/// @return It as what PromptLines works with.
+[[nodiscard]] std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd);
+
+/// Shows the user what the loop has to say.
+class PromptMessages
+{
+  public:
+    PromptMessages() = default;
+    PromptMessages(PromptMessages const&) = delete;
+    PromptMessages(PromptMessages&&) = delete;
+    PromptMessages& operator=(PromptMessages const&) = delete;
+    PromptMessages& operator=(PromptMessages&&) = delete;
+    virtual ~PromptMessages() = default;
+
+    /// Shows a mistake in a line or file, or something that is worth knowing about it.
+    /// @param diagnostic What to show.
+    /// @param source The whole text that it is about; empty if that is not known.
+    virtual void show(frontend::Diagnostic const& diagnostic, std::string_view source) = 0;
+
+    /// Shows why a part failed that has no place in a text.
+    /// @param text One or more lines, without the last line end.
+    virtual void show(std::string_view text) = 0;
+};
+
+/// Reads the next line of an input, with its line feed. At the end of the input the line feed can be missing,
+/// or all of it.
+using LineReader = std::function<std::expected<std::string, commands::ReadError>()>;
+
+class PartFollower;
+
+/// Runs lines and session files, part by part.
+class PromptLines
+{
+  public:
+    /// What became of a line or file.
+    struct Result
+    {
+        /// Whether it could run. If it is Incomplete, nothing was shown, and the caller can ask for more.
+        frontend::InputStatus status {};
+        int exitCode = 0;         ///< `$?`; unchanged, so 0 here, if it was Empty or Incomplete.
+        frontend::PartEnd end {}; ///< How its last part ended.
+        std::optional<int> shellExit = std::nullopt; ///< Set if the shell has to end, with this exit code.
+    };
+
+    /// All of these must outlive this object.
+    /// @param engine Runs the trees.
+    /// @param trees Makes them.
+    /// @param directory The working directory, which commands change between the parts.
+    /// @param messages Shows what went wrong.
+    /// @param requests What `source` asks for, which this object runs.
+    /// @param follower What to do after each part; null for nothing.
+    PromptLines(Engine& engine,
+                PromptTrees& trees,
+                core::platform::WorkingDirectory const& directory,
+                PromptMessages& messages,
+                SourceRequests& requests,
+                PartFollower* follower = nullptr) noexcept:
+        _engine { &engine },
+        _trees { &trees },
+        _directory { &directory },
+        _messages { &messages },
+        _requests { &requests },
+        _follower { follower }
+    {
+    }
+
+    /// Reads and runs a typed line.
+    /// @param source The line, or several that belong together.
+    [[nodiscard]] Result runLine(std::string const& source);
+
+    /// Reads a session file and runs nothing. So what will run can be looked at first, see
+    /// InputTrees::neededFiles(). To drop the result has no effect.
+    /// @param source Its text.
+    /// @param path The file.
+    /// @param kind What kind of file it is.
+    /// @param layer What its definitions belong to.
+    /// @return What was read, for runRead(); must not outlive the PromptTrees of this object.
+    [[nodiscard]] std::unique_ptr<InputTrees> readFile(std::string const& source,
+                                                       std::filesystem::path const& path,
+                                                       frontend::SessionFile kind,
+                                                       frontend::Layer layer);
+
+    /// Runs exactly what readFile() has read. A file that is incomplete is shown as faulty.
+    /// @param input What was read; is used up.
+    /// @param source Its text and its name as the front end writes it, frontend::pathForMessage() of the path
+    /// given
+    ///               to readFile(); for messages.
+    [[nodiscard]] Result runRead(InputTrees& input, frontend::PromptSource const& source);
+
+    /// Both together: readFile() and runRead().
+    /// @param source Its text.
+    /// @param path The file.
+    /// @param kind What kind of file it is.
+    /// @param layer What its definitions belong to.
+    [[nodiscard]] Result runFile(std::string const& source,
+                                 std::filesystem::path const& path,
+                                 frontend::SessionFile kind,
+                                 frontend::Layer layer);
+
+    /// Shows what is wrong with a line that stays incomplete, and sets `$?` to 1.
+    /// @param source The line.
+    void refuseIncomplete(std::string const& source);
+
+    /// Runs all lines of an input, joining those that belong together, and leaves all layers at its end.
+    /// @param readLine Reads the input.
+    /// @param host Where the output of the lines goes; is flushed after each of them.
+    /// @return The exit code of the shell.
+    [[nodiscard]] int runInput(LineReader const& readLine, runtime::Host& host);
+
+    /// Leaves all layers and shows what was not closed properly. For the end of the shell.
+    void leaveAll();
+
+    /// Shows what was not closed properly.
+    /// @param failures What Engine::leave() has returned.
+    void show(std::span<ClosingFailure const> failures);
+
+  private:
+    /// Whether Incomplete is for the caller or a mistake.
+    enum class Ending : uint8_t
+    {
+        CanFollow,
+        IsMissing,
+    };
+
+    /// How deep files can source each other. Each level needs a part of the stack.
+    static constexpr auto DeepestSource = 50;
+
+    Result run(InputTrees& input, frontend::PromptSource const& source, Ending ending);
+
+    /// Runs the files that the last part has asked for, one after the other also after a failure, as if they
+    /// stood in its place.
+    /// @param result That of the part; gets that of the last file.
+    void runRequested(Result& result);
+
+    /// Calls the follower, unless it is this that runs the part.
+    void follow(Result& result);
+
+    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
+    void show(std::string const& message, std::optional<FailurePlace> const& place);
+    /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
+    [[nodiscard]] std::filesystem::path folder() const;
+
+    Engine* _engine;                                    ///< Never null.
+    PromptTrees* _trees;                                ///< Never null.
+    core::platform::WorkingDirectory const* _directory; ///< Never null.
+    PromptMessages* _messages;                          ///< Never null.
+    SourceRequests* _requests;                          ///< Never null.
+    PartFollower* _follower;                            ///< Null if there is none.
+    int _depth = 0;            ///< How many files are running that `source` asked for.
+    bool _isFollowing = false; ///< Whether the follower is at work.
+};
+
+/// Does something after each part, such as to leave and enter directory configs once a part has changed the
+/// directory.
+class PartFollower
+{
+  public:
+    PartFollower() = default;
+    PartFollower(PartFollower const&) = delete;
+    PartFollower(PartFollower&&) = delete;
+    PartFollower& operator=(PartFollower const&) = delete;
+    PartFollower& operator=(PartFollower&&) = delete;
+    virtual ~PartFollower() = default;
+
+    /// Called after each part, however it ended, and after the files that `source` in it has asked for; also
+    /// for the parts of those files. Not called once the shell has to end, nor for what this function itself
+    /// runs. A Ctrl-C is not forgotten meanwhile.
+    /// @param lines Can run more, such as a config.
+    /// @param result How the part ended. What is changed here counts: with PartEnd::Stopped or a `shellExit`
+    ///               nothing of the line follows.
+    virtual void follow(PromptLines& lines, PromptLines::Result& result) = 0;
+};
+
+} // namespace endo::engine

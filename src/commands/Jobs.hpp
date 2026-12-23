@@ -176,7 +176,8 @@ class Jobs
     [[nodiscard]] JobInfo describe(Job const& job) const;
 
     /// Starts the stages of a job.
-    void startStages(Job& job, JobPlan& plan);
+    /// @return The error of the last one that the system did not start, if there is one.
+    [[nodiscard]] std::optional<CommandError> startStages(Job& job, JobPlan& plan);
 
     /// Lets a job that has the terminal run until it ends or stops, and takes the terminal back.
     [[nodiscard]] PipelineResult finishInForeground(std::unique_ptr<Job> job,

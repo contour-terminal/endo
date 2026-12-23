@@ -163,7 +163,8 @@ constexpr auto CtrlZ = std::string_view { "\x1A" };
 /// What a stopped job gives.
 std::string stopped(std::string_view text)
 {
-    return std::format("{}: '{}' was stopped", 128 + SIGTSTP, text);
+    // The same on every system, also where SIGTSTP has another number.
+    return std::format("148: '{}' was stopped", text);
 }
 
 } // namespace
@@ -204,6 +205,56 @@ TEST_CASE("commands.Jobs.stopAndContinue")
     terminal.expect("=> ok: ");
     terminal.run("jobs", "none");
     terminal.run("fg", "1: there is no job");
+}
+
+TEST_CASE("commands.Jobs.commandsOfThePrompt")
+{
+    auto terminal = Terminal {};
+    terminal.type("cat | P copy\n");
+    terminal.expect("::");
+    terminal.type("first\n");
+    terminal.expect("\nfirst\r\nfirst");
+    terminal.type(CtrlZ);
+    terminal.expect("=> " + stopped("cat | P copy"));
+    terminal.type("prompt jobs\n");
+    terminal.expect("[1]+ Stopped\tcat | P copy\r\n");
+    terminal.expect("=> ok: ");
+    // A job can read what `jobs` prints.
+    terminal.type("prompt jobs | P copy\n");
+    terminal.expect("[1]+ Stopped");
+    terminal.expect("=> ok: ");
+
+    // The name of the job comes before anything that it writes.
+    terminal.type("prompt fg %1\n");
+    terminal.expect("\ncat | P copy\r\n");
+    terminal.type("text\n");
+    terminal.expect("text\r\ntext");
+    terminal.type(CtrlZ);
+    terminal.expect("=> " + stopped("cat | P copy"));
+    terminal.type("prompt bg\n");
+    terminal.expect("[1]+ cat | P copy &\r\n");
+    terminal.expect("=> ok: ");
+    // It reads from the terminal in the background, so it is stopped again.
+    terminal.type("prompt wait 1\n");
+    terminal.expect("=> " + stopped("cat | P copy"));
+
+    // Ctrl-C ends the waiting in one case and the job in the other.
+    terminal.run("P wait 20000 &", "ok: ");
+    terminal.type("prompt wait 2\n");
+    terminal.expect("::");
+    terminal.type(CtrlC);
+    terminal.expect("=> interrupted");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("P wait 20000 &\r\n");
+    terminal.type(CtrlC);
+    terminal.expect("=> interrupted");
+    // A job that has ended gives its end once more, and is gone then.
+    terminal.run("P exit 3 &", "ok: ");
+    terminal.run("sleep 1", "ok: ");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("=> 3: ");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("=> 1: ");
 }
 
 TEST_CASE("commands.Jobs.oneStageStops")
