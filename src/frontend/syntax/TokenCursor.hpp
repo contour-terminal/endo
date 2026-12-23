@@ -125,6 +125,8 @@ struct SyntaxToken
     uint32_t lineColumn = 0;        ///< The layoutColumn of the first token on its line.
     uint32_t lineSerial = 0;        ///< The serial of the first token on its line.
     uint32_t serial = 0;            ///< Counts the tokens of the file.
+    uint32_t holeBraces = 0;        ///< How many braces are open behind it in the hole of an interpolated
+                                    ///< string, counting that of the hole; 0 outside of holes.
     bool isFirstOnLine = false;     ///< Whether no other token stands before it on its line.
     bool hasSpaceBefore = false;    ///< Whether it does not touch the token before it.
     bool hasTabInIndent = false;    ///< Whether it is the first on its line, behind a tab.
@@ -137,7 +139,16 @@ struct SyntaxToken
     [[nodiscard]] bool startsStatement() const noexcept;
 };
 
-/// Reads the tokens of a file in expression mode, one at a time.
+/// How the source is divided into tokens.
+enum class ReadMode : uint8_t
+{
+    Expression, ///< As an expression: operators are tokens of their own.
+    Command,    ///< As the words of a command. A bare word is a Token::Identifier with the text exactly as it
+                ///< is written, up to a blank or a character that means something in a command. It has
+                ///< complete pairs of `{}` and `[]` only. All other tokens are those of an expression.
+};
+
+/// Reads the tokens of a file, one at a time.
 ///
 /// Line breaks are no tokens; they show in SyntaxToken::isFirstOnLine. The source is read only as far
 /// as asked for, so the caller can change how the lexer reads what follows (see lexer()).
@@ -185,6 +196,20 @@ class TokenCursor
     /// starts with a `'`. No token behind it must have been read.
     void rereadTick();
 
+    /// Sets how the source behind the current token is read. Tokens that have been read behind it are read
+    /// again.
+    /// @param mode How to read it.
+    void setMode(ReadMode mode);
+
+    /// Reads the current token and all behind it again. It must not be the first token since the start or the
+    /// last restart.
+    /// @param mode How to read them.
+    void reread(ReadMode mode);
+
+    /// Sets what a `'` starts, for the tokens that have not been read yet; see Lexer::setTickMeaning().
+    /// @param meaning The meaning from now on.
+    void setTickMeaning(TickMeaning meaning) noexcept;
+
     /// @return Whether the current token is the first on its line, with nothing but indentation before it.
     ///         If a comment stands there, the lexer cannot start again at the token.
     [[nodiscard]] bool isAtLineStart() const noexcept;
@@ -211,12 +236,25 @@ class TokenCursor
     /// @return Whether a space or the end of the line stands at its start.
     [[nodiscard]] bool isSpaceAt(SourceRange const& range) const noexcept;
 
-    /// Gives access to the modes of the lexer. A change holds from the next token that is read, so
-    /// next() must not have been called for the current token.
-    /// @return The lexer.
-    [[nodiscard]] Lexer& lexer() noexcept { return _lexer; }
-
   private:
+    /// A place in the source.
+    struct Position
+    {
+        std::size_t offset; ///< In bytes.
+        uint32_t line;      ///< Counted from 1.
+        uint32_t column;    ///< Counted from 1, in characters.
+    };
+
+    /// What reading a token needs to know about the one before it.
+    struct Predecessor
+    {
+        SourceRange range;            ///< Its range; line 0 after a restart.
+        Token kind = Token::LineFeed; ///< What it is.
+        uint32_t lineColumn = 0;      ///< The layoutColumn of the first token on its line.
+        uint32_t lineSerial = 0;      ///< The serial of that token.
+        uint32_t holeBraces = 0;      ///< See SyntaxToken::holeBraces.
+    };
+
     /// A line of the source.
     struct Line
     {
@@ -237,6 +275,14 @@ class TokenCursor
     [[nodiscard]] static std::string normalized(std::string source);
     [[nodiscard]] static std::vector<Line> linesOf(std::string_view text);
     [[nodiscard]] Lexer lexerAt(std::size_t line) const;
+    [[nodiscard]] static Predecessor predecessorOf(SyntaxToken const& token) noexcept;
+    void readBehind(Predecessor const& token, ReadMode mode);
+    [[nodiscard]] Position endOfLast() noexcept;
+    void moveLexer(Position const& position);
+    [[nodiscard]] std::optional<Position> behindComment(Position const& start) const noexcept;
+    [[nodiscard]] Position skipBlanksAndComments(Position position) noexcept;
+    [[nodiscard]] std::optional<SyntaxToken> readWord();
+    void noteComment(SourceRange const& range) noexcept;
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
     [[nodiscard]] SourceRange rangeOf(SourceLocationRange const& location) const noexcept;
     [[nodiscard]] SyntaxToken read();
@@ -249,10 +295,13 @@ class TokenCursor
     std::deque<SyntaxToken> _pending; ///< Tokens that were read but are behind the current one.
     SourceRange _previousRange { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 };
     std::string _previousText;
-    SourceRange _lastRead;           ///< The range of the last token that was read; line 0 after a restart.
-    uint32_t _serial = 0;            ///< The number of tokens read so far.
-    uint32_t _lineColumn = 0;        ///< The layoutColumn of the last token that was first on its line.
-    uint32_t _lineSerial = 0;        ///< The serial of that token.
+    Predecessor _previous;                                   ///< The token before the current one.
+    Predecessor _last;                                       ///< The last token that was read.
+    Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
+    uint32_t _serial = 0;                                    ///< The number of tokens read so far.
+    ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
+    TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
+    bool _isLexerBehind = false;     ///< Whether the lexer has to be moved before it can read on.
     CommentChain _comments;          ///< The last comments that were read.
     std::size_t _inspectedLines = 0; ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;          ///< Whether the lexer still has its first token.

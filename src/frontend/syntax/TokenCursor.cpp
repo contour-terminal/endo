@@ -97,10 +97,11 @@ namespace
     {
       public:
         /// @param text The text; it must outlive the source.
-        /// @param offset Where to start; the start of a line.
-        /// @param line The number of that line, counted from 0.
-        TextSource(std::string_view text, std::size_t offset, std::size_t line):
-            _text { text }, _start { offset }, _startLine { static_cast<int>(line) }
+        /// @param offset Where to start.
+        /// @param start The line and column of that place, counted from 0.
+        /// @param prefix What to read before; it takes no place in the text.
+        TextSource(std::string_view text, std::size_t offset, LineColumn start, std::string prefix = {}):
+            _text { text }, _start { offset }, _startPlace { start }, _prefix { std::move(prefix) }
         {
             rewind();
         }
@@ -108,12 +109,15 @@ namespace
         void rewind() override
         {
             _offset = _start;
-            _location.line = _startLine;
-            _location.column = 0;
+            _prefixOffset = 0;
+            _location.line = _startPlace.line;
+            _location.column = _startPlace.column;
         }
 
         [[nodiscard]] char32_t readChar() override
         {
+            if (_prefixOffset < _prefix.size())
+                return static_cast<char32_t>(_prefix[_prefixOffset++]);
             // The end counts as one more column, once: the lexer takes the end of the last token from it.
             if (_offset >= _text.size())
             {
@@ -137,6 +141,8 @@ namespace
 
         [[nodiscard]] char32_t peekChar() const override
         {
+            if (_prefixOffset < _prefix.size())
+                return static_cast<char32_t>(_prefix[_prefixOffset]);
             return _offset < _text.size() ? firstCharacterOf(_text.substr(_offset)).value : EndOfText;
         }
 
@@ -152,7 +158,9 @@ namespace
       private:
         std::string_view _text;
         std::size_t _start;
-        int _startLine;
+        LineColumn _startPlace;
+        std::string _prefix; ///< ASCII only.
+        std::size_t _prefixOffset = 0;
         std::size_t _offset = 0;
         SourceLocation _location;
     };
@@ -255,6 +263,34 @@ namespace
         AnglePair { .kind = Token::GreaterEqual, .first = Token::Greater, .second = Token::Equal },
     };
 
+    /// The tokens that can be the end of a part of a word in a command.
+    constexpr auto WordParts = std::array {
+        Token::Identifier, Token::String, Token::DblQuoteEnd, Token::FStringEnd, Token::RndClose
+    };
+
+    /// @param character A character.
+    /// @return Whether it can stand in a bare word of a command. Braces and brackets can only in pairs.
+    [[nodiscard]] constexpr bool isWordCharacter(char32_t character) noexcept
+    {
+        constexpr auto FirstBehindAscii = char32_t { 0x7F };
+        return character < FirstBehindAscii
+                   ? character > U' ' && !std::u32string_view { U"|<>()'\"`;&$" }.contains(character)
+                   : isNameCharacter(character);
+    }
+
+    /// @param kind A token.
+    /// @param before The number of braces that are open before it, see SyntaxToken::holeBraces.
+    /// @return The number of them behind it.
+    [[nodiscard]] constexpr uint32_t holeBracesBehind(Token kind, uint32_t before) noexcept
+    {
+        if (kind == Token::FStringExprStart)
+            return 1;
+        if (before == 0 || kind == Token::FStringExprEnd)
+            return 0;
+        return before + static_cast<uint32_t>(kind == Token::BraceOpen)
+               - static_cast<uint32_t>(kind == Token::BraceClose);
+    }
+
     /// Splits off the first character of a token.
     /// @param token The token; keeps the first character.
     /// @return The rest, with the same kind and text.
@@ -316,6 +352,7 @@ SyntaxToken const& TokenCursor::ahead(std::size_t distance)
 void TokenCursor::advance()
 {
     _previousRange = _current.range;
+    _previous = predecessorOf(_current);
     _previousText = shownText(_current);
     if (_pending.empty())
     {
@@ -349,12 +386,13 @@ void TokenCursor::splitAngle()
 
 void TokenCursor::rereadTick()
 {
-    if (!isAtLineStart() || characterAt(_current.range) != U'\'' || !_pending.empty())
+    if (_mode == ReadMode::Command || !isAtLineStart() || characterAt(_current.range) != U'\''
+        || !_pending.empty())
         return;
     _lexer = lexerAt(std::size_t { _current.range.line } - 1);
     _comments = {};
     _isAtStart = true;
-    _lastRead = {};
+    _last = {};
     --_serial;
     _current = read();
 }
@@ -381,8 +419,192 @@ void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns)
     _comments = {};
     _isAtStart = true;
     _pending.clear();
-    _lastRead = {};
+    _last = {};
+    _mode = ReadMode::Expression;
+    _isLexerBehind = false;
     _current = read();
+}
+
+TokenCursor::Predecessor TokenCursor::predecessorOf(SyntaxToken const& token) noexcept
+{
+    return { .range = token.range,
+             .kind = token.kind,
+             .lineColumn = token.lineColumn,
+             .lineSerial = token.lineSerial,
+             .holeBraces = token.holeBraces };
+}
+
+void TokenCursor::setMode(ReadMode mode)
+{
+    if (mode != _mode || !_pending.empty())
+        readBehind(predecessorOf(_current), mode);
+}
+
+void TokenCursor::reread(ReadMode mode)
+{
+    readBehind(_previous, mode);
+    _current = read();
+}
+
+/// Goes back, so that the next token that is read is the one behind the given one.
+void TokenCursor::readBehind(Predecessor const& token, ReadMode mode)
+{
+    _pending.clear();
+    _last = token;
+    _mode = mode;
+    _isLexerBehind = true;
+}
+
+void TokenCursor::setTickMeaning(TickMeaning meaning) noexcept
+{
+    _ticks = meaning;
+    _lexer.setTickMeaning(meaning);
+}
+
+/// @return Where the last token that was read ends.
+TokenCursor::Position TokenCursor::endOfLast() noexcept
+{
+    // Walk on from the last place, since a line can be long and have many tokens.
+    auto const line = _last.range.endLine;
+    auto const column = _last.range.endColumn;
+    if (_known.line != line || _known.column > column)
+        _known = { .offset = _lines[line - 1].offset, .line = line, .column = 1 };
+    while (_known.column < column && _known.offset < _text.size())
+    {
+        _known.offset += firstCharacterOf(std::string_view { _text }.substr(_known.offset)).length;
+        ++_known.column;
+    }
+    return _known;
+}
+
+/// Makes the lexer read on at a place.
+void TokenCursor::moveLexer(Position const& position)
+{
+    // The lexer cannot be told that it is in the hole of a string, so it reads the start of one first.
+    auto prefix = std::string {};
+    if (_last.holeBraces > 0)
+        prefix = "$\"{";
+    for ([[maybe_unused]] auto const brace: std::views::iota(uint32_t { 1 }, std::max(1U, _last.holeBraces)))
+        prefix += " {";
+    auto const start = LineColumn { .line = static_cast<int>(position.line) - 1,
+                                    .column = static_cast<int>(position.column) - 1 };
+    _lexer = Lexer { std::make_unique<TextSource>(_text, position.offset, start, std::move(prefix)),
+                     { .collectComments = true, .start = LexerStart::FSharp, .tickMeaning = _ticks } };
+    // The first token of the prefix has been read, and the braces are the others.
+    for ([[maybe_unused]] auto const brace: std::views::iota(uint32_t { 0 }, _last.holeBraces))
+        _lexer.nextToken();
+    _isAtStart = _last.holeBraces == 0;
+    _isLexerBehind = false;
+    _comments.count = 0;
+}
+
+/// @param start Where a `(*` stands.
+/// @return The place behind the end of the comment, or nothing if it is not closed.
+std::optional<TokenCursor::Position> TokenCursor::behindComment(Position const& start) const noexcept
+{
+    auto position = start;
+    auto depth = 0;
+    while (position.offset < _text.size())
+    {
+        auto const rest = std::string_view { _text }.substr(position.offset);
+        if (rest.starts_with("(*") || rest.starts_with("*)"))
+        {
+            depth += rest.front() == '(' ? 1 : -1;
+            position.offset += 2;
+            position.column += 2;
+            if (depth == 0)
+                return position;
+            continue;
+        }
+        auto const [character, length] = firstCharacterOf(rest);
+        position.offset += length;
+        position.column = character == U'\n' ? 1 : position.column + 1;
+        position.line += character == U'\n' ? 1 : 0;
+    }
+    return std::nullopt;
+}
+
+/// @param position Where the last token ends.
+/// @return Where the next one starts in a command, or a comment that is not closed.
+TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position) noexcept
+{
+    // Directly behind a part of a word, `#` and `//` belong to the word.
+    auto const isBehindWord = std::ranges::contains(WordParts, _last.kind);
+    auto const start = position.offset;
+    while (position.offset < _text.size())
+    {
+        auto const rest = std::string_view { _text }.substr(position.offset);
+        auto const canBeComment = !isBehindWord || position.offset != start;
+        if (rest.front() == ' ' || rest.front() == '\t')
+        {
+            ++position.offset;
+            ++position.column;
+        }
+        else if (rest.front() == '\n')
+        {
+            position = { .offset = position.offset + 1, .line = position.line + 1, .column = 1 };
+        }
+        else if (canBeComment && (rest.starts_with('#') || rest.starts_with("//")))
+        {
+            auto const length = std::min(rest.find('\n'), rest.size());
+            // The column does not matter, since only the end of the line or file follows.
+            position.offset += length;
+            position.column = _lines[position.line - 1].length + 1;
+        }
+        else if (rest.starts_with("(*"))
+        {
+            auto const end = behindComment(position);
+            if (!end)
+                return position;
+            noteComment({ .line = position.line,
+                          .column = position.column,
+                          .endLine = end->line,
+                          .endColumn = end->column });
+            position = *end;
+        }
+        else
+        {
+            break;
+        }
+    }
+    return position;
+}
+
+/// Reads a bare word of a command. If something else follows, moves the lexer there.
+std::optional<SyntaxToken> TokenCursor::readWord()
+{
+    auto const end = endOfLast();
+    auto const start = skipBlanksAndComments(end);
+    auto length = std::size_t { 0 };
+    auto column = start.column;
+    auto braces = 0;
+    auto brackets = 0;
+    while (start.offset + length < _text.size())
+    {
+        auto const character = firstCharacterOf(std::string_view { _text }.substr(start.offset + length));
+        braces += static_cast<int>(character.value == U'{') - static_cast<int>(character.value == U'}');
+        brackets += static_cast<int>(character.value == U'[') - static_cast<int>(character.value == U']');
+        if (!isWordCharacter(character.value) || braces < 0 || brackets < 0)
+            break;
+        length += character.length;
+        ++column;
+    }
+    if (length == 0)
+    {
+        moveLexer(start);
+        return std::nullopt;
+    }
+    auto word = SyntaxToken {
+        .kind = Token::Identifier,
+        .text = _text.substr(start.offset, length),
+        .range = { .line = start.line, .column = start.column, .endLine = start.line, .endColumn = column },
+        .holeBraces = _last.holeBraces,
+        .hasSpaceBefore = start.offset != end.offset
+    };
+    if (auto const* const info = findWord(word.text))
+        word.word = info->word;
+    place(word);
+    return word;
 }
 
 std::optional<SourceRange> TokenCursor::unclosedComment() const
@@ -489,7 +711,8 @@ Lexer TokenCursor::lexerAt(std::size_t line) const
     auto const offset = line < _lines.size() ? _lines[line].offset : _text.size();
     // The start of a line behind the last one does not exist, so stay in the last one.
     return Lexer {
-        std::make_unique<TextSource>(_text, offset, std::min(line, _lines.size() - 1)),
+        std::make_unique<TextSource>(
+            _text, offset, LineColumn { .line = static_cast<int>(std::min(line, _lines.size() - 1)) }),
         { .collectComments = true, .start = LexerStart::FSharp, .tickMeaning = TickMeaning::String }
     };
 }
@@ -523,6 +746,15 @@ SourceRange TokenCursor::rangeOf(SourceLocationRange const& location) const noex
 
 SyntaxToken TokenCursor::read()
 {
+    if (_mode == ReadMode::Command)
+    {
+        if (auto word = readWord())
+            return std::move(*word);
+    }
+    else if (_isLexerBehind)
+    {
+        moveLexer(endOfLast());
+    }
     do
     {
         if (!_isAtStart)
@@ -533,7 +765,11 @@ SyntaxToken TokenCursor::read()
     auto token = SyntaxToken { .kind = _lexer.currentToken(),
                                .text = _lexer.currentLiteral(),
                                .range = rangeOf(_lexer.currentRange()),
+                               .holeBraces = holeBracesBehind(_lexer.currentToken(), _last.holeBraces),
                                .hasSpaceBefore = _lexer.hasPrecedingSpace() };
+    if (_mode == ReadMode::Command)
+        token.hasSpaceBefore = std::pair { token.range.line, token.range.column }
+                               != std::pair { _last.range.endLine, _last.range.endColumn };
     place(token);
 
     if (auto const* const split = findRow(SplitTokens, token.kind, &SplitToken::whole))
@@ -568,16 +804,18 @@ uint32_t TokenCursor::layoutLineOf(SyntaxToken const& token) noexcept
     // Each comment is looked at once, since a line can have many.
     auto const& comments = _lexer.comments();
     for (auto const& comment: comments | std::views::drop(_comments.count))
-    {
-        if (comment.style != CommentStyle::FSharp)
-            continue;
-        auto const range = rangeOf(comment.location);
-        if (range.line != _comments.endLine)
-            _comments.line = range.line;
-        _comments.endLine = range.endLine;
-    }
+        if (comment.style == CommentStyle::FSharp)
+            noteComment(rangeOf(comment.location));
     _comments.count = comments.size();
     return token.range.line == _comments.endLine ? _comments.line : token.range.line;
+}
+
+/// Connects a `(* … *)` with those before it.
+void TokenCursor::noteComment(SourceRange const& range) noexcept
+{
+    if (range.line != _comments.endLine)
+        _comments.line = range.line;
+    _comments.endLine = range.endLine;
 }
 
 void TokenCursor::place(SyntaxToken& token) noexcept
@@ -588,24 +826,24 @@ void TokenCursor::place(SyntaxToken& token) noexcept
     // reports the line below.
     if (token.kind == Token::StringFragment)
     {
-        token.range.line = _lastRead.endLine;
-        token.range.column = _lastRead.endColumn;
+        token.range.line = _last.range.endLine;
+        token.range.column = _last.range.endColumn;
     }
 
     auto const line = layoutLineOf(token);
-    token.isFirstOnLine = line > _lastRead.endLine;
-    token.lineColumn = _lineColumn;
-    token.lineSerial = _lineSerial;
-    _lastRead = token.range;
-    if (!token.isFirstOnLine)
-        return;
-
-    token.hasSpaceBefore = true;
-    auto const text = textOf(line - 1);
-    token.hasTabInIndent = text.substr(0, text.find_first_not_of(Blanks)).contains('\t');
-    token.layoutColumn = widthOfIndentation(text) + 1;
-    token.lineColumn = _lineColumn = token.layoutColumn;
-    token.lineSerial = _lineSerial = token.serial;
+    token.isFirstOnLine = line > _last.range.endLine;
+    token.lineColumn = _last.lineColumn;
+    token.lineSerial = _last.lineSerial;
+    if (token.isFirstOnLine)
+    {
+        token.hasSpaceBefore = true;
+        auto const text = textOf(line - 1);
+        token.hasTabInIndent = text.substr(0, text.find_first_not_of(Blanks)).contains('\t');
+        token.layoutColumn = widthOfIndentation(text) + 1;
+        token.lineColumn = token.layoutColumn;
+        token.lineSerial = token.serial;
+    }
+    _last = predecessorOf(token);
 }
 
 std::string shownText(SyntaxToken const& token)

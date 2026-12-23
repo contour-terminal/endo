@@ -184,7 +184,7 @@ class Parser
         TickScope(Parser& parser, TickMeaning meaning):
             _parser { parser }, _saved { std::exchange(parser._ticks, meaning) }
         {
-            _parser._cursor.lexer().setTickMeaning(meaning);
+            _parser._cursor.setTickMeaning(meaning);
         }
 
         ~TickScope();

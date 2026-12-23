@@ -301,7 +301,7 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
 Parser::TickScope::~TickScope()
 {
     _parser._ticks = _saved;
-    _parser._cursor.lexer().setTickMeaning(_saved);
+    _parser._cursor.setTickMeaning(_saved);
     // The token behind a type or clause has been read already. It can be a string that starts a line.
     if (_saved == TickMeaning::String && !_parser._failed)
         _parser._cursor.rereadTick();
