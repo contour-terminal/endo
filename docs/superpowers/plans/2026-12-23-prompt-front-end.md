@@ -391,9 +391,13 @@ class PromptInput
     /// The statements that do not run although the status is Ready; none for a typed line.
     [[nodiscard]] std::span<LeftOutStatement const> leftOut() const noexcept;
 
-    /// What a session file runs: first the file itself, then the modules that it needs, directly or not, from
-    /// its own folder or below, sorted by path. None for a typed line. The trust in a config covers exactly
-    /// these texts: they are what next() gives out, even if a file changes in between.
+    /// What a session file runs: first the file itself, with exactly the text that runs, then every module
+    /// that it needs, directly or not, sorted by path. Left out are only the modules that were found in the
+    /// shell's own module folders (`moduleFolders` of the constructor) or in the library. What counts is the
+    /// folder in which a name was found, not where a link there leads: a module behind a link in the folder
+    /// of the config is in the list, one behind a link in a module folder is not. None for a typed line. The
+    /// trust in a config covers exactly these texts: they are what next() gives out, even if a file changes
+    /// in between.
     [[nodiscard]] std::span<NeededFile const> neededFiles() const noexcept;
 
     /// Finds the next part that has to run, and leaves out those that `&&` and `||` skip.
@@ -430,22 +434,25 @@ class PromptFrontEnd
 
     /// The files whose content belongs to the hash of a directory config. Runs and remembers nothing.
     /// @param path The config.
-    /// @return The same list as PromptInput::neededFiles(); or why the config cannot be read. A module that is
-    ///         missing is left out. One that this shell keeps has the text that it keeps, not that of the disk,
-    ///         so a new shell asks again if it differs.
+    /// @return The same list as PromptInput::neededFiles(), so the config itself comes first; or why the
+    ///         config cannot be read. A module that is missing is left out. One that this shell keeps has the
+    ///         text that it keeps, not that of the disk, so a new shell asks again if it differs.
     [[nodiscard]] std::expected<std::vector<NeededFile>, std::string> configFiles(
         std::filesystem::path const& path) const;
 
     /// The names that a directory config brings to the prompt. Runs and remembers nothing.
-    /// @param path The config.
-    /// @return The names in the order of its text, without private ones and those of statements that would be
-    ///         left out; or why the config cannot be read.
+    /// @param files What configFiles() gave for the config. The config and these modules are not read
+    ///              again, so the names belong to exactly these texts. A module that belongs in the list but
+    ///              is not in it counts as missing.
+    /// @return The names in the order of the config's text, without private ones and those of statements that
+    ///         would be left out; or why there are none, as for an empty list.
     [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
-        std::filesystem::path const& path) const;
+        std::span<NeededFile const> files) const;
 
     /// Has to be called after each part that next() gave out, before the next call of a function that changes
-    /// something. The const functions sourceOf(), scope(), look() and examine() can be called in between;
-    /// sourceOf() then knows the tree that just ran, also if it defined nothing.
+    /// something. The const functions sourceOf(), scope(), look(), examine(), configFiles() and
+    /// definedNames() can be called in between; sourceOf() then knows the tree that just ran, also if it
+    /// defined nothing.
     /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but nothing
     ///                counts, as with a config that failed half way; its modules stay and are not given out
     ///                again. Nothing: the tree could not be run at all; then its modules are given out again.
@@ -546,7 +553,7 @@ while (true)
 **Agreed besides the signatures:**
 
 - The generator hands `Prompt.set` and `Prompt.get` the concrete type. For a union it is the number of the case from 0, in the order of `Natives.endoi`. A test of each side pins this order; a new case comes last.
-- **Trust in a config.** `dirconfig allow` calls `configFiles(path)` and `definedNames(path)`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again.
+- **Trust in a config.** `dirconfig allow` calls `configFiles(path)`, gives the result to `definedNames()`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
 - `endo --engine=isoline --lines`, which reads lines from standard input and does the loop above, is built by the runtime session. So are the tests of `endo -c` with the program itself: `42` shows 42; `println args` with `a b` behind it; `false` ends with 1, `exit 3` with 3, `false; true` with 0, a mistake with 1.
 
 ---
@@ -559,7 +566,7 @@ while (true)
 
 **Interfaces:** Produces the headers above, exactly as written there, with bodies that know nothing yet: `readLine("")` is `Empty`, any other input is `Faulty` with the diagnostic `not supported yet`, and `examine()` gives nothing.
 
-- [ ] **Step 1: Write the failing test** `[prompt][interface]`: `readLine("", "/")`, `"  "` and `"# a"` give `Empty`; `next(PartEnd::Succeeded, "/")` on them gives an empty optional; `neededFiles()` and `leftOut()` are empty; `configFiles` and `definedNames` of a file that does not exist give an error; `finished` and `closeLayer` release nothing; `openLayer()` twice gives two values, neither `Layer::Prompt`; `sourceOf("session:1")` is empty.
+- [ ] **Step 1: Write the failing test** `[prompt][interface]`: `readLine("", "/")`, `"  "` and `"# a"` give `Empty`; `next(PartEnd::Succeeded, "/")` on them gives an empty optional; `neededFiles()` and `leftOut()` are empty; `configFiles` of a file that does not exist and `definedNames` of an empty list give an error; `finished` and `closeLayer` release nothing; `openLayer()` twice gives two values, neither `Layer::Prompt`; `sourceOf("session:1")` is empty.
 - [ ] **Step 2: Run `[interface]`.** Expected: does not compile.
 - [ ] **Step 3: Implement the headers and stubs.** The headers come first, in a commit of their own. `PromptInput`, `PromptView` and `PromptFrontEnd` keep their contents behind a `std::unique_ptr` to a private struct, so that later tasks do not change the headers. Write `docs/internals/prompt.md`: the section "Interface between the front end and the shell" and the decisions D1 to D9, as a document of its own. For the signatures it refers to the headers, so that there is no copy that can become wrong.
 - [ ] **Step 4: Run `[interface]`.** Expected: PASS.
@@ -1084,6 +1091,10 @@ class SessionModules
   - A completer and a sourced file with a mistake are `Faulty`. `agent_model <- "x"` in `init.endo` is a warning and nothing is left out.
   - `definedNames` of a config with `let ls ...a = …`, `private let k = 1`, `let export A = "x"`, `type P = …` has `ls` (Function, `list<str> -> result<unit, Error>`), `A` (Value and EnvironmentVariable) and `P`, but not `k`. A statement with a mistake adds no name.
   - `neededFiles()` of a config that imports `Tools` from its folder, which imports `Text` from there, and `Json2` from a module folder: the config, `Text` and `Tools`. `configFiles` gives the same. If `Tools.endo` changes between `readFile` and `next`, the old text runs. Calling `configFiles` and `definedNames`, or dropping the input changes no scope, no session name and no module: if `Tools.endo` is different at the next `readFile`, the new text counts.
+  - **What the trust covers.** The list also has a module behind a link in the config's folder that leads to a file outside, what that file imports from its own neighbours, and a module in a linked folder. A module behind a link inside a module folder is not in it. The first entry is the config, with the text that runs.
+  - `definedNames` reads nothing: if the files change after `configFiles`, it gives the names of the old texts. A module that is taken out of the list counts as missing: the statements that need it add no name.
+  - `source "a.endo"` and `. "a.endo"` in a config, in a function of the config, and in a module of the list are errors at their place, with a hint that names `import`. In `init.endo` and in a module of a module folder they are none.
+  - `configFiles` and `definedNames` between `next` and `finished` work and change nothing.
   - Neither a config nor a completer sees names of the prompt. A completer's names are not visible at the prompt.
   - `cd project && build 3`: if a layer with a function `build` is opened between the parts, the second part is a call. Without it, it is a command.
   - `source a.endo; f 3 |> println`: `Ready`, although `f` is not known yet. If `f` is still not known after the file ran, `next` gives the error.

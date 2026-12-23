@@ -43,9 +43,13 @@ class PromptInput
     /// The statements that do not run although the status is Ready; none for a typed line.
     [[nodiscard]] std::span<LeftOutStatement const> leftOut() const noexcept;
 
-    /// What a session file runs: first the file itself, then the modules that it needs, directly or not, from
-    /// its own folder or below, sorted by path. None for a typed line. The trust in a config covers exactly
-    /// these texts: they are what next() gives out, even if a file changes in between.
+    /// What a session file runs: first the file itself, with exactly the text that runs, then every module
+    /// that it needs, directly or not, sorted by path. Left out are only the modules that were found in the
+    /// shell's own module folders (`moduleFolders` of the constructor) or in the library. What counts is the
+    /// folder in which a name was found, not where a link there leads: a module behind a link in the folder
+    /// of the config is in the list, one behind a link in a module folder is not. None for a typed line. The
+    /// trust in a config covers exactly these texts: they are what next() gives out, even if a file changes
+    /// in between.
     [[nodiscard]] std::span<NeededFile const> neededFiles() const noexcept;
 
     /// Finds the next part that has to run, and leaves out those that `&&` and `||` skip.
@@ -97,23 +101,25 @@ class PromptFrontEnd
 
     /// The files whose content belongs to the hash of a directory config. Runs and remembers nothing.
     /// @param path The config.
-    /// @return The same list as PromptInput::neededFiles(); or why the config cannot be read. A module that
-    /// is
-    ///         missing is left out. One that this shell keeps has the text that it keeps, not that of the
-    ///         disk, so a new shell asks again if it differs.
+    /// @return The same list as PromptInput::neededFiles(), so the config itself comes first; or why the
+    ///         config cannot be read. A module that is missing is left out. One that this shell keeps has the
+    ///         text that it keeps, not that of the disk, so a new shell asks again if it differs.
     [[nodiscard]] std::expected<std::vector<NeededFile>, std::string> configFiles(
         std::filesystem::path const& path) const;
 
     /// The names that a directory config brings to the prompt. Runs and remembers nothing.
-    /// @param path The config.
-    /// @return The names in the order of its text, without private ones and those of statements that would be
-    ///         left out; or why the config cannot be read.
+    /// @param files What configFiles() gave for the config. The config and these modules are not read
+    ///              again, so the names belong to exactly these texts. A module that belongs in the list but
+    ///              is not in it counts as missing.
+    /// @return The names in the order of the config's text, without private ones and those of statements that
+    ///         would be left out; or why there are none, as for an empty list.
     [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
-        std::filesystem::path const& path) const;
+        std::span<NeededFile const> files) const;
 
     /// Has to be called after each part that next() gave out, before the next call of a function that changes
-    /// something. The const functions sourceOf(), scope(), look() and examine() can be called in between;
-    /// sourceOf() then knows the tree that just ran, also if it defined nothing.
+    /// something. The const functions sourceOf(), scope(), look(), examine(), configFiles() and
+    /// definedNames() can be called in between; sourceOf() then knows the tree that just ran, also if it
+    /// defined nothing.
     /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but
     /// nothing
     ///                counts, as with a config that failed half way; its modules stay and are not given out

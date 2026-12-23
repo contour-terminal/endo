@@ -62,7 +62,7 @@ The loop needs this from the engine:
 Besides the signatures, this is agreed:
 
 - The generator hands `Prompt.set` and `Prompt.get` the concrete type. For a union it is the number of the case from 0, in the order of `Natives.endoi`. A test of each side pins this order; a new case comes last.
-- **Trust in a config.** `dirconfig allow` calls `configFiles(path)` and `definedNames(path)`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again.
+- **Trust in a config.** `dirconfig allow` calls `configFiles(path)`, gives the result to `definedNames()`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
 - The shell gives `endo -c` its `args` and its exit code: `42` shows 42; `false` ends with 1, `exit 3` with 3, `false; true` with 0, a mistake with 1.
 
 ## Decisions

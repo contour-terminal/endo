@@ -142,9 +142,12 @@ std::expected<std::vector<NeededFile>, std::string> PromptFrontEnd::configFiles(
 }
 
 std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedNames(
-    std::filesystem::path const& path) const
+    std::span<NeededFile const> files) const
 {
-    return std::unexpected { _contents->whyNoConfig(path) };
+    if (files.empty())
+        return std::unexpected { std::string { "there is no config to look at" } };
+    return std::unexpected { std::format("the names of '{}' are not supported yet",
+                                         files.front().path.generic_string()) };
 }
 
 std::vector<ReleasedDefinition> PromptFrontEnd::finished(
