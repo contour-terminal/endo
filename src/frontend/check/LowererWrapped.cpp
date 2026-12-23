@@ -92,6 +92,9 @@ ExprId Lowerer::caseTest(ExprId value, std::string_view name, SourceRange range)
 ExprId Lowerer::valueOrExit(ExprId wrapped, SourceRange range)
 {
     auto const type = _tree.expr(wrapped).type;
+    // Something that is not supported stands for a value of another type. It has been reported.
+    if (!isWrapped(type))
+        return wrapped;
     // A script can end with any option or result.
     auto const exit = _body.exits.empty() ? Exit { .target = {}, .type = type } : _body.exits.back();
     auto const isOption = typeAs<typedtree::OptionType>(type) != nullptr;
@@ -150,8 +153,10 @@ ExprId Lowerer::optionalField(syntax::Expr const& expr, syntax::Field const& nod
 {
     auto const wrapped = lower(*node.base);
     auto const optionType = _tree.expr(wrapped).type;
-    auto const base = *contentOf(optionType, WrappedCase::Value);
     auto const type = typeOf(expr);
+    if (!isWrapped(optionType) || !isWrapped(type))
+        return wrapped;
+    auto const base = *contentOf(optionType, WrappedCase::Value);
     // An option is not wrapped once more.
     auto const isOption = isOptionMember(expr, node, base);
     auto const fieldType = isOption ? type : *contentOf(type, WrappedCase::Value);
