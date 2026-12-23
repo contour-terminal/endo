@@ -1,0 +1,8 @@
+brace_empty_item.endo  not supported yet: commands
+brace_in_word.endo  not supported yet: commands
+brace_letters.endo  not supported yet: commands
+brace_list.endo  not supported yet: commands
+brace_nested.endo  not supported yet: commands
+brace_not_expanded.endo  not supported yet: commands
+brace_open_range_error.endo  the checker does not expand braces yet
+brace_range.endo  not supported yet: commands
