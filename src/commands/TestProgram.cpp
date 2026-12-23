@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/// @file TestProgram.cpp
+/// @brief A program for the tests of pipelines, the same on every platform. Its first argument says what it
+/// does;
+///        if it is none of these, it writes its arguments, each in brackets.
+
+#include <core/Environment.hpp>
+
+#include <csignal>
+#include <cstdlib>
+#include <iostream>
+#include <span>
+#include <string>
+#include <string_view>
+
+#if defined(_WIN32)
+    #include <fcntl.h>
+    #include <io.h>
+#endif
+
+namespace
+{
+
+/// The number that a text starts with.
+int toNumber(std::string const& text)
+{
+    return static_cast<int>(std::strtol(text.c_str(), nullptr, 10));
+}
+
+} // namespace
+
+int main(int argc, char const* argv[])
+{
+#if defined(_WIN32)
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    auto const arguments = std::span { argv, static_cast<std::size_t>(argc) }.subspan(1);
+    auto const action = std::string_view { arguments.empty() ? "" : arguments.front() };
+    auto const value = std::string { arguments.size() > 1 ? arguments[1] : "" };
+
+    if (action == "exit")
+        return toNumber(value);
+    if (action == "signal")
+        return std::raise(toNumber(value));
+    if (action == "variable")
+    {
+        std::cout << core::LiveEnvironment {}.get(value).value_or("(none)");
+        return 0;
+    }
+    if (action == "copy")
+    {
+        auto line = std::string {};
+        while (std::getline(std::cin, line))
+            std::cout << line << '\n';
+        return 0;
+    }
+    if (action == "both")
+    {
+        std::cout << "output\n" << std::flush;
+        std::cerr << "errors\n" << std::flush;
+        return 0;
+    }
+    if (action == "endless")
+    {
+        // On Windows, writing fails once nobody reads; elsewhere a signal ends this.
+        while (std::cout << "y\n")
+            ;
+        return 3;
+    }
+    for (auto const* const argument: arguments)
+        std::cout << '[' << argument << ']';
+    std::cout << '\n';
+    return 0;
+}
