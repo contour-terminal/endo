@@ -183,9 +183,34 @@ TEST_CASE("cp -r with relative paths and links", "[commands]")
     CHECK(files.isSymlink("to/link"));
     CHECK(files.readFile("to/link/file") == "text");
     CHECK(files.isSymlink("to/fileLink"));
-    // Without -r, a link that is named is followed.
+    // A link that is named is followed, also with -r.
+    CHECK(runWith(services, { "cp", "-r", "from/link", "backup" }) == Outcome {});
+    CHECK_FALSE(files.isSymlink("backup"));
+    CHECK(files.readFile("backup/file") == "text");
     CHECK(runWith(services, { "cp", "from/fileLink", "copy" }) == Outcome {});
     CHECK_FALSE(files.isSymlink("copy"));
+}
+
+TEST_CASE("cp -r does not replace a file by a link to it", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const current = core::testing::ScopedWorkingDirectory { directory.path() };
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.createDirectories("home").has_value());
+    REQUIRE(files.createDirectories("dotfiles").has_value());
+    REQUIRE(files.writeFile("dotfiles/.vimrc", "text").has_value());
+    REQUIRE(files.writeFile("home/other", "other").has_value());
+    auto error = std::error_code {};
+    std::filesystem::create_symlink("../dotfiles/.vimrc", "home/.vimrc", error);
+    if (error)
+        SKIP("cannot create links here");
+
+    auto services = Services {};
+    services.fileSystem = &files;
+    CHECK(runWith(services, { "cp", "-r", "home/.", "dotfiles" }).exitCode == 1);
+    CHECK_FALSE(files.isSymlink("dotfiles/.vimrc"));
+    CHECK(files.readFile("dotfiles/.vimrc") == "text");
+    CHECK(files.readFile("dotfiles/other") == "other");
 }
 
 TEST_CASE("mv to another file system keeps links", "[commands]")

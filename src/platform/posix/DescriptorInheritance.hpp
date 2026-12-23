@@ -12,6 +12,9 @@ namespace endo::platform
 /// another thread starts in between would keep it open, and whoever waits for the end of the pipe would wait
 /// for that child. So this is held while such a pipe is made, and while a child is started.
 ///
+/// A fork whose child goes on without exec has to hold it, too: otherwise the child can get a copy that a
+/// thread it does not have keeps locked for ever.
+///
 /// Process-wide, like the descriptors it guards; the counterpart of handleInheritanceMutex() on Windows.
 /// @return The one lock, for the life of the process.
 [[nodiscard]] inline std::mutex& descriptorInheritanceMutex() noexcept

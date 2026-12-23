@@ -8,7 +8,6 @@
 
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -35,9 +34,6 @@ namespace
 /// The number of the own process in these tests.
 constexpr auto OwnProcess = int64_t { 50 };
 
-/// What a manager says about a process that has not ended.
-constexpr auto StillRuns = WaitResult { .running = true };
-
 /// Notes the signals instead of sending them.
 class FakeControl final: public natives::ProcessControl
 {
@@ -51,13 +47,6 @@ class FakeControl final: public natives::ProcessControl
     }
 
     std::vector<std::pair<int64_t, int64_t>> sent; ///< The processes and their signals.
-};
-
-/// Does not wait.
-class NoPauser final: public natives::Pauser
-{
-  public:
-    void pause(std::chrono::milliseconds /*duration*/) override {}
 };
 
 bool goOn()
@@ -74,13 +63,11 @@ struct Fixture
     endo::platform::testing::MockProcessManager manager;
     endo::platform::testing::MockProcessProvider provider;
     FakeControl control;
-    NoPauser pauser;
     natives::Processes processes { { .environment = environment,
                                      .files = files,
                                      .manager = manager,
                                      .provider = provider,
-                                     .control = control,
-                                     .pauser = pauser } };
+                                     .control = control } };
 
     Fixture()
     {
@@ -105,10 +92,7 @@ struct Fixture
 TEST_CASE("natives.Processes.exec")
 {
     auto fixture = Fixture {};
-    auto looks = 0;
-    fixture.manager.onWait([&](auto, auto) { return ++looks < 3 ? StillRuns : WaitResult {}; });
     CHECK(fixture.run("tool", { "a", "b c" }) == 0);
-    CHECK(looks == 3);
     REQUIRE(fixture.manager.spawnedConfigs().size() == 1);
     CHECK(fixture.manager.spawnedConfigs().front().program == "/bin/tool");
     CHECK(fixture.manager.spawnedConfigs().front().arguments == std::vector { "a"s, "b c"s });
@@ -154,13 +138,11 @@ TEST_CASE("natives.Processes.exec.realProgram")
     auto const environment = natives::Environment { variables, files, {} };
     auto const provider = endo::platform::testing::MockProcessProvider {};
     auto control = FakeControl {};
-    auto pauser = natives::ThreadPauser {};
     auto processes = natives::Processes { { .environment = environment,
                                             .files = files,
                                             .manager = endo::platform::PosixProcessManager::instance(),
                                             .provider = provider,
-                                            .control = control,
-                                            .pauser = pauser } };
+                                            .control = control } };
     auto const refused = processes.exec(script.string(), {}, goOn);
     REQUIRE(refused);
     REQUIRE_FALSE(*refused);
@@ -179,11 +161,14 @@ TEST_CASE("natives.Processes.exec.stop")
     // Ctrl-C is pressed once, while the program runs.
     auto const run = [](WaitResult const& ending) {
         auto fixture = Fixture {};
-        auto looks = 0;
-        auto questions = 0;
-        fixture.manager.onWait([&](auto, auto) { return ++looks < 4 ? StillRuns : ending; });
-        auto const result = fixture.processes.exec("tool", {}, [&] { return ++questions == 2; });
-        CHECK(looks == 4);
+        auto isPressed = false;
+        fixture.manager.onWait([&](auto, auto) {
+            isPressed = true;
+            return ending;
+        });
+        auto const result =
+            fixture.processes.exec("tool", {}, [&] { return std::exchange(isPressed, false); });
+        CHECK_FALSE(isPressed);
         CHECK(fixture.manager.sentSignals().empty());
         return result;
     };
@@ -194,6 +179,37 @@ TEST_CASE("natives.Processes.exec.stop")
     auto const handled = run(WaitResult {});
     REQUIRE(handled);
     CHECK(*handled);
+}
+
+TEST_CASE("natives.Processes.exec.stop_before_start")
+{
+    auto fixture = Fixture {};
+    CHECK_FALSE(fixture.processes.exec("tool", {}, [] { return true; }));
+    CHECK(fixture.manager.spawnedConfigs().empty());
+}
+
+TEST_CASE("natives.Processes.exec.press_after_end")
+{
+    // The program has ended when wait() returns. A single wait that blocks leaves no pause in which a press
+    // could come that is taken for one that the program has dealt with.
+    auto fixture = Fixture {};
+    auto events = std::string {};
+    fixture.manager.onWait([&](auto, endo::platform::WaitFlags flags) {
+        events += flags.test(endo::platform::WaitFlag::NoHang) ? "look " : "wait ";
+        return WaitResult {};
+    });
+    auto isPressed = false;
+    auto const stop = [&] {
+        events += "question ";
+        return std::exchange(isPressed, false);
+    };
+    auto const result = fixture.processes.exec("tool", {}, stop);
+    isPressed = true;
+    REQUIRE(result);
+    CHECK(*result);
+    CHECK(events == "question wait question ");
+    // The press is still there for whoever asks next.
+    CHECK(stop());
 }
 
 TEST_CASE("natives.Processes.list")

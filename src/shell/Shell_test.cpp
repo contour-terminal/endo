@@ -1101,6 +1101,16 @@ TEST_CASE("shell.builtin.timeout_forgets_a_sigint_its_program_handled")
     SignalHandler::clearPendingSigint();
 }
 
+TEST_CASE("shell.builtin.table_leaves_out_commands_of_the_strict_language")
+{
+    // The prompt has functions of these names.
+    for (auto const* const name: { "cd", "ls", "ps", "read", "which" })
+    {
+        CAPTURE(name);
+        CHECK(endo::Shell::findInlineBuiltin(name) == nullptr);
+    }
+}
+
 TEST_CASE("shell.builtin.grep_sigint_returns_130")
 {
     // Simulate SIGINT before grep reads stdin.

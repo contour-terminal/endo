@@ -29,6 +29,9 @@ struct CommandError
 
     /// The same for people.
     std::string message;
+
+    /// @return Whether both say the same.
+    [[nodiscard]] bool operator==(CommandError const&) const = default;
 };
 
 /// A running process. What the system does not tell is empty or 0.
@@ -54,7 +57,6 @@ class Processes
         platform::ProcessManager& manager;         ///< Starts programs.
         platform::ProcessProvider const& provider; ///< Knows what runs.
         ProcessControl& control;                   ///< Sends signals.
-        Pauser& pauser;                            ///< Lets time pass while a program runs.
     };
 
     /// @param dependencies What the functions work with.
@@ -64,13 +66,12 @@ class Processes
     ///
     /// It also is in endo's process group, so a terminal tells it about Ctrl-C itself, and this goes on
     /// waiting. If the program ends by that, exec() was stopped. Otherwise the program has dealt with it, as
-    /// an editor does, and nothing is left of it.
+    /// an editor does, and nothing is left of it. After a press from before the start, nothing starts.
     /// @param program The name or the path of the program.
     /// @param arguments Its arguments.
-    /// @param stop Is asked again and again while the program runs, also after it said yes.
+    /// @param stop Is asked once before the program starts and once after it has ended.
     /// @return Nothing if it was stopped; otherwise success for the exit code 0, or the error. That has the
-    /// code
-    ///         1 if the system does not tell how the program ended.
+    ///         code 1 if the system does not tell how the program ended.
     [[nodiscard]] std::optional<std::expected<void, CommandError>> exec(
         std::string_view program, std::span<std::string const> arguments, StopQuestion const& stop);
 

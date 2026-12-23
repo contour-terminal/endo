@@ -173,12 +173,15 @@ TEST_CASE("The text commands", "[commands]")
     }
     CHECK(services.files.readFile("/copy") == "text+");
 
-    // Every missing file is reported, also behind the last line that is wanted, and there is no output.
-    auto const missing = runWith(services, { "head", "-n", "1", "/one", "/none", "/nor-this" });
+    // Every file that cannot be read is reported, also behind the last line that is wanted, and there is no
+    // output.
+    REQUIRE(services.files.writeFile("/locked", "x").has_value());
+    services.files.denyAccess("/locked");
+    auto const missing = runWith(services, { "head", "-n", "1", "/one", "/none", "/locked" });
     CHECK(missing.exitCode == 1);
     CHECK(missing.output.empty());
     CHECK(missing.errors.starts_with("head: /none: "));
-    CHECK(missing.errors.contains("\nhead: /nor-this: "));
+    CHECK(missing.errors.contains("\nhead: /locked: "));
 
     auto const cat = runWith(services, { "cat", "/none", "/two" });
     CHECK(cat

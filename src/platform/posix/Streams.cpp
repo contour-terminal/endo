@@ -52,6 +52,9 @@ namespace
 
 InputState waitForInput(core::platform::NativeHandle input, std::chrono::milliseconds timeout)
 {
+    // `poll` leaves out negative numbers, and so would wait for ever.
+    if (input < 0)
+        return InputState::Failed;
     auto entry = pollfd { .fd = input, .events = POLLIN, .revents = 0 };
     auto const ready = ::poll(&entry, 1, static_cast<int>(timeout.count()));
     if (ready < 0)
@@ -83,19 +86,30 @@ WriteResult writeAll(core::platform::NativeHandle output,
                      std::string_view text,
                      std::function<bool()> const& stop)
 {
+    using Clock = std::chrono::steady_clock;
+
+    // `poll` leaves out negative numbers, and so would wait for ever.
+    if (output < 0)
+        return WriteResult::Failed;
     auto const chunk = chunkFor(output, text.size());
+    auto lastAsked = Clock::now();
     while (!text.empty())
     {
         // The handle may be shared, so it must not become non-blocking. Instead, write only as much as there
-        // is room for. Whatever else `poll` says, writing tells what is wrong.
+        // is room for. Only for pipes does POLLOUT promise that much room; writing to anything else, such as
+        // a terminal, can still wait for a moment. Whatever else `poll` says, writing tells what is wrong.
         auto entry = pollfd { .fd = output, .events = POLLOUT, .revents = 0 };
         auto const ready = ::poll(&entry, 1, static_cast<int>(StopInterval.count()));
-        if (ready == 0 || (ready < 0 && errno == EINTR))
+        auto const isWaiting = ready == 0 || (ready < 0 && errno == EINTR);
+        // Ask also while there is room, since a long text can take a while.
+        if (auto const now = Clock::now(); isWaiting || now - lastAsked >= StopInterval)
         {
+            lastAsked = now;
             if (stop && stop())
                 return WriteResult::Stopped;
-            continue;
         }
+        if (isWaiting)
+            continue;
 
         auto const written = core::platform::platformWrite(output, text.data(), std::min(chunk, text.size()));
         if (written >= 0)

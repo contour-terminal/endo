@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <format>
 #include <utility>
 
@@ -14,8 +13,6 @@ namespace endo::runtime::natives
 
 namespace
 {
-    using std::chrono::milliseconds;
-
     constexpr auto NotStarted = int64_t { 126 };
     constexpr auto NotFound = int64_t { 127 };
 
@@ -28,10 +25,6 @@ namespace
 
     /// What Windows ends a program with that does not handle Ctrl-C (STATUS_CONTROL_C_EXIT).
     constexpr auto WindowsInterrupted = std::bit_cast<int>(0xC000'013AU);
-
-    /// Between two looks at a running program: short at first, since most programs are quick.
-    constexpr auto ShortestPause = milliseconds { 1 };
-    constexpr auto LongestPause = milliseconds { 20 };
 
     /// Whether Ctrl-C ended the program, and not the program itself.
     bool wasInterrupted(platform::WaitResult const& result)
@@ -84,6 +77,9 @@ std::optional<std::expected<void, CommandError>> Processes::exec(std::string_vie
     if (std::ranges::any_of(arguments, [](std::string const& text) { return text.contains('\0'); }))
         return Result { didNotRun(NotStarted, program, "an argument contains the code point 0") };
 
+    // A press from before the start is meant for the script, not for the program.
+    if (stop())
+        return std::nullopt;
     auto config = platform::SpawnConfig {};
     config.program = *file;
     config.arguments.assign(arguments.begin(), arguments.end());
@@ -100,25 +96,15 @@ std::optional<std::expected<void, CommandError>> Processes::exec(std::string_vie
     }
 
     // The terminal sends Ctrl-C to the program as well. What it does about that decides whether this stops.
-    auto isStopWanted = false;
-    auto pause = ShortestPause;
-    while (true)
-    {
-        auto const ending = _dependencies.manager.wait(*process, platform::WaitFlag::NoHang);
-        // Asked after the look, so that a press that has just ended the program is not missed.
-        isStopWanted = stop() || isStopWanted;
-        if (!ending)
-            return Result { std::unexpected(CommandError {
-                .code = 1, .message = std::format("it is unknown how '{}' ended", program) }) };
-        if (!ending->running)
-        {
-            if (isStopWanted && wasInterrupted(*ending))
-                return std::nullopt;
-            return outcomeOf(program, *ending);
-        }
-        _dependencies.pauser.pause(pause);
-        pause = std::min(pause * 2, LongestPause);
-    }
+    auto const ending = _dependencies.manager.wait(*process);
+    // Asked in any case, since a press that the program has dealt with must not stop what comes next.
+    auto const wasPressed = stop();
+    if (wasPressed && (!ending || wasInterrupted(*ending)))
+        return std::nullopt;
+    if (!ending)
+        return Result { std::unexpected(
+            CommandError { .code = 1, .message = std::format("it is unknown how '{}' ended", program) }) };
+    return outcomeOf(program, *ending);
 }
 
 std::vector<ProcessInfo> Processes::list() const

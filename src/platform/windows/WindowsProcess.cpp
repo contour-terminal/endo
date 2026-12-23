@@ -108,7 +108,8 @@ WindowsProcessManager& WindowsProcessManager::instance()
 std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsProcessManager::spawn(
     SpawnConfig const& config)
 {
-    auto const commandLine = buildCommandLine(core::pathToUtf8(config.program), config.arguments);
+    auto const commandLine = buildCommandLine(
+        commandLineName(config.program.native(), core::pathToUtf8(config.program)), config.arguments);
     if (!commandLine)
         return std::unexpected(commandLine.error());
     // Without it, Windows takes the program from the command line, and adds `.exe` if it has no extension.

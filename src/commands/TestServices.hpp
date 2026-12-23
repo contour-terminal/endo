@@ -164,7 +164,7 @@ class Services
                                  .terminal = { .inputIsTerminal = inputIsTerminal },
                                  .stop = stop,
                                  .shell = shell,
-                                 .variablesToChange = &environment };
+                                 .variablesToChange = variablesToChange };
         auto const exitCode = runCommand(*command, context, arguments);
         return { exitCode, context.written };
     }
@@ -173,6 +173,7 @@ class Services
     core::platform::FileSystem* fileSystem = &files; ///< What commands get.
     core::platform::testing::TestWorkingDirectory workingDirectory;
     core::platform::testing::TestProcessEnvironment environment { { { "TMPDIR", "/tmp-of-user" } } };
+    core::platform::ProcessEnvironment* variablesToChange = &environment; ///< What `cd` changes.
     platform::EnvironmentOverlay variables;
     platform::testing::MockProcessManager processes;
     platform::testing::MockProcessProvider processList;

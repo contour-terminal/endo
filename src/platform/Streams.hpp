@@ -56,8 +56,9 @@ enum class WriteResult : std::uint8_t
 /// This function leaves that to the process: only one that ignores the signal gets @ref WriteResult::Closed.
 /// @param output The handle to write to.
 /// @param text The bytes to write.
-/// @param stop Whether to end soon. Asked only while the other side takes nothing, ten times a second. Empty
-///             means never. Windows cannot wait for a pipe to take something, so there it is not asked.
+/// @param stop Whether to end soon. Asked ten times a second, so not at all for a text that is written at
+/// once.
+///             Empty means never. Windows cannot wait for a pipe to take something, so there it is not asked.
 /// @return Whether they were written.
 [[nodiscard]] WriteResult writeAll(core::platform::NativeHandle output,
                                    std::string_view text,

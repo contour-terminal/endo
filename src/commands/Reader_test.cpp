@@ -8,6 +8,7 @@
 
 #include <commands/Reader.hpp>
 #include <platform/Pipe.hpp>
+#include <platform/Streams.hpp>
 
 using namespace endo::commands;
 
@@ -76,4 +77,15 @@ TEST_CASE("LineReader finds the end of an empty file only once", "[commands]")
     input.clear();
     input << "added";
     CHECK(reader.block().value() == std::nullopt);
+}
+
+TEST_CASE("A handle that is none ends reading and writing at once", "[commands]")
+{
+    // Bounded, so that a failure does not wait for ever.
+    auto asked = 0;
+    auto const stop = std::function<bool()> { [&asked] { return ++asked > 3; } };
+    auto reader = LineReader { core::platform::InvalidHandle, stop };
+    CHECK(reader.block().error() == ReadError::Failed);
+    CHECK(endo::platform::writeAll(core::platform::InvalidHandle, "text", stop)
+          == endo::platform::WriteResult::Failed);
 }
