@@ -387,8 +387,9 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
         return std::nullopt;
     }
     auto const source = frontend::PromptSource { .file = config.path.generic_string(), .text = *text };
-    // The user has allowed the whole of it, not what is left without the faulty statements.
-    if (input->status() == frontend::InputStatus::Ready && !input->leftOut().empty())
+    // One that was allowed can get a mistake later, if a module in the shell's own folders has changed.
+    if (input->status() == frontend::InputStatus::Faulty
+        || input->status() == frontend::InputStatus::Incomplete)
     {
         forget();
         lines.show(input->diagnostics(), source);
@@ -574,8 +575,9 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
         // The names are those of exactly the texts that are trusted.
         auto const names = _parts.trees.definedNames(files);
         if (!names)
-            return mistake(
-                std::format("endo: error reading {}: {}", shown(config), frontend::printable(names.error())));
+            return mistake(std::format("endo: {} cannot be trusted, as it does not run: {}",
+                                       shown(config),
+                                       frontend::printableLines(names.error())));
         auto text = std::format("endo: {}\nendo: {}\n{}", shown(config), WhatIsNotChecked, describe(*names));
         if (consent == Consent::Asked)
         {

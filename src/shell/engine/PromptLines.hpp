@@ -51,7 +51,7 @@ class InputTrees
     /// @return What is wrong or suspicious.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
 
-    /// @return The statements of a session file that do not run although it is Ready; none for a typed line.
+    /// @return The statements of init.endo that do not run although it is Ready; none for anything else.
     [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
 
     /// @return A session file and the modules that it needs, with their texts: what the user trusts when they

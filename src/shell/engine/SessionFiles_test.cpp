@@ -81,7 +81,10 @@ class TextTrees final: public PromptTrees
         log.push_back(std::format("read {} {}", std::to_underlying(kind), path.filename().string()));
         if (afterReadFile)
             afterReadFile();
-        auto const status = source.contains("faulty") ? InputStatus::Faulty : InputStatus::Ready;
+        auto const status =
+            source.contains("faulty") || (kind == SessionFile::DirectoryConfig && source.contains("wrong"))
+                ? InputStatus::Faulty
+                : InputStatus::Ready;
         auto needed = withModules(path, std::move(source));
         auto text = std::string {};
         for (auto const& file: needed)
@@ -131,6 +134,9 @@ class TextTrees final: public PromptTrees
         std::span<frontend::NeededFile const> given) const override
     {
 
+        auto const& text = given.front().text;
+        if (text.contains("wrong") || text.contains("faulty"))
+            return std::unexpected { std::string { "line 1: a mistake\nline 2: a\x1b mistake" } };
         auto names = std::vector<frontend::DefinedName> {};
         for (auto const& line: divided(given.front().text, "\n"))
         {
@@ -156,8 +162,6 @@ class TextTrees final: public PromptTrees
             for (auto const& part: _parts)
                 for (auto const& line: divided(part, "\n"))
                 {
-                    if (line == "wrong")
-                        _leftOut.push_back({ .range = {}, .reason = frontend::LeftOutReason::Faulty });
                     if (line == "wrong" || line == "faulty")
                         _diagnostics.push_back(
                             { .message = line + " statement",
@@ -176,10 +180,7 @@ class TextTrees final: public PromptTrees
             return _diagnostics;
         }
 
-        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override
-        {
-            return _leftOut;
-        }
+        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
 
         [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override { return needed; }
 
@@ -204,7 +205,6 @@ class TextTrees final: public PromptTrees
         Layer _layer;
         InputStatus _status;
         std::vector<frontend::Diagnostic> _diagnostics;
-        std::vector<frontend::LeftOutStatement> _leftOut;
         std::size_t _position = 0;
     };
 
@@ -348,6 +348,18 @@ struct Fixture
         REQUIRE(dirconfig({ "allow", (root / folder).string() }).starts_with("endo: trusted "));
     }
 
+    /// Writes the config of a folder and allows it, although it has a mistake: it had none when it was
+    /// allowed.
+    void allowedBefore(std::filesystem::path const& folder, std::string_view text)
+    {
+        auto const config = root / folder / DirectoryConfigName;
+        write(config, text);
+        auto const needed = trees.configFiles(config).value();
+        REQUIRE(
+            trust.keep(config, { .hash = hashOf(root / folder, needed), .decision = TrustDecision::Allowed })
+                .has_value());
+    }
+
     /// @return What the command prints, or its message.
     std::string dirconfig(Texts const& arguments)
     {
@@ -456,7 +468,7 @@ TEST_CASE("SessionFiles.failing_configs")
         fixture;
     CHECK(session.start(lines) == std::nullopt);
     fixture.allowed("home/a", "print a\nset A 1\nexit 3\nprint never");
-    fixture.allowed("home/a/b", "print b\nwrong");
+    fixture.allowedBefore("home/a/b", "print b\nwrong");
     CHECK(fixture.run("cd a/b && print next") == "a\nnext\n");
     CHECK(engine.lastExitCode() == 0);
     CHECK(around.system.variables.get("A") == std::nullopt);
@@ -483,7 +495,7 @@ TEST_CASE("SessionFiles.failing_configs")
     CHECK(fixture.run("cd s").empty());
     CHECK(messages.take().size() == 2);
 
-    fixture.allowed("home/f", "print f\nfaulty");
+    fixture.allowedBefore("home/f", "print f\nfaulty");
     CHECK(fixture.run("cd ../f").empty());
     CHECK(messages.take().front() == "faulty statement");
 
@@ -719,6 +731,16 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     CHECK(fixture.dirconfig({ "allow" }).contains("there is no terminal"));
     CHECK(trust.list().value().empty());
     CHECK(fixture.run("print x") == "x\n");
+
+    // One with a mistake is refused without a question.
+    asked.clear();
+    fixture.write("home/w/.local-env.endo", "wrong");
+    CHECK(fixture.dirconfig({ "allow", (home / "w").string() })
+          == std::format("endo: {} cannot be trusted, as it does not run: line 1: a mistake\n"
+                         "line 2: a\uFFFD mistake",
+                         (home / "w" / DirectoryConfigName).string()));
+    CHECK(asked.empty());
+    CHECK(trust.list().value().empty());
 
     // Without a question the names are part of the output.
     asked.clear();
