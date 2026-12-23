@@ -27,7 +27,7 @@ namespace endo::typedtree::text
 {
 
 /// The version of docs/internals/typed-tree.md that the text form follows.
-constexpr auto Version = uint32_t { 1 };
+constexpr auto Version = uint32_t { 2 };
 
 // {{{ words
 

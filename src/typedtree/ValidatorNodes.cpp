@@ -312,6 +312,7 @@ namespace
                 reportOwn("a record");
                 return;
             }
+            checkSource();
             checkFields(node.fields, 0);
             auto const named = std::unordered_set<std::string_view>(node.fields.begin(), node.fields.end());
             for (auto const& field: declared->fields)
@@ -326,6 +327,7 @@ namespace
                 reportOwn("a record");
                 return;
             }
+            checkSource();
             expectChild(0, _expr.type);
             checkFields(node.fields, 1);
         }
@@ -511,6 +513,15 @@ namespace
                                   nameOf("body"),
                                   _id);
             }
+        }
+
+        /// Reports a record that the tree makes although only built-ins can.
+        void checkSource()
+        {
+            auto const* const named = _facts.as<NamedType>(_expr.type);
+            auto const* const known = named ? findBuiltinRecord(named->module, named->name) : nullptr;
+            if (known && known->source == RecordSource::OnlyBuiltins)
+                report(std::format("{} makes a {}, which only built-ins can do", _name, known->name));
         }
 
         /// Checks the values given for named fields, which start at a certain child.
