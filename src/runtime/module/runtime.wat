@@ -475,9 +475,11 @@
       (struct.get $bigint $negative (local.get $value))))
 
   (func (export "bigint_to_f32") (param $value (ref $bigint)) (result f32)
+    (call $count_many (call $size_of (local.get $value)))
     (call $host_to_f32
       (struct.get $bigint $negative (local.get $value)) (struct.get $bigint $digits (local.get $value))))
   (func (export "bigint_to_f64") (param $value (ref $bigint)) (result f64)
+    (call $count_many (call $size_of (local.get $value)))
     (call $host_to_f64
       (struct.get $bigint $negative (local.get $value)) (struct.get $bigint $digits (local.get $value))))
   ;; $value without its fraction. It has to be finite.
@@ -492,10 +494,11 @@
   ;; Counts for the next question for Ctrl-C, more for longer numbers: the host asks only in operations that
   ;; are long themselves, not after many shorter ones.
   (func $count_digits (param $left (ref $bigint)) (param $right (ref $bigint))
-    (global.set $countdown
-      (i32.sub
-        (global.get $countdown)
-        (i32.add (call $size_of (local.get $left)) (call $size_of (local.get $right)))))
+    (call $count_many
+      (i32.add (call $size_of (local.get $left)) (call $size_of (local.get $right)))))
+  ;; The same for $steps digits.
+  (func $count_many (param $steps i32)
+    (global.set $countdown (i32.sub (global.get $countdown) (local.get $steps)))
     (if (i32.le_s (global.get $countdown) (i32.const 0)) (then (call $check))))
   ;; The number that the host made, after doing what it answered.
   (func $made (param $digits (ref array)) (param $negative i32) (param $answer i32) (result (ref $bigint))
@@ -566,12 +569,17 @@
         (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
         (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
   (func (export "bigint_pow") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (local $power (ref $bigint))
     (call $count_digits (local.get $left) (local.get $right))
-    (call $made
-      (call $host_power
-        (call $phase)
-        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
-        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+    (local.set $power
+      (call $made
+        (call $host_power
+          (call $phase)
+          (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+          (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+    ;; It can be much longer than both operands.
+    (call $count_many (call $size_of (local.get $power)))
+    (local.get $power))
   (func (export "bigint_negate") (param $value (ref $bigint)) (result (ref $bigint))
     (if (i32.eqz (call $size_of (local.get $value))) (then (return (local.get $value))))
     (struct.new $bigint
@@ -590,6 +598,8 @@
     (local.set $difference (i32.sub (local.get $index) (call $size_of (local.get $right))))
     (block $end
       (br_if $end (local.get $difference))
+      (if (i32.gt_u (local.get $index) (i32.const 1))
+        (then (call $count_digits (local.get $left) (local.get $right))))
       (loop $next
         (br_if $end (i32.eqz (local.get $index)))
         (local.set $index (i32.sub (local.get $index) (i32.const 1)))
