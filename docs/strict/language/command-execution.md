@@ -55,15 +55,18 @@ A bare name is one of these built-in commands, or else an external program that 
 `rm`, `set-user-var`, `sleep`, `sort`, `tail`, `tee`, `timeout`, `touch`, `tr`, `uname`, `uniq`, `wc`, `which`,
 `whoami`
 
-- A name in quotes, a path, or a computed text always means an external program: `& "ls" -l`, `& /bin/ls`,
-  `& $"{folder}/tool" x`.
-- The functions of the file never count. To use one, see [Functions as Stages](#functions-as-stages).
+- The functions of the file never count; to use one, see [Functions as Stages](#functions-as-stages).
 - `& cd dir` changes the working directory for everything after it, and must be the only command of its pipeline.
 - `& read` takes one line of the input: `let name = (& read)?`.
 - `.endo` scripts can be started like programs: `& ./other.endo`. Each runs in a process of its own.
 - `bg`, `bind`, `dirconfig`, `exit`, `export`, `fg`, `history`, `jobs`, `set`, `source`, `source-env`, `unset` and
   `wait` are only available at the prompt. The error names the replacement where there is one, such as `let export`
   for `export`.
+
+### Quoting the Program Path
+
+A name in quotes, a path, or a computed text always means an external program: `& "ls" -l`, `& /bin/ls`,
+`& $"{folder}/tool" x`.
 
 ## Arguments
 

@@ -6,7 +6,8 @@ description: Numbers, texts, sizes, times, records, unions, options, results and
 # Types
 
 Every expression has a type that is known before the program runs. Types are mostly found by themselves; they have
-to be written for the [exported functions of a module](modules-and-imports.md#modules), and where nothing else tells the type.
+to be written for the [exported functions of a module](modules-and-imports.md#modules), and where nothing else tells
+the type.
 
 ## Overview
 

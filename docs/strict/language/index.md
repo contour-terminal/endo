@@ -109,10 +109,14 @@ no `&` there, and nobody has to write `uses`. The [shell overview](../shell/inde
 
 ## Pages
 
+- [Variables and bindings](variables-and-bindings.md): `let`, `let mut`, `ref`, properties
+- [Functions](functions.md): definitions, functions as values, placeholders, recursion
 - [Types](type-system.md): numbers, texts, records, unions, options and results, conditions
-- [Files and modules](modules-and-imports.md): kinds of files, imports, and which of today's features files keep
+- [Pattern matching](pattern-matching.md): `match` and all patterns
+- [Error handling](error-handling.md): `?`, `?|`, `try`, own errors, and when a program stops
 - [Commands in files](command-execution.md): programs, pipelines, file name patterns, redirects, exit codes
+- [Files and modules](modules-and-imports.md): kinds of files, imports, and which of today's features files keep
 - [Checking files](check.md): `endo check`, its options and its output
 
-Pages about functions, pattern matching, errors, properties, sequences and the standard library are still to be
-written. Until then, the [examples](../examples/index.md) show most of it.
+Pages about control flow, operators, lists, sequences and lazy values, files that must be closed, the standard
+library and the grammar are still to be written. Until then, the [examples](../examples/index.md) show most of it.
