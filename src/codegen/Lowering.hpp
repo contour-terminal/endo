@@ -143,6 +143,15 @@ class ModuleContext
     /// @return The number of this module in its session, a constant global.
     [[nodiscard]] GlobalRef moduleNumber();
 
+    /// Adds what is constant in a `command`.
+    /// @param command The description.
+    /// @return Its number, which the runtime module's `run_command` takes.
+    [[nodiscard]] uint32_t addCommand(CommandDescription command);
+
+    /// Hands out the descriptions added so far.
+    /// @return Them, by number.
+    [[nodiscard]] std::vector<CommandDescription> takeCommands() noexcept { return std::move(_commands); }
+
     /// Makes a top-level function known, so that it can be called.
     /// @param binding The function in the tree.
     /// @param target The function in the module.
@@ -167,11 +176,12 @@ class ModuleContext
     /// @return The data segment that holds it and nothing else.
     [[nodiscard]] DataRef literalData(std::string const& text);
 
-    /// Finds the global that keeps the string of a literal once it was made, for all equal literals. It
+    /// Finds the global that keeps the object of a literal once it was made, for all equal literals. It
     /// starts as null.
+    /// @param typeName The type of the object in runtime.wat, without `$`.
     /// @param text The literal.
-    /// @return The global, a `(ref null $string)`.
-    [[nodiscard]] GlobalRef literalGlobal(std::string const& text);
+    /// @return The global, which accepts null.
+    [[nodiscard]] GlobalRef literalGlobal(std::string_view typeName, std::string const& text);
 
     /// @return The descriptors of the module.
     [[nodiscard]] Objects& objects() noexcept { return _objects; }
@@ -196,6 +206,7 @@ class ModuleContext
     std::map<typedtree::BindingId, LocalStorage> _values;
     Known<DataRef> _literalData;
     Known<GlobalRef> _literalGlobals;
+    std::vector<CommandDescription> _commands;
     Objects _objects;
     FunctionValues _functionValues;
 };
@@ -383,7 +394,7 @@ class Lowering
     /// Finds the mark of a node that has to be checked.
     /// @param expr The node, which has to have such a mark.
     /// @param kind The kind of the mark.
-    /// @return The mark; nothing if it is proven.
+    /// @return The mark; nothing if it is proven. For a redirected check, which has none, any number.
     [[nodiscard]] std::optional<typedtree::MarkId> openMark(typedtree::Expr const& expr,
                                                             typedtree::MarkKind kind) const;
 
@@ -394,11 +405,34 @@ class Lowering
     template <PlainBody Condition>
     void failIf(typedtree::Expr const& expr, typedtree::MarkKind kind, Condition const& pushCondition)
     {
+        if (isRedirected(kind))
+        {
+            pushCondition();
+            _code.ifThen(_redirection->instead);
+            return;
+        }
         if (auto const mark = openMark(expr, kind))
         {
             pushCondition();
             _code.ifThen([&] { fail(*mark); });
         }
+    }
+
+    /// Writes code in which some checks do not end the program if they fail. That is for built-ins such as
+    /// `checkedAdd`, which have no marks for them.
+    /// @param kinds The kinds of these checks; must outlive the call.
+    /// @param instead Writes what happens instead. Control must not get behind it.
+    /// @param body Writes the code.
+    /// @return What @p body returned.
+    [[nodiscard]] Lowered redirectChecks(std::span<typedtree::MarkKind const> kinds,
+                                         std::function<void()> instead,
+                                         std::function<Lowered()> const& body);
+
+    /// @param kind The kind of a check.
+    /// @return Whether redirectChecks() decides what happens if it fails.
+    [[nodiscard]] bool isRedirected(typedtree::MarkKind kind) const
+    {
+        return _redirection && std::ranges::contains(_redirection->kinds, kind);
     }
 
     /// Ends the program because of a failed check.
@@ -415,6 +449,15 @@ class Lowering
     std::map<typedtree::LocalId, LocalStorage> _locals;
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
+
+    /// See redirectChecks().
+    struct Redirection
+    {
+        std::span<typedtree::MarkKind const> kinds;
+        std::function<void()> instead;
+    };
+
+    std::optional<Redirection> _redirection; ///< The one for the code being written.
 };
 
 /// Writes the code of one kind of node.
@@ -510,8 +553,24 @@ using LowerBody = std::function<Lowered(typedtree::ExprId)>;
 [[nodiscard]] std::span<LoweringRule const> loopRules() noexcept;
 /// @return The rules for lists, tuples, records and unions.
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
+/// @return The rules for other built-ins that depend on number types.
+[[nodiscard]] std::span<BuiltinRule const> libraryBuiltins() noexcept;
 /// @return The rules for built-ins that build lists.
 [[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
+/// Pushes the object of a literal. It is made when it is first evaluated and then kept: it never changes, so
+/// nobody can tell, and a global costs less than to allocate and copy each time.
+/// @param lowering The function under construction.
+/// @param runtimeType The type of the object in runtime.wat, without `$`.
+/// @param text The literal; equal ones of one type share the object.
+/// @param pushNew Pushes a new object.
+void emitKeptLiteral(Lowering& lowering,
+                     std::string_view runtimeType,
+                     std::string const& text,
+                     std::function<void()> const& pushNew);
+/// Pushes a string that is known when the module is compiled.
+/// @param lowering The function under construction.
+/// @param literal The string.
+void pushLiteral(Lowering& lowering, std::string const& literal);
 /// Compares the two strings on the stack.
 /// @param lowering The function under construction.
 /// @param op How to compare them.
@@ -528,5 +587,7 @@ void emitStringComparison(Lowering& lowering, typedtree::CompareOp op);
                                         typedtree::Expr const& expr);
 /// @return The rules for calls and function values.
 [[nodiscard]] std::span<LoweringRule const> functionRules() noexcept;
+/// @return The rule for `command`.
+[[nodiscard]] std::span<LoweringRule const> commandRules() noexcept;
 
 } // namespace endo::codegen

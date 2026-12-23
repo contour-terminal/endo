@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <array>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+#include <frontend/check/ClauseFinder.hpp>
+#include <frontend/syntax/Table.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    using typedtree::ClauseKind;
+
+    /// The clause of the tree for one of the source.
+    struct ClauseRow
+    {
+        syntax::ClauseKind source;
+        ClauseKind tree;
+    };
+
+    constexpr auto ClauseRows = std::to_array<ClauseRow>({
+        { .source = syntax::ClauseKind::Requires, .tree = ClauseKind::Requires },
+        { .source = syntax::ClauseKind::Ensures, .tree = ClauseKind::Ensures },
+        { .source = syntax::ClauseKind::Invariant, .tree = ClauseKind::Invariant },
+        { .source = syntax::ClauseKind::Decreases, .tree = ClauseKind::Decreases },
+    });
+
+    /// What happens with a function inside of what is looked at.
+    enum class InnerFunctions : uint8_t
+    {
+        Skipped,  ///< It has a list of its own.
+        Included, ///< The tree does not have it, so nothing else lists its clauses.
+    };
+
+    /// Walks over a part of the syntax tree. Only what is nested in the source leads to nested calls.
+    class ClauseFinder
+    {
+      public:
+        explicit ClauseFinder(InnerFunctions inner): _inner { inner } {}
+
+        [[nodiscard]] ClauseKinds found() && { return std::move(_found); }
+
+        /// Looks at a part of the tree that is no node, or below a node.
+        template <typename Part>
+        void below(Part const& part)
+        {
+            syntax::forEachChild(part, [&](auto const& child) { visit(child); });
+        }
+
+        void visit(syntax::Pattern const& pattern) { below(pattern); }
+
+        void visit(syntax::TypeExpr const& type)
+        {
+            if (auto const* const conditioned = std::get_if<syntax::ConditionedType>(&type.node))
+            {
+                _found.insert(ClauseKind::Where);
+                visit(*conditioned->base);
+                condition(*conditioned->condition);
+                return;
+            }
+            below(type);
+        }
+
+        void visit(syntax::Expr const& expr)
+        {
+            auto const isFunction = std::holds_alternative<syntax::Lambda>(expr.node)
+                                    || std::holds_alternative<syntax::PlaceholderLambda>(expr.node);
+            if (!isFunction || _inner == InnerFunctions::Included)
+                below(expr);
+        }
+
+        void visit(syntax::Stmt const& statement)
+        {
+            std::visit([&](auto const& node) { visitStatement(node); }, statement.node);
+        }
+
+        /// Looks at what stands between the name of a definition and its right side, without the parameters.
+        void head(syntax::Binding const& definition)
+        {
+            if (definition.type)
+                visit(*definition.type);
+            clauses(definition.clauses);
+        }
+
+        /// Looks at a definition and all functions in it, if they are included.
+        void whole(syntax::Binding const& definition)
+        {
+            head(definition);
+            visit(*definition.target);
+            below(definition.parameters);
+            visit(*definition.body);
+        }
+
+        void below(std::span<syntax::Parameter const> parameters)
+        {
+            for (auto const& parameter: parameters)
+                below(parameter);
+        }
+
+      private:
+        /// The tree does not have the condition, so nothing in it has a list of its own.
+        void condition(syntax::Expr const& expr)
+        {
+            auto const outside = std::exchange(_inner, InnerFunctions::Included);
+            visit(expr);
+            _inner = outside;
+        }
+
+        void clauses(syntax::Clauses const& clauses)
+        {
+            for (auto const& clause: clauses.conditions)
+            {
+                _found.insert(syntax::findRow(ClauseRows, clause.kind, &ClauseRow::source)->tree);
+                condition(*clause.condition);
+            }
+        }
+
+        template <typename Node>
+        void visitStatement(Node const& node)
+        {
+            below(node);
+        }
+
+        void visitStatement(syntax::Let const& let)
+        {
+            for (auto const& binding: let.bindings)
+            {
+                auto const isFunction = !binding.parameters.empty() || wholeLambda(binding) != nullptr;
+                if (!isFunction || _inner == InnerFunctions::Included)
+                    whole(binding);
+            }
+        }
+
+        void visitStatement(syntax::PropertyDecl const& property)
+        {
+            if (_inner == InnerFunctions::Included)
+                for (auto const& accessor: property.accessors)
+                    whole(accessor.function);
+        }
+
+        void visitStatement(syntax::TypeDecl const& /*type*/) {}
+
+        void visitStatement(syntax::While const& loop)
+        {
+            clauses(loop.clauses);
+            visit(*loop.condition);
+            visit(*loop.body);
+        }
+
+        void visitStatement(syntax::For const& loop)
+        {
+            clauses(loop.clauses);
+            visit(*loop.pattern);
+            visit(*loop.source);
+            visit(*loop.body);
+        }
+
+        void visitStatement(syntax::Assert const& node)
+        {
+            _found.insert(ClauseKind::Assert);
+            condition(*node.condition);
+        }
+
+        void visitStatement(syntax::Assume const& node)
+        {
+            _found.insert(ClauseKind::Assume);
+            condition(*node.condition);
+        }
+
+        ClauseKinds _found;
+        InnerFunctions _inner;
+    };
+} // namespace
+
+syntax::Expr const* wholeLambda(syntax::Binding const& definition)
+{
+    auto const* body = definition.body.get();
+    while (auto const* const paren = std::get_if<syntax::Paren>(&body->node))
+        body = paren->inner.get();
+    return definition.parameters.empty() && std::holds_alternative<syntax::Lambda>(body->node) ? body
+                                                                                               : nullptr;
+}
+
+ClauseKinds clausesOf(FunctionParts const& function)
+{
+    auto finder = ClauseFinder { InnerFunctions::Skipped };
+    finder.below(function.parameters);
+    if (function.result != nullptr)
+        finder.visit(*function.result);
+    if (function.definition != nullptr)
+        finder.head(*function.definition);
+    if (function.body != nullptr)
+        finder.visit(*function.body);
+    return std::move(finder).found();
+}
+
+ClauseKinds clausesOfMain(std::span<syntax::StmtPtr const> statements)
+{
+    auto finder = ClauseFinder { InnerFunctions::Skipped };
+    for (auto const& statement: statements)
+        finder.visit(*statement);
+    return std::move(finder).found();
+}
+
+ClauseKinds allClausesIn(syntax::Binding const& definition)
+{
+    auto finder = ClauseFinder { InnerFunctions::Included };
+    finder.whole(definition);
+    return std::move(finder).found();
+}
+
+} // namespace endo::frontend

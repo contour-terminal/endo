@@ -17,20 +17,6 @@ using typedtree::Primitive;
 
 namespace
 {
-    /// The clause of the tree for one of the source.
-    struct ClauseRow
-    {
-        syntax::ClauseKind source;
-        typedtree::ClauseKind tree;
-    };
-
-    constexpr auto ClauseRows = std::to_array<ClauseRow>({
-        { .source = syntax::ClauseKind::Requires, .tree = typedtree::ClauseKind::Requires },
-        { .source = syntax::ClauseKind::Ensures, .tree = typedtree::ClauseKind::Ensures },
-        { .source = syntax::ClauseKind::Invariant, .tree = typedtree::ClauseKind::Invariant },
-        { .source = syntax::ClauseKind::Decreases, .tree = typedtree::ClauseKind::Decreases },
-    });
-
     /// @return The types of a file as they are in its tree: those that a module declares have its name.
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
                                                   std::string const& module)
@@ -71,11 +57,12 @@ Lowerer::Lowerer(TypedFile const& file,
 std::optional<typedtree::Tree> Lowerer::run() &&
 {
     collectTopLevel(_file.resolved.file.statements);
+    leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
     if (!_reported.empty())
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),
-                    .notChecked = clausesOf(_body.frames.front()),
+                    .notChecked = notCheckedIn(_body.frames.front()),
                     .cleanup = std::move(_cleanup) });
     return finishTree(std::move(_tree), _diagnostics);
 }
@@ -162,6 +149,12 @@ Target const* Lowerer::targetOf(syntax::NodeId node) const
     return target == _file.resolved.targets.end() ? nullptr : &target->second;
 }
 
+TopLevelRef const* Lowerer::topLevelOf(syntax::NodeId node) const
+{
+    auto const* const target = targetOf(node);
+    return target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+}
+
 LocalId Lowerer::newLocal(TypeId type, bool isMutable)
 {
     if (!_uses.type(type))
@@ -206,39 +199,34 @@ ExprId Lowerer::lost(SourceRange range, std::string_view what)
     return unitAt(range);
 }
 
-void Lowerer::leaveOut(syntax::Clauses const& clauses)
+void Lowerer::leaveOut(ClauseKinds const& kinds)
 {
-    for (auto const& clause: clauses.conditions)
-        leaveOut(syntax::findRow(ClauseRows, clause.kind, &ClauseRow::source)->tree);
+    _body.frames.back().notChecked.insert(kinds.begin(), kinds.end());
 }
 
 void Lowerer::leaveOutConditionOf(TypeId type, std::string const& caseName)
 {
     auto const* const named = typeAs<typedtree::NamedType>(type);
-    if (named != nullptr && named->module == _declarations.ownModule()
-        && (_conditions.contains({ named->name, {} }) || _conditions.contains({ named->name, caseName })))
-        leaveOut(typedtree::ClauseKind::Where);
+    auto const* const conditions = named == nullptr ? nullptr : findConditions(*named);
+    if (conditions != nullptr && (conditions->contains("") || conditions->contains(caseName)))
+        leaveOut({ typedtree::ClauseKind::Where });
 }
 
-bool Lowerer::hasCondition(syntax::TypeExpr const& type)
+TypeConditions const* Lowerer::findConditions(typedtree::NamedType const& type) const
 {
-    if (std::holds_alternative<syntax::ConditionedType>(type.node))
-        return true;
-    auto found = false;
-    syntax::forEachChild(type, [&](auto const& child) {
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::TypeExpr>)
-            found = found || hasCondition(child);
-    });
-    return found;
+    if (type.module == _declarations.ownModule())
+    {
+        auto const known = _conditions.find(type.name);
+        return known == _conditions.end() ? nullptr : &known->second;
+    }
+    auto const* const module = _declarations.findModule(type.module);
+    if (module == nullptr)
+        return nullptr; // A built-in type has none.
+    auto const known = module->types.find(type.name);
+    return known == module->types.end() ? nullptr : &known->second.conditions;
 }
 
-void Lowerer::leaveOutCondition(syntax::TypePtr const& type)
-{
-    if (type && hasCondition(*type))
-        leaveOut(typedtree::ClauseKind::Where);
-}
-
-std::vector<typedtree::ClauseKind> Lowerer::clausesOf(Frame const& frame)
+std::vector<typedtree::ClauseKind> Lowerer::notCheckedIn(Frame const& frame)
 {
     return { frame.notChecked.begin(), frame.notChecked.end() };
 }

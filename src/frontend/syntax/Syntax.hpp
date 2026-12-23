@@ -1097,6 +1097,19 @@ struct Comment
     std::string text;      ///< As written, with `#` and so on; line breaks are `\n`.
 };
 
+/// A member that makes the struct around it movable, but not copyable. A `std::vector<std::unique_ptr<…>>`
+/// claims to be copyable although its elements are not. A `std::vector` of such structs believes that and
+/// copies them when it grows, if moving them can throw, as with the maps of Microsoft's standard library.
+struct MoveOnly
+{
+    MoveOnly() = default;
+    MoveOnly(MoveOnly const&) = delete;
+    MoveOnly(MoveOnly&&) noexcept = default;
+    MoveOnly& operator=(MoveOnly const&) = delete;
+    MoveOnly& operator=(MoveOnly&&) noexcept = default;
+    ~MoveOnly() = default;
+};
+
 /// A parsed file.
 struct File
 {
@@ -1107,7 +1120,10 @@ struct File
     /// All comments, in the order of their places. In what the parser skips after an error, they are found as
     /// if there were only expressions, so a `#` in a word of a command can be taken for one.
     std::vector<Comment> comments = {};
+    MoveOnly moveOnly {};            ///< Without it, File would seem to be copyable.
 };
+
+static_assert(!std::is_copy_constructible_v<File> && std::is_nothrow_move_constructible_v<File>);
 
 // }}}
 // {{{ Walking the tree

@@ -16,6 +16,7 @@ add_library(endo-shell STATIC
     Error.hpp
     Job.hpp
     Job.cpp
+    LastExitCode.hpp
     ProcessGroup.hpp
     TTY.hpp
     TTY.cpp
@@ -156,8 +157,6 @@ add_library(endo-shell STATIC
     # Builtins
     builtins/InlineCommandDescriptor.hpp
     builtins/InlineCommandDescriptors.cpp
-    builtins/InlineArgParser.hpp
-    builtins/InlineArgParser.cpp
     builtins/WhichDescriptor.hpp
     builtins/WhichDescriptor.cpp
     builtins/InlineCommands.cpp
@@ -195,29 +194,13 @@ add_library(endo-shell STATIC
     commands/PsCommand.cpp
     commands/LsCommand.hpp
     commands/LsCommand.cpp
-    commands/FindExpression.hpp
-    commands/FindExpression.cpp
     commands/FindCommand.hpp
     commands/FindCommand.cpp
-    commands/GrepCommand.hpp
-    commands/GrepCommand.cpp
-    commands/TimeoutCommand.hpp
-    commands/TimeoutCommand.cpp
     commands/JobProvider.hpp
     commands/JobsCommand.hpp
     commands/JobsCommand.cpp
     commands/BindCommand.hpp
     commands/BindCommand.cpp
-    commands/KillCommand.hpp
-    commands/KillCommand.cpp
-    commands/PkillCommand.hpp
-    commands/PkillCommand.cpp
-    commands/PgrepCommand.hpp
-    commands/PgrepCommand.cpp
-    commands/PidofCommand.hpp
-    commands/PidofCommand.cpp
-    commands/ProcessMatch.hpp
-    commands/ProcessMatch.cpp
     completion/ProcessNameQueryProvider.hpp
     completion/ProcessNameQueryProvider.cpp
 )
@@ -249,7 +232,7 @@ else()
     endif()
 endif()
 
-target_link_libraries(endo-shell PUBLIC endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
+target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
     target_link_libraries(endo-shell PUBLIC CoreVM-wasm)
@@ -258,6 +241,12 @@ if(ENDO_ENABLE_AGENT)
     target_sources(endo-shell PRIVATE AgentModeSession.cpp)
     target_link_libraries(endo-shell PUBLIC endo-agent)
     target_compile_definitions(endo-shell PUBLIC ENDO_ENABLE_AGENT=1)
+endif()
+
+if(ENDO_ISOLINE_SHELL)
+    target_sources(endo-shell PRIVATE engine/Engine.hpp engine/Engine.cpp)
+    target_link_libraries(endo-shell PRIVATE endo-codegen endo-runtime)
+    target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
 # C++23 std::stacktrace may require -lstdc++exp (GCC/Clang with libstdc++)
@@ -301,7 +290,6 @@ set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp endo-dap)
 if(ENDO_ISOLINE_SHELL)
     target_link_libraries(endo-bin PUBLIC endo-lsp-strict)
-    target_compile_definitions(endo-bin PRIVATE ENDO_ISOLINE_SHELL=1)
 endif()
 enable_static_linking(endo-bin)
 
@@ -314,14 +302,6 @@ if(ENDO_TESTING)
         ShellIntegration_test.cpp
         output/TableFormatter_test.cpp
         DirectoryConfig_test.cpp
-        builtins/InlineArgParser_test.cpp
-        builtins/CatRenderMode_test.cpp
-        commands/FindExpression_test.cpp
-        commands/GrepCommand_test.cpp
-        commands/TimeoutCommand_test.cpp
-        commands/PkillCommand_test.cpp
-        commands/PgrepCommand_test.cpp
-        commands/PidofCommand_test.cpp
         ui/Prompt_test.cpp
         ui/PromptComponent_test.cpp
         ui/PromptPresets_test.cpp
@@ -367,6 +347,47 @@ if(ENDO_TESTING)
     if(WIN32)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
+
+    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
+    # "<test>|<tree>|<exit code>|<output>|<whether somebody reads the output>".
+    # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
+    # library and the commands share one object: all native ones work with the environment of the process.
+    if(ENDO_ISOLINE_SHELL)
+        set(_engine_tests
+            "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
+            "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
+            "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
+            "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: divisionByZero|read"
+            "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index|read"
+            "engine-missing-file|tests-trees/missing.tree|1|^endo: [^\n]*missing.tree: |read"
+            "engine-invalid-tree|LICENSE.txt|1|LICENSE.txt:1:[0-9]+: expected|read"
+            "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
+            "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
+    else()
+        set(_engine_tests
+            "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline|read")
+    endif()
+    foreach(_row IN LISTS _engine_tests)
+        string(REPLACE "|" ";" _row "${_row}")
+        list(GET _row 0 _name)
+        list(GET _row 1 _tree)
+        list(GET _row 2 _exit)
+        list(GET _row 3 _text)
+        list(GET _row 4 _output)
+        add_test(
+            NAME ${_name}
+            COMMAND ${CMAKE_COMMAND}
+                -DENDO=$<TARGET_FILE:endo-bin>
+                -DTREE=${CMAKE_SOURCE_DIR}/${_tree}
+                -DEXPECT_EXIT=${_exit}
+                "-DEXPECT_TEXT=${_text}"
+                -DOUTPUT=${_output}
+                -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
+        )
+        set_tests_properties(${_name} PROPERTIES
+            TIMEOUT 60
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:endo-test-program>")
+    endforeach()
 
     # Documentation snippet validation test
     find_package(Python3 COMPONENTS Interpreter QUIET)

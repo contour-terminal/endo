@@ -68,14 +68,16 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
         auto const isSetter = accessor.kind == syntax::AccessorKind::Set;
         auto write = TermWriter { _unifier };
         _errors.report(accessor.function.target->range,
-                       std::format("'set' takes {}, but 'get' gives {}",
-                                   write(isSetter ? value : type),
-                                   write(isSetter ? type : value)),
+                       write.format("'set' takes {}, but 'get' gives {}",
+                                    isSetter ? value : type,
+                                    isSetter ? type : value),
                        "give both the same type");
         type = _unifier.any();
     }
     for (auto const& [accessor, head]: std::views::zip(property.accessors, heads))
-        inferBody(accessor.function, head);
+        inferBody(accessor.function,
+                  head,
+                  accessor.kind == syntax::AccessorKind::Set ? ResultChoice::Fixed : ResultChoice::Free);
     _tickNames.pop_back();
     --_level;
     _unifier.settleNumbers(firstNumber, _level);

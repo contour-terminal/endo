@@ -89,9 +89,10 @@ std::optional<typedtree::TypeDecl> TreeDeclarations::declarationOf(TypeName cons
         std::visit(Overloaded {
                        [&](std::vector<TypePart> const& fields) {
                            auto types = fieldsFrom(fields, parameters);
-                           if (types)
-                               result.definition = typedtree::RecordDecl { *std::move(types) };
-                           return types.has_value();
+                           if (!types)
+                               return false;
+                           result.definition = typedtree::RecordDecl { *std::move(types) };
+                           return true;
                        },
                        [&](std::vector<CaseParts> const& cases) {
                            auto declared = typedtree::UnionDecl {};

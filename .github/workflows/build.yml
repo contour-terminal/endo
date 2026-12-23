@@ -7,15 +7,19 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  workflow_dispatch:
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   LLVM_VERSION: "22"
   # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
   LLVM_WINDOWS_VERSION: "22.1.8"
+  # Whether endo is built with Isoline (ENDO_ISOLINE_SHELL): everywhere but for tags and in the .deb, so that every
+  # platform is seen before endo switches to it. release.yml builds without it.
+  ISOLINE_SHELL: ${{ startsWith(github.ref, 'refs/tags/') && 'OFF' || 'ON' }}
 
 jobs:
   build:
@@ -73,11 +77,15 @@ jobs:
 
     - name: Configure CMake (Linux)
       if: runner.os == 'Linux'
-      run: cmake --preset clang-release -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+      run: >
+        cmake --preset clang-release
+        -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+        -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release
+      run: cmake --preset clang-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     # ── Build & Test ──
 
@@ -156,6 +164,7 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DENDO_ENABLE_AGENT=OFF
+        -DENDO_ISOLINE_SHELL=ON
 
     - name: Build
       run: cmake --build --preset clang-debug
@@ -210,6 +219,7 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=Release
         -DENABLE_STATIC_LINKING=ON
+        -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
         -GNinja
         -S ${{ github.workspace }}
 
@@ -277,7 +287,7 @@ jobs:
         if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
     - name: Configure CMake
-      run: cmake --preset clangcl-release
+      run: cmake --preset clangcl-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     # Goes on after an error: most of us cannot build for Windows, so one run has to show all errors.
     - name: Build

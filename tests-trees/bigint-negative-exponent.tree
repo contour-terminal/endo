@@ -1,0 +1,15 @@
+; The exponent is negative.
+; expect-failure: test.endo negativeExponent @2:1-2:9
+(tree 3 "test.endo" script
+  (types
+    (0 bigint)
+    (1 unit)
+    (2 (var 0))
+    (3 (fun 2 1)))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @1:1-1:9 (typeArgs 0)
+      (arith pow 0 @2:1-2:9 (marks (0 negativeExponent))
+        (int 12345678901234567890123456789012345678901234567890 0 @3:1-3:9)
+        (int -1 0 @4:1-4:9)))))

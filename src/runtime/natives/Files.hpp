@@ -69,6 +69,16 @@ class Files
     /// @param handle What open() returned.
     void close(Handle handle);
 
+    /// @return A number that is larger than those of all files so far, and not than those of later ones.
+    [[nodiscard]] Handle nextHandle() const noexcept { return _nextHandle; }
+
+    /// Closes files that are still open.
+    /// @param first Files with smaller numbers stay open.
+    void closeFrom(Handle first);
+
+    /// Closes all files that are still open.
+    void closeAll() { closeFrom(0); }
+
     /// @param handle What open() returned.
     /// @return The next line without its line feed, nothing at the end of the file, or why it cannot be read.
     [[nodiscard]] std::expected<std::optional<std::string>, std::string> readLine(Handle handle);

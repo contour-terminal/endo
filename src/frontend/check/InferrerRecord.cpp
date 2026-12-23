@@ -200,6 +200,8 @@ bool Inferrer::checkFieldNames(SourceRange range,
         return true;
     auto missing = namesOf(record.fields);
     std::erase_if(missing, [&](auto const name) { return std::ranges::binary_search(sorted, name); });
+    if (missing.empty())
+        return true; // The declaration has a field twice, which has been reported.
     _errors.report(range,
                    missing.size() == 1 ? std::format("the field '{}' is missing", missing.front())
                                        : std::format("some fields are missing: {}", joined(missing)),

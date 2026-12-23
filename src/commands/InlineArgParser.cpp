@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <charconv>
+#include <string>
+
+#include <commands/InlineArgParser.hpp>
+
+namespace endo::commands
+{
+
+bool ParsedInlineArgs::hasFlag(std::string_view flag) const
+{
+    return std::ranges::any_of(flags, [flag](auto const& p) { return p.first == flag; });
+}
+
+std::optional<std::string_view> ParsedInlineArgs::getFlagValue(std::string_view flag) const
+{
+    for (auto const& [f, v]: flags)
+    {
+        if (f == flag)
+            return std::string_view(v);
+    }
+    return std::nullopt;
+}
+
+namespace
+{
+
+    /// Find the option definition matching a short flag character (e.g., 'r' matches "-r").
+    InlineOptionDef const* findShortOption(char ch, std::span<InlineOptionDef const> options)
+    {
+        for (auto const& opt: options)
+        {
+            if (opt.shortFlag.size() == 2 && opt.shortFlag[1] == ch)
+                return &opt;
+        }
+        return nullptr;
+    }
+
+    /// Find the option definition matching a long flag.
+    InlineOptionDef const* findLongOption(std::string_view longFlag, std::span<InlineOptionDef const> options)
+    {
+        for (auto const& opt: options)
+        {
+            if (!opt.longFlag.empty() && opt.longFlag == longFlag)
+                return &opt;
+        }
+        return nullptr;
+    }
+
+    /// Get the canonical flag name for an option (prefer short, fallback to long).
+    std::string_view canonicalFlag(InlineOptionDef const& opt)
+    {
+        return opt.shortFlag.empty() ? opt.longFlag : opt.shortFlag;
+    }
+
+} // namespace
+
+ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<InlineOptionDef const> options)
+{
+    ParsedInlineArgs result;
+    bool endOfOptions = false;
+
+    for (size_t i = 1; i < args.size(); ++i)
+    {
+        auto const arg = std::string_view(args[i]);
+
+        // After --, everything is positional
+        if (endOfOptions)
+        {
+            result.positionalArgs.emplace_back(arg);
+            continue;
+        }
+
+        // End-of-options marker
+        if (arg == "--")
+        {
+            endOfOptions = true;
+            result.endOfOptionsAt = result.positionalArgs.size();
+            continue;
+        }
+
+        // Help flags (always recognized)
+        if (arg == "-h" || arg == "--help")
+        {
+            result.helpRequested = true;
+            return result;
+        }
+
+        // Long flags: --flag or --flag=value
+        if (arg.starts_with("--") && arg.size() > 2)
+        {
+            auto const eqPos = arg.find('=');
+            auto const flagName = (eqPos != std::string_view::npos) ? arg.substr(0, eqPos) : arg;
+            auto const* opt = findLongOption(flagName, options);
+            if (opt)
+            {
+                if (opt->takesValue)
+                {
+                    if (eqPos != std::string_view::npos)
+                    {
+                        result.flags.emplace_back(canonicalFlag(*opt), std::string(arg.substr(eqPos + 1)));
+                    }
+                    else if (i + 1 < args.size())
+                    {
+                        result.flags.emplace_back(canonicalFlag(*opt), std::string(args[++i]));
+                    }
+                    // else: missing value, treat as positional
+                }
+                else
+                {
+                    result.flags.emplace_back(canonicalFlag(*opt), std::string {});
+                }
+                continue;
+            }
+            // Unknown long flag — treat as positional
+            result.positionalArgs.emplace_back(arg);
+            continue;
+        }
+
+        // Short flags: -x or combined -rfv
+        if (arg.starts_with("-") && arg.size() > 1 && arg[1] != '-')
+        {
+            // Two-pass: validate all chars first, then add flags
+            // This prevents partial recording when e.g. -rx has valid -r but invalid -x
+            struct PendingFlag
+            {
+                InlineOptionDef const* opt;
+                size_t charIndex;
+            };
+
+            std::vector<PendingFlag> pending;
+            bool allValid = true;
+            bool hasValueFlag = false;
+
+            for (size_t j = 1; j < arg.size() && !hasValueFlag; ++j)
+            {
+                auto const* opt = findShortOption(arg[j], options);
+                if (!opt)
+                {
+                    allValid = false;
+                    break;
+                }
+                pending.push_back({ .opt = opt, .charIndex = j });
+                if (opt->takesValue)
+                {
+                    hasValueFlag = true;
+                }
+            }
+
+            if (allValid && !pending.empty())
+            {
+                for (auto const& [opt, idx]: pending)
+                {
+                    if (opt->takesValue)
+                    {
+                        if (idx + 1 < arg.size())
+                            result.flags.emplace_back(canonicalFlag(*opt), std::string(arg.substr(idx + 1)));
+                        else if (i + 1 < args.size())
+                            result.flags.emplace_back(canonicalFlag(*opt), std::string(args[++i]));
+                    }
+                    else
+                    {
+                        result.flags.emplace_back(canonicalFlag(*opt), std::string {});
+                    }
+                }
+                continue;
+            }
+
+            // Unknown short flag — treat whole arg as positional
+            result.positionalArgs.emplace_back(arg);
+            continue;
+        }
+
+        // Plain positional argument
+        result.positionalArgs.emplace_back(arg);
+    }
+
+    return result;
+}
+
+std::optional<int> parseNumber(std::string_view text) noexcept
+{
+    auto value = 0;
+    auto const [stoppedAt, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc {} || stoppedAt != text.data() + text.size())
+        return std::nullopt;
+    return value;
+}
+
+std::string_view takeNext(std::span<std::string const>& rest)
+{
+    auto const next = std::string_view { rest.front() };
+    rest = rest.subspan(1);
+    return next;
+}
+
+bool isShortOptions(std::string_view argument) noexcept
+{
+    return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
+}
+
+std::optional<std::vector<std::string>> operandsUnlessHelp(std::span<std::string const> arguments)
+{
+    auto operands = std::vector<std::string> {};
+    auto rest = arguments.subspan(1);
+    while (!rest.empty())
+    {
+        auto const argument = takeNext(rest);
+        if (argument == "--")
+        {
+            operands.insert(operands.end(), rest.begin(), rest.end());
+            break;
+        }
+        if (argument == "--help" || argument == "-h")
+            return std::nullopt;
+        operands.emplace_back(argument);
+    }
+    return operands;
+}
+
+// ---------------------------------------------------------------------------
+// Help text generation
+// ---------------------------------------------------------------------------
+
+std::string generateInlineHelp(CommandDescription const& description)
+{
+    std::string md;
+    md.reserve(512);
+
+    // Title
+    md += "# ";
+    md += description.name;
+    md += "\n\n";
+
+    // Description
+    md += description.briefDescription;
+    md += "\n\n";
+
+    // Usage
+    md += "## Usage\n\n`";
+    md += description.usageLine;
+    md += "`\n";
+
+    // Options table (if any options beyond implicit -h/--help)
+    if (!description.options.empty())
+    {
+        md += "\n## Options\n\n";
+        md += "| Option | Description |\n";
+        md += "|--------|-------------|\n";
+
+        for (auto const& opt: description.options)
+        {
+            md += "| ";
+            if (!opt.shortFlag.empty() && !opt.longFlag.empty())
+            {
+                md += '`';
+                md += opt.shortFlag;
+                if (opt.takesValue)
+                    md += " VALUE";
+                md += "`, `";
+                md += opt.longFlag;
+                if (opt.takesValue)
+                    md += "=VALUE";
+                md += '`';
+            }
+            else if (!opt.shortFlag.empty())
+            {
+                md += '`';
+                md += opt.shortFlag;
+                if (opt.takesValue)
+                    md += " VALUE";
+                md += '`';
+            }
+            else
+            {
+                md += '`';
+                md += opt.longFlag;
+                if (opt.takesValue)
+                    md += "=VALUE";
+                md += '`';
+            }
+            md += " | ";
+            md += opt.description;
+            md += " |\n";
+        }
+
+        // Always add -h/--help
+        md += "| `-h`, `--help` | Display this help |\n";
+    }
+
+    return md;
+}
+
+} // namespace endo::commands

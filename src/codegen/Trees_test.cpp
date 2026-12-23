@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/Overloaded.hpp>
+#include <core/platform/Clock.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -11,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
@@ -32,22 +41,32 @@
 #include <variant>
 #include <vector>
 
+#include <fcntl.h>
+
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/RuntimeTypes.hpp>
+#include <commands/PipeSupport.hpp>
+#include <commands/Pipeline.hpp>
+#include <commands/SystemText.hpp>
+#include <commands/TestServices.hpp>
 #include <isoline/Features.hpp>
 #include <isoline/binary/Decoder.hpp>
 #include <isoline/binary/Encoder.hpp>
 #include <isoline/binary/Module.hpp>
 #include <isoline/binary/NameSection.hpp>
 #include <isoline/binary/Opcode.hpp>
+#include <platform/PosixCompat.hpp>
+#include <platform/Streams.hpp>
+#include <platform/testing/MockProcessProvider.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/TestLibrary.hpp>
 #include <typedtree/TestTree.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
@@ -59,6 +78,8 @@
 using namespace endo::codegen;
 using namespace endo::typedtree;
 
+namespace commands = endo::commands;
+namespace fs = std::filesystem;
 namespace runtime = endo::runtime;
 
 using Catch::Matchers::ContainsSubstring;
@@ -79,9 +100,17 @@ using enum MarkKind;
 class TestHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream stream, std::string_view text) noexcept override
+    endo::platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
         (stream == runtime::Stream::Output ? output : errors) += text;
+        return endo::platform::WriteResult::Complete;
+    }
+
+    endo::platform::WriteResult flush() noexcept override
+    {
+        if (onFlush)
+            onFlush();
+        return endo::platform::WriteResult::Complete;
     }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
@@ -104,7 +133,129 @@ class TestHost final: public runtime::Host
     std::string output;
     std::string errors;
     std::vector<runtime::CtrlC> interrupts;
-    std::size_t questions = 0; ///< How often the program asked for Ctrl-C.
+    std::size_t questions = 0;     ///< How often the program asked for Ctrl-C.
+    std::function<void()> onFlush; ///< Writes `output` and `errors` to where commands write.
+};
+
+/// Where the commands of trees run: in a directory of their own, which is also the home directory of the
+/// user. The only external program they find is `endo-test-program`. Their streams are files.
+class Surroundings
+{
+  public:
+    Surroundings()
+    {
+        fs::create_directory(_work);
+        commands::ignoreClosedPipes();
+    }
+
+    ~Surroundings()
+    {
+        for (auto const handle: { _input, _output.handle, _errors.handle })
+            commands::testing::nativeProcesses().closeHandle(handle);
+    }
+
+    Surroundings(Surroundings const&) = delete;
+    Surroundings(Surroundings&&) = delete;
+    Surroundings& operator=(Surroundings const&) = delete;
+    Surroundings& operator=(Surroundings&&) = delete;
+
+    /// What a session needs to run commands here.
+    [[nodiscard]] commands::Services services()
+    {
+        return {
+            .files = _files,
+            .workingDirectory = _workingDirectory,
+            .environment = _environment,
+            .processes = commands::testing::nativeProcesses(),
+            .processList = _processList,
+            .system = _system,
+            .highlighters = _highlighters,
+            .makeClipboard =
+                [] {
+                    return core::tui::ClipboardWriter { [] -> core::tui::TerminalChannelResult {
+                                                           return std::unexpected(
+                                                               core::tui::TerminalChannelError::NoTerminal);
+                                                       },
+                                                        core::platform::defaultSteadyClock() };
+                },
+            .endoProgram = ENDO_TEST_PROGRAM,
+            .standard = { .input = _input, .output = _output.handle, .errors = _errors.handle },
+            .captureLimit = 100'000,
+            .takeInterrupt = {},
+        };
+    }
+
+    /// Deletes the files that commands made.
+    void clean() const
+    {
+        for (auto const& entry: fs::directory_iterator { _work })
+            fs::remove_all(entry.path());
+    }
+
+    /// Writes what the program printed to where commands write.
+    void append(std::string const& output, std::string const& errors) const
+    {
+        CHECK(endo::platform::writeAll(_output.handle, output) == endo::platform::WriteResult::Complete);
+        CHECK(endo::platform::writeAll(_errors.handle, errors) == endo::platform::WriteResult::Complete);
+    }
+
+    /// Makes a file, which clean() deletes.
+    /// @return Its absolute path.
+    [[nodiscard]] std::string write(std::string_view name, std::string const& content) const
+    {
+        REQUIRE(_files.writeFile(_work / name, content));
+        return commands::fromSystemPath(_work / name);
+    }
+
+    /// What was written since the last time.
+    [[nodiscard]] std::string takeOutput() { return take(_output); }
+
+    [[nodiscard]] std::string takeErrors() { return take(_errors); }
+
+  private:
+    /// A file that is written to.
+    struct Written
+    {
+        fs::path path;
+        core::platform::NativeHandle handle = core::platform::InvalidHandle;
+        std::size_t taken = 0; ///< How much of it was looked at already.
+    };
+
+    /// Makes a file and opens it.
+    [[nodiscard]] static core::platform::NativeHandle open(fs::path const& path, int flags)
+    {
+        auto const handle = commands::testing::nativeProcesses().openFile(path, flags | O_CREAT);
+        REQUIRE(handle.has_value());
+        return *handle;
+    }
+
+    [[nodiscard]] Written written(std::string_view name) const
+    {
+        auto const path = _directory / name;
+        return { .path = path, .handle = open(path, O_WRONLY | O_APPEND) };
+    }
+
+    [[nodiscard]] std::string take(Written& file) const
+    {
+        auto const content = _files.readFile(file.path);
+        REQUIRE(content.has_value());
+        return content->substr(std::exchange(file.taken, content->size()));
+    }
+
+    core::testing::ScopedTempDir _directory { "endo_trees" };
+    fs::path _work = _directory / "work";
+    core::platform::NativeFileSystem _files;
+    core::platform::testing::TestWorkingDirectory _workingDirectory { _work.string() };
+    core::platform::testing::TestProcessEnvironment _environment { {
+        { "HOME", commands::fromSystemPath(_work) },
+        { "PATH", commands::fromSystemPath(fs::path { ENDO_TEST_PROGRAM }.parent_path()) },
+    } };
+    endo::platform::testing::MockProcessProvider _processList;
+    commands::testing::FixedSystem _system;
+    core::tui::SyntaxHighlighterRegistry _highlighters;
+    core::platform::NativeHandle _input = open(_directory / "input", O_RDONLY);
+    Written _output = written("output");
+    Written _errors = written("errors");
 };
 
 /// A program under construction. Every expression added with node() has a range of its own and the marks it
@@ -252,6 +403,8 @@ std::string describe(runtime::Ending const& ending)
                           [](runtime::RuntimeFailure const& failure) { return failure.message; },
                           [](runtime::Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
+                          [](runtime::NobodyReads const&) { return std::string { "nobody reads" }; },
+                          [](runtime::LimitReached const&) { return std::string { "limit reached" }; },
                           [](runtime::Abandoned const& abandoned) { return abandoned.reason; },
                       },
                       ending);
@@ -300,10 +453,39 @@ struct Machine
     explicit Machine(Setup const& setup)
     {
         auto created = runtime::Session::create(
-            { .engine = setup.engine, .collectGarbage = setup.collectGarbage }, host);
+            {
+                .engine = setup.engine,
+                .collectGarbage = setup.collectGarbage,
+                .library = &system.library,
+                .commands = surroundings.services(),
+            },
+            host);
         INFO((created ? std::string {} : created.error()));
         REQUIRE(created.has_value());
         session.emplace(*std::move(created));
+        host.onFlush = [this] {
+            surroundings.append(std::exchange(host.output, {}), std::exchange(host.errors, {}));
+            hasFlushed = true;
+        };
+    }
+
+    /// Prepares for the next program. See TestHost::reset().
+    void reset(std::vector<runtime::CtrlC> answers = {})
+    {
+        host.reset(std::move(answers));
+        surroundings.clean();
+    }
+
+    /// Runs a module. Afterwards the host has all that it and its commands wrote, in the order they did.
+    std::expected<runtime::Ending, std::string> runWithCommands(CompiledModule const& module)
+    {
+        auto ending = session->run(module);
+        if (std::exchange(hasFlushed, false))
+        {
+            host.output.insert(0, surroundings.takeOutput());
+            host.errors.insert(0, surroundings.takeErrors());
+        }
+        return ending;
     }
 
     /// Runs a module and compares what it does.
@@ -319,7 +501,10 @@ struct Machine
         CHECK(*ending == expected.ending);
     }
 
+    Surroundings surroundings;
+    runtime::testing::TestLibrary system { &commands::testing::nativeProcesses() };
     TestHost host;
+    bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
 };
 
@@ -511,8 +696,6 @@ void runArithmetic(std::vector<ArithRow> const& rows)
 
 namespace
 {
-
-namespace fs = std::filesystem;
 
 constexpr auto TreesFolder = std::string_view { ENDO_TREES_FOLDER };
 
@@ -770,8 +953,8 @@ void runTreeFiles(fs::path const& path)
             auto const& module = modules[position];
             auto const& expected = expectations[position];
             INFO(setup.name << ": " << module.file);
-            machine.host.reset(expected.interrupts);
-            auto const ending = machine.session->run(module);
+            machine.reset(expected.interrupts);
+            auto const ending = machine.runWithCommands(module);
             INFO((ending ? describe(*ending) : ending.error()));
             CHECK((ending ? std::string {} : ending.error()) == expected.refusal);
             if (!ending)
@@ -828,8 +1011,9 @@ TEST_CASE("Trees.programs_of_the_front_end")
     // Written by the checker for the sources beside them.
     auto const fizzbuzz =
         std::string { "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n" };
-    for (auto const& [name, output]:
-         { std::pair { "gcd", std::string { "6\n" } }, std::pair { "fizzbuzz", fizzbuzz } })
+    for (auto const& [name, output]: { std::pair { "gcd", std::string { "6\n" } },
+                                       std::pair { "fizzbuzz", fizzbuzz },
+                                       std::pair { "build", std::string {} } })
     {
         INFO(name);
         auto const file =
@@ -839,6 +1023,314 @@ TEST_CASE("Trees.programs_of_the_front_end")
         for (auto const& setup: Setups)
             machineFor(setup).run(*module, { .output = output });
     }
+
+    // `git add --verbose *.cpp` where there is no such file.
+    auto const add = readTreeFile(fs::path { ENDO_TREES_OF_THE_FRONT_END } / "add.tree");
+    auto const module = compile(add.tree, {});
+    REQUIRE(module.has_value());
+    for (auto const& setup: Setups)
+    {
+        auto& machine = machineFor(setup);
+        machine.reset();
+        auto const ending = machine.runWithCommands(*module);
+        REQUIRE(ending.has_value());
+        CHECK(describe(*ending) == "exit 1");
+        CHECK(machine.host.errors == "add.endo:2:1: no file matches '*.cpp'\n");
+    }
+}
+
+namespace
+{
+
+/// Adds a statement such as `println (f "argument")` to the end of a file whose first binding is `f`. Its
+/// parameter is a `str`, or a list of them.
+void printCall(Tree& tree, std::string const& argument)
+{
+    auto const add = [&](ExprKind kind, TypeId type, std::vector<ExprId> children) {
+        return tree.addExpr({ .kind = std::move(kind),
+                              .type = type,
+                              .range = { .line = 9, .column = 1, .endLine = 9, .endColumn = 2 },
+                              .children = std::move(children),
+                              .marks = {} });
+    };
+    auto& types = tree.types();
+    auto const str = types.intern(PrimitiveType { Str });
+    auto const unit = types.intern(PrimitiveType { Unit });
+    auto const signature = std::get<FunctionType>(types[tree.binding(BindingId { 0 }).type]);
+    auto const println = BuiltinRef { "println" };
+    tree.useFunction({ .target = println,
+                       .type = types.intern(
+                           FunctionType { .parameter = types.intern(TypeVariable { 0 }), .result = unit }),
+                       .arity = 1,
+                       .generics = { {} },
+                       .marks = {} });
+    auto value = add(StringExpr { argument }, str, {});
+    if (signature.parameter != str)
+        value = add(ListExpr {}, signature.parameter, { value });
+    auto const call = add(CallDirectExpr { .target = TopLevelRef { BindingId { 0 } }, .typeArguments = {} },
+                          signature.result,
+                          { value });
+    auto const printed =
+        add(CallDirectExpr { .target = println, .typeArguments = { signature.result } }, unit, { call });
+    tree.setMain({ .statements = { printed }, .notChecked = {}, .cleanup = {} });
+}
+
+} // namespace
+
+TEST_CASE("Trees.functions_of_the_front_end_that_run_commands")
+{
+    struct Row
+    {
+        std::string file;
+        bool isFunction = false; ///< Whether the file only defines a function, which is then called.
+        std::string output;
+        std::string errors;
+        std::string ending;
+    };
+
+    auto const setup = GENERATE(from_range(Setups));
+    auto& machine = machineFor(setup);
+    for (auto const& [name, isFunction, output, errors, ending]: {
+             Row { .file = "upper",
+                   .isFunction = true,
+                   .output = "A\nB\nOk ()\n",
+                   .errors = "",
+                   .ending = "completed" },
+             // There is no git here, so these two show how far they get without a repository.
+             Row { .file = "recent",
+                   .isFunction = true,
+                   .output = "Error { code = 127; message = \"'git' was not found\" }\n",
+                   .errors = "",
+                   .ending = "completed" },
+             Row { .file = "version",
+                   .output = "",
+                   .errors = "version.endo:2:22: 'git' was not found\n",
+                   .ending = "exit 127" },
+         })
+    {
+        INFO(setup.name << ": " << name);
+        machine.reset();
+        auto const argument = machine.surroundings.write("names", "b\na\n");
+        auto tree =
+            readTreeFile(fs::path { ENDO_TREES_OF_THE_FRONT_END } / std::format("{}.tree", name)).tree;
+        if (isFunction)
+            printCall(tree, argument);
+        auto const module = compile(tree, {});
+        INFO((module ? std::string {} : module.error().message));
+        REQUIRE(module.has_value());
+        auto const ended = machine.runWithCommands(*module);
+        REQUIRE(ended.has_value());
+        CHECK(describe(*ended) == ending);
+        CHECK(machine.host.output == output);
+        CHECK(machine.host.errors == errors);
+    }
+}
+
+namespace
+{
+
+/// How a test calls a kept function.
+constexpr auto Name = "tool";
+
+/// Runs a program that keeps a function to complete arguments.
+/// @param build Builds the statements in front of its result, which has the text of the argument.
+void keepFunction(runtime::Session& session, std::function<std::vector<ExprId>(Program&)> const& build)
+{
+    auto program = Program {};
+    auto const& str = program.str;
+    auto const completion = program.builtinRecord("Completion",
+                                                  { { .name = "text", .type = str },
+                                                    { .name = "description", .type = str },
+                                                    { .name = "detail", .type = str } });
+    auto const completions = program.list(completion);
+    auto const entry = program.builtin("Completion.entry", program.fun({ str }, completion), 1);
+    auto const parameters = std::vector { program.list(str), str };
+    auto const keep = program.builtin(
+        "Completion.register", program.fun({ str, program.fun(parameters, completions) }, program.unit), 2);
+    auto body = build(program);
+    body.push_back(program.node(
+        ListExpr {}, completions, { program.callOf(entry, completion, { program.local(1, str) }) }));
+    auto const function = program.lambda({ Program::param(0, parameters[0]), Program::param(1, str) },
+                                         program.block(std::move(body)));
+    program.statements.push_back(program.callOf(keep, program.unit, { program.text(Name), function }));
+    auto const ending = session.run(compiled(program));
+    INFO((ending ? describe(*ending) : ending.error()));
+    REQUIRE(ending.has_value());
+    REQUIRE(std::holds_alternative<Completed>(*ending));
+}
+
+/// Calls the function that keepFunction() has kept.
+auto callFunction(runtime::Session& session, std::chrono::milliseconds limit)
+{
+    auto const* const function = session.completer(Name);
+    REQUIRE(function != nullptr);
+    auto result = session.call<std::vector<runtime::natives::Completion>>(
+        *function, limit, std::vector<std::string> { "first" }, std::string { "text" });
+    INFO((result ? std::string {} : result.error()));
+    REQUIRE(result.has_value());
+    return *std::move(result);
+}
+
+/// A loop without an end.
+ExprId endlessLoop(Program& program)
+{
+    return program.node(WhileExpr {}, program.unit, { program.flag(), program.nothing() });
+}
+
+/// Runs `endo-test-program` with arguments, and drops the result.
+ExprId runProgram(Program& program, std::vector<std::string> const& arguments)
+{
+    auto stage = CommandStage { .runs = ExternalProgram { program.text("endo-test-program") },
+                                .range = Program::Range,
+                                .arguments = {},
+                                .redirects = {} };
+    for (auto const& argument: arguments)
+        stage.arguments.push_back({ .value = program.text(argument), .pattern = {} });
+    auto const command = program.node(
+        CommandExpr { .mode = CommandMode::Print, .variables = {}, .input = {}, .stages = { stage } },
+        program.result(program.unit, program.error()));
+    return program.let(2, command);
+}
+
+/// Runs `endo-test-program` with `exec` and binds the result to a local.
+ExprId execProgram(Program& program, uint32_t local, TypeId error, std::vector<std::string> const& arguments)
+{
+    auto const texts = program.list(program.str);
+    auto const result = program.result(program.unit, error);
+    auto elements = std::vector<ExprId> {};
+    for (auto const& argument: arguments)
+        elements.push_back(program.text(argument));
+    auto const exec = program.use("exec", program.fun({ program.str, texts }, result), 2, {});
+    return program.let(
+        local,
+        program.callOf(
+            exec, result, { program.text(ENDO_TEST_PROGRAM), program.node(ListExpr {}, texts, elements) }));
+}
+
+} // namespace
+
+TEST_CASE("Trees.kept_functions")
+{
+    struct Row
+    {
+        std::string name;
+        std::function<std::vector<ExprId>(Program&)> build;
+        std::string ending;
+        std::string errors;
+        std::vector<runtime::CtrlC> interrupts;
+        std::chrono::milliseconds limit { 10'000 };
+    };
+
+    using enum runtime::CtrlC;
+    constexpr auto Short = std::chrono::milliseconds { 100 };
+    auto const setup = GENERATE(from_range(Setups));
+    auto& machine = machineFor(setup);
+    for (auto const& [name, build, expected, errors, interrupts, limit]: {
+             Row { .name = "prints, also by a command",
+                   .build =
+                       [](Program& p) {
+                           return std::vector { p.println(p.text("printed")), runProgram(p, { "both" }) };
+                       },
+                   .ending = "completed",
+                   .errors = "errors\n",
+                   .interrupts = {} },
+             Row { .name = "fails",
+                   .build =
+                       [](Program& p) {
+                           return std::vector { p.println(
+                               p.arith(ArithOp::Div, p.integer(), p.integer("0"))) };
+                       },
+                   .ending = "failure of divisionByZero in test.endo, line 1",
+                   .errors = {},
+                   .interrupts = {} },
+             Row { .name = "loops",
+                   .build = [](Program& p) { return std::vector { endlessLoop(p) }; },
+                   .ending = "limit reached",
+                   .errors = {},
+                   .interrupts = {},
+                   .limit = Short },
+             Row { .name = "loops in its cleanup too",
+                   .build =
+                       [](Program& p) {
+                           return std::vector { p.node(
+                               TryFinallyExpr {}, p.unit, { endlessLoop(p), endlessLoop(p) }) };
+                       },
+                   .ending = "limit reached",
+                   .errors = {},
+                   .interrupts = {},
+                   .limit = Short },
+             Row { .name = "runs a program for long",
+                   .build = [](Program& p) { return std::vector { runProgram(p, { "wait", "30000" }) }; },
+                   .ending = "limit reached",
+                   .errors = {},
+                   .interrupts = {},
+                   .limit = Short },
+             Row { .name = "exec",
+                   .build =
+                       [](Program& p) {
+                           auto const error = p.error();
+                           return std::vector { execProgram(p, 2, error, { "both" }),
+                                                execProgram(p, 3, error, { "wait", "30000" }) };
+                       },
+                   .ending = "limit reached",
+                   .errors = "errors\n",
+                   .interrupts = {},
+                   .limit = std::chrono::seconds { 2 } },
+             Row { .name = "Ctrl-C in a loop",
+                   .build = [](Program& p) { return std::vector { endlessLoop(p) }; },
+                   .ending = "cancelled",
+                   .errors = {},
+                   .interrupts = { NotPressed, Pressed } },
+             Row { .name = "Ctrl-C while a program runs",
+                   .build = [](Program& p) { return std::vector { runProgram(p, { "wait", "30000" }) }; },
+                   .ending = "cancelled",
+                   .errors = {},
+                   .interrupts = { NotPressed, NotPressed, NotPressed, NotPressed, NotPressed, Pressed } },
+         })
+    {
+        INFO(setup.name << ": " << name);
+        machine.reset();
+        machine.system.files.addExecutable(ENDO_TEST_PROGRAM);
+        keepFunction(*machine.session, build);
+        machine.host.reset(interrupts);
+        auto const start = std::chrono::steady_clock::now();
+        auto const result = callFunction(*machine.session, limit);
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 8 });
+        CHECK(describe(result.ending) == expected);
+        CHECK(result.errors == errors);
+        CHECK(result.value.has_value() == (expected == "completed"));
+        if (result.value)
+            CHECK(result.value->front().text == "text");
+        CHECK(machine.host.output.empty());
+        CHECK(machine.host.errors.empty());
+        CHECK(machine.surroundings.takeOutput().empty());
+        CHECK(machine.surroundings.takeErrors().empty());
+    }
+}
+
+TEST_CASE("Trees.a_kept_function_called_often_leaves_nothing_behind")
+{
+    // There is less room than one module, one handle or the smallest object for each call would need.
+    auto host = TestHost {};
+    auto system = runtime::testing::TestLibrary {};
+    auto limits = runtime::defaultLimits();
+    limits.maxInstances = 2;
+    limits.maxHostRoots = 1'000;
+    limits.maxGcHeapBytes = 200'000;
+    auto session = runtime::Session::create({ .limits = limits, .library = &system.library }, host);
+    INFO((session ? std::string {} : session.error()));
+    REQUIRE(session.has_value());
+    keepFunction(*session, [](Program&) { return std::vector<ExprId> {}; });
+    auto const* const function = session->completer(Name);
+    REQUIRE(function != nullptr);
+    auto const arguments = std::vector<std::string> {};
+    auto failed = 0;
+    for ([[maybe_unused]] auto const call: std::views::iota(0, 20'000))
+        if (auto const result = session->call<std::vector<runtime::natives::Completion>>(
+                *function, std::chrono::seconds { 10 }, arguments, std::string {});
+            !result || !result->value)
+            ++failed;
+    CHECK(failed == 0);
 }
 
 TEST_CASE("Trees.initialisation_order")

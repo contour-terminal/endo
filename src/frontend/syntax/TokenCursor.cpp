@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/StringEscape.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -578,16 +579,60 @@ void TokenCursor::moveLexer(Position const& position)
         prefix = "$\"{";
     for ([[maybe_unused]] auto const brace: std::views::iota(uint32_t { 1 }, std::max(1U, _last.holeBraces)))
         prefix += " {";
-    auto const start = LineColumn { .line = static_cast<int>(position.line) - 1,
-                                    .column = static_cast<int>(position.column) - 1 };
-    _lexer = Lexer { std::make_unique<TextSource>(_text, position.offset, start, std::move(prefix)),
-                     { .collectComments = true, .start = LexerStart::FSharp, .tickMeaning = _ticks } };
+    startLexer(position, std::move(prefix));
     // The first token of the prefix has been read, and the braces are the others.
     for ([[maybe_unused]] auto const brace: std::views::iota(uint32_t { 0 }, _last.holeBraces))
         _lexer.nextToken();
     _isAtStart = _last.holeBraces == 0;
+}
+
+/// Starts a new lexer at a place, which reads the first token.
+/// @param position The place.
+/// @param prefix What it reads before.
+void TokenCursor::startLexer(Position const& position, std::string prefix)
+{
+    auto const start = LineColumn { .line = static_cast<int>(position.line) - 1,
+                                    .column = static_cast<int>(position.column) - 1 };
+    _lexer = Lexer { std::make_unique<TextSource>(_text, position.offset, start, std::move(prefix)),
+                     { .collectComments = true, .start = LexerStart::FSharp, .tickMeaning = _ticks } };
     _isLexerBehind = false;
     _comments.count = 0;
+}
+
+/// The lexer does not know `\u{…}`: in an interpolated string, its brace would start a hole. Reads on behind
+/// the brace and adds what stands there to the fragment.
+/// @param fragment The last token that was read, a part of a string.
+void TokenCursor::joinCodePoints(SyntaxToken& fragment)
+{
+    // Whether a part ends before the brace of `\u{`, and the backslash is not itself escaped.
+    auto const isInCodePoint = [&](Position const& position) {
+        constexpr auto NameLength = CodePointStart.size() - 1;
+        auto const text = std::string_view { _text };
+        if (position.offset < NameLength
+            || !text.substr(position.offset - NameLength).starts_with(CodePointStart))
+            return false;
+        auto const before = text.substr(0, position.offset - 1);
+        return (before.size() - (before.find_last_not_of('\\') + 1)) % 2 == 1;
+    };
+    auto position = endOfLast();
+    while (isInCodePoint(position))
+    {
+        ++position.offset;
+        ++position.column;
+        startLexer(position, "$\"");
+        _lexer.nextToken();
+        auto const isMore = _lexer.currentToken() == Token::StringFragment;
+        auto const range = rangeOfRead();
+        fragment.range.endLine = isMore ? range.endLine : position.line;
+        fragment.range.endColumn = isMore ? range.endColumn : position.column;
+        fragment.text += '{';
+        if (isMore)
+            fragment.text += _lexer.currentLiteral();
+        // Anything else is the next token.
+        _isAtStart = !isMore;
+        _last = predecessorOf(fragment);
+        position = endOfLast();
+    }
 }
 
 /// @param start Where a `(*` stands.
@@ -866,6 +911,20 @@ SourceRange TokenCursor::rangeOf(SourceLocationRange const& location) const noex
     return range;
 }
 
+/// @return The range of the token that the lexer has read.
+SourceRange TokenCursor::rangeOfRead() const noexcept
+{
+    auto const& location = _lexer.currentRange();
+    auto range = rangeOf(location);
+    // What stands behind a fragment is part of the string, so a line break at its end belongs to it.
+    if (_lexer.currentToken() == Token::StringFragment && location.end.column == 0)
+    {
+        range.endLine = static_cast<uint32_t>(location.end.line) + 1;
+        range.endColumn = 1;
+    }
+    return range;
+}
+
 SyntaxToken TokenCursor::read()
 {
     if (_mode == ReadMode::Command)
@@ -886,15 +945,9 @@ SyntaxToken TokenCursor::read()
 
     auto token = SyntaxToken { .kind = _lexer.currentToken(),
                                .text = _lexer.currentLiteral(),
-                               .range = rangeOf(_lexer.currentRange()),
+                               .range = rangeOfRead(),
                                .holeBraces = holeBracesBehind(_lexer.currentToken(), _last.holeBraces),
                                .hasSpaceBefore = _lexer.hasPrecedingSpace() };
-    // What stands behind a fragment is part of the string, so a line break at its end belongs to it.
-    if (token.kind == Token::StringFragment && _lexer.currentRange().end.column == 0)
-    {
-        token.range.endLine = static_cast<uint32_t>(_lexer.currentRange().end.line) + 1;
-        token.range.endColumn = 1;
-    }
     if (_mode == ReadMode::Command)
         token.hasSpaceBefore = std::pair { token.range.line, token.range.column }
                                != std::pair { _last.range.endLine, _last.range.endColumn };
@@ -902,6 +955,8 @@ SyntaxToken TokenCursor::read()
     if (_last.range.endLine != 0 && std::ranges::contains(StringParts, token.kind))
         token.source = std::string_view { _text }.substr(endOfLast().offset);
     place(token);
+    if (token.kind == Token::StringFragment)
+        joinCodePoints(token);
     if (token.kind == Token::NotEqual)
         token.text = _text.substr(endOfLast().offset - 2, 2); // `!=` or `<>`
 

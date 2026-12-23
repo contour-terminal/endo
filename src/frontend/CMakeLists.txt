@@ -21,6 +21,8 @@ add_library(endo-frontend STATIC
     check/BuiltinSchemes.cpp
     check/Checker.hpp
     check/Checker.cpp
+    check/ClauseFinder.hpp
+    check/ClauseFinder.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
     check/CommandPlaces.hpp
@@ -35,6 +37,8 @@ add_library(endo-frontend STATIC
     check/FileNames.cpp
     check/ImportGraph.hpp
     check/ImportGraph.cpp
+    check/HeldTypes.hpp
+    check/HeldTypes.cpp
     check/Inference.hpp
     check/Inference.cpp
     check/Inferrer.hpp
@@ -53,6 +57,7 @@ add_library(endo-frontend STATIC
     check/InferrerStatement.cpp
     check/InferrerTypeDecl.cpp
     check/InferrerUnion.cpp
+    check/KeptValues.hpp
     check/Library.hpp
     check/Library.cpp
     check/LocalNames.hpp
@@ -65,6 +70,8 @@ add_library(endo-frontend STATIC
     check/LowererFunction.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
+    check/LowererProperty.cpp
+    check/LowererSequence.cpp
     check/LowererTop.cpp
     check/LowererWrapped.cpp
     check/Lowering.hpp
@@ -96,6 +103,7 @@ add_library(endo-frontend STATIC
     check/Resolver.cpp
     check/RuleCaptures.cpp
     check/RuleExports.cpp
+    check/RuleLostResults.cpp
     check/RuleParts.hpp
     check/RulePlaces.cpp
     check/RuleRecursiveTypes.cpp
@@ -114,6 +122,8 @@ add_library(endo-frontend STATIC
     check/TreeUses.cpp
     check/TypeAliases.hpp
     check/TypeAliases.cpp
+    check/TypeConditions.hpp
+    check/TypeConditions.cpp
     check/TypeErrors.hpp
     check/TypeErrors.cpp
     check/TypeOutput.hpp
@@ -196,11 +206,16 @@ if(ENDO_TESTING)
         check/InferenceUnion_test.cpp
         check/Library_test.cpp
         check/LoweringData_test.cpp
+        check/LoweringClauses_test.cpp
         check/LoweringExit_test.cpp
         check/LoweringLibrary_test.cpp
+        check/LoweringOrder_test.cpp
+        check/LoweringProperty_test.cpp
+        check/LoweringSequence_test.cpp
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
+        check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
         check/Rules_test.cpp

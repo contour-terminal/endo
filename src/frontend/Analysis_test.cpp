@@ -23,6 +23,7 @@
 
 #include <frontend/Analysis.hpp>
 #include <frontend/Utf8.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 

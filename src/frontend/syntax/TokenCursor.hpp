@@ -322,6 +322,9 @@ class TokenCursor
     [[nodiscard]] Position const& locate(uint32_t line, uint32_t column) noexcept;
     [[nodiscard]] Position endOfLast() noexcept;
     void moveLexer(Position const& position);
+    void startLexer(Position const& position, std::string prefix);
+    void joinCodePoints(SyntaxToken& fragment);
+    [[nodiscard]] SourceRange rangeOfRead() const noexcept;
     [[nodiscard]] std::optional<Position> behindComment(Position const& start) const noexcept;
     [[nodiscard]] Position skipBlanksAndComments(Position position);
     [[nodiscard]] std::optional<SyntaxToken> readWord();

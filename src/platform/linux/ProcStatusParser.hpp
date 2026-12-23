@@ -46,4 +46,15 @@ inline std::optional<int64_t> parseVmRssFromStatusLine(std::string_view line)
     return std::nullopt;
 }
 
+/// Parses the state from the content of /proc/[pid]/stat, e.g. "12 (a (b) c) T 1 12".
+/// Returns a letter such as 'T' for a stopped process, or std::nullopt on parse failure.
+inline std::optional<char> parseStateFromStat(std::string_view stat)
+{
+    // The name of the program can contain spaces and parentheses.
+    auto const nameEnd = stat.rfind(')');
+    if (nameEnd == std::string_view::npos || nameEnd + 2 >= stat.size())
+        return std::nullopt;
+    return stat[nameEnd + 2];
+}
+
 } // namespace endo::platform

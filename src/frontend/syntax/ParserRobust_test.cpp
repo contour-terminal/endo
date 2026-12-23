@@ -132,6 +132,8 @@ TEST_CASE("What is flat has no limit", "[frontend][parser]")
                                       "& a" + repeated(" > b", Many),
                                       "& a " + repeated("b'c'\"d\"", Many),
                                       "& a " + repeated("[*{,", Many),
+                                      "$\"" + repeated("\\u{41}", Many) + "\"",
+                                      "$\"" + repeated("\\\\", Many) + "\"",
                                       "{ " + repeated("a = 1; ", Many) + "}",
                                       "match x with" + repeated("\n| 1 -> 2", Many));
     CHECK_THAT(parsed(source).diagnostics, IsEmpty());
@@ -289,6 +291,9 @@ TEST_CASE("The time to read a file grows with its size only", "[frontend][parser
                                "\"$(\n",
                                "$\"{\n",
                                "$\"{\"\n",
+                               "$\"\\u{\n",
+                               "\\u{41}",
+                               "\\d",
                                "'\n",
                                "f (\n",
                                "(* a\n",

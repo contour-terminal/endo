@@ -2,11 +2,16 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
+#include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Target.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -26,6 +31,11 @@ struct UnionCase
 {
     std::string name;       ///< Its name.
     CaseContent content {}; ///< Whether it holds something.
+    /// The name with as much in front as it takes to mean this case, however little is opened: `Geo.Dot`, or
+    /// `Shape.Dot` if several types have a `Dot`. Empty if there is no such name.
+    std::string clearName;
+    /// Whether another type in its file has a case of this name.
+    bool isShared = false;
 };
 
 /// Calls a function with each type declaration in a file, also those in its inline modules.
@@ -51,15 +61,25 @@ void forEachType(std::span<syntax::StmtPtr const> statements,
 class UnionCases
 {
   public:
-    /// @param file The file; its own unions and those of the language are known.
-    explicit UnionCases(ResolvedFile const& file);
+    /// Knows the unions of a file, those of the modules that it imports, and those of the language.
+    /// @param file The file.
+    /// @param imported The modules. One that only they import does not matter: no pattern can name its cases.
+    UnionCases(ResolvedFile const& file, ModuleExports const& imported);
 
     /// @param type A union, as a pattern refers to it.
     /// @return Its cases in the order of their declaration; none if it is not known.
     [[nodiscard]] std::span<UnionCase const> find(TypeRef const& type) const;
 
   private:
-    std::map<TypeRef, std::vector<UnionCase>> _cases;
+    /// The unions of one file, in the order of their declaration.
+    using Unions = std::vector<std::pair<TypeRef, std::vector<UnionCase>>>;
+
+    /// Finds the clear names of the cases in one file.
+    /// @param path What stands in front of every name of the file.
+    void add(Unions unions, std::string_view path);
+
+    std::map<TypeRef, std::vector<UnionCase>> _unions;
+    std::set<std::string, std::less<>> _names; ///< The names of all cases in the program.
 };
 
 } // namespace endo::frontend

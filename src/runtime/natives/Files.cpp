@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include <platform/DirectoryListing.hpp>
 #include <runtime/natives/Files.hpp>
 #include <runtime/natives/SystemText.hpp>
 
@@ -82,14 +83,14 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
     auto const absoluteDirectory = absolute(directory);
     if (!absoluteDirectory)
         return std::unexpected(absoluteDirectory.error());
-    auto const entries = _dependencies.files.listDirectory(directory);
+    auto const entries = platform::listByName(_dependencies.files, directory);
     if (!entries)
         return std::unexpected(toValidUtf8(entries.error()));
 
     auto result = std::vector<FileInfo> {};
-    for (auto const& entry: *entries)
+    for (auto const& [systemName, entry]: *entries)
     {
-        auto name = fromSystemPath(entry.path.filename());
+        auto name = toValidUtf8(systemName);
         if (isPattern && !core::platform::globMatchFilename(name, lastPart))
             continue;
         auto absolutePath = pathJoin(_dependencies.pathStyle, *absoluteDirectory, name);
@@ -101,7 +102,6 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
                  && isListed(_dependencies.files, directory, entry.path))
             return std::unexpected(failure(Action, fromSystemPath(entry.path), info.error().message()));
     }
-    std::ranges::sort(result, {}, &FileInfo::name);
     return result;
 }
 
@@ -126,6 +126,11 @@ std::expected<Files::Handle, std::string> Files::open(std::string_view path, std
 void Files::close(Handle handle)
 {
     _open.erase(handle);
+}
+
+void Files::closeFrom(Handle first)
+{
+    std::erase_if(_open, [first](auto const& file) { return file.first >= first; });
 }
 
 std::expected<std::optional<std::string>, std::string> Files::readLine(Handle handle)

@@ -203,8 +203,8 @@ TypedFile Checker::runSteps(syntax::File file,
     auto const name = file.name;
     auto names = resolve(std::move(file), kind, _catalogue, imported, diagnostics);
     auto typed = infer(std::move(names), _catalogue, imported, diagnostics);
-    checkExhaustiveness(typed, diagnostics);
-    checkRules(typed, _catalogue, diagnostics);
+    checkExhaustiveness(typed, imported, diagnostics);
+    checkRules(typed, _catalogue, imported, diagnostics);
     if (auto const place = findWrongByte(source))
     {
         // Nothing else is worth reporting, since the file can be of any kind.

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <iterator>
 #include <ranges>
+#include <set>
+#include <type_traits>
 
+#include <frontend/check/KeptValues.hpp>
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/syntax/LostNames.hpp>
 
@@ -18,6 +23,16 @@ namespace
     /// How large a tree with copies of generic functions can be, compared with the source.
     constexpr auto MaxGrowth = std::size_t { 64 };
     constexpr auto AlwaysAllowed = std::size_t { 10'000 };
+
+    /// The operators whose value has the operands in it, or is one of them.
+    constexpr auto PassingOperators =
+        std::array { syntax::BinaryOp::Default, syntax::BinaryOp::Cons, syntax::BinaryOp::Append };
+
+    template <typename... Visitors>
+    struct Overloaded: Visitors...
+    {
+        using Visitors::operator()...;
+    };
 
     /// @return Where a definition that is a function starts: at its first parameter.
     [[nodiscard]] SourceRange functionRange(syntax::Binding const& binding)
@@ -41,8 +56,19 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
                       Position position,
                       std::vector<typedtree::LocalCleanup> cleanup)
 {
+    // What leaves nothing does not count as the end of the block: the call in front of it is the last thing
+    // that the block does.
+    auto const isEndHidden = last == nullptr && !statements.empty() && leavesNothing(*statements.back());
+    while (last == nullptr && !statements.empty() && leavesNothing(*statements.back()))
+    {
+        if (auto const* const let = std::get_if<syntax::Let>(&statements.back()->node))
+            for (auto const& binding: let->bindings)
+                leaveOut(allClausesIn(binding));
+        statements = statements.first(statements.size() - 1);
+    }
     if (last == nullptr && !statements.empty())
-        if (auto const* const expr = std::get_if<syntax::ExprStmt>(&statements.back()->node))
+        if (auto const* const expr = std::get_if<syntax::ExprStmt>(&statements.back()->node);
+            expr != nullptr && (!isEndHidden || typeOf(*expr->expr) == _unit))
         {
             last = expr->expr.get();
             statements = statements.first(statements.size() - 1);
@@ -98,14 +124,197 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
                      statements->statements, nullptr, expr.range, typeOf(expr), position, std::move(cleanup));
 }
 
-std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern)
+std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern,
+                                                        syntax::Expr const& subject)
 {
     auto result = std::vector<typedtree::LocalCleanup> {};
-    for (auto const* const name: namesOf(pattern))
-        if (auto const close = _uses.closingFunctionOf(typeOf(name->id)))
-            result.push_back(
-                { .local = _body.names.at(std::get<LocalRef>(*targetOf(name->id)).local), .close = *close });
+    addCleanup(pattern, subject, result);
+    // The tree wants the order in which it binds them; there, `as` comes first.
+    std::ranges::sort(result, {}, &typedtree::LocalCleanup::local);
     return result;
+}
+
+bool Lowerer::leavesNothing(syntax::Stmt const& last) const
+{
+    if (std::holds_alternative<syntax::Assert>(last.node)
+        || std::holds_alternative<syntax::Assume>(last.node))
+        return true;
+    auto const* const let = std::get_if<syntax::Let>(&last.node);
+    if (let == nullptr)
+        return false;
+    auto const all = std::span { let->bindings };
+    if (let->recursion == syntax::Recursion::Recursive)
+        return !variablesOf(all).empty();
+    return std::ranges::all_of(std::views::iota(std::size_t { 0 }, all.size()), [&](std::size_t index) {
+        return !variablesOf(all.subspan(index, 1)).empty();
+    });
+}
+
+void Lowerer::addCleanup(syntax::Pattern const& pattern,
+                         syntax::Expr const& subject,
+                         std::vector<typedtree::LocalCleanup>& cleanup)
+{
+    if (auto const* const paren = std::get_if<syntax::Paren>(&subject.node))
+    {
+        addCleanup(pattern, *paren->inner, cleanup);
+        return;
+    }
+    auto const isName = std::holds_alternative<syntax::NamePattern>(pattern.node)
+                        || std::holds_alternative<syntax::AsPattern>(pattern.node);
+    auto const close = isName ? _uses.closingFunctionOf(typeOf(pattern.id)) : std::nullopt;
+    if (!close)
+    {
+        // `match (a, b) with` only looks at both; each has an owner of its own.
+        auto const* const parts = std::get_if<syntax::TuplePattern>(&pattern.node);
+        auto const* const values = std::get_if<syntax::Tuple>(&subject.node);
+        if (parts != nullptr && values != nullptr)
+        {
+            for (auto const& [part, value]: std::views::zip(parts->elements, values->elements))
+                addCleanup(*part, *value, cleanup);
+            return;
+        }
+        syntax::forEachChild(pattern, [&](auto const& child) {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
+                addCleanup(child, subject, cleanup);
+        });
+        return;
+    }
+    if (belongsToName(subject))
+        return;
+    // All names in it are names of this one value. Another alternative may have listed one of them.
+    auto locals = std::vector<LocalId> {};
+    for (auto const* const name: namesOf(pattern))
+        locals.push_back(_body.names.at(std::get<LocalRef>(*targetOf(name->id)).local));
+    auto const isListed = std::ranges::any_of(
+        cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
+    if (!isListed)
+        cleanup.push_back({ .local = locals.front(), .close = *close });
+}
+
+bool Lowerer::canHoldClosable(TypeId type)
+{
+    if (auto const known = _canHoldClosable.find(type); known != _canHoldClosable.end())
+        return known->second;
+
+    // Where a type was found. The variables of a declaration stand for the arguments, which are looked at
+    // where the type is used.
+    enum class Place : uint8_t
+    {
+        Use,
+        Declaration,
+    };
+    auto const search = [&] {
+        auto seen = std::set<std::pair<TypeId, Place>> {};
+        auto left = std::vector { std::pair { type, Place::Use } };
+        while (!left.empty())
+        {
+            auto const [next, place] = left.back();
+            left.pop_back();
+            if (!seen.emplace(next, place).second)
+                continue;
+            auto const& kind = _tree.types()[next];
+            if (std::holds_alternative<typedtree::TypeVariable>(kind) && place == Place::Use)
+                return true;
+            if (auto const* const function = std::get_if<typedtree::FunctionType>(&kind))
+            {
+                left.emplace_back(function->result, place); // It takes the parameter, but does not have it.
+                continue;
+            }
+            for (auto const part: typedtree::partsOf(kind))
+                left.emplace_back(part, place);
+            auto const* const named = std::get_if<typedtree::NamedType>(&kind);
+            if (named == nullptr)
+                continue;
+            auto const* const declaration = _tree.findTypeDecl(named->module, named->name);
+            if (declaration == nullptr || declaration->closedBy)
+                return true;
+            auto const add = [&](std::vector<typedtree::Field> const& fields) {
+                for (auto const& field: fields)
+                    left.emplace_back(field.type, Place::Declaration);
+            };
+            if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration->definition))
+                add(record->fields);
+            else if (auto const* const choice = std::get_if<typedtree::UnionDecl>(&declaration->definition))
+                for (auto const& each: choice->cases)
+                    add(each.fields);
+        }
+        return false;
+    };
+    return _canHoldClosable.emplace(type, search()).first->second;
+}
+
+bool Lowerer::belongsToName(syntax::Expr const& expr)
+{
+    // `None` is a name too, but not that of a value which something else closes.
+    auto const* const target = targetOf(expr.id);
+    if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !canHoldClosable(typeOf(expr)))
+        return false;
+    auto const isPropertyRead = [&](Target const& name) {
+        return isProperty(name, syntax::AccessorKind::Get);
+    };
+    return isKept(_file, expr, isPropertyRead)
+           || std::ranges::any_of(valuesIn(expr),
+                                  [&](syntax::Expr const* value) { return belongsToName(*value); });
+}
+
+std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) const
+{
+    using Values = std::vector<syntax::Expr const*>;
+    auto const pointersTo = [](std::span<syntax::ExprPtr const> all) {
+        return all | std::views::transform(&syntax::ExprPtr::get) | std::ranges::to<Values>();
+    };
+    auto const isCase = [&](syntax::Expr const& function) {
+        auto const* const target = targetOf(function.id);
+        return target != nullptr && std::holds_alternative<CaseRef>(*target);
+    };
+    auto const add = [](Values values, auto const& rows, auto part) {
+        for (auto const& row: rows)
+            values.push_back(std::invoke(part, row).get());
+        return values;
+    };
+    return std::visit(
+        Overloaded {
+            [&](syntax::Paren const& node) { return Values { node.inner.get() }; },
+            [&](syntax::Tuple const& node) { return pointersTo(node.elements); },
+            [&](syntax::List const& node) { return pointersTo(node.elements); },
+            [&](syntax::Record const& node) { return add({}, node.fields, &syntax::FieldInit::value); },
+            [&](syntax::Update const& node) {
+                return add({ node.base.get() }, node.fields, &syntax::FieldInit::value);
+            },
+            [&](syntax::Call const& node) {
+                return isCase(*node.callee) ? pointersTo(node.arguments) : Values {};
+            },
+            [&](syntax::Unary const& node) {
+                return node.op == syntax::UnaryOp::Propagate ? Values { node.operand.get() } : Values {};
+            },
+            [&](syntax::Binary const& node) {
+                if (node.op == syntax::BinaryOp::Pipe)
+                    return isCase(*node.right) ? Values { node.left.get() } : Values {};
+                return std::ranges::contains(PassingOperators, node.op)
+                           ? Values { node.left.get(), node.right.get() }
+                           : Values {};
+            },
+            [&](syntax::If const& node) {
+                auto values = add({}, node.branches, &syntax::Branch::body);
+                if (node.otherwise)
+                    values.push_back(node.otherwise.get());
+                return values;
+            },
+            [&](syntax::Match const& node) { return add({}, node.arms, &syntax::Arm::body); },
+            [&](syntax::TryWith const& node) {
+                return add({ node.body.get() }, node.arms, &syntax::Arm::body);
+            },
+            [&](syntax::TryFinally const& node) { return Values { node.body.get() }; },
+            [&](syntax::LetIn const& node) { return Values { node.body.get() }; },
+            [&](syntax::Block const& node) {
+                auto const* const last = node.statements.empty()
+                                             ? nullptr
+                                             : std::get_if<syntax::ExprStmt>(&node.statements.back()->node);
+                return last == nullptr ? Values {} : Values { last->expr.get() };
+            },
+            [](auto const& /*node*/) { return Values {}; },
+        },
+        expr.node);
 }
 
 void Lowerer::local(syntax::Stmt const& statement, syntax::ExprStmt const& node, OpenBlock& block)
@@ -166,9 +375,14 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
                       *binding.body,
                       typeOf(binding.target->id),
                       functionRange(binding),
-                      &binding.clauses,
+                      &binding,
                       binding.type);
-    leaveOutCondition(binding.type);
+    if (auto const* const whole = wholeLambda(binding))
+    {
+        auto const& function = std::get<syntax::Lambda>(whole->node);
+        return lambda(
+            function.parameters, *function.body, typeOf(*whole), whole->range, &binding, function.type);
+    }
     return lower(*binding.body);
 }
 
@@ -245,15 +459,21 @@ ExprId Lowerer::letRec(std::span<syntax::Binding const> bindings,
 // }}}
 // {{{ Copies of generic definitions
 
-bool Lowerer::deferGeneric(std::span<syntax::Binding const> bindings,
-                           SourceRange range,
-                           syntax::Recursion recursion,
-                           OpenBlock& block)
+std::set<uint32_t> Lowerer::variablesOf(std::span<syntax::Binding const> bindings) const
 {
     auto variables = std::set<uint32_t> {};
     for (auto const& binding: bindings)
         if (auto const known = _file.generics.find(binding.target->id); known != _file.generics.end())
             variables.insert(known->second.variables.begin(), known->second.variables.end());
+    return variables;
+}
+
+bool Lowerer::deferGeneric(std::span<syntax::Binding const> bindings,
+                           SourceRange range,
+                           syntax::Recursion recursion,
+                           OpenBlock& block)
+{
+    auto const variables = variablesOf(bindings);
     if (variables.empty())
         return false;
 
@@ -262,8 +482,10 @@ bool Lowerer::deferGeneric(std::span<syntax::Binding const> bindings,
                                                  .range = range,
                                                  .recursion = recursion,
                                                  .variables = { variables.begin(), variables.end() },
+                                                 .first = {},
                                                  .copies = {},
                                                  .numbers = {},
+                                                 .current = {},
                                                  .frame = _body.frames.size() - 1,
                                                  .place = block.statements.size() - 1 });
     for (auto const index: std::views::iota(std::size_t { 0 }, bindings.size()))
@@ -278,16 +500,60 @@ bool Lowerer::deferGeneric(std::span<syntax::Binding const> bindings,
                     group.variables.begin(), std::ranges::lower_bound(group.variables, variable))));
         _body.generics.insert_or_assign(std::get<LocalRef>(*target).local, std::move(name));
     }
+    std::ranges::copy(std::views::iota(std::size_t { 0 }, group.variables.size()),
+                      std::back_inserter(group.first));
+    if (bindings.size() > 1)
+        relateVariables(group);
     return true;
+}
+
+void Lowerer::relateVariables(GenericGroup& group) const
+{
+    auto const placeOf = [&](uint32_t variable) {
+        return static_cast<std::size_t>(std::ranges::distance(
+            group.variables.begin(), std::ranges::lower_bound(group.variables, variable)));
+    };
+    auto const relate = [&](syntax::Expr const& use) {
+        auto const* const target = targetOf(use.id);
+        auto const* const local = target == nullptr ? nullptr : std::get_if<LocalRef>(target);
+        auto const name = local == nullptr ? _body.generics.end() : _body.generics.find(local->local);
+        auto const arguments = _file.typeArguments.find(use.id);
+        if (name == _body.generics.end() || name->second.group != &group
+            || arguments == _file.typeArguments.end())
+            return;
+        for (auto const& [position, argument]: std::views::zip(name->second.positions, arguments->second))
+        {
+            auto const* const variable = typeAs<typedtree::TypeVariable>(argument);
+            if (variable == nullptr || !std::ranges::contains(group.variables, variable->index))
+                continue;
+            auto const inside = group.first[placeOf(variable->index)];
+            auto const used = group.first[position];
+            std::ranges::replace(group.first, std::max(inside, used), std::min(inside, used));
+        }
+    };
+    auto const walk = [&](this auto const& self, auto const& node) -> void {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Expr>)
+            if (std::holds_alternative<syntax::Name>(node.node))
+                relate(node);
+        syntax::forEachChild(node, self);
+    };
+    for (auto const& binding: group.bindings)
+        walk(*binding.body);
 }
 
 std::optional<LocalId> Lowerer::copyFor(syntax::Expr const& use, GenericName const& name)
 {
     auto& group = *name.group;
+    // Inside a `let rec`, its names have the types of the copy that is being lowered.
+    if (group.current)
+        return group.copies[*group.current].locals[name.index];
+
     // A variable that this definition does not mention can stand for any type; this one meets every limit.
     auto arguments = std::vector(group.variables.size(), primitive(typedtree::Primitive::I64));
     for (auto const& [position, argument]: std::views::zip(name.positions, typeArgumentsOf(use.id)))
-        arguments[position] = argument;
+        for (auto const index: std::views::iota(std::size_t { 0 }, arguments.size()))
+            if (group.first[index] == group.first[position])
+                arguments[index] = argument;
 
     auto const known = group.numbers.find(arguments);
     if (known != group.numbers.end())
@@ -326,11 +592,14 @@ Lowerer::Replacement Lowerer::enterCopy(GenericGroup const& group, std::span<Typ
 std::vector<ExprId> Lowerer::copiesOf(GenericGroup& group)
 {
     auto statements = std::vector<ExprId> {};
-    auto next = std::size_t { 0 };
-    // Lowering one can ask for more of a `let rec`.
-    while (next < group.copies.size())
+    // Without a copy the tree has nothing of it, so its clauses are listed around it.
+    if (group.copies.empty())
+        for (auto const& binding: group.bindings)
+            leaveOut(allClausesIn(binding));
+    for (auto const index: std::views::iota(std::size_t { 0 }, group.copies.size()))
     {
-        auto const copy = group.copies[next++];
+        auto const& copy = group.copies[index];
+        group.current = index;
         auto outside = enterCopy(group, copy.arguments);
         if (group.recursion == syntax::Recursion::Recursive)
         {
@@ -349,9 +618,7 @@ std::vector<ExprId> Lowerer::copiesOf(GenericGroup& group)
         }
         leaveCopy(std::move(outside));
     }
-    // One that another needs was asked for later, and has to stand in front of it.
-    if (group.recursion == syntax::Recursion::Recursive)
-        std::ranges::reverse(statements);
+    group.current.reset();
     return statements;
 }
 
@@ -360,7 +627,6 @@ std::vector<ExprId> Lowerer::copiesOf(GenericGroup& group)
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& loop)
 {
-    leaveOut(loop.clauses);
     auto const condition = lower(*loop.condition);
     auto const body = lower(*loop.body);
     return add(typedtree::WhileExpr {}, _unit, statement.range, { condition, body });
@@ -368,8 +634,14 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& lo
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop)
 {
-    leaveOut(loop.clauses);
-    auto const* source = loop.source.get();
+    return loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
+                    statement.range,
+                    [&] { return lower(*loop.body); });
+}
+
+ExprId Lowerer::loopOver(LoopHead const& head, SourceRange place, std::function<ExprId()> const& lowerBody)
+{
+    auto const* source = &head.source;
     while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
         source = paren->inner.get();
 
@@ -390,13 +662,13 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
         children.push_back(lower(*source));
     }
 
-    auto const& target = *loop.pattern;
+    auto const& target = head.pattern;
     auto const* const name = std::get_if<syntax::NamePattern>(&target.node);
     auto const local = name == nullptr ? newLocal(typeOf(target.id)) : bindName(target);
     auto const parts = name == nullptr && hasNames(target) ? std::optional { pattern(target) } : std::nullopt;
-    auto body = lower(*loop.body);
+    auto body = lowerBody();
     if (parts)
-        body = takeApart(localAt(local, target.range), *parts, body, loop.body->range);
+        body = takeApart(localAt(local, target.range), *parts, body, head.bodyRange);
     children.push_back(body);
 
     auto const text = name == nullptr ? std::string {} : name->name;
@@ -408,7 +680,7 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
             return typedtree::ForSeqExpr { .local = local, .name = text };
         return typedtree::ForListExpr { .local = local, .name = text };
     };
-    return add(kind(), _unit, statement.range, std::move(children));
+    return add(kind(), _unit, place, std::move(children));
 }
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Break const& /*node*/)
@@ -433,13 +705,11 @@ std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Ope
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/)
 {
-    leaveOut(typedtree::ClauseKind::Assert);
     return std::nullopt;
 }
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/)
 {
-    leaveOut(typedtree::ClauseKind::Assume);
     return std::nullopt;
 }
 

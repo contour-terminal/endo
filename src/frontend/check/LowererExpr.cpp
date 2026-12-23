@@ -91,6 +91,9 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::UnitLit const& /*node*/,
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Name const& /*node*/, Position position)
 {
+    if (auto const* const target = targetOf(expr.id);
+        target != nullptr && isProperty(*target, syntax::AccessorKind::Get))
+        return readProperty(expr, *target, position);
     return finish(functionOf(expr), typeOf(expr), expr.range, position);
 }
 
@@ -121,11 +124,14 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::PlaceholderLambda const&
 {
     auto const type = typeOf(expr);
     return lambda(type, expr.range, [&] {
+        leaveOut(clausesOf({ .body = node.body.get() }));
         auto const* const function = typeAs<typedtree::FunctionType>(type);
         auto const parameter = function == nullptr ? _unit : function->parameter;
         auto const local = newLocal(parameter);
         _placeholders.push_back(local);
-        auto const body = lower(*node.body, Position::Tail);
+        // It is a function of its own, also for `?`.
+        auto const body = within({ .target = {}, .type = resultOf(type, 1) },
+                                 [&] { return lower(*node.body, Position::Tail); });
         _placeholders.pop_back();
         return std::pair { std::vector { typedtree::Param { .local = local, .name = {}, .type = parameter } },
                            body };
@@ -193,11 +199,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Interpolation const& nod
         auto const isOnly = node.parts.size() == 1;
         auto const inner = isText(type) && isOnly ? position : Position::Inner;
         auto const value = lower(*part, inner);
-        parts.push_back(
-            isText(type)
-                ? value
-                : callBuiltin(
-                      "toText", { type }, { value }, text, part->range, isOnly ? position : Position::Inner));
+        parts.push_back(toText(value, part->range, isOnly ? position : Position::Inner));
     }
     if (parts.empty())
         return add(typedtree::StringExpr {}, text, expr.range);
@@ -223,7 +225,10 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Field const& node, Posit
 {
     if (node.access == syntax::FieldAccess::Optional)
         return optionalField(expr, node, position);
-    if (targetOf(expr.id) != nullptr || _file.members.contains(expr.id))
+    auto const* const target = targetOf(expr.id);
+    if (target != nullptr && isProperty(*target, syntax::AccessorKind::Get))
+        return readProperty(expr, *target, position);
+    if (target != nullptr || _file.members.contains(expr.id))
         return finish(functionOf(expr), typeOf(expr), expr.range, position);
     return member(lower(*node.base), node.name, typeOf(expr), expr.range);
 }
@@ -312,14 +317,16 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::If const& node, Position
     return result;
 }
 
-std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, Position position)
+std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
+                                            syntax::Expr const& subject,
+                                            Position position)
 {
     auto result = std::vector<typedtree::Arm> {};
     for (auto const& arm: arms)
     {
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto const body = closing(*arm.body, cleanupOf(*arm.pattern), position);
+        auto const body = closing(*arm.body, cleanupOf(*arm.pattern, subject), position);
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;
@@ -328,7 +335,7 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, P
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Match const& node, Position position)
 {
     auto const subject = lower(*node.subject);
-    auto arms = armsOf(node.arms, position);
+    auto arms = armsOf(node.arms, *node.subject, position);
     return add(typedtree::MatchExpr { std::move(arms) }, typeOf(expr), expr.range, { subject });
 }
 

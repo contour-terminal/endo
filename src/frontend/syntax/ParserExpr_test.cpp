@@ -187,8 +187,32 @@ TEST_CASE("Literals", "[frontend][parser]")
         { "\"$ $10 $0 $-a$\"", "\"$ $10 $0 $-a$\"" },
         { R"("\$a \\ \`")", R"("$a \\ `")" },
         { "$\"$ $5 $? $ü {x}$\"", "(interpolate \"$ $5 $? $ü \" x \"$\")" },
-        { R"($"\${x} \$y \`z\` \$\{\} \q")", R"((interpolate "$" x " $y `z` ${} \\q"))" },
+        { R"($"\${x} \$y \`z\` \$\{\} \\q")", R"((interpolate "$" x " $y `z` ${} \\q"))" },
+        { R"('\d \u{41}')", R"("\\d \\u{41}")" },
         { "$\"{ { a = 1 } }\"", "(interpolate (record (a 1)))" },
+    })));
+}
+
+TEST_CASE("A character can be written as its code point", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { R"("\u{41}")", "\"A\"" },
+        { R"("a\u{e9}b\u{20AC}c\u{01F600}")", "\"a\u00E9b\u20ACc\U0001F600\"" },
+        { R"("\u{d7ff}\u{e000}\u{10ffff}")", "\"\uD7FF\uE000\U0010FFFF\"" },
+        { R"("\u{22}\u{24}x\u{5c}n")", R"("\"$x\\n")" },
+        { R"("\u{41}}")", "\"A}\"" },
+        { R"("\\u{41}")", R"("\\u{41}")" },
+        { R"($"\u{41}")", "(interpolate \"A\")" },
+        { R"($"a\u{e9}\u{42}b\u{43}")", "(interpolate \"a\u00E9BbC\")" },
+        { R"($"{x}\u{41}{y}\u{42}")", "(interpolate x \"A\" y \"B\")" },
+        { R"($"\u{41}{{\u{7b}}}\n{x}")", R"((interpolate "A{{}\n" x))" },
+        { "$\"\\u{41}\n\\u{42}\n{x}\"", R"((interpolate "A\nB\n" x))" },
+        { R"($"\\u{x}\\\u{41}")", R"((interpolate "\\u" x "\\A"))" },
+        { R"($"{f "\u{41}"}")", "(interpolate (call f \"A\"))" },
+        { R"([{ a = $"\u{41}"; b = (1, $"\u{42}{x}") }])",
+          R"((list (record (a (interpolate "A")) (b (tuple 1 (interpolate "B" x))))))" },
+        { R"(& a $"\u{41}b"c "\u{43}")", R"((command (run a (word (interpolate "Ab") c) (word "C"))))" },
+        { R"(f $"\u{41}" 'b')", R"((call f (interpolate "A") "b"))" },
     })));
 }
 

@@ -1,0 +1,31 @@
+; Runs & echo y for ever.
+(tree 3 "endless-commands.endo" script
+  (types
+    (0 str)
+    (1 unit)
+    (2 i64)
+    (3 (named "builtin" "Error"))
+    (4 (result 1 3))
+    (5 bool))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 2)
+      (field "message" 0))
+    (command "echo"))
+  (main (notChecked) (cleanup)
+    (while 1 @1:1-2:11
+      (bool true 5 @1:7-1:11)
+      (match 1 @2:3-2:11
+        (command print 4 @2:3-2:11
+          (builtinCommand "echo" @2:5-2:11
+            (string "y" 0 @2:10-2:11)))
+        (arm
+          (case "Ok" 4 @2:3-2:11
+            (bind 0 "" 1 @2:3-2:11))
+          (local 0 1 @2:3-2:11))
+        (arm
+          (case "Error" 4 @2:3-2:11
+            (bind 1 "" 3 @2:3-2:11))
+          (exitWith function 1 @2:3-2:11
+            (case "Error" 4 @2:3-2:11
+              (local 1 3 @2:3-2:11))))))))

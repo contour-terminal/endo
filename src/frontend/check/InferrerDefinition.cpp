@@ -114,7 +114,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::Let const& let)
             }
         }
     for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
-        inferBody(binding, head);
+        inferBody(binding, head, ResultChoice::Free);
     _tickNames.pop_back();
     --_level;
     _unifier.settleNumbers(firstNumber, _level);
@@ -174,13 +174,13 @@ void Inferrer::swapLocals(Head& head)
         std::swap(_locals, *head.locals);
 }
 
-void Inferrer::inferBody(syntax::Binding const& binding, Head& head)
+void Inferrer::inferBody(syntax::Binding const& binding, Head& head, ResultChoice choice)
 {
     swapLocals(head);
     if (binding.parameters.empty())
         check(*binding.body, head.result);
     else
-        within({ .kind = ExitKind::Function, .type = head.result },
+        within({ .kind = ExitKind::Function, .type = head.result, .choice = choice },
                [&] { check(*binding.body, head.result); });
     swapLocals(head);
 }
@@ -330,6 +330,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::TickType const& nod
             return _unifier.any();
         }
     }
+    if (_typeUse == TypeUse::Declare)
+        return _unifier.any(); // The type does not declare it. That is reported when it is looked at again.
     // It belongs to the whole definition, however deep in it the name stands.
     auto& names = _tickNames.back();
     return names.types.emplace(node.name, _unifier.rigid(names.level, node.name)).first->second;
@@ -373,6 +375,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::ValueArgument const
 
 void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, TermId type)
 {
+    // That a value meets the condition of its type is not looked at here.
+    auto const plain = _aliases.plain(type);
     if (std::holds_alternative<syntax::ErrorType>(argument.node))
         return;
     if (auto const* const value = std::get_if<syntax::ValueArgument>(&argument.node))
@@ -380,7 +384,7 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, TermId type)
         if (_typeUse == TypeUse::Check)
         {
             ++_conditions;
-            within({ .kind = ExitKind::Nothing, .name = "a type" }, [&] { check(*value->value, type); });
+            within({ .kind = ExitKind::Nothing, .name = "a type" }, [&] { check(*value->value, plain); });
             --_conditions;
         }
         return;
@@ -406,7 +410,7 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, TermId type)
         if (scheme == nullptr)
             return;
         auto const actual = _unifier.instantiate(*scheme, _level).type;
-        if (auto const isSame = _aliases.fit(type, actual); !isSame)
+        if (auto const isSame = _aliases.fit(plain, actual); !isSame)
             _errors.mismatch(argument.range, type, actual, isSame.error());
         return;
     }

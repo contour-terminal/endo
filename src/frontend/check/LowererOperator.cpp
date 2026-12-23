@@ -5,6 +5,7 @@
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Quantities.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Operators.
@@ -78,7 +79,26 @@ ExprId Lowerer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node,
     if (isText(type))
         return callBuiltin("concat", {}, { left, right }, type, expr.range, position);
     auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
-    return add(typedtree::ArithExpr { std::get<ArithOp>(info->node) }, type, expr.range, { left, right });
+    auto const op = std::get<ArithOp>(info->node);
+    auto const* const quantity = typeAs<typedtree::NamedType>(type);
+    if (quantity == nullptr)
+        return add(typedtree::ArithExpr { op }, type, expr.range, { left, right });
+
+    // A size or time is a record with one number, and the arithmetic is that of the numbers. Its name is
+    // read first, since the table of types can grow after that.
+    auto const field =
+        std::string { syntax::findRow(QuantityInfos, quantity->name, &QuantityInfo::type)->field };
+    auto const number = primitive(typedtree::Primitive::I64);
+    auto const numberOf = [&](ExprId operand) {
+        auto const& known = _tree.expr(operand);
+        auto const range = known.range;
+        return known.type == number ? operand
+                                    : add(typedtree::FieldExpr { field }, number, range, { operand });
+    };
+    auto const leftNumber = numberOf(left);
+    auto const rightNumber = numberOf(right);
+    auto const result = add(typedtree::ArithExpr { op }, number, expr.range, { leftNumber, rightNumber });
+    return add(typedtree::RecordExpr { { field } }, type, expr.range, { result });
 }
 
 ExprId Lowerer::comparison(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
@@ -92,10 +112,10 @@ ExprId Lowerer::comparison(syntax::Expr const& expr, syntax::Binary const& node,
                { left, right });
 }
 
-ExprId Lowerer::logic(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
+ExprId Lowerer::logic(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
     auto const left = lower(*node.left);
-    auto const right = lower(*node.right);
+    auto const right = lower(*node.right, position);
     auto kind = node.op == syntax::BinaryOp::And ? typedtree::ExprKind { typedtree::AndExpr {} }
                                                  : typedtree::ExprKind { typedtree::OrExpr {} };
     return add(std::move(kind), typeOf(expr), expr.range, { left, right });
@@ -135,16 +155,20 @@ ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& nod
                { wrapped });
 }
 
-ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
+ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
     auto const* const target = targetOf(node.left->id);
+    if (target != nullptr && isProperty(*target, syntax::AccessorKind::Set))
+        return writeProperty(expr, *target, *node.right, position);
     if (auto const* const source = target == nullptr ? nullptr : std::get_if<LocalRef>(target))
         if (auto const known = _body.names.find(source->local);
             known != _body.names.end() && _body.locals.at(std::to_underlying(known->second)).isMutable)
-            return add(typedtree::AssignExpr { LocalRef { known->second } },
-                       _unit,
-                       expr.range,
-                       { lower(*node.right) });
+        {
+            // The right side can define names, so nothing may point into `names` any more.
+            auto const local = known->second;
+            auto const value = lower(*node.right);
+            return add(typedtree::AssignExpr { LocalRef { local } }, _unit, expr.range, { value });
+        }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
         return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });
