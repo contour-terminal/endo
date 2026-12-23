@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: shell_prompt_indicator accepts a function value (no runtime error)
+# expect: ok
+# mode: check
+# skip: the strict front end does not have the shell's properties yet
+
+uses console
+
+let myPrompt () = "=> "
+
+shell_prompt_indicator <- myPrompt
+println "ok"

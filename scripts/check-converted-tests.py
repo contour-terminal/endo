@@ -4,9 +4,9 @@
 
 Usage: check-converted-tests.py [folder ...]
 
-A folder is a name such as `lists`. Without one, every folder of tests-strict/ that has a
-not-converted.txt or a differences.txt is checked. Both files have a line `name: reason` for each
-file; empty lines and lines that start with # are left out.
+A folder is a name such as `lists`. Without one, every folder of tests/ is checked. The files
+tests-strict/<folder>/not-converted.txt and differences.txt have a line `name: reason` for each file;
+empty lines and lines that start with # are left out.
 
 Every file of tests/<folder>/ needs a twin with the same path in tests-strict/<folder>/, or a line
 in not-converted.txt. The twin expects the same output and exit code, or the file has a line in
@@ -105,8 +105,7 @@ def main(arguments):
         return 0
     folders = [argument.rstrip("/").removeprefix("tests-strict/").removeprefix("tests/") for argument in arguments]
     if not folders:
-        lists = [*NEW.rglob(NOT_CONVERTED), *NEW.rglob(DIFFERENCES)]
-        folders = sorted({path.parent.relative_to(NEW).as_posix() for path in lists})
+        folders = sorted(path.name for path in OLD.iterdir() if path.is_dir())
     mistakes = [mistake for folder in folders for mistake in check(folder)]
     for mistake in mistakes:
         print(mistake)
