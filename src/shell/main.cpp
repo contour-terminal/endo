@@ -26,6 +26,8 @@
 #endif
 #include <shell/EndoVersion.hpp>
 
+#include <core/platform/NativeFileSystem.hpp>
+
 #include "CompileCommand.hpp"
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
@@ -295,7 +297,7 @@ int main(int argc, char const* argv[])
 
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
-        return endo::format::runFormatCommand(args.subspan(2));
+        return endo::format::runFormatCommand(args.subspan(2), core::platform::NativeFileSystem::instance());
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     // Handle `endo --engine=isoline FILE ARGUMENTS` before general argument parsing
