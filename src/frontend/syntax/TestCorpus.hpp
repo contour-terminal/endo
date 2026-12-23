@@ -47,7 +47,9 @@ struct Program
     auto values = std::vector<std::string> {};
     for (auto const part: program.source | std::views::split('\n'))
     {
-        auto const line = std::string_view { part };
+        auto line = std::string_view { part };
+        if (line.ends_with('\r')) // a checkout on Windows
+            line.remove_suffix(1);
         if (line.starts_with(directive))
             values.emplace_back(
                 line.substr(std::min(line.find_first_not_of(' ', directive.size()), line.size())));

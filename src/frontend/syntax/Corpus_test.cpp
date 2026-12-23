@@ -129,3 +129,9 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
                Catch::Matchers::RangeEquals(
                    std::array { "completers/SshHosts.endo"sv, "errors/UntypedExport.endo"sv }));
 }
+
+TEST_CASE("Corpus: the lines of a program may end as on Windows", "[frontend][corpus]")
+{
+    auto const program = Program { .name = "t.endo", .source = "# mode: check\r\n# mode:\r\nprintln 1\r\n" };
+    CHECK_THAT(valuesOf(program, "# mode:"), Catch::Matchers::RangeEquals(std::array { "check"sv, ""sv }));
+}
