@@ -23,17 +23,11 @@ namespace
     /// @param expr The call.
     /// @param position Whether it is a tail call.
     /// @param target What is called.
-    /// @param pushExtraArguments Pushes what the function takes after them.
-    Lowered lowerCall(Lowering& lowering,
-                      Expr const& expr,
-                      CallPosition position,
-                      CallTarget const& target,
-                      PlainBody auto const& pushExtraArguments)
+    Lowered lowerCall(Lowering& lowering, Expr const& expr, CallPosition position, CallTarget const& target)
     {
         for (auto const& [argument, parameter]: std::views::zip(expr.children, target.parameters))
             if (auto lowered = lowering.lowerAs(argument, parameter); !lowered)
                 return lowered;
-        pushExtraArguments();
         return representationOf(lowering.module(), expr.type).transform([&](Representation const& wanted) {
             // WebAssembly demands that both functions return the same type. Any other tail call uses stack,
             // until functions can return their result in generic form ("Result form" in the plan).
@@ -70,19 +64,6 @@ namespace
         });
     }
 
-    /// Pushes what a built-in of the runtime module takes after its arguments if it has marks.
-    void pushMarks(Lowering& lowering, Expr const& expr, Builtin const& builtin)
-    {
-        if (builtin.marks.empty())
-            return;
-        lowering.code().emit(wasm::Opcode::GlobalGet, lowering.module().moduleNumber());
-        for (auto const kind: builtin.marks)
-        {
-            auto const mark = lowering.openMark(expr, kind);
-            lowering.code().constI32(mark ? static_cast<int32_t>(std::to_underlying(*mark)) : ProvenMark);
-        }
-    }
-
     Lowered lowerBuiltinCall(Lowering& lowering,
                              Expr const& expr,
                              CallPosition position,
@@ -100,10 +81,7 @@ namespace
         if (builtin->home == BuiltinHome::InPlace)
             return builtinInPlace(builtin->name)(lowering, expr);
         return targetOf(module, *used, module.runtimeFunction(builtin->import))
-            .and_then([&](CallTarget const& target) {
-                return lowerCall(
-                    lowering, expr, position, target, [&] { pushMarks(lowering, expr, *builtin); });
-            });
+            .and_then([&](CallTarget const& target) { return lowerCall(lowering, expr, position, target); });
     }
 
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr, CallDirectExpr const& call)
@@ -112,7 +90,7 @@ namespace
             core::Overloaded {
                 [&](TopLevelRef const& target) {
                     return lowerCall(
-                        lowering, expr, call.position, lowering.module().function(target.binding), [] {});
+                        lowering, expr, call.position, lowering.module().function(target.binding));
                 },
                 [&](ImportRef const&) { return Lowered { notSupported("calls of imported functions") }; },
                 [&](BuiltinRef const& target) {

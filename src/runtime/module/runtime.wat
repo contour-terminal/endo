@@ -27,9 +27,6 @@
 ;; Generated code relies on that, but where a mark is wrongly said to be proven, a value can be outside its
 ;; type: 100 + 100 as i8 is then 200. Proofs are trusted, so nothing corrects it.
 ;;
-;; Functions that can fail a check take, after their arguments, the number of the calling module and the
-;; number of the mark, or -1 for a mark that is proven: then nothing is checked.
-;;
 ;; Rule: whatever generated code catches, it throws on. Only `enter` ends an exception, and a cleanup's own one
 ;; is dropped only where another is under way, as above. This module relies on it: after an exception it
 ;; expects the program to end.

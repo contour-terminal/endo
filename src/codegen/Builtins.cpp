@@ -25,6 +25,10 @@ namespace
         { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },
     });
     static_assert(std::ranges::is_sorted(Builtins, {}, &Builtin::name));
+    // The check of a mark is written where the built-in is called.
+    static_assert(std::ranges::all_of(Builtins, [](Builtin const& it) {
+        return it.home == InPlace || it.marks.empty();
+    }));
 } // namespace
 
 Builtin const* findBuiltin(std::string_view name) noexcept
