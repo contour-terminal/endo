@@ -128,9 +128,9 @@ class StrictLineLanguage final: public LineLanguage
                                                                              std::size_t cursor) override;
     [[nodiscard]] std::optional<std::string> suggest(std::string_view text, std::size_t cursor) override;
     [[nodiscard]] std::string wordBefore(std::string_view text, std::size_t cursor) override;
-    [[nodiscard]] std::string inserted(std::string_view text,
-                                       std::size_t cursor,
-                                       std::string_view candidate) override;
+    [[nodiscard]] EditedLine inserted(std::string_view text,
+                                      std::size_t cursor,
+                                      std::string_view candidate) override;
 
     [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return _words.takeErrors(); }
 

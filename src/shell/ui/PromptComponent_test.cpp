@@ -1038,11 +1038,13 @@ class TestLanguage final: public LineLanguage
         return {};
     }
 
-    [[nodiscard]] std::string inserted(std::string_view text,
-                                       std::size_t cursor,
-                                       std::string_view candidate) override
+    [[nodiscard]] EditedLine inserted(std::string_view text,
+                                      std::size_t cursor,
+                                      std::string_view candidate) override
     {
-        return std::string { text.substr(0, cursor) } + "<" + std::string { candidate } + ">";
+        auto line = std::string { text.substr(0, cursor) } + "<" + std::string { candidate } + ">";
+        auto const end = line.size();
+        return { .text = line.append(text.substr(cursor)), .cursor = end };
     }
 
     [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return {}; }
@@ -1172,4 +1174,25 @@ TEST_CASE("PromptComponent.enter_goes_on_with_an_incomplete_line", "[prompt][lan
     // Nothing more comes.
     CHECK(comp.processInput(enter) == PromptComponent::Action::Submit);
     CHECK(comp.text() == "more\n");
+}
+
+TEST_CASE("PromptComponent.completion_leaves_the_cursor_behind_the_word", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a b");
+    comp.inputField().setCursor(1);
+
+    (void) comp.processInput(tabEvent());
+
+    CHECK(comp.text() == "a<chosen> b");
+    CHECK(comp.inputField().cursor() == std::string_view { "a<chosen>" }.size());
+}
+
+TEST_CASE("CoreVmLineLanguage.inserted_tells_where_the_word_ends", "[prompt][language]")
+{
+    auto language = CoreVmLineLanguage {};
+    auto const line = language.inserted("cat my b", 6, "my file");
+    CHECK(line.text == "cat \"my file\" b");
+    CHECK(line.cursor == std::string_view { "cat \"my file\"" }.size());
 }

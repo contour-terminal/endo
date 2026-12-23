@@ -78,9 +78,7 @@ std::string CoreVmLineLanguage::wordBefore(std::string_view text, std::size_t cu
     return Completer::analyzeContext(text, cursor).prefix;
 }
 
-std::string CoreVmLineLanguage::inserted(std::string_view text,
-                                         std::size_t cursor,
-                                         std::string_view candidate)
+EditedLine CoreVmLineLanguage::inserted(std::string_view text, std::size_t cursor, std::string_view candidate)
 {
     auto const start = cursor - wordBefore(text, cursor).size();
 
@@ -89,8 +87,9 @@ std::string CoreVmLineLanguage::inserted(std::string_view text,
     // continues completing inside the same quote; a final candidate closes it.
     auto line = std::string { text.substr(0, start) };
     line += quoteCompletionValue(candidate, start > 0 ? text[start - 1] : '\0');
+    auto const end = line.size();
     line += text.substr(cursor);
-    return line;
+    return { .text = std::move(line), .cursor = end };
 }
 
 std::vector<std::string> CoreVmLineLanguage::takeCompletionErrors()

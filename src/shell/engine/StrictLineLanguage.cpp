@@ -337,28 +337,35 @@ std::string StrictLineLanguage::wordBefore(std::string_view text, std::size_t cu
     return spotAt(text, cursor).prefix;
 }
 
-std::string StrictLineLanguage::inserted(std::string_view text,
-                                         std::size_t cursor,
-                                         std::string_view candidate)
+EditedLine StrictLineLanguage::inserted(std::string_view text, std::size_t cursor, std::string_view candidate)
 {
     auto const& spot = spotAt(text, cursor);
+    auto unchanged = EditedLine { .text = std::string { text }, .cursor = cursor };
     if (spot.place == CompletionPlace::None)
-        return std::string { text };
+        return unchanged;
     auto const lines = SourceLines { std::string { text } };
     auto const start = lines.offsetOf(frontend::startOf(spot.replaced));
     auto const behind = text.substr(lines.offsetOf(frontend::endOf(spot.replaced)));
     auto word = std::string { candidate };
+    auto insideOfQuote = std::size_t { 0 };
     if (isInCommand(spot.place) || spot.fileNames == ide::FileNames::Possible)
     {
         auto written = ide::writeWord(meantBy(spot, candidate), spot.quotes);
         if (!written)
-            return std::string { text }; // nothing that can be typed has this name
-        // The user goes on in a folder, inside of the quotes. Text behind it would become a part of the word.
-        if (written->quotes != WordQuotes::None && candidate.ends_with('/') && behind.empty())
-            written->text.pop_back();
+            return unchanged; // nothing that can be typed has this name
         word = std::move(written->text);
+        // The user goes on in a folder, inside of the quotes. They stay open if nothing follows; otherwise
+        // that would become a part of the word.
+        if (written->quotes != WordQuotes::None && candidate.ends_with('/'))
+        {
+            if (behind.empty())
+                word.pop_back();
+            else
+                insideOfQuote = 1;
+        }
     }
-    return std::string { text.substr(0, start) }.append(word).append(behind);
+    auto const end = start + word.size() - insideOfQuote;
+    return { .text = std::string { text.substr(0, start) }.append(word).append(behind), .cursor = end };
 }
 
 std::optional<frontend::Analysis> StrictLineLanguage::find(std::string_view text, std::size_t cursor)

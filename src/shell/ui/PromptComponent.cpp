@@ -1684,7 +1684,9 @@ void PromptComponent::insertCompletion(std::string_view text)
     if (!_language.canComplete())
         return;
 
-    _inputField.setText(_language.inserted(_inputField.text(), _inputField.cursor(), text));
+    auto const line = _language.inserted(_inputField.text(), _inputField.cursor(), text);
+    _inputField.setText(line.text);
+    _inputField.setCursor(line.cursor);
 }
 
 std::optional<core::tui::HoverResult> PromptComponent::onHover(int x, int y)

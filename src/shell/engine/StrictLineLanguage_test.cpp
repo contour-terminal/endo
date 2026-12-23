@@ -123,7 +123,14 @@ struct Prompt
     [[nodiscard]] std::string inserted(std::string_view text, std::string_view candidate)
     {
         auto const source = marked(text).source;
-        return language.inserted(source, text.find('^'), candidate);
+        return language.inserted(source, text.find('^'), candidate).text;
+    }
+
+    /// @return The line with a `^` at the new cursor.
+    [[nodiscard]] std::string edited(std::string_view text, std::string_view candidate)
+    {
+        auto line = language.inserted(marked(text).source, text.find('^'), candidate);
+        return line.text.insert(line.cursor, "^");
     }
 
     [[nodiscard]] std::optional<std::string> suggested(std::string_view text)
@@ -367,6 +374,19 @@ TEST_CASE("StrictLineLanguage: a candidate replaces the whole word", "[strict-li
     CHECK(prompt.inserted("cat 'my^' b", "my dir/") == "cat 'my dir/' b");
 }
 
+TEST_CASE("StrictLineLanguage: the cursor stands behind the word", "[strict-line]")
+{
+    auto prompt = Prompt {};
+    CHECK(prompt.edited("cat src/ma^in.cpp b", "src/main.hpp") == "cat src/main.hpp^ b");
+    CHECK(prompt.edited("cat 'my^' b", "my file") == "cat 'my file'^ b");
+    CHECK(prompt.edited("let a = ea^ + 1", "earlier") == "let a = earlier^ + 1");
+    // In a folder, the user goes on.
+    CHECK(prompt.edited("cat my^", "my dir/") == "cat \"my dir/^");
+    CHECK(prompt.edited("cat 'my^' b", "my dir/") == "cat 'my dir/^' b");
+    CHECK(prompt.edited("cat sr^ b", "src/") == "cat src/^ b");
+    CHECK(prompt.edited("# a^b", "any") == "# a^b");
+}
+
 TEST_CASE("StrictLineLanguage: a name stays one word, whatever is in it", "[strict-line]")
 {
     // What the parser makes of the argument in `cat …`.
@@ -442,7 +462,7 @@ TEST_CASE("StrictLineLanguage: a name stays one word, whatever is in it", "[stri
         {
             auto const line = std::string { "cat " } + quote;
             CAPTURE(name, line);
-            auto const completed = prompt.language.inserted(line, line.size(), name);
+            auto const completed = prompt.language.inserted(line, line.size(), name).text;
             CAPTURE(completed);
             CHECK(wordIn(completed) == name);
 

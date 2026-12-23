@@ -42,6 +42,13 @@ struct LineMistake
     std::vector<std::string> suggestions; ///< What can be done; often empty.
 };
 
+/// @brief A line, and where the user goes on in it.
+struct EditedLine
+{
+    std::string text;       ///< The line.
+    std::size_t cursor = 0; ///< The byte offset of the cursor.
+};
+
 /// @brief Knows the language of the line that is being typed. The prompt itself knows only text.
 ///
 /// Each engine has its own.
@@ -102,10 +109,12 @@ class LineLanguage
     /// @param text The line.
     /// @param cursor The byte offset of the cursor.
     /// @param candidate The text of the candidate, or the start that several have in common.
-    /// @return The new line; the old one if the candidate cannot be written there.
-    [[nodiscard]] virtual std::string inserted(std::string_view text,
-                                               std::size_t cursor,
-                                               std::string_view candidate) = 0;
+    /// @return The new line, with the cursor behind the candidate, or in it if it is a folder in closed
+    /// quotes.
+    ///         The old one if the candidate cannot be written there.
+    [[nodiscard]] virtual EditedLine inserted(std::string_view text,
+                                              std::size_t cursor,
+                                              std::string_view candidate) = 0;
 
     /// @return What went wrong in functions of the user that complete() called, once.
     [[nodiscard]] virtual std::vector<std::string> takeCompletionErrors() = 0;
