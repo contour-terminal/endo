@@ -80,9 +80,20 @@ std::string_view operatorBeforeBlank(std::string_view text) noexcept
     return startsWithBlank(text.substr(found.size())) ? found : std::string_view {};
 }
 
+bool startsLineComment(std::string_view text) noexcept
+{
+    constexpr auto Slashes = std::string_view { "//" };
+    if (text.starts_with('#'))
+        return true;
+    if (!text.starts_with(Slashes))
+        return false;
+    auto const behind = text.substr(Slashes.size());
+    return startsWithBlank(behind) || behind.front() == '\n';
+}
+
 bool endsPart(std::string_view text) noexcept
 {
-    return text.empty() || text.starts_with(';') || text.starts_with('#') || text.starts_with("&&")
+    return text.empty() || text.starts_with(';') || startsLineComment(text) || text.starts_with("&&")
            || text.starts_with("||");
 }
 
@@ -105,7 +116,7 @@ std::string_view partOf(std::string_view text)
     auto const length = findOutside(text, [&](std::string_view rest) {
         auto const position = text.size() - rest.size();
         auto const isInWord = position > 0 && !Blanks.contains(text[position - 1]);
-        return endsPart(rest) && !(rest.front() == '#' && isInWord);
+        return endsPart(rest) && !(startsLineComment(rest) && isInWord);
     });
     auto const part = text.substr(0, length);
     return part.substr(0, part.find_last_not_of(Blanks) + 1);

@@ -235,6 +235,8 @@ void Parser::checkSingleName(Let const& let, Pattern const& target)
 }
 
 /// `target parameters: type clauses = body`
+/// @param opening The construct.
+/// @param let The modifiers, and the definitions in front of an `and`.
 Binding Parser::parseBinding(Opening const& opening, Let const& let)
 {
     // `let x=1` is the habit of other shells.
@@ -267,9 +269,11 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     auto const equal = peek().range;
     expect(Token::Equal, "after the name in", opening);
     {
-        // The scope of a line does not know parameters, so `b` in `let f a b = a && b` would be a program.
+        // The scope of a line does not know parameters and the names of a group, so `b` in
+        // `let f a b = a && b` would be a program.
         auto layout = _layout;
-        if (!binding.parameters.empty())
+        auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
+        if (!binding.parameters.empty() || isInGroup)
             layout.division = Division::Never;
         auto const scope = LayoutScope { *this, layout };
         checkCommandAsValue(opening, start);

@@ -67,15 +67,6 @@ namespace
     /// The commands that can change which names are in scope.
     constexpr auto NameChangers = std::to_array<std::string_view>({ "cd", "source", ".", "dirconfig" });
 
-    /// @param text The text of a part.
-    [[nodiscard]] NameChange nameChangeOf(std::string_view text, StartKind kind) noexcept
-    {
-        text = withoutBlanks(text.substr(text.starts_with('&') ? 1 : 0));
-        return kind == StartKind::Command && std::ranges::contains(NameChangers, wordOf(text))
-                   ? NameChange::Possible
-                   : NameChange::None;
-    }
-
     [[nodiscard]] bool isAssignment(Expr const& expr) noexcept
     {
         auto const* const binary = std::get_if<Binary>(&expr.node);
@@ -114,6 +105,7 @@ ParsedLine Parser::parseLine()
     auto line = ParsedLine {};
     auto joiner = Joiner::Always;
     readFirst();
+    startPart();
     // Behind `&&` and `||`, a part has to follow.
     while (!at(Token::EndOfInput) || joiner != Joiner::Always)
     {
@@ -133,10 +125,18 @@ ParsedLine Parser::parseLine()
         }
         if (_lastError)
             break;
+        startPart();
     }
     reportUnclosedComment();
     line.isIncomplete = _isIncomplete || _cursor.unclosedComment().has_value();
     return line;
+}
+
+/// Finds the first token of the next part.
+void Parser::startPart()
+{
+    _cursor.startPart();
+    readFirst();
 }
 
 /// Reads a part. The current token is its first one.
@@ -148,11 +148,14 @@ LinePart Parser::parsePart(Joiner joiner)
     auto const start = classifyStart(text, *_scope);
     auto const& rule = partRuleOf(start.kind);
     _nodeCount = 0;
+    _nameChange = NameChange::None;
+    // Behind another part, `&&` and `||` go from left to right: `make && test () || undo ()` has three parts.
+    auto const isJoinedValue = joiner != Joiner::Always && rule.parse == &Parser::parseBareValue;
     _layout = { .column = rule.column == 0 ? first.layoutColumn : rule.column,
                 .blockColumn = 1,
                 .anchor = first.serial,
                 .semicolon = Semicolon::EndsStatement,
-                .division = rule.division };
+                .division = isJoinedValue ? Division::Always : rule.division };
 
     if (at(Token::EndOfInput) || std::ranges::contains(Continuations, first.kind))
         failExpected("a command");
@@ -166,7 +169,7 @@ LinePart Parser::parsePart(Joiner joiner)
     auto part = LinePart { .joiner = joiner,
                            .role = isStatement ? PartRole::Statement : rule.role,
                            .deciding = Deciding::No,
-                           .nameChange = nameChangeOf(text, start.kind),
+                           .nameChange = _nameChange,
                            .range = spanFrom(first.range),
                            .file = {} };
     part.file.statements.push_back(toStatement(std::move(item)));
@@ -204,12 +207,12 @@ std::string Parser::startingText(SourceRange const& place) const
         auto const number = static_cast<uint32_t>(line);
         auto const below = withoutBlanks(
             _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 }));
-        if (below.empty() || below.starts_with('#') || below.starts_with("//"))
+        if (below.empty() || startsLineComment(below))
             continue;
         auto const part = syntax::partOf(text);
         auto const behind = withoutBlanks(std::string_view { text }.substr(part.size()));
-        auto const isContinued =
-            below.starts_with('|') && !below.starts_with("||") && (behind.empty() || behind.starts_with('#'));
+        auto const isContinued = below.starts_with('|') && !below.starts_with("||")
+                                 && (behind.empty() || startsLineComment(behind));
         if (!isContinued)
             break;
         text = std::format("{} {}", part, below);
@@ -235,10 +238,20 @@ bool Parser::endsPartOfLine()
 {
     if (_dialect == Dialect::File || _layout.surrounding != Surrounding::Statement)
         return false;
-    if (at(Token::Ampersand))
+    // On a line of its own, it starts the next command.
+    if (at(Token::Ampersand) && !peek().isFirstOnLine)
         fail(peek().range, "running a command in the background is not supported yet");
     return at(Token::Semicolon) || at(Token::DblSemicolon)
            || (_layout.division != Division::Never && (at(Token::AmpAmp) || at(Token::PipePipe)));
+}
+
+/// Remembers that the current part can change the names in scope if it has a command that does.
+/// @param program The name of the program.
+void Parser::noteNameChange(CommandArgument const& program)
+{
+    if (program.parts.size() == 1 && program.parts.front().kind == WordPartKind::Text
+        && std::ranges::contains(NameChangers, program.parts.front().text))
+        _nameChange = NameChange::Possible;
 }
 
 /// Lets the current token continue what stands above it, wherever it starts. For the prompt, where the text

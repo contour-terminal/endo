@@ -14,6 +14,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -163,7 +164,8 @@ class TokenCursor
   public:
     /// Reads the first token.
     /// @param source The text of the file.
-    explicit TokenCursor(std::string source);
+    /// @param dialect Whose rules it follows. They differ in what starts a comment in a command.
+    explicit TokenCursor(std::string source, Dialect dialect = Dialect::File);
 
     ~TokenCursor() = default;
     TokenCursor(TokenCursor const&) = delete;
@@ -215,6 +217,11 @@ class TokenCursor
     /// restart.
     /// @param mode How to read them.
     void reread(ReadMode mode);
+
+    /// Has to be called where a part of a line of the prompt starts, with its first token as the current one.
+    /// If the part starts with a path such as `//bin/ls`, which is a comment in an expression, that becomes
+    /// the current token.
+    void startPart();
 
     /// Sets what a `'` starts, for the tokens that have not been read yet; see Lexer::setTickMeaning().
     /// @param meaning The meaning from now on.
@@ -319,6 +326,7 @@ class TokenCursor
     [[nodiscard]] uint32_t layoutLineOf(SyntaxToken const& token) noexcept;
     void place(SyntaxToken& token) noexcept;
 
+    Dialect _dialect;
     std::string _text;
     std::vector<Line> _lines;
     Lexer _lexer;                     ///< Refers to _text.
@@ -329,6 +337,7 @@ class TokenCursor
     Predecessor _last;                                       ///< The last token that was read.
     Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
+    std::size_t _partStart = 0;                              ///< Where the part of the line starts, in bytes.
     ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
     TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
     bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.

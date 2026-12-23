@@ -243,6 +243,7 @@ if(ENDO_TESTING)
         syntax/ParserRobust_test.cpp
         syntax/PromptLine_test.cpp
         syntax/PromptStart_test.cpp
+        syntax/PromptWords_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE

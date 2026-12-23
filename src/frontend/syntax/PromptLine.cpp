@@ -11,6 +11,9 @@ namespace endo::frontend::syntax
 
 ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& diagnostics)
 {
+    // Of pasted text, the shell takes off the last line break, but not the first half of it.
+    if (source.ends_with('\r'))
+        source.pop_back();
     return Parser { std::move(source), scope, diagnostics }.parseLine();
 }
 

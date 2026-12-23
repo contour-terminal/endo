@@ -187,6 +187,16 @@ void Parser::fail(SourceRange range, std::string message, std::string hint)
     _failed = true;
 }
 
+/// Fails because something is missing that has to stand on the same line, so that no further line helps.
+/// @param expected What it is.
+void Parser::failIncurably(std::string_view expected)
+{
+    if (_failed)
+        return;
+    failExpected(expected);
+    _isIncomplete = false;
+}
+
 /// Fails because of the current token.
 /// @param expected What should be there instead.
 /// @param hint What to do; if empty, what was probably meant by the token.

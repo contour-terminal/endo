@@ -123,6 +123,9 @@ class Parser
     [[nodiscard]] NativesFile parseNativesFile();
 
   private:
+    /// @param scope At the prompt, the names in scope; null for files.
+    Parser(std::string source, std::string fileName, WordScope const* scope, Diagnostics& diagnostics);
+
     // {{{ Helper types
 
     /// What a `;` does.
@@ -437,6 +440,7 @@ class Parser
                                             std::string_view relation,
                                             Opening const& opening);
     void failMissingCloser(HeadRule const& rule, Opening const& opening);
+    void failIncurably(std::string_view expected);
     void failMissingExpr();
     void failMissingBody(std::string_view opener, Opening const& opening);
     void failTooDeep(SourceRange range);
@@ -615,6 +619,7 @@ class Parser
     // {{{ Lines of the prompt (ParserPrompt.cpp)
 
     [[nodiscard]] static PartRule const& partRuleOf(StartKind kind) noexcept;
+    void startPart();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
@@ -622,6 +627,7 @@ class Parser
     [[nodiscard]] bool dividesLine();
     [[nodiscard]] bool endsPartOfLine();
     void continueLine();
+    void noteNameChange(CommandArgument const& program);
     void checkCommandAsValue(Opening const& opening, SourceRange const& name);
 
     // }}}
@@ -733,13 +739,14 @@ class Parser
     TokenCursor _cursor;
     std::string _fileName;
     Diagnostics& _diagnostics;
-    Dialect _dialect = Dialect::File;      ///< Whose rules the source follows.
-    WordScope const* _scope = nullptr;     ///< At the prompt, the names in scope.
-    bool _isIncomplete = false;            ///< Whether the first error is that the text ends too early.
-    SyntaxToken _end;                      ///< What peek() returns after an error.
-    bool _failed = false;                  ///< Whether the current statement has an error.
-    bool _hasReportedTab = false;          ///< Tabs in the indentation are reported once.
-    std::optional<SourceRange> _lastError; ///< Where the last error was reported.
+    Dialect _dialect;                          ///< Whose rules the source follows.
+    WordScope const* _scope;                   ///< At the prompt, the names in scope.
+    NameChange _nameChange = NameChange::None; ///< Whether the current part can change them.
+    bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
+    SyntaxToken _end;                          ///< What peek() returns after an error.
+    bool _failed = false;                      ///< Whether the current statement has an error.
+    bool _hasReportedTab = false;              ///< Tabs in the indentation are reported once.
+    std::optional<SourceRange> _lastError;     ///< Where the last error was reported.
     std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
     OpenString _openString = OpenString::None;       ///< The string that is being read.

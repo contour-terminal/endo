@@ -282,8 +282,10 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
     else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program, start))
         return stage;
+    else if (isMissing && opener == "|")
+        failExpected("a command after '|'");
     else if (isMissing)
-        failExpected(std::format("a command after '{}'", opener));
+        failIncurably(std::format("a command after '{}'", opener));
     checkProgramName();
     if (_failed)
         return stage;
@@ -294,6 +296,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
              "the name of a program cannot be a value",
              R"(write "name", $"{value}", or use the function 'exec')");
     checkProgramParts(stage.program);
+    noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
     while (!_failed && !isBoundary(peek()))
     {
@@ -383,6 +386,10 @@ FunctionStage Parser::parseFunctionStage()
 /// Reads `(expr)`.
 ExprPtr Parser::parseCommandValue()
 {
+    if (_cursor.restOfLine(peek().range).starts_with("(*"))
+        fail(peek().range,
+             "'(*' starts neither a value nor a comment in a command",
+             "write a pattern without the parentheses, or put the text in quotes");
     _cursor.setMode(ReadMode::Expression);
     auto value = parseParen();
     returnToCommand();
@@ -591,7 +598,7 @@ Redirect Parser::parseRedirect()
         if (!isTarget && !isBoundary(peek()))
             static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
-            failExpected(std::format("a file after '{}'", written));
+            failIncurably(std::format("a file after '{}'", written));
         if (!_failed)
             redirect.target = parseCommandArgument(CommandPart::Target);
     }

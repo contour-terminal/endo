@@ -22,9 +22,21 @@ File parse(std::string source, std::string fileName, Diagnostics& diagnostics)
 }
 
 Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostics):
-    _cursor { std::move(source) },
+    Parser { std::move(source), std::move(fileName), nullptr, diagnostics }
+{
+}
+
+Parser::Parser(std::string source, WordScope const& scope, Diagnostics& diagnostics):
+    Parser { std::move(source), std::string {}, &scope, diagnostics }
+{
+}
+
+Parser::Parser(std::string source, std::string fileName, WordScope const* scope, Diagnostics& diagnostics):
+    _cursor { std::move(source), scope == nullptr ? Dialect::File : Dialect::Prompt },
     _fileName { std::move(fileName) },
     _diagnostics { diagnostics },
+    _dialect { scope == nullptr ? Dialect::File : Dialect::Prompt },
+    _scope { scope },
     _layout { .column = 1,
               .blockColumn = 1,
               .anchor = 0,
@@ -32,13 +44,6 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
               .operatorColumn = 1,
               .pipeColumn = 1 }
 {
-}
-
-Parser::Parser(std::string source, WordScope const& scope, Diagnostics& diagnostics):
-    Parser { std::move(source), std::string {}, diagnostics }
-{
-    _dialect = Dialect::Prompt;
-    _scope = &scope;
 }
 
 File Parser::parseFile()

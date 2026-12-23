@@ -213,6 +213,55 @@ TEST_CASE("PromptLine: the next line can tell what a part is", "[frontend][promp
     CHECK(readText("x\n|| echo a").line.parts.size() == 2);
 }
 
+TEST_CASE("PromptLine: a line that begins with '&'", "[frontend][prompt][line]")
+{
+    auto const one = outcome("& echo one");
+    CHECK(shape("echo one\n& echo one") == "; value " + one + "\n; value " + one + "\n");
+    for (auto const* const text: { "let f () =\n  & cd a\n  & make",
+                                   "for i in xs do\n  & cd a\n  & make",
+                                   "if x > 1 then\n  & cd a\n  & make\nelse\n  & make" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK(read.messages.empty());
+        REQUIRE(read.line.parts.size() == 1);
+        CHECK(print(read.line.parts[0].file) == outcome(text));
+    }
+    CHECK_THAT(readText("let f () =\n  & make &\n  & make").messages, ContainsSubstring("in the background"));
+}
+
+TEST_CASE("PromptLine: values behind '&&' and '||' from left to right", "[frontend][prompt][line]")
+{
+    auto const make = outcome("& make");
+    auto const test = outcome("x > 3");
+    CHECK(shape("make && x > 3 || greet x")
+          == "; value " + make + "\n&& value " + test + "\n|| value " + outcome("greet x") + "\n");
+    CHECK(shape("make || x > 3 && greet x")
+          == "; value " + make + "\n|| value " + test + "\n&& value " + outcome("greet x") + "\n");
+    CHECK(shape("make && (x > 3 && y > 4)")
+          == "; value " + make + "\n&& value " + outcome("(x > 3 && y > 4)") + "\n");
+    CHECK(shape("make; x > 3 && y > 4")
+          == "; value " + make + "\n; value " + outcome("x > 3 && y > 4") + "\n");
+}
+
+TEST_CASE("PromptLine: names that a definition brings", "[frontend][prompt][line]")
+{
+    for (auto const* const text:
+         { "let rec f x = b and g = b && f 1", "let rec c = 1 and d = c > 0 && c < 2" })
+    {
+        CAPTURE(text);
+        CHECK(shape(text) == "; statement " + outcome(text) + "\n");
+    }
+    CHECK(readText("let rec f = true && echo a").line.parts.size() == 1);
+    CHECK(readText("let f = x && echo a").line.parts.size() == 2);
+}
+
+TEST_CASE("PromptLine: a carriage return at the end", "[frontend][prompt][line]")
+{
+    CHECK(shape("echo one\r") == shape("echo one"));
+    CHECK(shape("echo one\r\necho two\r") == shape("echo one\necho two"));
+}
+
 TEST_CASE("PromptLine: tabs in the indentation", "[frontend][prompt][line]")
 {
     auto const one = outcome("& echo one");
@@ -223,7 +272,15 @@ TEST_CASE("PromptLine: tabs in the indentation", "[frontend][prompt][line]")
 
 TEST_CASE("PromptLine: parts that can change the names", "[frontend][prompt][line]")
 {
-    for (auto const* const text: { "cd a", "source a.endo", ". a.endo", "dirconfig allow", "& cd a", "cd" })
+    for (auto const* const text: { "cd a",
+                                   "source a.endo",
+                                   ". a.endo",
+                                   "dirconfig allow",
+                                   "& cd a",
+                                   "cd",
+                                   "if x > 1 then & cd a",
+                                   "& { A = \"1\" } cd a",
+                                   "for i in xs do\n  & cd a" })
     {
         CAPTURE(text);
         auto const read = readText(text);
@@ -252,10 +309,10 @@ TEST_CASE("PromptLine: lines without a part", "[frontend][prompt][line]")
 TEST_CASE("PromptLine: when more text is needed", "[frontend][prompt][line]")
 {
     for (auto const* const text:
-         { "ls |",    "echo a &&",      "echo a ||", "let x =",        "(1 +",     "\"abc",
-           "'abc",    "x + 1; \"abc",   "if x then", "[1; 2",          "x > 3 &&", "1 +",
-           "xs |>",   "if x",           "let f a =", "match x with",   "echo \"a", "(* a",
-           "echo (x", "for i in xs do", "{ a = 1",   "greet (fun i ->" })
+         { "ls |",    "echo a &&",      "echo a ||",  "let x =",      "(1 +",           "\"abc",
+           "'abc",    "x + 1; \"abc",   "if x then",  "[1; 2",        "x > 3 &&",       "1 +",
+           "xs |>",   "if x",           "let f a =",  "match x with", "echo \"a",       "(* a",
+           "echo (x", "for i in xs do", "(let a = 1", "{ a = 1",      "greet (fun i ->" })
     {
         CAPTURE(text);
         auto const read = readText(text);
@@ -274,7 +331,13 @@ TEST_CASE("PromptLine: when more text is needed", "[frontend][prompt][line]")
                                    "test -f a",
                                    "(1 + )",
                                    "let a = ls -la",
-                                   "echo a | )" })
+                                   "echo a | )",
+                                   "ls >",
+                                   "ls 2>",
+                                   "ls <",
+                                   "&",
+                                   "& { A = \"1\" }",
+                                   "x > 3 && let a = 1" })
     {
         CAPTURE(text);
         auto const read = readText(text);
@@ -338,7 +401,6 @@ TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
         "is not replaced in this string",
         "is no escape",
         "does not change what follows it",
-        "'//' starts a comment",
         "but found '|>'",
     });
     return std::ranges::any_of(Later, [&](auto const part) { return message.contains(part); });
