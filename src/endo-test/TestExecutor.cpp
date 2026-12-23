@@ -233,67 +233,6 @@ namespace
         return result;
     }
 
-    /// Rewrites standalone `_` tokens in an expect-expr expression to reference
-    /// an internal binding name. In Endo, `_` is the wildcard pattern (and in
-    /// expression position a partial-application placeholder), so it cannot be
-    /// used as a real variable. To let users keep writing `_` in expect-expr,
-    /// we textually replace each standalone `_` (not embedded in a longer
-    /// identifier, not inside a string literal) with the internal name before
-    /// compiling. Escapes inside string literals (`\"`, `\\`) are respected.
-    [[nodiscard]] std::string rewriteUnderscoreTokens(std::string_view expr, std::string_view replacement)
-    {
-        std::string result;
-        result.reserve(expr.size() + replacement.size());
-
-        auto const isIdentChar = [](char c) {
-            return static_cast<bool>(std::isalnum(static_cast<unsigned char>(c))) || c == '_';
-        };
-
-        bool inString = false;
-        char stringQuote = '\0';
-
-        for (size_t i = 0; i < expr.size(); ++i)
-        {
-            auto const ch = expr[i];
-
-            if (inString)
-            {
-                result += ch;
-                if (ch == '\\' && i + 1 < expr.size())
-                {
-                    result += expr[i + 1];
-                    ++i;
-                    continue;
-                }
-                if (ch == stringQuote)
-                    inString = false;
-                continue;
-            }
-
-            if (ch == '"' || ch == '\'')
-            {
-                inString = true;
-                stringQuote = ch;
-                result += ch;
-                continue;
-            }
-
-            if (ch == '_')
-            {
-                bool const prevOk = i == 0 || !isIdentChar(expr[i - 1]);
-                bool const nextOk = i + 1 == expr.size() || !isIdentChar(expr[i + 1]);
-                if (prevOk && nextOk)
-                {
-                    result += replacement;
-                    continue;
-                }
-            }
-
-            result += ch;
-        }
-        return result;
-    }
-
     /// Evaluates an expect-expr directive against actual output.
     /// Constructs and runs an endo program that binds the trimmed output to an
     /// internal name, rewrites standalone `_` in the expression to reference

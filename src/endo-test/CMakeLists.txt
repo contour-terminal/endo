@@ -17,6 +17,7 @@ if(ENDO_TESTING)
         TestExecutor.hpp TestExecutor.cpp
         TestReporter.hpp TestReporter.cpp
         IsolineRunner.hpp IsolineRunner.cpp
+        MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         SkipLists.hpp SkipLists.cpp
         # Reuse TestRuntime from endo-language (no Catch2 dependency)
@@ -52,12 +53,16 @@ if(ENDO_TESTING)
         IsolineRunner_test.cpp
         SkipLists_test.cpp
         IsolineRunner.hpp IsolineRunner.cpp
+        MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         SkipLists.hpp SkipLists.cpp
         TestFileParser.hpp TestFileParser.cpp
         TestReporter.hpp TestReporter.cpp
     )
     target_link_libraries(test-endo-test PRIVATE endo-program core::testing Catch2::Catch2)
+    target_compile_definitions(test-endo-test PRIVATE
+        ENDO_STDLIB_DIR="${CMAKE_SOURCE_DIR}/data/stdlib"
+        ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME test-endo-test COMMAND test-endo-test)
     enable_sanitizers(test-endo-test)
     enable_clang_tidy(test-endo-test)

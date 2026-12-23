@@ -110,6 +110,11 @@ void TestReporter::reportPrettyResult(TestResult const& result) const
     auto const& relPath = result.testFile->relativePath;
     auto const durationStr = formatDuration(result.duration);
 
+    auto const showNotes = [&] {
+        if (_verbose)
+            for (auto const& note: result.notes)
+                std::cout << std::format("        {}\n", note);
+    };
     switch (result.outcome)
     {
         case TestOutcome::Pass:
@@ -117,6 +122,7 @@ void TestReporter::reportPrettyResult(TestResult const& result) const
                 "  {}PASS{}  {} {}{}{}\n", Green, Reset, relPath, Dim, "(" + durationStr + ")", Reset);
             if (_verbose && !result.actualOutput.empty())
                 std::cout << std::format("        Output: \"{}\"\n", result.actualOutput);
+            showNotes();
             break;
 
         case TestOutcome::Fail:
@@ -124,6 +130,7 @@ void TestReporter::reportPrettyResult(TestResult const& result) const
                 "  {}FAIL{}  {} {}{}{}\n", Red, Reset, relPath, Dim, "(" + durationStr + ")", Reset);
             if (!result.failureMessage.empty())
                 std::cout << std::format("        {}\n", result.failureMessage);
+            showNotes();
             break;
 
         case TestOutcome::Skip:

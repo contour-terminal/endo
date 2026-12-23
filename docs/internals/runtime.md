@@ -38,9 +38,21 @@ endo-test --dir tests-strict
 ```
 
 A program that cannot be compiled yet is skipped, never passed, and has to be listed in the `skipped.txt` of its folder.
-At the end, the skipped ones are counted by reason. The directives `# mock-…`, `# expect-env`, `# expect-expr`, `#
-expect-clipboard…`, `# aux-file`, `# module-path`, `# source-file`, `# unused-detection` and `# session-separator` are
-not supported in this mode; a file with one of them is skipped, too.
+At the end, the skipped ones are counted by reason. The directives `# mock-clipboard`, `# expect-clipboard…`, `#
+unused-detection` and `# session-separator` are not supported in this mode; a file with one of them is skipped, too.
+
+Some directives mean something else here, or are only here:
+
+| Directive | Meaning in this mode |
+|---|---|
+| `# mock-system: structured` | `ls` and `File` see only the three files of the mode `structured`, in `/tmp`, which is also the home directory, and `ps` its three processes. `Process.kill` sends nothing. |
+| `# mock-which: NAME=PATH` | With at least one of them, a search by name finds only these programs. |
+| `# mock-env: NAME=VALUE` | Set in addition to `PATH` and the home directory of the user who runs the tests. A program that `exec` starts does not see it. |
+| `# aux-file: NAME` | A file in the working directory, which is deleted after the test. The main file imports modules from there. |
+| `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
+| `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |
+| `# expect-follow-on-error: TEXT` | As `# expect-error:`, for one that only follows from another error. |
+| `# expect-expr: EXPR` | In the strict language, for example `(parseI64 _ ?\| 0) > 0`. |
 
 ## What it costs
 

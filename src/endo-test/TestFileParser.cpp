@@ -76,6 +76,12 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
 
     while (std::getline(file, line))
     {
+        // An auxiliary file and its markers leave empty lines, so that the places in the main file stay.
+        auto const isMarker = parseDirective(line, "aux-file") || parseDirective(line, "main-file");
+        if (!isMarker && !inAuxFile)
+            result.wholeSource += line;
+        result.wholeSource += '\n';
+
         // Check for aux-file / main-file markers at any point (even past metadata)
         if (auto val = parseDirective(line, "aux-file"))
         {
@@ -207,6 +213,16 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 auto sv = *val;
                 if (auto eqPos = sv.find('='); eqPos != std::string_view::npos)
                     result.mockWhichPaths.emplace_back(sv.substr(0, eqPos), sv.substr(eqPos + 1));
+                continue;
+            }
+            if (auto val = parseDirective(line, "mock-system"))
+            {
+                result.mockSystem = std::string(*val);
+                continue;
+            }
+            if (auto val = parseDirective(line, "expect-warning"))
+            {
+                result.expectedWarnings.emplace_back(*val);
                 continue;
             }
             if (auto val = parseDirective(line, "mock-cwd"))

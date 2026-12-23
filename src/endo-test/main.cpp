@@ -73,7 +73,9 @@ Test File Format:
     # skip: <reason>             Skip this test
     # session-separator: <sep>   Split source into REPL prompts at "# <sep>" lines
     # mock-env: KEY=VALUE        Set mock environment variable
-    # mock-which: PROG=/path     Set mock which path
+    # mock-which: PROG=/path     Set mock which path; in the isoline mode the only programs that are found
+    # mock-system: structured    Fixed files for ls and processes for ps (isoline mode)
+    # expect-warning: <substring> Expected warning (isoline mode); -v shows those that are not expected
     # expect-env: KEY=VALUE      Verify environment variable after execution
     # mock-clipboard: <terminal> Terminal `clip` talks to (shell mode): osc52, osc5522, deny, silent, none
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)

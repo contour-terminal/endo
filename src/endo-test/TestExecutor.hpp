@@ -26,6 +26,7 @@ struct TestResult
     TestOutcome outcome = TestOutcome::Fail; ///< Pass/Fail/Skip
     std::string failureMessage;              ///< Descriptive failure message (empty on pass)
     std::vector<std::string> skipReasons;    ///< Why the test was skipped, if that is known
+    std::vector<std::string> notes;          ///< What the reader may want to know, shown if asked for
     std::string actualOutput;                ///< Actual captured output
     int64_t actualExitCode = 0;              ///< Actual exit code
     std::chrono::microseconds duration = std::chrono::microseconds(0); ///< Wall-clock execution time

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "IsolineRunner.hpp"
 
+#include <core/Environment.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/testing/TestProcessEnvironment.hpp>
@@ -14,6 +15,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -25,12 +27,15 @@
 #include <variant>
 #include <vector>
 
+#include "MockSystem.hpp"
 #include "OutputCheck.hpp"
 #include <frontend/Diagnostic.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/StringEscape.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
+#include <platform/ProgramSearch.hpp>
 #include <platform/Streams.hpp>
 #include <program/Library.hpp>
 #include <program/Program.hpp>
@@ -53,36 +58,27 @@ namespace
     };
 
     constexpr auto MissingDirectives = std::array {
-        MissingDirective { .name = "aux-file",
-                           .isUsed = [](TestFile const& t) { return !t.auxiliaryFiles.empty(); } },
         MissingDirective { .name = "expect-clipboard",
                            .isUsed =
                                [](TestFile const& t) {
                                    return !t.expectedClipboard.empty() || t.expectedClipboardType.has_value()
                                           || t.expectedClipboardTarget.has_value();
                                } },
-        MissingDirective { .name = "expect-env",
-                           .isUsed = [](TestFile const& t) { return !t.expectedEnv.empty(); } },
-        MissingDirective { .name = "expect-expr",
-                           .isUsed = [](TestFile const& t) { return !t.expectExprs.empty(); } },
         MissingDirective { .name = "mock-clipboard",
                            .isUsed = [](TestFile const& t) { return t.mockClipboard.has_value(); } },
-        MissingDirective { .name = "mock-cwd",
-                           .isUsed = [](TestFile const& t) { return t.mockCwd.has_value(); } },
-        MissingDirective { .name = "mock-env",
-                           .isUsed = [](TestFile const& t) { return !t.mockEnv.empty(); } },
-        MissingDirective { .name = "mock-which",
-                           .isUsed = [](TestFile const& t) { return !t.mockWhichPaths.empty(); } },
-        MissingDirective { .name = "module-path",
-                           .isUsed = [](TestFile const& t) { return !t.modulePaths.empty(); } },
+        // With `# source-file:`, the prompts are the parts of one program.
         MissingDirective {
             .name = "session-separator",
             .isUsed = [](TestFile const& t) { return t.isSessionTest && t.sourceFiles.empty(); } },
-        MissingDirective { .name = "source-file",
-                           .isUsed = [](TestFile const& t) { return !t.sourceFiles.empty(); } },
         MissingDirective { .name = "unused-detection",
                            .isUsed = [](TestFile const& t) { return t.unusedValueDetection; } },
     };
+
+    /// The value of `# mock-system:` that MockSystem stands for.
+    constexpr auto StructuredSystem = std::string_view { "structured" };
+
+    /// The value of `# module-path:` that stands for the folder of the library that comes with endo.
+    constexpr auto StandardLibraryPath = std::string_view { "STDLIB" };
 
     /// The message if a source is accepted that should not be.
     constexpr auto ErrorNotFound = std::string_view { "Expected an error, but the source has none" };
@@ -155,6 +151,22 @@ namespace
         return diagnostics;
     }
 
+    /// @return The warnings among some messages.
+    [[nodiscard]] std::vector<frontend::Diagnostic> warningsIn(
+        std::vector<frontend::Diagnostic> const& diagnostics)
+    {
+        return diagnostics | std::views::filter([](frontend::Diagnostic const& each) {
+                   return each.severity == frontend::Severity::Warning;
+               })
+               | std::ranges::to<std::vector>();
+    }
+
+    /// @return Whether a part is in the message or in the hint.
+    [[nodiscard]] bool has(frontend::Diagnostic const& diagnostic, std::string_view part)
+    {
+        return diagnostic.message.contains(part) || diagnostic.hint.contains(part);
+    }
+
     [[nodiscard]] std::string linesOf(std::vector<frontend::Diagnostic> const& diagnostics)
     {
         auto text = std::string {};
@@ -187,9 +199,6 @@ namespace
                                                            std::vector<std::string> const& expected,
                                                            std::vector<frontend::Diagnostic> const& errors)
     {
-        auto const has = [](frontend::Diagnostic const& error, std::string const& part) {
-            return error.message.contains(part) || error.hint.contains(part);
-        };
         for (auto const& part: expected)
             if (std::ranges::none_of(errors, [&](auto const& error) { return has(error, part); }))
                 return std::format("Expected the {} \"{}\", got:{}", kind, part, linesOf(errors));
@@ -197,6 +206,28 @@ namespace
             if (std::ranges::none_of(expected, [&](auto const& part) { return has(error, part); }))
                 return std::format("Unexpected {}:{}", kind, linesOf({ error }));
         return std::nullopt;
+    }
+
+    /// @return What is wrong if a warning is expected that is not there.
+    [[nodiscard]] std::optional<std::string> missingWarning(TestFile const& test,
+                                                            std::vector<frontend::Diagnostic> const& warnings)
+    {
+        for (auto const& part: test.expectedWarnings)
+            if (std::ranges::none_of(warnings, [&](auto const& warning) { return has(warning, part); }))
+                return std::format("Expected the warning \"{}\", got:{}", part, linesOf(warnings));
+        return std::nullopt;
+    }
+
+    /// @return The warnings that a test does not expect.
+    [[nodiscard]] std::vector<std::string> otherWarnings(TestFile const& test,
+                                                         std::vector<frontend::Diagnostic> const& warnings)
+    {
+        auto lines = std::vector<std::string> {};
+        for (auto const& warning: warnings)
+            if (std::ranges::none_of(test.expectedWarnings,
+                                     [&](auto const& part) { return has(warning, part); }))
+                lines.push_back(program::toLine(warning));
+        return lines;
     }
 
     /// @return The errors that the parser finds in a source.
@@ -207,10 +238,17 @@ namespace
         return errorsIn(diagnostics.all() | std::ranges::to<std::vector>());
     }
 
-    /// @param source The source.
-    /// @return The result of a test whose source has no program.
-    [[nodiscard]] TestResult resultOf(TestFile const& test, std::string source, program::Rejection rejection)
+    /// The source of a test, and where it seems to be.
+    struct Source
     {
+        fs::path path; ///< Its imports are looked for from here.
+        std::string text;
+    };
+
+    /// @return The result of a test whose source has no program.
+    [[nodiscard]] TestResult resultOf(TestFile const& test, Source source, program::Rejection rejection)
+    {
+        auto const warnings = warningsIn(rejection.diagnostics);
         auto errors = errorsIn(std::move(rejection.diagnostics));
         switch (rejection.kind)
         {
@@ -223,18 +261,19 @@ namespace
                                | std::ranges::to<std::vector>());
             case program::RejectionKind::Mistake: break;
         }
-        auto const parseErrors = parseErrorsIn(std::move(source), frontend::pathForMessage(test.path));
+        auto const parseErrors = parseErrorsIn(std::move(source.text), frontend::pathForMessage(source.path));
         std::erase_if(errors, [&](frontend::Diagnostic const& error) {
             return std::ranges::any_of(parseErrors, [&](frontend::Diagnostic const& other) {
                 return error.file == other.file && error.range == other.range
                        && error.message == other.message;
             });
         });
-        auto mismatch = errorMismatch("parse error", test.expectedParseErrors, parseErrors).or_else([&] {
-            return errorMismatch("error", test.expectedErrors, errors);
-        });
+        auto mismatch = errorMismatch("parse error", test.expectedParseErrors, parseErrors)
+                            .or_else([&] { return errorMismatch("error", test.expectedErrors, errors); })
+                            .or_else([&] { return missingWarning(test, warnings); });
         return { .outcome = mismatch ? TestOutcome::Fail : TestOutcome::Pass,
-                 .failureMessage = std::move(mismatch).value_or("") };
+                 .failureMessage = std::move(mismatch).value_or(""),
+                 .notes = otherWarnings(test, warnings) };
     }
 
     /// Compares what a program did with what is expected.
@@ -256,8 +295,9 @@ namespace
                                details);
         if (test.expectNonEmptyOutput && output.empty())
             return "Expected non-empty output, but output was empty" + details;
-        auto const expectsNothing =
-            test.expectedOutput.empty() && !test.expectNonEmptyOutput && test.expectedExitCode == 0;
+        auto const expectsNothing = test.expectedOutput.empty() && !test.expectNonEmptyOutput
+                                    && test.expectedExitCode == 0 && test.expectExprs.empty()
+                                    && test.expectedEnv.empty();
         if (expectsNothing && !output.empty())
             return std::format(
                 "The test expects nothing, but it prints \"{}\"{}", escapeForDisplay(output), details);
@@ -276,45 +316,207 @@ namespace
         return std::nullopt;
     }
 
-    /// Runs the program of a test.
-    [[nodiscard]] TestResult runProgram(TestFile const& test, program::Program program)
+    /// Where a test runs: a folder that is deleted afterwards.
+    class Workspace
     {
-        auto const folder = core::testing::ScopedTempDir { "endo_test" };
-        auto const work = folder / "work";
-        fs::create_directory(work);
-        auto const input = StreamFile { folder / "input", O_RDONLY };
-        auto const output = StreamFile { folder / "output", O_WRONLY | O_APPEND };
-        auto const errors = StreamFile { folder / "errors", O_WRONLY | O_APPEND };
+      public:
+        Workspace() { fs::create_directory(work); }
 
+        core::testing::ScopedTempDir folder { "endo_test" };
+        fs::path work = folder / "work"; ///< The working directory of the program, with the auxiliary files.
+    };
+
+    /// What a program did.
+    struct Execution
+    {
+        runtime::Ending ending;
+        std::string output;
+        std::string errors;
+        std::optional<std::string> variableMismatch; ///< See variableMismatch().
+    };
+
+    /// @return The variables that the program of a test starts with: a few of this process, which programs
+    /// need,
+    ///         and those of the test.
+    [[nodiscard]] std::map<std::string, std::string, std::less<>> variablesOf(TestFile const& test)
+    {
         auto variables = std::map<std::string, std::string, std::less<>> {};
         for (auto const* const name: { "PATH", "HOME", "USERPROFILE", "SystemRoot" })
             if (auto const* const value = std::getenv(name))
                 variables.emplace(name, value);
-        auto environment = core::platform::testing::TestProcessEnvironment { std::move(variables) };
-        auto directory = core::platform::testing::TestWorkingDirectory { frontend::pathForMessage(work) };
+        if (test.mockSystem)
+            for (auto const* const name: { "HOME", "USERPROFILE" })
+                variables.insert_or_assign(name, std::string { MockSystem::Folder });
+        for (auto const& [name, value]: test.mockEnv)
+            variables.insert_or_assign(name, value);
+        return variables;
+    }
 
-        auto system = program::System { {
+    /// @return What is wrong with the variables that a program has set; nothing if all are as expected.
+    [[nodiscard]] std::optional<std::string> variableMismatch(TestFile const& test,
+                                                              core::Environment const& variables)
+    {
+        for (auto const& [name, expected]: test.expectedEnv)
+            if (auto const value = variables.get(name); value != expected)
+                return std::format("The variable '{}' should be \"{}\", but is {}",
+                                   name,
+                                   expected,
+                                   value ? std::format("\"{}\"", *value) : "not set");
+        return std::nullopt;
+    }
+
+    /// Runs a program with what its test says of the system.
+    /// @return What it did, or why it cannot be run.
+    [[nodiscard]] std::expected<Execution, std::string> execute(TestFile const& test,
+                                                                Workspace const& workspace,
+                                                                program::Program program)
+    {
+        auto const input = StreamFile { workspace.folder / "input", O_RDONLY };
+        auto const output = StreamFile { workspace.folder / "output", O_WRONLY | O_APPEND | O_TRUNC };
+        auto const errors = StreamFile { workspace.folder / "errors", O_WRONLY | O_APPEND | O_TRUNC };
+
+        auto environment = core::platform::testing::TestProcessEnvironment { variablesOf(test) };
+        auto const start =
+            test.mockSystem ? std::string { MockSystem::Folder } : frontend::pathForMessage(workspace.work);
+        auto directory = core::platform::testing::TestWorkingDirectory { test.mockCwd.value_or(start) };
+        auto mockSystem = std::optional<MockSystem> {};
+        if (test.mockSystem)
+            mockSystem.emplace();
+        auto surroundings = program::System::Surroundings {
             .variables = environment,
             .directory = directory,
             .terminal = {},
             .standard = { .input = input.handle(), .output = output.handle(), .errors = errors.handle() },
             .endoProgram = "endo",
-        } };
-        auto host = FileHost { output, errors };
-        auto const ending = system.createSession(host).and_then(
-            [&](runtime::Session session) { return program::run(session, std::move(program)); });
-        if (!ending)
-            return failed("Not run: " + ending.error());
+            .files = mockSystem ? mockSystem->files() : core::platform::NativeFileSystem::instance(),
+        };
+        if (mockSystem)
+        {
+            surroundings.entries = &mockSystem->entries();
+            surroundings.processList = &mockSystem->processes();
+            surroundings.control = &mockSystem->control();
+            surroundings.conventions = {}; // Its paths are written the same way on every system.
+        }
+        auto const programs = test.mockWhichPaths | std::ranges::to<platform::ProgramTable>();
+        if (!programs.empty())
+            surroundings.conventions.knownPrograms = &programs;
 
-        if (auto stopped = stopOf(*ending))
+        auto system = program::System { std::move(surroundings) };
+        auto host = FileHost { output, errors };
+        return system.createSession(host)
+            .and_then([&](runtime::Session session) { return program::run(session, std::move(program)); })
+            .transform([&](runtime::Ending ending) {
+                return Execution { .ending = std::move(ending),
+                                   .output = output.content(),
+                                   .errors = errors.content(),
+                                   .variableMismatch = variableMismatch(test, environment) };
+            });
+    }
+
+    /// Evaluates an `# expect-expr:`.
+    /// @param expr The expression, in which `_` is what the test printed, without line breaks at the end.
+    /// @return What is wrong; nothing if it is `true`.
+    [[nodiscard]] std::optional<std::string> expressionMismatch(std::string_view expr,
+                                                                std::string_view printed)
+    {
+        constexpr auto Name = std::string_view { "endoTestOutput" };
+        auto modules = frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), {} };
+        auto program = program::compile("expect-expr.endo",
+                                        std::format("uses console\nlet {} = \"{}\"\nprintln ({})\n",
+                                                    Name,
+                                                    frontend::syntax::escapedText(rtrimNewlines(printed)),
+                                                    rewriteUnderscoreTokens(expr, Name)),
+                                        modules,
+                                        program::LibraryCompiler::instance());
+        if (!program)
+            return std::format("expect-expr `{}` has errors:{}", expr, linesOf(program.error().diagnostics));
+        auto const execution = execute(TestFile {}, Workspace {}, *std::move(program));
+        if (!execution)
+            return std::format("expect-expr `{}` cannot be run: {}", expr, execution.error());
+        auto const value = rtrimNewlines(execution->output);
+        if (value == "true")
+            return std::nullopt;
+        return std::format(
+            "expect-expr `{}` is `{}` for the output \"{}\"", expr, value, escapeForDisplay(printed));
+    }
+
+    /// Runs the program of a test.
+    [[nodiscard]] TestResult runProgram(TestFile const& test,
+                                        Workspace const& workspace,
+                                        program::Program program)
+    {
+        auto const warnings = warningsIn(program.warnings);
+        auto const execution = execute(test, workspace, std::move(program));
+        if (!execution)
+            return failed("Not run: " + execution.error());
+        if (auto stopped = stopOf(execution->ending))
             return failed(*std::move(stopped));
-        auto const [code, message] = program::exitOf(*ending, test.relativePath);
-        auto printed = output.content();
-        auto mismatch = mismatchOf(test, printed, code, errors.content() + message);
+
+        auto const [code, message] = program::exitOf(execution->ending, test.relativePath);
+        auto mismatch = mismatchOf(test, execution->output, code, execution->errors + message)
+                            .or_else([&] { return execution->variableMismatch; })
+                            .or_else([&] { return missingWarning(test, warnings); });
+        for (auto const& expr: test.expectExprs)
+            if (!mismatch)
+                mismatch = expressionMismatch(expr, execution->output);
         return { .outcome = mismatch ? TestOutcome::Fail : TestOutcome::Pass,
                  .failureMessage = std::move(mismatch).value_or(""),
-                 .actualOutput = std::move(printed),
+                 .notes = otherWarnings(test, warnings),
+                 .actualOutput = execution->output,
                  .actualExitCode = code };
+    }
+
+    /// Makes one program of several, as if each was typed behind the ones before it. A program has only one
+    /// line `uses`, so the effects of all go to the top.
+    [[nodiscard]] std::string joinSources(std::vector<std::string> const& sources)
+    {
+        constexpr auto Uses = std::string_view { "uses " };
+        auto effects = std::string {};
+        auto text = std::string {};
+        for (auto const& source: sources)
+            for (auto const part: source | std::views::split('\n'))
+            {
+                auto const line = std::string_view { part };
+                if (line.starts_with(Uses))
+                    effects.append(effects.empty() ? "" : ", ").append(line.substr(Uses.size()));
+                else
+                    text += line;
+                text += '\n';
+            }
+        return effects.empty() ? text : std::format("{}{}\n{}", Uses, effects, text);
+    }
+
+    /// Finds the source of a test, and writes its auxiliary files.
+    /// @return The source, or the file that cannot be read or written.
+    [[nodiscard]] std::expected<Source, std::string> prepareSource(TestFile const& test,
+                                                                   Workspace const& workspace)
+    {
+        auto const& files = core::platform::NativeFileSystem::instance();
+        for (auto const& [name, content]: test.auxiliaryFiles)
+        {
+            auto const path = workspace.work / name;
+            auto const written = files.createDirectories(path.parent_path()).and_then([&] {
+                return files.writeFile(path, content);
+            });
+            if (!written)
+                return std::unexpected { std::format("cannot write '{}': {}", name, written.error()) };
+        }
+        if (test.sourceFiles.empty())
+            return Source { .path = test.auxiliaryFiles.empty() ? test.path
+                                                                : workspace.work / test.path.filename(),
+                            .text = test.wholeSource };
+
+        auto sources = std::vector<std::string> {};
+        for (auto const& name: test.sourceFiles)
+        {
+            auto source = files.readFile(fs::path { ENDO_SOURCE_DIR } / name);
+            if (!source)
+                return std::unexpected { std::format("cannot read '{}': {}", name, source.error()) };
+            sources.push_back(*std::move(source));
+        }
+        sources.push_back(test.wholeSource);
+        return Source { .path = fs::path { ENDO_SOURCE_DIR } / test.sourceFiles.front(),
+                        .text = joinSources(sources) };
     }
 
     /// Checks, compiles and runs a test.
@@ -322,6 +524,8 @@ namespace
     {
         if (expectsErrors(test) && (!test.expectedOutput.empty() || test.expectedExitCode != 0))
             return failed("expect-error and expect/expect-exit are mutually exclusive");
+        if (test.mockSystem && *test.mockSystem != StructuredSystem)
+            return failed(std::format("There is no mock-system '{}'", *test.mockSystem));
 
         auto missing = std::vector<std::string> {};
         for (auto const& [name, isUsed]: MissingDirectives)
@@ -330,17 +534,22 @@ namespace
         if (!missing.empty())
             return skipped(std::move(missing));
 
-        auto const& files = core::platform::NativeFileSystem::instance();
-        auto source = files.readFile(test.path);
+        auto const workspace = Workspace {};
+        auto source = prepareSource(test, workspace);
         if (!source)
             return failed(source.error());
-        auto modules = frontend::FileModuleSource { files, {} };
-        auto program = program::compile(test.path, *source, modules, program::LibraryCompiler::instance());
+        auto searchPaths = std::vector<fs::path> {};
+        for (auto const& path: test.modulePaths)
+            searchPaths.emplace_back(path == StandardLibraryPath ? std::string { ENDO_STDLIB_DIR } : path);
+        auto modules = frontend::FileModuleSource { core::platform::NativeFileSystem::instance(),
+                                                    std::move(searchPaths) };
+        auto program =
+            program::compile(source->path, source->text, modules, program::LibraryCompiler::instance());
         if (!program)
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))
             return failed(std::string { ErrorNotFound });
-        return runProgram(test, *std::move(program));
+        return runProgram(test, workspace, *std::move(program));
     }
 
 } // namespace

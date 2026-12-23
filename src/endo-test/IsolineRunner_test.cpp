@@ -99,10 +99,9 @@ TEST_CASE("IsolineRunner.output_must_be_expected")
 
 TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
 {
-    auto const missing =
-        resultOf("# mode: check\n# mock-cwd: /x\n# mock-clipboard: osc52\n# unused-detection:\nprintln 1");
+    auto const missing = resultOf("# mode: check\n# mock-clipboard: osc52\n# unused-detection:\nprintln 1");
     CHECK(missing.outcome == TestOutcome::Skip);
-    CHECK(missing.skipReasons.size() == 3);
+    CHECK(missing.skipReasons.size() == 2);
 
     // Once the front end lowers commands, something else takes their place.
     auto const source = std::string { "let f () =\n    (& ls)\nignore (f ())" };
@@ -110,6 +109,86 @@ TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
     CHECK(skipped.outcome == TestOutcome::Skip);
     CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: commands" });
     CHECK(resultOf("# mode: check\n# expect-error: any\n" + source).outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.variables_and_programs_of_a_test")
+{
+    auto const passes = [](std::string const& text) {
+        auto const result = resultOf("# mode: check\n" + text);
+        CAPTURE(text, result.failureMessage);
+        CHECK(result.outcome == TestOutcome::Pass);
+    };
+    passes("# mock-env: A=x\n# mock-env: E=\n# expect: Some \"x\"\n# expect: Some \"\"\nprintln (env "
+           "\"A\")\nprintln (env \"E\")");
+    passes("# expect-env: B=2\nEnv.set \"B\" \"2\"");
+    passes("# mock-cwd: /x\n# expect: 1\nprintln 1");
+    // Nothing else is found, also if it is in PATH.
+    passes("# mock-which: git=/no/git\n# expect: Some \"/no/git\"\n# expect: None\nprintln (which "
+           "\"git\")\nprintln (which \"cat\")");
+    passes("# expect-expr: _ |> contains \"a_b\"\n# expect-expr: byte_length _ == 5\nprintln \"\\\"a_b$\"");
+
+    CHECK(resultOf("# mode: check\n# expect-env: B=2\nEnv.set \"B\" \"3\"").outcome == TestOutcome::Fail);
+    CHECK(resultOf("# mode: check\n# expect-expr: _ == \"x\"\nprintln \"y\"").outcome == TestOutcome::Fail);
+    CHECK(resultOf("# mode: check\n# expect-expr: _ + 1\nprintln \"y\"").outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.a_test_can_have_files_and_processes_of_its_own")
+{
+    auto const system = std::string { "# mode: check\n# mock-system: structured\n" };
+    auto const passes = [&](std::string const& text) {
+        auto const result = resultOf(system + text);
+        CAPTURE(text, result.failureMessage);
+        CHECK(result.outcome == TestOutcome::Pass);
+    };
+    passes("# expect: [\"docs\"; \"hello.txt\"; \"script.sh\"]\nprintln ((ls \".\")? |> map (_.name))");
+    passes("# expect: [\"/tmp/hello.txt\"]\nprintln ((ls \"*.txt\")? |> map (_.path))");
+    passes("# expect: [4096; 42; 256]\nprintln ((ls \"/tmp\")? |> map (_.size.bytes))");
+    passes("# expect: [\"rwxr-xr-x\"; \"rw-r--r--\"; \"rwxr-xr-x\"]\nprintln ((ls \".\")? |> map (fun f -> "
+           "formatMode f.mode))");
+    passes("# expect: [1700000000; 1700001000; 1700002000]\nprintln ((ls \".\")? |> map (_.mtime.epoch))");
+    passes("# expect: [1; 42; 100]\nprintln (ps () |> map (_.pid))");
+    // Nothing gets a signal, not even a real process with this number.
+    passes(
+        "# expect: Ok ()\n# expect: Error \"cannot send signal 15 to process 43: there is no such process\"\n"
+        "println (Process.kill 42)\nprintln (Process.kill 43)");
+    CHECK(resultOf("# mode: check\n# mock-system: other\nlet x = 1").outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.a_test_can_have_several_files")
+{
+    auto const module = std::string {
+        "# mode: check\n# expect: 9\n# aux-file: Tools/Math.endo\nlet square (x: bigint): bigint = "
+        "x * x\n# main-file:\nimport Tools.Math\n"
+    };
+    CHECK(resultOf(module + "println (Tools.Math.square 3)").outcome == TestOutcome::Pass);
+    // The places are those of the whole file.
+    auto const mistake = resultOf(module + "let x: str = 1");
+    CHECK(mistake.outcome == TestOutcome::Fail);
+    CHECK(mistake.failureMessage.contains("t.endo:7:14: "));
+
+    // As if the test were typed behind the file.
+    auto const file = std::string { "# source-file: tests-strict/completers/claude.endo\n" };
+    auto const joined = resultOf("# mode: check\n" + file
+                                 + "# expect-nonempty:\nuses console\nprintln (claude_complete [] \"-\")");
+    CAPTURE(joined.failureMessage);
+    CHECK(joined.outcome == TestOutcome::Pass);
+}
+
+TEST_CASE("IsolineRunner.warnings_are_compared_if_expected")
+{
+    auto const source = std::string {
+        "let f (b: bool) =\n    match b with\n    | _ -> 1\n    | true -> 2\nprintln (f true)"
+    };
+    auto const silent = resultOf("# mode: check\n# expect: 1\n" + source);
+    CHECK(silent.outcome == TestOutcome::Pass);
+    REQUIRE(silent.notes.size() == 1);
+    CHECK(silent.notes.front().contains("warning: this pattern is never reached"));
+
+    auto const expected = resultOf("# mode: check\n# expect: 1\n# expect-warning: never reached\n" + source);
+    CHECK(expected.outcome == TestOutcome::Pass);
+    CHECK(expected.notes.empty());
+    CHECK(resultOf("# mode: check\n# expect: 1\n# expect-warning: something else\n" + source).outcome
+          == TestOutcome::Fail);
 }
 
 TEST_CASE("TestReporter.skipped_tests_are_grouped_by_reason")
