@@ -353,25 +353,25 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     });
 
     // The state does not move, and outlives its store and with it the host functions.
-    state->hostSide->describeFailure = [records = &state->records](int32_t number, int32_t mark) {
+    state->hostSide->describeFailure = [known = &state->records](int32_t number, int32_t mark) {
         if (auto const check = describeRuntimeCheck(number, mark))
             return std::format("check failed during cleanup: {}\n", *check);
         // A check that does not exist becomes an error only if it ends the program: see endingOf().
-        auto const* const failed = findMark(*records, number, mark);
+        auto const* const failed = findMark(*known, number, mark);
         if (failed == nullptr)
             return std::string { "a check failed during cleanup\n" };
         return std::format("{}:{}:{}: check failed during cleanup: {}\n",
-                           records->at(static_cast<uint32_t>(number)).file,
+                           known->at(static_cast<uint32_t>(number)).file,
                            failed->range.line,
                            failed->range.column,
                            toString(failed->kind));
     };
     state->hostSide->findCommand =
-        [records = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
+        [known = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
         auto const position = static_cast<uint32_t>(command);
-        if (static_cast<uint32_t>(number) >= records->size())
+        if (static_cast<uint32_t>(number) >= known->size())
             return nullptr;
-        auto const& all = records->at(static_cast<uint32_t>(number)).commands;
+        auto const& all = known->at(static_cast<uint32_t>(number)).commands;
         return position < all.size() ? &all[position] : nullptr;
     };
     auto const services = HostServices {
