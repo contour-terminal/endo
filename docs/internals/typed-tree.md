@@ -507,9 +507,10 @@ file, the next stage reads empty input.
 
 ### Failure of a command
 
-If no stage has failed, `print` gives `Ok ()`, and `capture` gives what is described under [Captured
-output](#captured-output). Otherwise the result is the `Error` of the last failed stage in the order of the
-pipeline, whichever ended first. The messages below are examples; their wording is not fixed.
+If step 3, 4 or 5 fails, the table of the steps says what the result is. If all stages were started and none has
+failed, `print` gives `Ok ()`, and `capture` gives what is described under [Captured output](#captured-output).
+Otherwise the result is the `Error` of the last failed stage in the order of the pipeline, whichever ended first.
+The messages below are examples; their wording is not fixed.
 
 | What happens | `code` | Example of a `message` |
 |---|---|---|

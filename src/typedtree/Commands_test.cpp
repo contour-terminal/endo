@@ -70,7 +70,7 @@ Messages messagesIn(std::string_view text)
 }
 
 constexpr auto Program = std::string_view { "(program @1:1-1:2 (string \"a\" 3 @1:1-1:2))" };
-constexpr auto Variable = std::string_view { "(set \"A\" @1:1-1:2 (string \"a\" 3 @1:1-1:2))" };
+constexpr auto Variable = std::string_view { R"((set "A" @1:1-1:2 (string "a" 3 @1:1-1:2)))" };
 constexpr auto Input = std::string_view { "(input @1:1-1:2 (string \"a\" 3 @1:1-1:2))" };
 constexpr auto Number = std::string_view { "(int 1 0 @1:1-1:2)" };
 
@@ -256,12 +256,12 @@ std::vector<BrokenCommand> brokenCommands()
         {
             .rule = "a built-in command listed twice",
             .text = replaced(
-                statement(printing(Program)), "(command \"grep\")", "(command \"grep\") (command \"grep\")"),
+                statement(printing(Program)), R"((command "grep"))", R"((command "grep") (command "grep"))"),
             .message = "command 'grep' is listed twice in uses",
         },
         {
             .rule = "a built-in command listed before a type",
-            .text = around().onlyUses("(command \"a\") (opaque \"M\" \"T\" 0)"),
+            .text = around().onlyUses(R"((command "a") (opaque "M" "T" 0))"),
             .message = "'opaque' cannot stand after 'command'",
         },
         {
