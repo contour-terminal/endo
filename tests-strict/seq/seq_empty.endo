@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Empty seq
+# expect: []
+# expect:
+# mode: check
+
+uses console, diverge
+
+let s: seq<i64> = seq {}
+
+s |> Seq.toList |> println
