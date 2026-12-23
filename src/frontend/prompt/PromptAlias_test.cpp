@@ -89,6 +89,9 @@ TEST_CASE("PromptAlias: the words are one list", "[frontend][prompt][alias]")
              { .line = R"(ll "a b" 'c *.d')", .tree = R"((call ll (words (word "a b") (word "c *.d"))))" },
              { .line = "ll *.cpp", .tree = "(call ll (words (word (glob *) .cpp)))" },
              { .line = "ll {a,b}", .tree = "(call ll (words (word (braces {a,b}))))" },
+             { .line = "ll .", .tree = "(call ll (words .))" },
+             { .line = "ll ./x", .tree = "(call ll (words ./x))" },
+             { .line = "ll .git", .tree = "(call ll (words .git))" },
              { .line = "ll ~/src", .tree = "(call ll (words (word (home) /src)))" },
              { .line = "ll (1 + 2)", .tree = "(call ll (words (value (+ 1 2))))" },
              { .line = "ll ...([\"a\"])", .tree = "(call ll (words (splat (list \"a\"))))" },
@@ -104,12 +107,27 @@ TEST_CASE("PromptAlias: the words are one list", "[frontend][prompt][alias]")
         REQUIRE(command.starts_with(start));
         return "(call ll (words " + command.substr(start.size(), command.size() - start.size() - 2) + "))";
     };
-    for (auto const* const text:
-         { "$HOME", "\"$HOME/a\"", "$(date)", "a$(date)", "$(echo a b) c", "$?", "a//b" })
+    for (auto const* const text: { "$HOME",
+                                   "\"$HOME/a\"",
+                                   "$(date)",
+                                   "a$(date)",
+                                   "$(echo a b) c",
+                                   "$?",
+                                   "a//b",
+                                   ".*",
+                                   "?.txt",
+                                   "? a",
+                                   ".. b" })
     {
         CAPTURE(text);
         CHECK(prompt.read(std::string { "ll " } + text) == words(text));
     }
+}
+
+TEST_CASE("PromptAlias: a function in a module", "[frontend][prompt][alias]")
+{
+    auto const prompt = Prompt { "module Tools =\n    let ll ...args = & exa -l ...args\n" };
+    CHECK(prompt.read("Tools.ll .git").ends_with("(words .git))"));
 }
 
 TEST_CASE("PromptAlias: where the words end", "[frontend][prompt][alias]")
