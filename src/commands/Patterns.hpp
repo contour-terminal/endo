@@ -31,22 +31,23 @@ inline constexpr auto NativePathStyle =
 /// Finds the files that a pattern such as `src/*.c` matches.
 ///
 /// `*` matches any text, `?` one character, `[a-z]` one of a set and `[!a-z]` one outside of it; `^` is the
-/// same as `!`. None of them matches a separator, or a `.` at the start of a name. `**` as a whole part of
-/// the path matches any number of directories, without following symbolic links; at the end of the pattern,
-/// it matches everything below. `\` makes the next character ordinary, with PathStyle::Windows only in front
-/// of
-/// `*`, `?`, `[`, `]` and `\`. A `[` without a `]` in the same part is ordinary, and so is one of an empty
-/// set. An ordinary character that separates parts still does so.
+/// same as `!`, and a `]` that comes first belongs to the set. None of them matches a separator, or a `.` at
+/// the start of a name. `**` as a whole part of the path matches any number of directories, without following
+/// symbolic links; at the end of the pattern, it matches everything below. `\` makes the next character
+/// ordinary, with PathStyle::Windows only in front of `*`, `?`, `[`, `]` and `\`. A `[` that starts no set in
+/// the same part is ordinary. An ordinary character that separates parts still does so.
 /// @param pattern The pattern, in UTF-8.
 /// @param fileSystem Where to look.
 /// @param workingDirectory Where a relative pattern starts; an absolute path.
 /// @param style How @p pattern is written.
 /// @param stop Whether to end the search; must not be empty. Asked before each directory is read, and now and
 ///             then between the entries of a large one.
-/// @return The paths, at least one, written like the pattern and sorted by their bytes. One that starts with
-///         `-` gets a `./` in front. A name that is not UTF-8 is returned as it is, so the path is not UTF-8
-///         either. An error if nothing matches or a directory to search cannot be read; its message can have
-///         the name of the directory in it, which need not be UTF-8. Stopped if @p stop said so.
+/// @return The paths, at least one, sorted by their bytes, and each file once. They have the separators of
+/// the
+///         pattern, or `/` where it has none. One that starts with `-` gets a `./` in front. A name that is
+///         not UTF-8 is returned as it is, so the path is not UTF-8 either. An error if nothing matches, the
+///         pattern is not valid, or a directory to search cannot be read; its message can have the name of
+///         the directory in it, which need not be UTF-8. Stopped if @p stop said so.
 [[nodiscard]] std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> expand(
     std::string_view pattern,
     core::platform::FileSystem const& fileSystem,

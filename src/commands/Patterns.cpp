@@ -107,12 +107,6 @@ namespace
         return symbols;
     }
 
-    /// What stands between the parts of a path.
-    char separatorOf(PathStyle style)
-    {
-        return style == PathStyle::Windows ? '\\' : '/';
-    }
-
     /// Whether @p symbol separates parts. One with a `\` in front does so, too: no name can have it.
     bool isSeparator(Symbol const& symbol, PathStyle style)
     {
@@ -145,6 +139,15 @@ namespace
         return static_cast<std::size_t>(end - symbols.begin());
     }
 
+    /// Whether @p symbols start with a drive such as `C:`.
+    bool startWithDrive(Symbols symbols)
+    {
+        if (symbols.size() < 2 || symbols[1].character.number != ':')
+            return false;
+        auto const letter = symbols[0].character.number;
+        return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z');
+    }
+
     /// How many symbols at the start of a pattern are its root: `/`, or on Windows `C:\` or
     /// `\\server\share\`.
     std::size_t rootSize(Symbols symbols, PathStyle style)
@@ -152,11 +155,7 @@ namespace
         auto const separators = sizeOf(Section::Separators, symbols, style);
         if (style == PathStyle::Posix)
             return separators;
-        auto const isLetter = [](char32_t number) {
-            return (number >= 'a' && number <= 'z') || (number >= 'A' && number <= 'Z');
-        };
-        if (symbols.size() >= 2 && isLetter(symbols[0].character.number)
-            && symbols[1].character.number == ':')
+        if (startWithDrive(symbols))
             return 2 + sizeOf(Section::Separators, symbols.subspan(2), style);
         auto size = separators;
         if (separators == 2)
@@ -164,6 +163,23 @@ namespace
                  { Section::Name, Section::Separators, Section::Name, Section::Separators })
                 size += sizeOf(section, symbols.subspan(size), style);
         return size;
+    }
+
+    /// The text of a root, where repeated separators count as one, except for the two in front of a server.
+    std::string rootText(Symbols root, PathStyle style)
+    {
+        auto const isServer =
+            style == PathStyle::Windows && root.size() > 2 && sizeOf(Section::Separators, root, style) == 2;
+        auto text = isServer ? textOf(root.first(1)) : std::string {};
+        auto isRepeated = false;
+        for (auto const& symbol: root.subspan(isServer ? 1 : 0))
+        {
+            auto const isOne = isSeparator(symbol, style);
+            if (!isOne || !isRepeated)
+                text += symbol.character.bytes;
+            isRepeated = isOne;
+        }
+        return text;
     }
 
     /// The characters from one to another.
@@ -195,24 +211,20 @@ namespace
     {
         std::vector<Token> tokens;
         std::string text;           ///< What it matches, if it has no wildcards.
-        std::string separators;     ///< What stands behind it, empty at the end of the pattern.
+        std::string separator;      ///< What stands behind it, empty at the end of the pattern.
         bool hasWildcards = false;  ///< Whether it can match more than one name.
         bool isRecursive = false;   ///< Whether it is `**`.
         bool startsWithDot = false; ///< Whether it can match a name that starts with a `.`.
     };
 
     /// Reads a set of characters such as `[a-z]` at the start of @p symbols and takes it away from there.
-    /// Nothing if there is no set.
-    std::optional<Token> takeSet(Symbols& symbols)
+    /// @return The set, nothing if there is none, or what is wrong with it.
+    std::expected<std::optional<Token>, std::string> takeSet(Symbols& symbols)
     {
         if (!symbols.front().is('['))
             return std::nullopt;
-        auto const end = std::ranges::find_if(symbols, [](Symbol const& symbol) { return symbol.is(']'); });
-        if (end == symbols.end())
-            return std::nullopt;
-        auto const size = static_cast<std::size_t>(end - symbols.begin());
-        auto content = symbols.subspan(1, size - 1);
         auto result = Token {};
+        auto content = symbols.subspan(1);
         if (!content.empty() && (content.front().is('!') || content.front().is('^')))
         {
             result.isNegated = true;
@@ -220,30 +232,45 @@ namespace
         }
         if (content.empty())
             return std::nullopt;
+        // A `]` that comes first belongs to the set.
+        auto const end = std::ranges::find_if(
+            content.begin() + 1, content.end(), [](Symbol const& symbol) { return symbol.is(']'); });
+        if (end == content.end())
+            return std::nullopt;
+        auto const size = static_cast<std::size_t>(end - content.begin());
+        symbols = content.subspan(size + 1);
+        content = content.first(size);
         while (!content.empty())
         {
             auto const isRange = content.size() >= 3 && content[1].is('-');
             auto const used = std::size_t { isRange ? 3U : 1U };
-            result.ranges.push_back(Range { .first = content.front().character.number,
-                                            .last = content[used - 1].character.number });
+            auto const& first = content.front().character;
+            auto const& last = content[used - 1].character;
+            if (last.number < first.number)
+                return std::unexpected { std::format(
+                    "the range '{}-{}' is reversed", first.bytes, last.bytes) };
+            result.ranges.push_back(Range { .first = first.number, .last = last.number });
             content = content.subspan(used);
         }
-        symbols = symbols.subspan(size + 1);
         return result;
     }
 
-    /// Reads a part without its separators.
-    Part readPart(Symbols symbols)
+    /// Reads a part without its separator.
+    /// @return The part, or what is wrong with it.
+    std::expected<Part, std::string> readPart(Symbols symbols)
     {
         auto part = Part { .text = textOf(symbols) };
         part.startsWithDot = symbols.front().character.number == '.';
         part.isRecursive = symbols.size() == 2 && symbols[0].is('*') && symbols[1].is('*');
         while (!symbols.empty())
         {
-            if (auto set = takeSet(symbols))
+            auto set = takeSet(symbols);
+            if (!set)
+                return std::unexpected { std::move(set).error() };
+            if (*set)
             {
                 part.hasWildcards = true;
-                part.tokens.push_back(*std::move(set));
+                part.tokens.push_back(**std::move(set));
                 continue;
             }
             auto const& symbol = symbols.front();
@@ -258,6 +285,38 @@ namespace
             symbols = symbols.subspan(1);
         }
         return part;
+    }
+
+    /// A pattern, taken apart.
+    struct Pattern
+    {
+        std::string root; ///< Empty if it is relative.
+        std::vector<Part> parts;
+    };
+
+    /// @return The pattern, or what is wrong with it.
+    std::expected<Pattern, std::string> readPattern(Symbols symbols, PathStyle style)
+    {
+        auto const root = symbols.first(rootSize(symbols, style));
+        auto pattern = Pattern { .root = rootText(root, style) };
+        symbols = symbols.subspan(root.size());
+        while (!symbols.empty())
+        {
+            auto const name = symbols.first(sizeOf(Section::Name, symbols, style));
+            // It would replace everything in front of it.
+            if (style == PathStyle::Windows && startWithDrive(name))
+                return std::unexpected { std::format("the drive '{}' is not at the start",
+                                                     textOf(name.first(2))) };
+            auto part = readPart(name);
+            if (!part)
+                return std::unexpected { std::move(part).error() };
+            symbols = symbols.subspan(name.size());
+            auto const separators = symbols.first(sizeOf(Section::Separators, symbols, style));
+            part->separator = textOf(separators.first(std::min(separators.size(), std::size_t { 1 })));
+            symbols = symbols.subspan(separators.size());
+            pattern.parts.push_back(*std::move(part));
+        }
+        return pattern;
     }
 
     /// Whether a part with wildcards matches a name.
@@ -301,9 +360,10 @@ namespace
         return std::ranges::all_of(tokens | std::views::drop(token), &Token::isAnyText);
     }
 
-    /// The paths found so far: as the user gets them, and as the file system needs them. All of them are
-    /// there, and those that end with a separator are directories. In the order of the bytes.
-    using Places = std::map<std::string, std::filesystem::path>;
+    /// The paths found so far, each with the text the user gets for it. All of them are there, and those
+    /// whose text ends with a separator are directories. A file has a single path, but can have several
+    /// texts, as `a/a/b` and `a\a/b` for `**\a/**`.
+    using Places = std::map<std::filesystem::path, std::string>;
 
     /// Why a search has no result.
     using Failure = std::variant<CommandError, Stopped>;
@@ -319,13 +379,11 @@ namespace
       public:
         /// @param pattern The whole pattern, for messages.
         /// @param fileSystem Where to look; must outlive this object.
-        /// @param style How the pattern is written.
         /// @param stop Whether to end; must outlive this object.
         Search(std::string_view pattern,
                core::platform::FileSystem const& fileSystem,
-               PathStyle style,
                std::function<bool()> const& stop):
-            _pattern { pattern }, _fileSystem { fileSystem }, _style { style }, _stop { stop }
+            _pattern { pattern }, _fileSystem { fileSystem }, _stop { stop }
         {
         }
 
@@ -366,14 +424,14 @@ namespace
             {
                 if (isStoppedAt(index))
                     return std::unexpected { Stopped {} };
-                auto const& [text, path] = place;
+                auto const& [path, text] = place;
                 auto next = path / core::pathFromTrustedUtf8(part.text);
                 // A symbolic link that leads nowhere is there as well.
-                auto const isThere = part.separators.empty()
+                auto const isThere = part.separator.empty()
                                          ? _fileSystem.exists(next) || _fileSystem.isSymlink(next)
                                          : _fileSystem.isDirectory(next);
                 if (isThere)
-                    result.emplace(text + part.text + part.separators, std::move(next));
+                    result.emplace(std::move(next), text + part.text + part.separator);
             }
             return result;
         }
@@ -382,7 +440,7 @@ namespace
                                                                      Part const& part) const
         {
             auto result = Places {};
-            for (auto const& [text, path]: places)
+            for (auto const& [path, text]: places)
             {
                 auto const entries = read(path);
                 if (!entries)
@@ -392,8 +450,8 @@ namespace
                     if (isStoppedAt(index))
                         return std::unexpected { Stopped {} };
                     auto const name = core::pathToUtf8(entry.path.filename());
-                    if (matches(part, name) && (part.separators.empty() || entry.isDirectory))
-                        result.emplace(text + name + part.separators, entry.path);
+                    if (matches(part, name) && (part.separator.empty() || entry.isDirectory))
+                        result.emplace(entry.path, text + name + part.separator);
                 }
             }
             return result;
@@ -402,14 +460,14 @@ namespace
         [[nodiscard]] std::expected<Places, Failure> followRecursive(Places const& places,
                                                                      Part const& part) const
         {
-            auto const isLast = part.separators.empty();
-            auto const separators = isLast ? std::string(1, separatorOf(_style)) : part.separators;
+            auto const isLast = part.separator.empty();
+            auto const separator = isLast ? std::string { "/" } : part.separator;
             auto directories = places;
             auto contents = Places {};
             auto unread = std::vector<Places::value_type> { places.begin(), places.end() };
             while (!unread.empty())
             {
-                auto const [text, path] = std::move(unread.back());
+                auto const [path, text] = std::move(unread.back());
                 unread.pop_back();
                 auto const entries = read(path);
                 if (!entries)
@@ -422,11 +480,11 @@ namespace
                     if (name.starts_with('.'))
                         continue;
                     if (isLast)
-                        contents.emplace(text + name, entry.path);
+                        contents.emplace(entry.path, text + name);
                     if (!entry.isDirectory || entry.isSymlink)
                         continue;
                     auto const [added, isNew] =
-                        directories.emplace(std::format("{}{}{}", text, name, separators), entry.path);
+                        directories.emplace(entry.path, std::format("{}{}{}", text, name, separator));
                     if (isNew)
                         unread.emplace_back(*added);
                 }
@@ -436,7 +494,6 @@ namespace
 
         std::string_view _pattern;
         core::platform::FileSystem const& _fileSystem;
-        PathStyle _style = NativePathStyle;
         std::function<bool()> const& _stop;
     };
 
@@ -463,41 +520,43 @@ std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> exp
     PathStyle style,
     std::function<bool()> const& stop)
 {
-    auto const allSymbols = readSymbols(pattern, style);
-    auto symbols = Symbols { allSymbols };
-    auto const root = textOf(symbols.first(rootSize(symbols, style)));
-    symbols = symbols.subspan(rootSize(symbols, style));
+    auto const symbols = readSymbols(pattern, style);
+    auto const nothing = [&] {
+        return std::unexpected { CommandError { .message = noMatch(pattern, symbols, style) } };
+    };
+    // No name has this character, but the system would take it for the end of the path.
+    if (pattern.contains('\0'))
+        return nothing();
+    auto const parsed = readPattern(symbols, style);
+    if (!parsed)
+        return std::unexpected { CommandError {
+            .message = std::format("'{}' is not a valid pattern: {}", pattern, parsed.error()) } };
 
-    auto const search = Search { pattern, fileSystem, style, stop };
+    auto const search = Search { pattern, fileSystem, stop };
     auto places = Places {};
     // With an absolute path on the right, `/` returns only that.
-    auto const start = workingDirectory / core::pathFromTrustedUtf8(root);
-    if (root.empty() || fileSystem.isDirectory(start))
-        places.emplace(root, start);
-    while (!symbols.empty())
+    auto const start = workingDirectory / core::pathFromTrustedUtf8(parsed->root);
+    if (parsed->root.empty() || fileSystem.isDirectory(start))
+        places.emplace(start, parsed->root);
+    for (auto const& part: parsed->parts)
     {
-        auto const size = sizeOf(Section::Name, symbols, style);
-        auto part = readPart(symbols.first(size));
-        symbols = symbols.subspan(size);
-        auto const separators = symbols.first(sizeOf(Section::Separators, symbols, style));
-        part.separators = textOf(separators);
-        symbols = symbols.subspan(separators.size());
-
         auto next = search.follow(places, part);
         if (!next)
             return std::unexpected { std::move(next).error() };
         places = *std::move(next);
     }
 
+    auto paths = places | std::views::values | std::ranges::to<std::vector>();
     // What an empty pattern leaves, and `**/` for the working directory itself.
-    places.erase("");
-    if (places.empty())
-        return std::unexpected { CommandError { .message = noMatch(pattern, allSymbols, style) } };
-    return places | std::views::keys | std::views::transform([](std::string const& path) {
-               // Otherwise the file would look like an option.
-               return path.starts_with('-') ? std::format("./{}", path) : path;
-           })
-           | std::ranges::to<std::vector>();
+    std::erase(paths, "");
+    if (paths.empty())
+        return nothing();
+    std::ranges::sort(paths);
+    // Otherwise the file would look like an option.
+    for (auto& path: paths)
+        if (path.starts_with('-'))
+            path.insert(0, "./");
+    return paths;
 }
 
 std::string quote(std::string_view text)

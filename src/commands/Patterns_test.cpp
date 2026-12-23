@@ -68,16 +68,28 @@ TEST_CASE("Patterns.expand")
              // Hidden names.
              Row { .pattern = "*", .files = { ".a", "a" }, .expected = { "a" } },
              Row { .pattern = "[.]a", .files = { ".a" }, .expected = {} },
+             Row { .pattern = "?a", .files = { ".a" }, .expected = {} },
+             Row { .pattern = "[!x]a", .files = { ".a" }, .expected = {} },
+             Row { .pattern = "**", .files = { "a/.b/c", "a/d" }, .expected = { "a", "a/d" } },
              Row { .pattern = ".*", .files = { ".a", "a" }, .expected = { ".a" } },
              Row { .pattern = "**/x",
                    .files = { "x", "a/x", "a/b/x", ".c/x" },
                    .expected = { "a/b/x", "a/x", "x" } },
              Row { .pattern = "a/**", .files = { "a/x", "a/b/y" }, .expected = { "a/b", "a/b/y", "a/x" } },
+             Row { .pattern = "/w/**/x", .files = { "a/x" }, .expected = { "/w/a/x" } },
+             // Each file once.
+             Row { .pattern = "**//**/x", .files = { "a/b/x" }, .expected = { "a/b/x" } },
+             Row { .pattern = "**/**",
+                   .files = { "a/b" },
+                   .expected = { "a", "a/b" },
+                   .style = PathStyle::Windows },
              // Ordinary characters.
              Row { .pattern = R"(\**)", .files = { "*a", "ba" }, .expected = { "*a" } },
-             Row { .pattern = R"([\]a])", .files = { "]", "a", "\\" }, .expected = { "]", "a" } },
+             Row { .pattern = R"([\]a])", .files = { "]", "a", "b" }, .expected = { "]", "a" } },
              Row { .pattern = "[a*", .files = { "[ab", "a" }, .expected = { "[ab" } },
              Row { .pattern = R"(\a\b*)", .files = { "abc" }, .expected = { "abc" } },
+             Row { .pattern = "[]a]", .files = { "]", "a", "b" }, .expected = { "]", "a" } },
+             Row { .pattern = "[a-]", .files = { "a", "-", "b" }, .expected = { "./-", "a" } },
              // The order, and names that look like an option.
              Row { .pattern = "*",
                    .files = { "b", "\u00E4", "B", "-a" },
@@ -115,6 +127,31 @@ TEST_CASE("Patterns.expand.no_match_on_windows")
     CHECK(std::get<CommandError>(result.error()).message.contains("use '/' between directories"));
 }
 
+TEST_CASE("Patterns.expand.not_valid")
+{
+    struct Row
+    {
+        std::string_view pattern;
+        std::string_view expected;
+        PathStyle style = PathStyle::Posix;
+    };
+
+    for (auto const& [pattern, expected, style]: {
+             Row { .pattern = "[!9-0]*",
+                   .expected = "'[!9-0]*' is not a valid pattern: the range '9-0' is reversed" },
+             Row { .pattern = "a/D:/*",
+                   .expected = "'a/D:/*' is not a valid pattern: the drive 'D:' is not at the start",
+                   .style = PathStyle::Windows },
+         })
+    {
+        INFO(pattern);
+        auto const result = expand(pattern, fileSystemWith({ "a/x" }), WorkingDirectory, style, goOn);
+        REQUIRE_FALSE(result);
+        CHECK(std::get<CommandError>(result.error()).code == 1);
+        CHECK(std::get<CommandError>(result.error()).message == expected);
+    }
+}
+
 TEST_CASE("Patterns.expand.stop")
 {
     // The second question is the one before the directory `a`.
@@ -133,6 +170,8 @@ TEST_CASE("Patterns.expand.name_not_utf8")
     if (NativePathStyle == PathStyle::Windows)
         SKIP("names are UTF-16 there");
     CHECK(expand("a?", fileSystemWith({ "a\xFF" }), WorkingDirectory, NativePathStyle, goOn).value()
+          == Paths { "a\xFF" });
+    CHECK(expand(quote("a\xFF"), fileSystemWith({ "a\xFF" }), WorkingDirectory, NativePathStyle, goOn).value()
           == Paths { "a\xFF" });
 }
 
@@ -155,6 +194,9 @@ TEST_CASE("Patterns.expand.symbolic_links")
         SKIP("symbolic links are not allowed");
     auto const& fileSystem = NativeFileSystem::instance();
     CHECK(expand("**/b", fileSystem, directory.path(), PathStyle::Posix, goOn).value() == Paths { "a/b" });
+    std::filesystem::create_symlink(directory.path() / "nowhere", directory.path() / "broken");
+    CHECK(expand("broken", fileSystem, directory.path(), PathStyle::Posix, goOn).value()
+          == Paths { "broken" });
     CHECK(expand("a/b/*/b", fileSystem, directory.path(), PathStyle::Posix, goOn).value()
           == Paths { "a/b/up/b" });
 }
@@ -177,4 +219,30 @@ TEST_CASE("Patterns.expand.unreadable_directory")
 TEST_CASE("Patterns.quote")
 {
     CHECK(quote(R"(a*?[]\-/)") == R"(a\*\?\[\]\\-/)");
+}
+
+TEST_CASE("Patterns.expand.quoted")
+{
+    if (NativePathStyle == PathStyle::Windows)
+        SKIP("there are no such names");
+    auto const directory = core::testing::ScopedTempDir { "endo-patterns" };
+    auto const& fileSystem = NativeFileSystem::instance();
+    for (auto const* const name: { "a\nb", "a\\b", "[a]", "*" })
+    {
+        INFO(name);
+        REQUIRE(fileSystem.writeFile(directory.path() / name, ""));
+        CHECK(expand(quote(name), fileSystem, directory.path(), NativePathStyle, goOn).value()
+              == Paths { name });
+    }
+}
+
+TEST_CASE("Patterns.expand.code_point_0")
+{
+    using namespace std::string_view_literals;
+    auto const directory = core::testing::ScopedTempDir { "endo-patterns" };
+    auto const& fileSystem = NativeFileSystem::instance();
+    REQUIRE(fileSystem.writeFile(directory.path() / "keep", ""));
+    auto const result = expand(quote("keep\0z"sv), fileSystem, directory.path(), NativePathStyle, goOn);
+    REQUIRE_FALSE(result);
+    CHECK(std::get<CommandError>(result.error()).message == "no file matches 'keep\0z'"sv);
 }
