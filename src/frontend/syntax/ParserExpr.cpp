@@ -476,7 +476,7 @@ bool Parser::startsArgument()
 {
     auto const& token = peek();
     if (isBoundary(token) || token.word == Word::Let || isSubtraction(token)
-        || findPrimaryRule(token) == nullptr)
+        || (findPrimaryRule(token) == nullptr && !isForeignValue(token)))
         return false;
     if (canEndCondition(token) && hasOperandBehind())
         _clause = token.serial;

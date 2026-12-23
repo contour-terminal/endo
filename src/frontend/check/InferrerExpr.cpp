@@ -476,10 +476,19 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Call const& node, TermId 
         auto const step = stepOf(type);
         if (!step)
         {
-            tooManyArguments(node, index, type);
+            auto const given =
+                node.arguments
+                | std::views::transform([this](auto const& argument) { return infer(*argument); })
+                | std::ranges::to<std::vector>();
+            auto const isNested = index == 1 && !fixedArguments;
+            tooManyArguments(node,
+                             index,
+                             type,
+                             isNested ? nestedCallHint(node, parameters.front(), given.front())
+                                      : std::string {});
             _unifier.giveUp(callee);
-            for (auto const& argument: node.arguments)
-                _unifier.giveUp(infer(*argument));
+            for (auto const argument: given)
+                _unifier.giveUp(argument);
             giveUp(expr, expected);
             return;
         }
@@ -546,12 +555,23 @@ void Inferrer::checkArguments(std::span<syntax::ExprPtr const> arguments, std::s
         give(*each.argument, each.parameter, each.type);
 }
 
-void Inferrer::tooManyArguments(syntax::Call const& call, std::size_t taken, TermId type)
+std::string Inferrer::nestedCallHint(syntax::Call const& call, TermId parameter, TermId argument)
+{
+    if (_unifier.kind(argument) != TermKind::Function || _unifier.kind(parameter) == TermKind::Function)
+        return {};
+    auto inner = std::string {};
+    for (auto const& each: call.arguments)
+        inner += std::format("{}{}", inner.empty() ? "" : " ", shortCode(*each));
+    return std::format("write {} ({})", shortCode(*call.callee), inner);
+}
+
+void Inferrer::tooManyArguments(syntax::Call const& call, std::size_t taken, TermId type, std::string hint)
 {
     if (taken > 0)
     {
         _errors.report(call.arguments[taken]->range,
-                       std::format("this argument is too much: the function takes {}", taken));
+                       std::format("this argument is too much: the function takes {}", taken),
+                       std::move(hint));
         return;
     }
     auto write = TermWriter { _unifier };

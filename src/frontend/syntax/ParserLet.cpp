@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -293,6 +294,15 @@ std::vector<Parameter> Parser::parseParameters()
     while ((peek().isName() || std::ranges::contains(ParameterStarts, peek().kind)) && !isBoundary(peek())
            && !startsClauseBehindParameters())
         parameters.push_back(parseParameter());
+    auto const rest = std::ranges::find(parameters, ParameterKind::Variadic, &Parameter::kind);
+    if (rest != parameters.end() && std::next(rest) != parameters.end())
+    {
+        fail(rest->range,
+             "a parameter with '...' takes all arguments that are left, so it has to be the last one",
+             "move it behind the others");
+        // A call then has all arguments, and no error of its own.
+        parameters.erase(std::next(rest), parameters.end());
+    }
     return parameters;
 }
 

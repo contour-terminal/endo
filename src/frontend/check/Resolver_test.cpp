@@ -996,6 +996,15 @@ TEST_CASE("Resolver: a module with an error gives no further errors", "[frontend
                Equals("2:17 the module 'Text' has no 'trm' -> did you mean 'trim'?\n"));
 }
 
+TEST_CASE("Resolver: only a script has a 'uses' line", "[frontend][resolver]")
+{
+    constexpr auto Source = "uses console\n\nlet f x = x";
+    CHECK_THAT(errorsIn(Source), Equals(""));
+    CHECK_THAT(
+        testing::messages(resolved(Source, {}, typedtree::FileKind::Module).diagnostics),
+        Equals("1:1 a module has no 'uses' line -> delete it; each function states its own effects\n"));
+}
+
 TEST_CASE("Resolver: hints for names from other languages", "[frontend][resolver]")
 {
     auto const sample = GENERATE(values<Sample>({

@@ -636,6 +636,7 @@ class Parser
     [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument();
+    [[nodiscard]] static bool isForeignValue(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool canEndCondition(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool isSign(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool canStartOperand(SyntaxToken const& token) const noexcept;

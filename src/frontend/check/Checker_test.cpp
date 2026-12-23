@@ -414,6 +414,38 @@ TEST_CASE("Checker: errors in a module cause no others")
     CHECK(std::ranges::none_of(results, [](auto const& result) { return (result.tree != nullptr); }));
 }
 
+TEST_CASE("Checker: one mistake is one error, whoever finds it")
+{
+    /// A source, and the message about its only mistake.
+    struct Mistake
+    {
+        std::string_view source;
+        std::string_view message;
+    };
+
+    auto const [source, message] = GENERATE(values<Mistake>({
+        { "let f (s: string): i64 = 1\nprintln (f \"a\")", "unknown type 'string'" },
+        { "println $1", "'$1' is not available in files" },
+        { "println $?", "'$?' is only available at the prompt" },
+        { "println `date`", "backticks are not available in files" },
+        { "println $HOME", "'$HOME' is not available in files" },
+        { "let x = toText `date`\nprintln x", "backticks are not available in files" },
+        { "if & echo a then println \"x\"", "a command in the head of" },
+        { "while & echo a do\n    println \"x\"", "a command in the head of" },
+        { "match & echo a with\n| Ok _ -> println \"x\"", "a command in the head of" },
+        { "let f ...rest x = x\nprintln (f 1)", "it has to be the last one" },
+        { "let x = -2 ** 2\nprintln x", "has two meanings" },
+        { "let xs = [1, 2; 3]\nprintln xs", "not by both" },
+        { "let use = 3", "found 'use'" },
+    }));
+    CAPTURE(source);
+    auto const results = resultOf(std::string { source } + '\n');
+    for (auto const& diagnostic: results.diagnostics)
+        UNSCOPED_INFO(diagnostic.range.line << ": " << diagnostic.message);
+    REQUIRE(results.diagnostics.size() == 1);
+    CHECK(results.diagnostics.front().message.contains(message));
+}
+
 TEST_CASE("Checker: a warning does not prevent the tree")
 {
     auto const result =

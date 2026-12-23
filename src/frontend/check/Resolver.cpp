@@ -112,6 +112,10 @@ namespace
 
         void run()
         {
+            if (auto const& uses = _result.file.uses; uses && _result.kind == typedtree::FileKind::Module)
+                _diagnostics.error(uses->range,
+                                   "a module has no 'uses' line",
+                                   "delete it; each function states its own effects");
             addLaterModules(_result.file.statements, _lookup.current());
             _locals.enter();
             visitAll(_result.file.statements);
