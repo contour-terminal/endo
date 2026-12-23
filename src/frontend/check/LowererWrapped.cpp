@@ -129,7 +129,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::TryWith const& node, Pos
         // An option or result is what is tried, not what the `try` gives.
         return isWrapped(_tree.expr(value).type) ? valueOrExit(value, node.body->range) : value;
     });
-    auto arms = armsOf(node.arms, *node.body, position);
+    auto arms = armsOf(node.arms, *node.body, ArmsOf::Try, position);
     return add(typedtree::TryWithExpr { .number = target, .catches = handled, .arms = std::move(arms) },
                typeOf(expr),
                expr.range,

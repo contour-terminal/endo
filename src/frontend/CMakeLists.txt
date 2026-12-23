@@ -67,6 +67,7 @@ add_library(endo-frontend STATIC
     check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
+    check/LowererHandles.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
     check/LowererProperty.cpp
@@ -210,6 +211,7 @@ if(ENDO_TESTING)
         check/LoweringData_test.cpp
         check/LoweringClauses_test.cpp
         check/LoweringExit_test.cpp
+        check/LoweringHandles_test.cpp
         check/LoweringLibrary_test.cpp
         check/LoweringOrder_test.cpp
         check/LoweringProperty_test.cpp

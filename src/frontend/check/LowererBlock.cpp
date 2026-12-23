@@ -116,10 +116,12 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
                      statements->statements, nullptr, expr.range, typeOf(expr), position, std::move(cleanup));
 }
 
-std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern,
+std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Arm const& arm,
                                                         syntax::Expr const& subject,
-                                                        syntax::Expr const& body)
+                                                        ArmPlace place)
 {
+    auto const& pattern = *arm.pattern;
+    auto const& body = *arm.body;
     auto found = Closables {};
     addClosables(pattern, subject, found);
     // The copies of a generic function have the same patterns.
@@ -151,6 +153,8 @@ std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& p
         return all;
     });
     reportClosed(body, closed);
+    if (!found.mixed)
+        warnOfArm(arm, found, place);
     // The tree wants the order in which it binds them; there, `as` comes first.
     std::ranges::sort(found.cleanup, {}, &typedtree::LocalCleanup::local);
     return std::move(found.cleanup);
@@ -206,13 +210,26 @@ void Lowerer::addClosables(syntax::Pattern const& pattern, syntax::Expr const& s
         }
         auto const* const named = std::get_if<syntax::AsPattern>(&pattern.node);
         if (named != nullptr)
+        {
             found.around.push_back(std::get<LocalRef>(*targetOf(named->name->id)).local);
+            addClosables(*named->pattern, subject, found);
+            found.around.pop_back();
+            return;
+        }
+        if (isName || std::holds_alternative<syntax::WildcardPattern>(pattern.node))
+        {
+            auto names = ClosedNames {};
+            for (auto const holder: found.around)
+                names.emplace(holder, std::string {});
+            if (isName)
+                names.emplace(std::get<LocalRef>(*targetOf(pattern.id)).local, std::string {});
+            found.unnamed.push_back({ .pattern = &pattern, .subject = &subject, .names = std::move(names) });
+            return;
+        }
         syntax::forEachChild(pattern, [&](auto const& child) {
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
                 addClosables(child, subject, found);
         });
-        if (named != nullptr)
-            found.around.pop_back();
         return;
     }
     // All names in it are names of this one value. Another alternative may have listed one of them.
@@ -239,6 +256,8 @@ void Lowerer::addClosables(syntax::Pattern const& pattern, syntax::Expr const& s
         found.cleanup.push_back({ .local = locals.front(), .close = *close });
     if (owner == nullptr)
         found.values.push_back({ .locals = std::move(locals), .names = std::move(names) });
+    else
+        found.kept.push_back({ .pattern = &pattern, .subject = &subject, .names = std::move(names) });
 }
 
 syntax::Expr const& Lowerer::rootOf(syntax::Expr const& kept) const
@@ -269,9 +288,10 @@ std::string_view Lowerer::rootName(syntax::Expr const& kept) const
     return name == nullptr ? std::string_view { "_" } : std::string_view { name->name };
 }
 
-bool Lowerer::canHoldClosable(TypeId type)
+bool Lowerer::canHoldClosable(TypeId type, Variables variables)
 {
-    if (auto const known = _canHoldClosable.find(type); known != _canHoldClosable.end())
+    auto const key = std::pair { type, variables };
+    if (auto const known = _canHoldClosable.find(key); known != _canHoldClosable.end())
         return known->second;
 
     // Where a type was found. The variables of a declaration stand for the arguments, which are looked at
@@ -283,7 +303,8 @@ bool Lowerer::canHoldClosable(TypeId type)
     };
     auto const search = [&] {
         auto seen = std::set<std::pair<TypeId, Place>> {};
-        auto left = std::vector { std::pair { type, Place::Use } };
+        auto left = std::vector { std::pair {
+            type, variables == Variables::CanBeAnything ? Place::Use : Place::Declaration } };
         while (!left.empty())
         {
             auto const [next, place] = left.back();
@@ -315,7 +336,7 @@ bool Lowerer::canHoldClosable(TypeId type)
         }
         return false;
     };
-    return _canHoldClosable.emplace(type, search()).first->second;
+    return _canHoldClosable.emplace(key, search()).first->second;
 }
 
 syntax::Expr const* Lowerer::ownerOf(syntax::Expr const& expr)
