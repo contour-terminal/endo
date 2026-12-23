@@ -98,6 +98,15 @@ std::expected<Number, CompileError> requireNumber(Lowering& lowering, TypeId typ
     });
 }
 
+std::expected<Number, CompileError> requireInteger(Lowering& lowering, TypeId type)
+{
+    return requireNumber(lowering, type).transform([](Number const& number) {
+        if (!number.isInteger())
+            throw BuilderMisuse { "an operation on integers has another type" };
+        return number;
+    });
+}
+
 void pushInteger(FunctionBuilder& code, Number const& number, int64_t value)
 {
     if (number.isSmall())

@@ -54,7 +54,7 @@ struct Number
 {
     std::string_view name; ///< Its name.
     Machine machine;       ///< What computes it.
-    uint8_t bits;          ///< How many bits it has.
+    uint8_t bits;          ///< How many bits it has; 0 for `bool`.
     int64_t least;         ///< The smallest value of an integer type.
     uint64_t most;         ///< The largest value of an integer type.
 
@@ -69,6 +69,9 @@ struct Number
     {
         return machine == Machine::SmallSigned || machine == Machine::SmallUnsigned;
     }
+
+    /// @return Whether it is an integer, which `bool` is not.
+    [[nodiscard]] bool isInteger() const { return !isFloat() && bits != 0; }
 
     /// @return Whether it is a signed integer.
     [[nodiscard]] bool isSigned() const { return machine == Machine::SmallSigned || machine == Machine::I64; }
@@ -85,6 +88,12 @@ struct Number
 /// @param type The type of its operands.
 /// @return The type; or the error that it is not supported yet.
 [[nodiscard]] std::expected<Number, CompileError> requireNumber(Lowering& lowering, typedtree::TypeId type);
+
+/// The integer type of an operation of the tree.
+/// @param lowering The function under construction.
+/// @param type The type of its operands.
+/// @return The type; or the error that it is not supported yet.
+[[nodiscard]] std::expected<Number, CompileError> requireInteger(Lowering& lowering, typedtree::TypeId type);
 
 /// Pushes an integer.
 /// @param code The function under construction.

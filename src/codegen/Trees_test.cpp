@@ -1872,6 +1872,14 @@ TEST_CASE("Trees.defects_become_errors")
         CHECK(refusal(program).message
               == "this is a defect of the compiler: an operation on numbers has another type");
     }
+    SECTION("a built-in for integers with a number type that is none")
+    {
+        auto const type = GENERATE(Bool, F32, F64);
+        program.print(program.shift(
+            "shiftRight", program.literal(type, type == Bool ? "true" : "1"), program.integer()));
+        CHECK(refusal(program).message
+              == "this is a defect of the compiler: an operation on integers has another type");
+    }
 }
 
 TEST_CASE("Trees.module_name")

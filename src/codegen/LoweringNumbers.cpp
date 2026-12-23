@@ -469,7 +469,7 @@ namespace
     template <std::optional<Opcode> MachineInfo::* Shift>
     Lowered lowerShift(Lowering& lowering, Expr const& expr)
     {
-        return requireNumber(lowering, expr.type).and_then([&](Number const& number) {
+        return requireInteger(lowering, expr.type).and_then([&](Number const& number) {
             return lowering.lowerAll(expr.children).transform([&] {
                 auto& code = lowering.code();
                 auto const amount = code.temporary(wasm::I64);
