@@ -41,6 +41,13 @@ struct ResolvedBinding
     std::optional<uint32_t> fixedArguments;
 };
 
+/// A name that is defined and that nothing uses.
+struct UnusedName
+{
+    std::string name;
+    SourceRange range; ///< Where it is defined.
+};
+
 /// A file with what its names refer to.
 struct ResolvedFile
 {
@@ -62,6 +69,10 @@ struct ResolvedFile
     std::vector<ResolvedBinding> bindings; ///< Its functions and values, in the order of their definitions.
     uint32_t mainLocalCount =
         0; ///< The number of locals outside of functions, see ResolvedBinding::localCount.
+    /// What a `let` in a block defines, the private definitions, and the values of a script, if nothing uses
+    /// them. Those of `let use` and `let export` have an effect of their own, and a name that begins with `_`
+    /// is meant to be unused.
+    std::vector<UnusedName> unused;
 };
 
 /// Finds out what each name in a file refers to, and reports those that refer to nothing.

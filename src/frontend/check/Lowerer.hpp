@@ -18,6 +18,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ClauseFinder.hpp>
+#include <frontend/check/ClosedResults.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
@@ -140,6 +141,8 @@ class Lowerer
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
         Replacement replacement;   ///< That of the current copy.
+        /// The locals of the source whose value an arm gives on without closing it. It is still new.
+        std::set<LocalId> givenOn;
     };
 
     // }}}
@@ -248,10 +251,32 @@ class Lowerer
     [[nodiscard]] ExprId closing(syntax::Expr const& expr,
                                  std::vector<typedtree::LocalCleanup> cleanup,
                                  Position position);
+    /// What has arms.
+    enum class ArmsOf : uint8_t
+    {
+        Match,
+        Try,
+    };
+
+    /// Which arm it is, as far as it matters for what is not closed.
+    enum class ArmPlace : uint8_t
+    {
+        First, ///< The first one of a `match`. It can get any value.
+        Later, ///< Another one. The arms in front of it may have taken all that must be closed.
+        Try,   ///< One of a `try`. It gets only what went wrong.
+    };
+
+    /// What happens to the new values of an arm behind its body.
+    struct ArmEnd
+    {
+        std::vector<typedtree::LocalCleanup> cleanup; ///< How to close them, each once.
+        std::set<LocalId> givenOn;                    ///< See Body::givenOn; for when the body is lowered.
+    };
+
+    /// Finds out what an arm closes, and reports what is wrong with that. A value that it only gives on is
+    /// not closed; if that is possible, but not sure, it is an error.
     /// @param subject What the pattern takes apart.
-    /// @return How to close the new values that the names of the pattern stand for, each value once.
-    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern,
-                                                                 syntax::Expr const& subject);
+    [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
 
     /// What is known about the values in a pattern that must be closed.
     struct Closables
@@ -268,31 +293,64 @@ class Lowerer
         };
 
         std::optional<Mixed> mixed; ///< The first such name.
+
+        /// A new value that must be closed, as one alternative takes it.
+        struct Value
+        {
+            std::vector<LocalId> locals; ///< Its names in the tree.
+            /// The locals of the source that have it, also inside of something else, as r in `(Ok h) as r`.
+            ClosedNames names;
+        };
+
+        std::vector<Value> values;
+
+        /// A part of the pattern that takes a value which nothing closes, if there is one.
+        struct Open
+        {
+            syntax::Pattern const* pattern = nullptr;
+            syntax::Expr const* subject = nullptr; ///< What it takes apart.
+            ClosedNames names;                     ///< See Value::names.
+        };
+
+        std::vector<Open> kept;    ///< The names of values that belong to something else, as far as is known.
+        std::vector<Open> unnamed; ///< Each `_`, and each name for something that only holds such values.
+        std::vector<LocalId> around; ///< The names of what is around the current part of the pattern.
     };
 
+    /// @return A value of a pattern, as its arm can use it.
+    [[nodiscard]] ArmValue armValueOf(Closables const& found, Closables::Value const& value);
+    /// Reports what an arm gives out although it closes it.
+    /// @param closed What the arm closes.
+    /// @param canLeave Whether a path that gives the value on can be left early.
+    /// @param close The function that closes it.
+    void reportClosed(syntax::Expr const& body,
+                      ClosedNames const& closed,
+                      bool canLeave,
+                      typedtree::Target const& close);
     /// Adds the values in a pattern that must be closed.
     void addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found);
+
+    /// What a type variable says about a value.
+    enum class Variables : uint8_t
+    {
+        CanBeAnything,
+        ComeFromOutside, ///< The value was given to the function whose type it is.
+    };
+
     /// @param type A type whose declarations are in the tree.
     /// @return Whether a value of it can have one in it that must be closed, and that a pattern can take out.
-    ///         Nothing is known about a type variable, so it counts; a function does not.
-    [[nodiscard]] bool canHoldClosable(TypeId type);
+    /// That
+    ///         does not hold for a function.
+    [[nodiscard]] bool canHoldClosable(TypeId type, Variables variables = Variables::CanBeAnything);
     /// @return The name, or the field or element of one, that the value of an expression or a part of it
     ///         belongs to, and that outlives the arms of a `match` on it; null if the value is new.
     [[nodiscard]] syntax::Expr const* ownerOf(syntax::Expr const& expr);
-    /// @return What a call gives to a function, also behind a dot, in a pipe, or in a function that has some
-    /// of
-    ///         its arguments already.
-    [[nodiscard]] std::vector<syntax::Expr const*> givenIn(syntax::Expr const& call) const;
     /// @param kept An expression for which isKept() is true.
     /// @return The name in it that has the value; `_` is one too.
     [[nodiscard]] syntax::Expr const& rootOf(syntax::Expr const& kept) const;
     /// @param kept What ownerOf() found.
     /// @return The name in it that has the value.
     [[nodiscard]] std::string_view rootName(syntax::Expr const& kept) const;
-    /// @return The expressions inside of another one that can give its value or a part of it. For a call,
-    /// these
-    ///         are its arguments.
-    [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(syntax::Expr const& expr) const;
 
     /// A block that is being lowered.
     struct OpenBlock
@@ -379,6 +437,27 @@ class Lowerer
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ModuleDecl const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ErrorStmt const& node);
+
+    // }}}
+    // {{{ LowererHandles.cpp: warnings about values that nothing closes
+
+    /// @return Whether a function can give a value that must be closed and that was not given to it.
+    [[nodiscard]] bool makesClosable(syntax::Expr const& function);
+    /// @return Whether the value of an expression can have one in it that must be closed and that is new.
+    [[nodiscard]] bool canBeNew(syntax::Expr const& expr);
+    /// @return Whether a function closes what it is given.
+    [[nodiscard]] bool isClosing(syntax::Expr const& function) const;
+    /// @return Whether an arm closes a value itself, or gives it out.
+    [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& names);
+    /// @return The words for what to do with a value that nothing closes.
+    [[nodiscard]] std::string hintFor(syntax::Expr const& value);
+    [[nodiscard]] bool isClosable(TypeId type) const;
+    /// Warns of what an arm takes and nothing closes.
+    void warnOfArm(syntax::Arm const& arm, Closables const& found, ArmPlace place);
+    /// Warns of a new value that is only given to a function, or read from. All in it has to be lowered.
+    void warnOfUnclosed(syntax::Expr const& expr);
+    /// Warns once for each place of the source.
+    void warn(syntax::NodeId node, SourceRange range, std::string message, std::string hint);
 
     // }}}
     // {{{ LowererSequence.cpp: what runs later, and comprehensions
@@ -565,6 +644,7 @@ class Lowerer
     /// @param subject What the arms take apart; for a `try`, its body.
     [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms,
                                                      syntax::Expr const& subject,
+                                                     ArmsOf whole,
                                                      Position position);
 
     /// The names and values of fields, as they are written.
@@ -794,8 +874,8 @@ class Lowerer
     TreeDeclarations _declarations;
     TreeUses _uses;
     std::map<std::string, TypeConditions>
-        _conditions;                         ///< Those of the types of the file, by the name in the tree.
-    std::map<TypeId, bool> _canHoldClosable; ///< The answers of canHoldClosable().
+        _conditions; ///< Those of the types of the file, by the name in the tree.
+    std::map<std::pair<TypeId, Variables>, bool> _canHoldClosable; ///< The answers of canHoldClosable().
     TypeId _unit;
     std::vector<TopLevelInfo> _topLevel;             ///< By the number of the binding.
     Body _body;                                      ///< What the current function has.
@@ -803,9 +883,10 @@ class Lowerer
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
-    std::set<LocalId> _newElements;          ///< See ownerOf(): the names of elements that nothing else has.
-    std::set<syntax::NodeId> _mixedPatterns; ///< Those reported because of Closables::mixed.
-    std::size_t _exprCount = 0;              ///< The number of expressions in the tree.
+    std::set<LocalId> _newElements;      ///< See ownerOf(): the names of elements that nothing else has.
+    std::set<syntax::NodeId> _warned;    ///< What has a warning, since a copy has the same places.
+    std::set<syntax::NodeId> _wrongArms; ///< The patterns and bodies of arms that were reported.
+    std::size_t _exprCount = 0;          ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

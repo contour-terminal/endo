@@ -33,6 +33,8 @@ add_library(endo-frontend-objects OBJECT
     check/CommandBraces.hpp
     check/CommandBraces.cpp
     check/CommandPlaces.hpp
+    check/ClosedResults.hpp
+    check/ClosedResults.cpp
     check/CommandPlaces.cpp
     check/CommandWords.hpp
     check/CommandWords.cpp
@@ -78,6 +80,7 @@ add_library(endo-frontend-objects OBJECT
     check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
+    check/LowererHandles.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
     check/LowererPrompt.cpp
@@ -116,6 +119,7 @@ add_library(endo-frontend-objects OBJECT
     check/Resolver.cpp
     check/RuleCaptures.cpp
     check/RuleExports.cpp
+    check/RuleClosedResults.cpp
     check/RuleLostResults.cpp
     check/RuleParts.hpp
     check/RulePlaces.cpp
@@ -143,6 +147,8 @@ add_library(endo-frontend-objects OBJECT
     check/TypeOutput.cpp
     check/Unifier.hpp
     check/Unifier.cpp
+    check/ValueParts.hpp
+    check/ValueParts.cpp
     check/UnionCases.hpp
     check/UnionCases.cpp
     prompt/Prompt.hpp
@@ -273,6 +279,7 @@ if(ENDO_TESTING)
         check/LoweringData_test.cpp
         check/LoweringClauses_test.cpp
         check/LoweringExit_test.cpp
+        check/LoweringHandles_test.cpp
         check/LoweringLibrary_test.cpp
         check/LoweringOrder_test.cpp
         check/LoweringProperty_test.cpp

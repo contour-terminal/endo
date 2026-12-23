@@ -913,6 +913,19 @@ TEST_CASE("Library.numbers")
                   },
               .expected = "None" },
 
+            { .build = call("abs", I8, { "-127" }), .expected = "127" },
+            { .build = call("abs", I16, { "5" }), .expected = "5" },
+            { .build = call("abs", I32, { "-2147483647" }), .expected = "2147483647" },
+            { .build = call("abs", I64, { "-9223372036854775807" }), .expected = most },
+            { .build = call("abs", U8, { "255" }), .expected = "255" },
+            { .build = call("abs", U64, { mostUnsigned }), .expected = mostUnsigned },
+            { .build = call("abs", F64, { "-0.5" }), .expected = "0.5" },
+            { .build = call("abs", F64, { "-0.0" }), .expected = "0.0" },
+            { .build = call("abs", F32, { "-1.5" }), .expected = "1.5" },
+            { .build = call("abs", BigInt, { least }), .expected = "9223372036854775808" },
+            { .build = call("abs", BigInt, { "7" }), .expected = "7" },
+            { .build = call("abs", BigInt, { "0" }), .expected = "0" },
+
             // Only the sum of all has to fit.
             { .build = ofList("sum", I8, { "127", "1", "-1" }), .expected = "127" },
             { .build = ofList("sum", I64, { most, "1", "-2" }), .expected = "9223372036854775806" },
@@ -932,6 +945,21 @@ TEST_CASE("Library.numbers")
             { .build = call("Size.fromTB", I64, { "2" }), .expected = "2 TB" },
             { .build = call("TimeSpan.fromDays", I64, { "-1" }), .expected = "-1d" },
         });
+}
+
+TEST_CASE("Library.abs_that_does_not_fit")
+{
+    auto const [type, least] = GENERATE(table<Primitive, std::string_view>({
+        { Primitive::I8, "-128" },
+        { Primitive::I16, "-32768" },
+        { Primitive::I32, "-2147483648" },
+        { Primitive::I64, "-9223372036854775808" },
+    }));
+    CAPTURE(least);
+    auto machine = Machine { eachEngine() };
+    auto program = Program {};
+    program.print(program.of("abs", { program.number(type, std::string { least }) }));
+    CHECK(machine.run(program) == "overflow");
 }
 
 TEST_CASE("Library.sum_that_does_not_fit")

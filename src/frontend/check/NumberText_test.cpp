@@ -87,6 +87,11 @@ TEST_CASE("NumberText: the value of a number")
     CHECK(decimalOf("0xFFFFFFFFFFFFFFFFFFFF") == "1208925819614629174706175");
     CHECK(decimalOf("0b101") == "5");
     CHECK(decimalOf("0x3B9ACA00") == "1000000000");
+    // One digit more than what is added at once
+    CHECK(decimalOf("0x100000000") == "4294967296");
+    CHECK(decimalOf("0o77777777777") == "8589934591");
+    CHECK(decimalOf("0b111111111111111111111111111111111") == "8589934591");
+    CHECK(decimalOf("0x00000000000000000001") == "1");
     CHECK(floatOf("0x10", endo::typedtree::Primitive::F64) == 16.0);
     CHECK(floatOf("0.1", endo::typedtree::Primitive::F32) == static_cast<double>(0.1F));
     CHECK(amountOf("5", syntax::Unit::Megabytes) == 5'242'880);

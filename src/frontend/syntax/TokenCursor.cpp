@@ -1019,6 +1019,9 @@ void TokenCursor::notePath(SourceRange const& range) noexcept
         return;
     auto const line = range.line == _comments.endLine ? _comments.line : range.line;
     auto const column = line > _last.range.endLine ? widthOfIndentation(textOf(line - 1)) + 1 : 0;
+    // Editors remove the space behind a `//` that is alone on its line.
+    if (column != 0 && restOfLine(range).find_first_not_of("/ \t\r") == std::string_view::npos)
+        return;
     if (_pathInComment
         && (_pathInComment->layoutColumn == 0 || (column != 0 && column <= _pathInComment->layoutColumn)))
         return;

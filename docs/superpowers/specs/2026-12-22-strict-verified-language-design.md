@@ -282,7 +282,8 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
   it cannot be written as one type and read as another. **(call)**
 - An unused `result` is an error; `ignore` discards one on purpose.
 - Disposable values keep today's `let use` / `let manual` rule. One bound by a pattern, as in
-  `| Ok fd -> …`, is closed at the end of the arm. `endo check` lists `let manual` next to
+  `| Ok fd -> …`, is closed at the end of the arm, unless the body gives it on in every path, as in
+  `| Ok fd -> Ok fd`. Giving out what is closed is an error, also for code that runs later. `endo check` lists `let manual` next to
   `assume`. **(call)**
 - `xs[i]` is new, written without a space; `f [i]` still passes a list to `f`. It must be proven in range. It takes time proportional to `i`, since lists are
   linked. **(call: the cost note)**

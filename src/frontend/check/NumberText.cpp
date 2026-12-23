@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
@@ -35,12 +36,16 @@ namespace
     {
         std::string_view prefix; ///< What stands in front of them, in lower case.
         int base;                ///< The base.
+        unsigned bitsPerDigit;   ///< How many bits a digit has; 0 if that is no whole number.
+
+        /// How many digits fit in 32 bits.
+        [[nodiscard]] constexpr std::size_t digitsPerStep() const { return 32 / bitsPerDigit; }
     };
 
     constexpr auto Radices = std::to_array<Radix>({
-        { .prefix = "0x", .base = 16 },
-        { .prefix = "0o", .base = 8 },
-        { .prefix = "0b", .base = 2 },
+        { .prefix = "0x", .base = 16, .bitsPerDigit = 4 },
+        { .prefix = "0o", .base = 8, .bitsPerDigit = 3 },
+        { .prefix = "0b", .base = 2, .bitsPerDigit = 1 },
     });
 
     /// A whole number, taken apart.
@@ -57,7 +62,7 @@ namespace
             if (digits.size() > 1 && digits.front() == '0'
                 && (digits[1] == radix.prefix[1] || digits[1] == radix.prefix[1] - 'a' + 'A'))
                 return radix;
-        return { .prefix = {}, .base = 10 };
+        return { .prefix = {}, .base = 10, .bitsPerDigit = 0 };
     }
 
     [[nodiscard]] WholeNumber wholeNumber(std::string_view text)
@@ -166,16 +171,22 @@ std::string decimalOf(std::string_view text)
     }
     else
     {
-        // Groups of nine digits, the lowest first.
+        // Groups of nine digits, the lowest first. As many characters as fit in 32 bits are added at once:
+        // each step goes through all groups, so a `bigint` of very many digits still takes a while.
         constexpr auto GroupLimit = uint64_t { 1'000'000'000 };
         auto groups = std::vector<uint64_t> {};
-        for (auto const& character: text)
+        while (!text.empty())
         {
+            // The first characters are those that are left over, so that all other steps are full.
+            auto const count = ((text.size() - 1) % radix.digitsPerStep()) + 1;
+            auto const factor = uint64_t { 1 } << (count * radix.bitsPerDigit);
             auto carry = uint64_t { 0 };
-            std::from_chars(&character, &character + 1, carry, radix.base);
+            auto const step = text.substr(0, count);
+            std::from_chars(step.data(), step.data() + step.size(), carry, radix.base);
+            text.remove_prefix(count);
             for (auto& group: groups)
             {
-                auto const value = (group * static_cast<uint64_t>(radix.base)) + carry;
+                auto const value = (group * factor) + carry;
                 group = value % GroupLimit;
                 carry = value / GroupLimit;
             }
