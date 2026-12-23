@@ -17,6 +17,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/ClauseFinder.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
@@ -76,8 +77,8 @@ class Lowerer
     /// A function or lambda that is being lowered, or `main`.
     struct Frame
     {
-        std::set<LocalId> captures;                 ///< The locals from outside that it uses.
-        std::set<typedtree::ClauseKind> notChecked; ///< The clauses in it that are left out.
+        std::set<LocalId> captures; ///< The locals from outside that it uses.
+        ClauseKinds notChecked;     ///< The clauses in it that are left out.
     };
 
     /// Copies of a function or value that is generic and stands inside a function. In the tree a local has
@@ -91,12 +92,16 @@ class Lowerer
             std::vector<LocalId> locals;   ///< The local of each definition.
         };
 
-        std::span<syntax::Binding const> bindings;          ///< One definition, or all of a `let rec`.
-        SourceRange range;                                  ///< The place of the definition.
-        syntax::Recursion recursion {};                     ///< Whether they can use themselves.
-        std::vector<uint32_t> variables;                    ///< The type variables of all of them.
+        std::span<syntax::Binding const> bindings; ///< One definition, or all of a `let rec`.
+        SourceRange range;                         ///< The place of the definition.
+        syntax::Recursion recursion {};            ///< Whether they can use themselves.
+        std::vector<uint32_t> variables;           ///< The type variables of all of them.
+        /// For each variable the place of the first one that is the same: each definition of a `let rec …
+        /// and` has numbers of its own.
+        std::vector<std::size_t> first;
         std::vector<Copy> copies;                           ///< Those that are needed so far.
         std::map<std::vector<TypeId>, std::size_t> numbers; ///< The number of each copy by its arguments.
+        std::optional<std::size_t> current;                 ///< The copy that is being lowered.
         std::size_t frame = 0; ///< The number of the frame that its block belongs to.
         std::size_t place = 0; ///< The number of the statement whose place they take.
     };
@@ -174,16 +179,13 @@ class Lowerer
     /// Reports something and @return an expression that stands for it. There will be no tree.
     [[nodiscard]] ExprId lost(SourceRange range, std::string_view what);
 
-    void leaveOut(typedtree::ClauseKind kind) { _body.frames.back().notChecked.insert(kind); }
-
-    void leaveOut(syntax::Clauses const& clauses);
+    /// Notes that the current function has clauses without checks.
+    void leaveOut(ClauseKinds const& kinds);
     /// Notes that a value of a type is made whose condition is not checked, if it has one.
     /// @param caseName The case; empty for a record.
     void leaveOutConditionOf(TypeId type, std::string const& caseName = {});
     [[nodiscard]] static bool hasCondition(syntax::TypeExpr const& type);
-    /// Notes the condition of a type, if it has one.
-    void leaveOutCondition(syntax::TypePtr const& type);
-    [[nodiscard]] static std::vector<typedtree::ClauseKind> clausesOf(Frame const& frame);
+    [[nodiscard]] static std::vector<typedtree::ClauseKind> notCheckedIn(Frame const& frame);
 
     // }}}
     // {{{ LowererTop.cpp: the top level
@@ -261,11 +263,18 @@ class Lowerer
                      syntax::Binding const& binding,
                      SourceRange range,
                      OpenBlock& block);
+    /// @return Whether a last statement of a block becomes nothing: a clause, or a generic definition, which
+    ///         nobody can use there.
+    [[nodiscard]] bool leavesNothing(syntax::Stmt const& last) const;
+    /// @return The type variables that definitions have of their own.
+    [[nodiscard]] std::set<uint32_t> variablesOf(std::span<syntax::Binding const> bindings) const;
     /// @return Whether the definitions are generic; their copies are made at the end of the block.
     [[nodiscard]] bool deferGeneric(std::span<syntax::Binding const> bindings,
                                     SourceRange range,
                                     syntax::Recursion recursion,
                                     OpenBlock& block);
+    /// Finds out which variables of a group are the same, from the uses of its names inside of it.
+    void relateVariables(GenericGroup& group) const;
     /// Lowers the copies of a generic definition that are needed.
     [[nodiscard]] std::vector<ExprId> copiesOf(GenericGroup& group);
     /// Replaces the variables of a group. @return What leaveCopy() needs.
@@ -338,7 +347,7 @@ class Lowerer
                                 syntax::Expr const& body,
                                 TypeId type,
                                 SourceRange range,
-                                syntax::Clauses const* clauses,
+                                syntax::Binding const* definition,
                                 syntax::TypePtr const& result);
 
     /// Which names of a pattern get a local, and the locals of those that are not locals in the source.

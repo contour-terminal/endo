@@ -19,7 +19,6 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
     auto result = Parameters {};
     for (auto const& parameter: parameters)
     {
-        leaveOutCondition(parameter.type);
         auto const& target = *parameter.pattern;
         auto const type = typeOf(target.id);
         auto const* const name = std::get_if<syntax::NamePattern>(&target.node);
@@ -62,7 +61,7 @@ ExprId Lowerer::lambda(TypeId type,
     _body.frames.pop_back();
     return add(typedtree::LambdaExpr { .params = std::move(params),
                                        .captures = { frame.captures.begin(), frame.captures.end() },
-                                       .notChecked = clausesOf(frame) },
+                                       .notChecked = notCheckedIn(frame) },
                type,
                range,
                { result });
@@ -72,13 +71,16 @@ ExprId Lowerer::lambda(std::span<syntax::Parameter const> parameters,
                        syntax::Expr const& body,
                        TypeId type,
                        SourceRange range,
-                       syntax::Clauses const* clauses,
+                       syntax::Binding const* definition,
                        syntax::TypePtr const& result)
 {
     return lambda(type, range, [&] {
-        if (clauses != nullptr)
-            leaveOut(*clauses);
-        leaveOutCondition(result);
+        leaveOut(clausesOf({
+            .parameters = parameters,
+            .result = result.get(),
+            .definition = definition,
+            .body = &body,
+        }));
         auto bound = bindParameters(parameters);
         auto const exit = Exit { .target = {}, .type = resultOf(type, bound.params.size()) };
         auto const lowered = within(exit, [&] { return functionBody(bound, body); });
