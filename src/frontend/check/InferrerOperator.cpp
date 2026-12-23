@@ -212,7 +212,11 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
         _unifier.giveUp(left);
         _unifier.giveUp(right);
     }
-    give(expr, expected, primitive(Primitive::Bool));
+    // Behind a mistake, it may not be meant as a comparison: `n requires n > 0` is a clause.
+    if (_unifier.kind(_aliases.plain(left)) == TermKind::Any)
+        giveUp(expr, expected);
+    else
+        give(expr, expected, primitive(Primitive::Bool));
 }
 
 void Inferrer::logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)

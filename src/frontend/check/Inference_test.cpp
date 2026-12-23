@@ -230,6 +230,7 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     // Functions
     { .source = "let f x = x x", .message = "would contain itself" },
     { .source = "let f (x: i64) = x\nlet y = f 1 2", .message = "2:13 this argument is too much" },
+      .message = "1:21 this argument is too much: the function takes 1" },
     { .source = "let y = 1 2", .message = "this is no function" },
     { .source = "let f () = 1\nf", .message = "2:1 this function is not called -> write 'f ()' to call it" },
     { .source = "let f ...xs = 1\nf",
@@ -467,21 +468,25 @@ TEST_CASE("Inference: the time grows with the size of the file")
 
 TEST_CASE("One mistake is one error, also if a type is open")
 {
-    auto const source = std::string_view { GENERATE("let r = (Ok 42) + 1",
-                                                    "let r = 1 + (Ok 42)",
-                                                    "let r = -(Ok 42)",
-                                                    "let r = (Ok 42) == \"a\"",
-                                                    "let r = (Ok 42) < 1",
-                                                    "let r = \"a\" - (Ok 1)",
-                                                    "let r = [] * \"a\"",
-                                                    "let f xs = length xs\nf [1] [2]",
-                                                    "let f (x: i64) = x\nlet r = f 1 []",
-                                                    "let r = 5 []",
-                                                    "let r = println [] 1",
-                                                    "let x = 1\nx <- []",
-                                                    "let r = (Ok 1).foo",
-                                                    "let r = { a = [] }",
-                                                    "let f ...xs = 1\nf") };
+    auto const source =
+        std::string_view { GENERATE("let r = (Ok 42) + 1",
+                                    "let r = 1 + (Ok 42)",
+                                    "let r = -(Ok 42)",
+                                    "let r = (Ok 42) == \"a\"",
+                                    "let r = (Ok 42) < 1",
+                                    "let r = \"a\" - (Ok 1)",
+                                    "let r = [] * \"a\"",
+                                    "let f xs = length xs\nf [1] [2]",
+                                    "let f (x: i64) = x\nlet r = f 1 []",
+                                    "let r = 5 []",
+                                    "let r = println [] 1",
+                                    "let x = 1\nx <- []",
+                                    "let r = (Ok 1).foo",
+                                    "let r = { a = [] }",
+                                    "let f (n: bigint): bigint = n * 2 ensures result == n + n\n"
+                                    "let r = f 4",
+                                    "let f (n: i64) = n requires n > 0\nlet r = f 4 + 1",
+                                    "let f ...xs = 1\nf") };
     CAPTURE(source);
     auto const errors = typeErrorsIn(source);
     CAPTURE(errors);
