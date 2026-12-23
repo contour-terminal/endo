@@ -257,7 +257,8 @@ Lookup NameLookup::findFirst(std::span<std::string_view const> parts, std::span<
             return { .result = LookupResult::Lost };
         auto const found =
             isDotted ? findMember(entries, place.audience, parts, kinds) : selected(entries, kinds);
-        if (found.result != LookupResult::Found || !isTryFunction(*found.entry))
+        // Behind a module, as in `Net.tryPort`, it is clear whose function it is.
+        if (found.result != LookupResult::Found || found.module != nullptr || !isTryFunction(*found.entry))
             return found;
         auto const type = findTypeOf(*found.entry);
         if (type.result != LookupResult::Ambiguous)
