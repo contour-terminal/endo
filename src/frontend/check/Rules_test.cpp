@@ -405,6 +405,26 @@ constexpr auto Samples = std::to_array<Sample>({
       .right =
           "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (r, "
           "0) | (r, 1) -> r\n    | _ -> Ok 2" },
+    // A name in the value of a `match` keeps its result.
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (o: option<i64>) =\n    match (o, f 1) with\n    "
+          "| (Some a, _) -> a\n    | (None, _) -> 0",
+      .message = "4:16 this result is not used",
+      .right =
+          "let g (o: option<i64>) (r: result<i64, str>): i64 =\n    match (o, r) with\n    | (Some a, _) "
+          "-> a\n    | (None, _) -> r ?| 0" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (o: option<i64>) =\n    let r = f 1\n    match "
+          "(o, r) with\n    | (Some a, _) -> a\n    | (None, _) -> 0",
+      .message = "3:9 'r' holds a result that is never looked at",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (o: option<i64>) =\n    let r = f 1\n    match "
+          "(o, r) with\n    | (Some a, _) -> a\n    | (None, _) -> r ?| 0" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let r = f 1\n    let s = f 2\n    "
+               "match ((r, 1), s) with\n    | ((Ok n, _), _) -> n\n    | _ -> 0",
+      .message = "4:9 's' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let r = f 1\n    let s = f 2\n    "
+               "match ((r, 1), s) with\n    | ((Ok n, _), _) -> n\n    | (_, Ok n) -> n\n    | _ -> 0" },
     // To read a part of what is built in the same place
     { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (f 7, 1).1",
       .message = "2:10 this result is not used",
