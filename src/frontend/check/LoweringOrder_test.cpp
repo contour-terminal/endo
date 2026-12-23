@@ -160,6 +160,14 @@ TEST_CASE("Lowering: which calls make a list of the last arguments")
           {
               { "let all ...xs = length xs\nprintln (all 1 2)", { "(list (int 1) (int 2))" } },
               // Only the name itself, as the inference has it.
+              { "let all ...xs = length xs\nprintln (all ())",
+                { "(callDirect (topLevel 0) (typeArgs 4) (list))" } },
+              { "let all ...(xs: list<unit>) = length xs\nprintln (all ())",
+                { "(topLevel 0) (typeArgs) (list))" } },
+              { "let all ...(xs: list<unit>) = length xs\nprintln (all (()))",
+                { "(topLevel 0) (typeArgs) (list (unit)))" } },
+              { "let all ...(xs: list<unit>) = length xs\nprintln ((all) [()])",
+                { "(topLevel 0) (typeArgs) (list (unit)))" } },
               { "let all ...xs = length xs\nprintln ((all) [1; 2])", { "(list (int 1) (int 2))" } },
               { "let all = fun ...xs -> length xs\nprintln (all [1; 2])", { "(list (int 1) (int 2))" } },
               { "let all (a: i64) ...xs = a + length xs\nprintln ([1; 2] |> (all) 1)",

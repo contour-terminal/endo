@@ -1,0 +1,16 @@
+; The failure names the command that the check is in, not the one that ran.
+; expect-failure: session:rest divisionByZero @1:1-1:9
+(tree 4 "" session "session:use-rest"
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 unit)
+    (3 (var 0))
+    (4 (fun 3 2)))
+  (uses
+    (builtin "println" (type 4) (arity 1) (generics ()))
+    (import "session:rest" "rest" (type 1) (arity 1) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @1:1-1:9 (typeArgs 0)
+      (callDirect (import "session:rest" "rest") 0 @2:1-2:9 (typeArgs)
+        (int 0 0 @3:1-3:9)))))

@@ -92,11 +92,6 @@ namespace
 
         void found(syntax::TypeExpr const& /*whole*/, syntax::FunctionType const& node) { add(node.uses); }
 
-        void found(syntax::Expr const& whole, syntax::CommandExpr const& /*node*/)
-        {
-            add(whole.range, "command");
-        }
-
         void add(std::optional<syntax::EffectList> const& effects)
         {
             if (effects)

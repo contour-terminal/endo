@@ -1,0 +1,6 @@
+; A resource that is still open is not released, or it would never be closed.
+; release-before: session:held first
+(tree 4 "" session "session:held-release"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

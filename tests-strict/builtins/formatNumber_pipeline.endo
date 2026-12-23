@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Pipeline: number |> formatNumber ","
+# expect: 1,234,567
+# mode: check
+
+uses console
+
+print (1234567 |> formatNumber ",")

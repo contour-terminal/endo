@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Method-style: opt.defaultValue def
+# expect: 42
+# mode: check
+
+uses console
+
+print ((Some 42).defaultValue 0)

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <string>
 #include <string_view>
 
 #include <frontend/check/FileKind.hpp>
@@ -19,6 +20,13 @@ namespace
     /// The folder of the files that complete the arguments of commands.
     constexpr auto CompletersFolder = std::string_view { "completers" };
 } // namespace
+
+std::string fileOfModule(std::string_view module)
+{
+    auto file = std::string { module };
+    std::ranges::replace(file, '.', '/');
+    return file.append(EndoExtension);
+}
 
 typedtree::FileKind fileKindOf(std::filesystem::path const& path)
 {

@@ -1,0 +1,39 @@
+; expect: old
+; expect: 1
+; expect: new
+; expect: 11
+; expect: new
+; expect: 12
+(tree 4 "" session "session:assign-later"
+  (types
+    (0 i64)
+    (1 str)
+    (2 unit)
+    (3 (fun 0 0))
+    (4 (fun 2 2))
+    (5 (var 0))
+    (6 (fun 5 2))
+    (7 (list 0)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ()))
+    (import "session:assign" "change" mutable (type 3) (arity 0) (generics))
+    (import "session:assign" "show" (type 4) (arity 1) (generics))
+    (import "session:assign" "text" mutable (type 1) (arity 0) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (import "session:assign" "show") 2 @1:1-1:9 (typeArgs)
+      (unit 2 @2:1-2:9))
+    (assign (import "session:assign" "text") 2 @3:1-3:9
+      (string "new" 1 @4:1-4:9))
+    (assign (import "session:assign" "change") 2 @5:1-5:9
+      (lambda 3 @6:1-6:9 (params (0 "x" 0)) (captures) (notChecked)
+        (arith add 0 @7:1-7:9 (marks (0 overflow))
+          (local 0 0 @8:1-8:9)
+          (int 10 0 @9:1-9:9))))
+    (callDirect (import "session:assign" "show") 2 @10:1-10:9 (typeArgs)
+      (unit 2 @11:1-11:9))
+    (callDirect (builtin "println") 2 @12:1-12:9 (typeArgs 1)
+      (import "session:assign" "text" 1 @13:1-13:9 (typeArgs)))
+    (callDirect (builtin "println") 2 @14:1-14:9 (typeArgs 0)
+      (callIndirect 0 @15:1-15:9
+        (import "session:assign" "change" 3 @16:1-16:9 (typeArgs))
+        (int 2 0 @17:1-17:9)))))

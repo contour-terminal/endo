@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Option.map with strings
+# expect: hi!
+# mode: check
+
+uses console
+
+print (Option.map (_ + "!") (Some "hi") ?| "")

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: an empty part of braces is an empty argument
+# expect: a  c
+# expect:
+# mode: check
+
+uses console
+
+& echo {a,,c}

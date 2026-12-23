@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <commands/BuiltinProcess.hpp>
@@ -73,7 +74,10 @@ namespace
                                                 hasProgramBeenInterrupted =
                                                     result.signaled && result.signal == InterruptSignal;
                                             } };
-        auto const stop = std::function<bool()> { [] { return false; } };
+        auto const stop = std::function<bool()> { [seen = 0]() mutable {
+            auto const now = interrupts.load();
+            return std::exchange(seen, now) != now;
+        } };
         // It has inherited the variables of `& { A = "1" }` already.
         auto const variables = platform::EnvironmentOverlay {};
         auto context = Context { .files = core::platform::NativeFileSystem::instance(),

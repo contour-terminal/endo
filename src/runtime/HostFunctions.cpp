@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <format>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -12,6 +14,7 @@
 #include <runtime/CommandFunctions.hpp>
 #include <runtime/FloatFunctions.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/PromptFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 
 namespace endo::runtime
@@ -61,6 +64,14 @@ namespace
             });
     }
 
+    /// The host function `defined`.
+    std::shared_ptr<api::IHostFunction> makeDefined(HostServices services)
+    {
+        return api::makeTypedHostFunction<void(int32_t)>([services](int32_t binding) noexcept {
+            services.defined.push_back(static_cast<uint32_t>(binding));
+        });
+    }
+
     /// See makeCollecting().
     class CollectingHostFunction final: public api::IHostFunction
     {
@@ -69,8 +80,9 @@ namespace
         /// @param services The session's services.
         CollectingHostFunction(HostFunction const& function, HostServices services):
             _name { function.name },
-            _returnsReference { std::ranges::contains(
-                function.type.results, api::ValueKind::Ref, &api::ValueType::kind) },
+            _canLeaveHandles { function.handles == Handles::Kept
+                               || std::ranges::contains(
+                                   function.type.results, api::ValueKind::Ref, &api::ValueType::kind) },
             _services { services },
             _function { function.make(services) }
         {
@@ -84,7 +96,7 @@ namespace
                 return hostFailure(_services, _name, "collecting garbage failed");
             // A returned reference is a handle that has to outlive this call, so there is no telling it from
             // one left behind.
-            if (_returnsReference)
+            if (_canLeaveHandles)
                 return _function->call(context, args, results);
 
             auto const& handles = context.store().hostRoots();
@@ -103,7 +115,7 @@ namespace
 
       private:
         std::string _name;
-        bool _returnsReference;
+        bool _canLeaveHandles;
         HostServices _services;
         std::shared_ptr<api::IHostFunction> _function;
     };
@@ -128,10 +140,16 @@ std::vector<HostFunction> hostFunctions()
             .type = api::FuncType { .params = { I32, I32 }, .results = {} },
             .make = makeReportFailure,
         },
+        HostFunction {
+            .name = "defined",
+            .type = api::FuncType { .params = { I32 }, .results = {} },
+            .make = makeDefined,
+        },
     };
     functions.append_range(floatFunctions());
     functions.append_range(bigintFunctions());
     functions.append_range(commandFunctions());
+    functions.append_range(promptFunctions());
     return functions;
 }
 
@@ -141,6 +159,29 @@ std::unexpected<api::Abrupt> hostFailure(HostServices const& services,
 {
     services.complaint = std::format("host function '{}': {}", name, complaint);
     return std::unexpected { api::Abrupt { api::HostFailure { .kind = api::HostFailureKind::Embedder } } };
+}
+
+std::shared_ptr<api::IHostFunction> makeGuarded(std::string_view name,
+                                                GuardedFunction run,
+                                                HostServices services)
+{
+    return api::makeHostFunction(
+        [name, run, services](api::HostContext& /*context*/,
+                              std::span<api::Value const> args,
+                              std::span<api::Value> results) noexcept -> std::expected<void, api::Abrupt> {
+            try
+            {
+                return run(services, args, results);
+            }
+            catch (std::bad_alloc const&)
+            {
+                return outOfMemory();
+            }
+            catch (std::exception const& error)
+            {
+                return hostFailure(services, name, error.what());
+            }
+        });
 }
 
 std::unexpected<api::Abrupt> outOfMemory() noexcept

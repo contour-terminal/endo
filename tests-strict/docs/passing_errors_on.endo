@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Passing errors on with `?`
+# expect: Ok 3
+# expect: Error "not a whole number"
+# expect:
+# mode: check
+
+uses console
+
+let sumAll (texts: list<str>): result<i64, str> =
+    let mut total = 0
+    for text in texts do
+        total <- total + (parseI64 text)?
+    Ok total
+
+println (sumAll ["1"; "2"])
+# => Ok 3
+
+println (sumAll ["1"; "two"; "3"])
+# => Error "not a whole number"

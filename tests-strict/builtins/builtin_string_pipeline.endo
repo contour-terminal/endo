@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Builtin string pipeline
+# expect: 42
+# expect: 
+# mode: check
+
+uses console
+
+42 |> toText |> println

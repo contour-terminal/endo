@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Flatpak completer: global option completion
+# expect: --user
+# expect: --system
+# expect: --installation
+# expect: --verbose
+# expect: -v
+# expect: --help
+# expect: -h
+# expect: --version
+# expect:
+# source-file: tests-strict/completers/flatpak.endo
+# mode: check
+
+uses console
+
+flatpak_complete [] "-" |> each (println _.text)

@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <shell/engine/Engine.hpp>
+
+#include <core/platform/WorkingDirectory.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/prompt/PromptTypes.hpp>
+#include <typedtree/Tree.hpp>
+
+/// @file PromptLines.hpp
+/// The loop between the front end of the prompt, which makes trees, and the engine, which runs them.
+
+namespace endo::frontend
+{
+class PromptFrontEnd;
+}
+
+namespace endo::engine
+{
+
+/// A line or file that a PromptTrees has read. See frontend::PromptInput, which has the same functions.
+class InputTrees
+{
+  public:
+    InputTrees() = default;
+    InputTrees(InputTrees const&) = delete;
+    InputTrees(InputTrees&&) = delete;
+    InputTrees& operator=(InputTrees const&) = delete;
+    InputTrees& operator=(InputTrees&&) = delete;
+    virtual ~InputTrees() = default;
+
+    /// @return What can be done with it.
+    [[nodiscard]] virtual frontend::InputStatus status() const = 0;
+
+    /// @return What is wrong or suspicious.
+    [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
+
+    /// @param previous How the last part ended; Succeeded for the first call.
+    /// @param folder The working directory now.
+    /// @return The next part to run, nothing at the end, or errors that appeared only now.
+    [[nodiscard]] virtual std::expected<std::optional<frontend::PromptPart>,
+                                        std::vector<frontend::Diagnostic>>
+    next(frontend::PartEnd previous, std::filesystem::path const& folder) = 0;
+};
+
+/// What makes trees of lines: the front end, or a stand-in for tests. See frontend::PromptFrontEnd, which has
+/// the same functions.
+class PromptTrees
+{
+  public:
+    PromptTrees() = default;
+    PromptTrees(PromptTrees const&) = delete;
+    PromptTrees(PromptTrees&&) = delete;
+    PromptTrees& operator=(PromptTrees const&) = delete;
+    PromptTrees& operator=(PromptTrees&&) = delete;
+    virtual ~PromptTrees() = default;
+
+    /// @param source The line.
+    /// @param folder The working directory.
+    /// @return What was read; must not outlive this object.
+    [[nodiscard]] virtual std::unique_ptr<InputTrees> readLine(std::string source,
+                                                               std::filesystem::path const& folder) = 0;
+
+    /// @param source The text of a session file.
+    /// @param path The file.
+    /// @param kind What kind of file it is.
+    /// @param layer What its definitions belong to.
+    /// @return What was read; must not outlive this object.
+    [[nodiscard]] virtual std::unique_ptr<InputTrees> readFile(std::string source,
+                                                               std::filesystem::path const& path,
+                                                               frontend::SessionFile kind,
+                                                               frontend::Layer layer) = 0;
+
+    /// @param session The name of a tree that has run.
+    /// @param counted See Outcome::counted.
+    /// @param end How it ended.
+    /// @return What the engine can drop.
+    [[nodiscard]] virtual std::vector<frontend::ReleasedDefinition> finished(
+        std::string_view session,
+        std::optional<std::vector<typedtree::BindingId>> const& counted,
+        frontend::PartEnd end) = 0;
+
+    /// @param session The name of a tree.
+    /// @return The text it was made of, if it is known.
+    [[nodiscard]] virtual std::optional<frontend::PromptSource> sourceOf(std::string_view session) const = 0;
+};
+
+/// @param frontEnd The front end; must outlive the result.
+/// @return It as what PromptLines works with.
+[[nodiscard]] std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd);
+
+/// Shows the user what the loop has to say.
+class PromptMessages
+{
+  public:
+    PromptMessages() = default;
+    PromptMessages(PromptMessages const&) = delete;
+    PromptMessages(PromptMessages&&) = delete;
+    PromptMessages& operator=(PromptMessages const&) = delete;
+    PromptMessages& operator=(PromptMessages&&) = delete;
+    virtual ~PromptMessages() = default;
+
+    /// Shows a mistake in a line or file, or something that is worth knowing about it.
+    /// @param diagnostic What to show.
+    /// @param source The whole text that it is about; empty if that is not known.
+    virtual void show(frontend::Diagnostic const& diagnostic, std::string_view source) = 0;
+
+    /// Shows why a part failed that has no place in a text.
+    /// @param text One or more lines, without the last line end.
+    virtual void show(std::string_view text) = 0;
+};
+
+/// Runs lines and session files, part by part.
+class PromptLines
+{
+  public:
+    /// What became of a line or file.
+    struct Result
+    {
+        /// Whether it could run. If it is Incomplete, nothing was shown, and the caller can ask for more.
+        frontend::InputStatus status {};
+        int exitCode = 0;         ///< `$?`; unchanged, so 0 here, if it was Empty or Incomplete.
+        frontend::PartEnd end {}; ///< How its last part ended.
+        std::optional<int> shellExit = std::nullopt; ///< Set if the shell has to end, with this exit code.
+    };
+
+    /// All of these must outlive this object.
+    /// @param engine Runs the trees.
+    /// @param trees Makes them.
+    /// @param directory The working directory, which commands change between the parts.
+    /// @param messages Shows what went wrong.
+    PromptLines(Engine& engine,
+                PromptTrees& trees,
+                core::platform::WorkingDirectory const& directory,
+                PromptMessages& messages) noexcept:
+        _engine { &engine }, _trees { &trees }, _directory { &directory }, _messages { &messages }
+    {
+    }
+
+    /// Reads and runs a typed line.
+    /// @param source The line, or several that belong together.
+    [[nodiscard]] Result runLine(std::string source);
+
+    /// Reads and runs a session file. One that is incomplete is shown as faulty.
+    /// @param source Its text.
+    /// @param path The file.
+    /// @param kind What kind of file it is.
+    /// @param layer What its definitions belong to.
+    [[nodiscard]] Result runFile(std::string source,
+                                 std::filesystem::path const& path,
+                                 frontend::SessionFile kind,
+                                 frontend::Layer layer);
+
+    /// Shows what is wrong with a line that stays incomplete, and sets `$?` to 1.
+    /// @param source The line.
+    void refuseIncomplete(std::string source);
+
+  private:
+    /// Whether Incomplete is for the caller or a mistake.
+    enum class Ending : uint8_t
+    {
+        CanFollow,
+        IsMissing,
+    };
+
+    Result run(InputTrees& input, std::string_view source, Ending ending);
+    void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
+    void show(Outcome const& outcome);
+    [[nodiscard]] std::filesystem::path folder() const;
+
+    Engine* _engine;                                    ///< Never null.
+    PromptTrees* _trees;                                ///< Never null.
+    core::platform::WorkingDirectory const* _directory; ///< Never null.
+    PromptMessages* _messages;                          ///< Never null.
+};
+
+} // namespace endo::engine

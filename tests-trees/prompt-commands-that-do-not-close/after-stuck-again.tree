@@ -1,0 +1,6 @@
+; Nothing is closed twice.
+; close-before: session:stuck
+(tree 4 "" session "session:after-stuck-again"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

@@ -254,7 +254,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 - The engine gives the numbers of the bindings that count. Types count always, `import` and `open` if the tree ran.
 - After a failure, the prompt, `init.endo` and sourced files keep what counts. A directory config keeps nothing.
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`.
-- **Mistakes in session files.** In `init.endo` and a directory config, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
+- **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
 
 ### D8. Strict and lenient
 

@@ -116,19 +116,14 @@ namespace
         // }}}
 
       private:
-        [[nodiscard]] static bool isExit(Target const& target)
-        {
-            auto const* const builtin = std::get_if<BuiltinRef>(&target);
-            return builtin != nullptr && builtin->name == "exit";
-        }
-
         /// Reports an `exit` if its place is wrong.
         /// @return Whether it is.
         [[nodiscard]] bool refuseExit(syntax::Expr const& expr)
         {
             auto const isInside = std::ranges::any_of(
                 around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
-            if (!isInside && _input.file.resolved.kind == typedtree::FileKind::Script)
+            if (!isInside
+                && (_input.part != nullptr || _input.file.resolved.kind == typedtree::FileKind::Script))
                 return false;
             _reports.error(expr.range,
                            "'exit' is only allowed at the top level of a script",

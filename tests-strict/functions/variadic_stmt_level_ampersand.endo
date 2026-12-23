@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: & at statement level generates IR successfully
+# expect: test
+# mode: check
+
+uses console
+
+& echo test

@@ -77,7 +77,9 @@ namespace
 class Terminal
 {
   public:
-    Terminal(): _keyboard { posix_openpt(O_RDWR | O_NOCTTY) }
+    /// @param variables Set for the shell.
+    explicit Terminal(endo::platform::EnvironmentOverlay const& variables = {}):
+        _keyboard { posix_openpt(O_RDWR | O_NOCTTY) }
     {
         REQUIRE(_keyboard >= 0);
         REQUIRE(grantpt(_keyboard) == 0);
@@ -89,6 +91,7 @@ class Terminal
         config.stdinFd = device;
         config.stdoutFd = device;
         config.stderrFd = device;
+        config.environmentOverlay = variables;
         auto const shell = nativeProcesses().spawn(config);
         close(device);
         REQUIRE(shell);
@@ -160,7 +163,8 @@ constexpr auto CtrlZ = std::string_view { "\x1A" };
 /// What a stopped job gives.
 std::string stopped(std::string_view text)
 {
-    return std::format("{}: '{}' was stopped", 128 + SIGTSTP, text);
+    // The same on every system, also where SIGTSTP has another number.
+    return std::format("148: '{}' was stopped", text);
 }
 
 } // namespace
@@ -201,6 +205,56 @@ TEST_CASE("commands.Jobs.stopAndContinue")
     terminal.expect("=> ok: ");
     terminal.run("jobs", "none");
     terminal.run("fg", "1: there is no job");
+}
+
+TEST_CASE("commands.Jobs.commandsOfThePrompt")
+{
+    auto terminal = Terminal {};
+    terminal.type("cat | P copy\n");
+    terminal.expect("::");
+    terminal.type("first\n");
+    terminal.expect("\nfirst\r\nfirst");
+    terminal.type(CtrlZ);
+    terminal.expect("=> " + stopped("cat | P copy"));
+    terminal.type("prompt jobs\n");
+    terminal.expect("[1]+ Stopped\tcat | P copy\r\n");
+    terminal.expect("=> ok: ");
+    // A job can read what `jobs` prints.
+    terminal.type("prompt jobs | P copy\n");
+    terminal.expect("[1]+ Stopped");
+    terminal.expect("=> ok: ");
+
+    // The name of the job comes before anything that it writes.
+    terminal.type("prompt fg %1\n");
+    terminal.expect("\ncat | P copy\r\n");
+    terminal.type("text\n");
+    terminal.expect("text\r\ntext");
+    terminal.type(CtrlZ);
+    terminal.expect("=> " + stopped("cat | P copy"));
+    terminal.type("prompt bg\n");
+    terminal.expect("[1]+ cat | P copy &\r\n");
+    terminal.expect("=> ok: ");
+    // It reads from the terminal in the background, so it is stopped again.
+    terminal.type("prompt wait 1\n");
+    terminal.expect("=> " + stopped("cat | P copy"));
+
+    // Ctrl-C ends the waiting in one case and the job in the other.
+    terminal.run("P wait 20000 &", "ok: ");
+    terminal.type("prompt wait 2\n");
+    terminal.expect("::");
+    terminal.type(CtrlC);
+    terminal.expect("=> interrupted");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("P wait 20000 &\r\n");
+    terminal.type(CtrlC);
+    terminal.expect("=> interrupted");
+    // A job that has ended gives its end once more, and is gone then.
+    terminal.run("P exit 3 &", "ok: ");
+    terminal.run("sleep 1", "ok: ");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("=> 3: ");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("=> 1: ");
 }
 
 TEST_CASE("commands.Jobs.oneStageStops")
@@ -258,6 +312,21 @@ TEST_CASE("commands.Jobs.interruptEndsLoop")
         terminal.expect("::");
         // The program should have started. If not, endo gets the key itself, which has the same result.
         std::this_thread::sleep_for(500ms);
+        terminal.type(CtrlC);
+        terminal.expect("=> interrupted in round 1");
+    }
+}
+
+TEST_CASE("commands.Jobs.interruptBetweenTwoProcesses")
+{
+    // TestShell.cpp describes the two moments. In both, no process that ends by the key has it yet.
+    for (auto const& [gap, line]: { std::pair { "job", "loop P wait 1000\n" },
+                                    std::pair { "timeout", "loop timeout 9 P wait 1000\n" } })
+    {
+        INFO("gap: " << gap);
+        auto terminal = Terminal { { { "ENDO_TEST_GAP", gap } } };
+        terminal.type(line);
+        terminal.expect("gap");
         terminal.type(CtrlC);
         terminal.expect("=> interrupted in round 1");
     }

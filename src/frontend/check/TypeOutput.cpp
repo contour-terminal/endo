@@ -266,9 +266,10 @@ namespace
         {
             visitAll(_file.resolved.file.statements);
             reportUnknown();
-            for (auto const& binding: _file.resolved.bindings)
-                if (binding.visibility != syntax::Visibility::Private)
-                    addExport(binding);
+            for (auto const& [binding, name]:
+                 std::views::zip(_file.resolved.bindings, interfaceNamesOf(_file.resolved)))
+                if (name && binding.visibility != syntax::Visibility::Private)
+                    addExport(binding, *name);
         }
 
       private:
@@ -446,22 +447,21 @@ namespace
             for (auto const& place: places)
             {
                 auto write = TermWriter { _unifier };
-                _errors.report(
-                    place.range,
-                    std::format("the type of this is not known, only that it is {}", write(place.type)),
-                    "add a type annotation, as in (x: list<i64>)");
+                _errors.report(place.range,
+                               std::format("{}, only that it is {}", UnknownTypeMessage, write(place.type)),
+                               "add a type annotation, as in (x: list<i64>)");
             }
         }
 
-        void addExport(ResolvedBinding const& binding)
+        void addExport(ResolvedBinding const& binding, std::string const& name)
         {
             // A later definition with the same name hides this one.
-            _file.exports.erase(binding.name);
+            _file.exports.erase(name);
             auto const* const scheme = schemeAt(binding.node);
             if (scheme == nullptr || _unifier.isTooLarge(scheme->type))
                 return;
             if (auto result = schemeFrom(_unifier, *scheme))
-                _file.exports.emplace(binding.name, *std::move(result));
+                _file.exports.emplace(name, *std::move(result));
         }
 
         TypedFile& _file;

@@ -1,0 +1,4 @@
+record_passed_to_function.endo  not supported yet: the clauses requires
+record_update_with_inlined_match_function.endo  not supported yet: the clauses requires
+record_update_with_multiple_inlined_match_functions.endo  not supported yet: the clauses requires
+union_type_with_function.endo  not supported yet: the clauses where

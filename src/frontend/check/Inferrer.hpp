@@ -595,6 +595,7 @@ class Inferrer
     void checkSplat(syntax::Expr const& list);
     void checkRedirect(syntax::Redirect const& redirect);
     void checkProgram(syntax::ProgramStage const& stage);
+    void checkChangeDirectory(syntax::ProgramStage const& stage);
     /// @return The type of the value that the function gives.
     [[nodiscard]] TermId checkFunctionStage(syntax::FunctionStage const& stage, StageUse use);
     /// Checks which commands can stand together.
@@ -624,6 +625,8 @@ class Inferrer
     void checkRest(syntax::Expr const& expr, syntax::Binary const& node, TermId list, TermId expected);
     /// @return Whether two types are different integer types in a condition, which can mix them.
     [[nodiscard]] bool areMixedIntegers(TermId left, TermId right) const;
+    /// Lets the type of a wrong operand cause no further errors.
+    void giveUpOperand(syntax::Expr const& operand, TermId type);
     /// @return Whether an operand is a number; otherwise it has been reported.
     [[nodiscard]] bool requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign);
     /// Checks an operator if one of its operands is a size or a time.
@@ -685,6 +688,7 @@ class Inferrer
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
     std::unordered_map<syntax::NodeId, syntax::Expr const*> _pipedInto;
+    std::vector<TermId> _emptyRests; ///< The types of the elements of each empty `...rest`.
     std::vector<std::pair<syntax::Expr const*, TermId>> _numbers; ///< The literals, to see whether they fit.
 };
 

@@ -7,6 +7,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/prompt/PromptScope.hpp>
+#include <frontend/prompt/TestPrompt.hpp>
 #include <frontend/syntax/Printer.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 
@@ -187,4 +189,35 @@ TEST_CASE("PromptAlias: a name of the user comes before a command", "[frontend][
     CHECK(prompt.read("ls -a") == "(call ls (words -a))");
     CHECK(prompt.read("ls") == "(call ls (list))");
     CHECK(prompt.read("& ls -a") == "(command (run ls -a))");
+}
+
+TEST_CASE("PromptAlias: the tree of a call", "[frontend][prompt][alias]")
+{
+    auto runner = endo::frontend::testing::PromptRunner {};
+    runner.define("let ll ...args = & echo ...args");
+    auto const contains = [&](std::string_view line, std::vector<std::string_view> const& parts) {
+        auto const text = runner.run(line);
+        CAPTURE(line, text);
+        for (auto const part: parts)
+            CHECK_THAT(text, ContainsSubstring(std::string { part }));
+        return text;
+    };
+    auto const plain = contains("ll -a \"x y\"", { "\"-a\"", "\"x y\"" });
+    CHECK_FALSE(plain.contains("flatten"));
+    // The `Error` of the function decides, and an `Ok ()` is not shown.
+    CHECK_FALSE(plain.contains("Prompt.show"));
+    CHECK(plain.contains("exitWith"));
+
+    auto const pattern = contains("ll *.cpp", { "Prompt.expand", "\"*.cpp\"" });
+    CHECK_FALSE(pattern.contains("flatten"));
+    CHECK_FALSE(contains("ll '*.cpp'", { "\"*.cpp\"" }).contains("Prompt.expand"));
+    std::ignore = contains("ll a b*c ~/x", { "flatten", "Prompt.expand", "Command.home" });
+    std::ignore = contains("ll a $(date) b", { "flatten", "Prompt.words" });
+    // Both words have the output of one run.
+    auto const twice = contains("ll {a,b}$(date)", { "(command capture" });
+    CHECK(twice.find("(command capture") == twice.rfind("(command capture"));
+    std::ignore = contains("ll {a,b}x", { "\"ax\"", "\"bx\"" });
+    std::ignore = contains("ll (1 + 2)", { "toText" });
+    CHECK_THAT(runner.run("ll x{1..z}"), ContainsSubstring("counts from one integer or letter to another"));
+    CHECK_THAT(runner.run("ll -a && echo b"), ContainsSubstring("(tree "));
 }

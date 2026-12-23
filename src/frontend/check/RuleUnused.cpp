@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <format>
 #include <optional>
 #include <span>
 #include <variant>
@@ -69,13 +70,45 @@ namespace
         Reports& _reports;
         std::optional<syntax::NodeId> _moduleBody; ///< The block of the last module that was found.
     };
+
+    /// Checks the value of a part of a typed line.
+    void checkBareValue(TypedFile const& file, SessionPart const& part, Reports& reports)
+    {
+        for (auto const& statement: file.resolved.file.statements)
+        {
+            auto const* const line = std::get_if<syntax::ExprStmt>(&statement->node);
+            auto const known = line == nullptr ? file.typeOf.end() : file.typeOf.find(line->expr->id);
+            if (known == file.typeOf.end())
+                continue;
+            auto const type = [&] {
+                return toString(Scheme { .types = file.types, .type = known->second, .variables = {} });
+            };
+            auto const form = bareFormOf(file.types[known->second]);
+            if (form == BareForm::Function)
+            {
+                auto const* const name = std::get_if<syntax::Name>(&line->expr->node);
+                auto const what =
+                    name == nullptr ? std::string { "this function" } : std::format("'{}'", name->name);
+                reports.error(line->expr->range, std::format("{} needs an argument: {}", what, type()));
+            }
+            else if (form == BareForm::Other && part.deciding == syntax::Deciding::Yes)
+            {
+                reports.error(
+                    line->expr->range,
+                    std::format("a value of type {} cannot decide whether the next command runs", type()),
+                    "write a condition, or ';' to run both");
+            }
+        }
+    }
 } // namespace
 
 void checkUnusedValues(RuleInput const& input, Reports& reports)
 {
     auto const& file = input.file.resolved.file;
     auto rule = UnusedValues { input.file, reports };
-    if (input.file.resolved.kind != typedtree::FileKind::Module)
+    if (input.part != nullptr && input.part->role != syntax::PartRole::Statement)
+        checkBareValue(input.file, *input.part, reports);
+    else if (input.file.resolved.kind != typedtree::FileKind::Module)
         rule.checkAll(file.statements);
     rule.visitAll(file);
 }

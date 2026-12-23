@@ -1,0 +1,35 @@
+; expect: Ok Some "one"
+(tree 4 "" session "session:file-read"
+  (types
+    (0 (named "builtin" "FileHandle"))
+    (1 str)
+    (2 (result 0 1))
+    (3 unit)
+    (4 (fun 1 2))
+    (5 (fun 1 4))
+    (6 (var 0))
+    (7 (fun 6 3))
+    (8 (option 1))
+    (9 (result 8 1))
+    (10 (fun 0 9))
+    (11 i64)
+    (12 (fun 11 11)))
+  (uses
+    (opaque "builtin" "FileHandle" 0 (closedBy (builtin "File.close")))
+    (builtin "File.readLine" (type 10) (arity 1) (generics))
+    (builtin "println" (type 7) (arity 1) (generics ()))
+    (import "session:file-open" "file" (type 2) (arity 0) (generics)))
+  (main (notChecked) (cleanup)
+    (match 3 @1:1-1:9
+      (import "session:file-open" "file" 2 @2:1-2:9 (typeArgs))
+      (arm
+        (case "Ok" 2 @3:1-3:9
+          (bind 0 "handle" 0 @4:1-4:9))
+        (callDirect (builtin "println") 3 @5:1-5:9 (typeArgs 9)
+          (callDirect (builtin "File.readLine") 9 @6:1-6:9 (typeArgs)
+            (local 0 0 @7:1-7:9))))
+      (arm
+        (case "Error" 2 @8:1-8:9
+          (bind 1 "why" 1 @9:1-9:9))
+        (callDirect (builtin "println") 3 @10:1-10:9 (typeArgs 1)
+          (local 1 1 @11:1-11:9))))))

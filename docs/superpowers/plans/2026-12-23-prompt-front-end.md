@@ -226,7 +226,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 - The engine gives the numbers of the bindings that count. Types count always, `import` and `open` if the tree ran.
 - After a failure, the prompt, `init.endo` and sourced files keep what counts. A directory config keeps nothing.
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`.
-- **Mistakes in session files.** In `init.endo` and a directory config, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a sourced file or a completer with a mistake does not run at all **(call: whoever typed `source` is there to correct it)**.
+- **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all **(call: whoever typed `source` is there to correct it)**.
 
 ### D8. Strict and lenient
 
@@ -978,7 +978,7 @@ In `DoubleQuotes`, `\` counts in front of `$`, `` ` ``, `"`, `\` and a line end;
   - `jobs | cat` works; `fg | cat` and `source a.endo | cat` are errors.
   - `source venv/bin/activate` is an error whose hint contains `source-env`; `source $F` is accepted.
   - `agent_model <- "x"` is one warning with status `Ready`; its tree has an empty `main`.
-  - `& jobs` in a file is still an error. In a session file, `& bind`, `& source-env` and `& set-user-var` are errors that name `Shell.bind`, `Shell.loadEnvironment` and `Shell.setUserVariable`.
+  - `& jobs` in a file is still an error. In a session file, `& bind` and `& source-env` are errors that name `Shell.bind` and `Shell.loadEnvironment`. `& set-user-var` is allowed in every file (R96), as is `Shell.setUserVariable`.
 - [ ] **Step 2: Run `[commands]`.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run `[commands]`, then the whole target.** Expected: PASS.

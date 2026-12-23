@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <deque>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -14,6 +15,7 @@
 #include <frontend/check/NameLookup.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptScope.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
@@ -27,31 +29,14 @@ namespace
 {
     // {{{ What a tree uses
 
-    /// @return The names of the bindings of a session, as others import them; nothing for one that they
-    /// cannot.
-    [[nodiscard]] std::vector<std::optional<std::string>> exportedNames(typedtree::Tree const& tree)
-    {
-        auto counts = std::map<std::string_view, uint32_t> {};
-        auto names = std::vector<std::optional<std::string>> {};
-        for (auto const& binding: tree.bindings())
-        {
-            if (binding.isPrivate || !binding.outlivesCommand)
-            {
-                names.emplace_back();
-                continue;
-            }
-            auto const count = ++counts[binding.name];
-            names.emplace_back(count == 1 ? binding.name
-                                          : std::format("{}{}{}", binding.name, SessionMark, count));
-        }
-        return names;
-    }
-
     /// Collects what a tree holds on to.
     class UseCollector
     {
       public:
-        explicit UseCollector(typedtree::Tree const& tree): _tree { tree }, _names { exportedNames(tree) } {}
+        explicit UseCollector(typedtree::Tree const& tree):
+            _tree { tree }, _names { typedtree::exportNamesOf(tree) }
+        {
+        }
 
         [[nodiscard]] SessionUses run()
         {
@@ -282,7 +267,7 @@ std::optional<NameEntry> PromptScope::find(std::string_view name) const
 {
     constexpr auto Kinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type, NameKind::Module };
     auto file = NameTable {};
-    auto const later = NameCounts {};
+    auto const later = std::deque<NameCounts> {};
     auto const parts = name | std::views::split('.')
                        | std::views::transform([](auto part) { return std::string_view { part }; })
                        | std::ranges::to<std::vector>();

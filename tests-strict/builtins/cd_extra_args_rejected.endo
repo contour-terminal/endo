@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cd with too many positional arguments emits a clear arity error
+# expect-error: 'cd' takes only one directory
+# mode: check
+
+uses console, process
+
+& cd /tmp /foo

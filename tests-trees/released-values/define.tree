@@ -1,0 +1,27 @@
+; expect-definitions: 0 1 2 3
+(tree 4 "" session "session:release"
+  (types
+    (0 i64)
+    (1 str)
+    (2 unit)
+    (3 (fun 0 0))
+    (4 (fun 2 2))
+    (5 (var 0))
+    (6 (fun 5 2))
+    (7 (list 0)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (value 0 "text" outlivesCommand (type 1) (generics))
+  (value 1 "numbers" outlivesCommand (type 7) (generics))
+  (value 2 "number" outlivesCommand (type 0) (generics))
+  (function 3 "show" outlivesCommand (type 4) (arity 1) (generics) (params (0 "" 2)) (captures) (notChecked)
+    (callDirect (builtin "println") 2 @1:1-1:9 tail (typeArgs 1)
+      (topLevel 0 1 @2:1-2:9 (typeArgs))))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 2 @3:1-3:9
+      (string "text" 1 @4:1-4:9))
+    (initTopLevel 1 2 @5:1-5:9
+      (list 7 @6:1-6:9
+        (int 1 0 @7:1-7:9)))
+    (initTopLevel 2 2 @8:1-8:9
+      (int 5 0 @9:1-9:9))))

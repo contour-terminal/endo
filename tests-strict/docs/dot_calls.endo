@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions behind a dot
+# expect: (42, "a", 3)
+# expect:
+# mode: check
+
+uses console
+
+let double (x: i64): i64 = x * 2
+
+let width = 21
+
+println (width.double, " a ".trim, [1; 2; 3].length)
+# => (42, "a", 3)

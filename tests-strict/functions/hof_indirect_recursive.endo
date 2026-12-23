@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Typed HOF with indirect call — recursive user-defined function
+# expect: 15
+# mode: check
+
+uses console
+
+let double (x: bigint) = x * 2
+
+let rec apply_n (f: bigint -> bigint) (n: bigint) (x: bigint) =
+    if n == 0 then x
+    else apply_n f (n - 1) (f x)
+
+print (apply_n double 0 15)

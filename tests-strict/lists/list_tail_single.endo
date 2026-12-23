@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List tail single
+# expect: []
+# mode: check
+
+uses console
+
+print (tail [1])

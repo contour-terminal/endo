@@ -47,19 +47,6 @@ namespace
     return file;
 }
 
-/// @return The built-in functions, with those that only the prompt has.
-[[nodiscard]] Catalogue const& catalogueOfPrompt()
-{
-    static auto const catalogue = [] {
-        auto files = embeddedLibraryFiles() | std::ranges::to<std::vector<LibraryFile>>();
-        files.push_back(
-            { .name = "Prompt.endoi",
-              .content = "val Prompt.lastExitCode : i64\nval Prompt.words : str -> list<str>\n" });
-        return Catalogue::load(files).value();
-    }();
-    return catalogue;
-}
-
 /// @return The type of the last value that a typed line defines, empty if there is none; or the messages.
 [[nodiscard]] std::string typeOfLine(std::string_view text)
 {
@@ -68,10 +55,10 @@ namespace
     REQUIRE(line.parts.size() == 1);
     auto names = resolve(std::move(line.parts.front().file),
                          endo::typedtree::FileKind::Script,
-                         catalogueOfPrompt(),
+                         Catalogue::builtIn(),
                          {},
                          diagnostics);
-    auto const file = infer(std::move(names), catalogueOfPrompt(), {}, diagnostics);
+    auto const file = infer(std::move(names), Catalogue::builtIn(), {}, diagnostics);
     if (diagnostics.hasErrors())
         return messages(diagnostics.all() | std::ranges::to<std::vector>());
     auto const& bindings = file.resolved.bindings;

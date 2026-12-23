@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -33,6 +35,49 @@ constexpr auto StringEscapes = std::array {
     StringEscape { .written = 'r', .is = "\r" }, StringEscape { .written = '$', .is = "$" },
     StringEscape { .written = '`', .is = "`" },
 };
+
+/// The escapes of other languages that stand for one character.
+constexpr auto ForeignEscapes = std::array {
+    StringEscape { .written = 'a', .is = "\x07" }, StringEscape { .written = 'b', .is = "\x08" },
+    StringEscape { .written = 'e', .is = "\x1B" }, StringEscape { .written = 'E', .is = "\x1B" },
+    StringEscape { .written = 'f', .is = "\x0C" }, StringEscape { .written = 'v', .is = "\x0B" },
+};
+
+/// An escape of other languages that has the number of the character, such as `\x41` and `\033`.
+struct NumberEscape
+{
+    std::string_view start; ///< How it starts, without the backslash.
+    int base;               ///< The base of the number.
+    std::size_t skipped;    ///< How many characters stand in front of the digits.
+    std::size_t maxDigits;  ///< How many digits it has at most.
+};
+
+constexpr auto NumberEscapes = std::array {
+    NumberEscape { .start = "x", .base = 16, .skipped = 1, .maxDigits = 2 },
+    NumberEscape { .start = "0", .base = 8, .skipped = 0, .maxDigits = 3 },
+};
+
+/// @param source The source of a string behind a backslash.
+/// @return The character that other languages read there. Nothing if there is none, or if it is not ASCII:
+///         some of them mean a byte then, and others a character.
+[[nodiscard]] inline std::optional<char32_t> foreignEscape(std::string_view source) noexcept
+{
+    constexpr auto LastAscii = uint32_t { 0x7F };
+    if (source.empty())
+        return std::nullopt;
+    if (auto const* const escape = findRow(ForeignEscapes, source.front(), &StringEscape::written))
+        return static_cast<char32_t>(escape->is.front());
+    auto const* const escape =
+        findRowIf(NumberEscapes, [&](NumberEscape const& row) { return source.starts_with(row.start); });
+    if (escape == nullptr)
+        return std::nullopt;
+    auto const digits = source.substr(escape->skipped, escape->maxDigits);
+    auto number = uint32_t { 0 };
+    auto const read = std::from_chars(digits.data(), digits.data() + digits.size(), number, escape->base);
+    if (read.ec != std::errc {} || number > LastAscii)
+        return std::nullopt;
+    return static_cast<char32_t>(number);
+}
 
 /// The braces, which start and end a value in an interpolated string. Doubled, or behind a backslash,
 /// they are text.
@@ -141,7 +186,8 @@ struct CodePointEscape
 ///         text behind it.
 [[nodiscard]] constexpr bool isHidden(char32_t character) noexcept
 {
-    return isControl(character) || lookOf(character) == CharacterLook::DirectionChange;
+    auto const look = lookOf(character);
+    return isControl(character) || look == CharacterLook::Invisible || look == CharacterLook::DirectionChange;
 }
 
 /// @param text A text.

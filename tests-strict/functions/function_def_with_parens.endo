@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Function with parenthesized body
+# mode: check
+
+uses console
+
+let compute (x: bigint) (y: bigint) = (x + y) * 2

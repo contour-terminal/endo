@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <deque>
 #include <format>
 #include <map>
 #include <memory>
@@ -179,7 +180,7 @@ namespace
                 std::ranges::for_each(let.bindings, define);
             for (auto const& binding: let.bindings)
             {
-                auto const open = OpenDefinitions { *this, let, binding };
+                auto const open = OpenDefinitions { *this, _lookup.current().later(), let, binding };
                 if (kindOf(binding, let.kind) == DefinitionKind::Function)
                 {
                     counts.push_back(walkTopFunction(binding));
@@ -206,9 +207,10 @@ namespace
             for (auto const& accessor: property.accessors)
             {
                 auto const isGetter = accessor.kind == syntax::AccessorKind::Get;
-                _open.push_back({ .name = name, .kind = DefinitionKind::Property, .isCurrent = true });
-                auto const count = walkTopFunction(accessor.function);
-                _open.pop_back();
+                auto const count = [&] {
+                    auto const open = OpenDefinitions { *this, _lookup.current().later(), name };
+                    return walkTopFunction(accessor.function);
+                }();
                 auto const target = addBinding(property.name.name,
                                                isGetter ? BindingKind::Getter : BindingKind::Setter,
                                                property.visibility,
@@ -249,7 +251,8 @@ namespace
         {
             auto const parts = partsOf(open.module.name);
             auto found = _lookup.find(parts, ModuleKinds);
-            if (found.result == LookupResult::Found && _laterModules.contains(found.entry->inside.get()))
+            if (found.result == LookupResult::Found && _laterModules.contains(found.entry->inside.get())
+                && !found.entry->inside->isUnknown())
                 found = { .result = LookupResult::Later, .used = parts.size() };
             if (found.result != LookupResult::Found)
             {
@@ -346,6 +349,7 @@ namespace
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
                 _result.bindings.back().arity = isFunction ? arityOf(binding) : 0;
                 _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
+                _result.bindings.back().isMutable = let.kind == syntax::LetKind::Mutable;
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -372,21 +376,34 @@ namespace
         // }}}
         // {{{ Definitions
 
-        /// While it exists, the names of a `let` without `rec` are known to be in their own definition.
+        /// While it exists, some names are known to be in their own definition. Further definitions of the
+        /// current one in the same place do not count as those of a name that is defined further down.
         class OpenDefinitions
         {
           public:
-            OpenDefinitions(Resolver& resolver, syntax::Let const& let, syntax::Binding const& current):
-                _resolver { resolver }, _size { resolver._open.size() }
+            /// For a `let`; nothing happens if it is a `let rec`.
+            /// @param later What the module or block of the definition defines further down.
+            OpenDefinitions(Resolver& resolver,
+                            NameCounts& later,
+                            syntax::Let const& let,
+                            syntax::Binding const& current):
+                _resolver { resolver }, _later { later }, _size { resolver._open.size() }
             {
                 if (let.recursion == syntax::Recursion::Recursive)
                     return;
                 for (auto const& binding: let.bindings)
                     syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
-                        resolver._open.push_back({ .name = std::get<syntax::NamePattern>(pattern.node).name,
-                                                   .kind = kindOf(binding, let.kind),
-                                                   .isCurrent = &binding == &current });
+                        add(std::get<syntax::NamePattern>(pattern.node).name,
+                            kindOf(binding, let.kind),
+                            &binding == &current);
                     });
+            }
+
+            /// For a property.
+            OpenDefinitions(Resolver& resolver, NameCounts& later, std::string_view property):
+                _resolver { resolver }, _later { later }, _size { resolver._open.size() }
+            {
+                add(property, DefinitionKind::Property, true);
             }
 
             ~OpenDefinitions() { _resolver._open.resize(_size); }
@@ -397,7 +414,21 @@ namespace
             OpenDefinitions& operator=(OpenDefinitions&&) = delete;
 
           private:
+            void add(std::string_view name, DefinitionKind kind, bool isCurrent)
+            {
+                auto const* const local = _resolver._locals.find(name);
+                _resolver._open.push_back(
+                    { .name = name,
+                      .kind = kind,
+                      .isCurrent = isCurrent,
+                      .outside = local == nullptr ? std::nullopt : std::optional { *local } });
+                // Behind this definition the name is always found, so nobody asks for them again.
+                if (isCurrent)
+                    _later.removeAll(name);
+            }
+
             Resolver& _resolver;
+            NameCounts& _later;
             std::size_t _size;
         };
 
@@ -544,6 +575,27 @@ namespace
                 _reporter.report(range, parts, kinds, found, _open);
         }
 
+        /// Reports the name of another definition in the same `let` without `rec`. It does not matter what
+        /// else has that name.
+        /// @return Whether it is one.
+        [[nodiscard]] bool reportPartner(SourceRange const& range, std::string_view name)
+        {
+            auto const* const local = _locals.find(name);
+            auto const innermostFirst = _open | std::views::reverse;
+            auto const partner = std::ranges::find_if(innermostFirst, [&](OpenDefinition const& definition) {
+                auto const isSame = local == nullptr ? !definition.outside : definition.outside == *local;
+                return definition.name == name && !definition.isCurrent && isSame;
+            });
+            if (partner == innermostFirst.end())
+                return false;
+            _reporter.report(range,
+                             std::array { name },
+                             ValueKinds,
+                             { .result = LookupResult::Later },
+                             std::span { _open.begin(), partner.base() });
+            return true;
+        }
+
         /// Notes what a name in an expression refers to, `x` or `M.x`, also with fields behind it.
         /// @param nodes The Name, and the Field for each further part.
         void referValue(std::span<syntax::Expr const* const> nodes, Access access)
@@ -556,6 +608,8 @@ namespace
                                                                : field->name };
                 })
                 | std::ranges::to<std::vector>();
+            if (reportPartner(head.range, parts.front()))
+                return;
             if (auto const* const local = _locals.find(parts.front()))
             {
                 _result.targets.emplace(head.id, *local);
@@ -667,6 +721,8 @@ namespace
         void referValueArgument(syntax::TypeExpr const& argument, std::string_view name)
         {
             auto const parts = partsOf(name);
+            if (reportPartner(argument.range, parts.front()))
+                return;
             if (auto const* const local = _locals.find(parts.front()))
             {
                 _result.targets.emplace(argument.id, *local);
@@ -884,21 +940,25 @@ namespace
         void visit(syntax::Expr const& /*expr*/, syntax::LetIn const& let)
         {
             _locals.enter();
+            _laterLocals.emplace_back();
             walk(let.definition);
             walk(let.body);
+            _laterLocals.pop_back();
             _locals.leave();
         }
 
         void visit(syntax::Expr const& /*expr*/, syntax::Block const& block)
         {
             _locals.enter();
+            auto& later = _laterLocals.emplace_back();
             for (auto const& statement: block.statements)
-                forEachDefinedName(*statement, [&](std::string_view name) { _laterLocals.add(name); });
+                forEachDefinedName(*statement, [&](std::string_view name) { later.add(name); });
             for (auto const& statement: block.statements)
             {
-                forEachDefinedName(*statement, [&](std::string_view name) { _laterLocals.remove(name); });
+                forEachDefinedName(*statement, [&](std::string_view name) { later.remove(name); });
                 walk(statement);
             }
+            _laterLocals.pop_back();
             _locals.leave();
         }
 
@@ -916,7 +976,7 @@ namespace
                 std::ranges::for_each(let.bindings, define);
             for (auto const& binding: let.bindings)
             {
-                auto const open = OpenDefinitions { *this, let, binding };
+                auto const open = OpenDefinitions { *this, _laterLocals.back(), let, binding };
                 walkRightSide(binding);
             }
             if (!isRecursive)
@@ -1033,7 +1093,10 @@ namespace
         // }}}
 
         ResolvedFile& _result;
-        NameCounts _laterLocals; ///< What the blocks around the current place define further down.
+        /// What the blocks around the current place define further down, the innermost last. The first one
+        /// belongs to no block. A deque, since a reference to one stays valid while others come and go behind
+        /// it.
+        std::deque<NameCounts> _laterLocals = std::deque<NameCounts>(1);
         NameLookup _lookup;
         NameErrors& _errors;
         Diagnostics& _diagnostics;
@@ -1129,31 +1192,60 @@ namespace
     }
 } // namespace
 
+std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file)
+{
+    auto names = std::vector<std::optional<std::string>> {};
+    // The halves of a property are counted for themselves, as they have different names in the tree.
+    auto counts = std::map<std::pair<std::string_view, bool>, uint32_t> {};
+    for (auto const& binding: file.bindings)
+    {
+        if (file.kind != typedtree::FileKind::Session)
+        {
+            names.emplace_back(binding.name);
+            continue;
+        }
+        if (binding.visibility == syntax::Visibility::Private || binding.name.empty())
+        {
+            names.emplace_back();
+            continue;
+        }
+        auto const count = ++counts[{ binding.name, binding.kind == BindingKind::Setter }];
+        names.emplace_back(count == 1 ? binding.name
+                                      : std::format("{}{}{}", binding.name, SessionMark, count));
+    }
+    return names;
+}
+
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
     auto interface = ModuleInterface {
         .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
     };
-    for (auto const& binding: file.bindings)
+    auto commands = std::unordered_map<syntax::NodeId, std::string> {};
+    for (auto const& statement: file.file.statements)
+        if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+            for (auto const& binding: let->bindings)
+                commands.emplace(binding.target->id, commandOf(binding));
+    auto const commandAt = [&](syntax::NodeId node) {
+        auto const found = commands.find(node);
+        return found == commands.end() ? std::string {} : found->second;
+    };
+    for (auto const& [binding, valueName]: std::views::zip(file.bindings, interfaceNamesOf(file)))
     {
-        // A module defines each name once, so a second binding is the other half of a property.
-        auto const isNew = !interface.values.contains(binding.name);
+        if (!valueName)
+            continue;
+        // Each name is there once, so a second binding is the other half of a property.
+        auto const isNew = !interface.values.contains(*valueName);
         interface.values.insert_or_assign(
-            binding.name,
+            *valueName,
             ModuleValue { .visibility = binding.visibility,
                           .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
                           .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
+                          .isMutable = binding.isMutable && file.kind == typedtree::FileKind::Session,
                           .type = {},
-                          .command = {} });
+                          .command = commandAt(binding.node) });
     }
-    for (auto const& statement: file.file.statements)
-        if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
-            for (auto const& binding: let->bindings)
-                if (auto const* const target = std::get_if<syntax::NamePattern>(&binding.target->node))
-                    if (auto const value = interface.values.find(target->name);
-                        value != interface.values.end())
-                        value->second.command = commandOf(binding);
     addTypesTo(file.file.statements, interface);
     return interface;
 }

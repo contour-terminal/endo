@@ -109,6 +109,17 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
     { .source = "let first x ...rest = x", .type = "'a -> list<'b> -> 'a" },
     { .source = "let others x ...rest = rest\nlet xs = others \"a\" 1 2", .type = "list<i64>" },
     { .source = "let others x ...rest = rest\nlet xs: list<i64> = others \"a\"", .type = "list<i64>" },
+    // `f ()` passes an empty list if there is no other parameter, whatever the elements are.
+    { .source = "let all ...(xs: list<str>) = length xs\nlet n = all ()", .type = "i64" },
+    { .source = "let all ...(xs: list<unit>) = xs\nlet xs = all ()", .type = "list<unit>" },
+    { .source = "let all ...xs = xs\nlet xs: list<i64> = all ()", .type = "list<i64>" },
+    { .source = "let all ...xs = length xs\nlet n = all ()", .type = "i64" },
+    { .source = "let first x ...rest = x\nlet n = first 1", .type = "i64" },
+    { .source = "let all ...xs = length xs\nlet f () = all ()", .type = "unit -> i64" },
+    { .source = "let all ...xs = xs\nlet f () = all ()", .type = "unit -> list<'a>" },
+    { .source = "let all ...xs = xs\nlet xs = all ()\nlet n: i64 = sum xs\nlet ys = xs",
+      .type = "list<i64>" },
+    { .source = "let all (n: i64) ...xs = xs\nlet xs = all 1 ()", .type = "list<unit>" },
     { .source = "let joined (a: str) (b: str) ...words = join a words\nlet f = joined \",\"",
       .type = "str -> list<str> -> str" },
     { .source = "let f x =\n    let g () = x\n    g", .type = "'a -> unit -> 'a" },
@@ -219,10 +230,16 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     // Functions
     { .source = "let f x = x x", .message = "would contain itself" },
     { .source = "let f (x: i64) = x\nlet y = f 1 2", .message = "2:13 this argument is too much" },
+    { .source = "exit 0 1", .message = "1:8 this argument is too much: the function takes 1" },
+    { .source = "let x: i64 = exit 0 1 2",
+      .message = "1:21 this argument is too much: the function takes 1" },
     { .source = "let y = 1 2", .message = "this is no function" },
     { .source = "let f () = 1\nf", .message = "2:1 this function is not called -> write 'f ()' to call it" },
     { .source = "let check () = true\nlet ok = 4 > 3 && check",
       .message = "2:19 expected bool, got unit -> bool -> write 'check ()' to call it" },
+    { .source = "let f ...xs = 1\nf",
+      .message = "2:1 this function is not called -> write 'f ()' to call it" },
+    { .source = "let f ...(xs: list<str>) = 1\nf", .message = "2:1 this function is not called" },
     { .source = "module M =\n    let f () = 1\nM.f", .message = "3:1 this function is not called" },
     { .source = "let f (g: 'a -> 'a) = g 1", .message = "1:25 expected 'a, got i64" },
     { .source = "let f (x: 'a): 'a = 1", .message = "expected 'a, got i64" },
@@ -451,4 +468,42 @@ TEST_CASE("Inference: the time grows with the size of the file")
     CAPTURE(small, large);
     // Linear would be 4 times as long, quadratic 16 times.
     CHECK(large < small * Factor * 2.5);
+}
+
+TEST_CASE("A wrong use of a recursive function does not hide what is wrong with its definition")
+{
+    auto const errors = typeErrorsIn("let rec n (from: i64) = seq { yield n; yield! from (n + 1) }");
+    CAPTURE(errors);
+    CHECK(errors.contains("1:25 the type of this would contain itself"));
+    CHECK(errors.contains("1:47 this is no function"));
+    CHECK(errors.contains("1:53 '+' needs numbers"));
+    CHECK(std::ranges::count(typeErrorsIn("let rec f x = f + 1"), '\n') == 1);
+    CHECK(std::ranges::count(typeErrorsIn("let rec f x = f == 1"), '\n') == 1);
+}
+
+TEST_CASE("One mistake is one error, also if a type is open")
+{
+    auto const source =
+        std::string_view { GENERATE("let r = (Ok 42) + 1",
+                                    "let r = 1 + (Ok 42)",
+                                    "let r = -(Ok 42)",
+                                    "let r = (Ok 42) == \"a\"",
+                                    "let r = (Ok 42) < 1",
+                                    "let r = \"a\" - (Ok 1)",
+                                    "let r = [] * \"a\"",
+                                    "let f xs = length xs\nf [1] [2]",
+                                    "let f (x: i64) = x\nlet r = f 1 []",
+                                    "let r = 5 []",
+                                    "let r = println [] 1",
+                                    "let x = 1\nx <- []",
+                                    "let r = (Ok 1).foo",
+                                    "let r = { a = [] }",
+                                    "let f (n: bigint): bigint = n * 2 ensures result == n + n\n"
+                                    "let r = f 4",
+                                    "let f (n: i64) = n requires n > 0\nlet r = f 4 + 1",
+                                    "let f ...xs = 1\nf") };
+    CAPTURE(source);
+    auto const errors = typeErrorsIn(source);
+    CAPTURE(errors);
+    CHECK(std::ranges::count(errors, '\n') == 1);
 }

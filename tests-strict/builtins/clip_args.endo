@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: clip copies its arguments, joined by single spaces, without a trailing newline
+# expect-clipboard: hello world
+# mode: check
+
+uses console, process
+
+& clip hello world

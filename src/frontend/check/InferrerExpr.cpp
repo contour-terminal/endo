@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/CallArguments.hpp>
 #include <frontend/check/Inferrer.hpp>
 #include <frontend/check/NumberText.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -208,8 +209,11 @@ void Inferrer::giveUp(syntax::Expr const& expr, TermId expected)
 
 void Inferrer::limit(syntax::Expr const& expr, TermId type, TypeLimit limit)
 {
-    if (auto const result = _unifier.limit(type, limit); !result)
-        _errors.mismatch(expr, type, type, result.error());
+    auto const result = _unifier.limit(type, limit);
+    if (result)
+        return;
+    _errors.mismatch(expr, type, type, result.error());
+    _unifier.giveUp(type);
 }
 
 // }}}
@@ -465,38 +469,47 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Call const& node, TermId 
 {
     auto const callee = infer(*node.callee);
     auto const fixedArguments = fixedArgumentsOf(*node.callee);
+    auto const arguments = argumentsOf(node, fixedArguments);
+    if (arguments.empty())
+        check(*node.arguments.front(), primitive(Primitive::Unit));
+    auto const* const target = targetOf(node.callee->id);
+    auto const neverReturns = target != nullptr && isExit(*target);
     auto type = callee;
     auto parameters = std::vector<TermId> {};
-    for (auto const index: std::views::iota(std::size_t { 0 }, node.arguments.size()))
+    for (auto const index: std::views::iota(std::size_t { 0 }, arguments.size()))
     {
         if (fixedArguments && index >= *fixedArguments)
             break;
-        auto const step = stepOf(type);
+        // The result of `exit` has any type, also that of a function, but there is never one to call.
+        auto const step = neverReturns && index > 0 ? std::nullopt : stepOf(type);
         if (!step)
         {
             tooManyArguments(node, index, type);
+            _unifier.giveUp(callee);
             for (auto const& argument: node.arguments)
-                std::ignore = infer(*argument);
+                _unifier.giveUp(infer(*argument));
             giveUp(expr, expected);
             return;
         }
         parameters.push_back(step->parameter);
         type = step->result;
     }
-    if (fixedArguments && node.arguments.size() >= *fixedArguments)
+    if (fixedArguments && arguments.size() >= *fixedArguments)
     {
         // The other arguments, maybe none, are the elements of the list.
         auto const element = fresh();
         auto const step = stepOf(type);
         expect(step->parameter, _unifier.make(TermKind::List, { element }));
-        parameters.resize(node.arguments.size(), element);
+        parameters.resize(arguments.size(), element);
+        if (arguments.size() == *fixedArguments)
+            _emptyRests.push_back(element);
         type = step->result;
     }
 
     // What is expected of the result can tell what the arguments are, as in `xs |> map (fun x -> …)`.
     if (_unifier.kind(expected) != TermKind::Variable)
         expect(expected, type);
-    checkArguments(node.arguments, parameters);
+    checkArguments(arguments, parameters);
     give(expr, expected, type);
 }
 

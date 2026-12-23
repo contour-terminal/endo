@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Top-level ? unwraps Ok value
+# expect: 100
+# mode: check
+
+uses console
+
+let ok: result<i64, str> = Ok 100
+let x = ok?
+
+print x

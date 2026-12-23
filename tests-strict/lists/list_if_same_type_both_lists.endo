@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: if-then-else branches: both lists — should succeed
+# mode: check
+
+let x =
+    if true then [1; 2]
+    else [3; 4]

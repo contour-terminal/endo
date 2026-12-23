@@ -72,10 +72,12 @@ namespace
             auto const declarations = std::exchange(_out, {});
 
             writeTypes();
-            return std::format("(tree {} {} {}{}{}{}{})\n",
-                               Version,
+            auto const isSession = _tree.kind() == FileKind::Session;
+            return std::format("(tree {} {} {}{}{}{}{}{})\n",
+                               isSession ? SessionVersion : Version,
                                quote(_tree.fileName()),
                                wordOf(_tree.kind()),
+                               isSession ? " " + quote(_tree.sessionName()) : std::string {},
                                _out,
                                uses,
                                declarations,
@@ -189,6 +191,8 @@ namespace
         static bool isSet(bool value) { return value; }
 
         static bool isSet(CallPosition position) { return position == CallPosition::Tail; }
+
+        static bool isSet(CommandPlacement placement) { return placement == CommandPlacement::Background; }
 
         template <typename Item>
         static bool hasContent(std::vector<Item> const& items)
@@ -305,7 +309,7 @@ namespace
 
         void write(Target const& target) { writeReference(target); }
 
-        void write(std::variant<LocalRef, TopLevelRef> const& target) { writeReference(target); }
+        void write(std::variant<LocalRef, TopLevelRef, ImportRef> const& target) { writeReference(target); }
 
         void writeReference(auto const& reference)
         {
