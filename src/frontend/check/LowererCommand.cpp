@@ -414,7 +414,8 @@ ExprId Lowerer::command(Pipeline& pipeline,
         {
             auto const& name = builtinCommandOf(*plan.stage)->name;
             stage.runs = typedtree::BuiltinCommand { std::string { name } };
-            _tree.useCommand(std::string { name });
+            if (!std::ranges::contains(_tree.usedCommands(), name))
+                _tree.useCommand(std::string { name });
         }
         for (auto const argument: plan.arguments)
             std::ranges::copy(operands[argument].parts, std::back_inserter(stage.arguments));

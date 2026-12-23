@@ -226,6 +226,7 @@ TEST_CASE("Lowering: programs with commands have valid trees")
         "match (& grep -q TODO x) with\n| Ok _ -> println \"yes\"\n| Error e -> println e.message",
         "let use file = (File.open \"a\" \"r\")?\n& git a",
         "& cat {1..10000}",
+        "& echo a | cat\n& echo b",
     });
     for (auto const source: samples)
     {
