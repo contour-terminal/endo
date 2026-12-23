@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A file that is opened with a plain let
+# expect-error: must be closed
+# mode: check
+
+uses console, fs.read, fs.write
+
+let firstLine (path: str): result<option<str>, str> =
+    let file = (File.open path "r")?
+    File.readLine file
+
+match firstLine "notes.txt" with
+| Ok _ -> println "read"
+| Error message -> println message

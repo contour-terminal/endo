@@ -77,8 +77,10 @@ constexpr auto TypeSamples = std::to_array<Sample>({
       .expected = "list<Port> -> list<i64>" },
 });
 
-constexpr auto YieldPlace =
-    std::string_view { "'yield' must be a line of its own in a 'seq', or in an 'if', 'match' or loop there" };
+constexpr auto YieldPlace = std::string_view {
+    "'yield' must be a line of its own in a 'seq', or in an 'if', 'match' or loop there, and "
+    "not inside a lambda"
+};
 
 constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let x: lazy<str> = lazy 1",

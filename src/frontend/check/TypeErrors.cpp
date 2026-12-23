@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -28,24 +29,33 @@ namespace
         return unifier.kind(id) == TermKind::Primitive && unifier.isNumber(id);
     }
 
-    /// @return The name of the one of two number types that has more values; a type that is not known has
-    /// none.
+    /// @return The type that a number has or gets; none if it is an integer whose type is still open.
+    [[nodiscard]] std::optional<Primitive> numberType(Unifier const& unifier, TermId id)
+    {
+        if (unifier.kind(id) == TermKind::Primitive)
+            return unifier.primitiveOf(id);
+        auto const isFraction =
+            unifier.kind(id) == TermKind::Variable && unifier.state(id).numbers == Fractions;
+        return isFraction ? std::optional { Primitive::F64 } : std::nullopt;
+    }
+
+    /// @return The name of the one of two number types that has more values.
     [[nodiscard]] std::string_view widerOf(Unifier const& unifier, TermId left, TermId right)
     {
         using typedtree::NumberClass;
-        auto const rank = [&](TermId id) {
-            if (unifier.kind(id) != TermKind::Primitive)
+        auto const rank = [](std::optional<Primitive> type) {
+            if (!type)
                 return std::pair { 0U, 0U };
-            auto const& info = primitiveInfo(unifier.primitiveOf(id));
+            auto const& info = primitiveInfo(*type);
             // The classes are in this order: integers of a fixed size, unlimited ones, and fractions.
             auto const isFixed = (std::to_underlying(info.numberClass) & FixedIntegers) != 0;
             auto const wideness =
                 isFixed ? std::to_underlying(NumberClass::Unsigned) : std::to_underlying(info.numberClass);
             return std::pair { unsigned { wideness }, unsigned { info.bits } };
         };
-        auto const wider = rank(left) < rank(right) ? right : left;
-        return unifier.kind(wider) == TermKind::Primitive ? primitiveInfo(unifier.primitiveOf(wider)).name
-                                                          : std::string_view { "f64" };
+        auto const one = numberType(unifier, left);
+        auto const other = numberType(unifier, right);
+        return primitiveInfo((rank(one) < rank(other) ? other : one).value_or(Primitive::F64)).name;
     }
 } // namespace
 

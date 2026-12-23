@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <string_view>
@@ -138,6 +139,20 @@ TEST_CASE("Inference: a recursive use inside a nested 'let' has type arguments")
                       "    and other y = if true then y else one y\n"
                       "    (x, one 1)")
           == "2:21 'b, 3:39 'c, 4:9 i64");
+}
+
+TEST_CASE("Inference: a pattern in a 'let rec' is reported once")
+{
+    // The parser does so.
+    for (auto const* const pattern: { "(f, g)", "_", "()", "[f]", "(Some f)", "(f as g)" })
+    {
+        for (auto const* const head: { "let rec ", "let rec h x = h x\nand " })
+        {
+            auto const source = std::format("{}{} = unreachable", head, pattern);
+            CAPTURE(source);
+            CHECK(std::ranges::count(typeErrorsIn(source), '\n') == 1);
+        }
+    }
 }
 
 TEST_CASE("Inference: cases of unions are literals, and a 'fun' is a function")

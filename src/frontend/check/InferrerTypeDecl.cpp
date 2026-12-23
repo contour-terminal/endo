@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -128,16 +129,18 @@ void Inferrer::declareBuiltinRecords()
 std::vector<TermId> Inferrer::enterTypeParameters(syntax::TypeDecl const& type)
 {
     auto variables = std::vector<TermId> {};
-    auto& known = _tickNames.emplace_back(TickNames { .level = _level, .types = {}, .values = {} });
+    _tickNames.push_back({ .level = _level, .types = {}, .values = {} });
     for (auto const& parameter: type.parameters)
     {
         if (parameter.type)
         {
-            known.values.insert_or_assign(parameter.name, typeFrom(*parameter.type));
+            // A value in the type can have definitions, which move _tickNames.
+            auto const valueType = typeFrom(*parameter.type);
+            _tickNames.back().values.insert_or_assign(parameter.name, valueType);
             continue;
         }
         variables.push_back(_unifier.rigid(_level, parameter.name));
-        known.types.insert_or_assign(parameter.name, variables.back());
+        _tickNames.back().types.insert_or_assign(parameter.name, variables.back());
     }
     return variables;
 }
@@ -212,31 +215,48 @@ DeclaredAlias Inferrer::aliasFrom(syntax::TypeDecl const& type,
 void Inferrer::addAliases(std::vector<std::pair<syntax::TypeDecl const*, DeclaredAlias>> aliases)
 {
     // One after the other is added, once all that it is made of are there. What is left goes round in
-    // circles.
-    auto known = std::set<TypeName> {};
-    for (auto const& [type, alias]: aliases)
-        known.insert(alias.name);
-    auto const isReady = [&](std::pair<syntax::TypeDecl const*, DeclaredAlias> const& each) {
-        return std::ranges::none_of(
-            _unifier.partsFirst(_unifier.part(each.second.base.type, 1)), [&](TermId part) {
-                return _unifier.kind(part) == TermKind::Named && known.contains(_unifier.nameOf(part));
-            });
-    };
-    while (!aliases.empty())
+    // circles or is made of what does so.
+    auto indices = std::map<TypeName, std::size_t> {};
+    for (auto const index: std::views::iota(std::size_t { 0 }, aliases.size()))
+        indices.emplace(aliases[index].second.name, index);
+    auto parts = std::vector<std::set<std::size_t>>(aliases.size());
+    auto users = std::vector<std::vector<std::size_t>>(aliases.size());
+    auto ready = std::vector<std::size_t> {};
+    for (auto const index: std::views::iota(std::size_t { 0 }, aliases.size()))
     {
-        auto const next = std::ranges::find_if(aliases, isReady);
-        if (next != aliases.end())
-        {
-            known.erase(next->second.name);
-            _declared.add(std::move(next->second));
-            aliases.erase(next);
-            continue;
-        }
-        _errors.report(aliases.front().first->name.range,
-                       std::format("the type '{}' is made of itself", aliases.front().first->name.name),
-                       "use a union, whose cases can hold values of the same type");
-        return; // Without a declaration, a type is equal only to itself, and nothing looks into it.
+        for (auto const part: _unifier.partsFirst(_unifier.part(aliases[index].second.base.type, 1)))
+            if (_unifier.kind(part) == TermKind::Named)
+                if (auto const known = indices.find(_unifier.nameOf(part)); known != indices.end())
+                    if (parts[index].insert(known->second).second)
+                        users[known->second].push_back(index);
+        if (parts[index].empty())
+            ready.push_back(index);
     }
+    auto left = indices;
+    while (!ready.empty())
+    {
+        auto const index = ready.back();
+        ready.pop_back();
+        for (auto const user: users[index])
+            if (parts[user].erase(index) > 0 && parts[user].empty())
+                ready.push_back(user);
+        auto& alias = aliases[index].second;
+        left.erase(alias.name);
+        _declared.add(std::move(alias));
+    }
+    if (left.empty())
+        return;
+
+    // Each one that is left has a part that is left, so this comes to a circle.
+    auto inCircle = std::ranges::min(left | std::views::values);
+    auto seen = std::set<std::size_t> {};
+    while (seen.insert(inCircle).second)
+        inCircle = *parts[inCircle].begin();
+    auto const& name = aliases[inCircle].first->name;
+    // Without a declaration, a type is equal only to itself, and nothing looks into it.
+    _errors.report(name.range,
+                   std::format("the type '{}' is made of itself", name.name),
+                   "use a union, whose cases can hold values of the same type");
 }
 
 void Inferrer::declareRecord(syntax::TypeDecl const& type,

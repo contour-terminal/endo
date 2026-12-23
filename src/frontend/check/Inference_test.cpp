@@ -174,6 +174,8 @@ struct ErrorSample
 };
 
 constexpr auto ErrorSamples = std::to_array<ErrorSample>({
+    { .source = R"(let f (a: i64) c = if c then a elif c then "a" else "b")",
+      .message = "the branches have different types: i64 and str" },
     // Numbers
     { .source = "let x: u8 = 300", .message = "1:13 300 does not fit in u8" },
     { .source = "let x: u8 = -1", .message = "-1 does not fit in u8" },
@@ -209,6 +211,8 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let x: i8 = -129",
       .message = "-> write a number closer to 0, or a type that is large enough" },
     { .source = "let f (a: u8) (b: i64) = a + b", .message = "convert one side, as in 'i64 n'" },
+    { .source = "let f (n: i64) = n / 0.5", .message = "convert one side, as in 'f64 n'" },
+    { .source = "let f (n: bigint) = 0.5 * n", .message = "convert one side, as in 'f64 n'" },
     { .source = "let f (a: i64) (b: bigint) = a + b", .message = "convert one side, as in 'bigint n'" },
     { .source = "let f (a: f32) (b: f64) = a + b", .message = "convert one side, as in 'f64 n'" },
     // Functions

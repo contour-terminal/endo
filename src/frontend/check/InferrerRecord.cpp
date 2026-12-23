@@ -311,8 +311,9 @@ void Inferrer::noField(SourceRange range, TermId type, std::string_view name)
 {
     auto write = TermWriter { _unifier };
     auto closest = ClosestName { name };
+    auto const plain = _aliases.plain(type);
     auto const* const record =
-        _unifier.kind(type) == TermKind::Named ? _declared.findRecord(_unifier.nameOf(type)) : nullptr;
+        _unifier.kind(plain) == TermKind::Named ? _declared.findRecord(_unifier.nameOf(plain)) : nullptr;
     if (record != nullptr)
         for (auto const& field: record->fields)
             closest.consider(field.name);
@@ -324,7 +325,9 @@ void Inferrer::noField(SourceRange range, TermId type, std::string_view name)
 
 std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field const& node, TermId base)
 {
-    auto const kind = _unifier.kind(base);
+    // A type with a condition has the fields of its base type.
+    auto const plain = _aliases.plain(base);
+    auto const kind = _unifier.kind(plain);
     if (kind == TermKind::Any)
         return std::nullopt;
     if (kind == TermKind::Variable && !_unifier.isNumber(base))
@@ -344,33 +347,31 @@ std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field
     }
 
     auto const* const record =
-        kind == TermKind::Named ? _declared.findRecord(_unifier.nameOf(base)) : nullptr;
+        kind == TermKind::Named ? _declared.findRecord(_unifier.nameOf(plain)) : nullptr;
     if (auto const* const field = record == nullptr ? nullptr : record->find(node.name))
-        return fieldOf(*field, base);
-    auto const* const type = kind == TermKind::Named ? _declared.findUnion(_unifier.nameOf(base)) : nullptr;
+        return fieldOf(*field, plain);
+    auto const* const type = kind == TermKind::Named ? _declared.findUnion(_unifier.nameOf(plain)) : nullptr;
     auto const casesWith =
         type == nullptr ? 0 : std::ranges::count_if(type->cases, [&](DeclaredCase const& each) {
             return syntax::findRow(each.parts, std::string_view { node.name }, &DeclaredField::name)
                    != nullptr;
         });
-    if (type != nullptr && std::cmp_equal(casesWith, type->cases.size()))
-        return unionField(expr, *type, node.name, base);
+    if (casesWith > 0 && std::cmp_equal(casesWith, type->cases.size()))
+        return unionField(expr, *type, node.name, plain);
     if (kind == TermKind::Tuple && node.name.front() >= '0' && node.name.front() <= '9')
-        return tuplePart(expr, node, base);
+        return tuplePart(expr, node, plain);
     auto const isRow = [&](auto const& row) {
         return row.of == kind && row.name == node.name;
     };
     if (auto const* const property = syntax::findRowIf(PartProperties, isRow);
-        property != nullptr && property->part < _unifier.parts(base).size())
-        return _unifier.part(base, property->part);
+        property != nullptr && property->part < _unifier.parts(plain).size())
+        return _unifier.part(plain, property->part);
     if (syntax::findRowIf(CaseProperties, isRow) != nullptr)
         return primitive(Primitive::Bool);
     if (auto const called = functionMember(expr, node.name, base))
         return called;
-    if (auto const plain = _aliases.plain(base); plain != _unifier.resolve(base))
-        return memberOf(expr, node, plain);
     if (type != nullptr && casesWith > 0)
-        return unionField(expr, *type, node.name, base);
+        return unionField(expr, *type, node.name, plain);
     noField(expr.range, base, node.name);
     return std::nullopt;
 }
@@ -403,9 +404,10 @@ std::optional<TermId> Inferrer::functionMember(syntax::Expr const& expr, std::st
                                         { .function = BuiltinRef { function->name }, .receiver = 0 },
                                         base))
             return type;
-    auto const kind = _unifier.kind(base);
-    auto const isBuiltin = kind == TermKind::Named && _unifier.nameOf(base).module == BuiltinModule;
-    auto const typeName = isBuiltin ? std::string_view { _unifier.nameOf(base).name } : std::string_view {};
+    auto const plain = _aliases.plain(base);
+    auto const kind = _unifier.kind(plain);
+    auto const isBuiltin = kind == TermKind::Named && _unifier.nameOf(plain).module == BuiltinModule;
+    auto const typeName = isBuiltin ? std::string_view { _unifier.nameOf(plain).name } : std::string_view {};
     auto const* const module = syntax::findRowIf(
         MemberModules, [&](MemberModule const& row) { return row.of == kind && row.name == typeName; });
     if (module == nullptr)
@@ -434,7 +436,7 @@ std::optional<TermId> Inferrer::useMember(syntax::Expr const& expr,
         others.push_back(_unifier.part(type, 0));
         type = _unifier.part(type, 1);
     }
-    if (_unifier.kind(type) != TermKind::Function || !_unifier.unify(_unifier.part(type, 0), base))
+    if (_unifier.kind(type) != TermKind::Function || !_aliases.tryFit(_unifier.part(type, 0), base))
         return std::nullopt;
     type = _unifier.part(type, 1);
     for (auto const parameter: others | std::views::reverse)

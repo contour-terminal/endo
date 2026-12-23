@@ -129,7 +129,7 @@ void Inferrer::visit(syntax::Pattern const& pattern,
 
     auto const* const own = _declared.findUnion({ .module = ref->type.module, .name = ref->type.name });
     auto const count =
-        own == nullptr ? std::size_t { holdsValue ? 1U : 0U } : own->find(node.name)->parts.size();
+        own == nullptr ? std::size_t { holdsValue ? 1U : 0U } : own->find(ref->name)->parts.size();
     auto const isRight = checkCaseParts(pattern, node, count);
     if (node.argument)
         bind(*node.argument, isRight ? _unifier.part(instance, 0) : _unifier.any(), mutability);

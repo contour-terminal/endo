@@ -336,6 +336,8 @@ class Inferrer
     };
 
     [[nodiscard]] TermId typeFrom(syntax::TypeExpr const& type);
+    /// @return Whether a `ref` can hold values of a type; otherwise it has been reported.
+    [[nodiscard]] bool checkContent(SourceRange range, TermId content);
     [[nodiscard]] TermId typeOr(syntax::TypePtr const& type, TermId otherwise);
     [[nodiscard]] TermId visit(syntax::TypeExpr const& type, syntax::NamedType const& node);
     [[nodiscard]] TermId visit(syntax::TypeExpr const& type, syntax::TickType const& node);
@@ -495,12 +497,21 @@ class Inferrer
         File,     ///< The whole script or session file, which then ends.
     };
 
+    /// What is known about the `?` and failing commands that leave a function.
+    enum class ExitUse : uint8_t
+    {
+        Unused,   ///< There is none so far.
+        Used,     ///< There is one, so the function must give an option or a result.
+        Reported, ///< That the function gives something else has been reported.
+    };
+
     /// Where a `?` leads to.
     struct Exit
     {
         ExitKind kind {};      ///< What it leaves.
         TermId type {};        ///< What it must give: the result of the function, or what the `try` handles.
         std::string_view name; ///< For Nothing and Cleanup: what is around it, for the message.
+        ExitUse use {};        ///< For Function.
     };
 
     /// Runs a function in which a `?` leads to another place.
@@ -512,6 +523,10 @@ class Inferrer
     [[nodiscard]] std::optional<TermId> wrappedType(syntax::Expr const& operand,
                                                     TermId type,
                                                     std::string_view sign);
+    /// Reports that a function that a `?` or a failing command leaves ends with something else than an option
+    /// or a result.
+    /// @return Whether that is what is wrong. It is reported once for each function.
+    [[nodiscard]] bool reportEnd(syntax::Expr const& expr, TermId expected, TermId actual);
 
     /// What passes a failure on, for the message if that is not possible.
     struct Leaving

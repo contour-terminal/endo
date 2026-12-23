@@ -33,14 +33,20 @@ class TypeAliases
     /// are.
     [[nodiscard]] TermId plain(TermId type) const;
 
+    /// Call it only when no unknown type can become known any more.
     /// @return A type without any type that has a condition, also in a `ref`: the one that values have when
-    /// the program runs.
-    [[nodiscard]] TermId erased(TermId type) { return without(type, Extent::Everywhere, _erased); }
+    /// the program runs. If it is too large, another one that is so too. After such a one, Any for types that
+    /// have not been asked for before, since the program has an error.
+    [[nodiscard]] TermId erased(TermId type);
 
     /// Makes a type equal to the expected one, or usable as such. After an error, a part of what is not known
     /// may have become known.
     /// @return Nothing, or why the types themselves cannot be equal.
     [[nodiscard]] std::expected<void, UnifyError> fit(TermId expected, TermId actual);
+
+    /// The same as fit(), but if it is not possible, nothing changes.
+    /// @return Whether it was possible.
+    [[nodiscard]] bool tryFit(TermId expected, TermId actual);
 
     /// Finds the type of what is one of two types.
     /// @return It, or nothing if there is none.
@@ -54,20 +60,30 @@ class TypeAliases
         Everywhere, ///< In all parts.
     };
 
-    using Replaced = std::map<TermId, TermId>;
+    /// Types without those that have a condition, while they are made.
+    struct Replacement
+    {
+        Extent extent {};                ///< Where they are replaced.
+        std::map<TermId, TermId> types;  ///< What each type became.
+        std::map<TermId, TermId> bases;  ///< The base types of those that have a condition.
+        std::optional<TermId> otherwise; ///< Once a type was too large: what all others become.
+    };
 
     [[nodiscard]] TermId baseOf(TermId type, DeclaredAlias const& alias) const;
     [[nodiscard]] DeclaredAlias const* aliasOf(TermId type) const;
-    [[nodiscard]] TermId without(TermId type, Extent extent, Replaced& replaced) const;
+    [[nodiscard]] TermId without(TermId type, Replacement& replacement) const;
+    /// @return A type that is too large, see Unifier::isTooLarge().
+    [[nodiscard]] TermId tooLarge() const;
     /// @return A type with other parts, or itself if they are the same.
-    [[nodiscard]] TermId withParts(TermId type, Extent extent, Replaced const& replaced) const;
+    [[nodiscard]] TermId withParts(TermId type, Replacement const& replacement) const;
     /// @return Whether the types of a kind differ in nothing but values that can only be read.
     [[nodiscard]] bool isReadOnly(TermId type) const;
     [[nodiscard]] bool fitParts(TermId expected, TermId actual) const;
 
     DeclaredTypes const& _declared;
     Unifier& _unifier;
-    Replaced _erased;
+    Replacement _erased { .extent = Extent::Everywhere, .types = {}, .bases = {}, .otherwise = {} };
+    mutable std::map<TypeName, TermId> _plain; ///< What plain() found for types without arguments.
 };
 
 } // namespace endo::frontend

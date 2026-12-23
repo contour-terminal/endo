@@ -172,8 +172,9 @@ void Inferrer::give(syntax::Expr const& expr, TermId expected, TermId actual)
     auto const result = _aliases.fit(expected, actual);
     if (result)
         return;
-    if (reportMissingConversion(expr, expected, actual))
+    if (reportMissingConversion(expr, expected, actual) || reportEnd(expr, expected, actual))
     {
+        _unifier.giveUp(actual);
         giveUp(expr, expected);
         return;
     }

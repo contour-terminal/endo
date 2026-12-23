@@ -17,6 +17,8 @@ add_library(endo-frontend STATIC
     check/CommandPlaces.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
+    check/Exhaustiveness.hpp
+    check/Exhaustiveness.cpp
     check/FileKind.hpp
     check/FileKind.cpp
     check/FileNames.hpp
@@ -57,10 +59,26 @@ add_library(endo-frontend STATIC
     check/NameTable.cpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/PatternMatrix.hpp
+    check/PatternMatrix.cpp
+    check/PatternShape.hpp
+    check/PatternShape.cpp
+    check/Reports.hpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
     check/Resolver.hpp
     check/Resolver.cpp
+    check/RuleCaptures.cpp
+    check/RuleExports.cpp
+    check/RuleParts.hpp
+    check/RulePlaces.cpp
+    check/RuleRecursiveTypes.cpp
+    check/RuleResources.cpp
+    check/RuleUnused.cpp
+    check/RuleWalk.hpp
+    check/RuleYields.cpp
+    check/Rules.hpp
+    check/Rules.cpp
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
@@ -72,6 +90,8 @@ add_library(endo-frontend STATIC
     check/TypeOutput.cpp
     check/Unifier.hpp
     check/Unifier.cpp
+    check/UnionCases.hpp
+    check/UnionCases.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -127,6 +147,7 @@ if(ENDO_TESTING)
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
         check/ClosestName_test.cpp
+        check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
@@ -145,6 +166,7 @@ if(ENDO_TESTING)
         check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
+        check/Rules_test.cpp
         check/Unifier_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
