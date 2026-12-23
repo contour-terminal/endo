@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: TypeAnnotation result type
+# expect: Ok 42
 # mode: check
 
 uses console

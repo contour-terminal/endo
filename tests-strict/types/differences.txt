@@ -1,3 +1,10 @@
 option_map_pipeline.endo: prints 42.0, since the lambda with _ works on f64 (earlier twin)
 result_dot_isOk_1.endo: the earlier twin also prints isError
 try_unwrap_some.endo: the earlier twin prints values, where the old test only checked that it compiles
+annotations/let_list_int.endo: the old test only checked that it compiles and stated no output; the twin states what it prints
+annotations/let_tuple.endo: the old test only checked that it compiles and stated no output; the twin states what it prints
+annotations/nested_list_option.endo: the old test only checked that it compiles and stated no output; the twin states what it prints
+annotations/nested_option_list.endo: the old test only checked that it compiles and stated no output; the twin states what it prints
+annotations/option_type.endo: the old test only checked that it compiles and stated no output; the twin states what it prints
+annotations/result_type.endo: the old test only checked that it compiles and stated no output; the twin states what it prints
+result_unwrapped_in_binary_ok.endo: the old test only checked that it compiles and stated no output; the twin states what it prints

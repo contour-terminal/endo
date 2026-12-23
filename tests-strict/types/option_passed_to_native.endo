@@ -4,4 +4,4 @@
 # expect-error: expected str, got option<str>
 # mode: check
 
-let found = File.exists (env "HOME") + "/repo"
+let found = File.exists (env "HOME" + "/repo")
