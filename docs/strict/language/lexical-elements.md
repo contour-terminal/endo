@@ -93,8 +93,8 @@ A `$` in front of a letter is an error in `"…"`, because the value is not put 
 ### Reserved Words
 
 `and`, `as`, `break`, `continue`, `do`, `elif`, `else`, `export`, `false`, `finally`, `for`, `fun`, `if`, `in`,
-`lazy`, `let`, `manual`, `match`, `mut`, `of`, `private`, `rec`, `return`, `seq`, `then`, `true`, `try`, `type`,
-`unreachable`, `use`, `when`, `while`, `with`, `yield`
+`lazy`, `let`, `manual`, `match`, `mut`, `of`, `private`, `rec`, `ref`, `return`, `seq`, `then`, `true`, `try`,
+`type`, `unreachable`, `use`, `when`, `while`, `with`, `yield`
 
 These have a meaning only in certain places, and can be names elsewhere: `assert`, `assume`, `because`, `decreases`,
 `ensures`, `invariant`, `requires`, `result`, `self`, `uses`, `where`. To avoid confusion, choose other names.

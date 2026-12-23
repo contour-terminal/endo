@@ -15,7 +15,7 @@ description: Arithmetic, comparison and logic, the pipe, and which operator come
 | `+` | joins | two texts |
 | `==`, `<>` or `!=` | same contents, different contents | all types [that can be compared](type-system.md#comparison) |
 | `<` `<=` `>` `>=` | order | numbers, texts, sizes, times |
-| `&&`, `\|\|`, `not` or `!` | and, or, not | `bool` |
+| `&&`, `\|\|`, `!` | and, or, not | `bool` |
 | `::` | puts an element in front | an element and a list |
 | `@` | joins | two lists |
 | `\|>` | passes a value to a function | a value and a function |
@@ -24,6 +24,8 @@ description: Arithmetic, comparison and logic, the pipe, and which operator come
 | `<-` | [changes](variables-and-bindings.md#names-that-change) | a `let mut`, a `ref` or a property |
 
 - `&&` and `||` look at their right side only if the left one does not decide.
+- `not` is a function that does the same as `!`. So `not isEmpty xs` is an error, and `!isEmpty xs` or
+  `not (isEmpty xs)` is right.
 - For bits, there are the functions `shiftLeft` and `shiftRight`. `<<` and `>>` are no shifts, and there are no
   operators for "and" and "or" of bits.
 - `=` only defines names. To compare, write `==`.
@@ -36,7 +38,7 @@ From the strongest to the weakest:
 | | Operators | Several in a row |
 |---|---|---|
 | 1 | a call `f x`, `x.name`, `xs[i]`, `x?` | from the left |
-| 2 | `-x`, `not x` | |
+| 2 | `-x`, `!x` | |
 | 3 | `**` | from the right: `2 ** 3 ** 2` is `2 ** 9` |
 | 4 | `*` `/` `%` | from the left |
 | 5 | `+` `-` | from the left |
