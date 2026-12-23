@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <initializer_list>
 #include <string>
+#include <system_error>
+#include <tuple>
 
 #include <commands/TestServices.hpp>
 
@@ -61,6 +67,9 @@ TEST_CASE("File commands use the file system they are given", "[commands]")
     CHECK(runWith(services, { "rm", "-r", "/from" }) == Outcome {});
     CHECK_FALSE(services.files.exists("/from"));
 
+    CHECK(runWith(services, { "mktemp", "-d" }).exitCode == 1); // There is no such directory yet.
+    CHECK_FALSE(services.files.exists("/tmp-of-user"));
+    REQUIRE(services.files.createDirectory("/tmp-of-user").has_value());
     auto const created = runWith(services, { "mktemp", "-d" });
     CHECK(created.output.starts_with("/tmp-of-user/tmp."));
     CHECK(services.files.isDirectory(created.output.substr(0, created.output.size() - 1)));
@@ -73,6 +82,96 @@ TEST_CASE("File commands use the file system they are given", "[commands]")
     CHECK(runWith(services, { "find", "/to" }).exitCode == 130);
     CHECK(runWith(services, { "grep", "-r", "x", "/to" }).exitCode == 130);
     CHECK(services.files.exists("/to/sub/b"));
+}
+
+TEST_CASE("File commands keep what they were not asked to remove", "[commands]")
+{
+    auto services = Services {};
+
+    SECTION("mv -n with a name that differs only in case")
+    {
+        createFiles(services, { "/foo", "/Foo" });
+        CHECK(runWith(services, { "mv", "-n", "/foo", "/Foo" }) == Outcome {});
+        CHECK(services.files.readFile("/Foo") == "/Foo");
+    }
+
+    SECTION("rm -r of a link with a separator")
+    {
+        createFiles(services, { "/dir/a" });
+        services.files.addSymlink("/link", "/dir");
+        CHECK(runWith(services, { "rm", "-r", "/link/" })
+              == Outcome { .exitCode = 1, .errors = "rm: cannot remove '/link/': Not a directory\n" });
+        CHECK(services.files.exists("/dir/a"));
+    }
+
+    SECTION("cp of a directory into itself")
+    {
+        createFiles(services, { "/a/x" });
+        CHECK(runWith(services, { "cp", "-r", "/a", "/a/b" })
+              == Outcome { .exitCode = 1,
+                           .errors = "cp: cannot copy a directory, '/a', into itself, '/a/b'\n" });
+        CHECK_FALSE(services.files.exists("/a/b"));
+    }
+
+    SECTION("cp to a directory that vanishes")
+    {
+        createFiles(services, { "/from/a", "/b", "/dir/x" });
+        // Asked while /from is copied.
+        services.stop = [&services] {
+            std::ignore = services.files.removeAll("/dir");
+            return false;
+        };
+        std::ignore = runWith(services, { "cp", "-r", "/from", "/b", "/dir" });
+        CHECK_FALSE(services.files.isRegularFile("/dir"));
+    }
+}
+
+TEST_CASE("ln -f removes nothing before the link is there", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const path = [&](char const* name) {
+        return (directory.path() / name).string();
+    };
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.writeFile(path("a"), "a").has_value());
+    REQUIRE(files.writeFile(path("b"), "b").has_value());
+    REQUIRE(files.createDirectories(path("dir/a")).has_value());
+
+    auto services = Services {};
+    CHECK(runWith(services, { "ln", "-f", path("missing"), path("b") }).exitCode == 1);
+    CHECK(files.readFile(path("b")) == "b");
+    CHECK(runWith(services, { "ln", "-f", path("a"), path("a") }).exitCode == 1);
+    CHECK(files.readFile(path("a")) == "a");
+    CHECK(runWith(services, { "ln", "-f", path("a") + "/", path("dir") }).exitCode == 1);
+    CHECK(files.isDirectory(path("dir/a")));
+
+    CHECK(runWith(services, { "ln", "-f", path("a"), path("b") }) == Outcome {});
+    CHECK(files.readFile(path("b")) == "a");
+    // Nothing temporary is left.
+    CHECK(files.listDirectory(directory.path()).value().size() == 3);
+}
+
+TEST_CASE("mv to another file system keeps links", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto files = core::platform::NativeFileSystem { [](auto const&, auto const&, std::error_code& error) {
+        error = std::make_error_code(std::errc::cross_device_link);
+    } };
+    auto const from = directory.path() / "from";
+    auto const to = directory.path() / "to";
+    REQUIRE(files.createDirectories(from / "sub").has_value());
+    REQUIRE(files.writeFile(from / "sub/file", "text").has_value());
+    auto error = std::error_code {};
+    std::filesystem::create_directory_symlink("sub", from / "link", error);
+    if (error)
+        SKIP("cannot create links here");
+
+    auto services = Services {};
+    services.fileSystem = &files;
+    CHECK(runWith(services, { "mv", from.string(), to.string() }) == Outcome {});
+    CHECK(files.isSymlink(to / "link"));
+    CHECK(files.readFile(to / "link/file") == "text");
+    CHECK_FALSE(files.exists(from));
 }
 
 TEST_CASE("find ends when nobody reads", "[commands]")

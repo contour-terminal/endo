@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/Environment.hpp>
 #include <core/platform/Types.hpp>
 
 #include <chrono>
@@ -48,8 +49,10 @@ class SystemInformation
     /// @return How many processors there are; 0 if that is not known.
     [[nodiscard]] virtual unsigned processorCount() const = 0;
 
-    /// @return The directory for temporary files, as the system names it.
-    [[nodiscard]] virtual std::filesystem::path temporaryDirectory() const = 0;
+    /// @param environment The variables, some of which may name the directory.
+    /// @return The directory for temporary files. It need not exist.
+    [[nodiscard]] virtual std::filesystem::path temporaryDirectory(
+        core::Environment const& environment) const = 0;
 
     /// @return The current time.
     [[nodiscard]] virtual std::chrono::system_clock::time_point now() const = 0;

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <csignal>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <commands/TestServices.hpp>
+#include <platform/PosixCompat.hpp>
 
 using namespace endo::commands;
 using namespace endo::commands::testing;
@@ -95,25 +98,27 @@ TEST_CASE("timeout ends its program", "[commands]")
     auto ignored = 0;
     services.processes.onWait([&](auto, auto) {
         auto const& sent = services.processes.sentSignals();
-        if (sent.empty() || sent.back().second == ignored)
-            return WaitResult { .running = true };
-        return WaitResult { .signaled = true, .signal = sent.back().second };
+        for (auto const& [process, signal]: sent)
+            if (signal != ignored && signal != SIGCONT)
+                return WaitResult { .signaled = true, .signal = signal };
+        return WaitResult { .running = true };
     });
 
     SECTION("at the end of the time")
     {
         CHECK(runWith(services, { "timeout", "0.02", "/bin/tool" }) == Outcome { .exitCode = 124 });
-        CHECK(services.processes.sentSignals() == Signals { { 1000, 15 } });
+        CHECK(services.processes.sentSignals() == Signals { { 1000, SIGTERM }, { 1000, SIGCONT } });
     }
 
     SECTION("by force if it has to")
     {
-        ignored = 15;
+        ignored = SIGTERM;
         CHECK(runWith(services, { "timeout", "-v", "--preserve-status", "-k", "0.02", "0.02", "/bin/tool" })
               == Outcome { .exitCode = 137,
                            .errors = "timeout: sending signal 15 to command '/bin/tool'\n"
                                      "timeout: sending SIGKILL to command '/bin/tool'\n" });
-        CHECK(services.processes.sentSignals() == Signals { { 1000, 15 }, { 1000, 9 } });
+        CHECK(services.processes.sentSignals()
+              == Signals { { 1000, SIGTERM }, { 1000, SIGCONT }, { 1000, SIGKILL } });
     }
 
     SECTION("with Ctrl-C, also without a limit")
@@ -122,6 +127,18 @@ TEST_CASE("timeout ends its program", "[commands]")
             return true;
         };
         CHECK(runWith(services, { "timeout", "0", "/bin/tool" }) == Outcome { .exitCode = 130 });
-        CHECK(services.processes.sentSignals() == Signals { { group(1000), 2 } });
+        CHECK(services.processes.sentSignals()
+              == Signals { { group(1000), SIGINT }, { group(1000), SIGCONT } });
+    }
+
+    SECTION("by force after Ctrl-C where a program may not notice that")
+    {
+        ignored = SIGINT;
+        services.processes.setInterruptGrace(std::chrono::milliseconds { 20 });
+        services.stop = [] {
+            return true;
+        };
+        CHECK(runWith(services, { "timeout", "0", "/bin/tool" }) == Outcome { .exitCode = 130 });
+        CHECK(services.processes.sentSignals().back() == std::pair { ProcessId { 1000 }, SIGKILL });
     }
 }

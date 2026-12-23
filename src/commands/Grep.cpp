@@ -153,7 +153,12 @@ int runGrep(Context& context, std::span<std::string const> arguments)
         auto search =
             grep::LineSearch { *regex, options, "(standard input)", options.showFilename(0), render, writer };
         if (auto const searched = searchAll(context.lines(), search, stop, CarriageReturn::Keep); !searched)
-            return exitCodeOf(searched.error());
+        {
+            if (searched.error() == ReadError::Stopped)
+                return StoppedExitCode;
+            context.error("grep: (standard input): read error");
+            return 2;
+        }
         return search.finish() ? 0 : 1;
     }
 
@@ -190,6 +195,8 @@ int runGrep(Context& context, std::span<std::string const> arguments)
         {
             if (searched.error() == ReadError::Stopped)
                 return StoppedExitCode;
+            if (!options.suppressErrors)
+                context.error(std::format("grep: {}: read error", name));
             hasError = true;
         }
         hasMatch = search.finish() || hasMatch;

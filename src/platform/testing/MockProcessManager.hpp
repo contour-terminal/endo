@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -115,7 +117,16 @@ class MockProcessManager final: public ProcessManager
 
     void closeExtraHandles() noexcept override {}
 
+    /// Sets what interruptGrace() returns.
+    void setInterruptGrace(std::chrono::milliseconds grace) { _interruptGrace = grace; }
+
+    [[nodiscard]] std::optional<std::chrono::milliseconds> interruptGrace() const noexcept override
+    {
+        return _interruptGrace;
+    }
+
   private:
+    std::optional<std::chrono::milliseconds> _interruptGrace;
     SpawnHandler _spawnHandler;
     WaitHandler _waitHandler;
     std::mutex _mutex; ///< Programs of a pipeline are started by several threads.

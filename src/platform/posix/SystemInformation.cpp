@@ -59,7 +59,15 @@ namespace
 
         [[nodiscard]] unsigned processorCount() const override { return std::thread::hardware_concurrency(); }
 
-        [[nodiscard]] std::filesystem::path temporaryDirectory() const override { return "/tmp"; }
+        [[nodiscard]] std::filesystem::path temporaryDirectory(
+            core::Environment const& environment) const override
+        {
+            // As std::filesystem::temp_directory_path(), but with these variables and not the global ones.
+            for (auto const* const name: { "TMPDIR", "TMP", "TEMP", "TEMPDIR" })
+                if (auto const directory = environment.get(name); directory && !directory->empty())
+                    return *directory;
+            return "/tmp";
+        }
 
         [[nodiscard]] std::chrono::system_clock::time_point now() const override
         {

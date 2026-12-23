@@ -2,42 +2,15 @@
 
 #include <charconv>
 #include <format>
-#include <unordered_map>
 
 #include <commands/TimeoutCommand.hpp>
+#include <platform/Signals.hpp>
 
 namespace endo::timeout
 {
 
 namespace
 {
-    // clang-format off
-    /// Returns the signal name-to-number lookup table (lazily initialized to avoid
-    /// throwing static initialization).
-    auto signalNames() -> std::unordered_map<std::string_view, int> const&
-    {
-        static const std::unordered_map<std::string_view, int> value = {
-            { "HUP",     1 }, { "SIGHUP",     1 },
-            { "INT",     2 }, { "SIGINT",     2 },
-            { "QUIT",    3 }, { "SIGQUIT",    3 },
-            { "ILL",     4 }, { "SIGILL",     4 },
-            { "TRAP",    5 }, { "SIGTRAP",    5 },
-            { "ABRT",    6 }, { "SIGABRT",    6 },
-            { "BUS",     7 }, { "SIGBUS",     7 },
-            { "FPE",     8 }, { "SIGFPE",     8 },
-            { "KILL",    9 }, { "SIGKILL",    9 },
-            { "USR1",   10 }, { "SIGUSR1",   10 },
-            { "SEGV",   11 }, { "SIGSEGV",   11 },
-            { "USR2",   12 }, { "SIGUSR2",   12 },
-            { "PIPE",   13 }, { "SIGPIPE",   13 },
-            { "ALRM",   14 }, { "SIGALRM",   14 },
-            { "TERM",   15 }, { "SIGTERM",   15 },
-        };
-        return value;
-    }
-
-    // clang-format on
-
     /// Tries to consume an option value from an --option=value or next arg.
     std::expected<std::string, std::string> consumeOptionValue(std::string_view name,
                                                                std::string_view equalsValue,
@@ -106,11 +79,8 @@ std::expected<int, std::string> parseSignalSpec(std::string_view str)
         return sigNum;
     }
 
-    // Try name lookup
-    auto const& names = signalNames();
-    auto const it = names.find(str);
-    if (it != names.end())
-        return it->second;
+    if (auto const number = platform::signalNumber(str))
+        return *number;
 
     return std::unexpected(std::format("unknown signal: '{}'", str));
 }
