@@ -4,6 +4,7 @@
 #include <array>
 #include <utility>
 
+#include <platform/ProgramSearch.hpp>
 #include <runtime/natives/System.hpp>
 
 #ifndef NOMINMAX
@@ -16,9 +17,6 @@ namespace endo::runtime::natives
 
 namespace
 {
-    /// What Windows itself has in `PATHEXT` for programs.
-    constexpr auto ProgramEndings = std::array<std::string_view, 4> { ".com", ".exe", ".bat", ".cmd" };
-
     /// The highest number of a signal.
     constexpr auto LastSignal = int64_t { 31 };
 
@@ -138,7 +136,7 @@ namespace
 SystemConventions nativeSystemConventions()
 {
     return { .pathStyle = PathStyle::Windows,
-             .programEndings = ProgramEndings,
+             .programEndings = platform::windowsProgramRules().endings,
              .temporaryDirectory = temporaryDirectory };
 }
 

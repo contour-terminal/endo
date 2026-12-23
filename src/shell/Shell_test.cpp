@@ -1071,6 +1071,78 @@ TEST_CASE("shell.builtin.head_pipe_regression")
     CHECK(shell.exitCode == 0);
 }
 
+TEST_CASE("shell.builtin.head_ends_an_endless_program")
+{
+    if (!std::filesystem::exists("/usr/bin/yes") && !std::filesystem::exists("/bin/yes"))
+        SKIP("no yes(1) on this platform");
+    // That `yes` cannot write any more is no failure of the pipeline.
+    TestShell shell;
+    CHECK(escape(shell("yes | head -n 3").output()) == escape("y\ny\ny\n"));
+    CHECK(shell.exitCode == 0);
+
+    // What the programs in front end with counts only if everything they wrote was read.
+    CHECK(TestShell()("sh -c 'seq 100000; exit 3' | awk 1 | head -n 1").exitCode == 0);
+    CHECK(TestShell()("false | head -n 1").exitCode == 1);
+    // Those behind `head` do count.
+    CHECK(TestShell()("yes | head -n 1 | sh -c 'cat >/dev/null; exit 3' | cat").exitCode == 3);
+}
+
+TEST_CASE("shell.exit_code.of_the_same_failure_twice")
+{
+    if (!std::filesystem::exists("/bin/sh"))
+        SKIP("no sh(1) on this platform");
+    TestShell shell;
+    CHECK(shell("sh -c 'exit 3'").exitCode == 3);
+    CHECK(shell("sh -c 'exit 3'").exitCode == 3);
+    // Without any command, the old code does not stay.
+    CHECK(shell("let x = 1").exitCode == 0);
+}
+
+TEST_CASE("shell.pipeline.keeps_the_exit_code_of_an_ended_program")
+{
+    if (!std::filesystem::exists("/bin/sh"))
+        SKIP("no sh(1) on this platform");
+    // `sh` ends long before `sleep` asks for signals the next time. On Linux that takes the news of its end,
+    // which must not take the exit code away from the pipeline.
+    CHECK(TestShell()("sh -c 'exit 3' | sleep 0.3").exitCode == 3);
+}
+
+TEST_CASE("shell.pipeline.forgets_programs_in_front_of_one_not_found")
+{
+    if (!std::filesystem::exists("/bin/sh"))
+        SKIP("no sh(1) on this platform");
+    TestShell shell;
+    shell("sh -c 'exit 3' | there-is-no-such-program");
+    CHECK(shell.exitCode == 1);
+    // The next pipeline has nothing to do with `sh`.
+    shell("echo hi | cat");
+    CHECK(shell.exitCode == 0);
+}
+
+TEST_CASE("shell.builtin.timeout_forgets_a_sigint_its_program_handled")
+{
+    using core::platform::SignalHandler;
+    if (!std::filesystem::exists("/bin/sh"))
+        SKIP("no sh(1) on this platform");
+    TestShell shell;
+    SignalHandler::simulateSigint();
+    // In the foreground, the program gets Ctrl-C from the terminal and not from `timeout`.
+    shell("timeout --foreground 5 sh -c 'exit 0'");
+    CHECK(shell.exitCode == 0);
+    CHECK_FALSE(SignalHandler::hasPendingSigint());
+    SignalHandler::clearPendingSigint();
+}
+
+TEST_CASE("shell.builtin.table_leaves_out_commands_of_the_strict_language")
+{
+    // The prompt has functions of these names.
+    for (auto const* const name: { "cd", "ls", "ps", "read", "which" })
+    {
+        CAPTURE(name);
+        CHECK(endo::Shell::findInlineBuiltin(name) == nullptr);
+    }
+}
+
 TEST_CASE("shell.builtin.grep_sigint_returns_130")
 {
     // Simulate SIGINT before grep reads stdin.

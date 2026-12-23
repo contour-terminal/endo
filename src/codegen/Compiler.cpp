@@ -296,7 +296,10 @@ namespace
     }
 
     /// Assembles the module and what the session needs to know about it.
-    CompiledModule assemble(typedtree::Tree const& tree, std::string name, ModuleBuilder& builder)
+    CompiledModule assemble(typedtree::Tree const& tree,
+                            std::string name,
+                            ModuleBuilder& builder,
+                            std::vector<CommandDescription> commands)
     {
         auto compiled = CompiledModule {
             .name = std::move(name),
@@ -306,6 +309,7 @@ namespace
             .positions = {},
             .localNames = {},
             .marks = tree.marks() | std::ranges::to<std::vector>(),
+            .commands = std::move(commands),
         };
         for (auto const& function: builder.functions())
         {
@@ -368,7 +372,8 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
             tree.kind() == typedtree::FileKind::Module ? moduleNameOf(tree.fileName()) : std::string {};
         auto builder = ModuleBuilder { name.empty() ? tree.fileName() : name };
         auto module = ModuleContext { tree, proofs, *types, builder };
-        return define(module).transform([&] { return assemble(tree, std::move(name), builder); });
+        return define(module).transform(
+            [&] { return assemble(tree, std::move(name), builder, module.takeCommands()); });
     }
     catch (std::bad_alloc const&)
     {

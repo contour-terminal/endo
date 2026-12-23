@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include <codegen/Bigints.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
@@ -100,6 +101,8 @@ namespace
             return _lowering.lower(literal).transform([&] {
                 if (std::holds_alternative<StringExpr>(kind.value))
                     emitStringComparison(_lowering, CompareOp::Eq);
+                else if (isBigint(_lowering, pattern.type))
+                    emitBigintComparison(_lowering, CompareOp::Eq);
                 else
                     emitComparison(_code, numberOf(_lowering, pattern.type).value(), CompareOp::Eq);
                 _code.emit(I32Eqz);

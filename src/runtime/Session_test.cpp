@@ -169,6 +169,8 @@ class TestHost final: public Host
             onWrite();
     }
 
+    void flush() noexcept override {}
+
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
         auto const question = _questions++;
@@ -233,6 +235,7 @@ std::string text(std::expected<Ending, std::string> const& ending)
                           [](RuntimeFailure const& failure) { return "failure: " + failure.message; },
                           [](Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](Cancelled const&) { return std::string { "cancelled" }; },
+                          [](LimitReached const&) { return std::string { "limit reached" }; },
                           [](Abandoned const& abandoned) { return "abandoned: " + abandoned.reason; },
                       },
                       *ending);

@@ -52,4 +52,14 @@ TEST_CASE("parseVmRssFromStatusLine.rejects_invalid", "[platform][linux]")
     CHECK(parseVmRssFromStatusLine("") == std::nullopt);
 }
 
+TEST_CASE("parseStateFromStat", "[platform][linux]")
+{
+    using endo::platform::parseStateFromStat;
+
+    CHECK(parseStateFromStat("12 (sleep) T 1 12 12") == 'T');
+    CHECK(parseStateFromStat("12 (a) R (b) c) S 1 12 12") == 'S');
+    CHECK(parseStateFromStat("12 (sleep)") == std::nullopt);
+    CHECK(parseStateFromStat("") == std::nullopt);
+}
+
 #endif // !_WIN32

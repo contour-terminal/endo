@@ -60,6 +60,14 @@ enum class InterruptAnswer : uint8_t
                           ///< stopped already. Only during Cleanup.
 };
 
+/// The built-in functions of commands: the first parameter of the host function `host.command_text`.
+enum class CommandFunction : uint8_t
+{
+    Quote = 0,   ///< `Command.quote`
+    Home = 1,    ///< `Command.home`
+    EndLine = 2, ///< `Command.endLine`
+};
+
 /// What kind of value an object is: the field `kind` of its descriptor.
 enum class ObjectKind : uint8_t
 {
@@ -72,6 +80,7 @@ enum class ObjectKind : uint8_t
     DateTime = 5, ///< A DateTime.
     FileMode = 6, ///< A FileMode.
     Markdown = 7, ///< A Markdown.
+    Opaque = 8,   ///< A value without visible parts, such as an open file: its number in a table of the host.
 };
 
 } // namespace endo::runtime

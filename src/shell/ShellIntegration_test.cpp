@@ -47,6 +47,11 @@ class RecordingTTY final: public TTY
         return core::platform::InvalidHandle;
     }
 
+    [[nodiscard]] core::platform::NativeHandle errorFd() const noexcept override
+    {
+        return core::platform::InvalidHandle;
+    }
+
     [[nodiscard]] bool isTerminal() const noexcept override { return _terminal; }
 
     [[nodiscard]] std::expected<TerminalSize, ShellError> getSize() const override { return TerminalSize {}; }
