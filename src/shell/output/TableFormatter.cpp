@@ -119,12 +119,12 @@ namespace
         TableRenderer(Table const& table, TableConfig const& config):
             _table { &table },
             _config { &config },
-            _decoratesFiles { table.hasFiles() && config.useColor },
+            _decoratesFiles { hasFiles(table) && config.useColor },
             _showsIcons { _decoratesFiles && config.showIcons },
             // Kept separate from _decoratesFiles, which conflates terminal-ness, SGR and icons: turning
             // icons or colors off must not cost the user clickable names. Plain style pads inline and
             // never reaches renderDataCell(), so excluding it here only skips the wasted URI building.
-            _linksFiles { table.hasFiles() && config.useHyperlinks && config.style != TableStyle::Plain },
+            _linksFiles { hasFiles(table) && config.useHyperlinks && config.style != TableStyle::Plain },
             _emphasis { config.useColor ? Emphasis { .dim = "\033[2m", .bold = "\033[1m", .reset = "\033[0m" }
                                         : Emphasis {} }
         {

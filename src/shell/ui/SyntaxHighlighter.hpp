@@ -29,6 +29,11 @@ using HighlightMap = std::vector<TokenCategory>;
 /// @return A vector of TokenCategory, one per grapheme cluster of source.
 [[nodiscard]] HighlightMap computeHighlightMap(std::string_view source);
 
+/// @brief Colors a line of endo's own language.
+/// @param line The line.
+/// @return The color of each character in the current theme.
+[[nodiscard]] std::vector<core::tui::RgbColor> highlightColors(std::string_view line);
+
 /// @brief Describes endo's own language for a highlighter registry: `.endo` files and ```` ```endo ````
 /// fences.
 /// @return The definition to register.

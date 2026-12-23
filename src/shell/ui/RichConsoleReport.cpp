@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "RichConsoleReport.hpp"
 #include <shell/TTY.hpp>
+#include <shell/output/MistakeFormatter.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <endo-language/parser/DiagnosticsAdapter.hpp>
@@ -8,8 +9,8 @@
 #include <core/platform/Types.hpp>
 #include <core/tui/Theme.hpp>
 
+#include <cstddef>
 #include <cstdlib>
-#include <format>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -43,219 +44,32 @@ namespace
         return type == Type::Warning;
     }
 
-    /// Appends an SGR foreground color escape sequence.
-    void appendFg(std::string& out, core::tui::RgbColor const& color)
-    {
-        out += std::format("\033[38;2;{};{};{}m", color.r, color.g, color.b);
-    }
-
-    /// Appends SGR bold escape sequence.
-    void appendBold(std::string& out)
-    {
-        out += "\033[1m";
-    }
-
-    /// Appends SGR reset escape sequence.
-    void appendReset(std::string& out)
-    {
-        out += "\033[m";
-    }
-
-    /// Appends a curly underline with the given color.
-    /// Uses SGR 4:3 (curly underline style) and SGR 58:2:R:G:B (underline color).
-    void appendCurlyUnderline(std::string& out, core::tui::RgbColor const& color)
-    {
-        out += "\033[1;4:3m";
-        out += std::format("\033[58:2:{}:{}:{}m", color.r, color.g, color.b);
-    }
-
-    /// Formats a syntax-highlighted source line using per-grapheme coloring.
-    /// When an underline span is provided (underlineLength > 0), applies curly underline
-    /// directly to the source characters within the span instead of using a separate caret line.
-    void appendHighlightedSource(std::string& out,
-                                 std::string_view source,
-                                 core::tui::Theme const& theme,
-                                 bool useColor,
-                                 size_t underlineColumn = 0,
-                                 size_t underlineLength = 0,
-                                 core::tui::RgbColor const* underlineColor = nullptr)
-    {
-        if (!useColor)
-        {
-            out += source;
-            return;
-        }
-
-        auto const highlightMap = computeHighlightMap(source);
-        auto const underlineEnd = underlineColumn + underlineLength;
-
-        // Walk grapheme clusters in parallel with the highlight map.
-        // For ASCII input (the common case), grapheme index == byte index.
-        size_t graphemeIdx = 0;
-        size_t byteIdx = 0;
-        while (byteIdx < source.size() && graphemeIdx < highlightMap.size())
-        {
-            // Determine grapheme cluster length (simple: assume single byte for ASCII,
-            // multi-byte for leading UTF-8 bytes).
-            size_t clusterLen = 1;
-            if (static_cast<unsigned char>(source[byteIdx]) >= 0x80)
-            {
-                // UTF-8 multi-byte: count continuation bytes
-                auto const lead = static_cast<unsigned char>(source[byteIdx]);
-                if ((lead & 0xE0) == 0xC0)
-                    clusterLen = 2;
-                else if ((lead & 0xF0) == 0xE0)
-                    clusterLen = 3;
-                else if ((lead & 0xF8) == 0xF0)
-                    clusterLen = 4;
-            }
-
-            auto const inUnderlineSpan = underlineColor && underlineLength > 0
-                                         && graphemeIdx >= underlineColumn && graphemeIdx < underlineEnd;
-
-            auto const color = categoryColor(highlightMap[graphemeIdx], theme);
-            appendFg(out, color);
-            if (inUnderlineSpan)
-                appendCurlyUnderline(out, *underlineColor);
-            out += source.substr(byteIdx, clusterLen);
-            appendReset(out);
-
-            byteIdx += clusterLen;
-            ++graphemeIdx;
-        }
-
-        // Append any remaining bytes (shouldn't normally happen)
-        if (byteIdx < source.size())
-            out += source.substr(byteIdx);
-    }
-
 } // namespace
 
 std::string formatDiagnostic(Message const& message, bool useColor)
 {
-    auto const& loc = message.sourceLocation;
-    auto const& theme = core::tui::currentTheme();
-    auto const label = typeLabel(message.type);
-    auto const warning = isWarning(message.type);
-    auto const& semanticColor = warning ? theme.colors.warning : theme.colors.error;
-    auto const& mutedColor = theme.colors.textMuted;
-    auto const& infoColor = theme.colors.info;
-
-    std::string out;
-
-    // --- Error/warning label line ---
-    if (useColor)
+    auto const& begin = message.sourceLocation.begin;
+    auto const& end = message.sourceLocation.end;
+    auto mistake =
+        Mistake { .label = std::string { typeLabel(message.type) },
+                  .weight = isWarning(message.type) ? MistakeWeight::Warning : MistakeWeight::Error,
+                  .message = message.text,
+                  .file = message.sourceLocation.filename,
+                  .line = begin.line,
+                  .column = begin.column,
+                  .hints = message.suggestions };
+    if (message.contextSnippet)
     {
-        appendBold(out);
-        appendFg(out, semanticColor);
+        auto const start = begin.column > 0 ? std::size_t { begin.column } - 1 : 0;
+        auto const length = end.column > begin.column ? std::size_t { end.column - begin.column } : 1;
+        mistake.source =
+            MistakeLine { .text = *message.contextSnippet,
+                          .start = start,
+                          .length = length,
+                          .marks = begin.column > 0 ? std::string(start, ' ') + std::string(length, '~')
+                                                    : std::string {} };
     }
-    out += label;
-    out += ": ";
-    if (useColor)
-        appendReset(out);
-
-    if (useColor)
-        appendBold(out);
-    out += message.text;
-    if (useColor)
-        appendReset(out);
-
-    // --- Location line ---
-    if (!loc.filename.empty())
-    {
-        out += '\n';
-        if (useColor)
-            appendFg(out, mutedColor);
-        out += std::format(" --> {}:{}:{}", loc.filename, loc.begin.line, loc.begin.column);
-        if (useColor)
-            appendReset(out);
-    }
-
-    // --- Source context with caret ---
-    if (message.contextSnippet.has_value())
-    {
-        auto const& snippet = message.contextSnippet.value();
-        auto const lineNum = loc.begin.line;
-        auto const lineNumStr = std::to_string(lineNum);
-        auto const gutterWidth = lineNumStr.size();
-
-        // Empty gutter line
-        out += '\n';
-        if (useColor)
-            appendFg(out, mutedColor);
-        out += std::string(gutterWidth + 1, ' ');
-        out += '|';
-        if (useColor)
-            appendReset(out);
-
-        // Source line with line number
-        out += '\n';
-        if (useColor)
-            appendFg(out, mutedColor);
-        out += lineNumStr;
-        out += " | ";
-        if (useColor)
-            appendReset(out);
-
-        // Compute underline span (0-based column and length)
-        auto const column = loc.begin.column > 0 ? static_cast<size_t>(loc.begin.column) - 1 : size_t { 0 };
-        auto const length =
-            (loc.end.column > loc.begin.column) ? (loc.end.column - loc.begin.column) : size_t { 1 };
-
-        if (useColor)
-        {
-            // Apply curly underline directly on the source characters
-            appendHighlightedSource(out, snippet, theme, useColor, column, length, &semanticColor);
-        }
-        else
-        {
-            appendHighlightedSource(out, snippet, theme, useColor);
-
-            // Plain text fallback: separate caret/underline line
-            if (loc.begin.column > 0)
-            {
-                out += '\n';
-                out += std::string(gutterWidth + 1, ' ');
-                out += "| ";
-                out += std::string(column, ' ');
-                out += std::string(length, '~');
-            }
-        }
-
-        // Closing gutter line (before hints or at end)
-        out += '\n';
-        if (useColor)
-            appendFg(out, mutedColor);
-        out += std::string(gutterWidth + 1, ' ');
-        out += '|';
-        if (useColor)
-            appendReset(out);
-    }
-
-    // --- Hints/suggestions ---
-    for (auto const& suggestion: message.suggestions)
-    {
-        out += '\n';
-        if (useColor)
-            appendFg(out, mutedColor);
-        out += "  = ";
-        if (useColor)
-            appendReset(out);
-
-        if (useColor)
-        {
-            appendBold(out);
-            appendFg(out, infoColor);
-        }
-        out += "hint";
-        if (useColor)
-            appendReset(out);
-
-        out += ": ";
-        out += suggestion;
-    }
-
-    return out;
+    return formatMistake(mistake, useColor ? LineColors { &highlightColors } : LineColors {});
 }
 
 RichConsoleReport::RichConsoleReport()

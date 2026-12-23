@@ -196,7 +196,7 @@ Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner)
     auto table = Table {};
     auto fields = std::vector<CoreVM::FieldInfo> {};
     auto const* pathField = static_cast<CoreVM::FieldInfo const*>(nullptr);
-    auto hasFiles = false;
+    auto areFiles = false;
     auto* cur = listHead;
     while (cur && cur->type->id == CoreVM::BuiltinTypeId::List && cur->tag == 1)
     {
@@ -207,14 +207,14 @@ Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner)
             fields = shownFields(record);
             for (auto const& field: fields)
                 table.columns.push_back({ .name = field.name, .kind = kindOf(field, record, runner) });
-            hasFiles = record.type->id == CoreVM::BuiltinTypeId::FileInfo;
-            pathField = hasFiles ? record.type->getFieldByName("path") : nullptr;
+            areFiles = record.type->id == CoreVM::BuiltinTypeId::FileInfo;
+            pathField = areFiles ? record.type->getFieldByName("path") : nullptr;
         }
 
         auto& row = table.rows.emplace_back();
         for (auto const& field: fields)
             row.cells.push_back(fieldValueToString(record.getSlot(field.offset), field, runner));
-        if (hasFiles)
+        if (areFiles)
             row.file = fileOf(record, pathField, runner);
         cur = reinterpret_cast<CoreVM::TypedObject*>(cur->getSlot(1));
     }

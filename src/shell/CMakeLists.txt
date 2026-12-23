@@ -141,8 +141,12 @@ add_library(endo-shell STATIC
     output/CoreVMTable.cpp
     output/MarkdownOutput.hpp
     output/MarkdownOutput.cpp
+    output/MistakeFormatter.hpp
+    output/MistakeFormatter.cpp
     output/TableFormatter.hpp
     output/TableFormatter.cpp
+    output/TableOutput.hpp
+    output/TableOutput.cpp
 
     # Utilities
     util/CommandResolver.hpp
