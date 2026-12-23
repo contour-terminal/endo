@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,14 @@ struct Rejection
 /// @return The program; or why a module of the library is missing, which is a defect of endo.
 [[nodiscard]] std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,
                                                        LibraryModules& library);
+
+/// Finds the modules of the library that compiled modules use.
+/// @param modules The modules.
+/// @param library Has the modules of the library.
+/// @return Those that they use, each behind those it uses itself; or why one is missing, which is a defect of
+///         endo.
+[[nodiscard]] std::expected<std::vector<LibraryModule>, std::string> libraryOf(
+    std::span<codegen::CompiledModule const> modules, LibraryModules& library);
 
 /// @param diagnostic A message.
 /// @return It in one line, as `file:line:column: message`, with `warning: ` or `note: ` in front of the

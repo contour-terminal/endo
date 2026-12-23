@@ -145,7 +145,7 @@ TEST_CASE("CoreVMTable.files")
                            column("mode", ColumnKind::Mode),
                            column("mtime", ColumnKind::Time) });
     REQUIRE(table.rows.size() == 2);
-    REQUIRE(table.hasFiles());
+    REQUIRE(hasFiles(table));
 
     auto const& directory = table.rows[0];
     CHECK(directory.cells == std::vector<std::string> { "docs", "4 KB", "rwxr-xr-x", "2023-11-14 22:13:20" });
@@ -185,7 +185,7 @@ TEST_CASE("CoreVMTable.tuples")
                            column("3", ColumnKind::Text) });
     REQUIRE(table.rows.size() == 1);
     CHECK(table.rows[0].cells == std::vector<std::string> { "1.2", "true", "text" });
-    CHECK_FALSE(table.hasFiles());
+    CHECK_FALSE(hasFiles(table));
 }
 
 TEST_CASE("CoreVMTable.record_builder_fills_every_declared_field")

@@ -107,7 +107,7 @@ TEST_CASE("IsolineRunner.output_must_be_expected")
 
 TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
 {
-    auto const missing = resultOf("# mode: check\n# mock-clipboard: osc52\n# unused-detection:\nprintln 1");
+    auto const missing = resultOf("# mode: check\n# session-separator: ---\n# unused-detection:\nprintln 1");
     CHECK(missing.outcome == TestOutcome::Skip);
     CHECK(missing.skipReasons.size() == 2);
 
@@ -117,6 +117,28 @@ TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
     CHECK(skipped.outcome == TestOutcome::Skip);
     CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: the clauses requires" });
     CHECK(resultOf("# mode: check\n# expect-error: any\n" + source).outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.the_clipboard_is_a_scripted_terminal")
+{
+    auto const clip = [](std::string_view directives, std::string_view arguments) {
+        return resultOf(
+            std::format("# mode: check\n{}uses console, process\n\n& clip {}", directives, arguments));
+    };
+
+    CHECK(clip("# expect-clipboard: a b\n", "a b").outcome == TestOutcome::Pass);
+    auto const other = clip("# expect-clipboard: a\n", "b");
+    CHECK(other.outcome == TestOutcome::Fail);
+    CHECK(other.failureMessage.contains("Clipboard mismatch"));
+
+    constexpr auto Rich = "# mock-clipboard: osc5522\n# expect-clipboard-type: text/html\n"
+                          "# expect-clipboard-target: primary\n";
+    CHECK(clip(Rich, "-p -t text/html x").outcome == TestOutcome::Pass);
+    CHECK(clip(Rich, "-t text/html x").failureMessage.contains("Clipboard target mismatch"));
+    CHECK(clip(Rich, "-p x").failureMessage.contains("Clipboard MIME type mismatch"));
+
+    CHECK(clip("# mock-clipboard: none\n# expect-exit: 1\n", "x").outcome == TestOutcome::Pass);
+    CHECK(clip("# mock-clipboard: nope\n", "x").failureMessage.contains("Unknown mock-clipboard"));
 }
 
 TEST_CASE("IsolineRunner.variables_and_programs_of_a_test")
@@ -277,6 +299,45 @@ TEST_CASE("IsolineRunner.a_test_can_be_for_one_system")
     CHECK(posix.isForOtherSystem != windows.isForOtherSystem);
     CHECK((posix.isForOtherSystem ? posix : windows).outcome == TestOutcome::Skip);
     CHECK(resultOf("# mode: check\n# only-on: other\nlet x = 1").outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.a_test_can_be_a_file_of_the_session")
+{
+    auto const resultAs = [](std::string_view kind, std::string_view text) {
+        auto result = resultOf(std::format("# mode: check\n# session-file: {}\n{}", kind, text));
+        CAPTURE(kind, text, result.failureMessage);
+        return result;
+    };
+    // Only such a file has the properties of the shell.
+    auto const setting = std::string_view { "Prompt.spacing <- 0" };
+    for (auto const* const kind: { "init", "directory-config" })
+    {
+        CAPTURE(kind);
+        auto const result = resultAs(kind, setting);
+        CHECK(result.outcome == TestOutcome::Pass);
+        CHECK(resultAs(kind, "# expect-error: expected i64, got bool\nPrompt.spacing <- true").outcome
+              == TestOutcome::Pass);
+    }
+    CHECK(resultAs("completer", std::format("# expect-error: a completer cannot set\n{}", setting)).outcome
+          == TestOutcome::Pass);
+    CHECK(resultOf(std::format("# mode: check\n# expect-error: belongs to the shell\n{}", setting)).outcome
+          == TestOutcome::Pass);
+
+    // It runs like any other, and finds the modules beside the test.
+    for (auto const* const kind: { "init", "directory-config", "completer" })
+    {
+        CAPTURE(kind);
+        auto const result =
+            resultAs(kind,
+                     "# expect: 1\n# aux-file: Helpers.endo\nlet one (): i64 = 1\n# main-file:\n"
+                     "import Helpers\nprintln (Helpers.one ())");
+        CAPTURE(result.failureMessage);
+        CHECK(result.outcome == TestOutcome::Pass);
+    }
+
+    auto const unknown = resultAs("prompt", "let x = 1");
+    CHECK(unknown.outcome == TestOutcome::Fail);
+    CHECK(unknown.failureMessage == "there is no session-file 'prompt'");
 }
 
 TEST_CASE("IsolineRunner.warnings_are_compared_if_expected")

@@ -4,15 +4,24 @@
 #include <core/tui/MarkdownRenderer.hpp>
 #include <core/tui/TerminalOutput.hpp>
 
-#include <tuple>
+#include <string>
 
 namespace endo
 {
 
-void writeMarkdown(core::platform::NativeHandle output,
-                   std::string_view markdown,
-                   MarkdownMode mode,
-                   core::tui::SyntaxHighlighterRegistry const& highlighters)
+MarkdownMode markdownModeOfValues([[maybe_unused]] core::platform::NativeHandle output)
+{
+#if defined(_WIN32)
+    return MarkdownMode::Source;
+#else
+    return core::platform::isTerminal(output) ? MarkdownMode::Rendered : MarkdownMode::Source;
+#endif
+}
+
+platform::WriteResult writeMarkdown(core::platform::NativeHandle output,
+                                    std::string_view markdown,
+                                    MarkdownMode mode,
+                                    core::tui::SyntaxHighlighterRegistry const& highlighters)
 {
     if (mode == MarkdownMode::Rendered)
     {
@@ -22,11 +31,9 @@ void writeMarkdown(core::platform::NativeHandle output,
                                                       &highlighters };
         renderer.render(markdown);
         terminal.flush();
-        return;
+        return platform::WriteResult::Complete;
     }
-    // There is nobody to tell if the reader is gone.
-    std::ignore = core::platform::platformWrite(output, markdown.data(), markdown.size());
-    std::ignore = core::platform::platformWrite(output, "\n", 1);
+    return platform::writeAll(output, std::string { markdown } + '\n');
 }
 
 } // namespace endo

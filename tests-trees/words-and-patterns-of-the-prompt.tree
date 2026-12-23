@@ -1,0 +1,67 @@
+; What the checker writes for `$(…)` as a word and for patterns outside of commands.
+; expect: ["a"; "b"; "ä c"]
+; expect: []
+; expect: Ok ["1.txt"; "2.txt"]
+; expect: 1
+(tree 4 "" session "session:words"
+  (types
+    (0 str)
+    (1 (list 0))
+    (2 (fun 0 1))
+    (3 (named "builtin" "Error"))
+    (4 (result 1 3))
+    (5 (fun 0 4))
+    (6 (var 0))
+    (7 unit)
+    (8 (fun 6 7))
+    (9 i64)
+    (10 (result 7 3))
+    (11 (fun 0 0))
+    (12 (fun 0 11)))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 9)
+      (field "message" 0))
+    (builtin "Command.home" (type 11) (arity 1) (generics))
+    (builtin "Prompt.expand" (type 5) (arity 1) (generics))
+    (builtin "Prompt.words" (type 2) (arity 1) (generics))
+    (builtin "concat" (type 12) (arity 2) (generics))
+    (builtin "println" (type 8) (arity 1) (generics ()))
+    (command "touch"))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 7 @1:1-1:9 (typeArgs 1)
+      (callDirect (builtin "Prompt.words") 1 @2:1-2:9 (typeArgs)
+        (string " a\tb\r\nä\u{a0}c \n" 0 @3:1-3:9)))
+    (callDirect (builtin "println") 7 @4:1-4:9 (typeArgs 1)
+      (callDirect (builtin "Prompt.words") 1 @5:1-5:9 (typeArgs)
+        (string " \n" 0 @6:1-6:9)))
+    (match 7 @7:1-7:9
+      (command print 10 @8:1-8:9
+        (builtinCommand "touch" @9:1-9:9
+          (callDirect (builtin "concat") 0 @10:1-10:9 (typeArgs)
+            (callDirect (builtin "Command.home") 0 @10:1-10:9 (typeArgs)
+              (string "" 0 @10:1-10:9))
+            (string "/2.txt" 0 @10:1-10:9))
+          (callDirect (builtin "concat") 0 @11:1-11:9 (typeArgs)
+            (callDirect (builtin "Command.home") 0 @11:1-11:9 (typeArgs)
+              (string "" 0 @11:1-11:9))
+            (string "/1.txt" 0 @11:1-11:9))))
+      (arm
+        (wildcard 10 @12:1-12:9)
+        (unit 7 @13:1-13:9)))
+    (callDirect (builtin "println") 7 @14:1-14:9 (typeArgs 4)
+      (callDirect (builtin "Prompt.expand") 4 @15:1-15:9 (typeArgs)
+        (string "*.txt" 0 @16:1-16:9)))
+    (match 7 @17:1-17:9
+      (callDirect (builtin "Prompt.expand") 4 @18:1-18:9 (typeArgs)
+        (string "*.none" 0 @19:1-19:9))
+      (arm
+        (case "Ok" 4 @20:1-20:9
+          (wildcard 1 @21:1-21:9))
+        (unit 7 @22:1-22:9))
+      (arm
+        (case "Error" 4 @23:1-23:9
+          (record ("code") 3 @24:1-24:9
+            (bind 0 "code" 9 @25:1-25:9)))
+        (callDirect (builtin "println") 7 @26:1-26:9 (typeArgs 9)
+          (local 0 9 @27:1-27:9))))))

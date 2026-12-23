@@ -150,6 +150,14 @@ class ModuleContext
     /// @return Them, by number.
     [[nodiscard]] std::vector<CommandDescription> takeCommands() noexcept { return std::move(_commands); }
 
+    /// Adds a table that the module shows.
+    /// @param table What is constant in it.
+    /// @return Its number.
+    [[nodiscard]] uint32_t addTable(TableDescription table);
+
+    /// @return The tables added, by number. They are gone afterwards.
+    [[nodiscard]] std::vector<TableDescription> takeTables() noexcept { return std::move(_tables); }
+
     /// Makes a top-level function known, so that it can be called.
     /// @param binding The function in the tree.
     /// @param target The function in the module.
@@ -205,6 +213,7 @@ class ModuleContext
     Known<DataRef> _literalData;
     Known<GlobalRef> _literalGlobals;
     std::vector<CommandDescription> _commands;
+    std::vector<TableDescription> _tables; ///< By their numbers.
     Objects _objects;
     FunctionValues _functionValues;
 };
@@ -504,6 +513,11 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> numberRules() noexcept;
 /// @return The rules for built-ins that compute with numbers.
 [[nodiscard]] std::span<BuiltinRule const> numberBuiltins() noexcept;
+/// Pushes a top-level value of a prompt command, its own or that of an earlier one. The shell can have
+/// released it, see runtime::Session::release(). Then a check fails.
+/// @param lowering The function under construction.
+/// @param storage Where the value lives.
+void readKept(Lowering& lowering, LocalStorage const& storage);
 /// @return The rules for locals and control flow.
 [[nodiscard]] std::span<LoweringRule const> controlRules() noexcept;
 /// @return The rules for literals of strings.
@@ -553,6 +567,8 @@ using LowerBody = std::function<Lowered(typedtree::ExprId)>;
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
 /// @return The rules for other built-ins that depend on number types.
 [[nodiscard]] std::span<BuiltinRule const> libraryBuiltins() noexcept;
+/// @return The rules for the built-ins of the prompt.
+[[nodiscard]] std::span<BuiltinRule const> promptBuiltins() noexcept;
 /// @return The rules for built-ins that build lists.
 [[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
 /// Pushes the object of a literal. It is made when it is first evaluated and then kept: it never changes, so

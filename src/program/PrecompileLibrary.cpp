@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// endo-precompile-library: the build tool that compiles the built-in functions written in Endo, and writes
+// them as a C++ source.
+//
+//     endo-precompile-library <output.cpp>
+//
+// The output defines endo::program::embeddedModules() (EmbeddedLibrary.hpp). It has the WebAssembly modules,
+// and their machine code for the kind of machine that the tool runs on. If that cannot be made, see
+// module/Precompile.cpp in src/runtime, the source has only the WebAssembly modules, and endo makes the
+// machine code when a program needs it.
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <ios>
+#include <iostream>
+#include <ranges>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <codegen/Builtins.hpp>
+#include <codegen/CompiledModule.hpp>
+#include <frontend/catalogue/LibraryFile.hpp>
+#include <program/Library.hpp>
+#include <runtime/module/Precompiling.hpp>
+
+namespace
+{
+
+/// @return A name as a string literal.
+/// @throws std::runtime_error if it has characters that no name of a library file has.
+std::string literal(std::string_view name)
+{
+    constexpr auto Known =
+        std::string_view { "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-" };
+    if (name.find_first_not_of(Known) != std::string_view::npos)
+        throw std::runtime_error { std::format("the name '{}' cannot be written", name) };
+    return std::format("\"{}\"", name);
+}
+
+/// Compiles a module to machine code.
+/// @return The object; empty, after a warning, if there is none.
+std::vector<std::byte> objectOf(endo::codegen::CompiledModule const& module)
+{
+    auto object = endo::runtime::precompile(module.bytes);
+    if (object)
+        return *std::move(object);
+    std::cerr << std::format(
+        "endo-precompile-library: warning: endo will compile '{}' whenever it needs it: {}\n",
+        module.name,
+        object.error().message);
+    return {};
+}
+
+/// Writes the constants of one module.
+/// @param number Makes their names different from those of the others.
+std::string constantsOf(endo::codegen::CompiledModule const& module, std::size_t number)
+{
+    auto source = std::format(
+        "constexpr auto Imports{} = std::array<std::string_view, {}> {{", number, module.imports.size());
+    for (auto const& import: module.imports)
+        source += std::format(" {},", literal(import));
+    // The pairs of braces that an array of structures needs are wrong for an empty one.
+    auto const [open, close] = module.marks.empty() ? std::pair { "{", "};" } : std::pair { "{ {", "} };" };
+    source += std::format(
+        " }};\nconstexpr auto Marks{} = std::array<Mark, {}> {}\n", number, module.marks.size(), open);
+    for (auto const& [kind, range]: module.marks)
+        source += std::format("    {{ MarkKind {{ {} }}, {{ {}, {}, {}, {} }} }},\n",
+                              std::to_underlying(kind),
+                              range.line,
+                              range.column,
+                              range.endLine,
+                              range.endColumn);
+    source += std::format("{}\n", close);
+    return source + endo::runtime::numbersWith(std::format("Module{}", number), module.bytes);
+}
+
+/// Writes the source.
+/// @param modules The modules.
+std::string sourceWith(std::span<endo::program::LibraryModule const> modules)
+{
+    auto constants = std::string {};
+    auto entries = std::string {};
+    for (auto const& [index, shared]: std::views::enumerate(modules))
+    {
+        auto const& module = shared->compiled();
+        if (!module.commands.empty() || !module.tables.empty() || module.session)
+            throw std::runtime_error { std::format(
+                "'{}' runs commands or shows values, which cannot be written yet", module.name) };
+        auto const number = static_cast<std::size_t>(index);
+        auto const object = objectOf(module);
+        constants += constantsOf(module, number);
+        constants += endo::runtime::numbersWith(std::format("Object{}", number), object);
+        entries += std::format("    EmbeddedModule {{\n"
+                               "        .name = {1},\n"
+                               "        .file = {2},\n"
+                               "        .imports = Imports{0},\n"
+                               "        .marks = Marks{0},\n"
+                               "        .module = {{ .numbers = Module{0}, .size = {3} }},\n"
+                               "        .object = {{ .numbers = Object{0}, .size = {4} }},\n"
+                               "    }},\n",
+                               number,
+                               literal(module.name),
+                               literal(module.file),
+                               module.bytes.size(),
+                               object.size());
+    }
+    return std::format("// Generated by endo-precompile-library. Do not edit.\n"
+                       "#include <program/EmbeddedLibrary.hpp>\n"
+                       "\n"
+                       "#include <array>\n"
+                       "#include <cstddef>\n"
+                       "#include <cstdint>\n"
+                       "#include <span>\n"
+                       "#include <string_view>\n"
+                       "\n"
+                       "namespace\n"
+                       "{{\n"
+                       "using endo::program::EmbeddedModule;\n"
+                       "using endo::typedtree::Mark;\n"
+                       "using endo::typedtree::MarkKind;\n"
+                       "\n"
+                       "{}"
+                       "constexpr auto Modules = std::array<EmbeddedModule, {}> {{\n"
+                       "{}"
+                       "}};\n"
+                       "}} // namespace\n"
+                       "\n"
+                       "std::span<EmbeddedModule const> endo::program::embeddedModules() noexcept\n"
+                       "{{\n"
+                       "    return Modules;\n"
+                       "}}\n",
+                       constants,
+                       modules.size(),
+                       entries);
+}
+
+/// @return The modules of all library files that are written in Endo.
+std::vector<endo::program::LibraryModule> compileLibrary()
+{
+    auto modules = std::vector<endo::program::LibraryModule> {};
+    for (auto const& file: endo::frontend::embeddedLibraryFiles())
+    {
+        if (std::filesystem::path { file.name }.extension() != ".endo")
+            continue;
+        auto module =
+            endo::program::LibraryCompiler::instance().find(endo::codegen::libraryModuleOf(file.name));
+        if (!module)
+            throw std::runtime_error { module.error() };
+        modules.push_back(*std::move(module));
+    }
+    return modules;
+}
+
+} // namespace
+
+int main(int argc, char const* argv[])
+{
+    try
+    {
+        auto const arguments = std::span { argv, static_cast<std::size_t>(argc) };
+        if (arguments.size() != 2)
+        {
+            std::cerr << "usage: endo-precompile-library <output.cpp>\n";
+            return EXIT_FAILURE;
+        }
+        auto const source = sourceWith(compileLibrary());
+        auto const path = std::filesystem::path { arguments[1] };
+        auto file = std::ofstream { path, std::ios::binary };
+        file << source;
+        file.close();
+        if (!file)
+        {
+            std::cerr << path.string() << ": error: cannot write the file\n";
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << "endo-precompile-library: error: " << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+}

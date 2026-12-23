@@ -145,3 +145,24 @@ TEST_CASE("Corpus: the lines of a program may end as on Windows", "[frontend][co
     auto const program = Program { .name = "t.endo", .source = "# mode: check\r\n# mode:\r\nprintln 1\r\n" };
     CHECK_THAT(valuesOf(program, "# mode:"), Catch::Matchers::RangeEquals(std::array { "check"sv, ""sv }));
 }
+
+TEST_CASE("Corpus: a program can count as a file of the session", "[frontend][corpus]")
+{
+    auto const pathOfOne = [](std::string_view directive) {
+        return testing::pathOf(
+                   { .name = "shell/a.endo", .source = std::string { directive } + "\nlet x = 1" })
+            .generic_string();
+    };
+    CHECK(pathOfOne("# mode: check") == "shell/a.endo");
+    CHECK(pathOfOne("# session-file: init") == "shell/init.endo");
+    CHECK(pathOfOne("# session-file: directory-config") == "shell/.local-env.endo");
+    CHECK(pathOfOne("# session-file: completer\r") == "shell/completers/a.endo");
+    CHECK_FALSE(testing::sessionPath("prompt", "a.endo").has_value());
+
+    auto const hasUnknownKind = [](Program const& program) {
+        return std::ranges::any_of(valuesOf(program, "# session-file:"), [&](std::string const& kind) {
+            return !testing::sessionPath(kind, program.name);
+        });
+    };
+    CHECK_THAT(namesWhere(corpus(), hasUnknownKind), Catch::Matchers::IsEmpty());
+}

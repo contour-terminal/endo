@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: run_script, which is gone
+# expect-error: share code with import
+# mode: check
+
+run_script "helpers.endo"

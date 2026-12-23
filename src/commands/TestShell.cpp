@@ -121,9 +121,17 @@ void stretchGap(std::string_view firstArgument)
     auto const gap = core::LiveEnvironment {}.get("ENDO_TEST_GAP").value_or("");
     if (gap == "job" && !isBuiltin)
         pthread_atfork(nullptr, nullptr, [] {
-            while (tcgetpgrp(STDIN_FILENO) != getpid())
+            // At most ten seconds as well: all signals are held back here, so nothing but SIGKILL would end
+            // this.
+            for ([[maybe_unused]] auto const each: std::views::iota(0, 10'000))
+            {
+                if (tcgetpgrp(STDIN_FILENO) == getpid())
+                {
+                    waitForKeyInGap();
+                    return;
+                }
                 usleep(1000);
-            waitForKeyInGap();
+            }
         });
     if (gap == "timeout" && isBuiltin)
         pthread_atfork(&waitForKeyInGap, nullptr, nullptr);
@@ -245,6 +253,10 @@ class Shell
             if (option == "capture")
             {
                 pipeline.mode = OutputMode::Capture;
+            }
+            else if (option == "prompt")
+            {
+                // What follows is a command of PromptCommands.hpp and not one of run().
             }
             else if (option == "script")
             {

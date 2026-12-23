@@ -161,7 +161,7 @@ void Parser::report(SourceRange range, std::string message, std::string hint)
     auto const isAtSamePlace = [&](std::optional<SourceRange> const& other) {
         return other && other->line == range.line && other->column == range.column;
     };
-    if (isAtSamePlace(_lastError) || isAtSamePlace(_lastDirectionChange))
+    if (_isQuiet || isAtSamePlace(_lastError) || isAtSamePlace(_lastDirectionChange))
         return;
     _lastError = range;
     _diagnostics.error(range, std::move(message), std::move(hint));
@@ -178,6 +178,7 @@ void Parser::fail(SourceRange range, std::string message, std::string hint)
     else
         report(range, std::move(message), std::move(hint));
     _end.range = _cursor.current().range;
+    _hasFailedInBrackets = _layout.surrounding != Surrounding::Statement;
     _failed = true;
 }
 
@@ -495,6 +496,8 @@ void Parser::expect(Token kind, std::string_view relation, Opening const& openin
 /// unless there was one before, and characters that change the direction of the text.
 void Parser::inspectToken()
 {
+    // This is no matter of the grammar, so another mistake does not explain it.
+    auto const isQuiet = std::exchange(_isQuiet, false);
     while (auto const place = _cursor.nextDirectionChange())
     {
         auto const character = _cursor.characterAt(*place);
@@ -503,8 +506,10 @@ void Parser::inspectToken()
         _lastDirectionChange = place;
     }
 
+    _isQuiet = isQuiet;
+
     auto const& token = peek();
-    if (_hasReportedTab || !token.hasTabInIndent)
+    if (_isQuiet || _hasReportedTab || !token.hasTabInIndent)
         return;
     _hasReportedTab = true;
     report({ .line = token.range.line,
@@ -516,8 +521,13 @@ void Parser::inspectToken()
 
 void Parser::reportUnclosedComment()
 {
-    if (auto const comment = _cursor.unclosedComment())
-        report(*comment, "the comment that starts here is not closed", "add '*)' at its end");
+    auto const comment = _cursor.unclosedComment();
+    if (!comment)
+        return;
+    // It takes the rest of the file, so nothing else will tell.
+    auto const isQuiet = std::exchange(_isQuiet, false);
+    report(*comment, "the comment that starts here is not closed", "add '*)' at its end");
+    _isQuiet = isQuiet;
 }
 
 /// @return Whether a clause may stand behind the current expression or the brackets around it, so that
@@ -529,6 +539,17 @@ bool Parser::canClauseFollow() const noexcept
     return std::ranges::contains(Terminators, _layout.terminator);
 }
 
+/// @param statement The first token of the statement with the error.
+/// @param columns The columns in which a statement can start where the parser goes on.
+/// @return The line behind which a line to go on is looked for.
+uint32_t Parser::lineToSkipFrom(uint32_t statement, std::span<uint32_t const> columns) const noexcept
+{
+    auto const& token = _cursor.current();
+    auto const isNextStatement = _cursor.isAtLineStart() && token.serial != statement
+                                 && std::ranges::contains(columns, token.layoutColumn);
+    return _unclosedLine.value_or(isNextStatement ? token.range.line - 1 : token.range.line);
+}
+
 /// Goes on after an error, at the next line that starts a statement of the file, or of a module around the
 /// current place. It continues with a fresh lexer, since the error may have left the old one inside of a
 /// string.
@@ -536,17 +557,16 @@ bool Parser::canClauseFollow() const noexcept
 /// @return The names that the skipped text seems to define.
 std::vector<std::string> Parser::recover(uint32_t statement)
 {
-    auto const& token = _cursor.current();
-    auto const skipped = token.range;
-    auto const isNextStatement = _cursor.isAtLineStart() && token.serial != statement
-                                 && std::ranges::contains(_memberColumns, token.layoutColumn);
-    auto line = _unclosedLine.value_or(isNextStatement ? token.range.line - 1 : token.range.line);
+    auto const skipped = _cursor.current().range;
+    auto line = lineToSkipFrom(statement, _memberColumns);
     _failed = false;
+    _isQuiet = false;
+    _searchedLine = 0;
     _unclosedLine.reset();
     _placeholders = {};
     do
     {
-        _cursor.restartBelow(line, _memberColumns);
+        _cursor.restartBelow(line, _memberColumns, line);
         line = _cursor.current().range.line;
     } while (!at(Token::EndOfInput)
              && (!peek().startsStatement() || !std::ranges::contains(_memberColumns, peek().layoutColumn)));
@@ -556,11 +576,68 @@ std::vector<std::string> Parser::recover(uint32_t statement)
     return names;
 }
 
-/// Does the same in a list of statements. If names were skipped, an ErrorStmt with them is added.
+/// @param line A line that starts in the column of the current block.
+/// @return Whether it looks like a statement, so that the parser can go on there.
+bool Parser::canGoOnAt(uint32_t line) const noexcept
+{
+    // The words that no element of a list or argument starts with, which can stand on lines of their own too.
+    constexpr auto StatementWords = std::array { Word::Let, Word::While, Word::For };
+    constexpr auto OtherStarts = std::string_view { "([{\"$&'" };
+    auto const text = _cursor.textBehindIndentation(line);
+    auto const name = text.substr(0, text.find_first_of(" \t"));
+    auto const* const info = findWord(name);
+    if (_hasFailedInBrackets)
+        return info != nullptr && std::ranges::contains(StatementWords, info->word);
+    if (info != nullptr)
+        return info->role != WordRole::Continuation;
+    return !text.empty()
+           && (isLetter(text.front()) || isDigit(text.front()) || OtherStarts.contains(text.front()));
+}
+
+/// Goes on after an error at the next line of the current block, unless the block ends before one that looks
+/// like a statement. Then the blocks around it can do the same, so each level of a function loses only its
+/// own statement.
+/// @param statement The first token of the statement with the error.
+/// @return The names that the skipped text seems to define; nothing if the parser does not go on.
+std::optional<std::vector<std::string>> Parser::recoverInBlock(uint32_t statement)
+{
+    if (!_failed || _layout.surrounding != Surrounding::Statement)
+        return std::nullopt;
+    auto const column = _layout.column;
+    auto const firstSkipped = lineToSkipFrom(statement, std::span { &column, 1 });
+    // An inner block has seen the lines in front of this one, and they are all further right.
+    auto line = std::max(firstSkipped, _searchedLine);
+    do
+        line = _cursor.nextLineInBlock(line, column);
+    while (_cursor.columnOfLine(line) == column && !_cursor.textBehindIndentation(line).empty()
+           && !canGoOnAt(line));
+    if (_cursor.textBehindIndentation(line).empty() || _cursor.columnOfLine(line) < column)
+    {
+        _searchedLine = line - 1;
+        return std::nullopt;
+    }
+
+    auto const skipped = _cursor.current().range;
+    _cursor.restartBelow(line - 1, std::span { &column, 1 }, firstSkipped);
+    auto names = namesDefinedIn(_cursor.textUpTo(skipped, line));
+    _failed = false;
+    _isQuiet = true;
+    _searchedLine = 0;
+    _unclosedLine.reset();
+    readFirst();
+    return names;
+}
+
+/// Calls recover() in a list of statements, and adds an ErrorStmt with the names that were skipped. Without
+/// any it is added too: it tells the later steps that the statement in front of it may be read in a wrong
+/// way.
 void Parser::recoverIn(std::vector<StmtPtr>& statements, uint32_t statement)
 {
     auto const range = _cursor.current().range;
-    if (auto names = recover(statement); !names.empty())
+    auto names = recover(statement);
+    auto const isTold =
+        !statements.empty() && std::holds_alternative<ErrorStmt>(statements.back()->node) && names.empty();
+    if (!isTold)
         statements.push_back(make<Stmt>(range, ErrorStmt { .names = std::move(names) }));
 }
 

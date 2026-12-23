@@ -273,6 +273,15 @@ bool TreeUses::declare(std::string const& name)
         _tree.useType(std::move(declaration));
         return true;
     }
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&known->declaration->definition))
+    {
+        auto cases = typedtree::UnionDecl {};
+        for (auto const& each: choice->cases)
+            cases.cases.push_back({ .name = each.name.name, .fields = {} });
+        declaration.definition = std::move(cases);
+        _tree.useType(std::move(declaration));
+        return true;
+    }
     auto const* const record = std::get_if<syntax::RecordDecl>(&known->declaration->definition);
     if (record == nullptr || !known->declaration->parameters.empty())
         return false;

@@ -8,6 +8,7 @@
 #include <sys/time.h>
 
 #include <poll.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <platform/Streams.hpp>
@@ -39,6 +40,16 @@ namespace
         return ready == 0 || (ready < 0 && errno == EINTR) ? InputState::Waiting : InputState::Ready;
     }
 
+    /// Whether a read from @p input stops this process, or fails, since it is in a job in the background.
+    /// @param input A terminal, or anything else, for which the answer is no.
+    [[nodiscard]] bool isReadInBackground(int input)
+    {
+        auto const foreground = ::tcgetpgrp(input);
+        // Only the terminal of the own session has this rule. Linux also answers for the terminal behind the
+        // keyboard side of a pseudo-terminal, which belongs to another session.
+        return foreground > 0 && foreground != ::getpgrp() && ::tcgetsid(input) == ::getsid(0);
+    }
+
     /// @return How many bytes to write at once so that it does not block when `poll` says there is room.
     [[nodiscard]] std::size_t chunkFor(int output, std::size_t size)
     {
@@ -55,6 +66,9 @@ InputState waitForInput(core::platform::NativeHandle input, std::chrono::millise
     // `poll` leaves out negative numbers, and so would wait for ever.
     if (input < 0)
         return InputState::Failed;
+    // Linux lets a job in the background wait here without end: only a read stops it, as the user expects.
+    if (isReadInBackground(input))
+        return InputState::Ready;
     auto entry = pollfd { .fd = input, .events = POLLIN, .revents = 0 };
     auto const ready = ::poll(&entry, 1, static_cast<int>(timeout.count()));
     if (ready < 0)

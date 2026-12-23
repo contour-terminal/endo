@@ -1,0 +1,70 @@
+; Ctrl-C stops a loop after the first definition. What ends with the command is closed.
+; interrupts: pressed
+; expect: close brief
+; expect-cancelled: yes
+; expect-definitions: 0 1 2
+(tree 4 "" session "session:cancel"
+  (types
+    (0 (named "session:cancel" "Door"))
+    (1 unit)
+    (2 (fun 0 1))
+    (3 str)
+    (4 (var 0))
+    (5 (fun 4 1))
+    (6 i64)
+    (7 (fun 3 3))
+    (8 (fun 3 7))
+    (9 bool)
+    (10 (named "builtin" "Error"))
+    (11 (result 1 10))
+    (12 (fun 6 6)))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 6)
+      (field "message" 3))
+    (builtin "concat" (type 8) (arity 2) (generics))
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (record "session:cancel" "Door" 0 (closedBy (topLevel 1))
+    (field "name" 3))
+  (function 0 "forever" outlivesCommand (type 12) (arity 1) (generics) (params (0 "x" 6)) (captures) (notChecked)
+    (arith add 6 @1:1-1:9 (marks (0 overflow))
+      (int 1 6 @2:1-2:9)
+      (callDirect (topLevel 0) 6 @3:1-3:9 (typeArgs)
+        (local 0 6 @4:1-4:9))))
+  (function 1 "close" outlivesCommand (type 2) (arity 1) (generics) (params (0 "door" 0)) (captures) (notChecked)
+    (block 1 @5:1-5:9 (cleanup)
+      (callDirect (builtin "println") 1 @6:1-6:9 (typeArgs 3)
+        (callDirect (builtin "concat") 3 @7:1-7:9 (typeArgs)
+          (string "close " 3 @8:1-8:9)
+          (field "name" 3 @9:1-9:9
+            (local 0 0 @10:1-10:9))))
+      (if 1 @11:1-11:9
+        (compare eq 9 @12:1-12:9
+          (field "name" 3 @13:1-13:9
+            (local 0 0 @14:1-14:9))
+          (string "stuck" 3 @15:1-15:9))
+        (callDirect (builtin "println") 1 @16:1-16:9 tail (typeArgs 6)
+          (arith mod 6 @17:1-17:9 (marks (1 divisionByZero))
+            (int 1 6 @18:1-18:9)
+            (int 0 6 @19:1-19:9)))
+        (if 1 @20:1-20:9
+          (compare eq 9 @21:1-21:9
+            (field "name" 3 @22:1-22:9
+              (local 0 0 @23:1-23:9))
+            (string "deep" 3 @24:1-24:9))
+          (callDirect (builtin "println") 1 @25:1-25:9 tail (typeArgs 6)
+            (callDirect (topLevel 0) 6 @26:1-26:9 (typeArgs)
+              (int 1 6 @27:1-27:9)))
+          (unit 1 @28:1-28:9)))))
+  (value 2 "second" outlivesCommand (type 0) (generics))
+  (value 3 "brief" (type 0) (generics))
+  (main (notChecked) (cleanup (2 (topLevel 1)) (3 (topLevel 1)))
+    (initTopLevel 2 1 @29:1-29:9
+      (record ("name") 0 @30:1-30:9
+        (string "second" 3 @31:1-31:9)))
+    (initTopLevel 3 1 @32:1-32:9
+      (record ("name") 0 @33:1-33:9
+        (string "brief" 3 @34:1-34:9)))
+    (while 1 @35:1-35:9
+      (bool true 9 @36:1-36:9)
+      (unit 1 @37:1-37:9))))

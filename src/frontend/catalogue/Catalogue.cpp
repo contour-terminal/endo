@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/catalogue/EmbeddedLimits.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/RepeatedNames.hpp>
@@ -69,6 +70,15 @@ namespace
     constexpr auto RemovedFunctions = std::to_array<RemovedFunction>({
         { .name = "Markdown.content", .replacement = "md.content", .kind = ReplacementKind::Field },
         { .name = "int_of_string", .replacement = "parseI64" },
+        { .name = "open_csv",
+          .replacement = "there is no reader of CSV yet",
+          .kind = ReplacementKind::Advice },
+        { .name = "open_json",
+          .replacement = "read the text of the file and use Json.query",
+          .kind = ReplacementKind::Advice },
+        { .name = "run_script",
+          .replacement = "share code with import, or run the script by its path with &",
+          .kind = ReplacementKind::Advice },
         { .name = "string", .replacement = "toText" },
         { .name = "string_length", .replacement = "grapheme_length" },
         { .name = "string_of_int", .replacement = "toText" },
@@ -208,13 +218,16 @@ class Catalogue::Loader
 {
   public:
     /// @param limits See Catalogue::load(); must outlive this object.
-    explicit Loader(FunctionLimits const& limits): _limits { limits } {}
+    /// @param missing See there, too.
+    Loader(FunctionLimits const& limits, MissingLimits missing): _limits { limits }, _missing { missing } {}
 
-    [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(std::span<LibraryFile const> files)
+    [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(
+        std::span<LibraryFile const> files, std::span<ShellProperty const> properties)
     {
         auto sources = std::vector<Source> {};
         for (auto const& file: files)
             sources.push_back(parsed(file));
+        auto shell = parsed(declarationsOf(properties));
         // All types come first, since a file can use those of a later one.
         for (auto& source: sources)
             addTypes(source);
@@ -224,6 +237,9 @@ class Catalogue::Loader
         for (auto& source: sources)
             for (auto const& type: source.natives.closedTypes)
                 checkClosing(source, type);
+        for (auto const& [property, value]: std::views::zip(properties, shell.natives.values))
+            addProperty(shell, property, value);
+        sources.push_back(std::move(shell));
 
         auto errors = std::vector<Diagnostic> {};
         for (auto const& source: sources)
@@ -553,7 +569,27 @@ class Catalogue::Loader
                       .type = std::move(signature).scheme(type, std::move(limits)),
                       .arity = function == nullptr ? 0 : static_cast<uint32_t>(function->parameters.size()),
                       .isNative = true,
-                      .marks = marksOf(source, value.marks) });
+                      .marks = marksOf(source, value.marks),
+                      .visibility = value.visibility });
+    }
+
+    /// @return The properties as declarations, one on each line, so that their types are read like others.
+    [[nodiscard]] static LibraryFile declarationsOf(std::span<ShellProperty const> properties)
+    {
+        auto text = std::string {};
+        for (auto const& property: properties)
+            std::format_to(std::back_inserter(text), "val {} : {}\n", property.name, property.type);
+        return { .name = std::format("ShellProperties{}", NativesExtension), .content = std::move(text) };
+    }
+
+    void addProperty(Source& source, ShellProperty const& property, syntax::NativeValue const& declaration)
+    {
+        takeName(source, declaration.name.range, declaration.name.name);
+        auto signature = Signature { *this, source };
+        auto const type = signature.convert(*declaration.type);
+        _catalogue._properties.try_emplace(
+            declaration.name.name,
+            CatalogueProperty { .property = property, .type = std::move(signature).scheme(type, {}) });
     }
 
     /// Reads the limit of a variable, as in `<'n: integer>`.
@@ -650,6 +686,9 @@ class Catalogue::Loader
         }
         if (auto const limits = _limits.find(fullName); limits != _limits.end())
             scheme.variables = limits->second;
+        else if (_missing == MissingLimits::Refused)
+            source.diagnostics.error(binding.target->range,
+                                     std::format("the limits of '{}' are not known", fullName));
         addFunction(source,
                     binding.target->range,
                     { .name = std::move(fullName),
@@ -716,15 +755,18 @@ class Catalogue::Loader
     };
 
     FunctionLimits const& _limits;
+    MissingLimits _missing;
     Catalogue _catalogue;
     std::vector<PendingType> _pending;
     std::set<std::string, std::less<>> _names; ///< The names of all functions, also of the private ones.
 };
 
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files,
-                                                                  FunctionLimits const& limits)
+                                                                  FunctionLimits const& limits,
+                                                                  std::span<ShellProperty const> properties,
+                                                                  MissingLimits missing)
 {
-    return Loader { limits }.load(files);
+    return Loader { limits, missing }.load(files, properties);
 }
 
 std::string libraryNameOf(std::string_view file, std::string_view name)
@@ -734,7 +776,17 @@ std::string libraryNameOf(std::string_view file, std::string_view name)
 
 Catalogue const& Catalogue::builtIn()
 {
-    return builtInLibrary().catalogue;
+    // To check the library takes several times as long as to load it, and this happens at every start.
+    static auto const loaded = [] {
+        auto const limits = embeddedLimits();
+        // endo-write-limits has loaded the same files with the same limits, so there is no error.
+        return limits.rows.empty()
+                   ? std::optional<Catalogue> {}
+                   : Catalogue::load(
+                         embeddedLibraryFiles(), limitsFrom(limits), ShellProperties, MissingLimits::Refused)
+                         .value();
+    }();
+    return loaded ? *loaded : builtInLibrary().catalogue;
 }
 
 CatalogueFunction const* Catalogue::findFunction(std::string_view name) const
@@ -747,6 +799,12 @@ CatalogueType const* Catalogue::findType(std::string_view name) const
 {
     auto const position = _types.find(name);
     return position == _types.end() ? nullptr : &position->second;
+}
+
+CatalogueProperty const* Catalogue::findProperty(std::string_view name) const
+{
+    auto const position = _properties.find(name);
+    return position == _properties.end() ? nullptr : &position->second;
 }
 
 bool Catalogue::hasModule(std::string_view name) const

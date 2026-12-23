@@ -1,6 +1,6 @@
 ; A command typed at the prompt runs like a script.
 ; expect: 42
-(tree 3 "test.endo" session
+(tree 4 "test.endo" session "session:plain"
   (types
     (0 i64)
     (1 (fun 0 0))

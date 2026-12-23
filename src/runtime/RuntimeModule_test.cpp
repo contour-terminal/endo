@@ -367,7 +367,7 @@ TEST_CASE("RuntimeModule.the_code_in_endo_is_used")
     if (lacking != isoline::compiler::machine::CpuFeatures {})
         SKIP("this machine lacks features that the code needs");
     CHECK(endo::runtime::sharedRuntime(api::ExecutionEngine::Compiled).code
-          == endo::runtime::RuntimeCode::Embedded);
+          == endo::runtime::CodeOrigin::Embedded);
 }
 
 TEST_CASE("RuntimeModule.the_code_in_endo_is_refused_with_other_cpu_features")

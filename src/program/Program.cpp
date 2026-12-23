@@ -15,7 +15,6 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/NotChecked.hpp>
-#include <frontend/check/NotLowered.hpp>
 #include <program/Program.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -68,7 +67,7 @@ namespace
     {
         auto reasons = std::vector<Diagnostic> {};
         for (auto const& entry: file.notChecked)
-            if (entry.what.starts_with(frontend::NotLoweredPrefix))
+            if (entry.kind == frontend::NotCheckedKind::NotSupported)
                 reasons.push_back({ .severity = Severity::Error,
                                     .message = entry.what,
                                     .file = file.file,
@@ -132,6 +131,8 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
             return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
         // The code generator only knows the name of the file, not the folders in front of it.
         module->name = file.module;
+        // Without a prompt, no later command uses what a session file leaves: it runs as a script does.
+        module->session.reset();
         compiled.push_back(*std::move(module));
     }
     return link(std::move(compiled), library)
@@ -144,17 +145,17 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
         });
 }
 
-std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,
-                                         LibraryModules& library)
+std::expected<std::vector<LibraryModule>, std::string> libraryOf(
+    std::span<codegen::CompiledModule const> modules, LibraryModules& library)
 {
-    auto program = Program {};
+    auto found = std::vector<LibraryModule> {};
     // The modules of the library import each other only in one direction, so this ends.
     auto const add = [&](this auto const& self,
                          codegen::CompiledModule const& importer) -> std::expected<void, std::string> {
         for (auto const& name: importer.imports)
         {
-            auto const isKnown = std::ranges::contains(
-                program.library, name, [](LibraryModule const& each) -> std::string const& {
+            auto const isKnown =
+                std::ranges::contains(found, name, [](LibraryModule const& each) -> std::string const& {
                     return each->compiled().name;
                 });
             if (!name.starts_with(codegen::LibraryPrefix) || isKnown)
@@ -164,15 +165,22 @@ std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> mo
                 return std::unexpected { std::move(module).error() };
             if (auto added = self((*module)->compiled()); !added)
                 return added;
-            program.library.push_back(*std::move(module));
+            found.push_back(*std::move(module));
         }
         return {};
     };
     for (auto const& module: modules)
         if (auto added = add(module); !added)
             return std::unexpected { std::move(added).error() };
-    program.modules = std::move(modules);
-    return program;
+    return found;
+}
+
+std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,
+                                         LibraryModules& library)
+{
+    return libraryOf(modules, library).transform([&](std::vector<LibraryModule> used) {
+        return Program { .library = std::move(used), .modules = std::move(modules), .warnings = {} };
+    });
 }
 
 std::string toLine(Diagnostic const& diagnostic)
@@ -193,7 +201,7 @@ std::expected<runtime::Ending, std::string> run(runtime::Session& session, Progr
         return ending && std::holds_alternative<runtime::Completed>(*ending);
     };
     for (auto const& module: program.library)
-        if (isCompleted() && !session.hasModule(module->compiled().name))
+        if (isCompleted() && !session.isLoaded(module->compiled().name))
             ending = session.run(*module);
     for (auto& module: program.modules)
         if (isCompleted())
@@ -210,15 +218,17 @@ Exit exitOf(runtime::Ending const& ending, std::string_view file)
         core::Overloaded {
             [](runtime::Completed const&) { return Exit {}; },
             [&](runtime::Failure const& failure) {
-                return failed(std::format("{}:{}:{}: check failed: {}",
-                                          failure.file,
-                                          failure.range.line,
-                                          failure.range.column,
-                                          toString(failure.kind)));
+                // A command typed at the prompt is in no file.
+                auto const place =
+                    failure.file.empty()
+                        ? std::string {}
+                        : std::format("{}:{}:{}: ", failure.file, failure.range.line, failure.range.column);
+                return failed(std::format("{}check failed: {}", place, toString(failure.kind)));
             },
             [&](runtime::RuntimeFailure const& failure) {
                 return failed(std::format("{}: check failed: {}", file, failure.message));
             },
+            [](runtime::Failed const& left) { return Exit { .code = left.code, .message = left.message }; },
             [](runtime::Exited const& exited) { return Exit { .code = exited.code, .message = {} }; },
             [](runtime::Cancelled const&) { return Exit { .code = CancelledExitCode, .message = {} }; },
             [](runtime::NobodyReads const&) { return Exit { .code = NobodyReadsExitCode, .message = {} }; },

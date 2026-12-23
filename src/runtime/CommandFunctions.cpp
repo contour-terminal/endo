@@ -157,6 +157,7 @@ namespace
             case typedtree::RedirectKind::Errors: return commands::RedirectKind::Errors;
             case typedtree::RedirectKind::AppendErrors: return commands::RedirectKind::AppendErrors;
             case typedtree::RedirectKind::ErrorsToOutput: return commands::RedirectKind::ErrorsToOutput;
+            case typedtree::RedirectKind::OutputToErrors: return commands::RedirectKind::OutputToErrors;
         }
         std::unreachable();
     }
@@ -191,8 +192,8 @@ namespace
 
         for (auto const kind: description.redirects)
         {
-            // Only this one has no file.
-            auto target = kind == typedtree::RedirectKind::ErrorsToOutput ? TextOperand {} : operands.text();
+            // Some have no file.
+            auto target = typedtree::hasTarget(kind) ? operands.text() : TextOperand {};
             if (!target)
                 return std::unexpected { target.error() };
             stage.redirects.push_back({ .kind = redirectKind(kind), .target = *std::move(target) });
@@ -207,6 +208,8 @@ namespace
         auto pipeline = commands::Pipeline {};
         pipeline.mode = description.mode == typedtree::CommandMode::Capture ? commands::OutputMode::Capture
                                                                             : commands::OutputMode::Print;
+        if (description.placement == typedtree::CommandPlacement::Background)
+            pipeline.placement = commands::Placement::Background;
         for (auto const& name: description.variables)
         {
             auto value = operands.text();
@@ -279,7 +282,9 @@ namespace
                                                                    streams.error()) };
         needed.standard = (*streams)->handles();
         needed.terminal = {};
-        needed.jobs = nullptr;
+        // It is called whenever the prompt is drawn, so it may look at the shell but not change it.
+        needed.listedJobs = std::exchange(needed.jobs, nullptr);
+        needed.promptCommands = nullptr;
         needed.programGroup = commands::ProgramGroup::Own;
         auto result = commands::run(pipeline, needed);
         std::ignore = services.host.write(Stream::Error, (*streams)->finish());
@@ -327,22 +332,24 @@ namespace
             results[3] = api::I32 { std::to_underlying(answer) };
             return {};
         };
-        return std::visit(
-            core::Overloaded {
-                [&](std::string const& output) { return finish(0, 0, output); },
-                [&](commands::CommandError const& error) { return finish(1, error.code, error.message); },
-                [&](commands::Stopped const&) {
-                    if (answer != InterruptAnswer::Abandon)
-                        answer = InterruptAnswer::Cancel;
-                    return finish(1, 0, {});
-                },
-                [&](commands::Abandoned const&) {
-                    answer = InterruptAnswer::Abandon;
-                    return finish(1, 0, {});
-                },
-                [&](commands::TooLarge const&) -> Outcome { return outOfMemory(); },
-            },
-            result);
+        return std::visit(core::Overloaded {
+                              [&](std::string const& output) { return finish(0, 0, output); },
+                              [&](commands::CommandError const& error) {
+                                  services.spokenError = error.hasSpoken ? error.message : std::string {};
+                                  return finish(1, error.code, error.message);
+                              },
+                              [&](commands::Stopped const&) {
+                                  if (answer != InterruptAnswer::Abandon)
+                                      answer = InterruptAnswer::Cancel;
+                                  return finish(1, 0, {});
+                              },
+                              [&](commands::Abandoned const&) {
+                                  answer = InterruptAnswer::Abandon;
+                                  return finish(1, 0, {});
+                              },
+                              [&](commands::TooLarge const&) -> Outcome { return outOfMemory(); },
+                          },
+                          result);
     }
 
     /// Computes a built-in function of commands.
@@ -381,33 +388,6 @@ namespace
             return outOfMemory();
         results[0] = *array;
         return {};
-    }
-
-    /// Makes a host function of @p run, which may throw. If it does, the program ends, and not endo.
-    /// @param name The name of the host function.
-    std::shared_ptr<api::IHostFunction> makeGuarded(std::string_view name,
-                                                    Outcome (*run)(HostServices const&,
-                                                                   std::span<api::Value const>,
-                                                                   std::span<api::Value>),
-                                                    HostServices services)
-    {
-        return api::makeHostFunction(
-            [name, run, services](api::HostContext& /*context*/,
-                                  std::span<api::Value const> args,
-                                  std::span<api::Value> results) noexcept -> Outcome {
-                try
-                {
-                    return run(services, args, results);
-                }
-                catch (std::bad_alloc const&)
-                {
-                    return outOfMemory();
-                }
-                catch (std::exception const& error)
-                {
-                    return hostFailure(services, name, error.what());
-                }
-            });
     }
 } // namespace
 

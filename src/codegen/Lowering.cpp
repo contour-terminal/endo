@@ -34,7 +34,7 @@ namespace
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups =
-        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins };
+        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins, promptBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
@@ -206,6 +206,12 @@ uint32_t ModuleContext::addCommand(CommandDescription command)
 {
     _commands.push_back(std::move(command));
     return static_cast<uint32_t>(_commands.size() - 1);
+}
+
+uint32_t ModuleContext::addTable(TableDescription table)
+{
+    _tables.push_back(std::move(table));
+    return static_cast<uint32_t>(_tables.size() - 1);
 }
 
 void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)

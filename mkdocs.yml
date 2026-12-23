@@ -138,3 +138,4 @@ nav:
   - Internals:
     - Typed tree: internals/typed-tree.md
     - Runtime: internals/runtime.md
+    - Front end of the prompt: internals/prompt.md

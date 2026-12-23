@@ -170,7 +170,8 @@ ExaminedFile Checker::examineWith(std::string source,
         modules.push_back(std::move(checked));
     }
     auto imports = importsOf(graph.imports, modules);
-    auto typed = runSteps(std::move(file), source, fileKindOf(path), imports.exports, diagnostics);
+    auto typed = runSteps(
+        std::move(file), source, fileKindOf(path), propertyAccessOf(path), imports.exports, diagnostics);
     return { .name = name,
              .source = std::move(source),
              .typed = std::move(typed),
@@ -197,13 +198,14 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
 TypedFile Checker::runSteps(syntax::File file,
                             std::string_view source,
                             typedtree::FileKind kind,
+                            PropertyAccess access,
                             ModuleExports const& imported,
                             Diagnostics& diagnostics) const
 {
     auto const name = file.name;
-    auto names = resolve(std::move(file), kind, _catalogue, imported, diagnostics);
+    auto names = resolve(std::move(file), kind, _catalogue, imported, diagnostics, access);
     auto typed = infer(std::move(names), _catalogue, imported, diagnostics);
-    checkExhaustiveness(typed, imported, diagnostics);
+    checkExhaustiveness(typed, _catalogue, imported, diagnostics);
     checkRules(typed, _catalogue, imported, diagnostics);
     if (auto const place = findWrongByte(source))
     {
@@ -272,6 +274,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
     auto typed = runSteps(std::move(module.file),
                           module.source,
                           typedtree::FileKind::Module,
+                          PropertyAccess::None,
                           imports.exports,
                           module.diagnostics);
     ++_checkedModules;

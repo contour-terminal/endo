@@ -6,9 +6,10 @@
 namespace endo::runtime
 {
 
-void Interrupts::startProgram(std::optional<std::chrono::milliseconds> limit) noexcept
+void Interrupts::startProgram(std::optional<std::chrono::milliseconds> limit, Presses presses) noexcept
 {
-    _state = State::NotWarned;
+    if (presses == Presses::Forgotten)
+        _state = State::NotWarned;
     _reader = Reader::Present;
     _reason = Reason::None;
     _deadline = limit.transform([this](auto duration) { return _clock->now() + duration; });

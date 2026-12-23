@@ -45,6 +45,9 @@ enum class EndingKind : uint8_t
     Exit = 2,      ///< It threw `exit`; the first result is the exit code.
     Cancelled = 3, ///< It threw `cancelled`, because of Ctrl-C or since nobody reads the output.
     Foreign = 4,   ///< It threw an exception the runtime module does not define.
+    /// An `exitWith` left the top-level statements of a session; the first result is the exit code, and
+    /// `take_last_words` has the text.
+    Failed = 5,
 };
 
 /// The module number in a `failure` that the runtime module throws itself.
@@ -54,6 +57,7 @@ inline constexpr auto RuntimeModuleNumber = int32_t { -1 };
 enum class RuntimeCheck : uint8_t
 {
     LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
+    ValueReleased = 1,   ///< A value of a prompt command is read that the shell has released.
 };
 
 /// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.
@@ -76,6 +80,15 @@ enum class InterruptAnswer : uint8_t
     Abandon = 2,          ///< Trap, so that not even cleanup goes on.
     StopAfterCleanup = 3, ///< Go on, and throw `cancelled` after the cleanup unless the program is being
                           ///< stopped already. Only during Cleanup.
+};
+
+/// What the number of a property of the shell stands for: a parameter of the host functions
+/// `prompt_set_number` and `prompt_get_number`.
+enum class PropertyNumber : uint8_t
+{
+    Bool = 0,    ///< A `bool`: 0 or 1.
+    Integer = 1, ///< An `i64`.
+    Case = 2,    ///< The number of a case of a union, in the order of declaration.
 };
 
 /// The built-in functions of commands: the first parameter of the host function `host.command_text`.

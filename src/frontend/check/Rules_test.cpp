@@ -35,7 +35,7 @@ namespace
     auto names = resolvedWith(source, imported, kind);
     auto diagnostics = Diagnostics { "t.endo" };
     auto const file = infer(std::move(names.file), Catalogue::builtIn(), imported, diagnostics);
-    checkExhaustiveness(file, imported, diagnostics);
+    checkExhaustiveness(file, Catalogue::builtIn(), imported, diagnostics);
     checkRules(file, Catalogue::builtIn(), imported, diagnostics);
     auto all = std::move(names.diagnostics);
     std::ranges::copy(diagnostics.all(), std::back_inserter(all));

@@ -1,0 +1,19 @@
+; Once it is closed, it can be released like any other value.
+; release-before: session:held first
+; expect-failure: a value is used that the shell has released
+(tree 4 "" session "session:held-use"
+  (types
+    (0 (named "session:held" "Door"))
+    (1 unit)
+    (2 str)
+    (3 (var 0))
+    (4 (fun 3 1)))
+  (uses
+    (record "session:held" "Door" 0 (closedBy (import "session:held" "close"))
+      (field "name" 2))
+    (builtin "println" (type 4) (arity 1) (generics ()))
+    (import "session:held" "first" (type 0) (arity 0) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @1:1-1:9 (typeArgs 2)
+      (field "name" 2 @2:1-2:9
+        (import "session:held" "first" 0 @3:1-3:9 (typeArgs))))))

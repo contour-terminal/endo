@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -49,6 +50,9 @@ struct ResolvedFile
     /// name with modules in front, `M.x` in an expression, it is stored at the Field that names `x`. A
     /// pattern that defines a name has the target of that definition.
     std::unordered_map<syntax::NodeId, Target> targets;
+    /// The assignments that do nothing, by the nodes of the `<-`: those to settings that do not exist for
+    /// now. A warning has been reported. Nothing in them has a target or type, and they are not in the tree.
+    std::unordered_set<syntax::NodeId> withoutEffect;
     /// The modules that the file imports itself, by their names in the whole program, in the order in which
     /// they initialise. Each is there once.
     std::vector<std::string> imports;
@@ -66,12 +70,15 @@ struct ResolvedFile
 /// @param catalogue The built-in names.
 /// @param imported The modules that the file imports. One that is missing there has been reported.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param access What a session file can do with the properties of the shell. The kind does not tell, since a
+///               completer is a session file too. All other files have none of them.
 /// @return The file with the targets of its names.
 [[nodiscard]] ResolvedFile resolve(syntax::File file,
                                    typedtree::FileKind kind,
                                    Catalogue const& catalogue,
                                    ModuleExports const& imported,
-                                   Diagnostics& diagnostics);
+                                   Diagnostics& diagnostics,
+                                   PropertyAccess access = PropertyAccess::Full);
 
 /// @param file A module.
 /// @param name Its name in the whole program, see ImportedModule::name.

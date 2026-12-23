@@ -1,0 +1,6 @@
+; close-before: session:cancel
+; expect: close second
+(tree 4 "" session "session:stop-after-cancel"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

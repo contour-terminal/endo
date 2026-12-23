@@ -201,6 +201,18 @@ class ModuleSource
     /// @return The one path by which that file is told apart from others.
     [[nodiscard]] virtual std::filesystem::path canonical(std::filesystem::path const& path) const = 0;
 
+    /// Lists what an import could name, for completion.
+    /// @param folder The part in front of the last dot, as `Tools` for `import Tools.`; empty if there is
+    /// none.
+    /// @param importer The same as for load().
+    /// @return The modules and folders in there, without that part, sorted; each once. Empty if the source
+    ///         cannot tell.
+    [[nodiscard]] virtual std::vector<std::string> namesIn(std::string_view /*folder*/,
+                                                           std::filesystem::path const& /*importer*/)
+    {
+        return {};
+    }
+
     /// Forgets what it remembers of the files, so that load() finds what has changed. A source that asks
     /// another one passes this on.
     virtual void forgetFiles() = 0;
@@ -218,6 +230,9 @@ class FileModuleSource final: public ModuleSource
     [[nodiscard]] std::expected<LoadedModule, ImportError> load(
         std::string_view moduleName, std::filesystem::path const& importer) override;
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
+
+    [[nodiscard]] std::vector<std::string> namesIn(std::string_view folder,
+                                                   std::filesystem::path const& importer) override;
 
     void forgetFiles() override { _listings.clear(); }
 

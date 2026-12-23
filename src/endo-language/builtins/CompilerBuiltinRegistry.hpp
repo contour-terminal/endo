@@ -148,6 +148,12 @@ struct BuiltinCallEntry
     /// Dynamic propagation from input args.
     ResultPropagation propagation = ResultPropagation::None;
 
+    /// The argument, in source order, that has to be a list; none if negative. The VM cannot tell a text
+    /// from a list, so a text there would be read as a list, past its end.
+    int listArgument = -1;
+    /// The callback to call if that argument is a text; without one a text is a type error.
+    std::string_view textCallback;
+
     /// Derives arity from callbackSignature.
     [[nodiscard]] constexpr auto arity() const -> int { return arityFromSignature(callbackSignature); }
 };
@@ -198,15 +204,21 @@ inline constexpr std::array builtinCallEntries = {
 
     // List operations
     BuiltinCallEntry { .name = "head",      .callbackSignature = "list_head(I)I",    .pipelineSupport = true,
-                        .resultObjectTypeId = detail::Opt, .propagation = ResultPropagation::ListElementAsOptionInner },
+                        .resultObjectTypeId = detail::Opt, .propagation = ResultPropagation::ListElementAsOptionInner,
+                        .listArgument = 0 },
     BuiltinCallEntry { .name = "tail",      .callbackSignature = "list_tail(I)I",    .pipelineSupport = true,
-                        .resultObjectTypeId = detail::List, .propagation = ResultPropagation::ListElementAsList },
-    BuiltinCallEntry { .name = "length",    .callbackSignature = "list_length(I)I",  .pipelineSupport = true },
-    BuiltinCallEntry { .name = "isEmpty",   .callbackSignature = "list_isEmpty(I)B", .pipelineSupport = true },
+                        .resultObjectTypeId = detail::List, .propagation = ResultPropagation::ListElementAsList,
+                        .listArgument = 0 },
+    BuiltinCallEntry { .name = "length",    .callbackSignature = "list_length(I)I",  .pipelineSupport = true,
+                        .listArgument = 0, .textCallback = "string_grapheme_length(S)I" },
+    BuiltinCallEntry { .name = "isEmpty",   .callbackSignature = "list_isEmpty(I)B", .pipelineSupport = true,
+                        .listArgument = 0 },
     BuiltinCallEntry { .name = "last",      .callbackSignature = "list_last(I)I",    .pipelineSupport = true, .shadowable = true,
-                        .resultObjectTypeId = detail::Opt, .propagation = ResultPropagation::ListElementAsOptionInner },
+                        .resultObjectTypeId = detail::Opt, .propagation = ResultPropagation::ListElementAsOptionInner,
+                        .listArgument = 0 },
     BuiltinCallEntry { .name = "nth",       .callbackSignature = "list_nth(II)I",   .shadowable = true,
-                        .resultObjectTypeId = detail::Opt, .propagation = ResultPropagation::ListElementAsOptionInner },
+                        .resultObjectTypeId = detail::Opt, .propagation = ResultPropagation::ListElementAsOptionInner,
+                        .listArgument = 1 },
     BuiltinCallEntry { .name = "replicate", .callbackSignature = "list_replicate(II)I", .shadowable = true,
                         .resultObjectTypeId = detail::List },
 

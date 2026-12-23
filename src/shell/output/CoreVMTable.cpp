@@ -196,7 +196,7 @@ Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner, File
     auto table = Table {};
     auto fields = std::vector<CoreVM::FieldInfo> {};
     auto const* pathField = static_cast<CoreVM::FieldInfo const*>(nullptr);
-    auto hasFiles = false;
+    auto areFiles = false;
     auto* cur = listHead;
     while (cur && cur->type->id == CoreVM::BuiltinTypeId::List && cur->tag == 1)
     {
@@ -207,8 +207,8 @@ Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner, File
             fields = shownFields(record);
             for (auto const& field: fields)
                 table.columns.push_back({ .name = field.name, .kind = kindOf(field, record, runner) });
-            hasFiles = record.type->id == CoreVM::BuiltinTypeId::FileInfo;
-            if (hasFiles && filePaths == FilePaths::Read)
+            areFiles = record.type->id == CoreVM::BuiltinTypeId::FileInfo;
+            if (areFiles && filePaths == FilePaths::Read)
                 pathField = record.type->getFieldByName("path");
         }
 
@@ -216,7 +216,7 @@ Table tableOfRecords(CoreVM::TypedObject* listHead, CoreVM::Runner* runner, File
         for (auto const& field: fields)
             row.cells.push_back(fieldValueToString(record.getSlot(field.offset), field, runner));
         // A list can hold records of other types too, which have no such slots.
-        if (hasFiles && record.type->id == CoreVM::BuiltinTypeId::FileInfo)
+        if (areFiles && record.type->id == CoreVM::BuiltinTypeId::FileInfo)
             row.file = fileOf(record, pathField, runner);
         cur = reinterpret_cast<CoreVM::TypedObject*>(cur->getSlot(1));
     }

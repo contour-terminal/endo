@@ -25,10 +25,11 @@ namespace
     }
 } // namespace
 
-std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<LibraryFile const> files)
+std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<LibraryFile const> files,
+                                                                    std::span<ShellProperty const> properties)
 {
     // First as a whole, since this reports what is wrong with the declarations.
-    if (auto loaded = Catalogue::load(files); !loaded)
+    if (auto loaded = Catalogue::load(files, {}, properties); !loaded)
         return std::unexpected { std::move(loaded).error() };
 
     auto limits = FunctionLimits {};
@@ -55,15 +56,17 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
             limits.emplace(libraryNameOf(file.name, name), type.variables);
         checked.push_back({ .name = file.name, .file = std::move(typed) });
     }
-    return Catalogue::load(files, limits).transform([&](Catalogue catalogue) {
-        return CheckedLibrary { .catalogue = std::move(catalogue), .files = std::move(checked) };
+    return Catalogue::load(files, limits, properties).transform([&](Catalogue catalogue) {
+        return CheckedLibrary { .catalogue = std::move(catalogue),
+                                .files = std::move(checked),
+                                .limits = std::move(limits) };
     });
 }
 
 CheckedLibrary const& builtInLibrary()
 {
     // The files are a part of the program and tested, so an error in them is one of the programmer.
-    static auto const library = checkLibrary(embeddedLibraryFiles()).value();
+    static auto const library = checkLibrary(embeddedLibraryFiles(), ShellProperties).value();
     return library;
 }
 

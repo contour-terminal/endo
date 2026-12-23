@@ -17,7 +17,8 @@ namespace endo::platform
 enum class InputState : std::uint8_t
 {
     Waiting, ///< Nothing arrived within the time given.
-    Ready,   ///< A read returns at once: with data, or because the input has ended.
+    Ready,   ///< A read returns at once: with data, or because the input has ended. Or it stops this process,
+             ///< since it is a job in the background and the input is its terminal.
     Failed,  ///< The handle cannot be read.
 };
 

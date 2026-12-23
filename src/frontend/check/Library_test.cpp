@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/EmbeddedLimits.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Rules.hpp>
@@ -69,7 +70,7 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
     for (auto const& [name, file]: library->files)
     {
         auto diagnostics = Diagnostics { name };
-        checkExhaustiveness(file, {}, diagnostics);
+        checkExhaustiveness(file, library->catalogue, {}, diagnostics);
         checkRules(file, library->catalogue, {}, diagnostics);
         CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Equals(""));
         for (auto const& [function, type]: file.exports)
@@ -110,6 +111,29 @@ TEST_CASE("Library: what the port relies on")
             CHECK((function->isNative || (name == "Seq.endo" && !function->name.starts_with("Seq."))));
         }
     }
+}
+
+TEST_CASE("Library: the limits that the build has written are those of the bodies")
+{
+    auto const& library = builtInLibrary();
+    auto const embedded = embeddedLimits();
+    if (embedded.rows.empty())
+        SKIP("a cross-compiled build finds the limits out itself");
+    CHECK(limitsFrom(embedded) == library.limits);
+    auto const types = [](Catalogue const& catalogue) {
+        auto text = std::string {};
+        for (auto const& function: catalogue.functions())
+            text += std::format("{}: {}\n", function.name, toString(function.type));
+        return text;
+    };
+    CHECK(types(Catalogue::builtIn()) == types(library.catalogue));
+
+    // A function without an entry is never one without limits.
+    auto limits = library.limits;
+    REQUIRE(limits.erase("sort") == 1);
+    auto const refused = Catalogue::load(embeddedLibraryFiles(), limits, {}, MissingLimits::Refused);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK_THAT(refused.error().front().message, Equals("the limits of 'sort' are not known"));
 }
 
 TEST_CASE("Library: the limits follow from the bodies")

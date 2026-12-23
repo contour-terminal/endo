@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/prompt/PromptScope.hpp>
+#include <frontend/prompt/PromptTypes.hpp>
+#include <frontend/prompt/PromptView.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace core::platform
+{
+class FileSystem;
+}
+
+namespace endo::frontend
+{
+
+class Catalogue;
+
+/// A line or file that is being run. Belongs to its PromptFrontEnd, which must outlive it. Can be moved.
+class PromptInput
+{
+  public:
+    PromptInput(PromptInput&& other) noexcept;
+    PromptInput& operator=(PromptInput&& other) noexcept;
+    ~PromptInput();
+
+    [[nodiscard]] InputStatus status() const noexcept;
+
+    /// What is wrong or suspicious, in the order of the places. With Incomplete: why it is not complete.
+    [[nodiscard]] std::span<Diagnostic const> diagnostics() const noexcept;
+
+    /// The statements that do not run although the status is Ready; none for a typed line.
+    [[nodiscard]] std::span<LeftOutStatement const> leftOut() const noexcept;
+
+    /// What a session file runs: first the file itself, then the modules that it needs, directly or not, from
+    /// its own folder or below, sorted by path. None for a typed line. The trust in a config covers exactly
+    /// these texts: they are what next() gives out, even if a file changes in between.
+    [[nodiscard]] std::span<NeededFile const> neededFiles() const noexcept;
+
+    /// Finds the next part that has to run, and leaves out those that `&&` and `||` skip.
+    /// @param previous How the last part ended; Succeeded for the first call.
+    /// @param folder The working directory now. Imports of a typed line are looked for there; a file ignores
+    ///               it.
+    /// @return The part; nothing at the end; or errors that appeared only now. After errors the caller shows
+    ///         them, sets `$?` to 1 and calls next(PartEnd::Failed, …).
+    [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
+        PartEnd previous, std::filesystem::path const& folder);
+
+  private:
+    friend class PromptFrontEnd;
+    struct Contents;
+
+    explicit PromptInput(std::unique_ptr<Contents> contents);
+
+    std::unique_ptr<Contents> _contents; ///< Never null, but after a move.
+};
+
+/// Makes trees of what is typed, and knows which names are in scope. Belongs to one thread.
+class PromptFrontEnd
+{
+  public:
+    /// @param catalogue The built-in functions and types; must outlive this object.
+    /// @param files Where modules are read from; must outlive this object.
+    /// @param moduleFolders The user's folders for modules and those that come with Endo, in this order.
+    PromptFrontEnd(Catalogue const& catalogue,
+                   core::platform::FileSystem const& files,
+                   std::vector<std::filesystem::path> moduleFolders);
+    PromptFrontEnd(PromptFrontEnd const&) = delete;
+    PromptFrontEnd& operator=(PromptFrontEnd const&) = delete;
+    PromptFrontEnd(PromptFrontEnd&&) = delete; ///< Inputs refer to it.
+    PromptFrontEnd& operator=(PromptFrontEnd&&) = delete;
+    ~PromptFrontEnd();
+
+    /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing.
+    /// @param folder The working directory.
+    [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);
+
+    /// The same for a session file, which is one part. The shell compares the hash of neededFiles() with the
+    /// trusted one before it calls next(). If they differ, it drops the result, which then had no effect.
+    /// @param layer Layer::Prompt for Init, Sourced and Completer; for a config one from openLayer().
+    [[nodiscard]] PromptInput readFile(std::string source,
+                                       std::filesystem::path const& path,
+                                       SessionFile kind,
+                                       Layer layer);
+
+    /// The files whose content belongs to the hash of a directory config. Runs and remembers nothing.
+    /// @param path The config.
+    /// @return The same list as PromptInput::neededFiles(); or why the config cannot be read. A module that
+    /// is
+    ///         missing is left out. One that this shell keeps has the text that it keeps, not that of the
+    ///         disk, so a new shell asks again if it differs.
+    [[nodiscard]] std::expected<std::vector<NeededFile>, std::string> configFiles(
+        std::filesystem::path const& path) const;
+
+    /// The names that a directory config brings to the prompt. Runs and remembers nothing.
+    /// @param path The config.
+    /// @return The names in the order of its text, without private ones and those of statements that would be
+    ///         left out; or why the config cannot be read.
+    [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
+        std::filesystem::path const& path) const;
+
+    /// Has to be called after each part that next() gave out, before the next call of anything else.
+    /// @param counted The numbers of the exported bindings that count; nothing if the tree could not be run
+    ///                at all. Then its modules are given out again.
+    /// @return What the engine can drop.
+    [[nodiscard]] std::vector<ReleasedDefinition> finished(
+        std::string_view session,
+        std::optional<std::vector<typedtree::BindingId>> const& counted,
+        PartEnd end);
+
+    /// @return A new layer for a directory config; never Layer::Prompt, and none twice.
+    [[nodiscard]] Layer openLayer();
+
+    /// Takes the names of a layer out of scope. The shell calls Engine::leave() itself, before this.
+    /// @return What the engine can drop.
+    [[nodiscard]] std::vector<ReleasedDefinition> closeLayer(Layer layer);
+
+    /// The names in scope; for completion and for analyze() of the tools. Valid until the next change.
+    [[nodiscard]] PromptScope const& scope() const noexcept;
+
+    /// Looks at a line while it is typed. Changes nothing.
+    [[nodiscard]] PromptView look(std::string_view source) const;
+
+    /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten.
+    [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const;
+
+  private:
+    struct Contents;
+
+    std::unique_ptr<Contents> _contents; ///< Never null.
+};
+} // namespace endo::frontend

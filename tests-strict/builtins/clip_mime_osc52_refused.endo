@@ -8,4 +8,4 @@
 
 uses console, process
 
-& clip -t image/png x
+& clip -t image/png x 2>&1
