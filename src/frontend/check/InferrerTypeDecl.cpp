@@ -95,7 +95,7 @@ void Inferrer::declareBuiltinRecords()
 std::vector<TermId> Inferrer::enterTypeParameters(syntax::TypeDecl const& type)
 {
     auto variables = std::vector<TermId> {};
-    auto& known = _typeVariables.emplace_back();
+    auto& known = _typeVariables.emplace_back(TypeVariables { .level = _level, .names = {} }).names;
     for (auto const& parameter: type.parameters)
         if (!parameter.type)
         {
@@ -135,15 +135,11 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::TypeDecl const& type
         return;
     }
 
-    // The types are known from declareTypes(). This looks at their conditions, which can use the functions in
-    // front of the declaration, and reports the errors.
+    // The types are known from declareTypes(). This reports the errors in them.
     deeper([&] {
-        auto const variables = enterTypeParameters(type);
-        auto const self = _unifier.named({ .module = {}, .name = _modulePath + type.name.name }, variables);
+        enterTypeParameters(type);
         for (auto const& field: record->fields)
             std::ignore = typeFrom(*field.type);
-        if (type.condition)
-            checkCondition(*type.condition, "self", self);
         reportUndeclared(type);
         _typeVariables.pop_back();
     });
@@ -151,7 +147,7 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::TypeDecl const& type
 
 void Inferrer::reportUndeclared(syntax::TypeDecl const& type)
 {
-    auto const& known = _typeVariables.back();
+    auto const& known = _typeVariables.back().names;
     for (auto const& [name, variable]: known)
         if (!std::ranges::contains(type.parameters, name, &syntax::TypeParameter::name))
         {

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -25,6 +26,26 @@ namespace
     [[nodiscard]] bool isKnownNumber(Unifier const& unifier, TermId id)
     {
         return unifier.kind(id) == TermKind::Primitive && unifier.isNumber(id);
+    }
+
+    /// @return The name of the one of two number types that has more values; a type that is not known has
+    /// none.
+    [[nodiscard]] std::string_view widerOf(Unifier const& unifier, TermId left, TermId right)
+    {
+        using typedtree::NumberClass;
+        auto const rank = [&](TermId id) {
+            if (unifier.kind(id) != TermKind::Primitive)
+                return std::pair { 0U, 0U };
+            auto const& info = primitiveInfo(unifier.primitiveOf(id));
+            // The classes are in this order: integers of a fixed size, unlimited ones, and fractions.
+            auto const isFixed = (std::to_underlying(info.numberClass) & FixedIntegers) != 0;
+            auto const wideness =
+                isFixed ? std::to_underlying(NumberClass::Unsigned) : std::to_underlying(info.numberClass);
+            return std::pair { unsigned { wideness }, unsigned { info.bits } };
+        };
+        auto const wider = rank(left) < rank(right) ? right : left;
+        return unifier.kind(wider) == TermKind::Primitive ? primitiveInfo(unifier.primitiveOf(wider)).name
+                                                          : std::string_view { "f64" };
     }
 } // namespace
 
@@ -102,7 +123,11 @@ void TypeErrors::mismatch(
     switch (error.limit)
     {
         case TypeLimit::FunctionFree:
-            report(range, std::format("a 'ref' cannot hold a function, and this has the type {}", culprit));
+            report(range,
+                   std::format(
+                       "a 'ref' or a 'let mut' at the top level cannot hold a function, and this has the "
+                       "type {}",
+                       culprit));
             return;
         case TypeLimit::Ordered:
             report(range,
@@ -138,8 +163,9 @@ void TypeErrors::differentSides(syntax::Expr const& expr, TermId left, TermId ri
     {
         auto const& whole = isFloat(_unifier, left) ? binary->right : binary->left;
         auto const fraction = asFraction(*whole);
-        hint = fraction.empty() ? std::string { "convert one side, as in 'f64 n'" }
-                                : std::format("convert one side: write {}", fraction);
+        hint = fraction.empty()
+                   ? std::format("convert one side, as in '{} n'", widerOf(_unifier, left, right))
+                   : std::format("convert one side: write {}", fraction);
     }
     report(expr.range, std::move(message), std::move(hint));
 }

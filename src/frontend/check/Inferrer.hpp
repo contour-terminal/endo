@@ -86,6 +86,13 @@ class Inferrer
         std::optional<syntax::NodeId> open;     ///< In its own recursive group: the node that defines it.
     };
 
+    /// The type variables that a definition names.
+    struct TypeVariables
+    {
+        uint32_t level {};                                ///< The level of the definition.
+        std::map<std::string, TermId, std::less<>> names; ///< Each one without its tick.
+    };
+
     using Locals = std::unordered_map<typedtree::LocalId, Definition>;
 
     /// A use of a recursive definition in its own group, where its type is not final. It has the type of the
@@ -148,12 +155,14 @@ class Inferrer
     void inferBody(syntax::Binding const& binding, Head& head);
     /// @return Whether a name refers to a case of a union, or to a type that is used as a function.
     [[nodiscard]] bool isCase(syntax::Expr const& expr) const;
-    /// @return Whether an expression is a function or literal, so that nothing is lost if its type is
-    /// generic.
-    ///         A call is none: it can make a `ref`, which has to have one type.
+    /// @return Whether an expression is a function or literal, so that its type can be generic. A
+    ///         call is none: it can make a `ref`, which has to have one type.
     [[nodiscard]] bool isFunctionOrLiteral(syntax::Expr const& expr) const;
     /// @return Whether the type of a definition can be generic.
     [[nodiscard]] bool isGeneric(syntax::Let const& let, syntax::Binding const& binding) const;
+    /// Records the type arguments of the uses of a group in itself, now that its types are final.
+    /// @param firstOpenUse How many open uses there were before the group.
+    void closeUses(syntax::Let const& let, std::size_t firstOpenUse);
     /// Reports a definition that cannot stand in a `let rec`.
     void notRecursive(syntax::Pattern const& pattern);
     /// Defines the names of a definition, with their final types.
@@ -161,9 +170,6 @@ class Inferrer
     void finishGeneric(syntax::Pattern const& pattern, Head const& head);
     void finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type);
     [[nodiscard]] TermId parameterType(syntax::Parameter const& parameter);
-    void checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result);
-    /// Checks a condition in which one more name is known.
-    void checkCondition(syntax::Expr const& condition, std::string const& name, TermId type);
 
     // }}}
     // {{{ Patterns
@@ -263,7 +269,7 @@ class Inferrer
     /// What a type is read for.
     enum class TypeUse : uint8_t
     {
-        Check,   ///< Its errors are reported, and its conditions are looked at.
+        Check,   ///< Its errors are reported.
         Declare, ///< It is a part of a declaration that is looked at again later.
     };
 
@@ -289,7 +295,6 @@ class Inferrer
 
     void visitAll(std::span<syntax::StmtPtr const> statements);
     void statement(syntax::Stmt const& statement);
-    void checkLoopBody(syntax::Clauses const& clauses, syntax::Expr const& body);
     /// Checks an expression whose value is not used.
     void checkUnused(syntax::Expr const& expr);
     void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node);
@@ -298,8 +303,6 @@ class Inferrer
     void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void visit(syntax::Stmt const& statement, syntax::While const& loop);
     void visit(syntax::Stmt const& statement, syntax::For const& loop);
-    void visit(syntax::Stmt const& statement, syntax::Assert const& node);
-    void visit(syntax::Stmt const& statement, syntax::Assume const& node);
 
     // These have no types.
     void visit(syntax::Stmt const& /*statement*/, syntax::ImportStmt const& /*node*/) {}
@@ -311,6 +314,11 @@ class Inferrer
     void visit(syntax::Stmt const& /*statement*/, syntax::Continue const& /*node*/) {}
 
     void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& /*node*/) {}
+
+    // Conditions have no types yet: the integers in them are unlimited, and of any types.
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/) {}
+
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/) {}
 
     template <NotSupported Node>
     void visit(syntax::Stmt const& statement, Node const& /*node*/)
@@ -412,8 +420,7 @@ class Inferrer
     std::map<std::string, typedtree::BindingId, std::less<>> _functionsByName;
     std::string _modulePath; ///< The inline modules around the current place, each with a dot behind it.
     /// The type variables that the definitions around the current place name, the innermost last.
-    std::vector<std::map<std::string, TermId, std::less<>>> _typeVariables { 1 };
-    std::vector<std::pair<std::string, TermId>> _conditionNames; ///< What ConditionRef refers to.
+    std::vector<TypeVariables> _typeVariables;
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
     std::unordered_map<syntax::NodeId, syntax::Expr const*> _pipedInto;

@@ -6,6 +6,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -93,7 +94,7 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
     auto const firstOpenUse = _openUses.size();
     ++_level;
     // One for the whole group, so that 'a is the same type in all of its definitions.
-    _typeVariables.emplace_back();
+    _typeVariables.push_back({ .level = _level, .names = {} });
     auto heads = std::vector<Head> {};
     for (auto const& binding: let.bindings)
         heads.push_back(headOf(binding));
@@ -108,10 +109,12 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
                 bind(*binding.target, head.type);
             }
             else
+            {
                 define(binding.target->id,
                        { .scheme = { .type = head.type, .variables = {} },
                          .fixedArguments = head.fixedArguments,
                          .open = binding.target->id });
+            }
         }
     for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
         inferBody(binding, head);
@@ -124,10 +127,24 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
         for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
             if (isGeneric(let, binding) == isGenericNext)
                 finish(let, binding, head);
-    for (auto const& openUse: _openUses | std::views::drop(firstOpenUse))
+    if (let.recursion == syntax::Recursion::Recursive)
+        closeUses(let, firstOpenUse);
+}
+
+void Inferrer::closeUses(syntax::Let const& let, std::size_t firstOpenUse)
+{
+    auto own = std::unordered_set<syntax::NodeId> {};
+    for (auto const& binding: let.bindings)
+        own.insert(binding.target->id);
+    auto const isOwn = [&](OpenUse const& openUse) {
+        if (!own.contains(openUse.definition))
+            return false; // Of a group further out, which is not finished.
         if (auto const& scheme = _result.definitions.at(openUse.definition); !scheme.variables.empty())
             _result.typeArguments.insert_or_assign(openUse.node, scheme.variables);
-    _openUses.resize(firstOpenUse);
+        return true;
+    };
+    auto const first = std::ranges::next(_openUses.begin(), static_cast<std::ptrdiff_t>(firstOpenUse));
+    _openUses.erase(std::remove_if(first, _openUses.end(), isOwn), _openUses.end());
 }
 
 Inferrer::Head Inferrer::headOf(syntax::Binding const& binding)
@@ -163,7 +180,6 @@ void Inferrer::swapLocals(Head& head)
 void Inferrer::inferBody(syntax::Binding const& binding, Head& head)
 {
     swapLocals(head);
-    checkClauses(binding.clauses, head.result);
     check(*binding.body, head.result);
     swapLocals(head);
 }
@@ -230,26 +246,6 @@ TermId Inferrer::parameterType(syntax::Parameter const& parameter)
     if (auto const isList = _unifier.unify(list, type); !isList)
         _errors.mismatch(parameter.type->range, list, type, isList.error());
     return list;
-}
-
-void Inferrer::checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result)
-{
-    for (auto const& clause: clauses.conditions)
-    {
-        if (clause.kind == syntax::ClauseKind::Decreases)
-            check(*clause.condition, freshNumber(WholeNumbers));
-        else if (clause.kind == syntax::ClauseKind::Ensures && result)
-            checkCondition(*clause.condition, "result", *result);
-        else
-            check(*clause.condition, primitive(Primitive::Bool));
-    }
-}
-
-void Inferrer::checkCondition(syntax::Expr const& condition, std::string const& name, TermId type)
-{
-    _conditionNames.emplace_back(name, type);
-    check(condition, primitive(Primitive::Bool));
-    _conditionNames.pop_back();
 }
 
 // }}}
@@ -374,9 +370,11 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::TickType const& node)
 {
     for (auto const& known: _typeVariables | std::views::reverse)
-        if (auto const variable = known.find(node.name); variable != known.end())
+        if (auto const variable = known.names.find(node.name); variable != known.names.end())
             return variable->second;
-    return _typeVariables.back().emplace(node.name, _unifier.rigid(_level, node.name)).first->second;
+    // It belongs to the whole definition, however deep in it the name stands.
+    auto& [level, names] = _typeVariables.back();
+    return names.emplace(node.name, _unifier.rigid(level, node.name)).first->second;
 }
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::UnitType const& /*node*/)
@@ -394,16 +392,10 @@ TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::TupleType const
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType const& node)
 {
-    auto const outside = _conditionNames.size();
     auto parameters = std::vector<TermId> {};
     for (auto const& parameter: node.parameters)
-    {
         parameters.push_back(typeFrom(*parameter.type));
-        if (!parameter.name.empty())
-            _conditionNames.emplace_back(parameter.name, parameters.back());
-    }
     auto type = typeFrom(*node.result);
-    _conditionNames.resize(outside);
     for (auto const parameter: parameters | std::views::reverse)
         type = _unifier.function(parameter, type);
     return type;
@@ -411,10 +403,7 @@ TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType co
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::ConditionedType const& node)
 {
-    auto const type = typeFrom(*node.base);
-    if (_typeUse == TypeUse::Check)
-        checkCondition(*node.condition, "self", type);
-    return type;
+    return typeFrom(*node.base);
 }
 
 TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::ErrorType const& /*node*/)

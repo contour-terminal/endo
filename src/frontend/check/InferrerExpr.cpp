@@ -117,7 +117,8 @@ InferredScheme const* Inferrer::schemeOf(syntax::Expr const& expr, Target const&
                           [&](TypeRef const& ref) { return schemeOfType(expr, ref); },
                           [&](TryRef const& /*ref*/) { return unsupported(not_supported::OwnTypes); },
                           [&](ImportRef const& /*ref*/) { return unsupported(not_supported::Imports); },
-                          // Without a definition: it had an error.
+                          // Without a definition: it had an error. A ConditionRef only occurs in conditions,
+                          // which are not looked at.
                           [&](auto const& ref) -> InferredScheme const* {
                               auto const* const definition = definitionOf(ref);
                               return definition == nullptr ? nullptr : &definition->scheme;
@@ -148,16 +149,6 @@ void Inferrer::use(syntax::Expr const& expr, TermId expected)
     if (target == nullptr)
     {
         giveUp(expr, expected);
-        return;
-    }
-    if (auto const* const condition = std::get_if<ConditionRef>(target))
-    {
-        auto const names = _conditionNames | std::views::reverse;
-        auto const known = std::ranges::find(names, condition->name, &std::pair<std::string, TermId>::first);
-        if (known == names.end())
-            giveUp(expr, expected);
-        else
-            give(expr, expected, known->second);
         return;
     }
     auto const* const scheme = schemeOf(expr, *target);
@@ -414,23 +405,24 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::If const& node, TermId ex
 
     // If a type is expected, each branch is wrong on its own; otherwise the first one decides.
     auto const isExpected = _unifier.kind(expected) != TermKind::Variable;
+    auto const type = isExpected ? expected : fresh();
     auto isFirst = true;
+    auto hasDifferentTypes = false;
     auto const checkBranch = [&](syntax::Expr const& body) {
         if (isExpected || std::exchange(isFirst, false))
         {
-            check(body, expected);
+            check(body, type);
             return;
         }
-        auto const type = infer(body);
-        if (auto const isSame = _unifier.unify(expected, type); !isSame)
-        {
-            auto write = TermWriter { _unifier };
-            _errors.report(
-                valueOf(body).range,
-                std::format("the branches have different types: {} and {}", write(expected), write(type)));
-            _unifier.giveUp(type);
-            giveUp(expr, expected);
-        }
+        auto const other = infer(body);
+        if (_unifier.unify(type, other))
+            return;
+        auto write = TermWriter { _unifier };
+        _errors.report(
+            valueOf(body).range,
+            std::format("the branches have different types: {} and {}", write(type), write(other)));
+        _unifier.giveUp(other);
+        hasDifferentTypes = true;
     };
     for (auto const& branch: node.branches)
     {
@@ -438,6 +430,10 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::If const& node, TermId ex
         checkBranch(*branch.body);
     }
     checkBranch(*node.otherwise);
+    if (hasDifferentTypes)
+        giveUp(expr, expected);
+    else
+        give(expr, expected, type);
 }
 
 void Inferrer::visit(syntax::Expr const& /*expr*/, syntax::LetIn const& node, TermId expected)

@@ -31,7 +31,8 @@ struct Generics
 /// A file with the types of its parts.
 ///
 /// A part with an error, or one whose type is not known because of an error elsewhere, has no type here.
-/// Without errors, every expression and pattern has one.
+/// Without errors, every expression and pattern has one, except in conditions: those of clauses, `assert`,
+/// `assume` and `where`. They are not looked at yet, since the integers in them follow rules of their own.
 struct TypedFile
 {
     ResolvedFile resolved;      ///< The file.
