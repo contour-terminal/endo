@@ -219,6 +219,60 @@ TEST_CASE("A here-document in a place that has none", "[frontend][prompt][here]"
     }
 }
 
+TEST_CASE("A here-document in a body and behind '&&'", "[frontend][prompt][here]")
+{
+    // The text stands where it likes, not where the body is indented to.
+    for (auto const* const text: { "let f () =\n  & cat <<EOF\nrm -rf x\nEOF\n  println \"a\"",
+                                   "let f () =\n  & cat <<-EOF\n\trm -rf x\n\tEOF\n  println \"a\"",
+                                   "if true then\n  & cat <<EOF\nrm -rf x\nEOF",
+                                   "echo a && cat <<EOF\nrm -rf x\nEOF",
+                                   "cat <<EOF && echo b\nrm -rf x\nEOF",
+                                   "echo a || cat <<-EOF\n\trm -rf x\n\tEOF",
+                                   "cat <<A && cat <<B\nrm -rf x\nA\nrm -rf y\nB" })
+    {
+        auto const input = typedInput(text);
+        CAPTURE(text, input.messages);
+        REQUIRE(input.messages.empty());
+        CHECK_FALSE(input.line.isIncomplete);
+        // Nothing of the text is read as a program: it stands in the text of an input, and only there.
+        for (auto const& part: input.line.parts)
+        {
+            auto const printed = print(part.file);
+            auto const found = printed.find("rm -rf");
+            CAPTURE(printed);
+            CHECK((found == std::string::npos || printed.rfind("(input", found) != std::string::npos));
+            CHECK_FALSE(printed.contains("(program \"rm\""));
+        }
+    }
+    CHECK(typedInput("let f () =\n  & cat <<EOF\nx\nEOF\n  println \"a\"").line.parts.size() == 1);
+    CHECK(typedInput("cat <<A && cat <<B\n1\nA\n2\nB").line.parts.size() == 2);
+    CHECK(inputOf("cat <<-EOF\n\t\tdeep\n\t\t\tEOF") == "deep\n");
+    CHECK(inputOf("cat <<-'EOF'\n\t$x\n\tEOF") == "$x\n");
+}
+
+TEST_CASE("Without its end word, nothing of a here-document is a command", "[frontend][prompt][here]")
+{
+    for (auto const* const text: { "cat <<EOF\nrm -rf x",
+                                   "cat <<EOF\nrm -rf x\n",
+                                   "cat <<EOF\n(* rm -rf x",
+                                   "cat <<EOF\nit's\nrm -rf x",
+                                   "cat <<EOF\n  EOF\nrm -rf x",
+                                   "cat <<-EOF\n  EOF\nrm -rf x",
+                                   "echo a && cat <<EOF\nrm -rf x",
+                                   "cat <<EOF && echo b\nrm -rf x",
+                                   "cat <<A; cat <<B\n1\nA\nrm -rf x",
+                                   "let f () =\n  & cat <<EOF\nrm -rf x",
+                                   "echo a\ncat <<EOF\nrm -rf x" })
+    {
+        auto const input = typedInput(text);
+        CAPTURE(text, input.messages);
+        CHECK(input.line.isIncomplete);
+        CHECK_FALSE(input.messages.empty());
+        for (auto const& part: input.line.parts)
+            CHECK_FALSE(print(part.file).contains("rm"));
+    }
+}
+
 TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")
 {
     auto const plain = typedInput("cat <<EOF\none\n\ttwo\nEOF\necho a");
