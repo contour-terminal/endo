@@ -68,11 +68,18 @@ constexpr auto TypeErrorPlace = std::string_view { ":1:14\n  | let x: i64 = \"a\
 /// The lines of the summary that say that a number is unknown, for one file.
 constexpr auto NoTree = std::string_view { "not verified: number unknown, 1 file has no tree yet\n" };
 constexpr auto NotFinished =
-    std::string_view { "not supported yet: number unknown, 1 file is not checked to the end\n" };
+    std::string_view { "not supported yet: unknown, 1 file is not checked to the end\n" };
 
 /// Takes no text, like a full disk.
 class FullBuffer: public std::streambuf
 {
+};
+
+/// Takes all text and fails when it is passed on, like the buffer of a file on a full disk.
+class LateBuffer: public std::stringbuf
+{
+  protected:
+    int sync() override { return -1; }
 };
 
 /// @return How often a text is in another one.
@@ -180,7 +187,7 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     CHECK(outcome.out
           == "ok: 1 file, no errors\n"
              "not verified: number unknown, 1 file has no tree yet\n"
-             "not supported yet: 1 place\n"
+             "not supported yet: commands\n"
              "not checked yet: 1 clause\n");
     CHECK(outcome.status == 0);
 
@@ -189,9 +196,22 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     CHECK(run(files, { "/p" }).out
           == "ok: 2 files, no errors\n"
              "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
-             "not supported yet: 1 place\n"
+             "not supported yet: commands\n"
              "not checked yet: 2 clauses\n"
              "manual resources: 1\n");
+}
+
+TEST_CASE("CheckCommand: what is not supported yet is named, not counted")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "& git status\n& git log\nlet xs = lazy 1\n");
+    CHECK(run(files, { "/p" }).out.contains("\nnot supported yet: 'lazy', commands\n"));
+    files.addFile("/p/b.endo", "& git status\n");
+    CHECK(run(files, { "/p" }).out.contains("\nnot supported yet: 'lazy', commands (2 files)\n"));
+    files.addFile("/p/c.endo", WithTypeError);
+    CHECK(run(files, { "/p" })
+              .out.contains(
+                  "\nnot supported yet: 'lazy', commands (2 files), 1 file is not checked to the end\n"));
 }
 
 TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
@@ -209,7 +229,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
             "{}: number unknown, 1 file has text that cannot be parsed and is not counted\n", label)));
 
     auto const parsed = nlohmann::json::parse(run(files, { "/p/a.endo", "--json" }).out);
-    for (auto const* const key: { "dutiesKnown", "notSupportedKnown", "notCheckedKnown", "manualKnown" })
+    for (auto const* const key: { "dutiesKnown", "kindsNotSupportedKnown", "notCheckedKnown", "manualKnown" })
         CHECK(parsed.at("files").at(0).at(key) == false);
 
     // What can be parsed in another file is counted.
@@ -235,11 +255,18 @@ TEST_CASE("CheckCommand: output that cannot be written")
     auto err = std::ostringstream {};
     CHECK(runCheckCommand(args, files, out, err) == 2);
     CHECK(err.str().ends_with("endo check: cannot write the output\n"));
+
+    auto lateBuffer = LateBuffer {};
+    auto lateOut = std::ostream { &lateBuffer };
+    auto lateErr = std::ostringstream {};
+    CHECK(runCheckCommand(args, files, lateOut, lateErr) == 2);
+    CHECK(lateErr.str().ends_with("endo check: cannot write the output\n"));
 }
 
-TEST_CASE("CheckCommand: an imported module that cannot be read")
+TEST_CASE("CheckCommand: an imported module that is not there or cannot be read")
 {
     auto files = InMemoryFileSystem {};
+    files.addFile("/q/b.endo", "import Nowhere\nimport Gone\nprintln \"b\"\n");
     files.addFile("/p/a.endo", "import Util\nprintln \"a\"\n");
     files.addFile("/p/Util.endo", "let a: i64 = 1\n");
     files.denyAccess("/p/Util.endo");
@@ -247,6 +274,22 @@ TEST_CASE("CheckCommand: an imported module that cannot be read")
     CHECK(outcome.err.contains("  --> /p/a.endo:1:8\n"));
     CHECK(outcome.status == 1);
     CHECK(run(files, { "/p/Util.endo" }).status == 2);
+
+    // Nobody knows what is in the modules.
+    for (auto const* const label: { "not checked yet", "manual resources" })
+    {
+        CHECK(outcome.out.contains(
+            std::format("\n{}: number unknown, 1 file imports a module that was not checked\n", label)));
+        CHECK(run(files, { "/p/a.endo", "/q" })
+                  .out.contains(std::format(
+                      "\n{}: number unknown, 2 files import a module that was not checked\n", label)));
+    }
+    CHECK(nlohmann::json::parse(run(files, { "/q", "--json" }).out).at("modulesKnown") == false);
+
+    // It is counted by the file that imports it, which need not be one that was asked for.
+    files.addFile("/r/c.endo", "import Middle\nprintln \"c\"\n");
+    files.addFile("/r/Middle.endo", "import Nowhere\nlet a: i64 = 1\n");
+    CHECK(run(files, { "/r/c.endo" }).out.contains("number unknown, 1 file imports a module"));
 }
 
 TEST_CASE("CheckCommand: files that cannot be read")
@@ -406,7 +449,7 @@ TEST_CASE("CheckCommand: a module that several files import counts once")
     CHECK(faulty.out
           == "failed: 3 files, 1 error\n"
              "not verified: number unknown, 3 files have no tree yet\n"
-             "not supported yet: number unknown, 3 files are not checked to the end\n");
+             "not supported yet: unknown, 3 files are not checked to the end\n");
     CHECK(countOf(faulty.err, "  --> ") == 1);
     CHECK(faulty.err.contains("  --> Util.endo:1:26\n"));
     CHECK(faulty.status == 1);
@@ -466,14 +509,16 @@ TEST_CASE("CheckCommand: JSON")
     CHECK(correct.at("duties").size() == 4);
     CHECK(correct.at("dutiesKnown") == true);
     CHECK(correct.at("manual").size() == 1);
-    CHECK(correct.at("notSupported").empty());
+    CHECK(correct.at("kindsNotSupported").empty());
+    CHECK(correct.at("kindsNotSupportedKnown") == true);
+    CHECK(report.at("modulesKnown") == true);
     REQUIRE(correct.at("notChecked").size() == 1);
     CHECK(correct.at("notChecked").at(0).at("what") == "requires");
     CHECK(correct.at("notChecked").at(0).at("line") == 2);
 
     auto const& faulty = reports.at(1);
     CHECK(faulty.at("dutiesKnown") == false);
-    CHECK(faulty.at("notSupportedKnown") == false);
+    CHECK(faulty.at("kindsNotSupportedKnown") == false);
     CHECK(faulty.at("notCheckedKnown") == true);
     CHECK(faulty.at("manualKnown") == true);
     REQUIRE(faulty.at("diagnostics").size() == 1);
@@ -488,8 +533,11 @@ TEST_CASE("CheckCommand: JSON")
     CHECK(diagnostic.at("endColumn") == 17);
 
     auto const& command = reports.at(2);
-    REQUIRE(command.at("notSupported").size() == 1);
-    CHECK(command.at("notSupported").at(0).at("what") == "commands");
+    REQUIRE(command.at("kindsNotSupported").size() == 1);
+    CHECK(command.at("kindsNotSupported").at(0).at("kind") == "commands");
+    CHECK(command.at("kindsNotSupported").at(0).at("firstPlace").at("line") == 1);
+    // Something else that is not supported can be inside of it.
+    CHECK(command.at("kindsNotSupportedKnown") == false);
     CHECK(command.at("notChecked").size() == 1);
 }
 

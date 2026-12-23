@@ -344,6 +344,13 @@ namespace
         return entry.what.starts_with(frontend::NotLoweredPrefix);
     }
 
+    /// @param entry One for which isNotSupported() is true.
+    /// @return What is not supported, as `commands`.
+    [[nodiscard]] std::string_view kindOf(NotChecked const& entry)
+    {
+        return std::string_view { entry.what }.substr(frontend::NotLoweredPrefix.size());
+    }
+
     /// The results for one file, one for each program that it belongs to.
     struct FileResults
     {
@@ -474,11 +481,59 @@ namespace
         return report;
     }
 
-    /// Checks the files and the modules that they need.
-    /// @return A report on each file that was asked for, in their order, followed by those on other modules.
-    [[nodiscard]] std::vector<Report> checkFiles(frontend::ModuleSource& modules,
-                                                 std::vector<InputFile> inputs)
+    /// Notes which modules a check asks for, so that those without a result are known.
+    class RecordingModuleSource final: public frontend::ModuleSource
     {
+      public:
+        /// @param source Finds the modules; must outlive this object.
+        explicit RecordingModuleSource(frontend::ModuleSource& source): _source { source } {}
+
+        [[nodiscard]] std::expected<frontend::LoadedModule, frontend::ImportError> load(
+            std::string_view moduleName, std::filesystem::path const& importer) override
+        {
+            auto loaded = _source.load(moduleName, importer);
+            auto const path = loaded ? std::optional { loaded->path } : std::nullopt;
+            _imports.emplace(canonical(importer), path);
+            return loaded;
+        }
+
+        [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override
+        {
+            return _source.canonical(path);
+        }
+
+        /// @param isChecked Tells of the canonical path of a module whether there is a result for it.
+        /// @return How many files import a module without one: it is missing, cannot be read, or its name is
+        ///         taken by another one.
+        template <typename Predicate>
+        [[nodiscard]] std::size_t incompleteImporters(Predicate const& isChecked) const
+        {
+            auto importers = std::set<std::filesystem::path> {};
+            for (auto const& [importer, module]: _imports)
+                if (!module || !isChecked(*module))
+                    importers.insert(importer);
+            return importers.size();
+        }
+
+      private:
+        frontend::ModuleSource& _source;
+        /// Each file with a module that it imports; that is nothing if it could not be loaded.
+        std::set<std::pair<std::filesystem::path, std::optional<std::filesystem::path>>> _imports;
+    };
+
+    /// What came out for all files.
+    struct Results
+    {
+        /// One for each file that was asked for, in their order, followed by those on other modules.
+        std::vector<Report> reports;
+        std::size_t incompleteImporters = 0; ///< How many files import a module that was not checked.
+    };
+
+    /// Checks the files and the modules that they need.
+    [[nodiscard]] Results checkFiles(frontend::ModuleSource& source, std::vector<InputFile> inputs)
+    {
+        auto modules = RecordingModuleSource { source };
+
         // A module has its canonical path as name. The user can have asked for it too, by another path.
         auto const keyOf = [&](InputFile const& input) {
             return frontend::pathForMessage(modules.canonical(input.path));
@@ -508,8 +563,12 @@ namespace
                       .result = std::move(result) });
             }
         }
-        return files | std::views::as_rvalue | std::views::transform(reportOf)
-               | std::ranges::to<std::vector>();
+        auto const isChecked = [&](std::filesystem::path const& module) {
+            return places.contains(frontend::pathForMessage(module));
+        };
+        return { .reports = files | std::views::as_rvalue | std::views::transform(reportOf)
+                            | std::ranges::to<std::vector>(),
+                 .incompleteImporters = modules.incompleteImporters(isChecked) };
     }
 
     // }}}
@@ -616,65 +675,6 @@ namespace
         [[nodiscard]] std::string with(std::size_t count) const { return counted(count, one, several); }
     };
 
-    /// A line of the summary. It is missing only if there is nothing to count.
-    struct SummaryLine
-    {
-        std::string_view label;                     ///< What it counts.
-        Words words;                                ///< What stands behind the number.
-        std::size_t (*count)(Report const& report); ///< Counts in a report.
-        Extent Report::* extent;                    ///< Whether that is all.
-        Words partial;                              ///< Says of a number of files why it is not all.
-    };
-
-    constexpr auto Unparsed =
-        Words { .one = " file has text that cannot be parsed and is not counted",
-                .several = " files have text that cannot be parsed and is not counted" };
-
-    constexpr auto SummaryLines = std::to_array<SummaryLine>({
-        { .label = "not verified",
-          .words = { .one = " place still needs a proof", .several = " places still need a proof" },
-          .count = [](Report const& report) { return report.duties().size(); },
-          .extent = &Report::proofs,
-          .partial = { .one = " file has no tree yet", .several = " files have no tree yet" } },
-        { .label = "not supported yet",
-          .words = { .one = " place", .several = " places" },
-          .count =
-              [](Report const& report) {
-                  return static_cast<std::size_t>(
-                      std::ranges::count_if(report.result.notChecked, isNotSupported));
-              },
-          .extent = &Report::support,
-          .partial = { .one = " file is not checked to the end",
-                       .several = " files are not checked to the end" } },
-        { .label = "not checked yet",
-          .words = { .one = " clause", .several = " clauses" },
-          .count =
-              [](Report const& report) {
-                  return static_cast<std::size_t>(
-                      std::ranges::count_if(report.result.notChecked, std::not_fn(isNotSupported)));
-              },
-          .extent = &Report::text,
-          .partial = Unparsed },
-        { .label = "manual resources",
-          .words = {},
-          .count = [](Report const& report) { return report.result.manualResources.size(); },
-          .extent = &Report::text,
-          .partial = Unparsed },
-    });
-
-    /// @return The line with its line feed; nothing if there is nothing to count.
-    [[nodiscard]] std::string textOf(SummaryLine const& line, std::span<Report const> reports)
-    {
-        auto count = std::size_t { 0 };
-        for (auto const& report: reports)
-            count += line.count(report);
-        auto const partial = static_cast<std::size_t>(std::ranges::count(reports, Extent::Part, line.extent));
-        if (partial == 0)
-            return count == 0 ? "" : std::format("{}: {}\n", line.label, line.words.with(count));
-        auto const known = count == 0 ? "number unknown" : "at least " + line.words.with(count);
-        return std::format("{}: {}, {}\n", line.label, known, line.partial.with(partial));
-    }
-
     /// @return The sum of what `count` finds in the reports.
     template <typename Count>
     [[nodiscard]] std::size_t sumOf(std::span<Report const> reports, Count const& count)
@@ -685,9 +685,119 @@ namespace
         return sum;
     }
 
-    /// Prints the summary. Modules that were only imported count too, but not as files.
-    void printSummary(std::ostream& out, std::span<Report const> reports)
+    /// What the summary knows about something.
+    struct Known
     {
+        std::string all;     ///< The text if that is all there is; empty if there is nothing.
+        std::string atLeast; ///< The text if there can be more.
+    };
+
+    /// @param words What stands behind the number.
+    /// @param count Counts in a report.
+    /// @return The sum over the reports.
+    template <typename Count>
+    [[nodiscard]] Known numberOf(std::span<Report const> reports, Words const& words, Count const& count)
+    {
+        auto const sum = sumOf(reports, count);
+        if (sum == 0)
+            return { .all = {}, .atLeast = "number unknown" };
+        return { .all = words.with(sum), .atLeast = "at least " + words.with(sum) };
+    }
+
+    /// @return What is not supported yet, by name: the checker reports only the first place of each kind in a
+    ///         file, so there is no number of places.
+    [[nodiscard]] Known kindsNotSupported(std::span<Report const> reports)
+    {
+        auto files = std::map<std::string_view, std::size_t> {};
+        for (auto const& report: reports)
+            for (auto const& entry: report.result.notChecked | std::views::filter(isNotSupported))
+                ++files[kindOf(entry)];
+        auto text = std::string {};
+        for (auto const& [kind, count]: files)
+            text += std::format("{}{}{}",
+                                text.empty() ? "" : ", ",
+                                kind,
+                                count == 1 ? "" : std::format(" ({} files)", count));
+        return { .all = text, .atLeast = text.empty() ? "unknown" : text };
+    }
+
+    /// A line of the summary. It is missing only if there is nothing to say.
+    struct SummaryLine
+    {
+        std::string_view label;                          ///< What it is about.
+        Known (*known)(std::span<Report const> reports); ///< What is known.
+        Extent Report::* extent;                         ///< Whether that is all for a file.
+        Words partial;                                   ///< Says of a number of files why it is not all.
+        /// Says that a number of files import a module that was not checked; empty if `partial` covers them.
+        Words incomplete;
+    };
+
+    constexpr auto Unparsed =
+        Words { .one = " file has text that cannot be parsed and is not counted",
+                .several = " files have text that cannot be parsed and is not counted" };
+    constexpr auto Incomplete = Words { .one = " file imports a module that was not checked",
+                                        .several = " files import a module that was not checked" };
+
+    constexpr auto SummaryLines = std::to_array<SummaryLine>({
+        { .label = "not verified",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(
+                      reports,
+                      { .one = " place still needs a proof", .several = " places still need a proof" },
+                      [](Report const& report) { return report.duties().size(); });
+              },
+          .extent = &Report::proofs,
+          .partial = { .one = " file has no tree yet", .several = " files have no tree yet" },
+          .incomplete = {} },
+        { .label = "not supported yet",
+          .known = kindsNotSupported,
+          .extent = &Report::support,
+          .partial = { .one = " file is not checked to the end",
+                       .several = " files are not checked to the end" },
+          .incomplete = {} },
+        { .label = "not checked yet",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(
+                      reports, { .one = " clause", .several = " clauses" }, [](Report const& report) {
+                          return static_cast<std::size_t>(
+                              std::ranges::count_if(report.result.notChecked, std::not_fn(isNotSupported)));
+                      });
+              },
+          .extent = &Report::text,
+          .partial = Unparsed,
+          .incomplete = Incomplete },
+        { .label = "manual resources",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(
+                      reports, {}, [](Report const& report) { return report.result.manualResources.size(); });
+              },
+          .extent = &Report::text,
+          .partial = Unparsed,
+          .incomplete = Incomplete },
+    });
+
+    /// @return The line with its line feed; nothing if there is nothing to say.
+    [[nodiscard]] std::string textOf(SummaryLine const& line, Results const& results)
+    {
+        auto reasons = std::string {};
+        auto const partial = std::ranges::count(results.reports, Extent::Part, line.extent);
+        if (partial > 0)
+            reasons += ", " + line.partial.with(static_cast<std::size_t>(partial));
+        if (results.incompleteImporters > 0 && !line.incomplete.one.empty())
+            reasons += ", " + line.incomplete.with(results.incompleteImporters);
+
+        auto const known = line.known(results.reports);
+        auto const& text = reasons.empty() ? known.all : known.atLeast;
+        return text.empty() ? "" : std::format("{}: {}{}\n", line.label, text, reasons);
+    }
+
+    /// Prints the summary. Modules that were only imported count too, but not as files.
+    void printSummary(std::ostream& out, Results const& results)
+    {
+        auto const& reports = results.reports;
         auto const files = std::ranges::count(reports, Origin::Asked, &Report::origin);
         auto const errors = sumOf(reports, [](Report const& each) { return each.count(Severity::Error); });
         auto const warnings =
@@ -698,7 +808,7 @@ namespace
                            errors == 0 ? "no errors" : counted(errors, " error", " errors"),
                            warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"));
         for (auto const& line: SummaryLines)
-            out << textOf(line, reports);
+            out << textOf(line, results);
     }
 
     /// Prints the tree of the first file or, if it has no error either, why there is none.
@@ -770,15 +880,13 @@ namespace
         for (auto const& diagnostic: report.result.diagnostics)
             diagnostics.push_back(jsonOf(diagnostic));
 
-        auto notSupported = nlohmann::json::array();
+        auto kindsNotSupported = nlohmann::json::array();
         auto notChecked = nlohmann::json::array();
         for (auto const& entry: report.result.notChecked)
         {
             if (isNotSupported(entry))
-                notSupported.push_back(
-                    jsonOf(entry.range,
-                           "what",
-                           std::string_view { entry.what }.substr(frontend::NotLoweredPrefix.size())));
+                kindsNotSupported.push_back(
+                    { { "kind", kindOf(entry) }, { "firstPlace", jsonOf(entry.range) } });
             else
                 notChecked.push_back(jsonOf(entry.range, "what", entry.what));
         }
@@ -793,25 +901,27 @@ namespace
 
         return { { "file", report.result.file },
                  { "diagnostics", std::move(diagnostics) },
-                 { "notSupported", std::move(notSupported) },
+                 { "kindsNotSupported", std::move(kindsNotSupported) },
                  { "notChecked", std::move(notChecked) },
                  { "manual", std::move(manual) },
                  { "duties", std::move(duties) },
                  { "dutiesKnown", report.proofs == Extent::All },
-                 { "notSupportedKnown", report.support == Extent::All },
+                 // Inside of something that is not supported, nobody looked for more.
+                 { "kindsNotSupportedKnown", report.proofs == Extent::All },
                  { "notCheckedKnown", report.text == Extent::All },
                  { "manualKnown", report.text == Extent::All } };
     }
 
     /// Prints all results as one object. Modules that were only imported have a list of their own.
-    void printJson(std::ostream& out, std::span<Report const> reports)
+    void printJson(std::ostream& out, Results const& results)
     {
         auto files = nlohmann::json::array();
         auto modules = nlohmann::json::array();
-        for (auto const& report: reports)
+        for (auto const& report: results.reports)
             (report.origin == Origin::Asked ? files : modules).push_back(jsonOf(report));
-        auto const object =
-            nlohmann::json { { "files", std::move(files) }, { "modules", std::move(modules) } };
+        auto const object = nlohmann::json { { "files", std::move(files) },
+                                             { "modules", std::move(modules) },
+                                             { "modulesKnown", results.incompleteImporters == 0 } };
         // The name of a file need not be UTF-8.
         out << object.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     }
@@ -851,15 +961,16 @@ namespace
         auto searchPaths = options->modulePaths;
         searchPaths.append_range(settings.modulePaths);
         auto modules = frontend::FileModuleSource { fs, std::move(searchPaths) };
-        auto const reports = checkFiles(modules, std::move(*inputs));
+        auto const results = checkFiles(modules, std::move(*inputs));
+        auto const& reports = results.reports;
 
         switch (options->output())
         {
             case Output::Summary:
                 printDiagnostics(err, reports, settings.errorStyle);
-                printSummary(out, reports);
+                printSummary(out, results);
                 break;
-            case Output::Json: printJson(out, reports); break;
+            case Output::Json: printJson(out, results); break;
             case Output::Tree:
                 printDiagnostics(err, reports, settings.errorStyle);
                 printTree(out, err, reports.front(), settings.errorStyle);
