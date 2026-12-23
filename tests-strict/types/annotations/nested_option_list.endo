@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Nested option with list type annotation (uses space to separate >>)
+# mode: check
+
+uses console
+
+let x: option<list<i64> > = Some [1; 2; 3]
+
+print x

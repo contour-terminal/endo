@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Option.map on None returns None
+# expect: 0
+# mode: check
+
+uses console
+
+let x: option<bigint> = None
+
+print (Option.map (_ * 2) x ?| 0)

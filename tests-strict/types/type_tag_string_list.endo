@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Type tag string list
+# expect: ["a"; "b"; "c"]
+# expect: 
+# mode: check
+
+uses console
+
+println ['a', 'b', 'c']

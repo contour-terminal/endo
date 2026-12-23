@@ -1,0 +1,17 @@
+annotations/lambda_return_mismatch.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_bool_vs_int.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_float_vs_str.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_int_vs_bool.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_int_vs_float.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_int_vs_str.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_param_type.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_return_type.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+annotations/mismatch_str_vs_int.endo: the old test accepted any error; it now names the message of the mistake (a call used as a statement is under "ignore", so that there is one mistake)
+exec_result_returns_expected_on_failure.endo: any error became the message of the strict parser, stated as a parse error
+option_in_binary_add.endo: message of the strict checker for an option used as a str
+option_in_binary_comparison.endo: message of the strict checker for comparing an option with a str
+option_passed_to_native.endo: message of the strict checker; cd is prompt syntax, so File.exists takes the option instead
+result_in_binary_add.endo: message of the strict checker for a result used in '+'; the result has a type annotation, since its error type would be open
+option_map_pipeline.endo: prints 42.0, since the lambda with _ works on f64 (earlier twin)
+result_dot_isOk_1.endo: the earlier twin also prints isError
+try_unwrap_some.endo: the earlier twin prints values, where the old test only checked that it compiles
