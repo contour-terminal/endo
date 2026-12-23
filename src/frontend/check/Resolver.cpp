@@ -96,13 +96,15 @@ namespace
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
+        /// @param earlier The names of earlier commands, or null.
         Resolver(ResolvedFile& result,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
-                 Diagnostics& diagnostics):
+                 Diagnostics& diagnostics,
+                 NameTable const* earlier):
             _result { result },
-            _lookup { builtins, names, _laterLocals },
+            _lookup { builtins, names, _laterLocals, earlier },
             _errors { errors },
             _diagnostics { diagnostics },
             _reporter { _lookup, _locals, errors }
@@ -1065,7 +1067,8 @@ ResolvedFile resolve(syntax::File file,
                      typedtree::FileKind kind,
                      Catalogue const& catalogue,
                      ModuleExports const& imported,
-                     Diagnostics& diagnostics)
+                     Diagnostics& diagnostics,
+                     NameTable const* earlier)
 {
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile {
@@ -1078,7 +1081,7 @@ ResolvedFile resolve(syntax::File file,
     auto names = NameTable {};
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
-    Resolver { result, builtins, names, errors, others }.run();
+    Resolver { result, builtins, names, errors, others, earlier }.run();
     errors.report(others, diagnostics);
     return result;
 }

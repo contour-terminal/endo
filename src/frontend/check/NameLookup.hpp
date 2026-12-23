@@ -48,7 +48,11 @@ class NameLookup
     /// @param file The names of the file; must outlive this object.
     /// @param laterLocals What the blocks around the current place define further down; must outlive this
     ///                    object.
-    NameLookup(NameTable const& builtins, NameTable& file, NameCounts const& laterLocals);
+    /// @param earlier The names of earlier commands; null if there are none. Must outlive this object.
+    NameLookup(NameTable const& builtins,
+               NameTable& file,
+               NameCounts const& laterLocals,
+               NameTable const* earlier);
 
     /// Continues inside an inline module.
     /// @param module Its names; must outlive this object.
@@ -77,7 +81,8 @@ class NameLookup
     /// |---|---|
     /// | 1 | the inline modules around the current place, the innermost first, then the file |
     /// | 2 | everything that is opened there, as one place; an error if two modules define the name |
-    /// | 3 | the built-in names |
+    /// | 3 | the names of earlier commands, at the prompt |
+    /// | 4 | the built-in names |
     ///
     /// What the name must be to count, by its form:
     ///
@@ -93,7 +98,7 @@ class NameLookup
     /// | | Where the name is found | What counts |
     /// |---|---|---|
     /// | 1 | in the file or a function, above the place | what is found |
-    /// | 2 | only in what is opened | nothing, it is an error |
+    /// | 2 | only in what is opened, or in earlier commands | nothing, it is an error |
     /// | 3 | only in the built-in names | what is found |
     ///
     /// The right side of a definition is not above it: in `let x = x`, the second `x` can be an opened one.
@@ -143,6 +148,7 @@ class NameLookup
     {
         Own,
         Opened,
+        Earlier,
         Builtin,
     };
 
@@ -173,6 +179,7 @@ class NameLookup
     [[nodiscard]] Audience audienceFor(NameTable const& table) const;
 
     NameTable const& _builtins;
+    NameTable const* _earlier; ///< The names of earlier commands, or null.
     NameCounts const& _laterLocals;
     std::vector<Frame> _frames;
 };

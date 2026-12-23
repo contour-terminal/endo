@@ -234,7 +234,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 ### D6. Names across lines
 
 - Each definition belongs to a *layer*: the prompt with `init.endo` and sourced files, or one directory config.
-- A name means its newest definition whose layer is there and which counts. If a layer goes, what it hid is visible again. A definition typed while a config is active belongs to the prompt and stays.
+- A name means its newest definition whose layer is there and which counts. A type and a value can have the same name; among values, cases and types that can be called, and between a module and an older value, the newest counts. If a layer goes, what it hid is visible again. A definition typed while a config is active belongs to the prompt and stays.
 - `import` and `open` count like definitions, at the time when they ran. A module is read once for the life of the shell, counted from the first part that is given out with it. So one with a mistake is read again at the next import. If its file is different later, a notice says once that the shell keeps the version it has read.
 - A typed `import Text` looks in the user's module folders first, then in the working directory. A module from the working directory is announced with its path the first time. In a session file, the folder of the file comes first, as in every file.
 - A new definition does not change older functions. A type that is defined again is a new type. If a message has both, the older one is called `Point (defined earlier)`.
@@ -242,7 +242,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 - Everything named at the top level outlives its part, also what is private, since kept functions may use it. Private bindings are not exported.
 - `let use` at the top level outlives its part. It is closed when the shell ends, or when its layer goes. Defining the name again does not close it. (a function may still use it)
 - A mutable value can be assigned to from later lines, and every function sees the new value.
-- **What is released.** A definition is given to the engine for release, once, if all of this holds: it counted; no name in any layer means it any more, also after closing layers; no session or module tree has it in its `uses`; no other function or lambda of its own tree refers to it by its binding number (its own `initTopLevel` does not count); it is no `let use`. Types are never released. After that no tree imports the name. The rule is careful: a value that a later line only showed stays in memory, since that line has it in its `uses`.
+- **What is released.** A definition is given to the engine for release, once, if all of this holds: it counted; no name in any layer means it any more, also after closing layers; no function, lambda, `lazy`, `seq` or closing function of another session tree uses it, and no `main` uses it as a function value or in a partial application; none of these in its own tree does either (a function that calls itself and its own `initTopLevel` do not count); it is no `let use`. Types are never released. After that no tree imports the name. A value that a later line only showed can go, since that `main` has run.
 - Session files see neither the prompt nor each other. What a completer defines never reaches the prompt.
 
 ### D7. What counts after a run

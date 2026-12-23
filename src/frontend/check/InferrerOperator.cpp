@@ -236,7 +236,8 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
         give(expr, expected, unit);
         return;
     }
-    if (target != nullptr && std::holds_alternative<ImportRef>(*target))
+    auto const* const import = target == nullptr ? nullptr : std::get_if<ImportRef>(target);
+    if (import != nullptr && !isSession(import->module))
         _errors.report(node.left->range,
                        "another file cannot change this",
                        "write a function for it in the module, or make it a 'ref' there");

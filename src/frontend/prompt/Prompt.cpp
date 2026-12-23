@@ -105,11 +105,11 @@ struct PromptFrontEnd::Contents
     }
 };
 
-PromptFrontEnd::PromptFrontEnd(Catalogue const& /*catalogue*/,
+PromptFrontEnd::PromptFrontEnd(Catalogue const& catalogue,
                                core::platform::FileSystem const& files,
                                std::vector<std::filesystem::path> moduleFolders):
-    _contents { std::make_unique<Contents>(
-        Contents { .files = files, .moduleFolders = std::move(moduleFolders), .scope = {} }) }
+    _contents { std::make_unique<Contents>(Contents {
+        .files = files, .moduleFolders = std::move(moduleFolders), .scope = PromptScope { catalogue } }) }
 {
 }
 
