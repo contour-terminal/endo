@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <http/LocalTcpListener.hpp>
+
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/testing/TestWorkingDirectory.hpp>
 #include <core/testing/ScopedTempDir.hpp>
@@ -8,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -124,5 +127,22 @@ TEST_CASE("natives.Fetch.httpDownloader")
     auto const client = endo::http::HttpClient {};
     auto downloader = natives::HttpDownloader { client };
     CHECK_FALSE(downloader.download("unknown://host/a", fixture.directory / "a", goOn));
+    CHECK(fixture.isUntouched());
+}
+
+TEST_CASE("natives.Fetch.httpDownloader.stop")
+{
+    // This server, on the own computer, takes the connection but never answers.
+    auto listener = endo::http::LocalTcpListener {};
+    auto const port = listener.start();
+    REQUIRE(port.has_value());
+    auto const fixture = Fixture {};
+    auto const client = endo::http::HttpClient {};
+    auto downloader = natives::HttpDownloader { client };
+    auto questions = 0;
+    CHECK_FALSE(downloader.download(std::format("http://127.0.0.1:{}/a", *port),
+                                    fixture.directory / "a",
+                                    [&] { return ++questions == 2; }));
+    CHECK(questions == 2);
     CHECK(fixture.isUntouched());
 }
