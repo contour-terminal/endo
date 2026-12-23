@@ -32,7 +32,8 @@ namespace
     auto result = formatStrict(source, "test.endo");
     if (!result)
         return "ERROR " + result.error();
-    CHECK(result->faults == "");
+    INFO(result->faults);
+    CHECK(result->faults.empty());
     return result->text;
 }
 
@@ -602,7 +603,8 @@ bool checkKept(std::string const& name, std::string const& source, endo::format:
         return true;
     }
     // Not once may the formatter have to leave a statement as written.
-    CHECK(result->faults == "");
+    INFO(result->faults);
+    CHECK(result->faults.empty());
     auto again = frontend::Diagnostics { name };
     auto const after = frontend::syntax::parse(result->text, name, again);
     CHECK(!again.hasErrors());
