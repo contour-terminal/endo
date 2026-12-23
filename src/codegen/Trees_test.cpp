@@ -274,20 +274,15 @@ struct Setup
     runtime::GarbageCollection collectGarbage;
 };
 
+/// Both engines. The compiled one also collects garbage at every call of the host.
 constexpr auto Setups = std::to_array<Setup>({
     { .name = "compiled",
       .engine = runtime::EngineKind::Compiled,
-      .collectGarbage = runtime::GarbageCollection::WhenNeeded },
+      .collectGarbage = runtime::GarbageCollection::AtHostCalls },
     { .name = "interpreter",
       .engine = runtime::EngineKind::Interpreter,
       .collectGarbage = runtime::GarbageCollection::WhenNeeded },
-    { .name = "compiled, collecting",
-      .engine = runtime::EngineKind::Compiled,
-      .collectGarbage = runtime::GarbageCollection::AtHostCalls },
 });
-
-/// Both engines: the first two setups. Enough for trees that only compute.
-constexpr auto Engines = std::span { Setups }.first<2>();
 
 /// A session with a host of its own.
 struct Machine
@@ -361,7 +356,7 @@ void runTrees(std::vector<TreeCase> const& cases)
         auto expected = build(program);
         prepared.push_back({ .name = name, .module = compiled(program), .expected = std::move(expected) });
     }
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         auto& machine = machineFor(setup);
         for (auto const& [name, module, expected]: prepared)
@@ -382,14 +377,13 @@ struct Printed
 
 /// Runs many statements that print one line each in one program.
 /// @param rows The statements.
-/// @param setups Where to run it: all Setups if the statements themselves allocate.
-void runPrinting(std::vector<Printed> const& rows, std::span<Setup const> setups = Engines)
+void runPrinting(std::vector<Printed> const& rows)
 {
     auto program = Program {};
     for (auto const& row: rows)
         program.statements.push_back(row.build(program));
     auto const module = compiled(program);
-    for (auto const& setup: setups)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         auto& machine = machineFor(setup);
@@ -412,14 +406,13 @@ void runPrinting(std::vector<Printed> const& rows, std::span<Setup const> setups
 
 /// Prints the values of many expressions in one program.
 /// @param rows The expressions.
-/// @param setups Where to run it: all Setups if the expressions themselves allocate.
-void runPrinted(std::vector<Printed> rows, std::span<Setup const> setups = Engines)
+void runPrinted(std::vector<Printed> rows)
 {
     for (auto& row: rows)
         row.build = [build = std::move(row.build)](Program& program) {
             return program.println(build(program));
         };
-    runPrinting(rows, setups);
+    runPrinting(rows);
 }
 
 /// A row of an arithmetic table. Where the result is a mark, the check fails.
@@ -926,7 +919,7 @@ TEST_CASE("Trees.toText_of_every_simple_type")
         rows.push_back({ .name = text,
                          .build = [=](Program& p) { return p.toText(p.literal(type, text)); },
                          .text = text });
-    runPrinted(rows, Setups);
+    runPrinted(rows);
 }
 
 // ---- Arithmetic
@@ -1634,7 +1627,7 @@ TEST_CASE("Trees.forRange")
             expected.output += counted + "\n";
     }
     auto const module = compiled(program);
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, expected);
@@ -1806,7 +1799,7 @@ TEST_CASE("Trees.range_of_every_type")
             add("-1", "1", { "-1", "0", "1" });
     }
     auto const module = compiled(program);
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, expected);
@@ -1840,7 +1833,7 @@ TEST_CASE("Trees.long_literal")
           p.println(p.local(1, p.i64)),
           p.println(last) }));
     auto const module = compiled(program);
-    for (auto const& setup: Engines)
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, { .output = "-37492500\n-14997\n" });
@@ -2214,8 +2207,7 @@ TEST_CASE("Objects.descriptors_and_fields")
         "2\nMixed\nFull\n1\ngröße\n\nflag\n0.5\n200\ntrue\n3\n3\n");
 
     auto const module = printer.finish();
-    // Both engines, one of them collecting garbage.
-    for (auto const& setup: std::span { Setups }.last<2>())
+    for (auto const& setup: Setups)
     {
         INFO(setup.name);
         machineFor(setup).run(module, expected);
