@@ -399,6 +399,17 @@ std::optional<CommandError> Jobs::startStages(Job& job, JobPlan& plan)
     return last;
 }
 
+void Jobs::noteEnd(std::span<std::optional<Ending> const> endings)
+{
+    _signaledEnd.reset();
+    auto const error = errorOf(endings);
+    if (!error)
+        return;
+    for (auto const& ending: endings)
+        if (ending->wasSignaled && ending->hasFailed && ending->error.code == error->code)
+            _signaledEnd = { .code = error->code, .signal = static_cast<int>(error->code) - SignalBase };
+}
+
 PipelineResult Jobs::finishInForeground(std::unique_ptr<Job> job,
                                         TerminalTurn& turn,
                                         InterruptSource const& interrupts)
@@ -414,11 +425,7 @@ PipelineResult Jobs::finishInForeground(std::unique_ptr<Job> job,
     {
         auto const lock = std::scoped_lock { job->progress->mutex };
         result = resultOf(job->progress->endings);
-        if (auto const* const error = std::get_if<CommandError>(&result))
-            for (auto const& ending: job->progress->endings)
-                if (ending->wasSignaled && ending->hasFailed && ending->error.code == error->code)
-                    _signaledEnd = { .code = error->code,
-                                     .signal = static_cast<int>(error->code) - SignalBase };
+        noteEnd(job->progress->endings);
         wasInterrupted = std::ranges::any_of(job->progress->endings,
                                              [](auto const& ending) { return ending->wasInterrupted; });
         // Only programs that end well may change the settings for good, as `stty` does. In front of `| head`,

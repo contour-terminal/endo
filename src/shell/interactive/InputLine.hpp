@@ -98,6 +98,11 @@ class InputLine
     /// and starts a new line.
     virtual void takeTerminal() = 0;
 
+    /// Lets the next read() ignore the keys that have arrived already, and say so. Behind a line that was
+    /// refused they can be the rest of it: the text of a here-document must not run as commands. A key that
+    /// arrives later was typed after the message.
+    virtual void dropTypedAhead() = 0;
+
     /// Puts the terminal into its normal mode, for programs.
     virtual void giveTerminal() = 0;
 

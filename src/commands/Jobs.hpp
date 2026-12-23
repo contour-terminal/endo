@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@
 namespace endo::commands
 {
 
+struct Ending;
 struct JobPlan;
 
 /// Settings of a terminal, such as whether it echoes keys. Only the JobTerminal that made them can read them.
@@ -98,7 +100,7 @@ struct JobInfo
     std::optional<CommandError> error = std::nullopt;                   ///< If it has ended and failed.
 };
 
-/// How the last job in the foreground ended or stopped, if a signal did that.
+/// How the last pipeline in the foreground ended or stopped, if a signal did that.
 struct SignaledEnd
 {
     std::int64_t code = 0;  ///< The code of its error.
@@ -167,7 +169,12 @@ class Jobs
     /// they can end. One that ignores the signal, as with `nohup`, lives on.
     void hangUp() const;
 
-    /// @return How the last job in the foreground ended, once; nothing if no signal did that.
+    /// Notes how a pipeline in the foreground has ended, for takeSignaledEnd(). Also called for one that is
+    /// no job, as without job control.
+    /// @param endings Those of its stages; each has one.
+    void noteEnd(std::span<std::optional<Ending> const> endings);
+
+    /// @return How the last pipeline in the foreground ended, once; nothing if no signal did that.
     [[nodiscard]] std::optional<SignaledEnd> takeSignaledEnd() { return std::exchange(_signaledEnd, {}); }
 
     /// `jobs`.

@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -43,4 +44,10 @@ TEST_CASE("PromptSession.history_is_that_of_its_variables")
                                                  .moduleFolders = {} });
     REQUIRE(session);
     CHECK((*session)->history().entries() == std::vector<std::string> { "earlier" });
+
+    CHECK((*session)->run("let x = 1").outcome.status == 0);
+    auto const written =
+        std::string { std::istreambuf_iterator<char> { std::ifstream { file }.rdbuf() }, {} };
+    CHECK(written.contains("earlier"));
+    CHECK(written.contains("let x = 1"));
 }

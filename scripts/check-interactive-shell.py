@@ -223,6 +223,24 @@ def check_blocks(endo: str, home: str) -> None:
         shell.has_ended()
 
 
+def check_refused(endo: str, home: str) -> None:
+    """What arrived together with a line that is refused does not run: it can be the rest of it."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    for start, end in ((b"", b""), (b"\x1b[200~", b"\x1b[201~")):
+        shell.send(start + b"let = 1\rtouch wrong\rtouch also-wrong" + end + b"\r")
+        shell.read_until(FINISHED)
+        shell.read_until(PROMPT)
+    # Typed after the message, so it runs.
+    time.sleep(0.5)
+    shell.send(b"touch right\r")
+    shell.read_until(FINISHED)
+    shell.read_until(PROMPT)
+    expect("files", sorted(set(os.listdir(home)) & {"wrong", "also-wrong", "right"}), ["right"])
+    shell.hang_up()
+    shell.has_ended()
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -319,6 +337,7 @@ def main() -> int:
             check_lines(endo, home)
             check_programs(endo, home)
             check_blocks(endo, home)
+            check_refused(endo, home)
             check_deleted_folder(endo, home)
             check_stop(endo, home)
             check_start(endo, home)

@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <ranges>
 #include <span>
+#include <utility>
+#include <variant>
 
 #include "PromptComponent.hpp"
 
@@ -167,9 +169,19 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         _screen->draw();
     _displayDrewCurrentState = false;
 
+    auto isDropping = std::exchange(_dropsTypedAhead, false);
+    auto hasDropped = false;
+
     // Event loop — driven by the coroutine runtime instead of terminal.poll().
     while (ready())
     {
+        if (isDropping && !runtime->hasBufferedInput())
+        {
+            isDropping = false;
+            if (hasDropped)
+                showAbove({ "endo: the line above was refused, so what was typed behind it does not run" });
+        }
+
         // When unfocused, use a long poll timeout and skip deferred updates
         auto const wasFocused = _terminal.isFocused();
 
@@ -261,6 +273,17 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
 
         auto needsRedraw = false;
         auto const& ev = *event;
+
+        if (isDropping)
+        {
+            auto const* const key = std::get_if<core::tui::KeyEvent>(&ev);
+            if (key != nullptr || std::holds_alternative<core::tui::PasteEvent>(ev))
+            {
+                // Nobody misses an Enter alone.
+                hasDropped = hasDropped || key == nullptr || key->key != core::tui::KeyCode::Enter;
+                continue;
+            }
+        }
 
         // Handle resize events
         if (std::holds_alternative<core::tui::ResizeEvent>(ev))

@@ -135,6 +135,10 @@ class Prompt
     /// @param question The question.
     void setHangUpQuestion(std::function<bool()> question) { _hasHungUp = std::move(question); }
 
+    /// @brief Lets the next read() ignore the keys and pastes that have been read from the terminal already.
+    ///        It says so above the prompt, unless they were only Enter.
+    void dropTypedAhead() noexcept { _dropsTypedAhead = true; }
+
     /// @brief Sets what is asked on each idle wake during read(), after the callback of setOnIdle().
     /// @param source Returns lines to show above the prompt, without their ends; empty for none.
     void setNewsSource(std::function<std::vector<std::string>()> source);
@@ -303,6 +307,7 @@ class Prompt
     bool _terminalGone = false;            ///< The terminal's input ended; see terminalGone().
     bool _displayDrewCurrentState = false; ///< True when display() already drew the current state.
     std::chrono::milliseconds _longestWait { 60'000 };     ///< See setLongestWait().
+    bool _dropsTypedAhead = false;                         ///< See dropTypedAhead().
     std::function<bool()> _hasHungUp;                      ///< See setHangUpQuestion().
     std::function<std::vector<std::string>()> _newsSource; ///< See setNewsSource().
     std::function<void()> _onIdle; ///< Invoked on each idle wake during read() (see setOnIdle).

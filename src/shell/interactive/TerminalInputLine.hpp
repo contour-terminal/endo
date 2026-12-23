@@ -63,6 +63,9 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
     [[nodiscard]] core::tui::ColorScheme colorScheme() { return _prompt.terminal().colorScheme(); }
 
     void takeTerminal() override;
+
+    void dropTypedAhead() override { _prompt.dropTypedAhead(); }
+
     void giveTerminal() override;
     void withInterrupt(std::function<void()> const& run) override;
     void print(std::vector<std::string> const& lines) override;

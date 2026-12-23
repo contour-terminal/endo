@@ -14,6 +14,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -108,6 +109,8 @@ class PreparedInput final: public InputLine
     std::vector<PromptLook> looks;                   ///< What the prompts have shown.
 
     void takeTerminal() override { _events->emplace_back("take"); }
+
+    void dropTypedAhead() override { _events->emplace_back("drop"); }
 
     void giveTerminal() override { _events->emplace_back("give"); }
 
@@ -271,6 +274,22 @@ TEST_CASE("InteractiveShell.order")
     CHECK(looks[1].lastDuration == 1500ms);
     CHECK(looks[2].lastExitCode == 2);
     CHECK(looks[2].lastDuration == 1500ms);
+}
+
+TEST_CASE("InteractiveShell.refused_line")
+{
+    // What has arrived already can be the rest of it. Behind a line that ran, it is the next one.
+    auto fixture = Fixture {};
+    fixture.input.inputs = { EnteredLine { "cat <<" }, EnteredLine { "ls" } };
+    fixture.session.results = {
+        { "cat <<", { .outcome = { .status = 1, .signal = std::nullopt }, .fitness = LineFitness::Refused } },
+    };
+    CHECK(fixture.shell.run() == 0);
+    CHECK(std::ranges::count(fixture.events, "drop") == 1);
+    auto const drop = std::ranges::find(fixture.events, "drop");
+    REQUIRE(drop != fixture.events.begin());
+    CHECK(*std::prev(drop) == "take");
+    CHECK(std::ranges::find(fixture.events, "run ls") > drop);
 }
 
 TEST_CASE("InteractiveShell.exit")

@@ -196,6 +196,8 @@ struct PromptSession::State
         std::ignore = jobs.takeSignaledEnd();
         auto const result = lines->runLine(line);
         auto const isIncomplete = result.status == frontend::InputStatus::Incomplete;
+        fitness = isIncomplete || result.status == frontend::InputStatus::Faulty ? LineFitness::Refused
+                                                                                 : LineFitness::Fit;
         if (isIncomplete)
             lines->refuseIncomplete(line);
         std::ignore = host.flush();
@@ -251,8 +253,9 @@ struct PromptSession::State
     std::optional<engine::SessionFiles> sessionFiles;   ///< Set by create().
     std::optional<engine::PromptLines> lines;           ///< Set by create().
     int lastExitCode = 0;
-    std::optional<int> shellExit; ///< See LineResult::shellExit.
-    std::string folder;           ///< The working directory when it was last known.
+    std::optional<int> shellExit;           ///< See LineResult::shellExit.
+    LineFitness fitness = LineFitness::Fit; ///< Of the last line.
+    std::string folder;                     ///< The working directory when it was last known.
 };
 
 std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create(Parts const& parts)
@@ -380,7 +383,8 @@ LineResult PromptSession::run(std::string const& line)
     }
     return { .outcome = outcome,
              .shellExit = _state->shellExit,
-             .memory = isKept ? LineMemory::Kept : LineMemory::Forgotten };
+             .memory = isKept ? LineMemory::Kept : LineMemory::Forgotten,
+             .fitness = _state->fitness };
 }
 
 PromptConfig PromptSession::setColorScheme(core::tui::ColorScheme scheme)

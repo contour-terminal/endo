@@ -608,6 +608,7 @@ namespace
             return unknownEnding(stage.name);
         auto ending = endingOfProgram(stage.summary(), *result, state.closedPipeRule);
         ending.wasInterrupted = wasInterrupted(*result);
+        ending.wasSignaled = result->signaled;
         ending.exitTime = result->exitTime;
         return ending;
     }
@@ -791,7 +792,11 @@ namespace
         }();
         if (lacksReader && _services->readerIsGone)
             _services->readerIsGone();
-        return stopped ? *std::move(stopped) : result();
+        if (stopped)
+            return *std::move(stopped);
+        if (_services->jobs != nullptr && _pipeline->mode != OutputMode::Capture)
+            _services->jobs->noteEnd(_state->endings);
+        return result();
     }
 
     std::expected<void, CommandError> Run::start()
