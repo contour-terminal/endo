@@ -87,11 +87,7 @@ commands::Services System::services()
         .processList = processList(),
         .system = platform::nativeSystemInformation(),
         .highlighters = _highlighters,
-        .makeClipboard =
-            [] {
-                return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
-                                                    core::platform::defaultSteadyClock() };
-            },
+        .makeClipboard = _surroundings.makeClipboard,
         .patternStyle = _surroundings.conventions.pathStyle == runtime::natives::PathStyle::Windows
                             ? commands::PathStyle::Windows
                             : commands::PathStyle::Posix,

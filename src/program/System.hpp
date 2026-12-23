@@ -4,15 +4,18 @@
 /// @file System.hpp
 /// The system that programs run on.
 
+#include <core/platform/Clock.hpp>
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
+#include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,6 +63,12 @@ class System
         /// What the system does its own way.
         runtime::natives::SystemConventions conventions = runtime::natives::nativeSystemConventions();
         std::vector<std::string> arguments; ///< What the program sees as `args`.
+        /// Makes what copies to the clipboard, to the controlling terminal unless another is given. Each
+        /// command gets its own, since it cannot be shared.
+        std::function<core::tui::ClipboardWriter()> makeClipboard = [] {
+            return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
+                                                core::platform::defaultSteadyClock() };
+        };
         /// Languages that commands highlight beside those that core::tui knows. Their names must be new to
         /// it.
         std::vector<core::tui::LanguageDefinition> languages;
