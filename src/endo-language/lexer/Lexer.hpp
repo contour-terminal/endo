@@ -330,6 +330,15 @@ enum class TickMeaning : uint8_t
     TypeName, ///< A type name, if a lower case letter follows; otherwise a string.
 };
 
+/// How a lexer is set up. It reads the first token while it is constructed, so what the first token
+/// depends on has to be known by then.
+struct LexerOptions
+{
+    bool collectComments = false;                 ///< Whether comments are kept, see Lexer::comments().
+    LexerStart start = LexerStart::Shell;         ///< The mode in which the first token is read.
+    TickMeaning tickMeaning = TickMeaning::Guess; ///< What a ' starts in F# mode, from the first token on.
+};
+
 class Lexer
 {
   public:
@@ -340,9 +349,18 @@ class Lexer
     explicit Lexer(std::unique_ptr<Source> source,
                    bool collectComments = false,
                    LexerStart start = LexerStart::Shell):
+        Lexer { std::move(source), LexerOptions { .collectComments = collectComments, .start = start } }
+    {
+    }
+
+    /// Constructs a lexer and produces the first token.
+    /// @param source The source to lex.
+    /// @param options How the lexer is set up.
+    Lexer(std::unique_ptr<Source> source, LexerOptions options):
         _source { std::move(source) },
-        _fsharpDepth { start == LexerStart::FSharp ? 1 : 0 },
-        _collectComments { collectComments }
+        _fsharpDepth { options.start == LexerStart::FSharp ? 1 : 0 },
+        _tickMeaning { options.tickMeaning },
+        _collectComments { options.collectComments }
     {
         nextChar();
         nextToken();
@@ -392,7 +410,7 @@ class Lexer
     /// The setting applies to the tokens that are read from the source after this call. The current
     /// token has been read already, and so have pushed back tokens: they stay as they are. To have the
     /// token after the current one read differently, call this before nextToken(). The first token is
-    /// read by the constructor and therefore always with TickMeaning::Guess.
+    /// read by the constructor: what holds for it is LexerOptions::tickMeaning.
     /// @param meaning The meaning from now on.
     void setTickMeaning(TickMeaning meaning) noexcept { _tickMeaning = meaning; }
 

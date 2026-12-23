@@ -1,7 +1,8 @@
 # endo_forbid_linking(<forbidden> <target>...)
 #
 # Fails the configuration if one of the targets links <forbidden>, directly or through another
-# target. Call it after every target_link_libraries() that could add such a path.
+# target. Call it after every target_link_libraries() that could add such a path. <forbidden> must be
+# a target: a misspelled or removed name would otherwise pass without checking anything.
 
 # Appends to <result> the chain of targets that leads from <target> to <forbidden>, if there is one.
 function(_endo_find_link_path target forbidden result)
@@ -45,6 +46,9 @@ function(_endo_find_link_path target forbidden result)
 endfunction()
 
 function(endo_forbid_linking forbidden)
+    if(NOT TARGET ${forbidden})
+        message(FATAL_ERROR "endo_forbid_linking: there is no target ${forbidden}")
+    endif()
     foreach(target IN LISTS ARGN)
         _endo_find_link_path(${target} ${forbidden} path ${target})
         if(path)

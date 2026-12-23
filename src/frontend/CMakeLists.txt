@@ -4,6 +4,7 @@
 add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
+    Utf8.hpp
 )
 
 target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer PRIVATE unicode::unicode)

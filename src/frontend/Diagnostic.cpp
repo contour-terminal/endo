@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/Utf8.hpp>
 #include <libunicode/utf8_grapheme_segmenter.h>
 #include <libunicode/width.h>
 
@@ -41,6 +42,31 @@ namespace
         if (line.ends_with('\r'))
             line.remove_suffix(1);
         return line;
+    }
+
+    /// What stands for a character that a terminal would obey instead of showing it.
+    constexpr auto Placeholder = std::string_view { "\uFFFD" };
+
+    /// @return Whether a terminal obeys the character instead of showing it. A tab is not counted.
+    [[nodiscard]] constexpr bool isControl(char32_t character) noexcept
+    {
+        return (character < 0x20 && character != U'\t') || (character >= 0x7F && character <= 0x9F);
+    }
+
+    /// Replaces control characters, and bytes that are no UTF-8, by a placeholder of one column each,
+    /// so that text from an untrusted file cannot steer the terminal. Characters keep their number.
+    [[nodiscard]] std::string printable(std::string_view text)
+    {
+        auto result = std::string {};
+        result.reserve(text.size());
+        while (!text.empty())
+        {
+            auto const [character, length] = firstCharacterOf(text);
+            auto const isShown = character != ReplacementCharacter && !isControl(character);
+            result += isShown ? text.substr(0, length) : Placeholder;
+            text.remove_prefix(length);
+        }
+        return result;
     }
 
     /// Builds the line that goes under a source line: it indents as far as the range starts and then
@@ -132,23 +158,33 @@ void Diagnostics::add(Severity severity, SourceRange range, std::string message,
 std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source)
 {
     auto const& range = diagnostic.range;
-    auto const line = lineOf(source, range.line);
-
-    // One past the last character of the line is a place of its own: something is missing there.
-    auto const behindLine = lengthOf(line) + 1;
-    auto const first = std::clamp<size_t>(range.column, 1, behindLine);
-    auto const last = range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
-
-    auto text = std::format("{}: {}\n  --> {}:{}:{}\n  | {}\n    {}\n",
+    auto text = std::format("{}: {}\n  --> {}",
                             nameOf(diagnostic.severity),
-                            diagnostic.message,
-                            diagnostic.file,
-                            range.line,
-                            range.column,
-                            line,
-                            caretLine(line, first, last));
+                            printable(diagnostic.message),
+                            printable(diagnostic.file));
+
+    // Line 0 does not exist: the diagnostic is about the file as a whole.
+    if (range.line == 0)
+    {
+        text += '\n';
+    }
+    else
+    {
+        if (source.starts_with(ByteOrderMark))
+            source.remove_prefix(ByteOrderMark.size());
+        auto const line = printable(lineOf(source, range.line));
+
+        // One past the last character of the line is a place of its own: something is missing there.
+        auto const behindLine = lengthOf(line) + 1;
+        auto const first = std::clamp<size_t>(range.column, 1, behindLine);
+        auto const last =
+            range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
+        text += std::format(
+            ":{}:{}\n  | {}\n    {}\n", range.line, range.column, line, caretLine(line, first, last));
+    }
+
     if (!diagnostic.hint.empty())
-        text += std::format("  fix: {}\n", diagnostic.hint);
+        text += std::format("  fix: {}\n", printable(diagnostic.hint));
     return text;
 }
 

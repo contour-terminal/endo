@@ -70,6 +70,15 @@ TEST_CASE("TickMeaning.String reads every tick as the start of a string", "[fron
     CHECK(lexer.currentToken() == Token::EndOfInput);
 }
 
+TEST_CASE("LexerOptions sets the tick meaning of the first token", "[frontend][lexer]")
+{
+    auto lexer = Lexer { std::make_unique<endo::StringSource>("'hello world' 'n'"),
+                         { .start = LexerStart::FSharp, .tickMeaning = TickMeaning::String } };
+    CHECK(lexer.currentToken() == Token::String);
+    CHECK(lexer.currentLiteral() == "hello world");
+    expectNext(lexer, Token::String, "n");
+}
+
 TEST_CASE("TickMeaning.String reports an unterminated string", "[frontend][lexer]")
 {
     auto lexer = fsharpLexer("x 'n");

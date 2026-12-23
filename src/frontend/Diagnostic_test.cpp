@@ -109,8 +109,6 @@ TEST_CASE("A range outside the source is shown without failing", "[frontend][dia
     // On an empty line, and in an empty file.
     CHECK(excerpt("a\n\nb", onLine(2, 1, 2)) == "  | \n    ^\n");
     CHECK(excerpt("", onLine(1, 1, 1)) == "  | \n    ^\n");
-    // A range that was never set.
-    CHECK(excerpt("ab", SourceRange {}) == "  | ab\n    ^\n");
 }
 
 TEST_CASE("formatDiagnostic does not show the carriage return of CRLF", "[frontend][diagnostics]")
@@ -118,6 +116,49 @@ TEST_CASE("formatDiagnostic does not show the carriage return of CRLF", "[fronte
     CHECK(excerpt("ab\r\ncd\r\n", onLine(1, 2, 9)) == "  | ab\n     ^\n");
     CHECK_THAT(formatDiagnostic(errorAt(onLine(2, 1, 2)), "ab\r\ncd\r\n"),
                !Catch::Matchers::ContainsSubstring("\r"));
+}
+
+TEST_CASE("Control characters of the source do not reach the terminal", "[frontend][diagnostics]")
+{
+    // Each one is a character of its own, so the caret stays under the 'x'.
+    CHECK(excerpt("a\rx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+    CHECK(excerpt("a\x1b[2Jx", onLine(1, 6, 7)) == "  | a\uFFFD[2Jx\n         ^\n");
+    CHECK(excerpt("a\x7fx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+    CHECK(excerpt("a\u009bx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+    CHECK(excerpt(std::string_view { "a\0x", 3 }, onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+    // A byte that is no UTF-8 counts as one character too.
+    CHECK(excerpt("a\x9bx", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+    CHECK(excerpt("a\tx", onLine(1, 3, 4)) == "  | a\tx\n     \t^\n");
+}
+
+TEST_CASE("Control characters in the texts of a diagnostic do not reach the terminal",
+          "[frontend][diagnostics]")
+{
+    auto const diagnostic = Diagnostic { .severity = Severity::Error,
+                                         .message = "bad '\x1b[0m'",
+                                         .file = "t\r.endo",
+                                         .range = onLine(1, 1, 2),
+                                         .hint = "drop '\n'" };
+    CHECK(formatDiagnostic(diagnostic, "x")
+          == "error: bad '\uFFFD[0m'\n"
+             "  --> t\uFFFD.endo:1:1\n"
+             "  | x\n"
+             "    ^\n"
+             "  fix: drop '\uFFFD'\n");
+}
+
+TEST_CASE("A diagnostic without a place shows neither position nor source", "[frontend][diagnostics]")
+{
+    CHECK(formatDiagnostic(errorAt({}), "let x = 1") == "error: m\n  --> t.endo\n");
+
+    auto diagnostic = errorAt({});
+    diagnostic.hint = "h";
+    CHECK(formatDiagnostic(diagnostic, "let x = 1") == "error: m\n  --> t.endo\n  fix: h\n");
+}
+
+TEST_CASE("A byte order mark is not a column", "[frontend][diagnostics]")
+{
+    CHECK(excerpt("\uFEFFab", onLine(1, 2, 3)) == "  | ab\n     ^\n");
 }
 
 TEST_CASE("Diagnostics keeps the order and knows whether there is an error", "[frontend][diagnostics]")

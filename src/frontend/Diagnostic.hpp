@@ -76,7 +76,10 @@ class Diagnostics
 /// under the range and, if there is a hint, a `fix:` line. Every line ends with a line feed.
 ///
 /// The carets cover the range on its first line, in terminal columns, and there is at least one. A
-/// range that reaches behind the source is shown at the nearest place that exists.
+/// range that reaches behind the source is shown at the nearest place that exists. A range with line 0
+/// has no place: only the name of the file is shown.
+///
+/// Control characters are replaced, so text from an untrusted file cannot steer the terminal.
 /// @param diagnostic The diagnostic.
 /// @param source The whole text of the file the diagnostic is about.
 /// @return The text.
