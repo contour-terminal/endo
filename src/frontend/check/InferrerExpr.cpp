@@ -467,13 +467,16 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Call const& node, TermId 
     auto const arguments = argumentsOf(node, fixedArguments);
     if (arguments.empty())
         check(*node.arguments.front(), primitive(Primitive::Unit));
+    auto const* const target = targetOf(node.callee->id);
+    auto const neverReturns = target != nullptr && isExit(*target);
     auto type = callee;
     auto parameters = std::vector<TermId> {};
     for (auto const index: std::views::iota(std::size_t { 0 }, arguments.size()))
     {
         if (fixedArguments && index >= *fixedArguments)
             break;
-        auto const step = stepOf(type);
+        // The result of `exit` has any type, also that of a function, but there is never one to call.
+        auto const step = neverReturns && index > 0 ? std::nullopt : stepOf(type);
         if (!step)
         {
             tooManyArguments(node, index, type);

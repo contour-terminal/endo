@@ -230,6 +230,8 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     // Functions
     { .source = "let f x = x x", .message = "would contain itself" },
     { .source = "let f (x: i64) = x\nlet y = f 1 2", .message = "2:13 this argument is too much" },
+    { .source = "exit 0 1", .message = "1:8 this argument is too much: the function takes 1" },
+    { .source = "let x: i64 = exit 0 1 2",
       .message = "1:21 this argument is too much: the function takes 1" },
     { .source = "let y = 1 2", .message = "this is no function" },
     { .source = "let f () = 1\nf", .message = "2:1 this function is not called -> write 'f ()' to call it" },

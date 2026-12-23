@@ -111,12 +111,6 @@ namespace
         // }}}
 
       private:
-        [[nodiscard]] static bool isExit(Target const& target)
-        {
-            auto const* const builtin = std::get_if<BuiltinRef>(&target);
-            return builtin != nullptr && builtin->name == "exit";
-        }
-
         /// Reports an `exit` if its place is wrong.
         /// @return Whether it is.
         [[nodiscard]] bool refuseExit(syntax::Expr const& expr)
