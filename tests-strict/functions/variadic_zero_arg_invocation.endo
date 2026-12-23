@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Zero-arg variadic function at statement level runs the body
+# expect: hello
+# mode: check
+
+uses console
+
+let greet ...xs = print "hello"
+
+# A variadic function as a value takes the list as its argument.
+let call = greet
+let none: list<str> = []
+call none
