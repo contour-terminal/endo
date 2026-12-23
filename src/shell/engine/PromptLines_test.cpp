@@ -330,7 +330,8 @@ TEST_CASE("PromptLines.folders")
         sessionTree({ .name = "cd", .commands = R"((command "cd"))", .statements = R"((match 0 @1:1-1:9
       (command print 7 @1:1-1:9 (builtinCommand "cd" @1:1-1:9 (string "inner" 2 @1:1-1:9)))
       (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))" });
-    CHECK(fixture.run({ { std::move(change) }, { printing("a", "a") } }).exitCode == 0);
+    auto const result = fixture.run({ { std::move(change) }, { printing("a", "a") } });
+    CHECK(result.exitCode == 0);
     CHECK(fixture.trees.folders == std::vector { before, before / "inner", before / "inner" });
 }
 
