@@ -2,11 +2,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <exception>
 #include <format>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -20,6 +21,7 @@
 #include <codegen/RuntimeTypes.hpp>
 #include <isoline/binary/Encoder.hpp>
 #include <runtime/RuntimeModule.hpp>
+#include <typedtree/Validator.hpp>
 
 namespace endo::codegen
 {
@@ -218,6 +220,20 @@ namespace
         return types;
     }
 
+    /// Refuses a tree that breaks a rule. Lowering relies on all of them: some broken trees would give a
+    /// module that loads and does something else.
+    Lowered requireValid(typedtree::Tree const& tree)
+    {
+        auto const errors = typedtree::validate(tree);
+        if (errors.empty())
+            return {};
+        auto const& [message, where] = errors.front();
+        return std::unexpected { CompileError {
+            .message = std::format("invalid tree: {}", message),
+            .range = where.transform([&](typedtree::ExprId id) { return tree.expr(id).range; }),
+        } };
+    }
+
     /// The error for a mistake that is not the user's.
     std::unexpected<CompileError> defect(std::string_view what)
     {
@@ -229,9 +245,10 @@ namespace
 std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
                                                     typedtree::ProofTable const& proofs)
 {
-    // BuilderMisuse and what standard containers throw for a missing entry are both std::logic_error.
     try
     {
+        if (auto valid = requireValid(tree); !valid)
+            return std::unexpected { std::move(valid).error() };
         auto const& types = runtimeTypes();
         if (!types)
             return defect(types.error());
@@ -241,7 +258,11 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
         auto module = ModuleContext { tree, proofs, *types, builder };
         return define(module).transform([&] { return assemble(tree, std::move(name), builder); });
     }
-    catch (std::logic_error const& error)
+    catch (std::bad_alloc const&)
+    {
+        throw;
+    }
+    catch (std::exception const& error)
     {
         return defect(error.what());
     }

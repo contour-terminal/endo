@@ -482,13 +482,8 @@ namespace
                 auto const number = numberOf(lowering, type);
                 auto const isUnit = representation.layout == Layout::Nothing;
                 if (!number && !isUnit)
-                {
-                    auto const* const primitive =
-                        std::get_if<PrimitiveType>(&lowering.module().tree().types()[type]);
                     return notSupported(
-                        std::format("comparing values of type {}",
-                                    primitive != nullptr ? primitiveInfo(primitive->primitive).name : "var"));
-                }
+                        std::format("comparing {}", describeValues(lowering.module().tree().types()[type])));
                 return lowering.lowerAll(expr.children).transform([&] {
                     if (number)
                         emitComparison(lowering.code(), *number, compare.op);

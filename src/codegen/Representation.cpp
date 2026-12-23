@@ -52,7 +52,7 @@ namespace
     {
         auto const* const row = std::ranges::find(PrimitiveRows, primitive, &PrimitiveRow::primitive);
         if (row == PrimitiveRows.end())
-            return notSupported(std::format("values of type {}", typedtree::primitiveInfo(primitive).name));
+            return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
         return Representation {
             .layout = row->layout,
             .value = row->layout == Object ? refTo(module.runtimeType(row->runtimeType)) : row->number,
@@ -90,29 +90,38 @@ namespace
     }
 } // namespace
 
-Represented representationOf(ModuleContext& module, typedtree::TypeId type)
+std::string describeValues(typedtree::Type const& type)
 {
-    auto const unsupported = [](std::string_view kind) {
-        return Represented { notSupported(std::format("values of type {}", kind)) };
+    auto const ofType = [](std::string_view name) {
+        return std::format("values of type {}", name);
     };
     return std::visit(
         core::Overloaded {
-            [&](typedtree::PrimitiveType const& it) { return ofPrimitive(module, it.primitive); },
-            [&](typedtree::TypeVariable const&) {
-                return Represented { Representation {
-                    .layout = Generic, .value = GenericValue, .runtimeType = {} } };
+            [&](typedtree::PrimitiveType const& it) {
+                return ofType(typedtree::primitiveInfo(it.primitive).name);
             },
-            [&](typedtree::FunctionType const&) { return unsupported("fun"); },
-            [&](typedtree::ListType const&) { return unsupported("list"); },
-            [&](typedtree::OptionType const&) { return unsupported("option"); },
-            [&](typedtree::ResultType const&) { return unsupported("result"); },
-            [&](typedtree::TupleType const&) { return unsupported("tuple"); },
-            [&](typedtree::RefType const&) { return unsupported("ref"); },
-            [&](typedtree::LazyType const&) { return unsupported("lazy"); },
-            [&](typedtree::SeqType const&) { return unsupported("seq"); },
-            [&](typedtree::NamedType const& it) { return unsupported(it.name); },
+            [&](typedtree::TypeVariable const&) { return std::string { "values of a type variable" }; },
+            [&](typedtree::FunctionType const&) { return ofType("fun"); },
+            [&](typedtree::ListType const&) { return ofType("list"); },
+            [&](typedtree::OptionType const&) { return ofType("option"); },
+            [&](typedtree::ResultType const&) { return ofType("result"); },
+            [&](typedtree::TupleType const&) { return ofType("tuple"); },
+            [&](typedtree::RefType const&) { return ofType("ref"); },
+            [&](typedtree::LazyType const&) { return ofType("lazy"); },
+            [&](typedtree::SeqType const&) { return ofType("seq"); },
+            [&](typedtree::NamedType const& it) { return ofType(it.name); },
         },
-        module.tree().types()[type]);
+        type);
+}
+
+Represented representationOf(ModuleContext& module, typedtree::TypeId id)
+{
+    auto const& type = module.tree().types()[id];
+    if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
+        return ofPrimitive(module, primitive->primitive);
+    if (std::holds_alternative<typedtree::TypeVariable>(type))
+        return Representation { .layout = Generic, .value = GenericValue, .runtimeType = {} };
+    return notSupported(describeValues(type));
 }
 
 void changeRepresentation(ModuleContext& module,

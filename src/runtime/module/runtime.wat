@@ -24,6 +24,8 @@
 ;; Values. The types below say how a value looks where its type is not known: as an `eqref`. Numbers and `bool`
 ;; are then in a box, and each type has a box of its own, so that a value tells its type. Small integers are
 ;; kept as i32, extended by their sign or by zeros, in boxes as well as outside.
+;; Generated code relies on that, but where a mark is wrongly said to be proven, a value can be outside its
+;; type: 100 + 100 as i8 is then 200. Proofs are trusted, so nothing corrects it.
 ;;
 ;; Functions that can fail a check take, after their arguments, the number of the calling module and the
 ;; number of the mark, or -1 for a mark that is proven: then nothing is checked.

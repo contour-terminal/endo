@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <string>
 #include <string_view>
 
 #include <codegen/CompiledModule.hpp>
@@ -41,12 +42,17 @@ struct Representation
     bool operator==(Representation const&) const = default;
 };
 
+/// Names the values of a type for messages.
+/// @param type The type.
+/// @return Such as "values of type list".
+[[nodiscard]] std::string describeValues(typedtree::Type const& type);
+
 /// Tells how values of a type look. This is the only place that decides it.
 /// @param module The module under construction.
-/// @param type The type, one of the tree's.
+/// @param id The type, one of the tree's.
 /// @return Their representation; or an error without a place if the type is not supported yet.
 [[nodiscard]] std::expected<Representation, CompileError> representationOf(ModuleContext& module,
-                                                                           typedtree::TypeId type);
+                                                                           typedtree::TypeId id);
 
 /// Turns the value on the stack from one representation of its type into another. One of them has to be
 /// Generic, or both the same.

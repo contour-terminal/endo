@@ -1146,6 +1146,13 @@ TEST_CASE("Trees.convert")
         { F64, "-1.0", U64, std::nullopt },
         { F32, "4294967296", U32, std::nullopt },
         { F32, "4294967040", U32, "4294967040" },
+        { F32, "2147483648", I32, std::nullopt },
+        { F32, "2147483520", I32, "2147483520" },
+        { F32, "9223372036854775808", I64, std::nullopt },
+        { F32, "9223371487098961920", I64, "9223371487098961920" },
+        { F32, "-9223372036854775808", I64, "-9223372036854775808" },
+        { F32, "18446744073709551616", U64, std::nullopt },
+        { F32, "18446742974197923840", U64, "18446742974197923840" },
         { F64, "-128.9", I8, "-128" },
         { F64, "-1.9", I32, "-1" },
         { F64, "-2147483648.9", I32, "-2147483648" },
@@ -1160,6 +1167,7 @@ TEST_CASE("Trees.convert")
         { I8, "-128", F32, "-128.0" },
         // Rounding once, not first to f64 and then to f32.
         { I64, "9007199791611905", F32, "9007200000000000.0" },
+        { U64, "9223372586610589697", F32, "9.223373e18" },
         { F64, "0.1", F32, "0.1" },
         { F32, "0.1", F64, "0.10000000149011612" },
         { F64, "1e300", F32, "inf" },
@@ -1338,18 +1346,64 @@ CompileError refusal(Program& program)
 
 } // namespace
 
+TEST_CASE("Trees.invalid_trees_are_refused")
+{
+    // Each would give a wrong module, or one that Isoline does not load.
+    auto program = Program {};
+    auto const unmarked = [&](ExprKind kind, TypeId type, std::vector<ExprId> children) {
+        return program.tree.addExpr({ .kind = std::move(kind),
+                                      .type = type,
+                                      .range = Program::Range,
+                                      .children = std::move(children),
+                                      .marks = {} });
+    };
+    auto const refused = [&](ExprId id) {
+        program.print(id);
+        program.main(program.statements);
+        auto const messages = program.messages();
+        REQUIRE(!messages.empty());
+        auto const error = refusal(program);
+        CHECK(error.message == "invalid tree: " + messages.front());
+        CHECK(error.range == program.tree.expr(id).range);
+    };
+    SECTION("a narrowing conversion without its mark")
+    {
+        refused(unmarked(ConvertExpr {}, program.primitive(I8), { program.literal(I64, "300") }));
+    }
+    SECTION("arithmetic without its mark")
+    {
+        refused(unmarked(ArithExpr { Add }, program.i64, { program.integer(), program.integer() }));
+    }
+    SECTION("more arguments than parameters")
+    {
+        auto const f =
+            program.function("f", { Program::param(0, program.i64) }, program.local(0, program.i64));
+        refused(
+            program.callOf(TopLevelRef { f }, program.i64, { program.integer("1"), program.integer("2") }));
+    }
+    SECTION("arithmetic on strings")
+    {
+        refused(program.arith(Add, program.text(), program.text()));
+    }
+    SECTION("a local that nothing binds")
+    {
+        refused(program.local(7, program.i64));
+    }
+    SECTION("a built-in with more parameters than its type")
+    {
+        // A mistake in a declaration has no place.
+        program.builtin("println", program.fun({ program.i64 }, program.unit), 2);
+        program.main({});
+        auto const error = refusal(program);
+        CHECK(error.message == "invalid tree: " + program.messages().at(0));
+        CHECK(error.range == std::nullopt);
+    }
+}
+
 TEST_CASE("Trees.defects_become_errors")
 {
+    // Only the catalogue of built-ins knows that these trees are wrong.
     auto program = Program {};
-    SECTION("a node without its mark")
-    {
-        program.print(program.tree.addExpr({ .kind = ArithExpr { Add },
-                                             .type = program.i64,
-                                             .range = Program::Range,
-                                             .children = { program.integer(), program.integer() },
-                                             .marks = {} }));
-        CHECK(refusal(program).message == "this is a defect of the compiler: a node lacks its mark overflow");
-    }
     SECTION("a built-in with other marks than the compiler knows")
     {
         auto const wrong = program.use(
@@ -1357,10 +1411,11 @@ TEST_CASE("Trees.defects_become_errors")
         program.statements.push_back(program.generic(wrong, program.unit, { program.literal(I64, "1") }));
         CHECK_THAT(refusal(program).message, ContainsSubstring("'println' has other marks"));
     }
-    SECTION("a local that nothing binds")
+    SECTION("a built-in for integers with another type")
     {
-        program.print(program.local(7, program.i64));
-        CHECK_THAT(refusal(program).message, ContainsSubstring("this is a defect of the compiler"));
+        program.print(program.shift("shiftLeft", program.toText(program.integer()), program.integer()));
+        CHECK(refusal(program).message
+              == "this is a defect of the compiler: an operation on numbers has another type");
     }
 }
 
