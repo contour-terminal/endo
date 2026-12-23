@@ -2,6 +2,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstdint>
+#include <limits>
 #include <string_view>
 
 #include <frontend/check/NumberText.hpp>
@@ -74,4 +76,20 @@ TEST_CASE("NumberText: the form of a number")
     CHECK(formOf("-0x1E") == NumberForm::Whole);
     CHECK(formOf("1.5") == NumberForm::Fraction);
     CHECK(formOf("1e9") == NumberForm::Fraction);
+}
+
+TEST_CASE("NumberText: the value of a number")
+{
+    CHECK(decimalOf("007") == "7");
+    CHECK(decimalOf("-0") == "0");
+    CHECK(decimalOf("0x0") == "0");
+    CHECK(decimalOf("-0xFF") == "-255");
+    CHECK(decimalOf("0xFFFFFFFFFFFFFFFFFFFF") == "1208925819614629174706175");
+    CHECK(decimalOf("0b101") == "5");
+    CHECK(decimalOf("0x3B9ACA00") == "1000000000");
+    CHECK(floatOf("0x10", endo::typedtree::Primitive::F64) == 16.0);
+    CHECK(floatOf("0.1", endo::typedtree::Primitive::F32) == static_cast<double>(0.1F));
+    CHECK(amountOf("5", syntax::Unit::Megabytes) == 5'242'880);
+    CHECK(amountOf("-8388608", syntax::Unit::Terabytes) == std::numeric_limits<int64_t>::min());
+    CHECK(amountOf("4.35", syntax::Unit::Seconds) == 4350);
 }

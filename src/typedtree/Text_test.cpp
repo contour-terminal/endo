@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -80,6 +81,21 @@ Tree read(std::string_view text)
     return *std::move(tree);
 }
 
+/// @return For each expression in the order of the ids: the number, kind and place of its marks.
+std::vector<std::vector<std::tuple<MarkId, MarkKind, SourceRange>>> marksOf(Tree const& tree)
+{
+    auto result = std::vector<std::vector<std::tuple<MarkId, MarkKind, SourceRange>>> {};
+    for (auto const index: std::views::iota(uint32_t { 0 }) | std::views::take_while([&](uint32_t id) {
+                               return tree.contains(ExprId { id });
+                           }))
+    {
+        auto& marks = result.emplace_back();
+        for (auto const id: tree.expr(ExprId { index }).marks)
+            marks.emplace_back(id, tree.mark(id).kind, tree.mark(id).range);
+    }
+    return result;
+}
+
 } // namespace
 
 // {{{ the golden files
@@ -92,6 +108,52 @@ TEST_CASE("Text.golden_files_survive_a_round_trip")
     auto const tree = read(text);
     CHECK(tree.fileName() == std::string { name } + ".endo");
     CHECK(toText(tree) == text);
+}
+
+TEST_CASE("Text.marks_are_numbered_in_memory_as_in_the_text")
+{
+    auto mostMarks = std::size_t { 0 };
+    for (auto const name: GoldenFiles)
+    {
+        INFO(name);
+        auto tree = read(readGolden(name));
+        auto const expected = marksOf(tree);
+        auto const count = static_cast<uint32_t>(tree.marks().size());
+        mostMarks = std::max(mostMarks, tree.marks().size());
+
+        // Reading gives the numbers of the text, so another order has to be undone.
+        auto const backwards = std::views::iota(uint32_t { 0 }, count) | std::views::reverse
+                               | std::views::transform([](uint32_t id) { return MarkId { id }; })
+                               | std::ranges::to<std::vector>();
+        tree.reorderMarks(backwards);
+        CHECK((marksOf(tree) == expected) == (count < 2));
+        CHECK(toText(tree) == readGolden(name));
+
+        numberMarks(tree);
+        CHECK(marksOf(tree) == expected);
+        CHECK(tree.marks().size() == count);
+        CHECK(toText(tree) == readGolden(name));
+    }
+    CHECK(mostMarks > 3);
+}
+
+TEST_CASE("Text.marks_of_no_node_are_dropped")
+{
+    // (1 + 2) + 3, built from the inside to the outside, and an expression that nothing refers to.
+    auto t = TestTree {};
+    auto const inner =
+        t.add(ArithExpr { ArithOp::Add }, t.i64, { t.integer("1"), t.integer("2") }, { MarkKind::Overflow });
+    auto const unused =
+        t.add(ArithExpr { ArithOp::Add }, t.i64, { t.integer("4"), t.integer("5") }, { MarkKind::Overflow });
+    auto const outer =
+        t.add(ArithExpr { ArithOp::Add }, t.i64, { inner, t.integer("3") }, { MarkKind::Overflow });
+    t.tree.setMain({ .statements = { t.let(0, outer) }, .notChecked = {}, .cleanup = {} });
+
+    numberMarks(t.tree);
+    CHECK(t.tree.marks().size() == 2);
+    CHECK(t.tree.expr(outer).marks == std::vector { MarkId { 0 } });
+    CHECK(t.tree.expr(inner).marks == std::vector { MarkId { 1 } });
+    CHECK(t.tree.expr(unused).marks.empty());
 }
 
 TEST_CASE("Text.golden_files_contain_every_kind")

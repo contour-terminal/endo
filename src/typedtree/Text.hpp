@@ -30,6 +30,11 @@ struct TextError
 /// @return The text form, ending with a line feed.
 [[nodiscard]] std::string toText(Tree const& tree);
 
+/// Numbers the marks as the text form does: a node before its children, in the order of the text. So a mark
+/// has one number, whether the tree was built or read. Marks that no node of the tree has are dropped.
+/// @param tree A tree in which validate() finds nothing. Nothing else in it changes.
+void numberMarks(Tree& tree);
+
 /// Reads and validates a tree.
 ///
 /// Reading stops at the first place that breaks the form. If there is none, every rule that validate() finds

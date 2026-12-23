@@ -96,7 +96,7 @@ bool Inferrer::quantityArithmetic(syntax::Expr const& expr,
     }
 
     auto write = TermWriter { _unifier };
-    auto const got = std::format("got {} and {}", write(left), write(right));
+    auto const got = write.format("got {} and {}", left, right);
     auto const isRatio = rule->other == OtherSide::CountBehind && quantityOf(left) == quantityOf(right);
     _errors.report(expr.range,
                    rule->other == OtherSide::Same
