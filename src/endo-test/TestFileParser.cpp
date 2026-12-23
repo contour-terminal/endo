@@ -29,6 +29,9 @@ namespace
             s.pop_back();
     }
 
+    /// How the directive without a value is mostly written.
+    constexpr auto NonEmptyWithoutColon = std::string_view { "# expect-nonempty" };
+
     /// Attempts to parse a directive value from a comment line.
     /// Returns the value if the line matches "# key: value", std::nullopt otherwise.
     [[nodiscard]] std::optional<std::string_view> parseDirective(std::string_view line,
@@ -66,6 +69,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
 
     std::string sessionSeparator;
     bool inMetadata = true;
+    bool hasNonEmptyWithoutColon = false;
     std::ostringstream sourceStream;
     std::string line;
 
@@ -257,6 +261,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                     result.expectedEnv.emplace_back(sv.substr(0, eqPos), sv.substr(eqPos + 1));
                 continue;
             }
+            if (trimmedLine == NonEmptyWithoutColon)
+            {
+                hasNonEmptyWithoutColon = true;
+                continue;
+            }
             if (parseDirective(line, "expect-nonempty"))
             {
                 result.expectNonEmptyOutput = true;
@@ -299,6 +308,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             content.pop_back();
         result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
     }
+
+    // Tests in other modes have it without a colon as well, where it never had an effect. Some of them print
+    // nothing, since their builtins are not there.
+    if (hasNonEmptyWithoutColon && result.mode == TestMode::Isoline)
+        result.expectNonEmptyOutput = true;
 
     result.source = sourceStream.str();
 

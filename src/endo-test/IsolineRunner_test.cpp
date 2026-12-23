@@ -95,6 +95,8 @@ TEST_CASE("IsolineRunner.output_must_be_expected")
     CHECK(result.failureMessage.contains("\"5\\n\""));
     CHECK(resultOf("# mode: check\nlet x = 5").outcome == TestOutcome::Pass);
     CHECK(resultOf("# mode: check\n# expect-nonempty:\nprintln 5").outcome == TestOutcome::Pass);
+    CHECK(resultOf("# mode: check\n# expect-nonempty\nprintln 5").outcome == TestOutcome::Pass);
+    CHECK(resultOf("# mode: check\n# expect-nonempty\nlet x = 5").outcome == TestOutcome::Fail);
 }
 
 TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
