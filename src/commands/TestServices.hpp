@@ -174,7 +174,7 @@ class Services
     core::platform::testing::TestWorkingDirectory workingDirectory;
     core::platform::testing::TestProcessEnvironment environment { { { "TMPDIR", "/tmp-of-user" } } };
     core::platform::ProcessEnvironment* variablesToChange = &environment; ///< What `cd` changes.
-    platform::EnvironmentOverlay variables {};
+    platform::EnvironmentOverlay variables;
     platform::testing::MockProcessManager processes;
     platform::testing::MockProcessProvider processList;
     FixedSystem system;
