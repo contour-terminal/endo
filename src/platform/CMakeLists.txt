@@ -27,6 +27,7 @@ add_library(endo-platform STATIC
 if(WIN32)
     target_sources(endo-platform PRIVATE
         windows/CaptureOutput.cpp
+        windows/ChildProcess.hpp
         windows/CommandLine.hpp
         windows/CommandLine.cpp
         windows/HandleInheritance.hpp

@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -48,8 +50,10 @@ struct SpawnConfig
     /// feeds process-group bookkeeping for waitPgid; creating a new *console* process group
     /// (CREATE_NEW_PROCESS_GROUP) is controlled separately by @ref newConsoleProcessGroup.
     std::optional<core::platform::ProcessId> processGroup = std::nullopt;
-    bool closeExtraFds = true;                             ///< Close file descriptors > 2 after fork
-    std::vector<core::platform::NativeHandle> keepOpenFds; ///< Fds to keep open even with closeExtraFds
+    bool closeExtraFds = true; ///< Close file descriptors > 2 after fork
+    /// Fds to keep open even with closeExtraFds. On Windows the child gets these and the three above, no
+    /// others.
+    std::vector<core::platform::NativeHandle> keepOpenFds;
 
     /// Variables overriding or extending the inherited environment for this child only.
     /// Empty (the default) inherits the environment unchanged.
@@ -198,6 +202,7 @@ class ProcessManager
 ///
 /// Uses CreateProcess for spawning, WaitForSingleObject for waiting,
 /// and tracks process handles internally for lifecycle management.
+/// Safe to use from several threads at once.
 /// Defined in windows/WindowsProcess.cpp.
 class WindowsProcessManager final: public ProcessManager
 {
@@ -230,8 +235,17 @@ class WindowsProcessManager final: public ProcessManager
     void closeExtraHandles() noexcept override;
 
   private:
-    std::unordered_map<core::platform::ProcessId, core::platform::NativeHandle>
-        _processHandles; ///< PID -> process HANDLE
+    /// A process HANDLE, closed once nobody uses it any more.
+    using ProcessHandle = std::shared_ptr<void>;
+
+    /// @return The handle of a process that spawn() started and nobody has waited for yet, or null.
+    [[nodiscard]] ProcessHandle handleOf(core::platform::ProcessId pid);
+
+    /// Drops the handle of a process that has ended.
+    void forget(core::platform::ProcessId pid, ProcessHandle const& process);
+
+    std::mutex _mutex; ///< Guards the two maps. Never held while waiting.
+    std::unordered_map<core::platform::ProcessId, ProcessHandle> _processHandles; ///< By PID.
     std::unordered_map<core::platform::ProcessId, std::vector<core::platform::ProcessId>>
         _groupMembers; ///< group -> PIDs
 

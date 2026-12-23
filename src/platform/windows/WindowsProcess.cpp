@@ -9,10 +9,14 @@
 #include <platform/EnvironmentBlock.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
+#include <platform/windows/ChildProcess.hpp>
 #include <platform/windows/CommandLine.hpp>
 #include <platform/windows/HandleInheritance.hpp>
 
 #if defined(_WIN32)
+    #include <memory>
+    #include <utility>
+
     #include <fcntl.h>
     #include <windows.h>
     // windows.h must precede tlhelp32.h; endo's own Types.hpp used to include it before this file did.
@@ -32,16 +36,6 @@ namespace
         auto out = std::string(static_cast<size_t>(size), '\0');
         WideCharToMultiByte(
             CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), size, nullptr, nullptr);
-        return out;
-    }
-
-    [[nodiscard]] std::wstring utf8ToWide(std::string_view s)
-    {
-        if (s.empty())
-            return {};
-        auto const size = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-        auto out = std::wstring(static_cast<size_t>(size), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), size);
         return out;
     }
 
@@ -72,6 +66,14 @@ namespace
         block += L'\0';
         return block;
     }
+
+    /// What a process ended with.
+    WaitResult resultOf(HANDLE process)
+    {
+        auto exitCode = DWORD { 0 };
+        GetExitCodeProcess(process, &exitCode);
+        return WaitResult { .exitCode = static_cast<int>(exitCode) };
+    }
 } // namespace
 
 WindowsProcessManager& WindowsProcessManager::instance()
@@ -83,21 +85,7 @@ WindowsProcessManager& WindowsProcessManager::instance()
 std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsProcessManager::spawn(
     SpawnConfig const& config)
 {
-    auto cmdLine = buildCommandLine(config.program.string(), config.arguments);
-
-    STARTUPINFOW si {};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-
-    auto const mapHandle = [](core::platform::NativeHandle fd, DWORD stdType) -> HANDLE {
-        if (fd == INVALID_HANDLE_VALUE)
-            return GetStdHandle(stdType);
-        return fd;
-    };
-
-    si.hStdInput = mapHandle(config.stdinFd, STD_INPUT_HANDLE);
-    si.hStdOutput = mapHandle(config.stdoutFd, STD_OUTPUT_HANDLE);
-    si.hStdError = mapHandle(config.stderrFd, STD_ERROR_HANDLE);
+    auto wideCommandLine = buildCommandLine(config.program.string(), config.arguments);
 
     DWORD flags = CREATE_UNICODE_ENVIRONMENT;
     if (config.newConsoleProcessGroup)
@@ -109,13 +97,44 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
     void* const envPtr = envBlock.empty() ? nullptr : envBlock.data();
 
     PROCESS_INFORMATION pi {};
-    // A child inheriting handles must not start while another one's are briefly inheritable.
     auto const err = [&]() -> DWORD {
+        // The copies for this child must not reach one that is started without a list.
         auto const lock = std::scoped_lock { handleInheritanceMutex() };
-        if (CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, TRUE, flags, envPtr, nullptr, &si, &pi)
-            != 0)
-            return ERROR_SUCCESS;
-        return GetLastError();
+
+        // Only these reach the child. It would otherwise hold the ends of pipes between other programs open,
+        // whose readers then wait for it.
+        auto handles = ChildHandles {};
+        auto const childHandle = [&](core::platform::NativeHandle handle, DWORD standard) {
+            return handles.addCopy(handle == core::platform::InvalidHandle ? GetStdHandle(standard) : handle);
+        };
+        auto startup = STARTUPINFOEXW {};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = childHandle(config.stdinFd, STD_INPUT_HANDLE);
+        startup.StartupInfo.hStdOutput = childHandle(config.stdoutFd, STD_OUTPUT_HANDLE);
+        startup.StartupInfo.hStdError = childHandle(config.stderrFd, STD_ERROR_HANDLE);
+        for (auto const handle: config.keepOpenFds)
+            handles.add(handle);
+
+        auto attributes = AttributeList {};
+        auto const inherited = handles.all();
+        if (!inherited.empty())
+        {
+            if (!attributes.setHandles(inherited))
+                return GetLastError();
+            startup.lpAttributeList = attributes.get();
+        }
+        auto const started = CreateProcessW(nullptr,
+                                            wideCommandLine.data(),
+                                            nullptr,
+                                            nullptr,
+                                            inherited.empty() ? FALSE : TRUE,
+                                            flags | EXTENDED_STARTUPINFO_PRESENT,
+                                            envPtr,
+                                            nullptr,
+                                            &startup.StartupInfo,
+                                            &pi);
+        return started != 0 ? ERROR_SUCCESS : GetLastError();
     }();
     if (err != ERROR_SUCCESS)
     {
@@ -125,9 +144,10 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
     }
 
     auto const pid = pi.dwProcessId;
-    _processHandles[pid] = pi.hProcess;
     CloseHandle(pi.hThread);
 
+    auto const lock = std::scoped_lock { _mutex };
+    _processHandles.insert_or_assign(pid, ProcessHandle { pi.hProcess, HandleCloser {} });
     if (config.processGroup.has_value())
         _groupMembers[*config.processGroup].push_back(pid);
 
@@ -137,80 +157,76 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
 std::expected<WaitResult, core::platform::PlatformError> WindowsProcessManager::wait(
     core::platform::ProcessId pid, WaitFlags flags)
 {
-    auto const it = _processHandles.find(pid);
-    if (it == _processHandles.end())
+    // A copy, so that the handle stays open while this waits, whatever other threads do.
+    auto const process = handleOf(pid);
+    if (!process)
         return std::unexpected(core::platform::PlatformError::WaitFailed);
 
-    auto const handle = it->second;
-    auto const timeout = flags.test(WaitFlag::NoHang) ? 0 : INFINITE;
-
-    auto const waitResult = WaitForSingleObject(handle, timeout);
-
+    auto const waitResult = WaitForSingleObject(process.get(), flags.test(WaitFlag::NoHang) ? 0 : INFINITE);
     if (waitResult == WAIT_TIMEOUT)
         return WaitResult { .running = true };
-
     if (waitResult != WAIT_OBJECT_0)
         return std::unexpected(core::platform::PlatformError::WaitFailed);
 
-    DWORD exitCode = 0;
-    GetExitCodeProcess(handle, &exitCode);
+    auto const result = resultOf(process.get());
+    forget(pid, process);
+    return result;
+}
 
-    CloseHandle(handle);
-    _processHandles.erase(it);
+WindowsProcessManager::ProcessHandle WindowsProcessManager::handleOf(core::platform::ProcessId pid)
+{
+    auto const lock = std::scoped_lock { _mutex };
+    auto const found = _processHandles.find(pid);
+    return found == _processHandles.end() ? nullptr : found->second;
+}
 
-    return WaitResult {
-        .exitCode = static_cast<int>(exitCode), .signaled = false, .stopped = false, .signal = 0
-    };
+void WindowsProcessManager::forget(core::platform::ProcessId pid, ProcessHandle const& process)
+{
+    auto const lock = std::scoped_lock { _mutex };
+    // Another thread can have waited for the same process, and its number can belong to a new one since.
+    if (auto const found = _processHandles.find(pid);
+        found != _processHandles.end() && found->second == process)
+        _processHandles.erase(found);
 }
 
 std::expected<std::optional<std::pair<core::platform::ProcessId, WaitResult>>, core::platform::PlatformError>
 WindowsProcessManager::waitPgid(core::platform::ProcessId pgid, WaitFlags flags)
 {
-    auto const groupIt = _groupMembers.find(pgid);
-    if (groupIt == _groupMembers.end() || groupIt->second.empty())
-        return std::nullopt;
-
-    auto const& members = groupIt->second;
-    std::vector<HANDLE> handles;
-    std::vector<core::platform::ProcessId> pids;
-
-    for (auto const memberPid: members)
+    auto processes = std::vector<ProcessHandle> {};
+    auto pids = std::vector<core::platform::ProcessId> {};
     {
-        if (auto const handleIt = _processHandles.find(memberPid); handleIt != _processHandles.end())
+        auto const lock = std::scoped_lock { _mutex };
+        auto const group = _groupMembers.find(pgid);
+        if (group == _groupMembers.end())
+            return std::nullopt;
+        for (auto const member: group->second)
         {
-            handles.push_back(handleIt->second);
-            pids.push_back(memberPid);
+            if (auto const found = _processHandles.find(member); found != _processHandles.end())
+            {
+                processes.push_back(found->second);
+                pids.push_back(member);
+            }
         }
     }
-
-    if (handles.empty())
+    if (processes.empty())
         return std::nullopt;
 
-    auto const timeout = flags.test(WaitFlag::NoHang) ? 0 : INFINITE;
-    auto const waitResult =
-        WaitForMultipleObjects(static_cast<DWORD>(handles.size()), handles.data(), FALSE, timeout);
-
+    auto handles = std::vector<HANDLE> {};
+    for (auto const& process: processes)
+        handles.push_back(process.get());
+    auto const waitResult = WaitForMultipleObjects(static_cast<DWORD>(handles.size()),
+                                                   handles.data(),
+                                                   FALSE,
+                                                   flags.test(WaitFlag::NoHang) ? 0 : INFINITE);
     if (waitResult == WAIT_TIMEOUT)
         return std::nullopt;
+    if (waitResult >= WAIT_OBJECT_0 + handles.size())
+        return std::unexpected(core::platform::PlatformError::WaitFailed);
 
-    if (waitResult >= WAIT_OBJECT_0 && waitResult < WAIT_OBJECT_0 + handles.size())
-    {
-        auto const idx = waitResult - WAIT_OBJECT_0;
-        auto const changedPid = pids[idx];
-
-        DWORD exitCode = 0;
-        GetExitCodeProcess(handles[idx], &exitCode);
-        CloseHandle(handles[idx]);
-        _processHandles.erase(changedPid);
-
-        return std::pair { changedPid,
-                           WaitResult { .exitCode = static_cast<int>(exitCode),
-                                        .signaled = false,
-                                        .stopped = false,
-                                        .signal = 0 } };
-    }
-
-    return std::unexpected(core::platform::PlatformError::WaitFailed);
+    auto const index = waitResult - WAIT_OBJECT_0;
+    auto const result = resultOf(handles[index]);
+    forget(pids[index], processes[index]);
+    return std::pair { pids[index], result };
 }
 
 std::expected<void, core::platform::PlatformError> WindowsProcessManager::sendSignal(
@@ -243,11 +259,8 @@ std::expected<void, core::platform::PlatformError> WindowsProcessManager::sendSi
 auto WindowsProcessManager::terminateByHandle(core::platform::ProcessId pid)
     -> std::expected<void, core::platform::PlatformError>
 {
-    auto const it = _processHandles.find(pid);
-    if (it == _processHandles.end())
-        return std::unexpected(core::platform::PlatformError::SignalFailed);
-
-    if (!TerminateProcess(it->second, 1))
+    auto const process = handleOf(pid);
+    if (!process || TerminateProcess(process.get(), 1) == 0)
         return std::unexpected(core::platform::PlatformError::SignalFailed);
     return {};
 }
@@ -322,6 +335,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
 std::expected<void, core::platform::PlatformError> WindowsProcessManager::setProcessGroup(
     core::platform::ProcessId pid, core::platform::ProcessId pgid)
 {
+    auto const lock = std::scoped_lock { _mutex };
     _groupMembers[pgid].push_back(pid);
     return {};
 }

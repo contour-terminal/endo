@@ -4,10 +4,19 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <csignal>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <iterator>
+#include <ranges>
+#include <string>
+#include <thread>
+#include <vector>
 
+#include <platform/Pipe.hpp>
+#include <platform/PosixCompat.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
 
@@ -107,6 +116,66 @@ TEST_CASE("PosixProcessManager.spawn_reports_that_the_program_did_not_start", "[
     auto const missing = PosixProcessManager::instance().spawn(config);
     REQUIRE_FALSE(missing.has_value());
     CHECK(missing.error() == core::platform::PlatformError::ProgramNotFound);
+}
+
+#else
+
+namespace
+{
+
+/// The configuration that runs a command with the command processor, without output.
+SpawnConfig commandOf(std::string const& command, core::platform::NativeHandle nullDevice)
+{
+    auto config = SpawnConfig {};
+    config.program = "cmd.exe";
+    config.arguments = { "/d", "/c", command };
+    config.stdinFd = nullDevice;
+    config.stdoutFd = nullDevice;
+    config.stderrFd = nullDevice;
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("WindowsProcessManager.child_gets_only_its_handles", "[platform]")
+{
+    auto& manager = WindowsProcessManager::instance();
+    auto const nullDevice = manager.openFile("NUL", O_RDWR);
+    REQUIRE(nullDevice.has_value());
+    auto const pipe = createPipe();
+    REQUIRE(pipe.has_value());
+
+    // It waits for about ten seconds, and must not hold the pipe open meanwhile.
+    auto const pid = manager.spawn(commandOf("ping -n 11 127.0.0.1", *nullDevice));
+    REQUIRE(pid.has_value());
+    (*pipe)->closeWriter();
+    auto buffer = char {};
+    CHECK(core::platform::platformRead((*pipe)->reader(), &buffer, 1) == 0);
+    auto const result = manager.wait(*pid, WaitFlag::NoHang);
+    REQUIRE(result.has_value());
+    CHECK(result->running);
+    CHECK(manager.sendSignal(*pid, SIGTERM).has_value());
+    CHECK(manager.wait(*pid).has_value());
+    manager.closeHandle(*nullDevice);
+}
+
+TEST_CASE("WindowsProcessManager.several_threads", "[platform]")
+{
+    auto& manager = WindowsProcessManager::instance();
+    auto const nullDevice = manager.openFile("NUL", O_RDWR);
+    REQUIRE(nullDevice.has_value());
+    auto exitCodes = std::array<int, 8> {};
+    {
+        auto threads = std::vector<std::jthread> {};
+        for (auto const index: std::views::iota(0uz, exitCodes.size()))
+            threads.emplace_back([&, index] {
+                auto const pid = manager.spawn(commandOf(std::format("exit {}", index + 1), *nullDevice));
+                if (auto const result = pid.and_then([&](auto id) { return manager.wait(id); }))
+                    exitCodes.at(index) = result->exitCode;
+            });
+    }
+    CHECK(exitCodes == std::array { 1, 2, 3, 4, 5, 6, 7, 8 });
+    manager.closeHandle(*nullDevice);
 }
 
 #endif
