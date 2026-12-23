@@ -40,6 +40,9 @@ endif()
 # Homebrew Clang compiles against its own libc++ headers but links against the
 # system libc++ by default, causing undefined symbols for newer APIs (e.g.
 # __hash_memory).  Point the linker at Homebrew's libc++ instead.
+option(ENDO_BUNDLE_RUNTIME
+       "macOS: install the shared libraries that endo takes from Homebrew beside it, as a package needs [default: OFF]"
+       OFF)
 if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     get_filename_component(_llvm_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     get_filename_component(_llvm_prefix "${_llvm_bin_dir}/.." ABSOLUTE)

@@ -287,6 +287,8 @@ if(ENDO_ISOLINE_SHELL)
     endif()
     target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
+    set_property(SOURCE engine/EngineCommand.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+                 ENDO_ISOLINE_COMMIT="${_endo_isoline_short_commit}")
 endif()
 
 # C++23 std::stacktrace may require -lstdc++exp (GCC/Clang with libstdc++)
@@ -588,6 +590,28 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
 
+# Has to stand behind the install rule of the executable, which it changes.
+if(APPLE AND ENDO_BUNDLE_RUNTIME)
+    install(CODE "
+        set(ENDO_EXECUTABLE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${ENDO_PRODUCT_NAME}\")
+        set(ENDO_SEARCH_DIRS \"${_llvm_libcxx};${_llvm_libunwind}\")
+        include(\"${CMAKE_SOURCE_DIR}/cmake/BundleMacRuntime.cmake\")
+    ")
+endif()
+
+# The licences that go with the executable: endo's own, and those of what is linked into it from source. A
+# package that was found on the system brings its own.
+set(_endo_licence_dir ${CMAKE_INSTALL_DATADIR}/doc/endo)
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt DESTINATION ${_endo_licence_dir})
+if(core-cpp_SOURCE_DIR)
+    install(FILES ${core-cpp_SOURCE_DIR}/LICENSE ${core-cpp_SOURCE_DIR}/NOTICE
+            DESTINATION ${_endo_licence_dir}/core-cpp)
+endif()
+if(ENDO_ISOLINE_SHELL)
+    install(FILES ${isoline_SOURCE_DIR}/LICENSE ${isoline_SOURCE_DIR}/NOTICE
+            DESTINATION ${_endo_licence_dir}/isoline)
+endif()
+
 # The icon theme and a desktop entry on freedesktop platforms; a no-op elsewhere.
 enable_freedesktop_integration(endo-bin)
 
@@ -600,6 +624,7 @@ if(ENDO_TESTING AND UNIX AND NOT EMSCRIPTEN)
         COMMAND ${CMAKE_COMMAND}
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
             -DCONFIG=$<CONFIG>
+            -DISOLINE_SHELL=${ENDO_ISOLINE_SHELL}
             -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestInstalledBinary.cmake
     )
     set_tests_properties(installed-binary PROPERTIES TIMEOUT 120)

@@ -432,6 +432,9 @@ int main(int argc, char const* argv[])
     if (parsed.showVersion)
     {
         endo::printVersion();
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+        std::print("{}\n", endo::engine::describeEngine());
+#endif
         return EXIT_SUCCESS;
     }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What endo needs under the hardened runtime, which notarization asks for: codesign
+     with the option runtime and the option entitlements naming this file. Isoline compiles to machine code while
+     endo runs, in memory mapped with MAP_JIT, and needs nothing else (Isoline, docs/platform.md). -->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+</dict>
+</plist>

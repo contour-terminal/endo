@@ -9,8 +9,11 @@
 # CMake gives it an automatic RPATH, while the installed one dies with
 # "error while loading shared libraries" -- a failure no other test sees.
 #
+# With Isoline in endo it also runs a program on it, which has to load the runtime module and the library that
+# are part of the executable, and it has to say in `--version` that it compiles.
+#
 # Run via:
-#   cmake -DBUILD_DIR=<dir> [-DCONFIG=<cfg>] -P cmake/tests/TestInstalledBinary.cmake
+#   cmake -DBUILD_DIR=<dir> [-DCONFIG=<cfg>] [-DISOLINE_SHELL=ON] -P cmake/tests/TestInstalledBinary.cmake
 
 if(NOT BUILD_DIR)
     message(FATAL_ERROR "installed-binary: BUILD_DIR must be set.")
@@ -53,6 +56,27 @@ endif()
 string(STRIP "${_stdout}" _stdout)
 if(NOT _stdout)
     message(FATAL_ERROR "installed-binary: '${_endo} --version' printed nothing.")
+endif()
+
+if(ISOLINE_SHELL)
+    # endo interprets without a word where it cannot compile, so that a package which never compiles would
+    # pass every other test. Every platform that there is a package for compiles.
+    if(NOT _stdout MATCHES "Engine: Isoline [0-9a-f]+, compiled")
+        message(FATAL_ERROR "installed-binary: endo does not compile here:\n${_stdout}")
+    endif()
+
+    set(_program "${_prefix}/installed.endo")
+    file(WRITE "${_program}" "uses console\n\nprintln (6 * 7)\n")
+    execute_process(
+        COMMAND "${_endo}" --engine=isoline "${_program}"
+        RESULT_VARIABLE _result
+        OUTPUT_VARIABLE _output
+        ERROR_VARIABLE _stderr
+    )
+    if(NOT _result EQUAL 0 OR NOT _output MATCHES "^42\r?\n$")
+        message(FATAL_ERROR
+            "installed-binary: '${_endo} --engine=isoline' did not print 42 (${_result}).\n${_output}${_stderr}")
+    endif()
 endif()
 
 file(REMOVE_RECURSE "${_prefix}")

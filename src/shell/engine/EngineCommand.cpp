@@ -49,6 +49,7 @@
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
+#include <runtime/Session.hpp>
 #include <typedtree/Text.hpp>
 
 namespace endo::engine
@@ -130,7 +131,38 @@ namespace
                 [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }
 
+    /// The host of a session that runs no program.
+    class SilentHost final: public runtime::Host
+    {
+      public:
+        [[nodiscard]] platform::WriteResult write(runtime::Stream /*stream*/,
+                                                  std::string_view /*text*/) noexcept override
+        {
+            return platform::WriteResult::Complete;
+        }
+
+        [[nodiscard]] platform::WriteResult flush() noexcept override
+        {
+            return platform::WriteResult::Complete;
+        }
+
+        [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+    };
 } // namespace
+
+std::string describeEngine()
+{
+    auto host = SilentHost {};
+    auto const session = runtime::Session::create(runtime::SessionOptions {}, host);
+    auto const how = [&] -> std::string {
+        if (!session)
+            return std::format("unavailable: {}", session.error());
+        if (session->engine() == runtime::EngineKind::Compiled)
+            return "compiled";
+        return std::format("interpreted: {}", session->interpretedBecause());
+    }();
+    return std::format("Engine: Isoline {}, {}", ENDO_ISOLINE_COMMIT, how);
+}
 
 int runFile(TTY& tty, std::string_view path, std::span<char const* const> arguments)
 {
