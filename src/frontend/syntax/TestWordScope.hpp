@@ -40,17 +40,26 @@ class TestWordScope final: public WordScope
   private:
     void define(std::string_view definition)
     {
-        constexpr auto Openings = std::to_array<std::string_view>({ "let mut ", "let ", "type ", "import " });
-        auto const* const opening = findRowIf(
-            Openings, [&](std::string_view candidate) { return definition.starts_with(candidate); });
+        /// How a definition starts, and what tells the kind of its name from the text behind that.
+        struct Opening
+        {
+            std::string_view text;
+            WordKind (*kindOf)(std::string_view definition);
+        };
+
+        constexpr auto Openings = std::to_array<Opening>({
+            { .text = "let mut ", .kindOf = kindOf },
+            { .text = "let ", .kindOf = kindOf },
+            { .text = "type ", .kindOf = typeKindOf },
+            { .text = "import ", .kindOf = [](std::string_view) { return WordKind::Module; } },
+        });
+        auto const* const opening =
+            findRowIf(Openings, [&](Opening const& row) { return definition.starts_with(row.text); });
         if (opening == nullptr)
             return;
-        definition.remove_prefix(opening->size());
+        definition.remove_prefix(opening->text.size());
         auto const name = definition.substr(0, definition.find(' '));
-        definition.remove_prefix(name.size());
-        _names[std::string { name }] = *opening == "type "     ? typeKindOf(definition)
-                                       : *opening == "import " ? WordKind::Module
-                                                               : kindOf(definition);
+        _names[std::string { name }] = opening->kindOf(definition.substr(name.size()));
     }
 
     /// @param definition The definition of a type behind its name.

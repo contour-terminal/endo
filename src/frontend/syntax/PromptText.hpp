@@ -91,4 +91,9 @@ template <typename Predicate>
 /// @return The length of the number that a text starts with, with its unit; 0 if it starts with none.
 [[nodiscard]] std::size_t numberLength(std::string_view text);
 
+/// @return Whether an operand of a command is exactly one text. `$NAME` can be none, and `$(…)`, a
+/// pattern
+///         or `...list` several.
+[[nodiscard]] bool isOneText(std::string_view operand);
+
 } // namespace endo::frontend::syntax

@@ -20,7 +20,7 @@ enum class StartKind : uint8_t
     Value,          ///< An expression.
     UnitCall,       ///< A function `unit -> T`, which is called although nothing says so.
     VariadicCall,   ///< A function with `...rest`, whose arguments are words.
-    StructuredList, ///< `ls` or `ps` in front of a `|>`: the function that gives a list.
+    StructuredList, ///< `ls` or `ps` alone or in front of a `|>`: the function that gives a list.
     Assignment,     ///< `name <- value`.
     Variables,      ///< `NAME=value`, usually with a command behind it.
     Export,         ///< `export`.

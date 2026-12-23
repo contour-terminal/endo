@@ -51,7 +51,7 @@ New tests carry the tag that the task names. Every new `.cpp` goes into `src/fro
 - `&&` and `||` have the same rank and go from left to right, as in shells. A part that is skipped leaves the state for the next `&&` or `||` as it was.
 - A line break divides like `;`: the next part runs also after a failure, as in a shell. A line that begins with `|`, `|>`, `&&` or `||` continues the part above it. A line that begins further right continues only a construct of row 4 or 5 in D2, such as `let f x =` or `if x then`, and so do `else`, `elif` and `with`. An indented line below a command or a value is a part of its own: `echo one` and an indented `echo two` are two commands, as in a shell.
 - `cmd & cmd2` starts the first in the background and goes on **(call: as in every shell)**. `a && b &` is an error (agreed).
-- **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. **(call: both habits work, and the text decides, not the types)**
+- **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. `ls` and `ps` of row 12a in D2 count as commands there. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. **(call: both habits work, and the text decides, not the types)**
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. **(call: a value whose truth would have to be guessed is a trap)**
 - With `endo -c` everything is the same: `endo -c '42'` shows 42, as today. `args` has the arguments behind the text. The exit code is that of the last part that ran, or of `exit`.
 - The words `true` and `false` alone as a part are the commands of every shell: they show nothing and end with 0 and 1. **(call)**
@@ -77,6 +77,9 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with names of values in scope, or one and a number: an error that shows `a / b` and `./a/b` **(call)** |
 | 11 | a name of the user that is in scope | see below |
 | 12 | `ls` or `ps`, if a `\|>` follows in the part before any `\|` | the list of the function: `ls \|> …` is `(ls ".")? \|> …`, `ls src \|> …` is `(ls "src")? \|> …`, `ps \|> …` is `ps () \|> …`. An option such as `-a` is an error there **(call: as today)** |
+| 12a | `ls` alone or with one folder, or `ps` alone, without a redirect, `\|` or `&` behind it | the value of the function: `ls` is `ls "."`, `ls src` is `ls "src"`, `ps` is `ps ()`. It is shown as a table, with hidden files, and an `Error` is a failed part. In front of `&&` and `\|\|` it counts as a command: it is shown, and its failure decides |
+| 12b | `ls` with a word that begins with `-`, or `ps` with any argument | the program of the system, also in front of `\|`: `ls -la`, `ps aux`. Where there is none, as on Windows, a message says so, and that `ls` without options is built in |
+| 12c | any other `ls` or `ps`: with `\|`, a redirect, `&`, several operands, a pattern, `...list`, or `$NAME` or `$(…)` as a whole word, which can be none or several | the built-in command, one name for each line |
 | 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program **(call: today's documents use it everywhere)** |
 | 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` **(call: `sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter)**. If there is a function of this name, and the first argument is a list such as `[1; 2]` or the name of a list of the user, an error shows `(sort xs)`. `sort [ab].txt` has a pattern |
 | 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …` |
@@ -613,7 +616,8 @@ and in `BuiltinCommands.hpp`: `inline constexpr auto ProgramsNamedLikeFunctions 
   | `env "HOME"`, `(sort xs)`, `println "a"`, `5MB`, `"a"`, `"a" \|> length`, `-5`, `x`, `x + 1`, `x+1`, `x-1`, `x.length`, `greet "a"`, `git "a"` | `Value` |
   | `now2`, `now2 \|> println` | `UnitCall` |
   | `ll -a src/*.cpp`, `ll` | `VariadicCall` |
-  | `ls \|> length`, `ls src \|> length`, `ps \|> length` | `StructuredList` |
+  | `ls \|> length`, `ls src \|> length`, `ps \|> length`, `ls`, `ls src`, `ps` | `StructuredList` |
+  | `ls -la`, `ls *.cpp`, `ls \| wc -l`, `ls > files.txt`, `ps aux` | `Command` |
   | `ls \| cat \|> length` | `Command` |
   | `x <- 3`, `foo <- 3` | `Assignment` |
   | `A=1 make`, `A=1` | `Variables` |
@@ -674,7 +678,7 @@ struct ParsedLine
   - `sourceFrom("a; b", …)` of the second part is `"   b"`, and its range is the same after parsing again.
   - A command without `&` in a file is still the error it was.
 - [ ] **Step 2: Run `[line]`.** Expected: does not compile.
-- [ ] **Step 3: Implement.** `Parser` gets a constructor with `Dialect` and `WordScope const*`. In the dialect of the prompt, `parsePart()` calls `classifyStart()` on `restOfLine()`. `&&` and `||` at the top level of a part end it if `classifyStart()` of the text behind them says `Command`, `VariadicCall`, `Variables`, `Export`, `Exit` or `Truth`. `isIncomplete` is set if the first error is at `Token::EndOfInput`, or is an unclosed string or comment.
+- [ ] **Step 3: Implement.** `Parser` gets a constructor with `Dialect` and `WordScope const*`. In the dialect of the prompt, `parsePart()` calls `classifyStart()` on `restOfLine()`. `&&` and `||` at the top level of a part end it if `classifyStart()` of the text behind them says `Command`, `StructuredList`, `VariadicCall`, `Variables`, `Export`, `Exit` or `Truth`. `isIncomplete` is set if the first error is at `Token::EndOfInput`, or is an unclosed string or comment.
 - [ ] **Step 4: Run `[line]`, then all of `test-endo-frontend`.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(frontend): read a line of the prompt as a list of parts`.
 

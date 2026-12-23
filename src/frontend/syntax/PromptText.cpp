@@ -150,4 +150,20 @@ std::size_t numberLength(std::string_view text)
     return unit.empty() || findRow(UnitInfos, unit, &UnitInfo::name) != nullptr ? length : 0;
 }
 
+bool isOneText(std::string_view operand)
+{
+    if (startsWithString(operand) || operand.starts_with('('))
+        return true;
+    if (operand.starts_with("$(") || operand.starts_with("..."))
+        return false;
+    if (operand.starts_with('$'))
+    {
+        auto const end = operand.starts_with("${") ? operand.find('}') : simpleName(operand.substr(1)).size();
+        operand.remove_prefix(std::min(end, operand.size() - 1) + 1);
+        if (operand.empty())
+            return false;
+    }
+    return operand.find_first_of("*?[{") == std::string_view::npos;
+}
+
 } // namespace endo::frontend::syntax

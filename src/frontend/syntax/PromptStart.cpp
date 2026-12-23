@@ -415,6 +415,26 @@ namespace
                && withoutBlanks(behind).starts_with("|>");
     }
 
+    /// `ls`, `ls src` or `ps` alone. With an option they are the programs of the system; with a redirect, a
+    /// pipe or several operands `ls` gives one name for each line.
+    [[nodiscard]] bool isListAlone(Start const& start)
+    {
+        auto const* const row = findRow(ListCommands, start.word, &ListCommand::name);
+        auto const part = partOf(start.text);
+        if (row == nullptr || findOutside(part, [](auto rest) {
+                                  return std::string_view { "|<>&" }.contains(rest.front());
+                              }) < part.size())
+            return false;
+        auto const operand = withoutBlanks(part.substr(start.word.size()));
+        if (operand.empty())
+            return true;
+        auto const isSingle =
+            findOutside(operand, [](auto rest) { return Blanks.contains(rest.front()); }) == operand.size();
+        // Quotes do not change what an option is.
+        auto const isOption = operand.substr(startsWithString(operand) ? 1 : 0).starts_with('-');
+        return row->takesFolder && isSingle && !isOption && isOneText(operand);
+    }
+
     /// `ls -a |> …` or `ps aux |> …`
     [[nodiscard]] bool isListWithOptions(Start const& start)
     {
@@ -603,6 +623,7 @@ namespace
           .message = "'{}' takes no options in front of '|>'",
           .hint = listHint },
         rule(isStructuredList, StartKind::StructuredList),
+        rule(isListAlone, StartKind::StructuredList),
         rule(isFunctionOfText, StartKind::Value),
         { .matches = isCommandWithList,
           .kind = StartKind::Ambiguous,

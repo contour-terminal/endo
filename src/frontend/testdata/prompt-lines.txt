@@ -30,7 +30,9 @@
 #   - `let`, `match`, `try` and the other words that start a construct belong to Endo.
 #   - What reads as a value is one, such as `1+2` or `println "a"`. A shell looks for a program of that name.
 #     So a string that stands alone is a value, also if it is the path of a program.
-#   - `ls`, `ps`, `find` and other built-in commands are those of Endo. They can lack options.
+#   - `ls` with at most one folder and `ps` alone show a table: they are values. With an option, or `ps` with any
+#     argument, they are the programs of the system.
+#   - `find`, `sort` and other built-in commands are those of Endo. They can lack options.
 
 # --- Nothing to run ---
 
@@ -48,6 +50,39 @@
 # --- Files and folders ---
 
 > ls
+=> value
+
+> ls src
+=> value
+
+> ls "My Files"
+=> value
+
+> ls src test
+=> command
+
+> ls src -la
+=> command
+
+> ls | wc -l
+=> command
+
+> ls > files.txt
+=> command
+
+> ls 2> /dev/null
+=> command
+
+> ls &
+=> command
+
+> ls && echo done
+=> value ; command
+
+> cd src && ls
+=> command ; value
+
+> ls $(git rev-parse --show-toplevel)
 => command
 
 > ls -la
@@ -72,10 +107,10 @@
 => command
 
 > ls //server/share
-=> command
+=> value
 
 > ls ~/Downloads
-=> command
+=> value
 
 > cd
 => command
@@ -263,6 +298,18 @@
 => command
 
 > ps aux | grep '[n]ode'
+=> command
+
+> ps
+=> value
+
+> ps aux
+=> command
+
+> ps -ef | grep nginx | wc -l
+=> command
+
+> ps | grep zsh
 => command
 
 > history | grep ssh
@@ -817,9 +864,12 @@
 # --- Several parts, and jobs ---
 
 > cd /tmp; ls; cd -
-=> command ; command ; command
+=> command ; value ; command
 
 > ls;
+=> value
+
+> date;
 => command
 
 > cd project; build
@@ -869,6 +919,14 @@
 
 > sleep 1 & sleep 2 & wait
 => command ; command ; command
+
+> sleep 100 &
+>> sleep 200 &
+>> jobs
+=> command ; command ; command
+
+> timeout -s KILL 10 ./job.sh
+=> command
 
 > jobs
 => command
@@ -976,6 +1034,21 @@
 
 > unset FOO
 => command
+
+> source-env "C:\Program Files\Microsoft Visual Studio\VC\vcvarsall.bat" "x64"
+=> command
+
+> set-user-var MY_MODE production
+=> command
+
+> Shell.integration <- false
+=> statement
+
+> Prompt.preset <- Prompt.Preset.EndoSignature
+=> statement
+
+> (Shell.bind "ctrl+y" "yank")?
+=> value
 
 > source ~/.config/endo/init.endo
 => command
@@ -1121,6 +1194,15 @@ with: type P = { name: str; size: i64 }
 => value
 
 > ls | cat |> println
+=> command
+
+> ls -la  # one line for each file
+>> | (lines)
+>> |> filter (fun l -> contains ".rs" l)  # only these
+>> |> length
+=> command
+
+> docker ps | (lines) |> filter (contains "Up")
 => command
 
 > git branch --show-current |> println
