@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <cstddef>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -57,9 +60,10 @@ void Inferrer::declareImported(ModuleInterface const& module, TypeOrigin origin)
         auto const typeName = TypeName { .module = module.name, .name = name };
         auto parameters = TypeParameters {};
         for (auto const& [kind, valueType]: std::views::zip(type.parameters, type.parts->valueTypes))
-            parameters.push_back(kind == ParameterKind::Type ? std::nullopt
-                                 : valueType ? std::optional { _unifier.import(*valueType).type }
-                                             : std::optional { _unifier.any() });
+        {
+            auto const ofValues = valueType ? _unifier.import(*valueType).type : _unifier.any();
+            parameters.push_back(kind == ParameterKind::Value ? std::optional { ofValues } : std::nullopt);
+        }
         _declared.addName(typeName, std::move(parameters));
 
         auto const& definition = type.parts->definition;
