@@ -680,6 +680,8 @@ class Lowerer
                                 TypeId type,
                                 SourceRange range,
                                 std::vector<ExprId>& before);
+    /// @return A text as it is, and any other value as a text.
+    [[nodiscard]] ExprId toText(ExprId value, SourceRange range, Position position);
     [[nodiscard]] ExprId callBuiltin(std::string_view name,
                                      std::vector<TypeId> typeArguments,
                                      std::vector<ExprId> arguments,

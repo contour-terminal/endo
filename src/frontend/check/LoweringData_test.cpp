@@ -412,6 +412,43 @@ TEST_CASE("Lowering: a case pattern in a 'let' at the top level")
     });
 }
 
+TEST_CASE("Lowering: an exported value of any type is a text in the environment")
+{
+    auto const types = std::to_array<std::pair<std::string_view, std::string_view>>({
+        { "i8", "42" },
+        { "i16", "42" },
+        { "i32", "42" },
+        { "i64", "42" },
+        { "u8", "42" },
+        { "u16", "42" },
+        { "u32", "42" },
+        { "u64", "42" },
+        { "bigint", "42" },
+        { "f32", "1.5" },
+        { "f64", "1.5" },
+        { "bool", "true" },
+        { "Port", "Port 80" },
+    });
+    for (auto const& [type, value]: types)
+    {
+        CAPTURE(type);
+        auto const shape =
+            shapeOf(std::format("type Port = i64 where self > 0\nlet export X: {} = {}", type, value));
+        CAPTURE(shape);
+        CHECK(shape.contains(
+            R"((callDirect (builtin "Env.set") (typeArgs) (string "X") (callDirect (builtin "toText") )"));
+        CHECK(shape.contains(R"((typeArgs 0) (topLevel 0 (typeArgs))))"));
+        CHECK(shape.contains(R"((value 0 "X" (type 0))"));
+    }
+    checkSamples({
+        // A text is one already.
+        { .source = "let export X = \"a\"",
+          .parts = { R"((callDirect (builtin "Env.set") (typeArgs) (string "X") (topLevel 0 (typeArgs))))" } },
+        { .source = "let export X = 42\nlet y = X + 1",
+          .parts = { "(arith add (marks (0 overflow)) (topLevel 0 (typeArgs)) (int 1))" } },
+    });
+}
+
 TEST_CASE("Lowering: a sample without parts checks nothing")
 {
     CHECK_FALSE(missingParts({ { .source = "let x = 1", .parts = {} } }).empty());

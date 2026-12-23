@@ -198,11 +198,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Interpolation const& nod
         auto const isOnly = node.parts.size() == 1;
         auto const inner = isText(type) && isOnly ? position : Position::Inner;
         auto const value = lower(*part, inner);
-        parts.push_back(
-            isText(type)
-                ? value
-                : callBuiltin(
-                      "toText", { type }, { value }, text, part->range, isOnly ? position : Position::Inner));
+        parts.push_back(toText(value, part->range, isOnly ? position : Position::Inner));
     }
     if (parts.empty())
         return add(typedtree::StringExpr {}, text, expr.range);

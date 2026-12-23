@@ -365,6 +365,14 @@ ExprId Lowerer::expand(Application const& application,
     });
 }
 
+ExprId Lowerer::toText(ExprId value, SourceRange range, Position position)
+{
+    auto const type = _tree.expr(value).type;
+    if (isText(type))
+        return value;
+    return callBuiltin("toText", { type }, { value }, primitive(typedtree::Primitive::Str), range, position);
+}
+
 ExprId Lowerer::callBuiltin(std::string_view name,
                             std::vector<TypeId> typeArguments,
                             std::vector<ExprId> arguments,
