@@ -42,7 +42,9 @@ namespace
 
 ExprId Lowerer::lower(syntax::Expr const& expr, Position position)
 {
-    return std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
+    auto const result = std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
+    warnOfUnclosed(expr); // Now the tree knows all types in it.
+    return result;
 }
 
 std::vector<ExprId> Lowerer::lowerAll(std::span<syntax::ExprPtr const> exprs)
@@ -324,14 +326,20 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::If const& node, Position
 
 std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
                                             syntax::Expr const& subject,
+                                            ArmsOf whole,
                                             Position position)
 {
     auto result = std::vector<typedtree::Arm> {};
     for (auto const& arm: arms)
     {
+        auto const inMatch = &arm == &arms.front() ? ArmPlace::First : ArmPlace::Later;
+        auto const place = whole == ArmsOf::Try ? ArmPlace::Try : inMatch;
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto const body = closing(*arm.body, cleanupOf(*arm.pattern, subject), position);
+        auto end = endOf(arm, subject, place);
+        auto const body = closing(*arm.body, std::move(end.cleanup), position);
+        // Only what gets the value of the arm has something new; until then, it belongs to the names.
+        _body.givenOn.insert_range(end.givenOn);
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;
@@ -340,7 +348,7 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Match const& node, Position position)
 {
     auto const subject = lower(*node.subject);
-    auto arms = armsOf(node.arms, *node.subject, position);
+    auto arms = armsOf(node.arms, *node.subject, ArmsOf::Match, position);
     return add(typedtree::MatchExpr { std::move(arms) }, typeOf(expr), expr.range, { subject });
 }
 

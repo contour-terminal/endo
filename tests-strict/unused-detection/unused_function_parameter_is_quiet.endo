@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A parameter that nothing uses is no warning
+# expect: 1
+# mode: check
+
+uses console
+
+let f (x: i64) (y: i64) = x
+
+print (f 1 2)

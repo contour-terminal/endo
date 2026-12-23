@@ -152,8 +152,8 @@ bool HeldTypes::search(TypeId type)
     return false;
 }
 
-std::optional<std::string_view> HeldTypes::otherFieldHolding(TypeId type,
-                                                             std::set<std::string_view> const& named)
+std::vector<std::string_view> HeldTypes::otherFieldsHolding(TypeId type,
+                                                            std::set<std::string_view> const& named)
 {
     auto const own = _types[copy(_file.types, type, {})];
     auto const* const record = std::get_if<typedtree::NamedType>(&own);
@@ -162,15 +162,16 @@ std::optional<std::string_view> HeldTypes::otherFieldHolding(TypeId type,
     auto const* const fields =
         parts == _parts.end() ? nullptr : std::get_if<std::vector<TypePart>>(&parts->second->definition);
     if (fields == nullptr)
-        return std::nullopt;
+        return {};
+    auto found = std::vector<std::string_view> {};
     for (auto const& field: *fields)
     {
         if (named.contains(field.name) || !field.type)
             continue;
         if (auto const part = partOf(*field.type, *record); part && search(*part))
-            return field.name;
+            found.push_back(field.name);
     }
-    return std::nullopt;
+    return found;
 }
 
 TypeId HeldTypes::copy(typedtree::TypeTable const& types, TypeId id, Arguments const& arguments)

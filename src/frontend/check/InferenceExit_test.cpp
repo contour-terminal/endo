@@ -154,6 +154,8 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let f (x: i64) = (try x finally 1)", .expected = "expected unit, got i64" },
     { .source = "let f (x: i64) = x ?| 0", .expected = "'?|' needs an option or a result, got i64" },
     { .source = "let f x = x ?| 0", .expected = "the type of this is not known" },
+    { .source = "let xs = [1]\nlet x = xs |> head ?| 0", .expected = "-> write (xs |> head) ?| 0" },
+    { .source = "let x = [1] |> tail |> head ?| 0", .expected = "-> write (… |> head) ?| 0" },
     { .source = "let f (x: option<i64>) = x ?| \"a\"",
       .expected = "the branches have different types: i64 and str" },
     { .source = "let f (x: option<i64>): str = x ?| \"a\"", .expected = "expected str, got i64" },

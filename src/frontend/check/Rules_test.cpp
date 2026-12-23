@@ -346,7 +346,94 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "'r' holds a result",
       .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((_, n) as p) = pair 1",
       .kind = FileKind::Module },
-    // To take apart what has a name, or a part of it, loses nothing.
+    // To take apart what has a name, or a part of it, loses nothing if something else looks at the rest.
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet pair = (1, f 0)\nlet (a, _) = pair\nprintln a",
+      .message = "2:5 'pair' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet pair = (1, f 0)\nlet (a, _) = pair\nprintln "
+               "a\nignore pair" },
+    { .wrong = "type J = { id: i64; outcome: result<i64, str> }\nlet job = { id = 1; outcome = Ok 0 }\nlet "
+               "{ id; _ } = job\nprintln id",
+      .message = "2:5 'job' holds a result that is never looked at",
+      .right = "type J = { id: i64; outcome: result<i64, str> }\nlet job = { id = 1; outcome = Ok 0 }\nlet "
+               "{ id; _ } = job\nprintln (id, job.outcome)" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, f 2)\n    let (a, _) "
+               "= p\n    let (b, _) = p\n    (a, b)",
+      .message = "3:9 'p' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, f 2)\n    let (a, _) "
+               "= p\n    let (_, b) = p\n    (a, b)" },
+    // A part can be taken apart too.
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = ((f 1, 2), 3)\n    let (q, "
+               "_) = p\n    let (_, n) = q\n    n",
+      .message = "3:9 'p' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = ((f 1, 2), 3)\n    let (q, "
+               "_) = p\n    let (r, _) = q\n    r" },
+    // The arms of a `match` lose what none of them looks at.
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (match (1, f 0) with | (a, _) -> a)",
+      .message = "2:36 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (match (1, f 0) with | (0, _) -> 0 | (a, Ok "
+               "b) -> a + b | _ -> 1)" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | _ -> 2)",
+      .message = "2:27 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | Ok _ -> 1 | _ -> 2)" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | r -> 2)",
+      .message = "2:27 'r' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | r when r.isOk -> 1 | _ -> "
+               "2)" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (_, "
+          "0) | (_, 1) -> 1\n    | _ -> 2",
+      .message = "4:8 this result is not used",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, f x) with\n    | _ "
+          "when x > 5 -> 0\n    | (_, Ok n) -> n\n    | (Ok n, _) -> n\n    | _ -> 2" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, 2)\n    match p with\n  "
+          "  | (_, n) -> n",
+      .message = "3:9 'p' holds a result that is never looked at",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, 2)\n    match p with\n  "
+          "  | (Ok m, n) -> m + n\n    | (_, n) -> n" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let r = f 1\n    match r with | _ -> 1",
+      .message = "3:9 'r' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g (r: result<i64, str>) =\n    match map f [1] "
+               "with\n    | first :: _ -> first\n    | _ -> r" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (r, "
+          "0) | (r, 1) -> 1\n    | _ -> 2",
+      .message = "4:8 'r' holds a result that is never looked at",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (r, "
+          "0) | (r, 1) -> r\n    | _ -> Ok 2" },
+    // A name in the value of a `match` keeps its result.
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (o: option<i64>) =\n    match (o, f 1) with\n    "
+          "| (Some a, _) -> a\n    | (None, _) -> 0",
+      .message = "4:16 this result is not used",
+      .right =
+          "let g (o: option<i64>) (r: result<i64, str>): i64 =\n    match (o, r) with\n    | (Some a, _) "
+          "-> a\n    | (None, _) -> r ?| 0" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (o: option<i64>) =\n    let r = f 1\n    match "
+          "(o, r) with\n    | (Some a, _) -> a\n    | (None, _) -> 0",
+      .message = "3:9 'r' holds a result that is never looked at",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (o: option<i64>) =\n    let r = f 1\n    match "
+          "(o, r) with\n    | (Some a, _) -> a\n    | (None, _) -> r ?| 0" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let r = f 1\n    let s = f 2\n    "
+               "match ((r, 1), s) with\n    | ((Ok n, _), _) -> n\n    | _ -> 0",
+      .message = "4:9 's' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let r = f 1\n    let s = f 2\n    "
+               "match ((r, 1), s) with\n    | ((Ok n, _), _) -> n\n    | (_, Ok n) -> n\n    | _ -> 0" },
+    // To read a part of what is built in the same place
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (f 7, 1).1",
+      .message = "2:10 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (f 7, 1).0" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln ({ id = 1; outcome = f 7 }).id\ntype J = { "
+               "id: i64; outcome: result<i64, str> }",
+      .message = "2:30 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln ({ id = 1; outcome = f 7 }).outcome\ntype J "
+               "= { id: i64; outcome: result<i64, str> }" },
     { .wrong = "type S = { count: i64; last: result<i64, str> }\ntype O = { inner: S; n: i64 }\nlet mk (x: "
                "i64): S = { count = x; last = Ok x }\nlet f (s: S) =\n    let { count; _ } = mk 1\n    count",
       .message = "5:9 '_' drops the field 'last'",
@@ -400,7 +487,12 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "module M =\n    let P with\n        get (): (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) "
                "= M.P\nprintln n",
       .message = "4:6 this result is not used",
-      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln n" },
+      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln (n, "
+               "fst M.p)" },
+    { .wrong = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln n",
+      .message = "2:9 'p' holds a result that is never looked at",
+      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nlet r = "
+               "M.p.0\nprintln (n, r)" },
     // A type that is made of ever larger ones
     { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<FileHandle>) =\n    "
                "let u = t\n    1",
@@ -510,6 +602,86 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "let f () = File.open \"a\" \"r\"\nlet fd = f ()",
       .message = "2:5 this value holds one that must be closed",
       .right = "type FileHandle = { a: i64 }\nlet fd = { a = 1 }" },
+    // What a block gives after it closed it
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok file",
+      .message =
+          "3:8 'file' is closed at the end of this block -> write 'let manual', and close it in the caller",
+      .right = "let f () =\n    let manual file = (File.open \"a\" \"r\")?\n    Ok file" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    file",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    File.readLine file" },
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok (1, [file])",
+      .message = "3:13 'file' is closed",
+      .right = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok (1, [File.readLine file])" },
+    { .wrong = "type H = { h: FileHandle }\nlet f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok "
+               "{ h = file }",
+      .message = "4:14 'file' is closed",
+      .right = "type H = { h: result<option<str>, str> }\nlet f () =\n    let use file = (File.open \"a\" "
+               "\"r\")?\n    Ok { h = File.readLine file }" },
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    file |> Ok",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    file |> File.readLine |> Ok" },
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    (if 1 > 2 then Error \"x\" else "
+               "Ok (file))",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    (if 1 > 2 then Error \"x\" else "
+               "Ok (File.readLine file))" },
+    { .wrong = "let f (o: option<FileHandle>) (g: FileHandle) =\n    let use file = g\n    match o with\n    "
+               "| Some h -> h\n    | None ->\n        println 1\n        file",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (o: option<FileHandle>) (g: FileHandle) =\n    let use file = g\n    match o with\n    "
+               "| Some h -> h\n    | None ->\n        println (File.readLine file).isOk\n        g" },
+    { .wrong = "let f (g: FileHandle) =\n    let h = 1\n    println h\n    ignore (File.readLine (let use "
+               "file = g in file))",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    ignore (let use file = g in File.readLine file)" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let n = 1\n    (let k = n in (file, k))",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    (let file = 1 in file)" },
+    { .wrong = "let f (g: FileHandle) (o: option<FileHandle>) =\n    let use file = g\n    o ?| file",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    let read = fun (file: FileHandle) -> "
+               "file\n    (File.readLine file, 1)" },
+    { .wrong = "let f (g: FileHandle): result<i64, FileHandle> =\n    let use file = g\n    let n = (if 1 > "
+               "2 then Ok 1 else Error file)?\n    Ok n",
+      .message = "3:44 'file' is closed",
+      .right = "let f (g: FileHandle): result<i64, str> =\n    let use file = g\n    let r = (try (if 1 > 2 "
+               "then Ok 1 else Error file)? with | Error _ -> 1)\n    Ok r" },
+    // What a block gives out runs only after it closed the file
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    Ok (seq { yield (File.readLine file) })",
+      .message = "3:36 'file' is closed at the end of this block, and this runs later -> read what is needed "
+                 "into a list first, or write 'let manual' and give 'file' out too",
+      .right =
+          "let f (g: FileHandle) =\n    let use file = g\n    Ok [for i in 1..2 -> File.readLine file]" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    fun () -> File.readLine file",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    (fun () -> File.readLine file) ()" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    lazy (File.readLine file)",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    force (lazy (File.readLine file))" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    fun () -> file",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let manual file = g\n    (file, fun () -> File.readLine file)" },
+    { .wrong = "type R = { read: i64; more: unit -> list<FileHandle> }\nlet f (g: FileHandle) =\n    let use "
+               "file = g\n    Some { read = 1; more = fun () -> [file] }",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (path: str) =\n    seq { for i in 1..2 do yield (let use file = (File.open path \"r\") "
+               "?| unreachable in File.readLine file) }" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let all = seq { yield (File.readLine "
+               "file) }\n    Ok all",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right =
+          "let f (g: FileHandle) =\n    let use file = g\n    let all = [File.readLine file]\n    Ok all" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let read = fun () -> File.readLine file\n "
+               "   Some (read, 1)",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    let read = fun () -> File.readLine file\n "
+               "   Some (read (), 1)" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let read (n: i64) = (File.readLine file, "
+               "n)\n    read",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    let read (n: i64) = (File.readLine file, "
+               "n)\n    read 1" },
     // One mistake, one error
     { .wrong = "let rec f () =\n    seq {\n        let use fd = open1 ()\n        yield 1\n        yield 2\n"
                "        if true then yield 3\n    }\nand open1 (): FileHandle = unreachable",
@@ -694,6 +866,14 @@ TEST_CASE("Rules: a value and a property of another module are taken apart")
     CHECK(checked("import Lib\nopen Lib\nlet (_, n) = pair\nprintln n", FileKind::Script, imported).empty());
     CHECK(checked("import Lib\nlet (_, n) = Lib.Next\nprintln n", FileKind::Script, imported)
               .contains("2:6 this result is not used"));
+}
+
+TEST_CASE("Rules: a 'match' whose arms cannot be read loses nothing")
+{
+    auto const found =
+        checked("let f (n: i64): result<i64, str> = Ok n\nlet r = f 1\nmatch r with\nmatch f 2 with\n");
+    CHECK(!found.empty());
+    CHECK(!found.contains("result"));
 }
 
 TEST_CASE("Rules: an error of inference causes no others")

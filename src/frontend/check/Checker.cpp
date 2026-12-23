@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <ranges>
 #include <string_view>
@@ -216,6 +217,12 @@ TypedFile Checker::runSteps(syntax::File file,
         diagnostics = Diagnostics { name };
         diagnostics.error(*place, "this is not valid UTF-8", "save the file as UTF-8");
     }
+    // A mistake can be the reason why nothing uses a name.
+    if (!diagnostics.hasErrors())
+        for (auto const& unused: typed.resolved.unused)
+            diagnostics.warning(unused.range,
+                                std::format("'{}' is never used", unused.name),
+                                "remove it, or let its name begin with '_'");
     return typed;
 }
 

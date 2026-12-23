@@ -1,1 +1,3 @@
 repl_mode_no_error: prompt
+underscore_prefix_no_suppress: no error any more; see underscore_prefix_is_quiet
+unused_function_parameter_error: no error any more; see unused_function_parameter_is_quiet

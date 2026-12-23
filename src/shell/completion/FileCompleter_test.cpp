@@ -75,6 +75,7 @@ TEST_CASE("FileCompleter.relative_prefix_stays_relative")
     CHECK(results[0].text == "sub/item.txt"); // Relative, not an absolute path.
 }
 
+#if defined(_WIN32)
 TEST_CASE("FileCompleter.absolute_directory_corrects_case")
 {
     // On case-insensitive filesystems, completing an absolute directory typed in the
@@ -131,3 +132,4 @@ TEST_CASE("FileCompleter.partial_prefix_corrects_case")
     CHECK(results[0].displayText == "lastrada-tools/");
     CHECK(results[0].text.ends_with("/lastrada-tools/"));
 }
+#endif

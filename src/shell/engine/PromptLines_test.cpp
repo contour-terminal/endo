@@ -279,7 +279,7 @@ TEST_CASE("PromptLines.parts")
     // A failed check is shown at its place, which can be in an earlier line.
     std::ignore = messages.take();
     CHECK(fixture.run({ { treeFile("prompt-commands-that-fail/check") } }).end == PartEnd::Failed);
-    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:check'" });
+    CHECK(messages.take() == Texts { "check failed: division by zero in 'text of session:check'" });
 }
 
 TEST_CASE("PromptLines.the_end")
@@ -494,11 +494,11 @@ TEST_CASE("PromptLines.failures_while_closing")
     auto part = FakePart { sessionTree(config) };
     part.layer = Layer { 1 };
     CHECK(fixture.run({ part }).exitCode == 2);
-    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:config'" });
+    CHECK(messages.take() == Texts { "check failed: division by zero in 'text of session:config'" });
     CHECK(fixture.run({ { leavingOpen("line", BrokenClosing) } }).exitCode == 0);
     CHECK(messages.take().empty());
     lines.leaveAll();
-    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:line'" });
+    CHECK(messages.take() == Texts { "check failed: division by zero in 'text of session:line'" });
 }
 
 TEST_CASE("PromptLines.read_and_run")
