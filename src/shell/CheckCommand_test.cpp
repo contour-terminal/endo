@@ -184,7 +184,7 @@ TEST_CASE("CheckCommand: files that cannot be read")
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo", WithTypeError);
     files.addDirectory("/empty");
-    auto const path = GENERATE("/p/missing.endo", "/empty");
+    auto const* const path = GENERATE("/p/missing.endo", "/empty");
     auto const outcome = run(files, { "/p/a.endo", path });
     CHECK(outcome.err.starts_with("error: "));
     CHECK(outcome.err.ends_with("\n  --> " + std::string { path } + "\n"));
@@ -319,7 +319,7 @@ TEST_CASE("CheckCommand: the order of the folders with modules")
 {
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo", "import Util\nprintln Util.name\n");
-    auto const faulty = "let name: str = 1\n";
+    auto const* const faulty = "let name: str = 1\n";
     auto const settings = CheckSettings { .modulePaths = { "/user" } };
     for (auto const* const folder: { "/user", "/lib", "/p" })
     {
