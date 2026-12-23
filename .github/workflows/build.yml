@@ -85,7 +85,7 @@ jobs:
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+      run: cmake --preset clang-release -DENDO_STATIC_CXX_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     # ── Build & Test ──
 
@@ -113,6 +113,13 @@ jobs:
       if: runner.os == 'macOS'
       working-directory: ${{ matrix.build_dir }}
       run: cpack -G DragNDrop
+
+    # A library from Homebrew would make the package run only where the same one is installed.
+    - name: Check what the executable needs
+      if: runner.os == 'macOS'
+      run: |
+        otool -L ${{ matrix.build_dir }}/src/shell/endo
+        ! otool -L ${{ matrix.build_dir }}/src/shell/endo | grep -E '^\s+(/opt/homebrew|/usr/local|@rpath)/'
 
     - name: Upload DMG installer
       if: runner.os == 'macOS'

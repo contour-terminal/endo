@@ -142,7 +142,7 @@ jobs:
         uses: ssrobins/install-cmake@v1
 
       - name: Configure
-        run: cmake --preset clang-release
+        run: cmake --preset clang-release -DENDO_STATIC_CXX_RUNTIME=ON
 
       - name: Build
         run: cmake --build --preset clang-release
@@ -151,6 +151,12 @@ jobs:
         working-directory: build/clang-release
         run: ctest --output-on-failure
         timeout-minutes: 5
+
+      # A library from Homebrew would make the package run only where the same one is installed.
+      - name: Check what the executable needs
+        run: |
+          otool -L build/clang-release/src/shell/endo
+          ! otool -L build/clang-release/src/shell/endo | grep -E '^\s+(/opt/homebrew|/usr/local|@rpath)/'
 
       - name: Build DMG installer
         working-directory: build/clang-release
