@@ -313,10 +313,41 @@ TEST_CASE("A comma behind a command in brackets is an error", "[frontend][parser
     CHECK(outcome("(& a b,c)") == "(command (run a b,c))");
 }
 
+TEST_CASE("The hint for a word in front of a backslash at the end of a line", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "& a $B\\", 1, 5, "for the environment (passed as one argument); leave the '\\' out, and indent" },
+        { "& a x$B\\",
+          1,
+          6,
+          "x{env \"B\" ?| \"default\"}\" for the environment; leave the '\\' out, and indent" },
+        { "& $B\\", 1, 3, "\" for the environment; leave the '\\' out, and indent" },
+        { "& a $(b)\\", 1, 5, "write ((& b)?) (passed as one argument); leave the '\\' out, and indent" },
+        { "& a `b`\\", 1, 5, "write ((& b)?) (passed as one argument); leave the '\\' out, and indent" },
+        { "& a it's\\", 1, 7, "write \"it's\"; leave the '\\' out, and indent" },
+    })));
+}
+
+TEST_CASE("A comma behind a command in brackets is no part of a hint", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "(& a $B, 1)", 1, 6, "write (B) for a value of this file, or (env \"B\" ?| \"default\") for" },
+        { "[& a $B, 1]", 1, 6, "write (B) for a value of this file, or (env \"B\" ?| \"default\") for" },
+        { "[& a $B,]", 1, 6, "write (B) for a value of this file" },
+        { "(& a x$B, 1)", 1, 7, "write $\"x{B}\" for a value" },
+        { "(& a $(b), 1)", 1, 6, "write ((& b)?) (passed as one argument)" },
+        { "(& a it's, 1)", 1, 8, "write \"it's\"" },
+        { "(& a $B,c)", 1, 6, "write $\"{B},c\" for a value" },
+        { "& a $B, c", 1, 5, "write $\"{B},\" for a value" },
+    })));
+}
+
 TEST_CASE("The name of a program matches no files", "[frontend][parser][command]")
 {
     checkMistake(GENERATE(values<Mistake>({
         { "& date?", 1, 3, "(& date)?" },
+        { "& ,?", 1, 3, "write the name without patterns" },
+        { "& !?", 1, 3, "write the name without patterns" },
         { "& a | b?", 1, 7, "'b?' cannot be the name of a program" },
         { "& *", 1, 3, "'*' cannot be the name of a program" },
         { "& x{a,b} c", 1, 3, "cannot be the name of a program" },
@@ -451,6 +482,11 @@ constexpr auto QuotePart = std::string_view {
     "works on every system"
 };
 
+constexpr auto OneByOne = std::string_view {
+    "write the arguments one by one, those with special characters in single quotes; no part of '{a,b}' and "
+    "'[a-z]' can have quotes or a '\\'"
+};
+
 } // namespace
 
 TEST_CASE("Only the part of a word that needs quotes gets them", "[frontend][parser][command]")
@@ -487,6 +523,11 @@ TEST_CASE("Only the part of a word that needs quotes gets them", "[frontend][par
         { "[& rm a\\ b]", "\"a b\"" },
         { "& a --x=~\\ b", "\"--x=~ b\"" },
         { "& a b\\ \"\\$c \\\"d\"", "'b $c \"d'" },
+        { "& a {b\\ c}", "\"{b c}\"" },
+        { "& a {b\\,c}*", "\"{b,c}\"*" },
+        { "& a {b\\}c}", "\"{b}c}\"" },
+        { "(& a b\\ c, 1)", "\"b c\"" },
+        { "[& a b\\ c, 1]", "\"b c\"" },
     }));
     if (!source.contains("--x=~"))
         checkAdvice({ .source = source, .hint = "write " + word });
@@ -514,7 +555,13 @@ TEST_CASE("The general hint for a backslash never quotes what has a meaning", "[
         { "& rm ~\\x", QuotePart },
         { "& rm a\\n*", QuotePart },
         { "& rm a\\n$B", QuotePart },
-        { "& rm {a\\ b,c}", QuotePart },
+        { "& rm {a\\ b,c}", OneByOne },
+        { "& rm x{a,b\\,c}y", OneByOne },
+        { "& rm {1..\\3}", OneByOne },
+        { "& rm [a\\ ]*", OneByOne },
+        { "& rm []\\~]*", OneByOne },
+        { "& rm {a\\nb}*", QuotePart },
+        { "& rm {a\\ b,c", QuotePart },
         { "& rm a\\n b*",
           "put the whole argument in single quotes, as in 'my file'; in a path, '/' works on every system" },
         { "& rm a\\~\\n",

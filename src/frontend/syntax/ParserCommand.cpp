@@ -336,10 +336,14 @@ void Parser::checkProgramParts(CommandArgument const& program)
     }
     auto const isResult = last.kind == WordPartKind::Glob && last.text == "?" && program.parts.size() == 2
                           && program.parts.front().kind == WordPartKind::Text;
+    auto const result =
+        isResult ? std::format("(& {})?", shownCode(program.parts.front().text)) : std::string {};
+    // A `,` or `!` is no program there.
+    auto const isCommand = isResult && isCode(result);
     fail(program.range,
          std::format("'{}' cannot be the name of a program", name),
-         isResult ? std::format("to get what it prints, write (& {})?", shownCode(program.parts.front().text))
-                  : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
+         isCommand ? std::format("to get what it prints, write {}", result)
+                   : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
 }
 
 /// Fails if a word ends with a comma that probably separates the command from what stands behind it.

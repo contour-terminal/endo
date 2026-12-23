@@ -157,6 +157,7 @@ add_library(endo-frontend STATIC
     syntax/StringEscape.hpp
     syntax/Syntax.hpp
     syntax/Table.hpp
+    syntax/TextFunctions.hpp
     syntax/TokenCursor.hpp
     syntax/TokenCursor.cpp
 )

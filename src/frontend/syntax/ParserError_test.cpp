@@ -141,6 +141,73 @@ TEST_CASE("A backslash in a string starts an escape", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("The hint for an escape of other languages shows the character", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { R"("don\'t")", 1, 5, R"('\'' is no escape)", "write ' without a backslash" },
+        { R"($"\'{x}")", 1, 3, R"('\'' is no escape)", "write ' without a backslash" },
+        { R"("\e[0m")", 1, 2, "", R"(write \u{1b} for this character, or \\e for a backslash)" },
+        { R"("\033[0m")", 1, 2, "", R"(write \u{1b} for this character, or \\0 for a backslash)" },
+        { R"("\x1b{x")", 1, 2, "", R"(write \u{1b} for this character, or \\x for a backslash)" },
+        { R"("\0")", 1, 2, "", R"(write \u{0} for this character)" },
+        { R"("\08")", 1, 2, "", R"(write \u{0} for this character)" },
+        { R"("\x41")", 1, 2, "", "write A for this character" },
+        { R"("\x4g")", 1, 2, "", R"(write \u{4} for this character)" },
+        { R"("\x0a")", 1, 2, "", R"(write \n for this character)" },
+        { R"("\x20")", 1, 2, "", R"(write \u{20} for this character)" },
+        { R"($"\x7b")", 1, 3, "", "write {{ for this character" },
+        { R"("\a\b")", 1, 2, "", R"(write \u{7} for this character)" },
+        { R"("\bword\b")", 1, 2, "", R"(write \u{8} for this character, or \\b for a backslash)" },
+        // Some languages mean a byte, others a character.
+        { R"("\xe9")", 1, 2, "", R"(write \\x for a backslash)" },
+        { R"("\xgg")", 1, 2, "", R"(write \\x for a backslash)" },
+        { R"("\x")", 1, 2, "", R"(write \\x for a backslash)" },
+        { R"("C:\dir\x41")", 1, 4, "", R"(write C:\\dir\\x41 for this path)" },
+    })));
+}
+
+TEST_CASE("An address without quotes gets them in the hint", "[frontend][parser]")
+{
+    constexpr auto Found = std::string_view { "but found ':'" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "fetch https://x.org", 1, 12, Found, R"(write fetch "https://x.org")" },
+        { "let x = fetch https://x.org/a?b=1&c=2", 1, 20, Found, R"(write fetch "https://x.org/a?b=1&c=2")" },
+        { "(fetch https://x.org)", 1, 13, Found, R"(write fetch "https://x.org")" },
+        { "(fetch https://x.org, 1)", 1, 13, Found, R"(write fetch "https://x.org")" },
+        { "[fetch https://x.org; y]", 1, 13, Found, R"(write fetch "https://x.org")" },
+        { "let x = https://x.org", 1, 14, Found, R"(write "https://x.org")" },
+        { "if a then https://x.org", 1, 16, Found, R"(write "https://x.org")" },
+        { "File.exists file://x", 1, 17, Found, R"(write "file://x")" },
+        { "curl https://x.org",
+          1,
+          11,
+          Found,
+          R"(write curl "https://x.org"; a program needs a '&' in front of its name)" },
+        { "fetch https://x.org/$y", 1, 12, Found, R"(write fetch $"https://x.org/)" },
+        { "fetch https://x.org/(y)", 1, 12, Found, R"(write fetch "…")" },
+        { "print a:b", 1, 8, Found, "" },
+    })));
+    auto const result = parsed(std::format("fetch https://{}", std::string(100, 'x')));
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint == R"(write fetch "…")");
+    CHECK(parsed("print a:b").diagnostics.front().hint.empty());
+}
+
+TEST_CASE("A path behind a function of the library needs quotes", "[frontend][parser]")
+{
+    constexpr auto Quotes = std::string_view { "is a function, and a text behind it needs quotes" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "println ./a", 1, 1, Quotes, R"(write println "./a")" },
+        { "println /etc/passwd", 1, 1, Quotes, R"(write println "/etc/passwd")" },
+        { "print *.txt", 1, 1, Quotes, R"(write print "*.txt")" },
+        { "println ~/x", 1, 1, Quotes, R"(write println $"{env "HOME" ?| "default"}/x")" },
+        { "let f () =\n    fetch ../x", 2, 5, Quotes, R"(write fetch "../x")" },
+        { "ls ./a", 1, 1, "commands in files start with '&'", "" },
+        { "fetch --long", 1, 1, "commands in files start with '&'", "" },
+        { "cat ./a", 1, 1, "commands in files start with '&'", "" },
+    })));
+}
+
 TEST_CASE("The hint for a path of Windows shows all of it", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
@@ -219,6 +286,8 @@ TEST_CASE("Hints escape what cannot be seen", "[frontend][parser]")
         { R"("\u{7}\u{1b}\n$b")", 1, 15, R"(use $"\u{7}\u{1b}\n{b}")", "" },
         { R"("\u{0}\u{7f}\u{9f}\u{a0}$b")", 1, 25, "use $\"\\u{0}\\u{7f}\\u{9f}\u00A0{b}\"", "" },
         { R"("\u{202e}{$b")", 1, 11, R"(use $"\u{202e}{{{b}")", "" },
+        { R"("\u{200b}$b")", 1, 10, R"(use $"\u{200b}{b}")", "" },
+        { R"("\u{feff}\u{2060}$b")", 1, 18, R"(use $"\u{feff}\u{2060}{b}")", "" },
         { "& a $'\x07'", 1, 5, "", R"("\u{7}")" },
     })));
 }
