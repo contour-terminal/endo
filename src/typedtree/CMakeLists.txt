@@ -35,6 +35,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-typedtree
         test_main.cpp
         TestTree.hpp
+        Tables_test.cpp
         Types_test.cpp
         Validator_test.cpp
         ValidatorDeclarations_test.cpp
