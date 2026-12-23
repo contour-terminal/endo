@@ -158,7 +158,9 @@ std::optional<std::string> textOfDollarString(std::string_view source)
 
 std::string variableExpression(std::string_view name, VariableOrigin origin)
 {
-    return origin == VariableOrigin::File ? std::string { name } : std::format(R"(env "{}" ?| "")", name);
+    // Not `?| ""`: with DIR not set, `rm -rf $DIR/x` would delete `/x`.
+    return origin == VariableOrigin::File ? std::string { name }
+                                          : std::format(R"(env "{}" ?| "default")", name);
 }
 
 std::optional<std::string> interpolationOf(std::string_view word, ShellWordRole role, VariableOrigin origin)

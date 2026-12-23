@@ -30,7 +30,7 @@ namespace endo::frontend::syntax
 enum class VariableOrigin : uint8_t
 {
     File,        ///< It is a name in the file.
-    Environment, ///< It is a variable of the environment; as in a shell, a missing one is empty.
+    Environment, ///< It is a variable of the environment; a default replaces a missing one.
 };
 
 /// @param name The name of a variable.
