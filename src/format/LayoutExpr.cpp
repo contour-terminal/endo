@@ -75,6 +75,9 @@ namespace
             return std::holds_alternative<Lambda>(last.node) || std::holds_alternative<List>(last.node)
                    || std::holds_alternative<Record>(last.node);
         }
+        // A string can go over several lines itself.
+        if (std::holds_alternative<StringLit>(expr.node) || std::holds_alternative<Interpolation>(expr.node))
+            return true;
         return std::holds_alternative<List>(expr.node) || std::holds_alternative<Record>(expr.node)
                || std::holds_alternative<Update>(expr.node) || std::holds_alternative<Tuple>(expr.node)
                || std::holds_alternative<Lambda>(expr.node) || std::holds_alternative<Seq>(expr.node);
@@ -92,7 +95,7 @@ void Layouter::expression(Expr const& expr)
         // An `if` with an `else` that starts a line is always written on several.
         auto const* const conditional = std::get_if<If>(&expr.node);
         auto const isStatementIf = conditional != nullptr && conditional->otherwise && _out.atLineStart();
-        if (!isStatementIf && attempt(render))
+        if (!isStatementIf && mayBeFlat(expr.range) && attempt(render))
             return;
     }
     render();
@@ -112,6 +115,8 @@ void Layouter::indentedBody(Expr const& expr)
     _out.newline();
     _out.indent();
     lines(expr);
+    // A comment at the end of a block stays in it.
+    _out.commentsBelow(sourceBehind(endOffset(expr.range)), expr.range.column);
     _out.dedent();
 }
 
@@ -125,7 +130,9 @@ void Layouter::body(Expr const& expr)
         expression(expr);
         return;
     }
-    if (!needsOwnLine(expr) && attempt([&] {
+    // A comment below, indented as far as the body, keeps the body on lines of its own.
+    auto const isFollowed = _out.hasCommentBelow(endOffset(expr.range), expr.range.column);
+    if (!needsOwnLine(expr) && !isFollowed && mayBeFlat(expr.range) && attempt([&] {
             _out.write(" ");
             expression(expr);
         }))
@@ -184,8 +191,9 @@ void Layouter::layout(Block const& node, Expr const& expr)
     _out.indent();
     statements(node.statements, false);
     _out.newline();
+    _out.commentsBefore(endOffset(expr.range));
     _out.dedent();
-    _out.write("}");
+    _out.closer("}");
 }
 
 void Layouter::layout(NumberLit const& /*node*/, Expr const& expr)
@@ -252,13 +260,14 @@ void Layouter::layout(Paren const& node, Expr const& expr)
         expression(*node.inner);
     }
     _out.commentsBefore(endOffset(expr.range));
-    _out.write(")");
+    _out.closer(")");
 }
 
 void Layouter::elements(std::string_view open,
                         std::span<ExprPtr const> list,
                         std::string_view separator,
-                        std::string_view close)
+                        std::string_view close,
+                        std::size_t end)
 {
     _out.write(open);
     if (_out.isTrying())
@@ -285,8 +294,9 @@ void Layouter::elements(std::string_view open,
         _out.commentsBehind(sourceBehind(endOffset(list[index]->range)));
         _out.newline();
     }
+    _out.commentsBefore(end);
     _out.dedent();
-    _out.write(close);
+    _out.closer(close);
 }
 
 void Layouter::layout(Tuple const& node, Expr const& expr)
@@ -294,7 +304,7 @@ void Layouter::layout(Tuple const& node, Expr const& expr)
     // The parentheses are part of it, except for the subject of a `match`.
     if (startsWith(expr.range, "("))
     {
-        elements("(", node.elements, ",", ")");
+        elements("(", node.elements, ",", ")", endOffset(expr.range));
         return;
     }
     auto separator = std::string_view {};
@@ -306,9 +316,10 @@ void Layouter::layout(Tuple const& node, Expr const& expr)
     }
 }
 
-void Layouter::layout(List const& node, Expr const& /*expr*/)
+void Layouter::layout(List const& node, Expr const& expr)
 {
-    elements("[", node.elements, node.separator == ListSeparator::Comma ? "," : ";", "]");
+    elements(
+        "[", node.elements, node.separator == ListSeparator::Comma ? "," : ";", "]", endOffset(expr.range));
 }
 
 void Layouter::layout(Range const& node, Expr const& /*expr*/)
@@ -323,7 +334,7 @@ void Layouter::layout(Range const& node, Expr const& /*expr*/)
     expression(*node.last);
 }
 
-void Layouter::layout(Comprehension const& node, Expr const& /*expr*/)
+void Layouter::layout(Comprehension const& node, Expr const& expr)
 {
     _out.write("[");
     for (auto const& generator: node.generators)
@@ -340,7 +351,8 @@ void Layouter::layout(Comprehension const& node, Expr const& /*expr*/)
         _out.write(" -> ");
     }
     expression(*node.body);
-    _out.write("]");
+    _out.commentsBefore(endOffset(expr.range));
+    _out.closer("]");
 }
 
 void Layouter::fields(std::span<FieldInit const> list)
@@ -375,7 +387,7 @@ void Layouter::fields(std::span<FieldInit const> list)
         _out.commentsBehind(sourceBehind(end));
 }
 
-void Layouter::layout(Record const& node, Expr const& /*expr*/)
+void Layouter::layout(Record const& node, Expr const& expr)
 {
     if (_out.isTrying())
     {
@@ -388,11 +400,12 @@ void Layouter::layout(Record const& node, Expr const& /*expr*/)
     _out.indent();
     fields(node.fields);
     _out.newline();
+    _out.commentsBefore(endOffset(expr.range));
     _out.dedent();
-    _out.write("}");
+    _out.closer("}");
 }
 
-void Layouter::layout(Update const& node, Expr const& /*expr*/)
+void Layouter::layout(Update const& node, Expr const& expr)
 {
     _out.write("{ ");
     expression(*node.base);
@@ -407,8 +420,9 @@ void Layouter::layout(Update const& node, Expr const& /*expr*/)
     _out.indent();
     fields(node.fields);
     _out.newline();
+    _out.commentsBefore(endOffset(expr.range));
     _out.dedent();
-    _out.write("}");
+    _out.closer("}");
 }
 
 void Layouter::layout(Unary const& node, Expr const& /*expr*/)
@@ -549,7 +563,7 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
            }))
     {
         _out.newline();
-        comments(node.otherwise->range);
+        commentsBeforeWord("else", endOffset(first.body->range));
         _out.write("else");
         body(*node.otherwise);
         return;
@@ -578,7 +592,7 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
         if (isShortEnd)
         {
             _out.newline();
-            comments(node.otherwise->range);
+            commentsBeforeWord("else", endOffset(each.body->range));
             _out.write("else");
             body(*node.otherwise);
             return;
@@ -590,6 +604,7 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
     if (node.otherwise)
     {
         _out.newline();
+        commentsBeforeWord("else", endOffset(node.branches.back().body->range));
         _out.write("else");
         indentedBody(*node.otherwise);
     }
@@ -637,6 +652,7 @@ void Layouter::layout(TryWith const& node, Expr const& /*expr*/)
         _out.write("try");
         indentedBody(*node.body);
         _out.newline();
+        commentsBeforeWord("with", endOffset(node.body->range));
         _out.write("with");
     }
     arms(node.arms);
@@ -649,6 +665,7 @@ void Layouter::layout(TryFinally const& node, Expr const& /*expr*/)
     _out.write("try");
     indentedBody(*node.body);
     _out.newline();
+    commentsBeforeWord("finally", endOffset(node.body->range));
     _out.write("finally");
     indentedBody(*node.cleanup);
 }

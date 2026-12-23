@@ -50,6 +50,8 @@ void LineWriter::newline()
         _failed = true;
         return;
     }
+    if (_line.empty() && _behind.empty())
+        return;
     _lastHasComment = !_behind.empty();
     if (_behind.empty())
     {
@@ -158,6 +160,12 @@ void LineWriter::commentsBehind(std::size_t offset)
     while (_next < _comments.size() && _comments[_next].place == CommentPlace::BehindCode
            && _comments[_next].range.line == line && offsetOf(_comments[_next]) >= offset)
     {
+        // Nothing else stands between the part and the comment.
+        auto const between =
+            std::string_view { _source.source() }.substr(offset, offsetOf(_comments[_next]) - offset);
+        if (between.find_first_not_of(" \t;,") != std::string_view::npos)
+            return;
+        offset = _source.offsetOf(frontend::endOf(_comments[_next].range));
         if (_isTrying)
         {
             _failed = true;
@@ -173,11 +181,43 @@ void LineWriter::skipComments(std::size_t offset)
         ++_next;
 }
 
-void LineWriter::copyLines(std::size_t firstLine, std::size_t lastLine)
+void LineWriter::addLine(std::string line)
 {
-    for (auto const line: std::views::iota(firstLine, lastLine + 1))
-        _lines.emplace_back(_source.line(static_cast<uint32_t>(line)));
+    _lines.push_back(std::move(line));
     _lastHasComment = true;
+}
+
+void LineWriter::closer(std::string_view text)
+{
+    if (!_behind.empty())
+        newline();
+    write(text);
+}
+
+bool LineWriter::hasCommentBelow(std::size_t offset, uint32_t column) const
+{
+    if (_next >= _comments.size())
+        return false;
+    auto const& comment = _comments[_next];
+    auto const start = offsetOf(comment);
+    return comment.place == CommentPlace::OwnLine && comment.range.column >= column && start >= offset
+           && std::string_view { _source.source() }
+                      .substr(offset, start - offset)
+                      .find_first_not_of(" \t\r\n;")
+                  == std::string_view::npos;
+}
+
+void LineWriter::commentsBelow(std::size_t offset, uint32_t column)
+{
+    while (hasCommentBelow(offset, column))
+    {
+        auto const& comment = _comments[_next];
+        newline();
+        offset = _source.offsetOf(frontend::endOf(comment.range));
+        commentsBefore(offsetOf(comment) + 1);
+        if (_isTrying)
+            return;
+    }
 }
 
 std::size_t LineWriter::column() const noexcept

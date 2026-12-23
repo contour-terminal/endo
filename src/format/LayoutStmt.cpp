@@ -81,55 +81,156 @@ void Layouter::verbatim(SourceRange const& range)
     _out.skipComments(endOffset(range));
 }
 
+std::size_t Layouter::wordOffset(std::string_view word, std::size_t from) const
+{
+    auto at = _source.source().find(word, from);
+    // The word can also stand in a comment in front of it.
+    auto const inComment = [&](std::size_t place) {
+        return std::ranges::any_of(_file.comments, [&](Comment const& comment) {
+            return place >= startOffset(comment.range) && place < endOffset(comment.range);
+        });
+    };
+    while (at != std::string::npos && inComment(at))
+        at = _source.source().find(word, at + 1);
+    return std::min(at, _source.source().size());
+}
+
+void Layouter::commentsBeforeWord(std::string_view word, std::size_t from)
+{
+    _out.commentsBefore(wordOffset(word, from));
+}
+
+bool Layouter::mayFit(SourceRange const& range) const
+{
+    return _dense[endOffset(range)] - _dense[startOffset(range)] <= _lineWidth;
+}
+
+bool Layouter::mayBeFlat(SourceRange const& range) const
+{
+    return mayFit(range) && !_out.hasCommentBetween(startOffset(range), endOffset(range));
+}
+
+void Layouter::findRegions()
+{
+    auto const lastLine = std::size_t { _source.positionAt(_source.source().size()).line };
+    auto isOpen = false;
+    for (auto const& comment: _file.comments)
+    {
+        if (!isOpen && isDirective(comment, FormatOff))
+        {
+            _regions.push_back({ .off = comment.range.line, .on = lastLine });
+            isOpen = true;
+        }
+        else if (isOpen && isDirective(comment, FormatOn))
+        {
+            _regions.back().on = comment.range.line;
+            isOpen = false;
+        }
+    }
+}
+
+void Layouter::findStringLines(Stmt const& statement)
+{
+    auto const visit = [this](auto const& self, auto const& node) -> void {
+        if constexpr (std::is_same_v<std::decay_t<decltype(node)>, Expr>)
+        {
+            if (std::holds_alternative<StringLit>(node.node)
+                || std::holds_alternative<Interpolation>(node.node))
+                for (auto const line: std::views::iota(node.range.line + 1, node.range.endLine + 1))
+                    _stringLines.insert(line);
+        }
+        forEachChild(node, [&](auto const& child) { self(self, child); });
+    };
+    visit(visit, statement);
+}
+
+Layouter::Region const* Layouter::regionAt(std::size_t line) const
+{
+    auto const found = std::ranges::find_if(
+        _regions, [line](Region const& region) { return region.off < line && line <= region.on; });
+    return found == _regions.end() ? nullptr : &*found;
+}
+
+void Layouter::copyRegion(Region const& region, std::size_t line, std::size_t last)
+{
+    // What has been copied of the region already is not copied again.
+    auto const first = region.off > _copiedUpTo ? region.off : line;
+    _out.newline();
+    _out.commentsBefore(_source.offsetOf({ .line = static_cast<uint32_t>(first), .column = 1 }));
+    if (first > 1
+        && _source.line(static_cast<uint32_t>(first) - 1).find_first_not_of(" \t") == std::string_view::npos)
+        _out.blankLine();
+    // The lines move as far as the first one of code has to.
+    auto const code = _source.line(static_cast<uint32_t>(line));
+    auto const was = std::min(code.find_first_not_of(" \t"), code.size());
+    auto const indentation = _out.indentation();
+    for (auto const number: std::views::iota(first, last + 1))
+    {
+        auto const text = _source.line(static_cast<uint32_t>(number));
+        auto const blanks = std::min(text.find_first_not_of(" \t"), text.size());
+        if (_stringLines.contains(number) || blanks == text.size())
+            _out.addLine(std::string { text });
+        else
+            _out.addLine(indentation + std::string { text.substr(std::min(blanks, was)) });
+    }
+    _out.skipComments(_source.offsetOf({ .line = static_cast<uint32_t>(last) + 1, .column = 1 }));
+    _copiedUpTo = last;
+}
+
 std::string Layouter::run()
 {
+    findRegions();
+    if (!_regions.empty())
+        for (auto const& each: _file.statements)
+            findStringLines(*each);
     if (_file.uses)
     {
-        comments(_file.uses->range);
-        effects(*_file.uses);
-        _out.newline();
+        if (auto const* const region = regionAt(_file.uses->range.line))
+        {
+            copyRegion(*region,
+                       _file.uses->range.line,
+                       std::max<std::size_t>(region->on, _file.uses->range.endLine));
+        }
+        else
+        {
+            comments(_file.uses->range);
+            effects(*_file.uses);
+            _out.newline();
+        }
     }
     statements(_file.statements, true);
     return _out.finish();
 }
 
-bool Layouter::copyUnformatted(std::size_t start, std::size_t& skipUntilLine)
-{
-    auto const* const off = _out.nextComment();
-    if (off == nullptr || !isDirective(*off, FormatOff)
-        || _source.offsetOf(frontend::startOf(off->range)) >= start)
-        return false;
-    auto const on = std::ranges::find_if(_file.comments, [&](Comment const& comment) {
-        return comment.range.line > off->range.line && isDirective(comment, FormatOn);
-    });
-    auto const last = on != _file.comments.end()
-                          ? std::size_t { on->range.line }
-                          : std::size_t { _source.positionAt(_source.source().size()).line };
-    if (!_out.atLineStart())
-        _out.newline();
-    _out.copyLines(off->range.line, last);
-    _out.skipComments(_source.offsetOf({ .line = static_cast<uint32_t>(last) + 1, .column = 1 }));
-    skipUntilLine = last;
-    return true;
-}
-
 void Layouter::statements(std::span<StmtPtr const> list, bool isTopLevel)
 {
-    auto skipUntilLine = std::size_t { 0 };
     auto wasLong = false;
     auto isFirst = true;
     for (auto const index: std::views::iota(std::size_t { 0 }, list.size()))
     {
         auto const& each = list[index];
-        if (each->range.line <= skipUntilLine)
+        if (each->range.line <= _copiedUpTo)
             continue;
-        if (!isFirst && !_out.atLineStart())
+        if (!isFirst)
             _out.newline();
         isFirst = false;
         auto const start = startOffset(each->range);
-        if (copyUnformatted(start, skipUntilLine) && each->range.line <= skipUntilLine)
-            continue;
         auto const mark = _out.lineCount();
+        if (auto const* const region = regionAt(each->range.line))
+        {
+            // In a block, a region ends with it at the latest.
+            auto last = region->on;
+            if (!isTopLevel)
+                last = std::min<std::size_t>(last, list.back()->range.endLine);
+            for (auto const& later: list.subspan(index))
+                if (later->range.line <= last)
+                    last = std::max<std::size_t>(last, later->range.endLine);
+            copyRegion(*region, each->range.line, last);
+            if (wasLong)
+                _out.separateAt(mark);
+            wasLong = false;
+            continue;
+        }
         _out.commentsBefore(start);
         // An empty line in the source stays.
         auto const line = each->range.line;
@@ -186,7 +287,7 @@ void Layouter::layout(Let const& let)
         if (refuseFlat())
             return;
         _out.newline();
-        _out.commentsBefore(startOffset(each.range));
+        commentsBeforeWord("and", endOffset(let.bindings.front().range));
         _out.write("and ");
         binding(each);
     }
@@ -231,6 +332,9 @@ void Layouter::binding(Binding const& definition)
     }
     _out.dedent();
     _out.newline();
+    commentsBeforeWord("=",
+                       clauses.conditions.empty() ? endOffset(clauses.uses->range)
+                                                  : endOffset(clauses.conditions.back().range));
     _out.write("  =");
     body(*definition.body);
 }
@@ -308,7 +412,9 @@ void Layouter::layout(TypeDecl const& declaration)
                 separator = "; ";
             }
         };
-        auto const isFlat = attempt([&] {
+        auto const closing = wordOffset("}", endOffset(record->fields.back().type->range));
+        auto const hasComment = _out.hasCommentBetween(startOffset(declaration.name.range), closing);
+        auto const isFlat = !hasComment && attempt([&] {
             _out.write(" { ");
             fieldList(true);
             _out.write(" }");
@@ -318,9 +424,11 @@ void Layouter::layout(TypeDecl const& declaration)
             _out.write(" {");
             _out.indent();
             fieldList(false);
+            _out.commentsBehind(sourceBehind(endOffset(record->fields.back().type->range)));
+            _out.commentsBelow(sourceBehind(endOffset(record->fields.back().type->range)), 1);
             _out.newline();
             _out.dedent();
-            _out.write("}");
+            _out.closer("}");
         }
         condition();
         return;
@@ -373,7 +481,7 @@ void Layouter::layout(OpenStmt const& node)
         _out.write(name.name);
         separator = ", ";
     }
-    _out.write(")");
+    _out.closer(")");
 }
 
 void Layouter::loopBody(Clauses const& clauses, Expr const& body)

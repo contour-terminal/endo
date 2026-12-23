@@ -29,7 +29,7 @@ std::expected<Formatted, std::string> formatStrict(std::string_view source,
     }
 
     auto const lines = frontend::SourceLines { std::string { source } };
-    return verified(fileName, file, [&](std::set<std::size_t> const& kept) {
+    return verified(source, fileName, file, [&](std::set<std::size_t> const& kept) {
         return Layouter { lines, file, config, kept }.run();
     });
 }

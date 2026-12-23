@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -14,6 +15,7 @@
 
 #include <format/StrictFormatter.hpp>
 #include <format/Verification.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
 
@@ -248,19 +250,37 @@ TEST_CASE("StrictFormatter: what does not fit is broken", "[format]")
 TEST_CASE("StrictFormatter: an operator behind an if or a match", "[format]")
 {
     check({
-        { "behind an if, for all of it",
-          "if a then\n    b\nelse\n    c\n|> f\n",
-          "if a then b\nelse c\n|> f\n" },
+        {
+            "behind an if, for all of it",
+            "if a then\n    b\nelse\n    c\n|> f\n",
+            "if a then b\nelse c\n|> f\n",
+        },
+        {
+            "behind an if without else",
+            "if a then\n    b\n|> f\n",
+            "if a then b\n|> f\n",
+        },
+        {
+            "behind an if in a block",
+            "let g () =\n    if a then b\n    else c\n    |> f\n",
+            "let g () =\n    if a then b\n    else c\n    |> f\n",
+        },
         { "in the last branch", "if a then b\nelse c |> f\n", "if a then b\nelse c |> f\n" },
-        { "behind a match, for all of it",
-          "match x with\n| A -> 1\n| B -> 2\n|> f\n",
-          "match x with\n| A -> 1\n| B -> 2\n|> f\n" },
-        { "in the last arm",
-          "match x with\n| A -> 1\n| B -> 2 |> f\n",
-          "match x with\n| A -> 1\n| B -> 2 |> f\n" },
-        { "in a definition",
-          "let y =\n    match x with\n    | A -> 1\n    |> f\n",
-          "let y =\n    match x with\n    | A -> 1\n    |> f\n" },
+        {
+            "behind a match, for all of it",
+            "match x with\n| A -> 1\n| B -> 2\n|> f\n",
+            "match x with\n| A -> 1\n| B -> 2\n|> f\n",
+        },
+        {
+            "in the last arm",
+            "match x with\n| A -> 1\n| B -> 2 |> f\n",
+            "match x with\n| A -> 1\n| B -> 2 |> f\n",
+        },
+        {
+            "in a definition",
+            "let y =\n    match x with\n    | A -> 1\n    |> f\n",
+            "let y =\n    match x with\n    | A -> 1\n    |> f\n",
+        },
     });
 }
 
@@ -274,7 +294,7 @@ TEST_CASE("StrictFormatter: a statement that would read differently stays and is
         return std::string { "let a = 1\n" } + (kept.contains(1) ? "let   b = 2\n" : "let b = 5\n")
                + "let c = 3\n";
     };
-    auto const result = endo::format::verified("test.endo", file, faulty);
+    auto const result = endo::format::verified(source, "test.endo", file, faulty);
     REQUIRE(result.has_value());
     CHECK(result->text == "let a = 1\nlet   b = 2\nlet c = 3\n");
     CHECK(result->faults.starts_with("test.endo:2:"));
@@ -284,7 +304,7 @@ TEST_CASE("StrictFormatter: a statement that would read differently stays and is
     auto const hopeless = [](std::set<std::size_t> const& /*kept*/) {
         return std::string { "let a = 1\n" };
     };
-    CHECK(!endo::format::verified("test.endo", file, hopeless).has_value());
+    CHECK(!endo::format::verified(source, "test.endo", file, hopeless).has_value());
 }
 
 TEST_CASE("StrictFormatter: comments stay", "[format]")
@@ -301,6 +321,104 @@ TEST_CASE("StrictFormatter: comments stay", "[format]")
             "# endo format off\nlet   x = 1\n# endo format on\nlet y = 2\n",
         },
     });
+}
+
+TEST_CASE("StrictFormatter: what is switched off stays, also behind other comments", "[format]")
+{
+    check({
+        {
+            "behind a header",
+            "# SPDX\n# endo format off\nlet   x = 1\n# endo format on\nlet   y = 2\n",
+            "# SPDX\n# endo format off\nlet   x = 1\n# endo format on\nlet y = 2\n",
+        },
+        {
+            "the uses line",
+            "# endo format off\nuses   console\n# endo format on\nprintln   1\n",
+            "# endo format off\nuses   console\n# endo format on\nprintln 1\n",
+        },
+        {
+            "a whole file",
+            "# about\n\n# endo format off\nuses   console\nprintln   1\n",
+            "# about\n\n# endo format off\nuses   console\nprintln   1\n",
+        },
+        {
+            "in a block indented by two",
+            "let f x =\n  # endo format off\n  let   y = x\n  # endo format on\n  y\n",
+            "let f x =\n    # endo format off\n    let   y = x\n    # endo format on\n    y\n",
+        },
+        {
+            "a string over two lines in such a block",
+            "let f x =\n  # endo format off\n  let   y = \"a\n  b\"\n  # endo format on\n  y\n",
+            "let f x =\n    # endo format off\n    let   y = \"a\n  b\"\n    # endo format on\n    y\n",
+        },
+        {
+            "not switched on again in a block",
+            "let f x =\n  # endo format off\n  let   y = x\n  y\nlet   z = 1\n",
+            "let f x =\n    # endo format off\n    let   y = x\n    y\n\nlet   z = 1\n",
+        },
+    });
+}
+
+TEST_CASE("StrictFormatter: a comment stays between the same words", "[format]")
+{
+    check({
+        {
+            "last in a record",
+            "let p = {\n  a = 1 # one\n  # last\n}\n",
+            "let p = {\n    a = 1 # one\n    # last\n}\n",
+        },
+        {
+            "last in a list",
+            "let l = [\n  1\n  # last\n]\n",
+            "let l = [\n    1\n    # last\n]\n",
+        },
+        {
+            "last in a type",
+            "type P = {\n  a: i64\n  # last\n}\n",
+            "type P = {\n    a: i64\n    # last\n}\n",
+        },
+        {
+            "behind the last thing in parentheses",
+            "let x = (f 1 # one\n)\n",
+            "let x =\n    (f 1 # one\n    )\n",
+        },
+        {
+            "behind else",
+            "if a then\n  b\nelse # why\n  c\n",
+            "if a then b\nelse # why\n    c\n",
+        },
+        {
+            "at the end of a block",
+            "let f x =\n    x\n    # done\nlet y = 2\n",
+            "let f x =\n    x\n    # done\n\nlet y = 2\n",
+        },
+    });
+}
+
+TEST_CASE("StrictFormatter: a long sum takes no longer than its length says", "[format]")
+{
+    auto const sum = [](int terms) {
+        auto source = std::string { "let total = value0" };
+        for (auto const term: std::views::iota(1, terms))
+            source += " + value" + std::to_string(term);
+        return source + "\n";
+    };
+    auto const timeOf = [](std::string const& source) {
+        auto const start = std::chrono::steady_clock::now();
+        CHECK(formatStrict(source, "test.endo").has_value());
+        return std::chrono::steady_clock::now() - start;
+    };
+    auto const little = timeOf(sum(50));
+    auto const much = timeOf(sum(200));
+    // Four times as long: about four times the time, and never the sixty-four of a cubic one.
+    CHECK(much < (20 * little) + std::chrono::milliseconds { 500 });
+}
+
+TEST_CASE("StrictFormatter: line ends and the byte order mark", "[format]")
+{
+    CHECK(formatted("let x = 1\r\nlet y = 2\r\n") == "let x = 1\nlet y = 2\n");
+    CHECK(formatted("\xEF\xBB\xBFlet x = 1\n") == "let x = 1\n");
+    CHECK(formatted("let s = \"a\r\nb\"\r\n") == "let s = \"a\r\nb\"\n");
 }
 
 TEST_CASE("StrictFormatter: a file with a mistake is left alone", "[format]")
@@ -352,6 +470,27 @@ namespace
     return result;
 }
 
+/// @return For each comment of a file, how many characters of code stand in front of it. White space and the
+///         separators `;` and `,`, which a line break can replace, do not count.
+[[nodiscard]] std::vector<std::size_t> commentPlaces(std::string const& source,
+                                                     frontend::syntax::File const& file)
+{
+    auto const lines = frontend::SourceLines { source };
+    auto places = std::vector<std::size_t> {};
+    auto code = std::size_t { 0 };
+    auto at = std::size_t { 0 };
+    for (auto const& comment: file.comments)
+    {
+        auto const start = lines.offsetOf(frontend::startOf(comment.range));
+        auto const written = std::string_view { source }.substr(at, start - at);
+        code += static_cast<std::size_t>(std::ranges::count_if(
+            written, [](char byte) { return !std::string_view { " \t\r\n;," }.contains(byte); }));
+        places.push_back(code);
+        at = lines.offsetOf(frontend::endOf(comment.range));
+    }
+    return places;
+}
+
 /// Formats a source, and checks tree, comments and that a second run changes nothing. A source that the
 /// change has made wrong is left out.
 /// @return Whether it was checked.
@@ -374,7 +513,7 @@ bool checkKept(std::string const& name, std::string const& source, endo::format:
     auto const after = frontend::syntax::parse(result->text, name, again);
     CHECK(!again.hasErrors());
     CHECK(frontend::syntax::print(after) == frontend::syntax::print(before));
-    CHECK(after.comments.size() == before.comments.size());
+    CHECK(commentPlaces(result->text, after) == commentPlaces(source, before));
     auto const second = formatStrict(result->text, name, config);
     CHECK((second ? second->text : second.error()) == result->text);
     return true;

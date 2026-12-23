@@ -8,6 +8,7 @@
 
 #include <format/Verification.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
 
@@ -18,15 +19,36 @@ namespace
 {
     namespace syntax = frontend::syntax;
 
-    /// @return The comments of a file without white space at their ends.
-    [[nodiscard]] std::vector<std::string> commentTexts(syntax::File const& file)
+    /// A comment with its place in the code.
+    struct PlacedComment
     {
-        return file.comments | std::views::transform([](syntax::Comment const& comment) {
-                   auto text = comment.text;
-                   text.erase(text.find_last_not_of(" \t\r\n") + 1);
-                   return text;
-               })
-               | std::ranges::to<std::vector<std::string>>();
+        std::string text;   ///< What it says, without white space at its end.
+        std::size_t before; ///< The characters of code in front of it, besides white space, `;` and `,`,
+                            ///< which a line break can replace.
+
+        bool operator==(PlacedComment const&) const = default;
+    };
+
+    /// @return The comments of a file with their places.
+    [[nodiscard]] std::vector<PlacedComment> placedComments(std::string_view source, syntax::File const& file)
+    {
+        auto const lines = frontend::SourceLines { std::string { source } };
+        auto comments = std::vector<PlacedComment> {};
+        auto code = std::size_t { 0 };
+        auto at = std::size_t { 0 };
+        for (auto const& comment: file.comments)
+        {
+            auto const start = lines.offsetOf(frontend::startOf(comment.range));
+            code +=
+                static_cast<std::size_t>(std::ranges::count_if(source.substr(at, start - at), [](char byte) {
+                    return !std::string_view { " \t\r\n;," }.contains(byte);
+                }));
+            auto text = comment.text;
+            text.erase(text.find_last_not_of(" \t\r\n") + 1);
+            comments.push_back({ .text = std::move(text), .before = code });
+            at = lines.offsetOf(frontend::endOf(comment.range));
+        }
+        return comments;
     }
 
     /// @return The printed tree, a line for each statement of the top level behind that of `uses`.
@@ -46,7 +68,8 @@ namespace
 
     /// @return The index of the first statement at which what was written differs from the source, or nothing
     ///         if it does not differ.
-    [[nodiscard]] std::optional<std::size_t> firstDifference(syntax::File const& file,
+    [[nodiscard]] std::optional<std::size_t> firstDifference(std::string_view source,
+                                                             syntax::File const& file,
                                                              std::string const& text)
     {
         auto diagnostics = frontend::Diagnostics { file.name };
@@ -62,8 +85,8 @@ namespace
             return std::min(line < above ? 0 : line - above, file.statements.size());
         }
 
-        auto const before = commentTexts(file);
-        auto const after = commentTexts(again);
+        auto const before = placedComments(source, file);
+        auto const after = placedComments(text, again);
         auto const [lost, other] = std::ranges::mismatch(before, after);
         if (lost != before.end() || other != after.end())
         {
@@ -89,7 +112,8 @@ namespace
     }
 } // namespace
 
-std::expected<Formatted, std::string> verified(std::string_view fileName,
+std::expected<Formatted, std::string> verified(std::string_view source,
+                                               std::string_view fileName,
                                                syntax::File const& file,
                                                Render const& render)
 {
@@ -97,7 +121,7 @@ std::expected<Formatted, std::string> verified(std::string_view fileName,
     while (true)
     {
         auto text = render(kept);
-        auto const differs = firstDifference(file, text);
+        auto const differs = firstDifference(source, file, text);
         if (!differs)
         {
             auto faults = std::string {};

@@ -34,8 +34,16 @@ class Layouter
              frontend::syntax::File const& file,
              FormatConfig const& config,
              std::set<std::size_t> const& kept):
-        _source { source }, _file { file }, _kept { kept }, _out { source, file.comments, config }
+        _source { source },
+        _file { file },
+        _kept { kept },
+        _lineWidth { config.maxLineWidth },
+        _out { source, file.comments, config }
     {
+        _dense.reserve(source.source().size() + 1);
+        _dense.push_back(0);
+        for (auto const byte: source.source())
+            _dense.push_back(_dense.back() + (std::string_view { " \t\r\n" }.contains(byte) ? 0U : 1U));
     }
 
     /// @return The formatted file.
@@ -57,6 +65,16 @@ class Layouter
     void comments(SourceRange const& range) { _out.commentsBefore(startOffset(range)); }
 
     void verbatim(SourceRange const& range);
+    /// Writes the comments in front of a word of the source that the tree has no node for.
+    /// @param word The word, such as `else`.
+    /// @param from Where to look for it.
+    void commentsBeforeWord(std::string_view word, std::size_t from);
+    /// @return Where a word of the source stands, behind a place and outside of comments.
+    [[nodiscard]] std::size_t wordOffset(std::string_view word, std::size_t from) const;
+    /// @return Whether a node can be short enough for a line: it has no more characters besides white space.
+    [[nodiscard]] bool mayFit(SourceRange const& range) const;
+    /// @return Whether a node can be tried on one line: it is short enough and has no comment in it.
+    [[nodiscard]] bool mayBeFlat(SourceRange const& range) const;
     /// @return The place behind the separator that follows a place, or the place itself.
     [[nodiscard]] std::size_t sourceBehind(std::size_t offset) const;
     // }}}
@@ -84,7 +102,22 @@ class Layouter
 
     // {{{ Statements (LayoutStmt.cpp)
     void statements(std::span<frontend::syntax::StmtPtr const> list, bool isTopLevel);
-    [[nodiscard]] bool copyUnformatted(std::size_t start, std::size_t& skipUntilLine);
+
+    /// Lines between `# endo format off` and `# endo format on`.
+    struct Region
+    {
+        std::size_t off; ///< The line of the comment that switches formatting off.
+        std::size_t on;  ///< That of the one that switches it on again, or the last line of the file.
+    };
+
+    void findRegions();
+    void findStringLines(Stmt const& statement);
+    [[nodiscard]] Region const* regionAt(std::size_t line) const;
+    /// Copies the lines of a region from the source, indented as the current place is.
+    /// @param region Which one.
+    /// @param line The first line of code in it that is to be copied.
+    /// @param last The line to stop at.
+    void copyRegion(Region const& region, std::size_t line, std::size_t last);
     void statement(Stmt const& statement);
 
     void layout(frontend::syntax::ExprStmt const& node) { expression(*node.expr); }
@@ -135,7 +168,8 @@ class Layouter
     void elements(std::string_view open,
                   std::span<frontend::syntax::ExprPtr const> list,
                   std::string_view separator,
-                  std::string_view close);
+                  std::string_view close,
+                  std::size_t end);
     void fields(std::span<frontend::syntax::FieldInit const> list);
     void arms(std::span<frontend::syntax::Arm const> list);
 
@@ -184,6 +218,11 @@ class Layouter
     frontend::SourceLines const& _source;
     frontend::syntax::File const& _file;
     std::set<std::size_t> const& _kept;
+    std::vector<Region> _regions;
+    std::set<std::size_t> _stringLines; ///< The lines that begin inside of a string.
+    std::vector<std::size_t> _dense;    ///< For each place, the characters besides white space before it.
+    std::size_t _lineWidth;             ///< The widest a line should be.
+    std::size_t _copiedUpTo = 0;        ///< The last line that has been copied from the source.
     LineWriter _out;
 };
 

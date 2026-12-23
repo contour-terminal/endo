@@ -46,8 +46,20 @@ class LineWriter
     /// Appends text to the current line, which is indented first if it is empty.
     void write(std::string_view text);
 
-    /// Ends the current line.
+    /// Ends the current line, if anything stands on it.
     void newline();
+
+    /// Writes a bracket that closes something, on a new line if a comment waits for the end of this one.
+    void closer(std::string_view text);
+
+    /// Writes the comments on lines of their own that follow a place, with nothing but white space and
+    /// comments between, and are indented at least to a column.
+    /// @param offset The place, in bytes.
+    /// @param column The column, counted from 1.
+    void commentsBelow(std::size_t offset, uint32_t column);
+
+    /// @return Whether commentsBelow() with these arguments would write a comment.
+    [[nodiscard]] bool hasCommentBelow(std::size_t offset, uint32_t column) const;
 
     /// Puts an empty line in front of the current line, which has to be empty.
     void blankLine();
@@ -76,8 +88,11 @@ class LineWriter
     /// Counts the comments up to a place as written, for a part of the source that is copied.
     void skipComments(std::size_t offset);
 
-    /// Copies a part of the source as it is, as whole lines.
-    void copyLines(std::size_t firstLine, std::size_t lastLine);
+    /// Adds a whole line as it is.
+    void addLine(std::string line);
+
+    /// @return What the current line starts with, at this level.
+    [[nodiscard]] std::string indentation() const;
 
     /// @return Whether nothing stands on the current line.
     [[nodiscard]] bool atLineStart() const noexcept { return _line.empty(); }
@@ -109,7 +124,6 @@ class LineWriter
 
   private:
     [[nodiscard]] std::size_t offsetOf(frontend::syntax::Comment const& comment) const;
-    [[nodiscard]] std::string indentation() const;
     void writeOwnLine(std::string_view text);
     void writeBehind(std::string_view text);
 
