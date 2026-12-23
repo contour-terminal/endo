@@ -56,9 +56,23 @@ What that costs programs:
 file becomes a module, `library/Prelude` and `library/Seq`, and a program that uses one of its functions imports it. A
 program that uses none does not need the modules.
 
-`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. For now that is `LibraryCompiler`:
-it compiles a module when a program of the process needs it for the first time. The sessions of a process share the module
-and its machine code.
+`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. That is `EmbeddedLibrary`: the
+build tool `endo-precompile-library` compiles the library and writes the modules and their machine code as C++ source,
+which becomes part of `endo`. The rules for the CPU are those of the runtime module. If the machine code is missing or
+does not fit, `endo` makes it from the embedded WebAssembly when a program needs it. A cross-compiled `endo` has neither;
+there `LibraryCompiler` compiles a module when a program of the process needs it for the first time. The sessions of a
+process share the modules and their machine code.
+
+What that saves, measured on 2026-12-23 on the Apple M1 Max from below, with a load average between 80 and 100, as the
+smallest of 300 runs that took turns:
+
+| `endo --engine=isoline` with | Library embedded | Library compiled at the start |
+|---|---|---|
+| `println 1` | 26.3 ms | 25.9 ms |
+| `println ([1; 2; 3] \|> map (fun x -> x + 1))` | 28.5 ms | 44.3 ms |
+
+The embedded library makes `endo` 0.2 MB larger. At every start, the front end still reads and checks the source of the
+library to know the types of its functions. That takes 7.9 ms, in both columns.
 
 ## Tests
 

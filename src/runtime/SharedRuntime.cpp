@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <expected>
-#include <optional>
 #include <utility>
 
-#include <isoline/cache/Envelope.hpp>
+#include <runtime/EmbeddedCode.hpp>
 #include <runtime/EngineConfig.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/SharedRuntime.hpp>
@@ -15,23 +14,6 @@ namespace api = isoline::api;
 
 namespace
 {
-
-    /// Loads the machine code that is part of endo.
-    /// @param engine The engine that is to run it.
-    /// @return The module; nothing if there is no such code, or none that fits the engine and this machine.
-    std::optional<api::Module> loadEmbedded(api::Engine const& engine)
-    {
-        auto const code = precompiledRuntimeModule();
-        if (code.empty())
-            return std::nullopt;
-        // It is as trustworthy as endo itself, which holds it.
-        auto const object = isoline::cache::acceptFromTrustedChannel({ code.begin(), code.end() }, {});
-        if (!object)
-            return std::nullopt;
-        auto module = engine.loadPrecompiled(*object, {});
-        return module ? std::optional { *std::move(module) } : std::nullopt;
-    }
-
     /// Loads the runtime module, if possible as the machine code that is part of endo.
     /// @param engine The engine that is to run it.
     /// @param kind The kind of the engine.
@@ -39,13 +21,13 @@ namespace
     /// @return The module; or why it cannot be loaded.
     std::expected<api::Module, api::LoadError> loadRuntime(api::Engine const& engine,
                                                            api::ExecutionEngine kind,
-                                                           RuntimeCode& code)
+                                                           CodeOrigin& code)
     {
         if (kind == api::ExecutionEngine::Compiled)
         {
-            if (auto embedded = loadEmbedded(engine))
+            if (auto embedded = loadEmbedded(engine, precompiledRuntimeModule()))
             {
-                code = RuntimeCode::Embedded;
+                code = CodeOrigin::Embedded;
                 return *std::move(embedded);
             }
         }
