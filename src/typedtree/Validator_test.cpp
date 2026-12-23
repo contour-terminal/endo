@@ -2,8 +2,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
+#include <format>
+#include <functional>
+#include <limits>
+#include <optional>
 #include <ranges>
 #include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include <typedtree/TestTree.hpp>
 
@@ -63,6 +72,16 @@ TEST_CASE("Validator.a_moved_tree_stays_valid")
     auto const moved = std::move(original);
     CHECK(messagesOf(moved).empty());
     CHECK(moved.fileName() == "inc.endo");
+}
+
+TEST_CASE("Tree.a_function_can_know_its_number_before_it_is_declared")
+{
+    auto t = TestTree {};
+    t.value("first", t.i64);
+    auto const self = t.tree.nextBindingId();
+    CHECK(self == BindingId { 1 });
+    CHECK(t.inFunction(t.tailCall(TopLevelRef { self }, t.i64, { t.local(0, t.i64) })) == self);
+    CHECK(t.tree.nextBindingId() == BindingId { 2 });
 }
 
 TEST_CASE("Validator.errors_name_the_expression")
@@ -188,6 +207,11 @@ TEST_CASE("Validator.structure")
         t.tree.types().intern(ListType { TypeId { 99 } });
         CHECK(t.messages() == Messages { "type 8 refers to type 99, which does not come before it" });
     }
+    SECTION("a type that refers to itself")
+    {
+        t.tree.types().intern(ListType { TypeId { 8 } });
+        CHECK(t.messages() == Messages { "type 8 refers to type 8, which does not come before it" });
+    }
     SECTION("a tuple type with one element")
     {
         t.tuple({ t.i64 });
@@ -198,6 +222,286 @@ TEST_CASE("Validator.structure")
         t.add(NotExpr {}, TypeId { 99 }, { ExprId { 99 } });
         CHECK(t.messages().empty());
     }
+}
+
+TEST_CASE("Validator.child_counts_of_every_kind")
+{
+    // The numbers of the document. A kind whose children have names is given one name.
+    struct Row
+    {
+        std::variant<ExprKind, PatternKind> kind;
+        std::string name;
+        std::size_t least;
+        std::optional<std::size_t> most; ///< Empty if there is no limit.
+    };
+
+    auto const x = std::vector<std::string> { "x" };
+    auto const none = std::optional<std::size_t> {};
+    auto const rows = std::vector<Row> {
+        { .kind = ExprKind { IntExpr {} }, .name = "int", .least = 0, .most = 0 },
+        { .kind = ExprKind { FloatExpr {} }, .name = "float", .least = 0, .most = 0 },
+        { .kind = ExprKind { StringExpr {} }, .name = "string", .least = 0, .most = 0 },
+        { .kind = ExprKind { BoolExpr {} }, .name = "bool", .least = 0, .most = 0 },
+        { .kind = ExprKind { UnitExpr {} }, .name = "unit", .least = 0, .most = 0 },
+        { .kind = ExprKind { LocalExpr {} }, .name = "local", .least = 0, .most = 0 },
+        { .kind = ExprKind { TopLevelExpr {} }, .name = "topLevel", .least = 0, .most = 0 },
+        { .kind = ExprKind { ImportExpr {} }, .name = "import", .least = 0, .most = 0 },
+        { .kind = ExprKind { BuiltinExpr {} }, .name = "builtin", .least = 0, .most = 0 },
+        { .kind = ExprKind { CallDirectExpr {} }, .name = "callDirect", .least = 0, .most = none },
+        { .kind = ExprKind { PartialExpr {} }, .name = "partial", .least = 1, .most = none },
+        { .kind = ExprKind { CallIndirectExpr {} }, .name = "callIndirect", .least = 2, .most = none },
+        { .kind = ExprKind { LambdaExpr {} }, .name = "lambda", .least = 1, .most = 1 },
+        { .kind = ExprKind { LetRecExpr { { {} } } }, .name = "letRec", .least = 1, .most = 1 },
+        { .kind = ExprKind { ArithExpr {} }, .name = "arith", .least = 2, .most = 2 },
+        { .kind = ExprKind { NegateExpr {} }, .name = "negate", .least = 1, .most = 1 },
+        { .kind = ExprKind { CompareExpr {} }, .name = "compare", .least = 2, .most = 2 },
+        { .kind = ExprKind { AndExpr {} }, .name = "and", .least = 2, .most = 2 },
+        { .kind = ExprKind { OrExpr {} }, .name = "or", .least = 2, .most = 2 },
+        { .kind = ExprKind { NotExpr {} }, .name = "not", .least = 1, .most = 1 },
+        { .kind = ExprKind { ConvertExpr {} }, .name = "convert", .least = 1, .most = 1 },
+        { .kind = ExprKind { IndexExpr {} }, .name = "index", .least = 2, .most = 2 },
+        { .kind = ExprKind { BlockExpr {} }, .name = "block", .least = 1, .most = none },
+        { .kind = ExprKind { LetExpr {} }, .name = "let", .least = 1, .most = 1 },
+        { .kind = ExprKind { InitTopLevelExpr {} }, .name = "initTopLevel", .least = 1, .most = 1 },
+        { .kind = ExprKind { AssignExpr {} }, .name = "assign", .least = 1, .most = 1 },
+        { .kind = ExprKind { NewRefExpr {} }, .name = "newRef", .least = 1, .most = 1 },
+        { .kind = ExprKind { ReadRefExpr {} }, .name = "readRef", .least = 1, .most = 1 },
+        { .kind = ExprKind { WriteRefExpr {} }, .name = "writeRef", .least = 2, .most = 2 },
+        { .kind = ExprKind { IfExpr {} }, .name = "if", .least = 3, .most = 3 },
+        { .kind = ExprKind { MatchExpr {} }, .name = "match", .least = 1, .most = 1 },
+        { .kind = ExprKind { WhileExpr {} }, .name = "while", .least = 2, .most = 2 },
+        { .kind = ExprKind { ForListExpr {} }, .name = "forList", .least = 2, .most = 2 },
+        { .kind = ExprKind { ForRangeExpr {} }, .name = "forRange", .least = 4, .most = 4 },
+        { .kind = ExprKind { ForSeqExpr {} }, .name = "forSeq", .least = 2, .most = 2 },
+        { .kind = ExprKind { BreakExpr {} }, .name = "break", .least = 0, .most = 0 },
+        { .kind = ExprKind { ContinueExpr {} }, .name = "continue", .least = 0, .most = 0 },
+        { .kind = ExprKind { TupleExpr {} }, .name = "tuple", .least = 2, .most = none },
+        { .kind = ExprKind { ListExpr {} }, .name = "list", .least = 0, .most = none },
+        { .kind = ExprKind { RecordExpr { x } }, .name = "record", .least = 1, .most = 1 },
+        { .kind = ExprKind { UpdateRecordExpr { x } }, .name = "updateRecord", .least = 2, .most = 2 },
+        { .kind = ExprKind { CaseExpr {} }, .name = "case", .least = 0, .most = none },
+        { .kind = ExprKind { FieldExpr {} }, .name = "field", .least = 1, .most = 1 },
+        { .kind = ExprKind { LazyExpr {} }, .name = "lazy", .least = 1, .most = 1 },
+        { .kind = ExprKind { SeqExpr {} }, .name = "seq", .least = 1, .most = 1 },
+        { .kind = ExprKind { YieldExpr {} }, .name = "yield", .least = 1, .most = 1 },
+        { .kind = ExprKind { YieldAllExpr {} }, .name = "yieldAll", .least = 1, .most = 1 },
+        { .kind = ExprKind { TryWithExpr {} }, .name = "tryWith", .least = 1, .most = 1 },
+        { .kind = ExprKind { TryFinallyExpr {} }, .name = "tryFinally", .least = 2, .most = 2 },
+        { .kind = ExprKind { ExitWithExpr {} }, .name = "exitWith", .least = 1, .most = 1 },
+        { .kind = ExprKind { UnreachableExpr {} }, .name = "unreachable", .least = 0, .most = 0 },
+        { .kind = PatternKind { WildcardPattern {} }, .name = "pattern wildcard", .least = 0, .most = 0 },
+        { .kind = PatternKind { BindPattern {} }, .name = "pattern bind", .least = 0, .most = 0 },
+        { .kind = PatternKind { LiteralPattern {} }, .name = "pattern literal", .least = 0, .most = 0 },
+        { .kind = PatternKind { TuplePattern {} }, .name = "pattern tuple", .least = 2, .most = none },
+        { .kind = PatternKind { ListPattern {} }, .name = "pattern list", .least = 0, .most = none },
+        { .kind = PatternKind { ConsPattern {} }, .name = "pattern cons", .least = 2, .most = 2 },
+        { .kind = PatternKind { RecordPattern { x } }, .name = "pattern record", .least = 1, .most = 1 },
+        { .kind = PatternKind { CasePattern {} }, .name = "pattern case", .least = 0, .most = none },
+        { .kind = PatternKind { OrPattern {} }, .name = "pattern or", .least = 2, .most = none },
+        { .kind = PatternKind { AsPattern {} }, .name = "pattern as", .least = 1, .most = 1 },
+    };
+    // Every kind has a row.
+    CHECK(rows.size() == std::variant_size_v<ExprKind> + std::variant_size_v<PatternKind>);
+
+    for (auto const& row: rows)
+    {
+        // With `count` children, is there an error about their number?
+        auto const isRejected = [&](std::size_t count) {
+            auto t = TestTree {};
+            if (auto const* kind = std::get_if<ExprKind>(&row.kind))
+            {
+                auto children = std::vector<ExprId> {};
+                for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
+                    children.push_back(t.nothing());
+                t.main({ t.add(*kind, t.unit, std::move(children)) });
+            }
+            else
+            {
+                auto children = std::vector<PatternId> {};
+                for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
+                    children.push_back(t.any(t.unit));
+                auto const pattern = t.pattern(std::get<PatternKind>(row.kind), t.unit, std::move(children));
+                t.main({ t.matchOf(t.nothing(), { { .pattern = pattern, .body = t.nothing() } }, t.unit) });
+            }
+            auto const wrong = std::format("{} has {} {}, expected {}{}",
+                                           row.name,
+                                           count,
+                                           count == 1 ? "child" : "children",
+                                           row.most ? "" : "at least ",
+                                           row.least);
+            // The other errors come from the empty payload.
+            return std::ranges::any_of(t.messages(), [&](auto const& message) { return message == wrong; });
+        };
+        INFO(row.name);
+        CHECK(!isRejected(row.least));
+        CHECK(!isRejected(row.most.value_or(row.least + 3)));
+        CHECK(isRejected(row.most.value_or(row.least) + 1) == row.most.has_value());
+        if (row.least > 0)
+            CHECK(isRejected(row.least - 1));
+    }
+}
+
+TEST_CASE("Validator.unknown_ids")
+{
+    // The parts after the structure check look up every id without asking whether it exists.
+    auto t = TestTree {};
+    auto const unknown = TypeId { 99 };
+    auto const expect = [&](std::string const& message) {
+        CHECK(t.messages() == Messages { message });
+    };
+    SECTION("the guard of an arm")
+    {
+        t.inFunction(t.matchOf(t.integer(),
+                               { { .pattern = t.any(t.i64), .guard = ExprId { 99 }, .body = t.integer() } },
+                               t.i64));
+        expect("unknown expression 99");
+    }
+    SECTION("the body of an arm")
+    {
+        t.inFunction(t.matchOf(t.integer(), { { .pattern = t.any(t.i64), .body = ExprId { 99 } } }, t.i64));
+        expect("unknown expression 99");
+    }
+    SECTION("a statement of main")
+    {
+        t.main({ ExprId { 99 } });
+        expect("unknown expression 99");
+    }
+    SECTION("the body of a function")
+    {
+        t.tree.addBinding({
+            .name = "f",
+            .type = t.fun({ t.i64 }, t.i64),
+            .definition = Function { .params = { TestTree::param(0, t.i64) }, .body = ExprId { 99 } },
+        });
+        expect("unknown expression 99");
+    }
+    SECTION("a child of a pattern")
+    {
+        auto const some = t.pattern(CasePattern { "Some" }, t.option(t.i64), { PatternId { 99 } });
+        auto const none = t.add(CaseExpr { "None" }, t.option(t.i64));
+        t.inFunction(t.matchOf(none, { { .pattern = some, .body = t.integer() } }, t.i64));
+        expect("unknown pattern 99");
+    }
+    SECTION("the type of a pattern")
+    {
+        t.inFunction(t.matchOf(t.integer(), { { .pattern = t.any(unknown), .body = t.integer() } }, t.i64));
+        expect("unknown type 99");
+    }
+    SECTION("a type argument")
+    {
+        auto const show = t.builtin("show", t.fun({ t.i64 }, t.unit), 1, { {} });
+        t.inFunction(
+            t.add(CallDirectExpr { .target = show, .typeArguments = { unknown } }, t.unit, { t.integer() }));
+        expect("unknown type 99");
+    }
+    SECTION("the type of a lambda's parameter")
+    {
+        t.inFunction(t.add(LambdaExpr { .params = { TestTree::param(1, unknown) } },
+                           t.fun({ t.i64 }, t.i64),
+                           { t.integer() }));
+        expect("unknown type 99");
+    }
+    SECTION("the type that a tryWith catches")
+    {
+        t.inFunction(t.add(
+            TryWithExpr {
+                .number = TryId { 1 },
+                .catches = unknown,
+                .arms = { { .pattern = t.any(t.option(t.i64)), .body = t.integer() } },
+            },
+            t.i64,
+            { t.integer() }));
+        expect("unknown type 99");
+    }
+    SECTION("the type of a record field")
+    {
+        t.tree.addTypeDecl(
+            { .module = "", .name = "A", .definition = RecordDecl { { { .name = "x", .type = unknown } } } });
+        expect("unknown type 99");
+    }
+    SECTION("the type of a case field")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition = UnionDecl { { { .name = "C", .fields = { { .name = "x", .type = unknown } } } } },
+        });
+        expect("unknown type 99");
+    }
+    SECTION("the type of a field of an imported record")
+    {
+        t.tree.useType({
+            .module = "m",
+            .name = "A",
+            .definition = RecordDecl { { { .name = "x", .type = unknown } } },
+        });
+        expect("unknown type 99");
+    }
+    SECTION("the type of a used function")
+    {
+        t.tree.useFunction({ .target = BuiltinRef { "b" }, .type = unknown });
+        expect("unknown type 99");
+    }
+    SECTION("the type of a value")
+    {
+        t.main({ t.init(t.value("a", unknown), t.integer()) });
+        expect("unknown type 99");
+    }
+    SECTION("the type of a function's parameter")
+    {
+        t.tree.addBinding({
+            .name = "f",
+            .type = t.fun({ t.i64 }, t.i64),
+            .definition = Function { .params = { TestTree::param(0, unknown) }, .body = t.integer() },
+        });
+        expect("unknown type 99");
+    }
+    SECTION("a target")
+    {
+        auto const missing = TopLevelRef { BindingId { 99 } };
+        SECTION("called")
+        {
+            t.inFunction(t.tailCall(missing, t.i64, { t.integer() }));
+        }
+        SECTION("called partially")
+        {
+            t.inFunction(t.add(PartialExpr { .target = missing, .typeArguments = {} },
+                               t.fun({ t.i64 }, t.i64),
+                               { t.integer() }));
+        }
+        SECTION("as a value")
+        {
+            t.inFunction(t.topLevel(missing.binding, t.i64));
+        }
+        SECTION("assigned to")
+        {
+            t.inFunction(t.add(AssignExpr { missing }, t.unit, { t.integer() }));
+        }
+        expect("unknown binding 99");
+    }
+}
+
+TEST_CASE("Validator.source_ranges")
+{
+    auto t = TestTree {};
+    auto const messagesFor = [&](SourceRange const& range) {
+        t.main({ t.tree.addExpr({ .kind = UnitExpr {}, .type = t.unit, .range = range, .children = {} }) });
+        return t.messages();
+    };
+    auto const invalid = Messages { "unit has an invalid range" };
+    CHECK(messagesFor({ .line = 1, .column = 1, .endLine = 1, .endColumn = 1 }) == Messages {});
+    CHECK(messagesFor({ .line = 1, .column = 5, .endLine = 2, .endColumn = 1 }) == Messages {});
+    CHECK(messagesFor({ .line = 0, .column = 1, .endLine = 1, .endColumn = 2 }) == invalid);
+    CHECK(messagesFor({ .line = 1, .column = 1, .endLine = 2, .endColumn = 0 }) == invalid);
+
+    auto const pattern = t.tree.addPattern({
+        .kind = WildcardPattern {},
+        .type = t.i64,
+        .range = { .line = 0, .column = 1, .endLine = 1, .endColumn = 2 },
+        .children = {},
+    });
+    t.main({ t.matchOf(t.integer(), { { .pattern = pattern, .body = t.nothing() } }, t.unit) });
+    CHECK(t.messages() == Messages { "pattern wildcard has an invalid range" });
 }
 
 TEST_CASE("Validator.child_counts")
@@ -501,6 +805,49 @@ TEST_CASE("Validator.literals")
         ignore(t, t.add(IntExpr { "-123456789012345678901234567890" }, t.bigint)),
     });
     CHECK(t.messages() == Messages {});
+}
+
+TEST_CASE("Validator.written_integers")
+{
+    // A bigint has no limit, so only the way it is written can be wrong.
+    auto t = TestTree {};
+    auto const messagesFor = [&](std::string const& text) {
+        t.main({ ignore(t, t.add(IntExpr { text }, t.bigint)) });
+        return t.messages();
+    };
+    CHECK(messagesFor("0") == Messages {});
+    CHECK(messagesFor("-123456789012345678901234567890") == Messages {});
+    for (auto const* const text: { "", "-", "-0", "007", "+1", "1/2", "1:2", "1 " })
+        CHECK(messagesFor(text) == Messages { std::format("'{}' is not a written integer", text) });
+}
+
+TEST_CASE("Validator.values_of_f32_and_f64")
+{
+    auto t = TestTree {};
+    auto const messagesFor = [&](double value, TypeId type) {
+        t.main({ ignore(t, t.add(FloatExpr { value }, type)) });
+        return t.messages();
+    };
+    constexpr auto Largest = double { std::numeric_limits<float>::max() };
+    CHECK(messagesFor(0.1, t.f64) == Messages {});
+    CHECK(messagesFor(0.1, t.f32) == Messages { "0.1 is not a value of f32" });
+    CHECK(messagesFor(Largest, t.f32) == Messages {});
+    CHECK(messagesFor(Largest * 2, t.f32).size() == 1);
+    CHECK(messagesFor(std::numeric_limits<double>::infinity(), t.f32) == Messages {});
+    CHECK(messagesFor(std::numeric_limits<double>::quiet_NaN(), t.f32) == Messages {});
+}
+
+TEST_CASE("Validator.very_long_types_are_cut_off_in_messages")
+{
+    auto t = TestTree {};
+    auto type = t.i64;
+    for ([[maybe_unused]] auto const depth: std::views::iota(0, 100))
+        type = t.list(type);
+    t.inFunction(t.add(StringExpr { "a" }, type));
+    auto const messages = t.messages();
+    REQUIRE(messages.size() == 1);
+    CHECK_THAT(messages.front(), ContainsSubstring("...") && ContainsSubstring("expected str"));
+    CHECK(messages.front().size() < 300);
 }
 
 TEST_CASE("Validator.operators")
@@ -1049,6 +1396,420 @@ TEST_CASE("Validator.statements_and_choices")
 
 // }}}
 // {{{ calls
+
+TEST_CASE("Validator.types_of_statements_and_loops")
+{
+    static auto const none = [](TestTree& t) {
+        return t.add(CaseExpr { "None" }, t.option(t.i64));
+    };
+    static auto const numbers = [](TestTree& t) {
+        return t.add(ListExpr {}, t.list(t.i64));
+    };
+    static auto const variable = [](TestTree& t, ExprId value) {
+        return t.add(LetExpr { .local = LocalId { 1 }, .name = "m", .isMutable = true }, t.unit, { value });
+    };
+    checkAll({
+        {
+            .rule = "a letRec",
+            .build =
+                [](TestTree& t) {
+                    return t.block({
+                        t.add(LetRecExpr { { { .local = LocalId { 1 }, .name = "g" } } },
+                              t.i64,
+                              { t.lambda({ TestTree::param(2, t.i64) }, t.local(2, t.i64)) }),
+                    });
+                },
+            .message = "letRec has type i64, expected unit",
+        },
+        {
+            .rule = "an assignment",
+            .build =
+                [](TestTree& t) {
+                    return t.block({
+                        variable(t, t.integer()),
+                        t.add(AssignExpr { LocalRef { LocalId { 1 } } }, t.i64, { t.integer() }),
+                    });
+                },
+            .message = "assign has type i64, expected unit",
+        },
+        {
+            .rule = "writeRef",
+            .build =
+                [](TestTree& t) {
+                    auto const cell = t.add(NewRefExpr {}, t.ref(t.i64), { t.integer() });
+                    return t.add(WriteRefExpr {}, t.i64, { cell, t.integer() });
+                },
+            .message = "writeRef has type i64, expected unit",
+        },
+        {
+            .rule = "a while loop",
+            .build = [](TestTree& t) { return t.add(WhileExpr {}, t.i64, { t.flag(), t.nothing() }); },
+            .message = "while has type i64, expected unit",
+        },
+        {
+            .rule = "the body of a while loop",
+            .build = [](TestTree& t) { return t.add(WhileExpr {}, t.unit, { t.flag(), t.integer() }); },
+            .message = "child 2 of while has type i64, expected unit",
+        },
+        {
+            .rule = "the body of a loop over a list",
+            .build =
+                [](TestTree& t) {
+                    return t.add(ForListExpr { .local = LocalId { 1 }, .name = "x" },
+                                 t.unit,
+                                 { numbers(t), t.integer() });
+                },
+            .message = "child 2 of forList has type i64, expected unit",
+        },
+        {
+            .rule = "the body of a loop over a seq",
+            .build =
+                [](TestTree& t) {
+                    return t.add(ForSeqExpr { .local = LocalId { 1 }, .name = "x" },
+                                 t.unit,
+                                 { t.add(SeqExpr {}, t.seq(t.i64), { t.nothing() }), t.integer() });
+                },
+            .message = "child 2 of forSeq has type i64, expected unit",
+        },
+        {
+            .rule = "the body of a loop over a range",
+            .build =
+                [](TestTree& t) {
+                    return t.add(ForRangeExpr { .local = LocalId { 1 }, .name = "i" },
+                                 t.unit,
+                                 { t.integer(), t.integer(), t.integer(), t.integer() });
+                },
+            .message = "child 4 of forRange has type i64, expected unit",
+        },
+        {
+            .rule = "the step of a range",
+            .build =
+                [](TestTree& t) {
+                    return t.add(ForRangeExpr { .local = LocalId { 1 }, .name = "i" },
+                                 t.unit,
+                                 { t.integer(), t.add(IntExpr { "1" }, t.u8), t.integer(), t.nothing() });
+                },
+            .message = "child 2 of forRange has type u8, expected i64",
+        },
+        {
+            .rule = "the end of a range",
+            .build =
+                [](TestTree& t) {
+                    return t.add(ForRangeExpr { .local = LocalId { 1 }, .name = "i" },
+                                 t.unit,
+                                 { t.integer(), t.integer(), t.add(IntExpr { "1" }, t.u8), t.nothing() });
+                },
+            .message = "child 3 of forRange has type u8, expected i64",
+        },
+        {
+            .rule = "the body of a tryWith",
+            .build =
+                [](TestTree& t) {
+                    return t.add(
+                        TryWithExpr {
+                            .number = TryId { 1 },
+                            .catches = t.option(t.i64),
+                            .arms = { { .pattern = t.any(t.option(t.i64)), .body = t.integer() } },
+                        },
+                        t.i64,
+                        { t.text() });
+                },
+            .message = "child 1 of tryWith has type str, expected i64",
+        },
+        {
+            .rule = "a handler of a tryWith",
+            .build =
+                [](TestTree& t) {
+                    return t.add(
+                        TryWithExpr {
+                            .number = TryId { 1 },
+                            .catches = t.option(t.i64),
+                            .arms = { { .pattern = t.any(t.option(t.i64)), .body = t.text() } },
+                        },
+                        t.i64,
+                        { t.integer() });
+                },
+            .message = "the body of arm 1 of tryWith has type str, expected i64",
+        },
+        {
+            .rule = "the body of a tryFinally",
+            .build = [](TestTree& t) { return t.add(TryFinallyExpr {}, t.i64, { t.text(), t.nothing() }); },
+            .message = "child 1 of tryFinally has type str, expected i64",
+        },
+        {
+            .rule = "an updated value that is no record",
+            .build =
+                [](TestTree& t) {
+                    return t.add(UpdateRecordExpr { { "x" } }, t.i64, { t.integer(), t.integer() });
+                },
+            .message = "updateRecord has type i64, expected a record",
+        },
+        {
+            .rule = "a type that only an inner expression has",
+            .build =
+                [](TestTree& t) {
+                    return t.block(
+                        { t.let(1, t.add(ListExpr {}, t.list(t.named("geo", "Ghost")))), none(t) });
+                },
+            .message = "type 'geo.Ghost' is not listed in uses",
+        },
+    });
+}
+
+TEST_CASE("Validator.types_of_top_level_statements")
+{
+    auto t = TestTree {};
+    auto const a = t.tree.addBinding(
+        { .name = "a", .type = t.i64, .generics = {}, .isMutable = true, .definition = Value {} });
+    auto const expect = [&](std::vector<ExprId> const& statements, Messages const& messages) {
+        t.inFunction(t.integer());
+        t.main(statements);
+        CHECK(t.messages() == messages);
+    };
+    SECTION("initTopLevel")
+    {
+        expect({ ignore(t, t.add(InitTopLevelExpr { a }, t.i64, { t.integer() })) },
+               { "initTopLevel has type i64, expected unit" });
+    }
+    SECTION("an assignment")
+    {
+        expect(
+            {
+                t.init(a, t.integer()),
+                ignore(t, t.add(AssignExpr { TopLevelRef { a } }, t.i64, { t.integer() })),
+            },
+            { "assign has type i64, expected unit" });
+    }
+    SECTION("a value of another type")
+    {
+        expect({ t.init(a, t.integer()), t.add(AssignExpr { TopLevelRef { a } }, t.unit, { t.text() }) },
+               { "child 1 of assign has type str, expected i64" });
+    }
+}
+
+TEST_CASE("Validator.accepts_other_types_in_ranges_and_handlers")
+{
+    auto t = TestTree {};
+    auto const small = [&] {
+        return t.add(IntExpr { "1" }, t.u8);
+    };
+    auto const failed = t.result(t.i64, t.str);
+    t.main({
+        t.add(ForRangeExpr { .local = LocalId { 1 }, .name = "i" },
+              t.unit,
+              { small(), small(), small(), ignore(t, t.local(1, t.u8)) }),
+        t.add(
+            TryWithExpr {
+                .number = TryId { 1 },
+                .catches = failed,
+                .arms = { { .pattern = t.any(failed), .body = t.nothing() } },
+            },
+            t.unit,
+            { t.nothing() }),
+    });
+    CHECK(t.messages() == Messages {});
+}
+
+TEST_CASE("Validator.generic_types_are_compared_part_by_part")
+{
+    // The built-in takes a type written with a variable; the call gives i64 for it.
+    struct Case
+    {
+        std::string rule;
+        std::function<TypeId(TestTree&, TypeId)>
+            parameter;                             ///< The parameter's type, with a type for `(var 0)`.
+        std::function<TypeId(TestTree&)> argument; ///< The type of the argument.
+        bool isValid;
+    };
+
+    static auto const box = [](TestTree& t, std::string module, std::string name, TypeId content) {
+        return t.named(std::move(module), std::move(name), { content });
+    };
+    auto const boxOf = [](TestTree& t, TypeId content) {
+        return box(t, "m", "Box", content);
+    };
+    auto const pairOf = [](TestTree& t, TypeId content) {
+        return t.tuple({ content, t.str });
+    };
+    auto const cases = std::vector<Case> {
+        {
+            .rule = "the same type",
+            .parameter = boxOf,
+            .argument = [](TestTree& t) { return box(t, "m", "Box", t.i64); },
+            .isValid = true,
+        },
+        {
+            .rule = "another argument",
+            .parameter = boxOf,
+            .argument = [](TestTree& t) { return box(t, "m", "Box", t.str); },
+            .isValid = false,
+        },
+        {
+            .rule = "another module",
+            .parameter = boxOf,
+            .argument = [](TestTree& t) { return box(t, "n", "Box", t.i64); },
+            .isValid = false,
+        },
+        {
+            .rule = "another name",
+            .parameter = boxOf,
+            .argument = [](TestTree& t) { return box(t, "m", "Bag", t.i64); },
+            .isValid = false,
+        },
+        {
+            .rule = "another kind",
+            .parameter = boxOf,
+            .argument = [](TestTree& t) { return t.list(t.i64); },
+            .isValid = false,
+        },
+        {
+            .rule = "the same tuple",
+            .parameter = pairOf,
+            .argument = [](TestTree& t) { return t.tuple({ t.i64, t.str }); },
+            .isValid = true,
+        },
+        {
+            .rule = "a longer tuple",
+            .parameter = pairOf,
+            .argument = [](TestTree& t) { return t.tuple({ t.i64, t.str, t.str }); },
+            .isValid = false,
+        },
+        {
+            .rule = "an option for a list",
+            .parameter = [](TestTree& t, TypeId content) { return t.list(content); },
+            .argument = [](TestTree& t) { return t.option(t.i64); },
+            .isValid = false,
+        },
+    };
+    for (auto const& tested: cases)
+    {
+        INFO(tested.rule);
+        auto t = TestTree {};
+        for (auto const& [module, name]: { std::pair { "m", "Box" }, { "n", "Box" }, { "m", "Bag" } })
+            t.tree.useType({ .module = module, .name = name, .parameters = 1, .definition = OpaqueDecl {} });
+        auto const take = t.builtin("take", t.fun({ tested.parameter(t, t.variable(0)) }, t.unit), 1, { {} });
+        auto const argument = tested.argument(t);
+        auto const call = t.add(
+            CallDirectExpr { .target = take, .typeArguments = { t.i64 }, .position = CallPosition::Tail },
+            t.unit,
+            { t.local(0, argument) });
+        t.function("f", { TestTree::param(0, argument) }, call);
+        CHECK(t.messages().empty() == tested.isValid);
+    }
+}
+
+TEST_CASE("Validator.a_wrong_declaration_does_not_break_its_uses")
+{
+    auto t = TestTree {};
+    SECTION("a variable beyond the generics")
+    {
+        auto const show = t.builtin("show", t.fun({ t.variable(1) }, t.unit), 1, { {} });
+        t.main({
+            t.add(CallDirectExpr { .target = show, .typeArguments = { t.i64 } }, t.unit, { t.integer() }),
+        });
+        CHECK(t.messages()
+              == Messages { "'show' uses type variable 1, but has 1 type parameter",
+                            "child 1 of callDirect has type i64, expected (var 1)" });
+    }
+    SECTION("more parameters than the type has")
+    {
+        auto const show = t.builtin("show", t.fun({ t.i64 }, t.unit), 2);
+        t.main({ t.call(show, t.unit, { t.integer(), t.integer() }) });
+        CHECK(t.messages() == Messages { "'show' has type (fun i64 unit), which does not take 2 arguments" });
+    }
+    SECTION("a comparison of variables that nothing declares")
+    {
+        auto const x = t.variable(0);
+        auto const equal = t.add(CompareExpr { CompareOp::Eq }, t.boolean, { t.local(0, x), t.local(0, x) });
+        t.function("f", { TestTree::param(0, x) }, equal);
+        const auto* const unknown = "local uses type variable 0, but there are 0 here";
+        CHECK(t.messages()
+              == Messages { "'f' uses type variable 0, but has 0 type parameters", unknown, unknown });
+    }
+}
+
+TEST_CASE("Validator.partial_calls")
+{
+    auto t = TestTree {};
+    auto const minus = t.builtin("minus", t.fun({ t.i64, t.i64 }, t.i64), 2);
+    auto const partial = [&](Target target, ExprId argument) {
+        t.main({
+            ignore(t,
+                   t.add(PartialExpr { .target = std::move(target), .typeArguments = {} },
+                         t.fun({ t.i64 }, t.i64),
+                         { argument })),
+        });
+        return t.messages();
+    };
+    CHECK(partial(minus, t.integer()) == Messages {});
+    CHECK(partial(minus, t.text()) == Messages { "child 1 of partial has type str, expected i64" });
+    CHECK(partial(BuiltinRef { "ghost" }, t.integer()) == Messages { "'ghost' is not listed in uses" });
+}
+
+TEST_CASE("Validator.fields_that_a_type_does_not_have")
+{
+    auto t = TestTree {};
+    auto const expect = [&](decltype(TypeDecl::definition) definition, std::string name) {
+        t.tree.addTypeDecl({ .module = "", .name = "A", .definition = std::move(definition) });
+        auto const type = t.named("", "A");
+        auto const message = Messages { std::format("type A has no field '{}'", name) };
+        t.function("f",
+                   { TestTree::param(0, type) },
+                   t.add(FieldExpr { std::move(name) }, t.i64, { t.local(0, type) }));
+        CHECK(t.messages() == message);
+    };
+    SECTION("an opaque type")
+    {
+        expect(OpaqueDecl {}, "x");
+    }
+    SECTION("a union without cases")
+    {
+        expect(UnionDecl {}, "x");
+    }
+    SECTION("an unnamed field")
+    {
+        expect(UnionDecl { { { .name = "C", .fields = { { .name = "", .type = t.i64 } } } } }, "");
+    }
+}
+
+TEST_CASE("Validator.named_types_that_cannot_be_compared")
+{
+    auto t = TestTree {};
+    auto const compare = [&](CompareOp op, TypeId type) {
+        t.function("f",
+                   { TestTree::param(0, type) },
+                   t.add(CompareExpr { op }, t.boolean, { t.local(0, type), t.local(0, type) }));
+        return t.messages();
+    };
+    SECTION("a record has no order")
+    {
+        t.tree.addTypeDecl(
+            { .module = "", .name = "A", .definition = RecordDecl { { { .name = "x", .type = t.i64 } } } });
+        CHECK(compare(CompareOp::Lt, t.named("", "A")) == Messages { "A is not ordered" });
+    }
+    SECTION("only the built-in Size is ordered")
+    {
+        t.tree.addTypeDecl({ .module = "", .name = "Size", .definition = OpaqueDecl {} });
+        CHECK(compare(CompareOp::Eq, t.named("", "Size")) == Messages { "Size is not comparable" });
+    }
+    SECTION("a union with a function in a case")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition =
+                UnionDecl {
+                    {
+                        {
+                            .name = "C",
+                            .fields = { { .name = "", .type = t.fun({ t.i64 }, t.i64) } },
+                        },
+                    },
+                },
+        });
+        CHECK(compare(CompareOp::Eq, t.named("", "A")) == Messages { "A is not comparable" });
+    }
+}
 
 TEST_CASE("Validator.calls")
 {

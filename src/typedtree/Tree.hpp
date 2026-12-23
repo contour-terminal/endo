@@ -919,8 +919,14 @@ class Tree
     PatternId addPattern(Pattern pattern);
     /// Adds a mark.
     MarkId addMark(Mark mark);
-    /// Declares a top-level function or value.
+    /// Declares a top-level function or value. The ids are consecutive and start at 0.
+    /// @param binding The function or value.
+    /// @return Its id, which is the one that nextBindingId() gave before.
     BindingId addBinding(Binding binding);
+    /// Tells the id of a binding before it is added, so that the body of a recursive function can refer to
+    /// it. The later functions of its group have the ids after it.
+    /// @return The id that the next addBinding() returns.
+    [[nodiscard]] BindingId nextBindingId() const noexcept;
     /// Declares a type of the file.
     TypeDeclId addTypeDecl(TypeDecl decl);
     /// Lists an imported module. Called once for each `import` line, in their order.

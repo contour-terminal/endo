@@ -79,7 +79,7 @@ class Facts
     [[nodiscard]] std::string describe(Target const& target) const;
 
     /// @return The number of generics a type needs: one more than the highest number of a variable in it.
-    [[nodiscard]] uint32_t genericsNeeded(TypeId id) const;
+    [[nodiscard]] uint64_t genericsNeeded(TypeId id) const;
 
     /// Checks once for each type that all named types in it are declared and have the right number of
     /// arguments.
@@ -200,7 +200,7 @@ class Facts
 
     Tree const& _tree;
     std::vector<ValidationError> _errors;
-    std::vector<uint32_t> _genericsNeeded; ///< By type.
+    std::vector<uint64_t> _genericsNeeded; ///< By type.
     std::vector<bool> _hasFunction;        ///< By type.
     std::vector<bool> _isIncomparable;     ///< By type.
     std::vector<bool> _namesChecked;       ///< By type.
