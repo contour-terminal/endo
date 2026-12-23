@@ -55,6 +55,11 @@ if(ENDO_USE_ISOLINE)
     add_executable(endo-startup-benchmark EXCLUDE_FROM_ALL benchmark/Startup.cpp)
     target_link_libraries(endo-startup-benchmark PRIVATE endo-codegen endo-runtime)
     enable_sanitizers(endo-startup-benchmark)
+
+    # Measures the memory of a prompt after many commands, for the same document. Built only when asked for.
+    add_executable(endo-prompt-benchmark EXCLUDE_FROM_ALL benchmark/Prompt.cpp)
+    target_link_libraries(endo-prompt-benchmark PRIVATE endo-codegen endo-runtime)
+    enable_sanitizers(endo-prompt-benchmark)
 endif()
 
 if(ENDO_TESTING)

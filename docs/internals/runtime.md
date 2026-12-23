@@ -71,6 +71,31 @@ endo-startup-benchmark compiled src/codegen/benchmark/empty.tree
 endo-startup-benchmark interpreter src/codegen/benchmark/empty.tree
 ```
 
+### Memory of a prompt
+
+Modules are never unloaded, so every command typed at a prompt costs memory until the shell ends. Measured on
+2026-12-23 on the machine above, again a busy one, by `endo-prompt-benchmark` (`src/codegen/benchmark/`), which links
+only the code generator and the runtime. `print` is a command like `println (1 + 1)`. `define` defines a value and a
+function that use those of the command before. The table has the peak memory footprint that `/usr/bin/time -l` reports,
+the largest of three runs, which differ by less than 1 %:
+
+| Session | Compiled | Interpreter |
+|---|---|---|
+| new | 8.7 MB | 8.7 MB |
+| after 10,000 times `print` | 268.3 MB | 91.9 MB |
+| after 10,000 times `define` | 332.5 MB | 149.2 MB |
+
+- MB is 1,000,000 bytes. So a compiled command costs 26 kB if it only prints and 32 kB if it defines something.
+- The memory grows evenly: 20,000 times `define` needed 660.7 MB.
+- The design allows 256 MB for 10,000 trivial commands. `print` needs 259.6 MB when compiled, which is 247.6 MiB.
+- From the text of the tree to its end, a `print` took 0.2 to 0.3 ms on average, a `define` 0.6 to 1.1 ms.
+
+To repeat it, build the target `endo-prompt-benchmark` and run, on macOS:
+
+```bash
+/usr/bin/time -l endo-prompt-benchmark compiled print 10000
+```
+
 ### Exported symbols on macOS
 
 By default an executable exports the inline functions of C++ as weak symbols, and the dynamic loader looks each of them
