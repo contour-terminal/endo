@@ -290,6 +290,22 @@ TEST_CASE("Session.normal_end")
     // Any number of scripts can have the empty name.
     CHECK(text(session.run(script("(call $hello)"))) == "completed");
     CHECK(host.output == "hello\nhello\n");
+
+    // Text with characters of two, three and four bytes, and an empty one, which is written, too.
+    host.reset();
+    auto writes = 0;
+    host.onWrite = [&writes] {
+        ++writes;
+    };
+    CHECK(text(session.run(compiled(R"(
+        (data $text "\c3\bc\e2\82\ac\f0\9f\98\80\0a")
+        (func (export "main")
+          (call $write (i32.const 0) (array.new_data $string $text (i32.const 0) (i32.const 10)))
+          (call $write (i32.const 0) (array.new_fixed $string 0)))
+        )")))
+          == "completed");
+    CHECK(host.output == "\u00fc\u20ac\U0001F600\n");
+    CHECK(writes == 2);
 }
 
 TEST_CASE("Session.failure_names_file_and_mark")
@@ -407,6 +423,39 @@ TEST_CASE("Session.a_trap_while_a_module_is_linked_is_an_ending")
     CHECK(text(session.run(compiled(R"((func (export "main"))
               (func $start (call $begin_cleanup) (unreachable)) (start $start))")))
           == "abandoned: unreachable");
+    host.reset({ 0 });
+    CHECK(text(session.run(script("(call $spins)"))) == "cancelled");
+    CHECK(host.errors.empty());
+}
+
+TEST_CASE("Session.a_module_that_trapped_while_it_was_linked_keeps_its_number")
+{
+    auto host = TestHost {};
+    auto session = createOrSkip(eachWay(), host);
+    REQUIRE(
+        text(session.run(compiled(
+            R"((func (export "main")) (global (export "f") (mut (ref null $program)) (ref.null $program)))",
+            { .name = "lib" })))
+        == "completed");
+    auto const imports = std::string_view { R"((import "lib" "f" (global $f (mut (ref null $program)))))" };
+
+    // The module leaves a function of its own in the first one before it traps.
+    CHECK(text(session.run(compiled(R"((func (export "main"))
+              (func $start (global.set $f (ref.func $fails)) (unreachable)) (start $start))",
+                                    { .file = "broken.endo", .imports = imports, .line = 3 })))
+          == "abandoned: unreachable");
+    CHECK(text(session.run(compiled(R"((func (export "main") (call_ref $program (global.get $f))))",
+                                    { .imports = imports })))
+          == "index at broken.endo:31:5-31:9");
+}
+
+TEST_CASE("Session.a_cleanup_left_open_does_not_reach_the_next_program")
+{
+    auto host = TestHost {};
+    auto session = createOrSkip(eachWay(), host);
+    // Faulty code: it leaves the cleanup without `end_cleanup`.
+    CHECK(text(session.run(script("(call $begin_cleanup) (throw $exit (i32.const 3))"))) == "exit 3");
+
     host.reset({ 0 });
     CHECK(text(session.run(script("(call $spins)"))) == "cancelled");
     CHECK(host.errors.empty());
@@ -554,6 +603,80 @@ TEST_CASE("Session.a_callback_passes_every_ending_on")
     CHECK(throughHost("(unreachable)") == "abandoned: unreachable");
     CHECK(host.output.empty());
     CHECK(throughHost("") == "completed");
+}
+
+TEST_CASE("Session.a_cleanup_can_call_back")
+{
+    auto host = TestHost {};
+    auto options = eachWay();
+    options.moreHostFunctions = { callingBack() };
+    auto session = createOrSkip(options, host);
+    // Main runs $body, then a cleanup that calls the host, which calls $inner, and says hello.
+    auto const run =
+        [&](std::string_view body, std::string_view inner, std::vector<std::size_t> presses = {}) {
+            host.reset(std::move(presses));
+            return text(session.run(compiled(std::format(R"(
+            (func $body {})
+            (func $inner {})
+            (func $calling_cleanup (call $call_back (ref.func $inner)) (call $hello))
+            (elem declare func $inner)
+            (func (export "main") (local $exception exnref)
+              (block $unwinding (result exnref)
+                (try_table (catch_all_ref $unwinding) (call $body))
+                (call $begin_cleanup)
+                (block $threw (result exnref)
+                  (try_table (catch_all_ref $threw) (call $calling_cleanup))
+                  (call $end_cleanup) (call $cleaned)
+                  (return))
+                (call $end_cleanup)
+                (throw_ref))
+              (local.set $exception)
+              (call $begin_unwinding_cleanup)
+              (block $threw (try_table (catch_all $threw) (call $calling_cleanup)))
+              (call $end_cleanup)
+              (throw_ref (local.get $exception)))
+            )",
+                                                         body,
+                                                         inner),
+                                             { .imports = R"((import "host" "call_back"
+                                                          (func $call_back (param (ref func)))))" })));
+        };
+    // Asks for Ctrl-C twice.
+    auto const slow = std::string_view { "(call $loop (i32.const 2048))" };
+
+    SECTION("that ends normally")
+    {
+        CHECK(run("", "(call $hello)") == "completed");
+        CHECK(host.output == "hello\nhello\n");
+        CHECK(run("(call $exits)", "(call $hello)") == "exit 3");
+        CHECK(host.output == "hello\nhello\n");
+    }
+    SECTION("that fails, which ends the cleanup but does not replace what is under way")
+    {
+        CHECK(run("", "(call $fails)") == "index at main.endo:11:5-11:9");
+        CHECK(host.output.empty());
+        CHECK(run("(call $exits)", "(call $fails)") == "exit 3");
+        CHECK(host.output.empty());
+    }
+    SECTION("while Ctrl-C is pressed once: the cleanup goes on, then the program is cancelled")
+    {
+        CHECK(run("", slow, { 0 }) == "cancelled");
+        CHECK(host.output == "hello\n");
+        CHECK(host.errors == Interrupts::Warning);
+        CHECK(run("(call $spins)", slow, { 0, 2 }) == "cancelled");
+        CHECK(host.output == "hello\n");
+        CHECK(host.errors == Interrupts::Warning);
+    }
+    SECTION("while Ctrl-C is pressed twice: the cleanup is abandoned")
+    {
+        CHECK(run("", slow, { 0, 1 }) == "abandoned: the cleanup was abandoned after Ctrl-C");
+        CHECK(host.output.empty());
+        CHECK(host.errors == Interrupts::Warning);
+        CHECK(run("(call $spins)", slow, { 0, 2, 3 }) == "abandoned: the cleanup was abandoned after Ctrl-C");
+        CHECK(host.output.empty());
+        CHECK(run("", "") == "completed");
+        CHECK(host.output == "hello\n");
+    }
 }
 
 TEST_CASE("Session.garbage_is_collected_at_every_host_function_if_asked_for")

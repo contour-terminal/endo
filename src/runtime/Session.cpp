@@ -189,6 +189,9 @@ struct Session::State
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
         std::tuple<int32_t, int32_t, int32_t> const& results) const;
 
+    /// Calls the runtime module's `recover`, which forgets the program before.
+    [[nodiscard]] std::expected<void, std::string> resetRuntime();
+
     /// Makes the runtime module usable again after a call that failed, and says how that ended.
     [[nodiscard]] std::expected<Ending, std::string> recoverFrom(api::CallError const& error);
 };
@@ -328,8 +331,15 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     if (!imports)
         return std::unexpected { imports.error() };
 
+    // Faulty code can have left a cleanup open, although its program ended without a trap.
+    if (auto const ready = resetRuntime(); !ready)
+        return std::unexpected { ready.error() };
     hostSide->interrupts.startProgram();
     hostSide->complaint.clear();
+    // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
+    // already be in use elsewhere.
+    module.marks.shrink_to_fit();
+    records.push_back({ .file = std::move(module.file), .marks = std::move(module.marks) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
     if (!instance)
     {
@@ -341,9 +351,6 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
             return Abandoned { .reason = describeTrap(api::Trap { api::TrapCode::AllocationLimitExceeded }) };
         return std::unexpected { describeRefusal(*loaded, instance.error()) };
     }
-    module.marks.shrink_to_fit();
-    records.push_back({ .file = std::move(module.file), .marks = std::move(module.marks) });
-
     auto const main = instance->function(MainName).value();
     auto const results =
         enter->call(*store, api::Ref { .kind = api::RefKind::Func, .address = main.address() });
@@ -383,10 +390,17 @@ std::expected<Ending, std::string> Session::State::endingOf(
     return std::unexpected { std::string { "the program threw an exception of its own" } };
 }
 
-std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error)
+std::expected<void, std::string> Session::State::resetRuntime()
 {
     if (!recover->call(*store))
         return std::unexpected { std::string { "the runtime module cannot be made usable again" } };
+    return {};
+}
+
+std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error)
+{
+    if (auto const ready = resetRuntime(); !ready)
+        return std::unexpected { ready.error() };
 
     return std::visit(core::Overloaded {
                           [&](api::Trap const& trap) -> std::expected<Ending, std::string> {
