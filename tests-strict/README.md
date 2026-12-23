@@ -5,8 +5,9 @@ A first set of programs in the strict language, most of them converted from `tes
 [design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The language".
 How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
 
-For now, only the test `Corpus_test.cpp` in `src/frontend/syntax/` reads these files: each must parse without a
-message, unless it states an error of the parser. Nothing checks their types or runs them yet. `endo-test` learns
+For now, only the tests `syntax/Corpus_test.cpp` and `check/Resolver_test.cpp` in `src/frontend/` read these files: each
+must parse, and its names must refer to something, unless it states an error. A new program with a mistake in a name
+also goes into the list in `Resolver_test.cpp`. Nothing checks their types or runs them yet. `endo-test` learns
 `# mode: check` later. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
 
 ## Adding a file
