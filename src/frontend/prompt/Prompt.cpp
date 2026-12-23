@@ -124,6 +124,63 @@ namespace
         return result;
     }
 
+    /// Checks a part, whose file is moved out of it.
+    /// @param part The part.
+    /// @param source The whole line.
+    /// @param session The name of its tree.
+    /// @param scope The names in scope.
+    /// @param catalogue The built-in functions and types.
+    [[nodiscard]] CheckedPart check(syntax::LinePart& part,
+                                    std::string_view source,
+                                    std::string session,
+                                    PromptScope const& scope,
+                                    Catalogue const& catalogue)
+    {
+        auto const about = SessionPart { .session = std::move(session),
+                                         .role = part.role,
+                                         .deciding = part.deciding,
+                                         .nameChange = part.nameChange };
+        return checkPart(std::move(part.file), source, about, scope, catalogue, {});
+    }
+
+    /// A part that was read and, without an error in its syntax, checked.
+    struct ReadAndChecked
+    {
+        ReadPart read; ///< The part; its file is in `checked`.
+        std::optional<CheckedPart> checked;
+    };
+
+    /// Reads one part and checks it. Whether `f () && println "a"` is one value or two parts depends on the
+    /// type of `f ()`, so such a part is read twice.
+    /// @param source The whole line.
+    /// @param from Where to read.
+    /// @param session The name of the tree.
+    /// @param scope The names in scope.
+    /// @param catalogue The built-in functions and types.
+    [[nodiscard]] ReadAndChecked readAndCheck(std::string_view source,
+                                              NextPart const& from,
+                                              std::string const& session,
+                                              PromptScope const& scope,
+                                              Catalogue const& catalogue)
+    {
+        auto read = readPart(source, from, scope);
+        if (!read.part)
+            return { .read = std::move(read), .checked = std::nullopt };
+        auto checked = check(*read.part, source, session, scope, catalogue);
+        if (checked.divided == DividedByType::Yes && from.joiner == syntax::Joiner::Always)
+        {
+            // Behind another part, every `&&` divides.
+            auto behind = from;
+            behind.joiner = syntax::Joiner::IfSucceeded;
+            if (auto again = readPart(source, behind, scope); again.part)
+            {
+                read = std::move(again);
+                checked = check(*read.part, source, session, scope, catalogue);
+            }
+        }
+        return { .read = std::move(read), .checked = std::move(checked) };
+    }
+
     /// @param checked A part that has a tree.
     /// @return Whether the names in scope can be others when it has run. The definition of a function that
     ///         changes them does not do that itself.
@@ -217,7 +274,9 @@ namespace
         auto count = uint32_t { 0 };
         while (next)
         {
-            auto read = readPart(source, *next, scope);
+            // No tree that runs has such a name.
+            auto [read, whole] =
+                readAndCheck(source, *next, std::format("session:check-{}", ++count), scope, catalogue);
             next = std::move(read.next);
             auto const isBroken = hasErrors(read.diagnostics);
             auto const wasFaulty = result.status == InputStatus::Faulty;
@@ -244,14 +303,9 @@ namespace
             }
             result.end = syntax::canGoOn(source, *read.part) ? LineEnd::Open : LineEnd::Complete;
 
-            auto const canDefineMore = !next && !isEnded(source) && isRecursive(read.part->file);
-
-            // No tree that runs has such a name.
-            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
-                                               .role = read.part->role,
-                                               .deciding = read.part->deciding,
-                                               .nameChange = read.part->nameChange };
-            auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
+            auto& checked = *whole;
+            auto const canDefineMore =
+                !next && !isEnded(source) && checked.typed && isRecursive(checked.typed->resolved.file);
             if (highlighter != nullptr)
                 highlighter->addPart(read.tokens, checked.typed ? &*checked.typed : nullptr);
             if (result.status == InputStatus::Empty)
@@ -329,20 +383,18 @@ namespace
         auto count = uint32_t { 0 };
         while (next)
         {
-            auto read = readPart(source, *next, scope);
+            // No tree that runs has such a name.
+            auto const session = std::format("session:check-{}", ++count);
+            auto [read, whole] = readAndCheck(source, *next, session, scope, catalogue);
             next = std::move(read.next);
             tokens.append_range(read.tokens);
             // Behind an error in the syntax nothing is read, so the part with it is the last one.
             auto const isBroken = !read.part;
-            auto part = std::move(isBroken ? read.broken : read.part);
+            auto& part = isBroken ? read.broken : read.part;
             if (!part || position < startOf(part->range))
                 return std::nullopt;
             auto const range = part->range;
-            // No tree that runs has such a name.
-            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
-                                               .role = part->role,
-                                               .deciding = part->deciding };
-            auto checked = checkPart(std::move(part->file), source, session, scope, catalogue, {});
+            auto checked = whole ? *std::move(whole) : check(*part, source, session, scope, catalogue);
             auto const isLast = !next || lines.offsetOf(position) < next->text.find_first_not_of(" \t\r\n");
             if (!isLast)
             {
@@ -536,7 +588,9 @@ namespace
                 // The names can be others than when the line was read. A mistake that appears now ends the
                 // line: what follows was not meant for it, also not behind `||`.
                 auto const joiner = _next->joiner;
-                auto read = readPart(_source->text, *_next, _memory->scope);
+                auto const session = _memory->newSession();
+                auto [read, result] =
+                    readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue);
                 _next = std::move(read.next);
                 if (!read.part && !hasErrors(read.diagnostics))
                     break;
@@ -547,16 +601,7 @@ namespace
                     return std::unexpected { std::move(read.diagnostics) };
                 }
 
-                auto const session = SessionPart { .session = _memory->newSession(),
-                                                   .role = read.part->role,
-                                                   .deciding = read.part->deciding,
-                                                   .nameChange = read.part->nameChange };
-                auto checked = checkPart(std::move(read.part->file),
-                                         _source->text,
-                                         session,
-                                         _memory->scope,
-                                         _memory->catalogue,
-                                         {});
+                auto& checked = *result;
                 if (isSkipped(joiner, previous))
                 {
                     _missing.add(*checked.interface);
@@ -569,8 +614,7 @@ namespace
                 }
                 std::ranges::move(checked.diagnostics, std::back_inserter(read.diagnostics));
                 std::erase_if(read.diagnostics, [&](Diagnostic const& notice) { return wasShown(notice); });
-                return give(
-                    std::move(checked), session.session, read.part->range, std::move(read.diagnostics));
+                return give(std::move(checked), session, read.part->range, std::move(read.diagnostics));
             }
             _missing.clear();
             return std::nullopt;
