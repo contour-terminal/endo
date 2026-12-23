@@ -24,9 +24,10 @@ files, so `endo format` skips the folder in CI.
 - Every error has to be expected. One that only follows from another error, which the front end should not report, is
   stated with `# expect-follow-on-error:`.
 - Without any expectation, a program must not print anything.
-- A program that cannot be compiled yet is listed in the file `skipped.txt` of its folder; the test `endo-test-strict`
-  fails if one is skipped without that, or runs although it is listed. `endo-test --dir tests-strict --write-skipped`
-  writes the lists anew. Look at the difference before you commit it: a new line can also mean that something broke.
+- A program that cannot be compiled yet is listed in the file `skipped.txt` of its folder; the tests
+  `endo-test-strict-…` fail if one is skipped without that, or runs although it is listed. `endo-test --dir tests-strict
+  --write-skipped` writes the lists anew. Look at the difference before you commit it: a new line can also mean that
+  something broke.
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the

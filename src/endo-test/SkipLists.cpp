@@ -129,11 +129,11 @@ TestResult SkipLists::judge(TestResult result) const
     return result;
 }
 
-std::vector<std::string> SkipLists::missingTests(std::vector<TestResult> const& results) const
+std::vector<std::string> SkipLists::missingTests(std::vector<fs::path> const& tests) const
 {
     auto missing = _tests;
-    for (auto const& result: results)
-        missing.erase(pathOf(result));
+    for (auto const& test: tests)
+        missing.erase(test.generic_string());
     return { missing.begin(), missing.end() };
 }
 

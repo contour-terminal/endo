@@ -19,6 +19,7 @@ if(ENDO_TESTING)
         IsolineRunner.hpp IsolineRunner.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
+        Shard.hpp
         SkipLists.hpp SkipLists.cpp
         TestProcesses.hpp TestProcesses.cpp
         # Reuse TestRuntime from endo-language (no Catch2 dependency)
@@ -43,7 +44,12 @@ if(ENDO_TESTING)
     add_test(NAME endo-test COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests")
     add_test(NAME endo-examples COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/examples")
     # The programs in the strict language, on Isoline. Those that it cannot compile yet are skipped.
-    add_test(NAME endo-test-strict COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests-strict")
+    # In parts, since in a debug build with the sanitizers they take ten minutes of processor time.
+    set(_strict_parts 8)
+    foreach(_part RANGE 1 ${_strict_parts})
+        add_test(NAME endo-test-strict-${_part}
+            COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests-strict" --shard ${_part}/${_strict_parts})
+    endforeach()
     add_test(NAME check-endo-formatting COMMAND $<TARGET_FILE:endo-bin> format --check --recursive "${CMAKE_SOURCE_DIR}/tests")
     set_tests_properties(check-endo-formatting PROPERTIES TIMEOUT 60)
     enable_sanitizers(endo-test)
@@ -52,6 +58,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-test
         ../runtime/test_main.cpp
         IsolineRunner_test.cpp
+        Shard.hpp Shard_test.cpp
         SkipLists_test.cpp
         IsolineRunner.hpp IsolineRunner.cpp
         MockSystem.hpp MockSystem.cpp

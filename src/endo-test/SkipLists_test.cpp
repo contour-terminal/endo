@@ -59,6 +59,10 @@ TEST_CASE("SkipLists.only_listed_tests_may_be_skipped")
                                        resultOf(passing, TestOutcome::Pass),
                                        resultOf(shell, TestOutcome::Skip) };
 
+    auto const paths = std::vector<std::filesystem::path> {
+        "lists/Deep/z.endo", "lists/a.endo", "types/p.endo", "types/s.endo"
+    };
+
     auto const before = SkipLists::read(folder.path());
     REQUIRE(before.has_value());
     auto const unlisted = before->judge(results[0]);
@@ -66,7 +70,7 @@ TEST_CASE("SkipLists.only_listed_tests_may_be_skipped")
     CHECK(unlisted.failureMessage == "Skipped, but not listed in lists/skipped.txt: a; b");
     CHECK(before->judge(results[2]).outcome == TestOutcome::Pass);
     CHECK(before->judge(results[3]).outcome == TestOutcome::Skip);
-    CHECK(before->missingTests(results) == std::vector<std::string> { "types/old.endo" });
+    CHECK(before->missingTests(paths) == std::vector<std::string> { "types/old.endo" });
 
     REQUIRE(SkipLists::write(folder.path(), results).has_value());
     CHECK(contentOf(folder / "lists/skipped.txt") == "Deep/z.endo  a; b\na.endo  a; b\n");
@@ -75,7 +79,7 @@ TEST_CASE("SkipLists.only_listed_tests_may_be_skipped")
     auto const after = SkipLists::read(folder.path());
     REQUIRE(after.has_value());
     CHECK(after->judge(results[0]).outcome == TestOutcome::Skip);
-    CHECK(after->missingTests(results).empty());
+    CHECK(after->missingTests(paths).empty());
     auto const running = after->judge(resultOf(nested, TestOutcome::Pass));
     CHECK(running.outcome == TestOutcome::Fail);
     CHECK(running.failureMessage == "It runs now: remove it from the list lists/skipped.txt");

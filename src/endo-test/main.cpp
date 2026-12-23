@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Shard.hpp"
 #include "SkipLists.hpp"
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
@@ -54,6 +55,7 @@ void printUsage(char const* progName)
     std::cout << "  -f, --format <fmt>   Output format: pretty (default), tap\n";
     std::cout << "  -v, --verbose        Show output for passing tests\n";
     std::cout << "  --list               List test files without running\n";
+    std::cout << "  --shard <i>/<n>      Run only the i-th of n parts; each test is in exactly one\n";
     std::cout
         << "  --write-skipped      Write the lists skipped.txt of the isoline mode anew; runs all tests\n";
     std::cout << "  -h, --help           Show this help\n";
@@ -113,7 +115,8 @@ struct CliOptions
     bool verbose = false;
     bool listOnly = false;
     bool writeSkipped =
-        false; ///< Whether to write the lists of skipped tests instead of comparing with them.
+        false;               ///< Whether to write the lists of skipped tests instead of comparing with them.
+    endo::test::Shard shard; ///< The part of the tests to run; all if not given.
     std::vector<std::string> filters;
 };
 
@@ -176,6 +179,16 @@ struct CliOptions
         {
             opts.listOnly = true;
         }
+        else if (arg == "--shard")
+        {
+            auto const shard = ++i < argc ? endo::test::parseShard(argv[i]) : std::nullopt;
+            if (!shard)
+            {
+                std::cerr << "Error: --shard requires a part such as 2/8\n";
+                return std::nullopt;
+            }
+            opts.shard = *shard;
+        }
         else if (arg == "--write-skipped")
         {
             opts.writeSkipped = true;
@@ -191,9 +204,10 @@ struct CliOptions
         }
     }
 
-    if (opts.writeSkipped && !opts.filters.empty())
+    if (opts.writeSkipped && (!opts.filters.empty() || opts.shard.count != 1))
     {
-        std::cerr << "Error: --write-skipped needs the results of all tests, so it takes no filter\n";
+        std::cerr << "Error: --write-skipped needs the results of all tests, so it takes no filter and no "
+                     "--shard\n";
         return std::nullopt;
     }
     return opts;
@@ -244,10 +258,12 @@ int main(int argc, char* argv[])
 
     // Parse all test files and apply filters
     std::vector<endo::test::TestFile> parsedTests;
+    std::vector<fs::path> allTests; // Below the test directory, also those that do not run now.
     for (auto const& filePath: testFiles)
     {
         auto const relativePath = fs::relative(filePath, testDir).string();
-        if (!matchesFilters(relativePath, opts->filters))
+        allTests.emplace_back(relativePath);
+        if (!opts->shard.contains(allTests.size() - 1) || !matchesFilters(relativePath, opts->filters))
             continue;
 
         auto testFile = endo::test::TestFileParser::parse(filePath, relativePath);
@@ -309,9 +325,9 @@ int main(int argc, char* argv[])
             return 1;
         }
     }
-    else if (opts->filters.empty())
+    else
     {
-        auto const missing = skipLists->missingTests(results);
+        auto const missing = skipLists->missingTests(allTests);
         for (auto const& test: missing)
             std::cerr << std::format("Error: {} is in a skipped.txt, but does not exist\n", test);
         if (!missing.empty())

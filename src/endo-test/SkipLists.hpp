@@ -44,9 +44,10 @@ class SkipLists
     /// @return The result that counts.
     [[nodiscard]] TestResult judge(TestResult result) const;
 
-    /// @param results The results of all tests.
+    /// @param tests The paths of all tests below the test directory, also of those that do not run now.
     /// @return The listed tests that do not exist.
-    [[nodiscard]] std::vector<std::string> missingTests(std::vector<TestResult> const& results) const;
+    [[nodiscard]] std::vector<std::string> missingTests(
+        std::vector<std::filesystem::path> const& tests) const;
 
   private:
     std::set<std::string, std::less<>> _tests; ///< Their paths below the test directory, with `/`.
