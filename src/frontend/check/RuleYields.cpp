@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include <frontend/check/RuleParts.hpp>
@@ -13,9 +14,14 @@ namespace endo::frontend
 
 namespace
 {
-    /// What closes a value when it ends, for messages.
+    /// A part of a `seq` that closes a value when it ends.
+    struct Closer
+    {
+        std::string_view name;   ///< What a message calls it.
+        bool isReported = false; ///< Whether a `yield` in it was reported. All others are the same mistake.
+    };
+
     constexpr auto ClosingBlock = std::string_view { "a block with 'let use'" };
-    constexpr auto ClosingArm = std::string_view { "an arm that closes a value" };
 
     /// Finds every `yield` that a `seq` can stop at while a value is open.
     class Yields: public RuleWalk
@@ -23,19 +29,19 @@ namespace
       public:
         Yields(RuleInput const& input, Reports& reports): _input { input }, _reports { reports } {}
 
-        void found(syntax::Expr const& /*expr*/, syntax::Seq const& node) { look(*node.body, {}); }
+        void found(syntax::Expr const& /*expr*/, syntax::Seq const& node) { look(*node.body, nullptr); }
 
       private:
-        // {{{ The parts where a `yield` can stand. `closer` is what closes a value around them, if anything.
+        // {{{ The parts where a `yield` can stand. `closer` is what closes a value around them, or null.
 
-        void look(syntax::Expr const& expr, std::string_view closer)
+        void look(syntax::Expr const& expr, Closer* closer)
         {
             std::visit([&](auto const& node) { lookInside(node, closer); }, expr.node);
         }
 
-        void lookInside(syntax::Paren const& node, std::string_view closer) { look(*node.inner, closer); }
+        void lookInside(syntax::Paren const& node, Closer* closer) { look(*node.inner, closer); }
 
-        void lookInside(syntax::If const& node, std::string_view closer)
+        void lookInside(syntax::If const& node, Closer* closer)
         {
             for (auto const& branch: node.branches)
                 look(*branch.body, closer);
@@ -43,59 +49,61 @@ namespace
                 look(*node.otherwise, closer);
         }
 
-        void lookInside(syntax::Match const& node, std::string_view closer)
+        void lookInside(syntax::Match const& node, Closer* closer)
         {
             for (auto const& arm: node.arms)
-                look(*arm.body, bindsOpenValue(*arm.pattern) ? ClosingArm : closer);
+            {
+                auto closingArm = Closer { .name = "an arm that closes a value" };
+                look(*arm.body, bindsOpenValue(*arm.pattern) ? &closingArm : closer);
+            }
         }
 
-        void lookInside(syntax::LetIn const& node, std::string_view closer)
+        void lookInside(syntax::LetIn const& node, Closer* closer)
         {
-            look(*node.body, isLetUse(*node.definition) ? ClosingBlock : closer);
+            auto block = Closer { .name = ClosingBlock };
+            look(*node.body, isLetUse(*node.definition) ? &block : closer);
         }
 
-        void lookInside(syntax::Block const& node, std::string_view closer)
+        void lookInside(syntax::Block const& node, Closer* closer)
         {
             auto const closes =
                 std::ranges::any_of(node.statements, [](auto const& each) { return isLetUse(*each); });
+            auto block = Closer { .name = ClosingBlock };
             for (auto const& statement: node.statements)
-                std::visit(
-                    [&](auto const& each) { lookInside(*statement, each, closes ? ClosingBlock : closer); },
-                    statement->node);
+                std::visit([&](auto const& each) { lookInside(*statement, each, closes ? &block : closer); },
+                           statement->node);
         }
 
-        void lookInside(syntax::Stmt const& /*statement*/,
-                        syntax::ExprStmt const& node,
-                        std::string_view closer)
+        void lookInside(syntax::Stmt const& /*statement*/, syntax::ExprStmt const& node, Closer* closer)
         {
             look(*node.expr, closer);
         }
 
-        void lookInside(syntax::Stmt const& /*statement*/, syntax::While const& node, std::string_view closer)
+        void lookInside(syntax::Stmt const& /*statement*/, syntax::While const& node, Closer* closer)
         {
             look(*node.body, closer);
         }
 
-        void lookInside(syntax::Stmt const& /*statement*/, syntax::For const& node, std::string_view closer)
+        void lookInside(syntax::Stmt const& /*statement*/, syntax::For const& node, Closer* closer)
         {
             look(*node.body, closer);
         }
 
-        void lookInside(syntax::Stmt const& statement, syntax::Yield const& /*node*/, std::string_view closer)
+        void lookInside(syntax::Stmt const& statement, syntax::Yield const& /*node*/, Closer* closer)
         {
-            if (!closer.empty())
+            if (closer != nullptr && !std::exchange(closer->isReported, true))
                 _reports.error(statement.range,
-                               std::format("'yield' cannot stand in {}", closer),
+                               std::format("'yield' cannot stand in {}", closer->name),
                                "open the value outside of the 'seq'");
         }
 
         template <typename Node>
-        void lookInside(syntax::Stmt const& /*statement*/, Node const& /*node*/, std::string_view /*closer*/)
+        void lookInside(syntax::Stmt const& /*statement*/, Node const& /*node*/, Closer* /*closer*/)
         {
         }
 
         template <typename Node>
-        void lookInside(Node const& /*node*/, std::string_view /*closer*/)
+        void lookInside(Node const& /*node*/, Closer* /*closer*/)
         {
         }
 

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -51,8 +53,8 @@ enum class CheckedUntil : uint8_t
         if (until == CheckedUntil::Names)
             return interfaceOf(resolved, name);
         auto const typed = infer(std::move(resolved), Catalogue::builtIn(), imported, messages);
-        checkExhaustiveness(typed, messages);
-        checkRules(typed, Catalogue::builtIn(), messages);
+        checkExhaustiveness(typed, imported, messages);
+        checkRules(typed, Catalogue::builtIn(), imported, messages);
         return interfaceOf(typed, name, imported);
     };
     auto const write = [&](Diagnostics const& messages, std::string const& content) {

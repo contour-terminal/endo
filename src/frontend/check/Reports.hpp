@@ -3,8 +3,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <set>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -32,14 +33,22 @@ class Reports
     /// @return The number of reports so far.
     [[nodiscard]] std::size_t count() const noexcept { return _found.size(); }
 
-    /// Passes all reports on, in the order of their places.
+    /// Passes all reports on, in the order of their places. An error at a place where there is one already,
+    /// from here or from an earlier check, is left out: it most likely comes from the same mistake.
     void moveTo(Diagnostics& diagnostics) &&
     {
         std::ranges::stable_sort(_found, {}, [](Diagnostic const& each) {
             return std::pair { each.range.line, each.range.column };
         });
+        auto places = std::set<std::pair<uint32_t, uint32_t>> {};
+        for (auto const& each: diagnostics.all())
+            if (each.severity == Severity::Error)
+                places.emplace(each.range.line, each.range.column);
         for (auto& each: _found)
         {
+            if (each.severity == Severity::Error
+                && !places.emplace(each.range.line, each.range.column).second)
+                continue;
             if (each.severity == Severity::Error)
                 diagnostics.error(each.range, std::move(each.message), std::move(each.hint));
             else

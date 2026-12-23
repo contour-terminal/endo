@@ -27,6 +27,8 @@ add_library(endo-frontend STATIC
     check/FileNames.cpp
     check/ImportGraph.hpp
     check/ImportGraph.cpp
+    check/HeldTypes.hpp
+    check/HeldTypes.cpp
     check/Inference.hpp
     check/Inference.cpp
     check/Inferrer.hpp
@@ -86,6 +88,7 @@ add_library(endo-frontend STATIC
     check/Resolver.cpp
     check/RuleCaptures.cpp
     check/RuleExports.cpp
+    check/RuleLostResults.cpp
     check/RuleParts.hpp
     check/RulePlaces.cpp
     check/RuleRecursiveTypes.cpp

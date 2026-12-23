@@ -21,7 +21,7 @@
 
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
-#include <frontend/check/TestInference.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestProgram.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/TestCorpus.hpp>

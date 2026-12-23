@@ -2,12 +2,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <ranges>
 #include <string>
 #include <vector>
 
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/Unifier.hpp>
 
 using namespace endo::frontend;
@@ -97,12 +97,11 @@ TEST_CASE_METHOD(Fixture, "Unifier: what an outer variable becomes is not generi
 TEST_CASE_METHOD(Fixture, "Unifier: the way through many equal variables is short")
 {
     // Each variable becomes equal to the next one, in both orders, and then all are looked at. That takes
-    // well below a second. With a way as long as the list it would be minutes, so the load of the machine
-    // does not matter for the deadline.
-    constexpr auto Deadline = std::chrono::seconds { 20 };
-    auto const start = std::chrono::steady_clock::now();
+    // well below a second. With a way as long as the list it would be minutes.
+    constexpr auto Deadline = 20.0;
+    auto const time = testing::ProcessorTime {};
     auto const isInTime = [&] {
-        return std::chrono::steady_clock::now() - start < Deadline;
+        return time.seconds() < Deadline;
     };
     for (auto const isNewFirst: { false, true })
     {

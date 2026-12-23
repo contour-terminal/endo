@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
