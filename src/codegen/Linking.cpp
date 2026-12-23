@@ -33,8 +33,7 @@ namespace
     {
         switch (form)
         {
-            // `main` is what the program of a module is exported as.
-            case ExportForm::Plain: return name == "main" ? "main#plain" : std::string { name };
+            case ExportForm::Plain: return plainExportName(name);
             case ExportForm::Generic: return std::format("{}#generic", name);
             case ExportForm::Object: return std::format("{}#object", name);
         }

@@ -233,7 +233,10 @@ namespace
             return pushFunctionValue(lowering, import.target, {}, expr);
         return importValue(module, import.target).and_then([&](LocalStorage const& storage) {
             return representationOf(module, expr.type).transform([&](Representation const& wanted) {
-                storage.read(lowering.code());
+                if (isSessionName(import.target.module))
+                    readKept(lowering, storage);
+                else
+                    storage.read(lowering.code());
                 changeRepresentation(module, lowering.code(), storage.representation(), wanted);
             });
         });

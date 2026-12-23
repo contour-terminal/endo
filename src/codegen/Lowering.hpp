@@ -506,6 +506,11 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> numberRules() noexcept;
 /// @return The rules for built-ins that compute with numbers.
 [[nodiscard]] std::span<BuiltinRule const> numberBuiltins() noexcept;
+/// Pushes a top-level value of a prompt command, its own or that of an earlier one. The shell can have
+/// released it, see runtime::Session::release(). Then a check fails.
+/// @param lowering The function under construction.
+/// @param storage Where the value lives.
+void readKept(Lowering& lowering, LocalStorage const& storage);
 /// @return The rules for locals and control flow.
 [[nodiscard]] std::span<LoweringRule const> controlRules() noexcept;
 /// @return The rules for literals of strings.

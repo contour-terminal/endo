@@ -240,6 +240,12 @@
   (tag $exit (export "exit") (param i32))
   ;; An `exitWith` left the top-level statements of a session. The exit code.
   (tag $failed (param i32))
+
+  ;; What stands in a global for a value that the shell has released, where null is a value: see readKept() in
+  ;; ../../codegen. Elsewhere it is null.
+  (global $released (export "released") (ref $cell) (struct.new $cell (ref.null eq) (ref.null $cell)))
+  ;; Says that such a value was read.
+  (func (export "value_released") (throw $failure (i32.const -1) (i32.const 1)))
   ;; The program was stopped by Ctrl-C. Generated code never throws it anew. A host function that calls back
   ;; does so with callBack() in ../HostFunctions.hpp, which lets this exception pass.
   (tag $cancelled (export "cancelled"))
@@ -345,8 +351,8 @@
     (call $write_line (i32.const 1)
       (array.get $values (call $fields_of (local.get $result)) (i32.const 0))))
 
-  ;; What `enter` prints to standard error when the program has ended, however it did: the text of the `Error`
-  ;; that left the top-level statements. Null if there is none.
+  ;; The text of the `Error` that left the top-level statements. Null if there is none. The host fetches it when
+  ;; the program has ended, however it did, and prints it if nobody else shows it.
   (global $last_words (mut (ref null $string)) (ref.null $string))
   ;; The exit code after an `Error` or a `None` left them.
   (global $last_code (mut i32) (i32.const 1))
@@ -374,9 +380,9 @@
     (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
   (func (export "leave_main") (throw $exit (global.get $last_code)))
-  ;; The same for a session. The text is not printed: `take_last_words` gives it to the host.
+  ;; The same for a session.
   (func (export "leave_session") (throw $failed (global.get $last_code)))
-  ;; For the host, after `enter` said that the program failed: the text, with a line feed at its end, or null.
+  ;; For the host, after each `enter` that returned: the text, with a line feed at its end, or null.
   (func (export "take_last_words") (result (ref null $string))
     (global.get $last_words)
     (global.set $last_words (ref.null $string)))
@@ -2292,14 +2298,9 @@
     (local.set $second)
     (local.set $first)
     (local.set $ending)
-    (if (i32.eqz (i32.or (i32.eq (local.get $ending) (i32.const 5))
-                         (i32.or (global.get $cleaning) (ref.is_null (global.get $last_words)))))
-      (then
-        (call $write (i32.const 1) (ref.as_non_null (global.get $last_words)))
-        (global.set $last_words (ref.null $string))))
     (local.get $ending) (local.get $first) (local.get $second))
 
-  ;; Does so, but for what it prints itself.
+  ;; Does so, but keeps what an earlier program left behind.
   (func $run (param $program (ref $program)) (result i32 i32 i32)
     (local $first i32) (local $second i32)
     (block $on_foreign

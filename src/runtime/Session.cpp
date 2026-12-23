@@ -85,6 +85,8 @@ namespace
 
     constexpr auto CheckTexts = std::array {
         CheckText { .check = RuntimeCheck::LazyNeedsItself, .text = "a lazy value needs its own value" },
+        CheckText { .check = RuntimeCheck::ValueReleased,
+                    .text = "a value is used that the shell has released" },
     };
 
     /// @return What users read about a `failure` with these numbers; nothing if it is none of the runtime
@@ -295,6 +297,7 @@ struct Session::State
     std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                            ///< By module number.
     std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
+    std::string message; ///< Of the `Error` that left the statements of the last prompt command, if one did.
     std::map<std::string, api::Function, std::less<>> open; ///< What closes what outlives a session, by name.
     bool isRunning = false;                                 ///< Whether a program is running.
 
@@ -318,8 +321,20 @@ struct Session::State
     /// See Session::close().
     [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
 
+    /// Who shows the text of an `Error` that left the top-level statements.
+    enum class Messages : uint8_t
+    {
+        Printed, ///< Nobody else, so it goes to the host.
+        Kept,    ///< The shell.
+    };
+
     /// Runs @p program, for which everything is prepared.
-    [[nodiscard]] std::expected<Ending, std::string> enterProgram(api::Function const& program);
+    [[nodiscard]] std::expected<Ending, std::string> enterProgram(api::Function const& program,
+                                                                  Messages messages);
+
+    /// Clears a global of @p instance if it holds memory.
+    /// @param name What it is exported as; anything else is ignored.
+    void release(api::Instance const& instance, std::string_view name);
 
     /// See Session::callKept().
     [[nodiscard]] std::expected<Ending, std::string> callKept(
@@ -342,7 +357,7 @@ struct Session::State
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
         std::tuple<int32_t, int32_t, int32_t> const& results);
 
-    /// The text of what left the top-level statements of a session, without its line end.
+    /// The text of the `Error` that left the top-level statements, with its line end; empty if none did.
     [[nodiscard]] std::expected<std::string, std::string> lastWords();
 
     /// Calls the runtime module's `recover`, which forgets the program before.
@@ -607,9 +622,13 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
             return Abandoned { .reason = describeTrap(api::Trap { api::TrapCode::AllocationLimitExceeded }) };
         return std::unexpected { describeRefusal(*loaded, instance.error()) };
     }
-    auto ending = enterProgram(instance->function(MainName).value());
+    auto ending = enterProgram(instance->function(MainName).value(),
+                               module.session ? Messages::Kept : Messages::Printed);
     if (module.session)
     {
+        // Whatever ended the command, nothing can use them any more.
+        for (auto const& value: module.session->endingValues)
+            release(*instance, value);
         definitions = definitionsOf(*module.session, hostSide->defined);
         if (module.session->hasCleanup)
             open.emplace(module.name, instance->function(codegen::SessionCleanupName).value());
@@ -619,13 +638,43 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     return ending;
 }
 
-std::expected<Ending, std::string> Session::State::enterProgram(api::Function const& program)
+std::expected<Ending, std::string> Session::State::enterProgram(api::Function const& program,
+                                                                Messages messages)
 {
     // What earlier programs opened has nothing to do with this one.
     auto const firstFile = nextFile();
     auto const results =
         enter->call(*store, api::Ref { .kind = api::RefKind::Func, .address = program.address() });
-    return results ? endingOf(*results) : recoverFrom(results.error(), firstFile);
+    if (!results)
+        return recoverFrom(results.error(), firstFile);
+    return lastWords().and_then([&](std::string words) {
+        if (messages == Messages::Printed)
+        {
+            if (!words.empty())
+                hostSide->host.write(Stream::Error, words);
+            return endingOf(*results);
+        }
+        if (words.ends_with('\n'))
+            words.pop_back();
+        message = std::move(words);
+        return endingOf(*results);
+    });
+}
+
+void Session::State::release(api::Instance const& instance, std::string_view name)
+{
+    auto const global = instance.global(name);
+    if (!global)
+        return;
+    auto const scope = api::RootScope { *store };
+    // Where a list can stand, null is the empty one, so another object says that there is no value. Any other
+    // reference becomes null. Neither fits a number, which stays.
+    auto const released = store->globalValue(runtime->global("released").value());
+    if (released && store->setGlobal(*global, *released))
+        return;
+    auto const none =
+        api::Ref { .kind = api::RefKind::Null, .heap = { .kind = isoline::binary::AbstractHeapType::None } };
+    [[maybe_unused]] auto const isCleared = store->setGlobal(*global, none).has_value();
 }
 
 natives::Files::Handle Session::State::nextFile() const
@@ -645,7 +694,7 @@ std::expected<Ending, std::string> Session::State::close(std::string_view name)
     auto const running = Setting { isRunning };
     if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    return enterProgram(closing.mapped());
+    return enterProgram(closing.mapped(), Messages::Kept);
 }
 
 std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit)
@@ -655,6 +704,7 @@ std::expected<void, std::string> Session::State::prepare(std::optional<std::chro
         hostSide->interrupts.startProgram(limit);
         hostSide->complaint.clear();
         hostSide->defined.clear();
+        message.clear();
     });
 }
 
@@ -726,10 +776,7 @@ std::expected<Ending, std::string> Session::State::endingOf(
                 .range = mark->range,
             };
         }
-        case EndingKind::Failed:
-            return lastWords().transform([&](std::string message) -> Ending {
-                return Failed { .code = first, .message = std::move(message) };
-            });
+        case EndingKind::Failed: return Failed { .code = first, .message = std::exchange(message, {}) };
         case EndingKind::Exit: return Exited { .code = first };
         case EndingKind::Cancelled:
             if (hostSide->interrupts.reason() == Interrupts::Reason::Limit)
@@ -746,11 +793,10 @@ std::expected<std::string, std::string> Session::State::lastWords()
     auto results = std::array { api::Value { api::Ref {} } };
     if (!store->call(*takeLastWords, {}, results))
         return std::unexpected { std::string { "the runtime module does not say why the program failed" } };
-    // There are none if a `None` left.
-    auto text = readText(*store, std::get<api::Ref>(results.front())).value_or(std::string {});
-    if (text.ends_with('\n'))
-        text.pop_back();
-    return text;
+    auto const text = std::get<api::Ref>(results.front());
+    if (text.kind == api::RefKind::Null)
+        return std::string {};
+    return readText(*store, text).value_or(std::string {});
 }
 
 std::expected<void, std::string> Session::State::resetRuntime()
@@ -821,7 +867,8 @@ std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
 {
     auto const file = module.file;
     return _state->run(std::move(module)).transform_error([&](std::string const& error) {
-        return std::format("{}: {}", file, error);
+        // A command typed at the prompt is in no file.
+        return file.empty() ? error : std::format("{}: {}", file, error);
     });
 }
 
@@ -829,6 +876,19 @@ std::optional<std::span<typedtree::BindingId const>> Session::definitions() cons
 {
     return _state->definitions.transform(
         [](auto const& numbers) { return std::span<typedtree::BindingId const> { numbers }; });
+}
+
+std::string const& Session::droppedMessage() const noexcept
+{
+    return _state->message;
+}
+
+void Session::release(std::span<DefinitionName const> definitions)
+{
+    for (auto const& [session, name]: definitions)
+        if (auto const found = _state->named.find(session);
+            found != _state->named.end() && typedtree::isSessionName(session))
+            _state->release(found->second, codegen::plainExportName(name));
 }
 
 void Session::setLastExitCode(int code) noexcept

@@ -768,11 +768,11 @@ TEST_CASE("Library.open_files_live_on_in_a_session")
     CHECK(machine.system.library.files.readLine(1));
     CHECK_FALSE(machine.system.library.files.readLine(2));
 
-    // After any other program that traps, all are closed.
+    // Neither does any other program that traps close what an earlier one has opened.
     auto trapping = Program {};
     trapping.print(trapping.of("repeat", { trapping.integer("1099511627776"), trapping.text("a") }));
     REQUIRE(machine.run(trapping) == "out of memory");
-    CHECK_FALSE(machine.system.library.files.readLine(1));
+    CHECK(machine.system.library.files.readLine(1));
 }
 
 TEST_CASE("Library.kept_functions")

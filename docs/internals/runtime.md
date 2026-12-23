@@ -96,6 +96,22 @@ To repeat it, build the target `endo-prompt-benchmark` and run, on macOS:
 /usr/bin/time -l endo-prompt-benchmark compiled print 10000
 ```
 
+### Values of a prompt
+
+Every instance lives as long as its session, and so does what its top-level values refer to. The heap for strings, lists
+and other objects may reserve 1 GiB. The collector copies between two halves, so a prompt can hold at most 512 MiB of
+values at once. Past that a command ends with `out of memory`, and the shell goes on. Code and modules are not part of
+this limit.
+
+Three things keep values from piling up:
+
+- A value without `outlivesCommand` is cleared when its command has ended, however it did.
+- `Session::release()` clears values that the front end says nothing can use any more, such as an `x` that a later `x`
+  hides and that no function uses. A released value that is read all the same fails a check.
+- Constant strings and bigints that a command has evaluated stay, since functions may need them again.
+
+Resources of a `let use` that outlive their command are never released, only closed.
+
 ### Exported symbols on macOS
 
 By default an executable exports the inline functions of C++ as weak symbols, and the dynamic loader looks each of them

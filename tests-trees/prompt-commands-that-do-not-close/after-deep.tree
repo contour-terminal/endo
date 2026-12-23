@@ -1,0 +1,8 @@
+; The stack overflows, so no more cleanup runs.
+; close-before: session:deep
+; expect-close: out of stack
+; expect: close deep
+(tree 4 "" session "session:after-deep"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

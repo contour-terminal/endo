@@ -58,10 +58,11 @@ struct StageDescription
 /// program, the arguments and the targets of the redirects.
 struct CommandDescription
 {
-    typedtree::CommandMode mode {};       ///< Where the output goes.
-    std::vector<std::string> variables;   ///< The names of the variables.
-    InputSource input {};                 ///< What the first stage reads.
-    std::vector<StageDescription> stages; ///< One or more stages.
+    typedtree::CommandMode mode {};           ///< Where the output goes.
+    typedtree::CommandPlacement placement {}; ///< Whether the program waits for it.
+    std::vector<std::string> variables;       ///< The names of the variables.
+    InputSource input {};                     ///< What the first stage reads.
+    std::vector<StageDescription> stages;     ///< One or more stages.
 };
 
 /// A top-level binding of a session, as far as it matters to what counts once the session has ended.
@@ -82,10 +83,20 @@ struct SessionBinding
 /// source has a `#`.
 inline constexpr auto SessionCleanupName = std::string_view { "main#cleanup" };
 
-/// What only a session with a name has: one that later sessions can import from.
+/// @param name What typedtree::exportNamesOf() says of a value or function.
+/// @return What a module exports it as; a function has other forms besides. `main` is what the program of a
+///         module is exported as.
+[[nodiscard]] inline std::string plainExportName(std::string_view name)
+{
+    return name == "main" ? "main#plain" : std::string { name };
+}
+
+/// What only a session has: a tree that later sessions can import from.
 struct SessionParts
 {
     std::vector<SessionBinding> bindings; ///< By number.
+    /// What the module exports the values as that end with the session, as far as they hold memory.
+    std::vector<std::string> endingValues;
     /// Whether the module exports a function that closes what outlives the session, as SessionCleanupName.
     bool hasCleanup = false;
 };

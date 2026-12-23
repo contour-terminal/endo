@@ -49,6 +49,7 @@
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/RuntimeTypes.hpp>
+#include <commands/Jobs.hpp>
 #include <commands/PipeSupport.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/SystemText.hpp>
@@ -181,7 +182,22 @@ class Surroundings
             .standard = { .input = _input, .output = _output.handle, .errors = _errors.handle },
             .captureLimit = 100'000,
             .takeInterrupt = {},
+            .jobs = &_jobs,
         };
+    }
+
+    /// Checks that a command runs in the background, and waits for it.
+    /// @param text The command, whose program prints `done` at its end.
+    void checkJob(std::string const& text)
+    {
+        auto const jobs = _jobs.list();
+        REQUIRE(jobs.size() == 1);
+        CHECK(jobs.front().text == text);
+        CHECK(jobs.front().state == commands::JobState::Running);
+        auto const ended =
+            _jobs.wait(jobs.front().number, { .take = [] { return commands::Interrupt::None; }, .note = {} });
+        CHECK(std::holds_alternative<std::string>(ended));
+        CHECK(takeOutput() == "done\n");
     }
 
     /// Deletes the files that commands made.
@@ -252,6 +268,7 @@ class Surroundings
     endo::platform::testing::MockProcessProvider _processList;
     commands::testing::FixedSystem _system;
     core::tui::SyntaxHighlighterRegistry _highlighters;
+    commands::Jobs _jobs { commands::testing::nativeProcesses(), nullptr };
     core::platform::NativeHandle _input = open(_directory / "input", O_RDONLY);
     Written _output = written("output");
     Written _errors = written("errors");
@@ -841,6 +858,10 @@ struct Expectations
     std::optional<std::string> failed;    ///< `expect-failed`: exit code and message of a prompt command.
     std::vector<uint32_t> definitions;    ///< `expect-definitions`: what counts after a prompt command.
     int lastExitCode = 0;                 ///< `last-exit-code`: what `$?` is.
+    std::string closing = "completed";    ///< `expect-close`: how closing that ends.
+    std::string dropped;                  ///< `expect-dropped`: the message that no ending has.
+    std::vector<runtime::DefinitionName> released; ///< `release-before`: a prompt command and names of it.
+    std::optional<std::string> job;                ///< `expect-job`: the command that runs in the background.
     std::string
         closeBefore; ///< `close-before`: the prompt command whose resources are closed first; or empty.
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
@@ -874,6 +895,18 @@ constexpr auto Directives = std::to_array<Directive>({
     { .name = "expect-definitions",
       .apply = [](Expectations& all,
                   std::string const& text) { all.definitions = wordsOf<uint32_t>(text); } },
+    { .name = "expect-close",
+      .apply = [](Expectations& all, std::string const& text) { all.closing = text; } },
+    { .name = "expect-dropped",
+      .apply = [](Expectations& all, std::string const& text) { all.dropped = text; } },
+    { .name = "expect-job", .apply = [](Expectations& all, std::string const& text) { all.job = text; } },
+    { .name = "release-before",
+      .apply =
+          [](Expectations& all, std::string const& text) {
+              auto const words = wordsOf<std::string>(text);
+              for (auto const& name: words | std::views::drop(1))
+                  all.released.push_back({ .session = words.front(), .name = name });
+          } },
     { .name = "last-exit-code",
       .apply = [](Expectations& all,
                   std::string const& text) { all.lastExitCode = wordsOf<int>(text).at(0); } },
@@ -1006,7 +1039,12 @@ void runTreeFiles(fs::path const& path)
             machine.reset(expected.interrupts);
             machine.session->setLastExitCode(expected.lastExitCode);
             if (!expected.closeBefore.empty())
-                CHECK(machine.session->close(expected.closeBefore) == runtime::Ending { Completed {} });
+            {
+                auto const closed = machine.session->close(expected.closeBefore);
+                REQUIRE(closed.has_value());
+                CHECK(describe(*closed) == expected.closing);
+            }
+            machine.session->release(expected.released);
             auto const ending = machine.runWithCommands(module);
             INFO((ending ? describe(*ending) : ending.error()));
             CHECK((ending ? std::string {} : ending.error()) == expected.refusal);
@@ -1033,6 +1071,9 @@ void runTreeFiles(fs::path const& path)
             if (auto const* const left = std::get_if<runtime::Failed>(&*ending))
                 failed = std::format("{} {}", left->code, left->message);
             CHECK(failed == expected.failed);
+            CHECK(machine.session->droppedMessage() == expected.dropped);
+            if (expected.job)
+                machine.surroundings.checkJob(*expected.job);
             CHECK((machine.session->definitions().value_or(std::span<BindingId const> {})
                    | std::views::transform([](BindingId id) { return std::to_underlying(id); })
                    | std::ranges::to<std::vector>())
@@ -1396,6 +1437,57 @@ TEST_CASE("Trees.a_kept_function_called_often_leaves_nothing_behind")
             !result || !result->value)
             ++failed;
     CHECK(failed == 0);
+}
+
+TEST_CASE("Trees.values_of_prompt_commands_do_not_pile_up")
+{
+    // Each command makes a string that takes a good part of the heap.
+    constexpr auto Commands = uint32_t { 40 };
+    constexpr auto Length = std::string_view { "1000000" };
+
+    struct Row
+    {
+        bool isKept;
+        bool isReleased;
+        std::string_view ending;
+    };
+
+    auto const [isKept, isReleased, ending] = GENERATE(Row { false, false, "completed" },
+                                                       Row { true, true, "completed" },
+                                                       Row { true, false, "out of memory" });
+    INFO(isKept << isReleased);
+    auto host = TestHost {};
+    auto options = runtime::SessionOptions {};
+    options.engine = runtime::EngineKind::Interpreter;
+    options.limits.maxGcHeapBytes = uint64_t { 1 } << 24U;
+    auto session = runtime::Session::create(options, host);
+    REQUIRE(session.has_value());
+    auto last = std::string { "completed" };
+    for (auto const number: std::views::iota(uint32_t { 0 }, Commands))
+    {
+        auto const name = std::format("session:{}", number);
+        auto program = Program { FileKind::Session, "", name };
+        auto const text = program.tree.addBinding({ .name = "text",
+                                                    .type = program.str,
+                                                    .generics = {},
+                                                    .outlivesCommand = isKept,
+                                                    .definition = Value {} });
+        auto const repeat =
+            program.use("repeat", program.fun({ program.i64, program.str }, program.str), 2, {});
+        program.statements.push_back(program.node(
+            InitTopLevelExpr { text },
+            program.unit,
+            { program.callOf(
+                repeat, program.str, { program.literal(I64, std::string { Length }), program.text("x") }) }));
+        auto const ended = session->run(compiled(program));
+        REQUIRE(ended.has_value());
+        last = describe(*ended);
+        if (last != "completed")
+            break;
+        if (isReleased)
+            session->release(std::array { runtime::DefinitionName { .session = name, .name = "text" } });
+    }
+    CHECK(last == ending);
 }
 
 TEST_CASE("Trees.initialisation_order")
