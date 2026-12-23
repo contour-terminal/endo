@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,7 +46,9 @@ struct SessionPlaces
 /// @param name A name.
 /// @param environment Has PATH.
 /// @param files Where to look for programs.
-/// @return Whether it is a built-in command or a program, so that a definition of this name hides one.
+/// @return Whether it is a built-in command, a program or a function of the library, so that a definition of
+/// this
+///         name hides one.
 [[nodiscard]] bool isCommand(std::string_view name,
                              core::Environment const& environment,
                              core::platform::FileSystem const& files);
@@ -71,7 +74,12 @@ class SessionFiles final: public PartFollower
         core::platform::WorkingDirectory const& directory; ///< Decides which configs count.
         SourceRequests& requests;                          ///< What `source` asks for; refused in a config.
         PromptMessages& messages;                          ///< Shows what the user has to know.
-        std::function<bool(std::string_view)> isCommand;   ///< See isCommand().
+        /// Whether a name means something at the prompt that a definition would hide: see isCommand(), and
+        /// also a function that the user has defined.
+        std::function<bool(std::string_view)> isTaken;
+        /// Shows a text that ends with a question, and reads a line as the answer: empty if the user just
+        /// presses Enter or Ctrl-C, nothing if there is no terminal.
+        std::function<std::optional<std::string>(std::string_view text)> ask;
     };
 
     /// @param parts What it works with.
@@ -83,7 +91,8 @@ class SessionFiles final: public PartFollower
     /// @return The exit code if one of them ends the shell.
     [[nodiscard]] std::optional<int> start(PromptLines& lines);
 
-    /// Runs the completers, if they have not run yet. For the first completion of arguments. `$?` stays.
+    /// Runs the completers that have not run yet. For each completion of arguments. `$?` stays. After Ctrl-C
+    /// the next call goes on with the one that was stopped.
     /// @param lines Runs them.
     void needCompleters(PromptLines& lines);
 
@@ -101,6 +110,13 @@ class SessionFiles final: public PartFollower
 
   private:
     using Answer = std::expected<std::string, commands::CommandError>;
+
+    /// Whether the user has agreed to a config with the command itself, by `--yes`.
+    enum class Consent : uint8_t
+    {
+        Asked,
+        Given,
+    };
 
     /// Whether a config that is not allowed is mentioned.
     enum class Mention : uint8_t
@@ -163,7 +179,8 @@ class SessionFiles final: public PartFollower
                                                   std::filesystem::path const& path,
                                                   frontend::SessionFile kind);
 
-    [[nodiscard]] Answer allow(std::filesystem::path const& config);
+    /// Shows what a config defines, asks the user, and keeps the decision.
+    [[nodiscard]] Answer allow(std::filesystem::path const& config, Consent consent);
     [[nodiscard]] Answer deny(std::filesystem::path const& config);
     [[nodiscard]] Answer revoke(std::filesystem::path const& config);
     [[nodiscard]] Answer list() const;
@@ -183,7 +200,8 @@ class SessionFiles final: public PartFollower
     [[nodiscard]] std::expected<std::filesystem::path, commands::CommandError> configOf(
         std::span<std::string const> argument) const;
 
-    /// @return The names that a config defines, a line for each.
+    /// @return The names that a config defines, a line for each. Those that hide something come last, all of
+    ///         them; of the others there are at most MostNames.
     [[nodiscard]] std::string describe(std::span<frontend::DefinedName const> names) const;
 
     void say(std::string_view text);
@@ -195,7 +213,8 @@ class SessionFiles final: public PartFollower
     std::vector<Redecided> _redecided;            ///< What the next follow() has to enter again.
     bool _isReloadWanted = false;                 ///< Whether it has to enter all of them again.
     bool _isRunningFiles = false;                 ///< Whether follow() was called by a file that runs here.
-    bool _haveCompletersRun = false;
+    bool _haveCompletersRun = false;              ///< Whether all of them have.
+    std::set<std::filesystem::path> _completers;  ///< The file names of those that have run.
 };
 
 } // namespace endo::engine

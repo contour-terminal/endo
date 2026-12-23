@@ -209,12 +209,12 @@ std::expected<void, std::string> TrustFolder::keep(std::filesystem::path const& 
         });
 }
 
-std::expected<void, std::string> TrustFolder::forget(std::filesystem::path const& config)
+std::expected<bool, std::string> TrustFolder::forget(std::filesystem::path const& config)
 {
     auto const file = fileOf(config);
     if (!_files->exists(file))
-        return {};
-    return _files->remove(file).transform([](bool /*wasThere*/) {});
+        return false;
+    return _files->remove(file);
 }
 
 std::expected<std::vector<ListedTrust>, std::string> TrustFolder::list() const

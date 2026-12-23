@@ -77,7 +77,7 @@ TEST_CASE("ConfigTrust.folder")
     auto store = TrustFolder { files, folder };
     CHECK(store.find("/a") == std::nullopt);
     CHECK(store.list() == std::vector<ListedTrust> {});
-    CHECK(store.forget("/a").has_value());
+    CHECK(store.forget("/a") == false);
 
     REQUIRE(store.keep("/b", allowed("1")).has_value());
     REQUIRE(store.keep("/a", { .hash = allowed("2").hash, .decision = TrustDecision::Denied }).has_value());
@@ -88,7 +88,7 @@ TEST_CASE("ConfigTrust.folder")
                            ListedTrust { .config = "/b", .decision = TrustDecision::Allowed } });
     REQUIRE(store.keep("/b", allowed("3")).has_value());
     CHECK(again.find("/b") == allowed("3"));
-    REQUIRE(store.forget("/b").has_value());
+    CHECK(store.forget("/b") == true);
     CHECK(again.find("/b") == std::nullopt);
 }
 

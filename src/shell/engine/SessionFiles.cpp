@@ -7,13 +7,14 @@
 #include <format>
 #include <iterator>
 #include <ranges>
-#include <set>
 #include <utility>
 
 #include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
 #include <commands/Table.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/Utf8.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
 #include <platform/ProgramSearch.hpp>
 
 namespace endo::engine
@@ -26,10 +27,30 @@ using frontend::SessionFile;
 
 namespace
 {
-    /// @return A path for people.
+    /// How many names are shown that hide nothing.
+    constexpr auto MostNames = std::size_t { 40 };
+
+    /// @return A name or path for people: as frontend::printable(), and with a placeholder also for
+    /// characters that show nothing, so that two names which differ look different.
+    [[nodiscard]] std::string shown(std::string_view text)
+    {
+        auto const printable = frontend::printable(text);
+        auto rest = std::string_view { printable };
+        auto result = std::string {};
+        while (!rest.empty())
+        {
+            auto const [character, length] = frontend::firstCharacterOf(rest);
+            result += frontend::lookOf(character) == frontend::CharacterLook::Invisible
+                          ? "\uFFFD"
+                          : rest.substr(0, length);
+            rest.remove_prefix(length);
+        }
+        return result;
+    }
+
     [[nodiscard]] std::string shown(std::filesystem::path const& path)
     {
-        return frontend::printable(commands::fromSystemPath(path));
+        return shown(std::string_view { commands::fromSystemPath(path) });
     }
 
     [[nodiscard]] std::unexpected<CommandError> mistake(std::string text)
@@ -124,6 +145,7 @@ bool isCommand(std::string_view name,
                core::platform::FileSystem const& files)
 {
     return commands::findCommand(name) != nullptr || commands::isPromptCommand(name)
+           || frontend::Catalogue::builtIn().findFunction(name) != nullptr
            || !platform::searchPath(environment, files, name, platform::SearchExtent::First).empty();
 }
 
@@ -167,10 +189,9 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
 
 void SessionFiles::needCompleters(PromptLines& lines)
 {
-    if (std::exchange(_haveCompletersRun, true))
+    if (_haveCompletersRun)
         return;
     keepingExitCode([&] {
-        auto names = std::set<std::filesystem::path> {};
         for (auto const& folder: _places.completerFolders)
         {
             auto entries = _parts.files.listDirectory(folder);
@@ -180,15 +201,17 @@ void SessionFiles::needCompleters(PromptLines& lines)
             for (auto const& entry: *entries)
             {
                 if (!entry.isRegularFile || entry.path.extension() != ".endo"
-                    || !names.insert(entry.path.filename()).second)
+                    || _completers.contains(entry.path.filename()))
                     continue;
                 auto const result = runTrusted(lines, entry.path, SessionFile::Completer);
                 // Ctrl-C is meant for the completion as a whole. `exit` in a completer ends only the
                 // completer.
                 if (result && result->end == PartEnd::Stopped && !result->shellExit)
                     return;
+                _completers.insert(entry.path.filename());
             }
         }
+        _haveCompletersRun = true;
     });
 }
 
@@ -252,10 +275,11 @@ void SessionFiles::follow(PromptLines& lines, PromptLines::Result& result)
         {
             result.end = PartEnd::Stopped;
             result.shellExit = stopped->shellExit;
+            result.exitCode = stopped->exitCode;
         }
     });
-    if (result.shellExit)
-        result.exitCode = *result.shellExit;
+    if (result.end == PartEnd::Stopped)
+        _parts.engine.setLastExitCode(result.exitCode);
 }
 
 std::optional<PromptLines::Result> SessionFiles::change(PromptLines& lines,
@@ -387,42 +411,53 @@ struct SessionFiles::Subcommand
     std::string_view arguments; ///< For the help.
     std::string_view text;      ///< What it does, for the help.
     bool takesPath;             ///< Whether a path can follow.
-    Answer (*run)(SessionFiles& self, std::filesystem::path const& config);
+    bool takesYes;              ///< Whether it asks unless `--yes` is there.
+    Answer (*run)(SessionFiles& self, std::filesystem::path const& config, Consent consent);
 };
 
 std::span<SessionFiles::Subcommand const> SessionFiles::subcommands()
 {
     static constexpr auto All = std::array {
         Subcommand { .name = "allow",
-                     .arguments = "[path]",
-                     .text = "Trust a directory config as it is now, and run it",
+                     .arguments = "[--yes] [path]",
+                     .text = "Show what a directory config defines, and run it if you agree",
                      .takesPath = true,
+                     .takesYes = true,
                      .run = [](SessionFiles& self,
-                               std::filesystem::path const& config) { return self.allow(config); } },
+                               std::filesystem::path const& config,
+                               Consent consent) { return self.allow(config, consent); } },
         Subcommand { .name = "deny",
                      .arguments = "[path]",
                      .text = "Never run a directory config as it is now",
                      .takesPath = true,
+                     .takesYes = false,
                      .run = [](SessionFiles& self,
-                               std::filesystem::path const& config) { return self.deny(config); } },
+                               std::filesystem::path const& config,
+                               Consent /*consent*/) { return self.deny(config); } },
         Subcommand { .name = "revoke",
                      .arguments = "[path]",
                      .text = "Forget the decision about a directory config",
                      .takesPath = true,
+                     .takesYes = false,
                      .run = [](SessionFiles& self,
-                               std::filesystem::path const& config) { return self.revoke(config); } },
-        Subcommand {
-            .name = "list",
-            .arguments = "",
-            .text = "List all decisions",
-            .takesPath = false,
-            .run = [](SessionFiles& self, std::filesystem::path const& /*config*/) { return self.list(); } },
+                               std::filesystem::path const& config,
+                               Consent /*consent*/) { return self.revoke(config); } },
+        Subcommand { .name = "list",
+                     .arguments = "",
+                     .text = "List all decisions",
+                     .takesPath = false,
+                     .takesYes = false,
+                     .run = [](SessionFiles& self,
+                               std::filesystem::path const& /*config*/,
+                               Consent /*consent*/) { return self.list(); } },
         Subcommand { .name = "reload",
                      .arguments = "",
                      .text = "Leave all directory configs and run them again",
                      .takesPath = false,
+                     .takesYes = false,
                      .run = [](SessionFiles& self,
-                               std::filesystem::path const& /*config*/) { return self.reload(); } },
+                               std::filesystem::path const& /*config*/,
+                               Consent /*consent*/) { return self.reload(); } },
     };
     return All;
 }
@@ -433,6 +468,9 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
         return subcommands() | std::views::transform(&Subcommand::name) | std::views::join_with('|')
                | std::ranges::to<std::string>();
     };
+    // The front end refuses this in files too, but not what a function in them calls.
+    if (_isRunningFiles)
+        return mistake("dirconfig: this works only in a line that you type");
     if (arguments.empty())
         return mistake(std::format("usage: dirconfig <{}> [path]", names()));
     auto const& name = arguments.front();
@@ -440,7 +478,7 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
     {
         auto help = std::format("usage: dirconfig <{}> [path]\n\n", names());
         for (auto const& subcommand: subcommands())
-            help += std::format("  {:<14} {}\n",
+            help += std::format("  {:<22} {}\n",
                                 std::format("{} {}", subcommand.name, subcommand.arguments),
                                 subcommand.text);
         return help + std::format("\nWithout a path: {} in the working directory.\n", DirectoryConfigName);
@@ -449,13 +487,20 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
     if (subcommand == subcommands().end())
         return mistake(
             std::format("dirconfig: unknown subcommand '{}' (use: {})", frontend::printable(name), names()));
-    if (arguments.size() > (subcommand->takesPath ? 2U : 1U))
+    auto rest = arguments.subspan(1) | std::ranges::to<std::vector>();
+    auto const consent =
+        subcommand->takesYes && std::erase(rest, "--yes") != 0 ? Consent::Given : Consent::Asked;
+    if (auto const option =
+            std::ranges::find_if(rest, [](std::string const& argument) { return argument.starts_with('-'); });
+        option != rest.end())
+        return mistake(std::format(
+            "dirconfig {}: unknown option '{}'", subcommand->name, shown(std::string_view { *option })));
+    if (rest.size() > (subcommand->takesPath ? 1U : 0U))
         return mistake(std::format("dirconfig {}: too many arguments", subcommand->name));
     if (!subcommand->takesPath)
-        return subcommand->run(*this, {});
-    return configOf(arguments.subspan(1)).and_then([&](std::filesystem::path const& config) {
-        return subcommand->run(*this, config);
-    });
+        return subcommand->run(*this, {}, consent);
+    return configOf(rest).and_then(
+        [&](std::filesystem::path const& config) { return subcommand->run(*this, config, consent); });
 }
 
 std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
@@ -476,8 +521,15 @@ std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
             return mistake(std::format("dirconfig: {}", frontend::printable(folder.error())));
         path = *folder / path;
     }
-    if (_parts.files.isDirectory(path))
+    // Only a config of this name runs. So everything else is a folder, also if it is not there any more.
+    if (path.filename() != DirectoryConfigName)
+    {
+        if (_parts.files.exists(path) && !_parts.files.isDirectory(path))
+            return mistake(std::format("dirconfig: {} is no directory config, which is called {}",
+                                       shown(path),
+                                       DirectoryConfigName));
         path /= DirectoryConfigName;
+    }
     return configPath(_parts.files, path);
 }
 
@@ -507,7 +559,7 @@ std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path con
         });
 }
 
-SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config)
+SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Consent consent)
 {
     return filesOf(config).and_then([&](auto const& files) -> Answer {
         // The names are those of exactly the texts that are trusted.
@@ -515,9 +567,20 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config)
         if (!names)
             return mistake(
                 std::format("endo: error reading {}: {}", shown(config), frontend::printable(names.error())));
+        auto text = std::format("endo: {}\nendo: {}\n{}", shown(config), WhatIsNotChecked, describe(*names));
+        if (consent == Consent::Asked)
+        {
+            auto const answer = _parts.ask(text + "Trust it as it is now, and run it? [y/N] ");
+            if (!answer)
+                return mistake(
+                    "dirconfig allow: there is no terminal to ask you; look at the config, and then use "
+                    "'dirconfig allow --yes'");
+            if (*answer != "y" && *answer != "Y" && *answer != "yes")
+                return mistake(std::format("endo: nothing has changed for {}", shown(config)));
+            text.clear();
+        }
         return decide(config, files, TrustDecision::Allowed).transform([&] {
-            return std::format(
-                "endo: trusted {}\nendo: {}\n{}", shown(config), WhatIsNotChecked, describe(*names));
+            return std::format("{}endo: trusted {}\n", text, shown(config));
         });
     });
 }
@@ -531,9 +594,13 @@ SessionFiles::Answer SessionFiles::deny(std::filesystem::path const& config)
 
 SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)
 {
-    if (auto const forgotten = _parts.trust.forget(config); !forgotten)
+    auto const wasThere = _parts.trust.forget(config);
+    if (!wasThere)
         return mistake(
-            std::format("endo: cannot forget the decision: {}", frontend::printable(forgotten.error())));
+            std::format("endo: cannot forget the decision: {}", frontend::printable(wasThere.error())));
+    if (!*wasThere)
+        return mistake(
+            std::format("endo: there is no decision about {}, see 'dirconfig list'", shown(config)));
     _redecided.push_back({ .path = config, .mention = Mention::No });
     return std::format("endo: revoked trust for {}\n", shown(config));
 }
@@ -548,7 +615,7 @@ SessionFiles::Answer SessionFiles::list() const
     auto text = std::string {};
     for (auto const& [config, decision]: *all)
         text += std::format("{} [{}]\n",
-                            frontend::printable(config),
+                            shown(std::string_view { config }),
                             decision == TrustDecision::Allowed ? "allowed" : "denied");
     return text;
 }
@@ -563,17 +630,26 @@ std::string SessionFiles::describe(std::span<frontend::DefinedName const> names)
 {
     if (names.empty())
         return "It defines nothing.\n";
-    auto text = std::string { "It defines:\n" };
+    auto harmless = std::vector<std::string> {};
+    auto hiding = std::string {};
     for (auto const& [name, kind, type]: names)
     {
         auto const& row = textOf(kind);
-        text += std::format(
-            "  {}: {}{}\n",
-            frontend::printable(name),
-            row.text.empty() ? frontend::printable(type) : std::string { row.text },
-            row.canHideCommand && _parts.isCommand(name) ? "   <- hides the command of this name" : "");
+        auto line =
+            std::format("  {}: {}",
+                        shown(std::string_view { name }),
+                        row.text.empty() ? shown(std::string_view { type }) : std::string { row.text });
+        if (row.canHideCommand && _parts.isTaken(name))
+            hiding += line + "   <- hides the command or function of this name\n";
+        else
+            harmless.push_back(std::move(line));
     }
-    return text;
+    auto text = std::string { "It defines:\n" };
+    for (auto const& line: harmless | std::views::take(MostNames))
+        text += line + '\n';
+    if (harmless.size() > MostNames)
+        text += std::format("  and {} more that hide nothing\n", harmless.size() - MostNames);
+    return text + hiding;
 }
 
 // }}}

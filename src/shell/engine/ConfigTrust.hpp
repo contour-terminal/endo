@@ -86,8 +86,9 @@ class TrustStore
                                                                 TrustEntry const& entry) = 0;
 
     /// Forgets the decision about a config, if there is one.
-    /// @param config The path of the config.
-    [[nodiscard]] virtual std::expected<void, std::string> forget(std::filesystem::path const& config) = 0;
+    /// @param config The path of the config, which need not exist any more.
+    /// @return Whether there was one.
+    [[nodiscard]] virtual std::expected<bool, std::string> forget(std::filesystem::path const& config) = 0;
 
     /// @return All decisions, sorted by path. Those that cannot be read are left out, as they do not count.
     [[nodiscard]] virtual std::expected<std::vector<ListedTrust>, std::string> list() const = 0;
@@ -106,7 +107,7 @@ class TrustFolder final: public TrustStore
         std::filesystem::path const& config) const override;
     [[nodiscard]] std::expected<void, std::string> keep(std::filesystem::path const& config,
                                                         TrustEntry const& entry) override;
-    [[nodiscard]] std::expected<void, std::string> forget(std::filesystem::path const& config) override;
+    [[nodiscard]] std::expected<bool, std::string> forget(std::filesystem::path const& config) override;
     [[nodiscard]] std::expected<std::vector<ListedTrust>, std::string> list() const override;
 
   private:
