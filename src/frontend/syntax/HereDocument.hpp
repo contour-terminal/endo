@@ -35,6 +35,14 @@ struct HereDelimiter
     TabHandling tabs {};        ///< What happens to the tabs.
 };
 
+/// @param line A line of the text of a here-document whose end word has no quotes.
+/// @return Whether a `\` at its end joins the next line to it, so that that one cannot be the end word.
+[[nodiscard]] constexpr bool joinsNextLine(std::string_view line) noexcept
+{
+    auto const count = line.size() - (line.find_last_not_of('\\') + 1);
+    return count % 2 == 1;
+}
+
 /// @param rest The source from the delimiter on, up to the end of the line.
 /// @param tabs What the operator in front of it says about tabs.
 /// @return The delimiter and the number of bytes that it takes; nothing if it is none.

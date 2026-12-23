@@ -481,23 +481,30 @@ ExprPtr Parser::parseBehindValue(SourceRange const& start, ExprPtr value)
 /// @param place The first token of a part.
 /// @return The text from there on, up to the end of the line. Lines below also belong to it if they can tell
 ///         what the part is: those that begin with a `|` or `|>`, since `ls` in front of a `|` is a command,
-///         and those up to the end of a `$(…)` at the start.
+///         those up to the end of a `$(…)` at the start, and those behind a `\` at the end of a line.
 std::string Parser::startingText(SourceRange const& place) const
 {
     auto text = std::string { _cursor.restOfLine(place) };
-    // The lines of here-documents are text, whatever they look like.
     auto first = std::size_t { place.line } + 1;
     auto const lineAt = [this](std::size_t line) {
         auto const number = static_cast<uint32_t>(line);
         return _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 });
     };
+    while (first <= _cursor.lineCount() && isContinuedBelow(text))
+    {
+        text.pop_back();
+        text += lineAt(first++);
+    }
+    // The lines of here-documents are text, whatever they look like.
     for (auto const& delimiter: hereDelimitersIn(text))
     {
-        auto const isEnd = [&](std::size_t line) {
+        auto const isEnd = [&, body = first](std::size_t line) {
             auto rest = lineAt(line);
             if (delimiter.tabs == TabHandling::Remove)
                 rest.remove_prefix(std::min(rest.find_first_not_of('\t'), rest.size()));
-            return rest == delimiter.text;
+            auto const isJoined = delimiter.expansion == HereExpansion::Expanded && line > body
+                                  && joinsNextLine(lineAt(line - 1));
+            return !isJoined && rest == delimiter.text;
         };
         while (first <= _cursor.lineCount() && !isEnd(first))
             ++first;
@@ -506,8 +513,15 @@ std::string Parser::startingText(SourceRange const& place) const
     for (auto const line: std::views::iota(std::min(first, _cursor.lineCount() + 1), _cursor.lineCount() + 1))
     {
         auto const number = static_cast<uint32_t>(line);
-        auto const below = withoutBlanks(
-            _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 }));
+        auto const next =
+            _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 });
+        if (isContinuedBelow(text))
+        {
+            text.pop_back();
+            text += next;
+            continue;
+        }
+        auto const below = withoutBlanks(next);
         if (below.empty() || startsLineComment(below) || isBlockComment(below))
             continue;
         auto const part = syntax::partOf(text);

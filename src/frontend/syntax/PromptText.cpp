@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -116,6 +117,14 @@ std::string_view operatorBeforeBlank(std::string_view text) noexcept
 {
     auto const found = operatorOf(text);
     return startsWithBlank(text.substr(found.size())) ? found : std::string_view {};
+}
+
+bool isContinuedBelow(std::string_view text) noexcept
+{
+    auto const count = text.size() - (text.find_last_not_of('\\') + 1);
+    auto const blank = text.find_last_of(Blanks);
+    auto const word = text.substr(blank == std::string_view::npos ? 0 : blank + 1);
+    return count % 2 == 1 && hasEscapes(word, WordPosition::Start, Dialect::Prompt);
 }
 
 bool startsLineComment(std::string_view text) noexcept

@@ -138,6 +138,7 @@ add_library(endo-frontend STATIC
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
     syntax/LostNames.hpp
+    syntax/Dialect.hpp
     syntax/HereDocument.cpp
     syntax/HereDocument.hpp
     syntax/LostNames.cpp
@@ -252,6 +253,7 @@ if(ENDO_TESTING)
         syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
+        syntax/PromptEscape_test.cpp
         syntax/PromptLine_test.cpp
         syntax/PromptStart_test.cpp
         syntax/PromptVariables_test.cpp

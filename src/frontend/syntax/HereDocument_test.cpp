@@ -273,6 +273,29 @@ TEST_CASE("Without its end word, nothing of a here-document is a command", "[fro
     }
 }
 
+TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][here]")
+{
+    // Without quotes it joins the lines, also in front of a line that looks like the end.
+    CHECK(inputOf("cat <<EOF\none \\\ntwo\nEOF") == "one two\n");
+    CHECK(inputOf("cat <<EOF\none \\\nEOF\nEOF") == "one EOF\n");
+    CHECK(inputOf("cat <<-EOF\n\tone \\\n\tEOF\n\tEOF") == "one EOF\n");
+    CHECK(inputOf("cat <<EOF\none \\\\\nEOF") == "one \\\n");
+    CHECK(typedInput("cat <<EOF\none \\\nEOF").line.isIncomplete);
+    // With quotes the '\' is text.
+    CHECK(inputOf("cat <<'EOF'\none \\\nEOF") == "one \\\n");
+    CHECK(inputOf("cat <<\"EOF\"\none \\\nEOF") == "one \\\n");
+    // A command line that goes on has its text behind all of it.
+    for (auto const* const text:
+         { "cat <<EOF \\\n  -n\n| x\nEOF\necho c", "cat \\\n  <<EOF\n| x\nEOF\necho c" })
+    {
+        auto const input = typedInput(text);
+        CAPTURE(text, input.messages);
+        REQUIRE(input.messages.empty());
+        REQUIRE(input.line.parts.size() == 2);
+        CHECK(inputOf(text) == "| x\n");
+    }
+}
+
 TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")
 {
     auto const plain = typedInput("cat <<EOF\none\n\ttwo\nEOF\necho a");

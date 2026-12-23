@@ -7,19 +7,13 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/Dialect.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/WordScope.hpp>
 
 /// A line of the prompt as a list of parts: rules D1 and D9 of docs/internals/prompt.md.
 namespace endo::frontend::syntax
 {
-
-/// Whose rules a source follows.
-enum class Dialect : uint8_t
-{
-    File,   ///< A file. A command starts with `&`.
-    Prompt, ///< A typed line. A command starts with its name, and the names in scope decide what one is.
-};
 
 /// When a part runs, given how the parts in front of it ended.
 enum class Joiner : uint8_t
