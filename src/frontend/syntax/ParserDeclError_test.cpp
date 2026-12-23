@@ -231,7 +231,6 @@ TEST_CASE("Mistakes in type declarations", "[frontend][parser]")
         { "type T = { x: i64, y: i64 }", 1, 18, "expected '}' to close the '{' at 1:10", "separated by ';'" },
         { "type T = { x = 1 }", 1, 14, "expected ':' and a type after the name of a field", "" },
         { "type T = {}", 1, 11, "expected the name of a field", "" },
-        { "type T = { x: string }", 1, 15, "there is no type 'string'", "" },
         { "type T<a> = | A", 1, 8, "expected a type parameter such as 'a, but found 'a'", "" },
         { "type T<'a = | A", 1, 11, "expected '>' to close the '<' at 1:7", "" },
         { "type = i64", 1, 6, "expected the name of the type, but found '='", "" },

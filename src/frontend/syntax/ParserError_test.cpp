@@ -656,8 +656,6 @@ TEST_CASE("Mistakes in patterns", "[frontend][parser]")
 TEST_CASE("Mistakes in types", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
-        { "let f (x: string) = x", 1, 11, "there is no type 'string'", "use 'str'" },
-        { "let f (x: list<string>) = x", 1, 16, "there is no type 'string'", "use 'str'" },
         { "let x: list<i64 where self > 0> = 1",
           1,
           17,

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name of a type from before, in the field of a record
+# expect-error: write str
+# mode: check
+
+type Person = { name: string }
