@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+#include <commands/BuiltinProcess.hpp>
 #include <dap/DapServer.hpp>
 
 #if defined(_WIN32)
@@ -286,6 +287,11 @@ int main(int argc, char const* argv[])
 
     auto const args = std::span(argv, static_cast<size_t>(argc));
     auto const programName = args.empty() ? "endo"sv : std::string_view(args[0]);
+
+    // A built-in command in a process of its own, for a job. It needs neither the shell nor an engine.
+    if (!args.empty())
+        if (auto const exitCode = endo::commands::runBuiltinProcess(args.subspan(1)))
+            return *exitCode;
 
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)

@@ -283,6 +283,9 @@ namespace
             context.error(std::format("kill: {}: {}", target, toString(sent.error())));
             return false;
         }
+        // A stopped job would get these only once it goes on. One that runs does not mind.
+        if (signal == SIGTERM || signal == SIGHUP)
+            std::ignore = context.processes.sendSignal(groupOf(*group), SIGCONT);
         return true;
     }
 } // namespace
@@ -600,7 +603,7 @@ namespace
 
 int runTimeout(Context& context, std::span<std::string const> arguments)
 {
-    auto const options = timeout::parseTimeoutArgs(arguments.subspan(1));
+    auto options = timeout::parseTimeoutArgs(arguments.subspan(1));
     if (!options)
     {
         context.error(options.error());
@@ -608,6 +611,8 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
     }
     if (options->showHelp)
         return renderHelp(context, TimeoutHelp);
+    if (context.childGroup == ChildGroup::Shared)
+        options->foreground = true;
 
     auto const process = startProgram(context, *options);
     if (!process)

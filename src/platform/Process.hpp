@@ -35,6 +35,13 @@ enum class StartCheck : std::uint8_t
     Skip,
 };
 
+/// What Ctrl-Z does to a process whose group owns the terminal.
+enum class SuspendKey : std::uint8_t
+{
+    Stops,   ///< It stops, unless the program decides otherwise.
+    Ignored, ///< Nothing. For a program whose stop nobody would notice.
+};
+
 /// Configuration for spawning a new process.
 struct SpawnConfig
 {
@@ -74,6 +81,9 @@ struct SpawnConfig
     /// Whether to find out that the system refuses the program.
     StartCheck startCheck = StartCheck::Wait;
 
+    /// What Ctrl-Z does to the program. Has no effect on Windows.
+    SuspendKey suspendKey = SuspendKey::Stops;
+
     /// Configures this spawn as a background/detached job: places the child in a new
     /// process group and, on Windows, a new console process group so it is shielded
     /// from the console's Ctrl+C. Keeps @ref processGroup and @ref
@@ -94,6 +104,9 @@ enum class WaitFlag // NOLINT(performance-enum-size)
     None = 0,
     NoHang = 1 << 0,   ///< Return immediately if no state change (WNOHANG)
     Untraced = 1 << 1, ///< Also report stopped processes (WUNTRACED)
+    /// Also report that a process goes on whose stop was reported (WCONTINUED). Only for wait(), and only
+    /// together with NoHang: on macOS, a wait that has begun does not learn of it.
+    Continued = 1 << 2,
 };
 
 /// Type-safe flags for wait operations.
