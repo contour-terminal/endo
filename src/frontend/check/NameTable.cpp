@@ -136,6 +136,15 @@ void NameTable::replaceValue(std::string_view name, NameEntry entry)
     add(name, std::move(entry));
 }
 
+void NameTable::assign(std::string_view name, std::vector<NameEntry> entries)
+{
+    if (auto const found = _entries.find(name); found != _entries.end())
+        _entries.erase(found);
+    std::erase_if(_containers, [&](auto const& container) { return container.first == name; });
+    for (auto& entry: entries)
+        add(name, std::move(entry));
+}
+
 /// @return The module with a name, or null.
 NameTable* NameTable::findModule(std::string_view name, bool isByPath) const
 {
@@ -287,7 +296,7 @@ std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string
     auto names = std::make_shared<NameTable>(std::move(path), std::format("{}:", interface.name));
     for (auto const& [name, value]: interface.values)
     {
-        auto const place = placeOf(*names, name);
+        auto const place = placeOf(*names, writtenName(name));
         auto const target = Target { ImportRef { .module = interface.name, .name = name } };
         auto const isRead = value.kind != ValueKind::WriteOnly;
         auto const isWritten = value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite;

@@ -110,6 +110,11 @@ class NameTable
     /// Adds a value that hides the ones of the same name in front of it.
     void replaceValue(std::string_view name, NameEntry entry);
 
+    /// Replaces all meanings of a name.
+    /// @param name The name.
+    /// @param entries Its meanings from now on; none takes the name out.
+    void assign(std::string_view name, std::vector<NameEntry> entries);
+
     /// Finds the module `name` in this one, and adds it if it is not there. One that a file defines is
     /// another one than the file of that name, see NameEntry::isByPath.
     [[nodiscard]] NameTable& module(std::string_view name, ModuleReason reason = ModuleReason::Definition);
@@ -201,7 +206,7 @@ struct NamePlace
 /// @return Their names, and those that are part of the language.
 [[nodiscard]] NameTable namesOf(Catalogue const& catalogue);
 
-/// @param interface A module.
+/// @param interface A module or session. Of a session, there is at most one with each written name.
 /// @param path How the importing file calls it.
 /// @return Its names.
 [[nodiscard]] std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string path);

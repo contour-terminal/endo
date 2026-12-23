@@ -15,6 +15,8 @@
 namespace endo::frontend
 {
 
+class NameTable;
+
 /// What a name at the top level of a file, or of an inline module in it, stands for.
 enum class BindingKind : uint8_t
 {
@@ -66,12 +68,16 @@ struct ResolvedFile
 /// @param catalogue The built-in names.
 /// @param imported The modules that the file imports. One that is missing there has been reported.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param earlier Names of earlier commands: behind the file's own, before the built-in ones. Null for a
+/// file,
+///                which sees none of them.
 /// @return The file with the targets of its names.
 [[nodiscard]] ResolvedFile resolve(syntax::File file,
                                    typedtree::FileKind kind,
                                    Catalogue const& catalogue,
                                    ModuleExports const& imported,
-                                   Diagnostics& diagnostics);
+                                   Diagnostics& diagnostics,
+                                   NameTable const* earlier = nullptr);
 
 /// @param file A module.
 /// @param name Its name in the whole program, see ImportedModule::name.
