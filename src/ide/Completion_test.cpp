@@ -247,6 +247,15 @@ TEST_CASE("Completion: modules around the place", "[ide][completion]")
     CHECK(namesAt(std::format("{}let two = Inner.^", Outer)).empty());
 }
 
+TEST_CASE("Completion: an open at the top means a module at the top", "[ide][completion]")
+{
+    constexpr auto Source = std::string_view { "module Inner =\n    let right = 1\nopen Inner\n"
+                                               "module Outer =\n    module Inner =\n        let wrong = 1\n"
+                                               "    let a = ^\n" };
+    CHECK(offers(Source, "right"));
+    CHECK_FALSE(offers(Source, "wrong"));
+}
+
 TEST_CASE("Completion: where nothing is to be offered", "[ide][completion]")
 {
     CHECK(namesAt("# a ^").empty());

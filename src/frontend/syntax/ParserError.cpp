@@ -627,11 +627,16 @@ std::optional<std::vector<std::string>> Parser::recoverInBlock(uint32_t statemen
     return names;
 }
 
-/// Calls recover() in a list of statements. If names were skipped, an ErrorStmt with them is added.
+/// Calls recover() in a list of statements, and adds an ErrorStmt with the names that were skipped. Without
+/// any it is added too: it tells the later steps that the statement in front of it may be read in a wrong
+/// way.
 void Parser::recoverIn(std::vector<StmtPtr>& statements, uint32_t statement)
 {
     auto const range = _cursor.current().range;
-    if (auto names = recover(statement); !names.empty())
+    auto names = recover(statement);
+    auto const isTold =
+        !statements.empty() && std::holds_alternative<ErrorStmt>(statements.back()->node) && names.empty();
+    if (!isTold)
         statements.push_back(make<Stmt>(range, ErrorStmt { .names = std::move(names) }));
 }
 

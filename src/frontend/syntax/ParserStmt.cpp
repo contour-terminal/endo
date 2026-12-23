@@ -128,10 +128,12 @@ ExprPtr Parser::parseBlock(BlockStyle style, Item first)
             return true;
         if (style != BlockStyle::Layout)
             return false;
-        // Nothing around the block goes on with one of these, so fail while the block still can.
-        constexpr auto Misplaced =
-            std::array { Token::RndClose, Token::BracketClose, Token::BraceClose, Token::Equal };
-        if (_layout.surrounding == Surrounding::Statement && std::ranges::contains(Misplaced, peek().kind))
+        // Nothing around the block goes on with one of these, so fail while the block still can. Behind a
+        // clause that ends with a block, the '=' of the function follows.
+        constexpr auto Closing = std::array { Token::RndClose, Token::BracketClose, Token::BraceClose };
+        auto const isMisplaced =
+            std::ranges::contains(Closing, peek().kind) || (at(Token::Equal) && !canClauseFollow());
+        if (_layout.surrounding == Surrounding::Statement && isMisplaced)
             failExpected("the end of the statement");
         auto const range = _cursor.current().range;
         lostNames = recoverInBlock(_layout.anchor);
