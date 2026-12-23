@@ -1874,15 +1874,15 @@ int Shell::execute(std::string const& lineBuffer,
         _childEnvironmentOverlay.clear();
         _childEnvironmentOverlaySole = false;
 
-        // Save current exit code before running - $? expansion will see this value
-        int const savedExitCode = _exitCode;
+        // Until a command sets a new one, the $? expansion sees the old exit code.
+        _exitCode.watch();
 
         // Run the handler - run() returns true if exit code was non-zero
         bool const runnerExitNonZero = runner.run();
 
-        // If _exitCode wasn't changed during execution (no command ran),
-        // set it based on the runner's result
-        if (_exitCode == savedExitCode)
+        // If nothing set it (no command ran), take the runner's result. Comparing it with the old one would
+        // not do: a command that fails like the one before it would look like a success.
+        if (!_exitCode.isNew())
         {
             _exitCode = runnerExitNonZero ? 1 : 0;
         }

@@ -16,6 +16,7 @@ add_library(endo-shell STATIC
     Error.hpp
     Job.hpp
     Job.cpp
+    LastExitCode.hpp
     ProcessGroup.hpp
     TTY.hpp
     TTY.cpp

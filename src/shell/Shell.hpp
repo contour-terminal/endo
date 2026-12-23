@@ -56,6 +56,7 @@ struct AgentRunOptions;
 #include <shell/ui/Prompt.hpp>
 
 #include "Job.hpp"
+#include "LastExitCode.hpp"
 #include "ShellIntegration.hpp"
 #include "TTY.hpp"
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
@@ -772,7 +773,7 @@ class Shell final: public core::platform::SignalCallback
     std::optional<core::platform::ProcessId> _leftPid;
     std::optional<core::platform::ProcessId> _rightPid;
 
-    int _exitCode = -1;
+    LastExitCode _exitCode;
     std::optional<std::pair<WaitResult, int>>
         _lastForegroundWait; ///< Latest reaped foreground process and the status reported for it.
     /// Scratch buffer populated by the `__prompt_capture_string` builtin when

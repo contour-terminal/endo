@@ -1087,6 +1087,17 @@ TEST_CASE("shell.builtin.head_ends_an_endless_program")
     CHECK(TestShell()("yes | head -n 1 | sh -c 'cat >/dev/null; exit 3' | cat").exitCode == 3);
 }
 
+TEST_CASE("shell.exit_code.of_the_same_failure_twice")
+{
+    if (!std::filesystem::exists("/bin/sh"))
+        SKIP("no sh(1) on this platform");
+    TestShell shell;
+    CHECK(shell("sh -c 'exit 3'").exitCode == 3);
+    CHECK(shell("sh -c 'exit 3'").exitCode == 3);
+    // Without any command, the old code does not stay.
+    CHECK(shell("let x = 1").exitCode == 0);
+}
+
 TEST_CASE("shell.pipeline.keeps_the_exit_code_of_an_ended_program")
 {
     if (!std::filesystem::exists("/bin/sh"))

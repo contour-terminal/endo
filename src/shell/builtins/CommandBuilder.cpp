@@ -153,7 +153,7 @@ void Shell::builtinCmdExec(CoreVM::Params& context)
     if (fgResult->stopped)
         debugLog()()("child process stopped\n");
     else
-        debugLog()()("child process exited with code {}\n", _exitCode);
+        debugLog()()("child process exited with code {}\n", int { _exitCode });
 
     if (!_cmdBuilderStack.empty())
         _cmdBuilderStack.pop_back();
@@ -296,7 +296,7 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
             }
             else
             {
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
             }
         }
 
@@ -332,7 +332,7 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
             if (waitResult->signaled)
                 debugLog()()("child process {} exited with signal {}\n", processPid, waitResult->signal);
             else
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
         }
 #endif
         _currentProcessGroupPids.clear();
