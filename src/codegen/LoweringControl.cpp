@@ -2,9 +2,11 @@
 #include <core/Overloaded.hpp>
 
 #include <array>
+#include <expected>
 #include <span>
 #include <variant>
 
+#include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 
 namespace endo::codegen
@@ -59,15 +61,19 @@ namespace
 
     Lowered lowerAssign(Lowering& lowering, Expr const& expr, AssignExpr const& assign)
     {
-        auto const& storage = std::visit(
-            core::Overloaded {
-                [&](LocalRef const& target) -> auto const& { return lowering.storageOf(target.local); },
-                [&](TopLevelRef const& target) -> auto const& {
-                    return lowering.module().value(target.binding);
-                },
-            },
-            assign.target);
-        return writeChild(lowering, expr, storage);
+        using Storage = std::expected<LocalStorage, CompileError>;
+        return std::visit(
+                   core::Overloaded {
+                       [&](LocalRef const& target) -> Storage { return lowering.storageOf(target.local); },
+                       [&](TopLevelRef const& target) -> Storage {
+                           return lowering.module().value(target.binding);
+                       },
+                       [&](ImportRef const& target) -> Storage {
+                           return importValue(lowering.module(), target);
+                       },
+                   },
+                   assign.target)
+            .and_then([&](LocalStorage const& storage) { return writeChild(lowering, expr, storage); });
     }
 
     // ---- Branches

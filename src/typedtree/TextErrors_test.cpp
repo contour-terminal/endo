@@ -133,10 +133,24 @@ TEST_CASE("TextErrors.around_the_tree")
         },
         {
             .rule = "another version",
-            .text = "(tree 4 …",
-            .message = "unsupported version 4",
+            .text = "(tree 5 …",
+            .message = "unsupported version 5",
             .line = 1,
             .column = 7,
+        },
+        {
+            .rule = "a script with the version of sessions",
+            .text = "(tree 4 \"a\" script",
+            .message = "a script has version 3",
+            .line = 1,
+            .column = 13,
+        },
+        {
+            .rule = "a session with the name of a module",
+            .text = "(tree 4 \"\" session \"Geometry\"",
+            .message = "the name of a session has to start with 'session:'",
+            .line = 1,
+            .column = 20,
         },
         {
             .rule = "the version before",
@@ -978,8 +992,8 @@ TEST_CASE("TextErrors.expressions")
         },
         {
             .rule = "an assignment to another kind",
-            .text = around.body(R"((assign (import "m" "n") 2 @1:1-1:2)"),
-            .message = "assign: expected 'local' or 'topLevel', found 'import'",
+            .text = around.body(R"((assign (builtin "n") 2 @1:1-1:2)"),
+            .message = "assign: expected 'local', 'topLevel' or 'import', found 'builtin'",
             .line = 2,
             .column = 10,
         },

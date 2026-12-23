@@ -102,21 +102,6 @@ namespace
         return std::nullopt;
     }
 
-    /// @return The module that the types of a file have: for a module the file name without directories and
-    ///         `.endo`, otherwise nothing.
-    std::string_view ownModule(Tree const& tree)
-    {
-        if (tree.kind() != FileKind::Module)
-            return {};
-        auto name = std::string_view { tree.fileName() };
-        if (auto const slash = name.find_last_of("/\\"); slash != std::string_view::npos)
-            name.remove_prefix(slash + 1);
-        constexpr auto Extension = std::string_view { ".endo" };
-        if (name.ends_with(Extension))
-            name.remove_suffix(Extension.size());
-        return name;
-    }
-
     /// @return The name of a type as a message shows it.
     std::string quoted(TypeDecl const& decl)
     {
@@ -149,13 +134,14 @@ namespace
 
         void check()
         {
+            checkSessionNames();
             for (auto const& decl: _tree.typeDecls())
             {
-                if (decl.module != ownModule(_tree))
+                if (decl.module != _tree.moduleName())
                     report(std::format("type {} has module '{}', expected '{}'",
                                        quoted(decl),
                                        decl.module,
-                                       ownModule(_tree)));
+                                       _tree.moduleName()));
                 checkTypeDecl(decl, Origin::ThisFile);
             }
             for (auto const& decl: _tree.usedTypes())
@@ -176,6 +162,27 @@ namespace
 
       private:
         void report(std::string message) { _facts.report(std::nullopt, std::move(message)); }
+
+        /// Checks the name of the tree, and where names of sessions stand.
+        void checkSessionNames()
+        {
+            auto const isSession = _tree.kind() == FileKind::Session;
+            auto const& own = _tree.sessionName();
+            if (!own.empty() && (!isSession || !isSessionName(own)))
+                report(std::format("'{}' is not the name of a session", own));
+            for (auto const& module: _tree.usedModules())
+                if (isSessionName(module))
+                    report(std::format("the session '{}' is listed as a module", module));
+            auto const requireSession = [&](std::string const& module, std::string const& name) {
+                if (isSessionName(module) && (!isSession || module == own))
+                    report(std::format("'{}.{}' is not of an earlier session", module, name));
+            };
+            for (auto const& type: _tree.usedTypes())
+                requireSession(type.module, type.name);
+            for (auto const& used: _tree.usedFunctions())
+                if (auto const* const import = std::get_if<ImportRef>(&used.target))
+                    requireSession(import->module, import->name);
+        }
 
         void checkFields(TypeDecl const& decl, std::vector<Field> const& fields)
         {
@@ -304,6 +311,9 @@ namespace
             checkGenerics(used.generics, name);
             if (!used.marks.empty() && (used.arity == 0 || !std::holds_alternative<BuiltinRef>(used.target)))
                 report(std::format("{} has marks but is not a built-in function", name));
+            auto const* const import = std::get_if<ImportRef>(&used.target);
+            if (used.isMutable && (used.arity != 0 || !import || !isSessionName(import->module)))
+                report(std::format("{} is mutable but not a value of a session", name));
             if (!isInOrder(used.marks))
                 report(std::format("the marks of {} are not in order", name));
             for (auto const mark: used.marks)

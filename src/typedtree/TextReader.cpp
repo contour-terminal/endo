@@ -432,9 +432,9 @@ namespace
 
         Status read(Target& target) { return readReference(target, "'topLevel', 'import' or 'builtin'"); }
 
-        Status read(std::variant<LocalRef, TopLevelRef>& target)
+        Status read(std::variant<LocalRef, TopLevelRef, ImportRef>& target)
         {
-            return readReference(target, "'local' or 'topLevel'");
+            return readReference(target, "'local', 'topLevel' or 'import'");
         }
 
         template <typename Reference>
@@ -844,13 +844,16 @@ namespace
         {
             auto name = std::string {};
             auto kind = FileKind {};
+            auto version = uint32_t { 0 };
+            auto session = std::string {};
             return inOrder(
                 [&] { return open("tree"); },
-                [&] { return readVersion(); },
+                [&] { return readVersion(version); },
                 [&] { return read(name); },
-                [&] { return read(kind); },
+                [&] { return readKind(version, kind); },
+                [&] { return version == SessionVersion ? readSessionName(session) : Status {}; },
                 [&] {
-                    _tree = Tree { std::move(name), kind };
+                    _tree = Tree { std::move(name), kind, std::move(session) };
                     return open("types");
                 },
                 [&] { return readUntilClosed([&] { return readTypeEntry(); }); },
@@ -863,13 +866,32 @@ namespace
                 [&] { return addMarks(); });
         }
 
-        Status readVersion()
+        Status readVersion(uint32_t& version)
         {
             auto const position = here();
-            auto version = uint32_t { 0 };
             return readNumber(version, "the version").and_then([&] -> Status {
-                if (version != Version)
+                if (version != Version && version != SessionVersion)
                     return fail(position, std::format("unsupported version {}", version));
+                return {};
+            });
+        }
+
+        Status readKind(uint32_t version, FileKind& kind)
+        {
+            auto const position = here();
+            return read(kind).and_then([&] -> Status {
+                if (version == SessionVersion && kind != FileKind::Session)
+                    return fail(position, std::format("a {} has version {}", wordOf(kind), Version));
+                return {};
+            });
+        }
+
+        Status readSessionName(std::string& name)
+        {
+            auto const position = here();
+            return read(name).and_then([&] -> Status {
+                if (!isSessionName(name))
+                    return fail(position, "the name of a session has to start with 'session:'");
                 return {};
             });
         }

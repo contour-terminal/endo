@@ -26,8 +26,10 @@
 namespace endo::typedtree::text
 {
 
-/// The version of docs/internals/typed-tree.md that the text form follows.
+/// The versions of docs/internals/typed-tree.md that the text form follows. A session with a name has the
+/// later one, every other tree the earlier one.
 constexpr auto Version = uint32_t { 3 };
+constexpr auto SessionVersion = uint32_t { 4 };
 
 // {{{ words
 
@@ -485,6 +487,7 @@ inline constexpr auto FormOf<TypeDecl> = form(std::tuple {
 /// The reference is part of the name of the form.
 template <>
 inline constexpr auto FormOf<UsedFunction> = form(std::tuple {
+    Flag { .word = "mutable", .member = &UsedFunction::isMutable },
     Clause { .name = "type", .member = &UsedFunction::type },
     Clause { .name = "arity", .member = &UsedFunction::arity },
     Clause { .name = "generics", .member = &UsedFunction::generics },

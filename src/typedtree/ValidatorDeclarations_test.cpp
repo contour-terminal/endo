@@ -4,7 +4,9 @@
 
 #include <format>
 #include <functional>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -835,5 +837,71 @@ TEST_CASE("Validator.force_and_args_have_known_signatures")
                              .generics = {},
                              .marks = {} });
         CHECK(t.messages().empty());
+    }
+}
+
+TEST_CASE("Validator.sessions")
+{
+    using Kept = std::vector<std::optional<std::string>>;
+
+    auto t = TestTree { FileKind::Session, "", "session:2" };
+    auto const use = [&](std::string module, bool isMutable, uint32_t arity = 0) {
+        auto const type = arity == 0 ? t.i64 : t.fun({ t.i64 }, t.i64);
+        t.tree.useFunction({ .target = ImportRef { .module = std::move(module), .name = "x" },
+                             .type = type,
+                             .arity = arity,
+                             .generics = {},
+                             .marks = {},
+                             .isMutable = isMutable });
+    };
+    auto const assign = [&](std::string module) {
+        auto const target = ImportRef { .module = std::move(module), .name = "x" };
+        t.main({ t.add(AssignExpr { target }, t.unit, { t.integer() }) });
+    };
+    SECTION("a mutable value of an earlier session is assigned to")
+    {
+        use("session:1", true);
+        assign("session:1");
+        CHECK(t.messages().empty());
+    }
+    SECTION("a value that is not mutable is not")
+    {
+        use("session:1", false);
+        assign("session:1");
+        CHECK(t.messages() == Messages { "'session:1.x' is not mutable" });
+    }
+    SECTION("only values of sessions are mutable")
+    {
+        use("M", true);
+        use("session:1", true, 1);
+        CHECK(t.messages()
+              == Messages { "'M.x' is mutable but not a value of a session",
+                            "'session:1.x' is mutable but not a value of a session" });
+    }
+    SECTION("nothing is imported from the session itself, and no session by an import line")
+    {
+        use("session:2", false);
+        t.tree.useModule("session:1");
+        CHECK(t.messages()
+              == Messages { "the session 'session:1' is listed as a module",
+                            "'session:2.x' is not of an earlier session" });
+    }
+    SECTION("what is exported")
+    {
+        for (auto const& [name, outlives, isPrivate]: std::vector<std::tuple<std::string, bool, bool>> {
+                 { "x", true, false },
+                 { "x", false, false },
+                 { "x", true, true },
+                 { "x", true, false },
+                 { "y", true, false },
+                 { "x", true, false },
+             })
+            t.tree.addBinding({ .name = name,
+                                .type = t.i64,
+                                .generics = {},
+                                .outlivesCommand = outlives,
+                                .isPrivate = isPrivate,
+                                .definition = Value {} });
+        CHECK(exportNamesOf(t.tree) == Kept { "x", std::nullopt, std::nullopt, "x:2", "y", "x:3" });
     }
 }

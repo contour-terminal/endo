@@ -404,6 +404,9 @@ namespace
                 useTarget(*topLevel, id);
                 return;
             }
+            // What an earlier session made is there already.
+            if (std::holds_alternative<ImportRef>(node.target))
+                return;
             auto const local = std::get<LocalRef>(node.target).local;
             auto const* const info = useLocal(local, context, id);
             if (!info)

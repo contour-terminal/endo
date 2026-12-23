@@ -593,6 +593,34 @@ TEST_CASE("Text.other_forms_of_strings_and_numbers")
 }
 
 // }}}
+// {{{ sessions
+
+TEST_CASE("Text.a_session_survives_a_round_trip")
+{
+    auto const text = std::string_view { R"((tree 4 "" session "session:17"
+  (types
+    (0 (named "session:17" "Point"))
+    (1 unit)
+    (2 i64))
+  (uses
+    (import "session:16" "x" mutable (type 2) (arity 0) (generics)))
+  (record "session:17" "Point" 0
+    (field "x" 2))
+  (value 0 "point" outlivesCommand (type 0) (generics))
+  (main (notChecked) (cleanup)
+    (assign (import "session:16" "x") 1 @1:1-1:7
+      (int 1 2 @1:6-1:7))
+    (initTopLevel 0 1 @2:1-2:9
+      (record ("x") 0 @2:1-2:9
+        (int 2 2 @2:8-2:9)))))
+)" };
+    auto const tree = read(text);
+    CHECK(tree.sessionName() == "session:17");
+    CHECK(messagesOf(tree).empty());
+    CHECK(toText(tree) == text);
+}
+
+// }}}
 // {{{ depth
 
 TEST_CASE("Text.nesting")
