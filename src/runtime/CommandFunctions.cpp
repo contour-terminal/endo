@@ -285,6 +285,7 @@ namespace
         // It is called whenever the prompt is drawn, so it may look at the shell but not change it.
         needed.listedJobs = std::exchange(needed.jobs, nullptr);
         needed.promptCommands = nullptr;
+        needed.setUserVariable = {};
         needed.programGroup = commands::ProgramGroup::Own;
         auto result = commands::run(pipeline, needed);
         std::ignore = services.host.write(Stream::Error, (*streams)->finish());

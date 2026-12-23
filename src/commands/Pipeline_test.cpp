@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Environment.hpp>
 #include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/testing/TestProcessEnvironment.hpp>
@@ -215,6 +216,7 @@ class Fixture
             .noteInterrupt = noteInterrupt,
             .jobs = jobs,
             .promptCommands = promptCommands,
+            .setUserVariable = setUserVariable,
             .programGroup = programGroup,
         };
         if (startThread)
@@ -246,6 +248,7 @@ class Fixture
     std::function<void()> noteInterrupt;
     Jobs* jobs = nullptr; ///< Without them, as in a script.
     PromptCommands* promptCommands = nullptr;
+    std::function<void(std::string_view, std::string_view)> setUserVariable; ///< Services::setUserVariable.
     ProgramGroup programGroup = ProgramGroup::Shared;
     /// Called in the thread of each built-in command before it runs.
     std::function<void()> beforeCommand = [] {
@@ -914,6 +917,16 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
     auto fixture = Fixture {};
     auto shell = NotingShell {};
     CHECK(fixture.run({ command("history") }) == "126: history: only the prompt has this command");
+    // A script can tell the terminal variables, and nothing else.
+    CHECK(fixture.run({ command("set-user-var", { "a", "b" }) })
+          == "126: set-user-var: only the prompt has this command");
+    auto variable = std::string {};
+    fixture.setUserVariable = [&](std::string_view name, std::string_view value) {
+        variable = std::format("{}={}", name, value);
+    };
+    CHECK(fixture.run({ command("set-user-var", { "a", "b" }) }) == "ok: ");
+    CHECK(variable == "a=b");
+    CHECK(fixture.run({ command("unset", { "A" }) }) == "126: unset: only the prompt has this command");
     fixture.promptCommands = &shell;
 
     SECTION("their output goes where that of other commands goes")
@@ -1048,11 +1061,12 @@ TEST_CASE("commands.Pipeline.sourceEnv")
 
     if (Windows)
     {
-        fixture.write("set.cmd", "@set ADDED=%1\r\n@set REMOVED=\r\n@echo said\r\n@exit /b 3\r\n");
-        REQUIRE(fixture.environment.setAndExport("REMOVED", "1"));
+        fixture.write("set.cmd", "@set ADDED=%1\r\n@set USERPROFILE=\r\n@echo said\r\n@exit /b 3\r\n");
+        // The programs get the variables of this process, so the script removes one of those.
+        REQUIRE(fixture.environment.setAndExport("USERPROFILE", "x"));
         CHECK(fixture.run({ command("source-env", { fixture.path("set.cmd"), "a" }) }).starts_with("3: "));
         CHECK(fixture.environment.get("ADDED") == "a");
-        CHECK(fixture.environment.get("REMOVED") == std::nullopt);
+        CHECK(fixture.environment.get("USERPROFILE") == std::nullopt);
         return;
     }
     // The fixture finds only the programs of the tests.
@@ -1084,6 +1098,26 @@ TEST_CASE("commands.Pipeline.sourceEnv")
     CHECK(fixture.run({ command("source-env", { fixture.path("exits.sh") }) })
               .contains("ended the shell it ran in"));
     CHECK(fixture.environment.get("EXITED") == std::nullopt);
+}
+
+TEST_CASE("commands.Pipeline.sourceEnvOfPowerShell")
+{
+    auto fixture = Fixture {};
+    auto shell = NotingShell {};
+    fixture.promptCommands = &shell;
+    REQUIRE(fixture.environment.setAndExport("PATH", core::LiveEnvironment {}.get("PATH").value_or("")));
+    fixture.write("it's set.ps1",
+                  "$env:LINES_OF = \"a`nB=2\"\n$env:FIRST = $args[0]\n$env:COUNT = $args.Count\n"
+                  "Write-Output 'said'\nexit 3\n");
+    auto const result =
+        fixture.run({ command("source-env", { fixture.path("it's set.ps1"), "a  b", "$HOME" }) });
+    if (result.starts_with("127: "))
+        SKIP("there is no PowerShell");
+    CHECK(result.starts_with("3: "));
+    CHECK(fixture.read("output").contains("said"));
+    CHECK(fixture.environment.get("LINES_OF") == "a\nB=2");
+    CHECK(fixture.environment.get("FIRST") == "a  b");
+    CHECK(fixture.environment.get("COUNT") == "2");
 }
 
 TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")

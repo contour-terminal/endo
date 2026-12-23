@@ -20,6 +20,8 @@ add_library(endo-shell-common STATIC
     ContextSignalling.cpp
     ShellIntegration.hpp
     ShellIntegration.cpp
+    UserVariable.hpp
+    UserVariable.cpp
     history/History.hpp
     history/History.cpp
     history/PersistentHistory.hpp
@@ -389,6 +391,7 @@ if(ENDO_TESTING)
             "engine-mistake|tests-strict/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
             "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
             "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: divisionByZero|read"
+            "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
             "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index|read"
             "engine-missing-file|tests-trees/missing.tree|1|^endo: [^\n]*missing.tree: |read"
             "engine-invalid-tree|src/shell/engine/testdata/invalid.tree|1|invalid.tree:1:1: expected|read"
