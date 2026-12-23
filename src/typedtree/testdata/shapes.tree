@@ -1,0 +1,245 @@
+(tree 1 "shapes.endo" script
+  (types
+    (0 (named "" "Shape"))
+    (1 f64)
+    (2 (fun 0 1))
+    (3 bool)
+    (4 i64)
+    (5 (named "" "Tree" 4))
+    (6 (fun 5 4))
+    (7 (named "" "Point"))
+    (8 (list 7))
+    (9 str)
+    (10 (fun 9 9))
+    (11 (fun 8 10))
+    (12 (tuple 8 9))
+    (13 (list 4))
+    (14 (fun 13 4))
+    (15 (fun 7 7))
+    (16 (var 0))
+    (17 (fun 16 3))
+    (18 (fun 16 17))
+    (19 (var 1))
+    (20 (tuple 19 16))
+    (21 (fun 19 20))
+    (22 (fun 16 21))
+    (23 (fun 4 3))
+    (24 (fun 4 4))
+    (25 (fun 4 24))
+    (26 u8)
+    (27 (fun 4 26))
+    (28 (fun 13 13))
+    (29 bigint)
+    (30 f32)
+    (31 (list 9))
+    (32 unit)
+    (33 (fun 9 10))
+    (34 (fun 16 19))
+    (35 (list 16))
+    (36 (list 19))
+    (37 (fun 35 36))
+    (38 (fun 34 37))
+    (39 (fun 16 32))
+    (40 (fun 4 16))
+    (41 (fun 16 40))
+    (42 (fun 16 9))
+    (43 (named "" "Tree" 16)))
+  (uses
+    (module "Geometry")
+    (builtin "args" (type 31) (arity 0) (generics))
+    (builtin "concat" (type 33) (arity 2) (generics))
+    (builtin "map" (type 38) (arity 2) (generics () ()))
+    (builtin "println" (type 39) (arity 1) (generics ()))
+    (builtin "shiftLeft" (type 41) (arity 2) (generics ()) (marks shiftAmount))
+    (builtin "toText" (type 42) (arity 1) (generics ()))
+    (import "Geometry" "double" (type 24) (arity 1) (generics))
+    (import "Geometry" "origin" (type 4) (arity 0) (generics)))
+  (record "" "Point" 0
+    (field "x" 4)
+    (field "y" 4))
+  (union "" "Shape" 0
+    (case "Circle" (field "radius" 1))
+    (case "Rect" (field "width" 1) (field "height" 1)))
+  (union "" "Tree" 1
+    (case "Leaf")
+    (case "Node" (field "" 43) (field "" 16) (field "" 43)))
+  (function 0 "area" (type 2) (arity 1) (generics) (params (0 "shape" 0)) (captures) (notChecked)
+    (match 1 @14:5-17:27
+      (local 0 0 @14:11-14:16)
+      (arm
+        (case "Circle" 0 @15:7-15:15
+          (bind 1 "r" 1 @15:14-15:15))
+        (guard
+          (compare gt 3 @15:21-15:28
+            (local 1 1 @15:21-15:22)
+            (float 0.0 1 @15:25-15:28)))
+        (arith mul 1 @15:32-15:44
+          (arith mul 1 @15:32-15:40
+            (float 3.25 1 @15:32-15:36)
+            (local 1 1 @15:39-15:40))
+          (local 1 1 @15:43-15:44)))
+      (arm
+        (case "Circle" 0 @16:7-16:15
+          (wildcard 1 @16:14-16:15))
+        (float 0.0 1 @16:19-16:22))
+      (arm
+        (case "Rect" 0 @17:7-17:18
+          (bind 2 "w" 1 @17:13-17:14)
+          (bind 3 "h" 1 @17:16-17:17))
+        (arith mul 1 @17:22-17:27
+          (local 2 1 @17:22-17:23)
+          (local 3 1 @17:26-17:27)))))
+  (function 1 "total" (type 6) (arity 1) (generics) (params (0 "tree" 5)) (captures) (notChecked)
+    (match 4 @20:5-22:68
+      (local 0 5 @20:11-20:15)
+      (arm
+        (case "Leaf" 5 @21:7-21:11)
+        (int 0 4 @21:15-21:16))
+      (arm
+        (case "Node" 5 @22:7-22:32
+          (bind 1 "left" 5 @22:13-22:17)
+          (bind 2 "value" 4 @22:19-22:24)
+          (bind 3 "right" 5 @22:26-22:31))
+        (arith add 4 @22:36-22:68 (marks (0 overflow))
+          (arith add 4 @22:36-22:54 (marks (1 overflow))
+            (callDirect (topLevel 1) 4 @22:36-22:46 (typeArgs)
+              (local 1 5 @22:42-22:46))
+            (local 2 4 @22:49-22:54))
+          (callDirect (topLevel 1) 4 @22:57-22:68 (typeArgs)
+            (local 3 5 @22:63-22:68))))))
+  (function 2 "describe" (type 11) (arity 2) (generics) (params (0 "points" 8) (1 "name" 9)) (captures) (notChecked)
+    (match 9 @25:5-29:26
+      (tuple 12 @25:11-25:25
+        (local 0 8 @25:12-25:18)
+        (local 1 9 @25:20-25:24))
+      (arm
+        (tuple 12 @26:7-26:15
+          (list 8 @26:8-26:10)
+          (literal "" 9 @26:12-26:14))
+        (string "nothing" 9 @26:19-26:28))
+      (arm
+        (tuple 12 @27:7-27:30
+          (list 8 @27:8-27:26
+            (record ("x" "y") 7 @27:9-27:25
+              (literal 0 4 @27:15-27:16)
+              (literal 0 4 @27:22-27:23)))
+          (wildcard 9 @27:28-27:29))
+        (string "the origin" 9 @27:34-27:46))
+      (arm
+        (tuple 12 @28:7-28:27
+          (cons 8 @28:8-28:23
+            (record ("x") 7 @28:8-28:18
+              (bind 2 "px" 4 @28:14-28:16))
+            (wildcard 8 @28:22-28:23))
+          (wildcard 9 @28:25-28:26))
+        (callDirect (builtin "concat") 9 @28:31-28:46 tail (typeArgs)
+          (callDirect (builtin "concat") 9 @28:31-28:46 (typeArgs)
+            (local 1 9 @28:34-28:38)
+            (string ": " 9 @28:31-28:46))
+          (callDirect (builtin "toText") 9 @28:42-28:44 (typeArgs 4)
+            (local 2 4 @28:42-28:44))))
+      (arm
+        (tuple 12 @29:7-29:17
+          (wildcard 8 @29:8-29:9)
+          (bind 3 "other" 9 @29:11-29:16))
+        (local 3 9 @29:21-29:26))))
+  (function 3 "classify" (type 14) (arity 1) (generics) (params (0 "numbers" 13)) (captures) (notChecked)
+    (match 4 @32:5-35:44
+      (local 0 13 @32:11-32:18)
+      (arm
+        (list 13 @33:7-33:9)
+        (int 0 4 @33:13-33:14))
+      (arm
+        (or 13 @34:7-34:17
+          (list 13 @34:7-34:10
+            (literal 1 4 @34:8-34:9))
+          (list 13 @34:13-34:17
+            (literal -1 4 @34:14-34:16)))
+        (int 1 4 @34:21-34:22))
+      (arm
+        (as 1 "all" 13 @35:7-35:26
+          (cons 13 @35:8-35:18
+            (bind 2 "first" 4 @35:8-35:13)
+            (wildcard 13 @35:17-35:18)))
+        (arith sub 4 @35:30-35:44 (marks (2 overflow))
+          (index 4 @35:30-35:36 (marks (3 index))
+            (local 1 13 @35:30-35:33)
+            (int 0 4 @35:34-35:35))
+          (local 2 4 @35:39-35:44)))))
+  (function 4 "moved" (type 15) (arity 1) (generics) (params (0 "p" 7)) (captures) (notChecked)
+    (updateRecord ("x") 7 @37:31-37:65
+      (local 0 7 @37:33-37:34)
+      (callDirect (import "Geometry" "double") 4 @37:44-37:63 (typeArgs)
+        (field "x" 4 @37:60-37:63
+          (local 0 7 @37:60-37:61)))))
+  (function 5 "same" (type 18) (arity 2) (generics (comparable)) (params (0 "a" 16) (1 "b" 16)) (captures) (notChecked)
+    (compare eq 3 @39:34-39:40
+      (local 0 16 @39:34-39:35)
+      (local 1 16 @39:39-39:40)))
+  (function 6 "swap" (type 22) (arity 2) (generics () ()) (params (0 "a" 16) (1 "b" 19)) (captures) (notChecked)
+    (tuple 20 @41:38-41:44
+      (local 1 19 @41:39-41:40)
+      (local 0 16 @41:42-41:43)))
+  (function 7 "isOdd" (type 23) (arity 1) (generics) (params (0 "n" 4)) (captures) (notChecked)
+    (or 3 @43:28-43:60
+      (not 3 @43:28-43:41
+        (compare eq 3 @43:30-43:40
+          (arith mod 4 @43:30-43:35 (marks (4 divisionByZero))
+            (local 0 4 @43:30-43:31)
+            (int 2 4 @43:34-43:35))
+          (int 0 4 @43:39-43:40)))
+      (and 3 @43:45-43:60
+        (compare ne 3 @43:45-43:51
+          (local 0 4 @43:45-43:46)
+          (int 7 4 @43:50-43:51))
+        (compare lt 3 @43:55-43:60
+          (local 0 4 @43:55-43:56)
+          (int 0 4 @43:59-43:60)))))
+  (function 8 "ratio" (type 25) (arity 2) (generics) (params (0 "a" 4) (1 "b" 4)) (captures) (notChecked "requires")
+    (arith div 4 @47:5-47:16 (marks (5 overflow) (6 divisionByZero))
+      (negate 4 @47:5-47:7 (marks (7 overflow))
+        (local 0 4 @47:6-47:7))
+      (arith pow 4 @47:10-47:16 (marks (8 overflow) (9 negativeExponent))
+        (local 1 4 @47:10-47:11)
+        (int 2 4 @47:15-47:16))))
+  (function 9 "small" (type 27) (arity 1) (generics) (params (0 "n" 4)) (captures) (notChecked)
+    (convert 26 @49:26-49:38 (marks (10 narrowing))
+      (arith mod 4 @49:30-49:37 (marks (11 divisionByZero))
+        (local 0 4 @49:30-49:31)
+        (int 100 4 @49:34-49:37))))
+  (function 10 "bit" private (type 24) (arity 1) (generics) (params (0 "n" 4)) (captures) (notChecked)
+    (callDirect (builtin "shiftLeft") 4 @51:33-51:46 tail (marks (12 shiftAmount)) (typeArgs 4)
+      (int 1 4 @51:43-51:44)
+      (local 0 4 @51:45-51:46)))
+  (value 11 "start" (type 7) (generics))
+  (value 12 "doubleAll" (type 28) (generics))
+  (value 13 "huge" (type 29) (generics))
+  (value 14 "tenth" (type 30) (generics))
+  (value 15 "label" (type 9) (generics))
+  (value 16 "arguments" (type 31) (generics))
+  (main (notChecked) (cleanup)
+    (initTopLevel 11 32 @53:1-53:43
+      (record ("x" "y") 7 @53:13-53:43
+        (import "Geometry" "origin" 4 @53:19-53:34 (typeArgs))
+        (int 0 4 @53:40-53:41)))
+    (initTopLevel 12 32 @54:1-54:36
+      (partial (builtin "map") 28 @54:17-54:36 (typeArgs 4 4)
+        (import "Geometry" "double" 24 @54:21-54:36 (typeArgs))))
+    (initTopLevel 13 32 @55:1-55:50
+      (int 123456789012345678901234567890 29 @55:20-55:50))
+    (initTopLevel 14 32 @56:1-56:21
+      (float 0.1 30 @56:18-56:21))
+    (initTopLevel 15 32 @57:1-57:25
+      (string "süß\t\"1\"" 9 @57:13-57:25))
+    (initTopLevel 16 32 @58:1-58:21
+      (builtin "args" 31 @58:17-58:21 (typeArgs)))
+    (callDirect (builtin "println") 32 @59:1-59:29 (typeArgs 1)
+      (callDirect (topLevel 0) 1 @59:10-59:28 (typeArgs)
+        (case "Circle" 0 @59:16-59:27
+          (float 1e16 1 @59:23-59:27))))
+    (callDirect (builtin "println") 32 @60:1-60:27 (typeArgs 13)
+      (callIndirect 13 @60:10-60:26
+        (topLevel 12 28 @60:10-60:19 (typeArgs))
+        (list 13 @60:20-60:26
+          (int 1 4 @60:21-60:22)
+          (int 2 4 @60:24-60:25))))))

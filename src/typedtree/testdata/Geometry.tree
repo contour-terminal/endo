@@ -1,0 +1,14 @@
+(tree 1 "Geometry.endo" module
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 unit))
+  (uses)
+  (value 0 "origin" (type 0) (generics))
+  (function 1 "double" (type 1) (arity 1) (generics) (params (0 "x" 0)) (captures) (notChecked)
+    (arith mul 0 @4:28-4:33 (marks (0 overflow))
+      (local 0 0 @4:28-4:29)
+      (int 2 0 @4:32-4:33)))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 2 @2:1-2:20
+      (int 0 0 @2:19-2:20))))

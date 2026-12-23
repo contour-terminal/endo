@@ -1,0 +1,4 @@
+# A module. shapes.endo imports it.
+let origin: i64 = 0
+
+let double (x: i64): i64 = x * 2

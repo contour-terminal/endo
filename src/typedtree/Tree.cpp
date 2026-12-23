@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "Tree.hpp"
+
+#include <array>
+#include <cassert>
+#include <type_traits>
+
+namespace endo::typedtree
+{
+
+namespace
+{
+    /// Appends an item to a table.
+    /// @return Its position, as the id.
+    template <typename Id, typename Item>
+    Id append(std::vector<Item>& items, Item item)
+    {
+        auto const id = Id { static_cast<uint32_t>(items.size()) };
+        items.push_back(std::move(item));
+        return id;
+    }
+
+    template <typename Item, typename Id>
+    bool hasItem(std::vector<Item> const& items, Id id) noexcept
+    {
+        return std::to_underlying(id) < items.size();
+    }
+
+    template <typename Item, typename Id>
+    Item const& itemAt(std::vector<Item> const& items, Id id)
+    {
+        assert(hasItem(items, id));
+        return items[std::to_underlying(id)];
+    }
+
+    /// The text form's names, by MarkKind.
+    constexpr auto MarkNames = std::to_array<std::string_view>({
+        "overflow",
+        "divisionByZero",
+        "index",
+        "narrowing",
+        "shiftAmount",
+        "negativeExponent",
+        "unreachable",
+    });
+    static_assert(MarkNames.size() == std::to_underlying(MarkKind::Unreachable) + 1);
+
+    /// @return The description that the active alternative of a node variant declares.
+    template <typename Kind>
+    NodeInfo const& infoOf(Kind const& kind) noexcept
+    {
+        return *std::visit([]<typename Node>(Node const& /*node*/) { return &Node::Info; }, kind);
+    }
+} // namespace
+
+std::string_view toString(MarkKind kind) noexcept
+{
+    return MarkNames[std::to_underlying(kind)];
+}
+
+NodeInfo const& nodeInfo(ExprKind const& kind) noexcept
+{
+    return infoOf(kind);
+}
+
+NodeInfo const& nodeInfo(PatternKind const& kind) noexcept
+{
+    return infoOf(kind);
+}
+
+std::span<Arm const> armsOf(Expr const& expr) noexcept
+{
+    if (auto const* match = std::get_if<MatchExpr>(&expr.kind))
+        return match->arms;
+    if (auto const* tryWith = std::get_if<TryWithExpr>(&expr.kind))
+        return tryWith->arms;
+    return {};
+}
+
+Target toTarget(ExternalRef const& reference)
+{
+    return std::visit([](auto const& target) { return Target { target }; }, reference);
+}
+
+Tree::Tree(std::string fileName, FileKind kind): _fileName { std::move(fileName) }, _kind { kind }
+{
+}
+
+ExprId Tree::addExpr(Expr expr)
+{
+    return append<ExprId>(_exprs, std::move(expr));
+}
+
+PatternId Tree::addPattern(Pattern pattern)
+{
+    return append<PatternId>(_patterns, std::move(pattern));
+}
+
+MarkId Tree::addMark(Mark mark)
+{
+    return append<MarkId>(_marks, mark);
+}
+
+BindingId Tree::addBinding(Binding binding)
+{
+    return append<BindingId>(_bindings, std::move(binding));
+}
+
+BindingId Tree::nextBindingId() const noexcept
+{
+    return BindingId { static_cast<uint32_t>(_bindings.size()) };
+}
+
+TypeDeclId Tree::addTypeDecl(TypeDecl decl)
+{
+    _typeIndex.try_emplace({ decl.module, decl.name }, DeclOrigin::Declared, _typeDecls.size());
+    return append<TypeDeclId>(_typeDecls, std::move(decl));
+}
+
+void Tree::useModule(std::string module)
+{
+    _usedModules.push_back(std::move(module));
+}
+
+void Tree::useFunction(UsedFunction function)
+{
+    _functionIndex.try_emplace(toTarget(function.target), _usedFunctions.size());
+    _usedFunctions.push_back(std::move(function));
+}
+
+void Tree::useType(UsedType type)
+{
+    _typeIndex.try_emplace({ type.module, type.name }, DeclOrigin::Used, _usedTypes.size());
+    _usedTypes.push_back(std::move(type));
+}
+
+void Tree::setMain(Main main)
+{
+    _main = std::move(main);
+}
+
+Expr const& Tree::expr(ExprId id) const
+{
+    return itemAt(_exprs, id);
+}
+
+Pattern const& Tree::pattern(PatternId id) const
+{
+    return itemAt(_patterns, id);
+}
+
+Mark const& Tree::mark(MarkId id) const
+{
+    return itemAt(_marks, id);
+}
+
+Binding const& Tree::binding(BindingId id) const
+{
+    return itemAt(_bindings, id);
+}
+
+bool Tree::contains(ExprId id) const noexcept
+{
+    return hasItem(_exprs, id);
+}
+
+bool Tree::contains(PatternId id) const noexcept
+{
+    return hasItem(_patterns, id);
+}
+
+bool Tree::contains(MarkId id) const noexcept
+{
+    return hasItem(_marks, id);
+}
+
+bool Tree::contains(BindingId id) const noexcept
+{
+    return hasItem(_bindings, id);
+}
+
+UsedFunction const* Tree::findUsedFunction(Target const& target) const
+{
+    auto const entry = _functionIndex.find(target);
+    return entry == _functionIndex.end() ? nullptr : &_usedFunctions[entry->second];
+}
+
+TypeDecl const* Tree::findTypeDecl(std::string const& module, std::string const& name) const
+{
+    auto const entry = _typeIndex.find({ module, name });
+    if (entry == _typeIndex.end())
+        return nullptr;
+    auto const [origin, position] = entry->second;
+    return origin == DeclOrigin::Declared ? &_typeDecls[position] : &_usedTypes[position];
+}
+
+} // namespace endo::typedtree

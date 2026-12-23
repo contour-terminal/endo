@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <ranges>
+#include <set>
+#include <string_view>
+#include <utility>
+
+#include "ValidatorParts.hpp"
+
+namespace endo::typedtree::validation
+{
+
+namespace
+{
+    /// The marks that a built-in can declare. The others belong to nodes that are no calls.
+    constexpr auto CallMarks = std::to_array<MarkKind>({
+        MarkKind::Overflow,
+        MarkKind::DivisionByZero,
+        MarkKind::ShiftAmount,
+        MarkKind::NegativeExponent,
+    });
+
+    /// @return Whether the items are in the order of their enumerators, without repetition.
+    template <typename Enum>
+    bool isInOrder(std::vector<Enum> const& items)
+    {
+        return std::ranges::adjacent_find(items, std::greater_equal {}) == items.end();
+    }
+
+    /// @return The first name that occurs twice; empty names do not count.
+    template <typename Item>
+    std::optional<std::string_view> repeatedName(std::vector<Item> const& items)
+    {
+        auto seen = std::set<std::string_view> {};
+        for (Item const& item: items)
+            if (!item.name.empty() && !seen.insert(item.name).second)
+                return item.name;
+        return std::nullopt;
+    }
+
+    /// @return The module that the types of a file have: for a module the file name without directories and
+    ///         `.endo`, otherwise nothing.
+    std::string_view ownModule(Tree const& tree)
+    {
+        if (tree.kind() != FileKind::Module)
+            return {};
+        auto name = std::string_view { tree.fileName() };
+        if (auto const slash = name.find_last_of("/\\"); slash != std::string_view::npos)
+            name.remove_prefix(slash + 1);
+        constexpr auto Extension = std::string_view { ".endo" };
+        if (name.ends_with(Extension))
+            name.remove_suffix(Extension.size());
+        return name;
+    }
+
+    /// @return The name of a type as a message shows it.
+    std::string quoted(TypeDecl const& decl)
+    {
+        auto const module = decl.module == "builtin" ? std::string_view {} : std::string_view { decl.module };
+        return std::format("'{}{}{}'", module, module.empty() ? "" : ".", decl.name);
+    }
+
+    /// Where a type declaration stands.
+    enum class Origin : uint8_t
+    {
+        ThisFile,
+        Uses,
+    };
+
+    class DeclarationChecker
+    {
+      public:
+        explicit DeclarationChecker(Facts& facts): _facts { facts }, _tree { facts.tree() } {}
+
+        void check()
+        {
+            for (auto const& decl: _tree.typeDecls())
+            {
+                if (decl.module != ownModule(_tree))
+                    report(std::format("type {} has module '{}', expected '{}'",
+                                       quoted(decl),
+                                       decl.module,
+                                       ownModule(_tree)));
+                checkTypeDecl(decl, Origin::ThisFile);
+            }
+            for (auto const& decl: _tree.usedTypes())
+            {
+                if (decl.module.empty())
+                    report(std::format("type {} is listed in uses without a module", quoted(decl)));
+                if (decl.closedBy && std::holds_alternative<TopLevelRef>(*decl.closedBy))
+                    report(std::format("type {} is closed by a function of this file", quoted(decl)));
+                checkTypeDecl(decl, Origin::Uses);
+            }
+            for (auto const& used: _tree.usedFunctions())
+                checkUsedFunction(used);
+            for (auto const index: std::views::iota(std::size_t { 0 }, _tree.bindings().size()))
+                checkBinding(BindingId { static_cast<uint32_t>(index) });
+            checkMain();
+        }
+
+      private:
+        void report(std::string message) { _facts.report(std::nullopt, std::move(message)); }
+
+        void checkFields(TypeDecl const& decl, std::vector<Field> const& fields)
+        {
+            if (auto const name = repeatedName(fields))
+                report(std::format("type {} has two fields named '{}'", quoted(decl), *name));
+            for (auto const& field: fields)
+                _facts.checkDeclaredType(field.type, std::format("type {}", quoted(decl)), decl.parameters);
+        }
+
+        void checkTypeDecl(TypeDecl const& decl, Origin origin)
+        {
+            if (_tree.findTypeDecl(decl.module, decl.name) != &decl)
+                report(std::format("type {} is declared twice", quoted(decl)));
+            if (auto const* record = std::get_if<RecordDecl>(&decl.definition))
+            {
+                if (std::ranges::any_of(record->fields, &std::string::empty, &Field::name))
+                    report(std::format("type {} has a field without a name", quoted(decl)));
+                checkFields(decl, record->fields);
+            }
+            else if (auto const* alternatives = std::get_if<UnionDecl>(&decl.definition))
+            {
+                if (auto const name = repeatedName(alternatives->cases))
+                    report(std::format("type {} has two cases named '{}'", quoted(decl), *name));
+                for (auto const& alternative: alternatives->cases)
+                    checkFields(decl, alternative.fields);
+            }
+            // A file that never closes values of a type from elsewhere does not use the function, so it need
+            // not list it. Where a cleanup names it, that is checked there.
+            if (decl.closedBy && (origin == Origin::ThisFile || _tree.findUsedFunction(*decl.closedBy)))
+                checkClosing(decl, *decl.closedBy);
+        }
+
+        void checkClosing(TypeDecl const& decl, Target const& close)
+        {
+            if (decl.parameters != 0)
+            {
+                report(std::format("the disposable type {} has type parameters", quoted(decl)));
+                return;
+            }
+            auto const definition = _facts.resolve(close, std::nullopt);
+            if (!definition)
+                return;
+            if (!definition->generics.empty())
+            {
+                report(std::format("the closing function of {} has generics", quoted(decl)));
+                return;
+            }
+            // Cleanup is no `callDirect`, the only place where a built-in with marks can occur.
+            if (!definition->callMarks.empty())
+                report(std::format("the closing function of {} has marks", quoted(decl)));
+            auto const signature = _facts.signatureOf(definition->type, 1);
+            if (definition->arity != 1 || !signature
+                || _facts.declarationOf(signature->parameters[0]) != &decl
+                || !isClosingResult(signature->result))
+                report(std::format("the closing function of {} must take a {} and return unit or "
+                                   "(result unit Error)",
+                                   quoted(decl),
+                                   decl.name));
+        }
+
+        /// @return Whether a type is `unit` or `result<unit, Error>`.
+        [[nodiscard]] bool isClosingResult(TypeId type) const
+        {
+            if (auto const* result = _facts.as<ResultType>(type))
+            {
+                auto const* const error = _facts.as<NamedType>(result->error);
+                return _facts.primitive(result->ok) == Primitive::Unit && error && error->module == "builtin"
+                       && error->name == "Error";
+            }
+            return _facts.primitive(type) == Primitive::Unit;
+        }
+
+        void checkGenerics(std::vector<Generic> const& generics, std::string_view name)
+        {
+            for (auto const index: std::views::iota(std::size_t { 0 }, generics.size()))
+                if (!isInOrder(generics[index]))
+                    report(std::format("the restrictions of generic {} of {} are not in order", index, name));
+        }
+
+        void checkUsedFunction(UsedFunction const& used)
+        {
+            auto const target = toTarget(used.target);
+            auto const name = std::format("'{}'", _facts.describe(target));
+            if (_tree.findUsedFunction(target) != &used)
+                report(std::format("{} is listed twice in uses", name));
+            _facts.checkDeclaredType(used.type, name, used.generics.size());
+            _facts.requireSignature(used.type, used.arity, name, std::nullopt);
+            checkGenerics(used.generics, name);
+            if (!used.marks.empty() && (used.arity == 0 || !std::holds_alternative<BuiltinRef>(used.target)))
+                report(std::format("{} has marks but is not a built-in function", name));
+            if (!isInOrder(used.marks))
+                report(std::format("the marks of {} are not in order", name));
+            for (auto const mark: used.marks)
+                if (std::ranges::find(CallMarks, mark) == CallMarks.end())
+                    report(std::format("a call of {} cannot have the mark {}", name, toString(mark)));
+        }
+
+        void checkBinding(BindingId id)
+        {
+            auto const& binding = _tree.binding(id);
+            auto const name = std::format("'{}'", binding.name);
+            _facts.checkDeclaredType(binding.type, name, binding.generics.size());
+            checkGenerics(binding.generics, name);
+            if (binding.outlivesCommand && _tree.kind() != FileKind::Session)
+                report(std::format("{} outlives its command, which only a session can ask for", name));
+            if (auto const* function = std::get_if<Function>(&binding.definition))
+                checkFunction(id, binding, *function);
+        }
+
+        void checkFunction(BindingId id, Binding const& binding, Function const& function)
+        {
+            if (function.params.empty())
+            {
+                report(std::format("function '{}' has no parameters", binding.name));
+                return;
+            }
+            if (binding.isMutable)
+                report(std::format("function '{}' is mutable", binding.name));
+            if (!function.captures.empty())
+                report(std::format("function '{}' has captures", binding.name));
+            if (repeatsAClause(function.notChecked))
+                report(std::format("function '{}' lists a clause twice in notChecked", binding.name));
+            if (function.group)
+                checkGroup(id, binding.name, *function.group);
+
+            auto const name = std::format("'{}'", binding.name);
+            auto const signature =
+                _facts.requireSignature(binding.type, function.params.size(), name, std::nullopt);
+            if (!signature)
+                return;
+            for (auto const index: std::views::iota(std::size_t { 0 }, function.params.size()))
+                _facts.expectType(function.params[index].type,
+                                  { .type = signature->parameters[index], .arguments = {} },
+                                  std::format("parameter {} of {}", index + 1, name),
+                                  std::nullopt);
+            _facts.expectType(_tree.expr(function.body).type,
+                              { .type = signature->result, .arguments = {} },
+                              std::format("the body of {}", name),
+                              function.body);
+        }
+
+        /// @return The group of a binding; empty if it has none, is a value or does not exist.
+        [[nodiscard]] std::optional<BindingId> groupOf(BindingId id) const
+        {
+            auto const* const function =
+                _tree.contains(id) ? std::get_if<Function>(&_tree.binding(id).definition) : nullptr;
+            return function ? function->group : std::nullopt;
+        }
+
+        void checkGroup(BindingId id, std::string_view name, BindingId group)
+        {
+            auto const number = std::to_underlying(id);
+            if (id == group)
+            {
+                if (groupOf(BindingId { number + 1 }) != group)
+                    report(std::format("the group of '{}' has no other function", name));
+            }
+            else if (number == 0 || groupOf(BindingId { number - 1 }) != group)
+            {
+                report(std::format(
+                    "'{}' does not follow the other functions of group {}", name, std::to_underlying(group)));
+            }
+        }
+
+        void checkMain()
+        {
+            auto const& main = _tree.main();
+            if (repeatsAClause(main.notChecked))
+                report("main lists a clause twice in notChecked");
+            for (auto const index: std::views::iota(std::size_t { 0 }, main.statements.size()))
+            {
+                auto const statement = main.statements[index];
+                _facts.expectType(_tree.expr(statement).type,
+                                  Primitive::Unit,
+                                  std::format("statement {} of main", index + 1),
+                                  statement);
+            }
+
+            if (_tree.kind() == FileKind::Module && !main.cleanup.empty())
+            {
+                report("a module cannot have cleanup");
+                return;
+            }
+            if (std::ranges::adjacent_find(main.cleanup, std::greater_equal {}, &BindingCleanup::binding)
+                != main.cleanup.end())
+                report("the cleanup of main is not in the order of binding");
+            for (auto const& [closed, close]: main.cleanup)
+            {
+                auto const definition = _facts.resolve(TopLevelRef { closed }, std::nullopt);
+                if (!definition || !_facts.resolve(close, std::nullopt))
+                    continue;
+                if (definition->arity != 0)
+                    report(std::format("main closes the function '{}'", _tree.binding(closed).name));
+                else
+                    _facts.checkCloses(definition->type, close, std::nullopt);
+            }
+        }
+
+        Facts& _facts;
+        Tree const& _tree;
+    };
+} // namespace
+
+bool repeatsAClause(std::span<ClauseKind const> kinds)
+{
+    auto ordered = std::vector(kinds.begin(), kinds.end());
+    std::ranges::sort(ordered);
+    return std::ranges::adjacent_find(ordered) != ordered.end();
+}
+
+void checkDeclarations(Facts& facts)
+{
+    DeclarationChecker { facts }.check();
+}
+
+} // namespace endo::typedtree::validation

@@ -1,0 +1,683 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
+
+#include <typedtree/TestTree.hpp>
+
+using namespace endo::typedtree;
+using namespace endo::typedtree::test;
+
+TEST_CASE("Validator.type_declarations")
+{
+    auto t = TestTree {};
+    auto const expect = [&](Messages const& messages) {
+        CHECK(t.messages() == messages);
+    };
+
+    SECTION("declared twice")
+    {
+        t.tree.addTypeDecl({ .module = "", .name = "A", .definition = OpaqueDecl {} });
+        t.tree.addTypeDecl({ .module = "", .name = "A", .definition = OpaqueDecl {} });
+        expect({ "type 'A' is declared twice" });
+    }
+    SECTION("listed twice in uses")
+    {
+        t.tree.useType({ .module = "geo", .name = "A", .definition = OpaqueDecl {} });
+        t.tree.useType({ .module = "geo", .name = "A", .definition = OpaqueDecl {} });
+        expect({ "type 'geo.A' is declared twice" });
+    }
+    SECTION("a script's type with a module")
+    {
+        t.tree.addTypeDecl({ .module = "geo", .name = "A", .definition = OpaqueDecl {} });
+        expect({ "type 'geo.A' has module 'geo', expected ''" });
+    }
+    SECTION("a type that is not listed")
+    {
+        t.inFunction(t.add(ListExpr {}, t.list(t.named("geo", "Ghost"))));
+        expect({ "type 'geo.Ghost' is not listed in uses" });
+    }
+    SECTION("a type that is not listed, in a field")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition = RecordDecl { { { .name = "x", .type = t.named("geo", "Ghost") } } },
+        });
+        expect({ "type 'geo.Ghost' is not listed in uses" });
+    }
+    SECTION("a type with too few arguments")
+    {
+        t.tree.addTypeDecl({ .module = "", .name = "Box", .parameters = 1, .definition = OpaqueDecl {} });
+        t.inFunction(t.add(ListExpr {}, t.list(t.named("", "Box"))));
+        expect({ "type 'Box' expects 1 type argument, got 0" });
+    }
+    SECTION("a type parameter that is not declared")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "Box",
+            .parameters = 1,
+            .definition = RecordDecl { { { .name = "a", .type = t.list(t.variable(1)) } } },
+        });
+        expect({ "type 'Box' uses type variable 1, but has 1 type parameter" });
+    }
+    SECTION("two fields with one name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition =
+                RecordDecl {
+                    { { .name = "x", .type = t.i64 }, { .name = "x", .type = t.str } },
+                },
+        });
+        expect({ "type 'A' has two fields named 'x'" });
+    }
+    SECTION("two fields of a case with one name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition =
+                UnionDecl {
+                    {
+                        {
+                            .name = "C",
+                            .fields = { { .name = "x", .type = t.i64 }, { .name = "x", .type = t.str } },
+                        },
+                    },
+                },
+        });
+        expect({ "type 'A' has two fields named 'x'" });
+    }
+    SECTION("unnamed fields of a case")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition = UnionDecl { { { .name = "C",
+                                          .fields = { { .name = "", .type = t.i64 },
+                                                      { .name = "", .type = t.str }, }, }, }, },
+        });
+        expect({});
+    }
+    SECTION("two cases with one name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition = UnionDecl { { { .name = "C", .fields = {} }, { .name = "C", .fields = {} } } },
+        });
+        expect({ "type 'A' has two cases named 'C'" });
+    }
+    SECTION("a record field without a name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "A",
+            .definition =
+                RecordDecl {
+                    { { .name = "x", .type = t.i64 }, { .name = "", .type = t.str } },
+                },
+        });
+        expect({ "type 'A' has a field without a name" });
+    }
+    SECTION("a type in uses without a module")
+    {
+        t.tree.useType({ .module = "", .name = "A", .definition = OpaqueDecl {} });
+        expect({ "type 'A' is listed in uses without a module" });
+    }
+}
+
+TEST_CASE("Validator.a_module_names_its_types_after_its_file")
+{
+    auto t = TestTree { FileKind::Module, "lib/geo.endo" };
+    t.tree.addTypeDecl({ .module = "geo", .name = "A", .definition = OpaqueDecl {} });
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    t.tree.addTypeDecl({ .module = "", .name = "B", .definition = OpaqueDecl {} });
+    CHECK(t.messages() == Messages { "type 'B' has module '', expected 'geo'" });
+}
+
+TEST_CASE("Validator.closing_functions")
+{
+    auto t = TestTree {};
+    auto const type = t.named("", "File");
+    auto const expect = [&](TypeId closing, std::vector<Generic> const& generics, Messages const& messages) {
+        auto const close = t.builtin("close", closing, 1, generics);
+        t.tree.addTypeDecl({ .module = "", .name = "File", .closedBy = close, .definition = OpaqueDecl {} });
+        CHECK(t.messages() == messages);
+    };
+    auto const wrong = Messages {
+        "the closing function of 'File' must take a File and return unit or "
+        "(result unit Error)",
+    };
+
+    SECTION("returning unit")
+    {
+        expect(t.fun({ type }, t.unit), {}, {});
+    }
+    SECTION("returning a result")
+    {
+        expect(t.fun({ type }, t.result(t.unit, t.error())), {}, {});
+    }
+    SECTION("returning a number")
+    {
+        expect(t.fun({ type }, t.i64), {}, wrong);
+    }
+    SECTION("returning a result with another error")
+    {
+        expect(t.fun({ type }, t.result(t.unit, t.str)), {}, wrong);
+    }
+    SECTION("returning a result with a value")
+    {
+        expect(t.fun({ type }, t.result(t.str, t.error())), {}, wrong);
+    }
+    SECTION("returning a result with an Error of another module")
+    {
+        t.tree.useType({ .module = "m", .name = "Error", .definition = OpaqueDecl {} });
+        expect(t.fun({ type }, t.result(t.unit, t.named("m", "Error"))), {}, wrong);
+    }
+    SECTION("returning a result with another built-in type")
+    {
+        t.tree.useType({ .module = "builtin", .name = "Size", .definition = OpaqueDecl {} });
+        expect(t.fun({ type }, t.result(t.unit, t.named("builtin", "Size"))), {}, wrong);
+    }
+    SECTION("a value that is a function")
+    {
+        auto const close = t.builtin("close", t.fun({ type }, t.unit), 0);
+        t.tree.addTypeDecl({ .module = "", .name = "File", .closedBy = close, .definition = OpaqueDecl {} });
+        CHECK(t.messages() == wrong);
+    }
+    SECTION("taking nothing")
+    {
+        expect(t.unit, {}, { wrong.front(), "'close' has type unit, which does not take 1 argument" });
+    }
+    SECTION("taking something else")
+    {
+        expect(t.fun({ t.i64 }, t.unit), {}, wrong);
+    }
+    SECTION("with a generic")
+    {
+        expect(t.fun({ type }, t.unit), { {} }, { "the closing function of 'File' has generics" });
+    }
+    SECTION("not listed")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "File",
+            .closedBy = BuiltinRef { "close" },
+            .definition = OpaqueDecl {},
+        });
+        CHECK(t.messages() == Messages { "'close' is not listed in uses" });
+    }
+    SECTION("with marks")
+    {
+        auto const close = t.builtin("close", t.fun({ type }, t.unit), 1, {}, { MarkKind::Overflow });
+        t.tree.addTypeDecl({ .module = "", .name = "File", .closedBy = close, .definition = OpaqueDecl {} });
+        CHECK(t.messages() == Messages { "the closing function of 'File' has marks" });
+    }
+    SECTION("of the file that does not exist")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "File",
+            .closedBy = TopLevelRef { BindingId { 7 } },
+            .definition = OpaqueDecl {},
+        });
+        CHECK(t.messages() == Messages { "unknown binding 7" });
+    }
+    SECTION("of a type with parameters")
+    {
+        auto const close = t.builtin("close", t.fun({ t.named("", "File", { t.i64 }) }, t.unit), 1);
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "File",
+            .parameters = 1,
+            .closedBy = close,
+            .definition = OpaqueDecl {},
+        });
+        CHECK(t.messages() == Messages { "the disposable type 'File' has type parameters" });
+    }
+    SECTION("of the file, for a type of another module")
+    {
+        auto const close = t.function("close", { TestTree::param(0, t.named("m", "Lock")) }, t.nothing());
+        t.tree.useType({
+            .module = "m",
+            .name = "Lock",
+            .closedBy = TopLevelRef { close },
+            .definition = OpaqueDecl {},
+        });
+        CHECK(t.messages() == Messages { "type 'm.Lock' is closed by a function of this file" });
+    }
+}
+
+TEST_CASE("Validator.closing_functions_of_other_modules")
+{
+    auto t = TestTree {};
+    auto const type = t.named("m", "Lock");
+    auto const close = ImportRef { .module = "m", .name = "unlock" };
+    auto const open = t.builtin("open", t.fun({ t.unit }, type), 1);
+    auto const listClose = [&](TypeId result) {
+        t.tree.useFunction({ .target = close, .type = t.fun({ type }, result), .arity = 1 });
+    };
+    t.tree.useType({ .module = "m", .name = "Lock", .closedBy = close, .definition = OpaqueDecl {} });
+
+    SECTION("not listed, for a value that is only passed around")
+    {
+        t.function("same", { TestTree::param(0, type) }, t.local(0, type));
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    }
+    SECTION("not listed, but named by the cleanup of a block")
+    {
+        t.inFunction(t.block({ t.let(1, t.call(open, type, { t.nothing() })), t.integer() },
+                             { { .local = LocalId { 1 }, .close = close } }));
+        CHECK(t.messages() == Messages { "'m.unlock' is not listed in uses" });
+    }
+    SECTION("not listed, but named by the cleanup of main")
+    {
+        auto const a = t.value("a", type);
+        t.main({ t.init(a, t.call(open, type, { t.nothing() })) }, { { .binding = a, .close = close } });
+        CHECK(t.messages() == Messages { "'m.unlock' is not listed in uses" });
+    }
+    SECTION("listed")
+    {
+        listClose(t.unit);
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    }
+    SECTION("listed with a type that cannot close it")
+    {
+        listClose(t.i64);
+        CHECK(t.messages()
+              == Messages { "the closing function of 'm.Lock' must take a Lock and return unit or "
+                            "(result unit Error)" });
+    }
+}
+
+TEST_CASE("Validator.used_functions")
+{
+    auto t = TestTree {};
+    auto const number = t.fun({ t.i64 }, t.i64);
+    auto const expect = [&](UsedFunction function, Messages const& messages) {
+        t.tree.useFunction(std::move(function));
+        CHECK(t.messages() == messages);
+    };
+    SECTION("listed twice")
+    {
+        t.builtin("b", number, 1);
+        expect({ .target = BuiltinRef { "b" }, .type = number, .arity = 1 },
+               { "'b' is listed twice in uses" });
+    }
+    SECTION("an import and a built-in with one name")
+    {
+        t.builtin("b", number, 1);
+        expect({ .target = ImportRef { .module = "m", .name = "b" }, .type = number, .arity = 1 }, {});
+    }
+    SECTION("more parameters than the type has")
+    {
+        expect({ .target = BuiltinRef { "b" }, .type = number, .arity = 2 },
+               { "'b' has type (fun i64 i64), which does not take 2 arguments" });
+    }
+    SECTION("a type variable that is not declared")
+    {
+        expect({ .target = BuiltinRef { "b" }, .type = t.variable(0) },
+               { "'b' uses type variable 0, but has 0 type parameters" });
+    }
+    SECTION("a type variable with the highest number")
+    {
+        expect({ .target = BuiltinRef { "b" }, .type = t.list(t.variable(4294967295)) },
+               { "'b' uses type variable 4294967295, but has 0 type parameters" });
+    }
+    SECTION("restrictions in another order")
+    {
+        expect(
+            {
+                .target = BuiltinRef { "b" },
+                .type = t.variable(0),
+                .generics = { { Constraint::FunctionFree, Constraint::Comparable } },
+            },
+            { "the restrictions of generic 0 of 'b' are not in order" });
+    }
+    SECTION("a repeated restriction")
+    {
+        expect(
+            {
+                .target = BuiltinRef { "b" },
+                .type = t.variable(0),
+                .generics = { { Constraint::Ordered, Constraint::Ordered } },
+            },
+            { "the restrictions of generic 0 of 'b' are not in order" });
+    }
+    SECTION("marks in another order")
+    {
+        expect(
+            {
+                .target = BuiltinRef { "b" },
+                .type = number,
+                .arity = 1,
+                .marks = { MarkKind::ShiftAmount, MarkKind::Overflow },
+            },
+            { "the marks of 'b' are not in order" });
+    }
+    SECTION("a mark that no call has")
+    {
+        expect({ .target = BuiltinRef { "b" }, .type = number, .arity = 1, .marks = { MarkKind::Index } },
+               { "a call of 'b' cannot have the mark index" });
+    }
+    SECTION("an import with marks")
+    {
+        expect(
+            {
+                .target = ImportRef { .module = "m", .name = "f" },
+                .type = number,
+                .arity = 1,
+                .marks = { MarkKind::Overflow },
+            },
+            { "'m.f' has marks but is not a built-in function" });
+    }
+    SECTION("a value with marks")
+    {
+        expect({ .target = BuiltinRef { "b" }, .type = t.i64, .marks = { MarkKind::Overflow } },
+               { "'b' has marks but is not a built-in function" });
+    }
+}
+
+TEST_CASE("Validator.functions")
+{
+    auto t = TestTree {};
+    auto const define = [&](std::vector<Param> params, ExprId body, TypeId type) {
+        return Binding {
+            .name = "f",
+            .type = type,
+            .generics = {},
+            .definition =
+                Function {
+                    .params = std::move(params),
+                    .body = body,
+                    .captures = {},
+                    .notChecked = {},
+                    .group = {},
+                },
+        };
+    };
+    auto const number = t.fun({ t.i64 }, t.i64);
+    auto valid = define({ TestTree::param(0, t.i64) }, t.integer(), number);
+    auto const expect = [&](Binding binding, Messages const& messages) {
+        t.tree.addBinding(std::move(binding));
+        CHECK(t.messages() == messages);
+    };
+
+    SECTION("valid")
+    {
+        expect(valid, {});
+    }
+    SECTION("no parameters")
+    {
+        expect(define({}, t.integer(), t.i64), { "function 'f' has no parameters" });
+    }
+    SECTION("a type without parameters")
+    {
+        expect(define({ TestTree::param(0, t.i64) }, t.integer(), t.i64),
+               { "'f' has type i64, which does not take 1 argument" });
+    }
+    SECTION("a parameter of another type")
+    {
+        expect(define({ TestTree::param(0, t.str) }, t.integer(), number),
+               { "parameter 1 of 'f' has type str, expected i64" });
+    }
+    SECTION("a body of another type")
+    {
+        expect(define({ TestTree::param(0, t.i64) }, t.text(), number),
+               { "the body of 'f' has type str, expected i64" });
+    }
+    SECTION("mutable")
+    {
+        valid.isMutable = true;
+        expect(valid, { "function 'f' is mutable" });
+    }
+    SECTION("captures")
+    {
+        std::get<Function>(valid.definition).captures = { LocalId { 0 } };
+        expect(valid, { "function 'f' has captures" });
+    }
+    SECTION("outlivesCommand in a file")
+    {
+        valid.outlivesCommand = true;
+        expect(valid, { "'f' outlives its command, which only a session can ask for" });
+    }
+    SECTION("a type variable that is not declared")
+    {
+        expect(define({ TestTree::param(0, t.variable(0)) }, t.integer(), t.fun({ t.variable(0) }, t.i64)),
+               { "'f' uses type variable 0, but has 0 type parameters" });
+    }
+    SECTION("a type variable that only the body uses")
+    {
+        auto const body = t.block({ t.let(1, t.add(ListExpr {}, t.list(t.variable(0)))), t.integer() });
+        expect(define({ TestTree::param(0, t.i64) }, body, number),
+               { "list uses type variable 0, but there are 0 here" });
+    }
+}
+
+TEST_CASE("Validator.restrictions_of_a_function_are_in_order")
+{
+    auto t = TestTree {};
+    t.function("f",
+               { TestTree::param(0, t.variable(0)) },
+               t.integer(),
+               { { Constraint::Ordered, Constraint::Comparable } });
+    CHECK(t.messages() == Messages { "the restrictions of generic 0 of 'f' are not in order" });
+}
+
+TEST_CASE("Validator.a_session_can_keep_a_value")
+{
+    auto t = TestTree { FileKind::Session };
+    auto const kept = t.tree.addBinding(
+        { .name = "a", .type = t.i64, .generics = {}, .outlivesCommand = true, .definition = Value {} });
+    t.main({ t.init(kept, t.integer()) });
+    CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("Validator.recursive_groups")
+{
+    auto t = TestTree {};
+    auto const define = [&](std::string name, std::optional<uint32_t> group) {
+        t.function(
+            std::move(name), { TestTree::param(0, t.i64) }, t.integer(), {}, group.transform([](auto number) {
+                return BindingId { number };
+            }));
+    };
+    SECTION("valid")
+    {
+        define("a", {});
+        define("b", 1);
+        define("c", 1);
+        define("d", 3);
+        define("e", 3);
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    }
+    SECTION("a group of one")
+    {
+        define("a", 0);
+        define("b", {});
+        CHECK(t.messages() == Messages { "the group of 'a' has no other function" });
+    }
+    SECTION("a gap in a group")
+    {
+        define("a", 0);
+        define("b", 0);
+        define("c", {});
+        define("d", 0);
+        CHECK(t.messages() == Messages { "'d' does not follow the other functions of group 0" });
+    }
+    SECTION("a group that starts later")
+    {
+        define("a", 1);
+        define("b", 1);
+        CHECK(t.messages()
+              == Messages { "'a' does not follow the other functions of group 1",
+                            "the group of 'b' has no other function" });
+    }
+}
+
+TEST_CASE("Validator.main")
+{
+    auto t = TestTree {};
+    SECTION("a statement that is not unit")
+    {
+        t.main({ t.nothing(), t.integer() });
+        CHECK(t.messages() == Messages { "statement 2 of main has type i64, expected unit" });
+    }
+    SECTION("a value without a value")
+    {
+        t.value("a", t.i64);
+        CHECK(t.messages() == Messages { "'a' is never initialised" });
+    }
+    SECTION("a value with two values")
+    {
+        auto const a = t.value("a", t.i64);
+        t.main({ t.init(a, t.integer()), t.init(a, t.integer()) });
+        CHECK(t.messages() == Messages { "'a' is initialised twice" });
+    }
+    SECTION("a value of another type")
+    {
+        auto const a = t.value("a", t.i64);
+        t.main({ t.init(a, t.text()) });
+        CHECK(t.messages() == Messages { "child 1 of initTopLevel has type str, expected i64" });
+    }
+    SECTION("initialising a function")
+    {
+        auto const f = t.inFunction(t.integer());
+        t.main({ t.init(f, t.integer()) });
+        CHECK(t.messages() == Messages { "'f' is a function and cannot be initialised" });
+    }
+    SECTION("initialising a function twice")
+    {
+        auto const f = t.inFunction(t.integer());
+        auto const g = [&] {
+            return t.init(f, t.integer());
+        };
+        t.main({ g(), g() });
+        const auto* const message = "'f' is a function and cannot be initialised";
+        CHECK(t.messages() == Messages { message, message });
+    }
+    SECTION("initialising a binding that does not exist")
+    {
+        t.main({ t.init(BindingId { 3 }, t.integer()) });
+        CHECK(t.messages() == Messages { "unknown binding 3" });
+    }
+    SECTION("a generic value")
+    {
+        auto const type = t.list(t.variable(0));
+        auto const empty =
+            t.tree.addBinding({ .name = "empty", .type = type, .generics = { {} }, .definition = Value {} });
+        auto const print = t.builtin("print", t.fun({ t.list(t.i64) }, t.unit), 1);
+        t.main({
+            t.init(empty, t.add(ListExpr {}, type)),
+            t.call(print,
+                   t.unit,
+                   {
+                       t.add(TopLevelExpr { .target = { empty }, .typeArguments = { t.i64 } }, t.list(t.i64)),
+                   }),
+        });
+        CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
+    }
+    SECTION("a type variable outside a generic value")
+    {
+        t.main({ t.block({ t.let(0, t.add(ListExpr {}, t.list(t.variable(0)))), t.nothing() }) });
+        CHECK(t.messages() == Messages { "list uses type variable 0, but there are 0 here" });
+    }
+}
+
+TEST_CASE("Validator.cleanup_of_main")
+{
+    auto t = TestTree {};
+    auto const file = t.file();
+    auto const a = t.value("a", file);
+    auto const b = t.value("b", file);
+    auto const close = BuiltinRef { "close" };
+    auto const expect = [&](std::vector<BindingCleanup> cleanup, Messages const& messages) {
+        t.main({ t.init(a, t.open()), t.init(b, t.open()) }, std::move(cleanup));
+        CHECK(t.messages() == messages);
+    };
+    SECTION("valid")
+    {
+        expect({ { .binding = a, .close = close }, { .binding = b, .close = close } }, {});
+    }
+    SECTION("only some")
+    {
+        expect({ { .binding = b, .close = close } }, {});
+    }
+    SECTION("another order")
+    {
+        expect({ { .binding = b, .close = close }, { .binding = a, .close = close } },
+               { "the cleanup of main is not in the order of binding" });
+    }
+    SECTION("twice the same")
+    {
+        expect({ { .binding = a, .close = close }, { .binding = a, .close = close } },
+               { "the cleanup of main is not in the order of binding" });
+    }
+    SECTION("another function than the type names")
+    {
+        expect({ { .binding = a, .close = BuiltinRef { "open" } } },
+               { "'open' is not the closing function of File" });
+    }
+    SECTION("a binding that does not exist")
+    {
+        expect({ { .binding = BindingId { 9 }, .close = close } }, { "unknown binding 9" });
+    }
+    SECTION("a value that cannot be closed")
+    {
+        auto const number = t.value("n", t.i64);
+        t.main({ t.init(a, t.open()), t.init(b, t.open()), t.init(number, t.integer()) },
+               { { .binding = number, .close = close } });
+        CHECK(t.messages() == Messages { "'close' is not the closing function of i64" });
+    }
+    SECTION("a function")
+    {
+        auto const f = t.inFunction(t.integer());
+        expect({ { .binding = f, .close = close } }, { "main closes the function 'f'" });
+    }
+}
+
+TEST_CASE("Validator.a_module_has_no_cleanup")
+{
+    auto t = TestTree { FileKind::Module, "m.endo" };
+    auto const type = t.named("m", "File");
+    auto const close = t.builtin("close", t.fun({ type }, t.unit), 1);
+    auto const open = t.builtin("open", t.fun({ t.unit }, type), 1);
+    t.tree.addTypeDecl({ .module = "m", .name = "File", .closedBy = close, .definition = OpaqueDecl {} });
+    auto const a = t.value("a", type);
+    t.main({ t.init(a, t.call(open, type, { t.nothing() })) }, { { .binding = a, .close = close } });
+    CHECK(t.messages() == Messages { "a module cannot have cleanup" });
+}
+
+TEST_CASE("ValidatorDeclarations.a_kind_of_unchecked_clause_is_listed_once")
+{
+    auto t = TestTree {};
+    auto const repeated = std::vector { ClauseKind::Assert, ClauseKind::Assume, ClauseKind::Assert };
+    SECTION("by a function")
+    {
+        t.tree.addBinding({ .name = "f",
+                            .type = t.fun({ t.i64 }, t.i64),
+                            .generics = {},
+                            .definition = Function { .params = { TestTree::param(0, t.i64) },
+                                                     .body = t.integer(),
+                                                     .captures = {},
+                                                     .notChecked = repeated,
+                                                     .group = {} } });
+        CHECK(t.messages() == Messages { "function 'f' lists a clause twice in notChecked" });
+    }
+    SECTION("by main")
+    {
+        t.tree.setMain({ .statements = {}, .notChecked = repeated, .cleanup = {} });
+        CHECK(t.messages() == Messages { "main lists a clause twice in notChecked" });
+    }
+    SECTION("by a lambda")
+    {
+        t.inFunction(t.add(
+            LambdaExpr { .params = { TestTree::param(1, t.i64) }, .captures = {}, .notChecked = repeated },
+            t.fun({ t.i64 }, t.i64),
+            { t.integer() }));
+        CHECK(t.messages() == Messages { "lambda lists a clause twice in notChecked" });
+    }
+}
