@@ -11,11 +11,19 @@
 
 #include <isoline/api/Store.hpp>
 #include <isoline/api/Types.hpp>
+#include <isoline/binary/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
 
 namespace endo::runtime
 {
+
+/// `(ref array)`, which every array type fits: the type of a host function cannot name one of a module.
+inline constexpr auto AnyArray = isoline::api::ValueType {
+    .kind = isoline::api::ValueKind::Ref,
+    .nullable = isoline::binary::Nullable::No,
+    .heap = { .kind = isoline::binary::AbstractHeapType::Array },
+};
 
 /// What the host functions of a session work with. All of it outlives them.
 struct HostServices
@@ -39,6 +47,7 @@ struct HostFunction
 ///
 /// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
+/// - floatFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();
 

@@ -68,6 +68,7 @@ class Machine
         auto store = api::Store::create(_engine, _allocator, options);
         REQUIRE(store.has_value());
         _store = std::move(*store);
+        endo::runtime::testing::defineUnexpected(_imports, { "poll" });
         _imports.define("host",
                         "poll",
                         api::FuncType { .params = { I32 }, .results = { I32 } },
@@ -840,11 +841,11 @@ TEST_CASE("Builder.misuse")
     }
     SECTION("a temporary local that another object took over")
     {
-        auto lent = f.temporary(I32);
-        auto const taken = std::move(lent);
-        auto const& movedFrom = lent;
+        auto lent = std::vector<Temporary> {};
+        lent.push_back(f.temporary(I32));
+        auto const taken = std::move(lent.front());
         CHECK_NOTHROW(f.emit(Opcode::LocalGet, taken));
-        throwsMisuse([&] { f.emit(Opcode::LocalGet, movedFrom); }, "handed back");
+        throwsMisuse([&] { f.emit(Opcode::LocalGet, lent.front()); }, "handed back");
     }
     SECTION("a name for a temporary local, which the next user would inherit")
     {

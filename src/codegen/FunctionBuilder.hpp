@@ -470,7 +470,9 @@ namespace detail
             return {};
         }
         else
+        {
             return writeBody(body, label);
+        }
     }
 } // namespace detail
 

@@ -233,6 +233,7 @@ class RuntimeGuest
         _store = std::move(*store);
 
         auto imports = api::Imports {};
+        endo::runtime::testing::defineUnexpected(imports, { "poll" });
         imports.define("host",
                        "poll",
                        api::FuncType { .params = { I32 }, .results = { I32 } },
@@ -385,10 +386,12 @@ TEST_CASE("RuntimeModule.loads")
     REQUIRE(countdown != nullptr);
     CHECK(**countdown == api::GlobalType { .type = I32, .mutability = api::Mutability::Var });
 
-    REQUIRE(module.imports().size() == 1);
-    auto const& poll = module.imports().front();
-    CHECK(poll.module == "host");
-    CHECK(poll.name == "poll");
+    for (auto const& import: module.imports())
+        CHECK(import.module == "host");
+    auto const imports = module.imports();
+    auto const found = std::ranges::find(imports, "poll", &api::ImportDescription::name);
+    REQUIRE(found != imports.end());
+    auto const& poll = *found;
     auto const* const pollType = std::get_if<api::FuncType const*>(&poll.type);
     REQUIRE(pollType != nullptr);
     CHECK(**pollType == api::FuncType { .params = { I32 }, .results = { I32 } });

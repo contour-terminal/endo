@@ -77,6 +77,8 @@ if(ENDO_TESTING)
 
     add_library(endo-runtime STATIC
         EngineConfig.hpp
+        FloatFunctions.cpp
+        FloatFunctions.hpp
         Host.hpp
         HostFunctions.cpp
         HostFunctions.hpp

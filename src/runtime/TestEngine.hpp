@@ -3,14 +3,21 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <expected>
+#include <initializer_list>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 
 #include <isoline/api/Engine.hpp>
+#include <isoline/api/Imports.hpp>
 #include <isoline/api/Module.hpp>
+#include <isoline/api/Types.hpp>
 #include <runtime/EngineConfig.hpp>
+#include <runtime/HostFunctions.hpp>
 
 /// What the tests that run WebAssembly share.
 namespace endo::runtime::testing
@@ -32,6 +39,28 @@ using endo::runtime::configFor;
     INFO((module ? std::string {} : api::describe(module.error())));
     REQUIRE(module.has_value());
     return *module;
+}
+
+/// Defines the host functions that the runtime module imports but a test does not expect to be called: a call
+/// fails.
+/// @param imports Where to define them, before the test defines its own.
+/// @param expected The names of those that the test defines itself.
+inline void defineUnexpected(isoline::api::Imports& imports, std::initializer_list<std::string_view> expected)
+{
+    namespace api = isoline::api;
+    for (auto const& function: hostFunctions())
+        if (!std::ranges::contains(expected, function.name))
+            imports.define(
+                "host",
+                function.name,
+                function.type,
+                api::makeHostFunction(
+                    [](api::HostContext& /*context*/,
+                       std::span<api::Value const> /*args*/,
+                       std::span<api::Value> /*results*/) noexcept -> std::expected<void, api::Abrupt> {
+                        return std::unexpected { api::Abrupt {
+                            api::HostFailure { .kind = api::HostFailureKind::Embedder } } };
+                    }));
 }
 
 } // namespace endo::runtime::testing

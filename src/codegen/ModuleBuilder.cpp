@@ -32,6 +32,11 @@ uint32_t ModuleBuilder::IndexSpace::indexOf(uint32_t number) const
     return entry.origin == Origin::Imported ? entry.position : _importedCount + entry.position;
 }
 
+ModuleBuilder::ModuleBuilder(std::string_view name): _name { name }
+{
+    detail::requireUtf8(name);
+}
+
 // ---- Types
 
 TypeRef ModuleBuilder::internType(wasm::SubType const& type)
@@ -309,6 +314,8 @@ void ModuleBuilder::declareReferencedFunctions()
 void ModuleBuilder::addNameSection()
 {
     auto names = wasm::NameSection {};
+    if (!_name.empty())
+        names.module = _name;
     auto& functionNames = names.direct.at(std::to_underlying(wasm::NameKind::Function));
     auto& localNames = names.indirect.at(std::to_underlying(wasm::NameKind::Local));
     for (auto const& function: _functions)

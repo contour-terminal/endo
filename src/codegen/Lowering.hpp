@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <codegen/CompiledModule.hpp>
+#include <codegen/FunctionBuilder.hpp>
+#include <codegen/ModuleBuilder.hpp>
+#include <codegen/Representation.hpp>
+#include <codegen/RuntimeTypes.hpp>
+#include <typedtree/Tree.hpp>
+
+/// @file Lowering.hpp
+/// What the lowering of all kinds of nodes shares.
+///
+/// To add a kind of node, write a function `Lowered lowerX(Lowering&, typedtree::Expr const&, XExpr const&)`
+/// in the Lowering*.cpp of its group and a row `rule<XExpr, lowerX>()` in the table at the end of that file.
+/// A new file also needs its table declared below and listed in Lowering.cpp.
+
+namespace endo::codegen
+{
+
+/// The outcome of writing code: nothing, or why the tree cannot be compiled.
+using Lowered = std::expected<void, CompileError>;
+
+/// The error for a part of the tree that a later version of the compiler will accept.
+/// @param what The part.
+/// @param range Its place; without one, that of the expression being lowered is used.
+/// @return The error.
+[[nodiscard]] std::unexpected<CompileError> notSupported(
+    std::string_view what, std::optional<typedtree::SourceRange> range = std::nullopt);
+
+/// A function that generated code can call directly.
+struct CallTarget
+{
+    FunctionRef function;                   ///< The function.
+    std::vector<Representation> parameters; ///< What it takes. Those of layout Nothing are not passed.
+    Representation result;                  ///< What it returns.
+};
+
+/// The module under construction, with what all its functions share.
+class ModuleContext
+{
+  public:
+    /// Starts a module. All arguments have to outlive this object.
+    /// @param tree The tree being compiled.
+    /// @param proofs Which of its marks are proven.
+    /// @param runtime The types of the runtime module.
+    /// @param builder The module.
+    ModuleContext(typedtree::Tree const& tree,
+                  typedtree::ProofTable const& proofs,
+                  RuntimeTypes const& runtime,
+                  ModuleBuilder& builder) noexcept;
+
+    /// @return The tree being compiled.
+    [[nodiscard]] typedtree::Tree const& tree() const noexcept { return _tree; }
+
+    /// @return The module.
+    [[nodiscard]] ModuleBuilder& builder() noexcept { return _builder; }
+
+    /// @param mark A mark of the tree.
+    /// @return Whether its check can be left out.
+    [[nodiscard]] bool isProven(typedtree::MarkId mark) const;
+
+    /// @param name The name of a type in runtime.wat, without `$`.
+    /// @return The type, declared in this module.
+    [[nodiscard]] TypeRef runtimeType(std::string_view name);
+
+    /// @param name What runtime.wat exports a function as.
+    /// @return The function, imported.
+    [[nodiscard]] FunctionRef runtimeFunction(std::string_view name);
+
+    /// @param name What runtime.wat exports a global as.
+    /// @return The global, imported.
+    [[nodiscard]] GlobalRef runtimeGlobal(std::string_view name);
+
+    /// @param name What runtime.wat exports an exception tag as.
+    /// @return The tag, imported.
+    [[nodiscard]] TagRef runtimeTag(std::string_view name);
+
+    /// @param name The name of a host function.
+    /// @param type Its type.
+    /// @return The function, imported.
+    [[nodiscard]] FunctionRef hostFunction(std::string_view name, wasm::FuncType const& type);
+
+    /// @return The number of this module in its session, a constant global.
+    [[nodiscard]] GlobalRef moduleNumber();
+
+    /// Makes a top-level function known, so that it can be called.
+    /// @param binding The function in the tree.
+    /// @param target The function in the module.
+    void declare(typedtree::BindingId binding, CallTarget target);
+
+    /// @param binding A top-level function given to declare().
+    /// @return The function in the module.
+    [[nodiscard]] CallTarget const& function(typedtree::BindingId binding) const;
+
+  private:
+    /// The references looked up so far, by name.
+    template <typename Reference>
+    using Known = std::map<std::string, Reference, std::less<>>;
+
+    typedtree::Tree const& _tree;
+    typedtree::ProofTable const& _proofs;
+    RuntimeTypes const& _runtime;
+    ModuleBuilder& _builder;
+    Known<TypeRef> _types;
+    Known<FunctionRef> _functions;
+    Known<GlobalRef> _globals;
+    Known<TagRef> _tags;
+    std::map<typedtree::BindingId, CallTarget> _declared;
+};
+
+/// Where a local or a top-level value of the source lives. All lowering reads and writes through this, so
+/// that the same code works in a function, in the body of a sequence and at the top level.
+class LocalStorage
+{
+  public:
+    /// A field of an object that outlives the call.
+    struct FrameSlot
+    {
+        Local frame;    ///< Holds the object.
+        TypeRef type;   ///< The type of the object.
+        uint32_t field; ///< The field.
+    };
+
+    /// A WebAssembly local, a field of a frame or a global. A value of layout Nothing is nowhere.
+    using Place = std::variant<std::monostate, Local, FrameSlot, GlobalRef>;
+
+    /// Describes a place, which has to exist: a local of type `representation.value`, or a field or global of
+    /// type slotType().
+    /// @param place The place; std::monostate exactly if @p representation has the layout Nothing.
+    /// @param representation How the values look.
+    LocalStorage(Place place, Representation const& representation);
+
+    /// The type that a frame or global needs to hold values, whose type may have no default value: it accepts
+    /// null then, which stands there until the first write().
+    /// @param representation How the values look; not of layout Nothing.
+    /// @return The type.
+    [[nodiscard]] static wasm::ValueType slotType(Representation const& representation) noexcept;
+
+    /// How the values look.
+    /// @return The representation.
+    [[nodiscard]] Representation const& representation() const noexcept { return _representation; }
+
+    /// Pushes the value.
+    /// @param code The function under construction.
+    void read(FunctionBuilder& code) const;
+
+    /// Sets the value.
+    /// @param code The function under construction.
+    /// @param pushValue Pushes the new value. It is called exactly once.
+    /// @return What @p pushValue returned.
+    [[nodiscard]] Lowered write(FunctionBuilder& code, std::function<Lowered()> const& pushValue) const;
+
+  private:
+    Place _place;
+    Representation _representation;
+};
+
+/// Compiles the body of one function. A lowered expression leaves its value on the operand stack, in the
+/// representation of its type.
+class Lowering
+{
+  public:
+    /// Starts a body. The first two arguments have to outlive this object.
+    /// @param module The module under construction.
+    /// @param code The function under construction.
+    /// @param result What the function returns.
+    Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept;
+
+    /// @return The module under construction.
+    [[nodiscard]] ModuleContext& module() noexcept { return _module; }
+
+    /// @return The function under construction.
+    [[nodiscard]] FunctionBuilder& code() noexcept { return _code; }
+
+    /// @return What the function returns.
+    [[nodiscard]] Representation const& result() const noexcept { return _result; }
+
+    /// @param id An expression of the tree.
+    /// @return The expression.
+    [[nodiscard]] typedtree::Expr const& expr(typedtree::ExprId id) const { return _module.tree().expr(id); }
+
+    /// Writes the code of an expression.
+    /// @param id The expression.
+    /// @return Nothing, or why it cannot be compiled.
+    [[nodiscard]] Lowered lower(typedtree::ExprId id);
+
+    /// Writes the code of several expressions, in their order.
+    /// @param ids The expressions.
+    /// @return Nothing, or why one cannot be compiled.
+    [[nodiscard]] Lowered lowerAll(std::span<typedtree::ExprId const> ids);
+
+    /// Writes the code of an expression and brings its value into the representation needed.
+    /// @param id The expression.
+    /// @param wanted The representation.
+    /// @return Nothing, or why it cannot be compiled.
+    [[nodiscard]] Lowered lowerAs(typedtree::ExprId id, Representation const& wanted);
+
+    /// Makes a local known.
+    /// @param local The local.
+    /// @param storage Where it lives.
+    void bind(typedtree::LocalId local, LocalStorage const& storage);
+
+    /// @param local A local given to bind().
+    /// @return Where it lives.
+    [[nodiscard]] LocalStorage const& storageOf(typedtree::LocalId local) const;
+
+    /// Finds the mark of a node that has to be checked.
+    /// @param expr The node, which has to have such a mark.
+    /// @param kind The kind of the mark.
+    /// @return The mark; nothing if it is proven.
+    [[nodiscard]] std::optional<typedtree::MarkId> openMark(typedtree::Expr const& expr,
+                                                            typedtree::MarkKind kind) const;
+
+    /// Writes a check, unless the mark is proven.
+    /// @param expr The node with the mark.
+    /// @param kind The kind of the mark.
+    /// @param pushCondition Pushes an `i32` that is not 0 if the check fails. Not called for a proven mark.
+    template <PlainBody Condition>
+    void failIf(typedtree::Expr const& expr, typedtree::MarkKind kind, Condition const& pushCondition)
+    {
+        if (auto const mark = openMark(expr, kind))
+        {
+            pushCondition();
+            _code.ifThen([&] { fail(*mark); });
+        }
+    }
+
+    /// Ends the program because of a failed check.
+    /// @param mark The mark.
+    void fail(typedtree::MarkId mark);
+
+  private:
+    ModuleContext& _module;
+    FunctionBuilder& _code;
+    Representation _result;
+    std::map<typedtree::LocalId, LocalStorage> _locals;
+};
+
+/// Writes the code of one kind of node.
+using LowerFunction = Lowered (*)(Lowering&, typedtree::Expr const&);
+
+/// Says how one kind of node is lowered.
+struct LoweringRule
+{
+    std::size_t kind;    ///< Its position in typedtree::ExprKind.
+    LowerFunction lower; ///< Writes its code.
+};
+
+/// Makes the rule for one kind of node.
+/// @tparam Node The kind, one of typedtree::ExprKind.
+/// @tparam Function Writes its code. Gets the lowering of the function, the expression and its kind.
+/// @return The rule.
+template <typename Node, Lowered (*Function)(Lowering&, typedtree::Expr const&, Node const&)>
+[[nodiscard]] constexpr LoweringRule rule()
+{
+    constexpr auto Position = []<std::size_t... Positions>(std::index_sequence<Positions...>) {
+        return (
+            (std::is_same_v<Node, std::variant_alternative_t<Positions, typedtree::ExprKind>> ? Positions : 0)
+            + ...);
+    }(std::make_index_sequence<std::variant_size_v<typedtree::ExprKind>> {});
+    return { .kind = Position, .lower = [](Lowering& lowering, typedtree::Expr const& expr) {
+                return Function(lowering, expr, std::get<Node>(expr.kind));
+            } };
+}
+
+/// @return The rules for literals, arithmetic, comparison and logic.
+[[nodiscard]] std::span<LoweringRule const> numberRules() noexcept;
+/// @return The rules for locals and control flow.
+[[nodiscard]] std::span<LoweringRule const> controlRules() noexcept;
+/// @return The rules for calls and function values.
+[[nodiscard]] std::span<LoweringRule const> functionRules() noexcept;
+
+} // namespace endo::codegen

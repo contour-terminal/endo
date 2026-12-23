@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <string_view>
+
+#include <codegen/CompiledModule.hpp>
+#include <codegen/FunctionBuilder.hpp>
+#include <typedtree/Types.hpp>
+
+namespace endo::codegen
+{
+
+class ModuleContext;
+
+/// The type of a value in a generic position: `(ref null eq)`.
+inline constexpr auto GenericValue = wasm::ValueType {
+    .kind = wasm::ValueKind::Ref,
+    .nullable = wasm::Nullable::Yes,
+    .heap = { .kind = wasm::AbstractHeapType::Eq },
+};
+
+/// How the values of a type stand on the operand stack.
+enum class Layout : uint8_t
+{
+    Nothing, ///< Not at all: `unit` has only one value. In a generic position that is the unit constant.
+    Unboxed, ///< As a number. In a generic position it is in a box that tells its type.
+    Object,  ///< As a reference to an object, which is the same in a generic position.
+    Generic, ///< Of a type variable: as a GenericValue.
+};
+
+/// How values of a type of the tree look in generated code.
+struct Representation
+{
+    Layout layout = Layout::Nothing; ///< How they stand on the stack.
+    wasm::ValueType value {};        ///< Their WebAssembly type; without meaning for Nothing.
+    /// The type in runtime.wat of the box (Unboxed) or of the object (Object); else empty.
+    std::string_view runtimeType;
+
+    bool operator==(Representation const&) const = default;
+};
+
+/// Tells how values of a type look. This is the only place that decides it.
+/// @param module The module under construction.
+/// @param type The type, one of the tree's.
+/// @return Their representation; or an error without a place if the type is not supported yet.
+[[nodiscard]] std::expected<Representation, CompileError> representationOf(ModuleContext& module,
+                                                                           typedtree::TypeId type);
+
+/// Turns the value on the stack from one representation of its type into another. One of them has to be
+/// Generic, or both the same.
+/// @param module The module under construction.
+/// @param code The function under construction.
+/// @param from How the value is.
+/// @param to How it is to be.
+void changeRepresentation(ModuleContext& module,
+                          FunctionBuilder& code,
+                          Representation const& from,
+                          Representation const& to);
+
+} // namespace endo::codegen

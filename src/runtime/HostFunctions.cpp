@@ -8,7 +8,7 @@
 #include <variant>
 
 #include <isoline/api/Roots.hpp>
-#include <isoline/binary/Types.hpp>
+#include <runtime/FloatFunctions.hpp>
 #include <runtime/HostFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 
@@ -21,13 +21,6 @@ namespace
 {
 
     constexpr auto I32 = api::ValueType { .kind = api::ValueKind::I32 };
-
-    /// `(ref array)`, which every array type fits: the type of a host function cannot name one of a module.
-    constexpr auto AnyArray = api::ValueType {
-        .kind = api::ValueKind::Ref,
-        .nullable = isoline::binary::Nullable::No,
-        .heap = { .kind = isoline::binary::AbstractHeapType::Array },
-    };
 
     /// Reads the array @p array of i8.
     /// @return Its bytes; nothing if it is another kind of array.
@@ -125,7 +118,7 @@ namespace
 
 std::vector<HostFunction> hostFunctions()
 {
-    return {
+    auto functions = std::vector {
         HostFunction {
             .name = "poll",
             .type = api::FuncType { .params = { I32 }, .results = { I32 } },
@@ -137,6 +130,8 @@ std::vector<HostFunction> hostFunctions()
             .make = makeWrite,
         },
     };
+    functions.append_range(floatFunctions());
+    return functions;
 }
 
 std::unexpected<api::Abrupt> hostFailure(HostServices const& services,

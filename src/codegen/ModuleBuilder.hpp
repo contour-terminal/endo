@@ -66,7 +66,10 @@ concept FallibleInitialValue = std::invocable<Value const&, ExpressionBuilder&>
 class ModuleBuilder
 {
   public:
-    ModuleBuilder() = default;
+    /// Starts an empty module.
+    /// @param name Its name for debugging; may be empty.
+    explicit ModuleBuilder(std::string_view name = {});
+
     ModuleBuilder(ModuleBuilder const&) = delete;
     ModuleBuilder& operator=(ModuleBuilder const&) = delete;
     ModuleBuilder(ModuleBuilder&&) = delete;
@@ -182,8 +185,8 @@ class ModuleBuilder
     /// Assembles the module. Afterwards nothing can be added to this builder or its functions; what they can
     /// be asked stays.
     ///
-    /// The names of functions and locals go into the name section. Functions that a body refers to with
-    /// `ref.func` are declared, as WebAssembly demands it.
+    /// The names of the module, its functions and locals go into the name section. Functions that a body
+    /// refers to with `ref.func` are declared, as WebAssembly demands it.
     /// @return The module, ready for wasm::encodeModule().
     [[nodiscard]] wasm::Module finish();
 
@@ -272,9 +275,10 @@ class ModuleBuilder
     void resolve(std::span<wasm::Instruction> instructions) const;
     /// Declares every function that a body refers to with `ref.func`.
     void declareReferencedFunctions();
-    /// Adds the names of functions and locals.
+    /// Adds the names of the module, its functions and locals.
     void addNameSection();
 
+    std::string _name;    ///< The module's name, or empty.
     wasm::Module _module; ///< The module so far. Until finish(), references stand where indices will.
     std::map<std::vector<wasm::SubType>, uint32_t> _groups; ///< The first type of each group, by its content.
     std::set<std::string, std::less<>> _exportNames;        ///< The names exported so far.
