@@ -30,7 +30,8 @@ println (tail xs, take 2 xs, drop 2 xs)
 # => ([20; 30], [10; 20], [30])
 ```
 
-- Elements are separated by `;`, also at the end of a line. A comma makes a tuple: `[1, 2]` is a list with one pair.
+- Elements are separated by `;`, also at the end of a line. A comma works too, so `[1, 2]` is the list `[1; 2]`. In
+  F#, it would be a list with one pair; that is written `[(1, 2)]` here.
 - `x :: xs` puts one element in front and `xs @ ys` joins two lists. `+` does not work on lists.
 - `xs[i]` counts from 0. An index outside of the list stops the program. `nth i xs` gives an `option` instead.
 - `head`, `last` and `nth` give an `option`. `tail` of an empty list is empty.
