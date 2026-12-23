@@ -26,29 +26,13 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
         auto const local = name == nullptr ? newLocal(type) : bindName(target);
         result.params.push_back(
             { .local = local, .name = name == nullptr ? std::string {} : name->name, .type = type });
-        // Nothing has to be taken out of `_` and `()`.
+        // Nothing has to be taken out of `_`, `()` and the like.
         if (name != nullptr || !hasNames(target))
             continue;
         result.parts.push_back(
             { .local = local, .type = type, .pattern = pattern(target), .range = target.range });
     }
     return result;
-}
-
-bool Lowerer::hasNames(syntax::Pattern const& pattern)
-{
-    // Another kind of pattern has to be looked at, so that it is reported.
-    if (std::holds_alternative<syntax::WildcardPattern>(pattern.node) || isUnit(pattern))
-        return false;
-    auto const* const tuple = std::get_if<syntax::TuplePattern>(&pattern.node);
-    return tuple == nullptr
-           || std::ranges::any_of(tuple->elements, [](auto const& element) { return hasNames(*element); });
-}
-
-bool Lowerer::isUnit(syntax::Pattern const& pattern)
-{
-    auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
-    return literal != nullptr && std::holds_alternative<syntax::UnitLit>(literal->literal->node);
 }
 
 ExprId Lowerer::functionBody(Parameters const& parameters, syntax::Expr const& body)
@@ -99,65 +83,6 @@ ExprId Lowerer::lambda(std::span<syntax::Parameter const> parameters,
         auto const lowered = functionBody(bound, body);
         return std::pair { std::move(bound.params), lowered };
     });
-}
-
-PatternId Lowerer::pattern(syntax::Pattern const& pattern, PatternNames& names)
-{
-    return std::visit([&](auto const& node) { return visit(pattern, node, names); }, pattern.node);
-}
-
-PatternId Lowerer::addPattern(typedtree::PatternKind kind,
-                              syntax::Pattern const& pattern,
-                              std::vector<PatternId> children)
-{
-    auto const type = typeOf(pattern.id);
-    if (!_uses.type(type))
-        notSupported(pattern.range, not_lowered::BuiltinTypes);
-    return _tree.addPattern(
-        { .kind = std::move(kind), .type = type, .range = pattern.range, .children = std::move(children) });
-}
-
-PatternId Lowerer::visit(syntax::Pattern const& pattern,
-                         syntax::WildcardPattern const& /*node*/,
-                         PatternNames& /*names*/)
-{
-    return addPattern(typedtree::WildcardPattern {}, pattern);
-}
-
-PatternId Lowerer::visit(syntax::Pattern const& pattern, syntax::NamePattern const& node, PatternNames& names)
-{
-    if (names.only && *names.only != pattern.id)
-        return addPattern(typedtree::WildcardPattern {}, pattern);
-    auto const local = names.areCopies ? newLocal(typeOf(pattern.id)) : bindName(pattern);
-    if (names.areCopies)
-        names.copies.emplace_back(&pattern, local);
-    return addPattern(typedtree::BindPattern { .local = local, .name = node.name }, pattern);
-}
-
-PatternId Lowerer::visit(syntax::Pattern const& pattern,
-                         syntax::LiteralPattern const& node,
-                         PatternNames& /*names*/)
-{
-    if (!isUnit(pattern))
-        notSupported(pattern.range, NotLoweredName<std::remove_cvref_t<decltype(node)>>);
-    return addPattern(typedtree::LiteralPattern { typedtree::UnitExpr {} }, pattern);
-}
-
-PatternId Lowerer::visit(syntax::Pattern const& pattern,
-                         syntax::TuplePattern const& node,
-                         PatternNames& names)
-{
-    auto elements = std::vector<PatternId> {};
-    for (auto const& element: node.elements)
-        elements.push_back(this->pattern(*element, names));
-    return addPattern(typedtree::TuplePattern {}, pattern, std::move(elements));
-}
-
-PatternId Lowerer::visit(syntax::Pattern const& pattern,
-                         syntax::ErrorPattern const& /*node*/,
-                         PatternNames& /*names*/)
-{
-    return addPattern(typedtree::WildcardPattern {}, pattern);
 }
 
 } // namespace endo::frontend

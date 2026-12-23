@@ -169,31 +169,26 @@ void Lowerer::letParts(syntax::Let const& let,
     auto const whole = newLocal(_tree.expr(value).type);
     block.add(add(typedtree::LetExpr { .local = whole, .name = {} }, _unit, range, { value }));
 
-    auto found = std::vector<syntax::Pattern const*> {};
-    syntax::forEachName(*binding.target, [&](syntax::Pattern const& name) { found.push_back(&name); });
+    auto const found = namesOf(*binding.target);
     if (found.size() > MaxPartNames)
     {
         notSupported(binding.target->range, not_lowered::LargePatterns);
         return;
     }
-    if (found.empty() && hasNames(*binding.target))
-        std::ignore = pattern(*binding.target); // It reports what is not supported.
     auto const isMutable = let.kind == syntax::LetKind::Mutable;
     for (auto const* const name: found)
     {
-        auto names = PatternNames { .areCopies = true, .only = name->id, .copies = {} };
+        auto const& text = std::get<syntax::NamePattern>(name->node).name;
+        auto names = PatternNames { .areCopies = true, .only = text, .copies = {}, .locals = {} };
         auto const parts = pattern(*binding.target, names);
-        if (names.copies.empty())
-            return; // The pattern is not supported.
         auto const part = localAt(names.copies.front().second, name->range);
         auto const content =
             takeApart(localAt(whole, binding.target->range), parts, part, binding.target->range);
-        block.add(add(typedtree::LetExpr { .local = bindName(*name, isMutable),
-                                           .name = std::get<syntax::NamePattern>(name->node).name,
-                                           .isMutable = isMutable },
-                      _unit,
-                      name->range,
-                      { content }));
+        block.add(add(
+            typedtree::LetExpr { .local = bindName(*name, isMutable), .name = text, .isMutable = isMutable },
+            _unit,
+            name->range,
+            { content }));
     }
 }
 
@@ -393,6 +388,11 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Continue const&
     return add(typedtree::ContinueExpr {}, _unit, statement.range);
 }
 
+std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::ImportStmt const& /*node*/)
+{
+    return std::nullopt; // See useModule().
+}
+
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::OpenStmt const& /*node*/)
 {
     return std::nullopt;
@@ -410,16 +410,9 @@ std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Ass
     return std::nullopt;
 }
 
-std::nullopt_t Lowerer::statement(syntax::Stmt const& statement, syntax::TypeDecl const& type)
+std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& /*type*/)
 {
-    std::visit(
-        [&]<typename Definition>(Definition const& /*definition*/) {
-            // Another name for a type leaves nothing: the types of the file do not mention it.
-            if constexpr (NotLowered<Definition>)
-                notSupported(statement.range, NotLoweredName<Definition>);
-        },
-        type.definition);
-    return std::nullopt;
+    return std::nullopt; // See declareType().
 }
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& /*node*/)

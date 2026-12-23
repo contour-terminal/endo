@@ -23,9 +23,6 @@ struct NotLoweredNode
 inline constexpr auto NotLoweredNodes = std::tuple {
     // Expressions
     NotLoweredNode<syntax::Comprehension> { "comprehensions" },
-    NotLoweredNode<syntax::Record> { "records" },
-    NotLoweredNode<syntax::Update> { "copies of records" },
-    NotLoweredNode<syntax::Match> { "'match'" },
     NotLoweredNode<syntax::TryWith> { "'try' with 'with'" },
     NotLoweredNode<syntax::TryFinally> { "'finally'" },
     NotLoweredNode<syntax::Lazy> { "'lazy'" },
@@ -33,28 +30,12 @@ inline constexpr auto NotLoweredNodes = std::tuple {
     NotLoweredNode<syntax::CommandExpr> { "commands" },
     // Statements
     NotLoweredNode<syntax::PropertyDecl> { "properties" },
-    NotLoweredNode<syntax::ImportStmt> { "'import'" },
     NotLoweredNode<syntax::Yield> { "'yield'" },
-    // Definitions of types
-    NotLoweredNode<syntax::RecordDecl> { "record types" },
-    NotLoweredNode<syntax::UnionDecl> { "union types" },
-    // Patterns
-    NotLoweredNode<syntax::LiteralPattern> { "literals in patterns" },
-    NotLoweredNode<syntax::ConstructorPattern> { "cases in patterns" },
-    NotLoweredNode<syntax::ListPattern> { "lists in patterns" },
-    NotLoweredNode<syntax::ConsPattern> { "'::' in patterns" },
-    NotLoweredNode<syntax::RecordPattern> { "records in patterns" },
-    NotLoweredNode<syntax::OrPattern> { "'|' in patterns" },
-    NotLoweredNode<syntax::AsPattern> { "'as' in patterns" },
 };
 
 /// What else is not handled yet: one use of something that is handled otherwise.
 namespace not_lowered
 {
-    inline constexpr auto Imports = std::string_view { "names of other modules" };
-    inline constexpr auto Cases = std::string_view { "cases of unions, options and results" };
-    inline constexpr auto CaseTests = std::string_view { "'.isSome' and the like" };
-    inline constexpr auto Fields = std::string_view { "fields of records" };
     inline constexpr auto OptionalFields = std::string_view { "'?.'" };
     inline constexpr auto Propagation = std::string_view { "'?'" };
     inline constexpr auto Default = std::string_view { "'?|'" };
@@ -62,7 +43,8 @@ namespace not_lowered
     inline constexpr auto Use = std::string_view { "'let use'" };
     inline constexpr auto RecursiveValues = std::string_view { "'let rec' of a value that is no 'fun'" };
     inline constexpr auto BuiltinTypes = std::string_view { "this built-in type" };
-    /// These two are limits that stay.
+    /// These are limits that stay.
+    inline constexpr auto LargeTypes = std::string_view { "a type that is made of so many others" };
     inline constexpr auto LargePatterns = std::string_view { "a 'let' that takes apart more than 64 names" };
     inline constexpr auto Copies =
         std::string_view { "copies of a generic function inside a function for so many types" };

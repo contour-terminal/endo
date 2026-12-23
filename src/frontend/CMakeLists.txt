@@ -54,7 +54,9 @@ add_library(endo-frontend STATIC
     check/LowererExpr.cpp
     check/LowererFunction.cpp
     check/LowererOperator.cpp
+    check/LowererPattern.cpp
     check/LowererTop.cpp
+    check/LowererWrapped.cpp
     check/Lowering.hpp
     check/Lowering.cpp
     check/Modules.hpp
@@ -77,6 +79,7 @@ add_library(endo-frontend STATIC
     check/Reports.hpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
+    check/Quantities.hpp
     check/Resolver.hpp
     check/Resolver.cpp
     check/RuleCaptures.cpp
@@ -93,6 +96,8 @@ add_library(endo-frontend STATIC
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
+    check/TreeDeclarations.hpp
+    check/TreeDeclarations.cpp
     check/TreeUses.hpp
     check/TreeUses.cpp
     check/TypeAliases.hpp
@@ -174,6 +179,7 @@ if(ENDO_TESTING)
         check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp
         check/Library_test.cpp
+        check/LoweringData_test.cpp
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp

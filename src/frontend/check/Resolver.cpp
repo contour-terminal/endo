@@ -50,22 +50,30 @@ namespace
         Assign, ///< It stands on the left of `<-`.
     };
 
-    /// @return Whether the right side of a definition is a `fun`, maybe in parentheses.
-    [[nodiscard]] bool isLambda(syntax::Expr const& expr)
+    /// @return The `fun` that an expression is, maybe in parentheses; null for any other.
+    [[nodiscard]] syntax::Lambda const* lambdaIn(syntax::Expr const& expr)
     {
         auto const* inner = &expr;
         while (auto const* const paren = std::get_if<syntax::Paren>(&inner->node))
             inner = paren->inner.get();
-        return std::holds_alternative<syntax::Lambda>(inner->node);
+        return std::get_if<syntax::Lambda>(&inner->node);
     }
 
     /// @return What a binding defines.
     [[nodiscard]] DefinitionKind kindOf(syntax::Binding const& binding, syntax::LetKind let)
     {
         auto const isFunction = !binding.parameters.empty()
-                                || (let != syntax::LetKind::Mutable && isLambda(*binding.body)
+                                || (let != syntax::LetKind::Mutable && lambdaIn(*binding.body) != nullptr
                                     && std::holds_alternative<syntax::NamePattern>(binding.target->node));
         return isFunction ? DefinitionKind::Function : DefinitionKind::Value;
+    }
+
+    /// @return The number of parameters of a function.
+    [[nodiscard]] uint32_t arityOf(syntax::Binding const& binding)
+    {
+        auto const* const lambda = binding.parameters.empty() ? lambdaIn(*binding.body) : nullptr;
+        return static_cast<uint32_t>(lambda == nullptr ? binding.parameters.size()
+                                                       : lambda->parameters.size());
     }
 
     /// @return The number of parameters in front of `...rest`; nothing if there is no such parameter.
@@ -202,6 +210,7 @@ namespace
                                                property.visibility,
                                                accessor.function.target->id);
                 _result.bindings.back().localCount = count;
+                _result.bindings.back().arity = arityOf(accessor.function);
                 (isGetter ? entry.target : entry.setter) = target;
                 _lookup.current().replaceValue(name, entry);
             }
@@ -330,6 +339,7 @@ namespace
             bindPattern(*binding.target, [&](std::string_view name, syntax::NodeId node) {
                 auto const target = addBinding(
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
+                _result.bindings.back().arity = isFunction ? arityOf(binding) : 0;
                 _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
@@ -1112,6 +1122,7 @@ ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
             binding.name,
             ModuleValue { .visibility = binding.visibility,
                           .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
+                          .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
                           .type = {} });
     }

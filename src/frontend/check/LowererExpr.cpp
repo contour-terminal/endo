@@ -7,6 +7,7 @@
 
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/check/NumberText.hpp>
+#include <frontend/check/Quantities.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Expressions other than operators and calls.
@@ -17,18 +18,6 @@ using typedtree::Primitive;
 
 namespace
 {
-    /// The built-in function that makes a value from a number with a unit.
-    struct QuantityMaker
-    {
-        syntax::Quantity quantity; ///< What the unit measures.
-        std::string_view function; ///< It takes the bytes or milliseconds.
-    };
-
-    constexpr auto QuantityMakers = std::to_array<QuantityMaker>({
-        { .quantity = syntax::Quantity::Size, .function = "Size.fromBytes" },
-        { .quantity = syntax::Quantity::Time, .function = "TimeSpan.fromMilliseconds" },
-    });
-
     /// A name for a part of a tuple.
     struct TuplePart
     {
@@ -51,9 +40,6 @@ namespace
         std::from_chars(name.data(), name.data() + name.size(), index);
         return index;
     }
-
-    /// The names of the language that tell which case an option or result is.
-    constexpr auto CaseTestNames = std::to_array<std::string_view>({ "isSome", "isNone", "isOk", "isError" });
 
     /// @return A range from the start of one to the end of another.
     [[nodiscard]] SourceRange join(SourceRange first, SourceRange last)
@@ -89,8 +75,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::NumberLit const& node, P
                                 primitive(Primitive::I64),
                                 expr.range);
         auto const quantity = syntax::UnitInfos.at(std::to_underlying(*node.unit)).quantity;
-        auto const* const maker = syntax::findRow(QuantityMakers, quantity, &QuantityMaker::quantity);
-        return callBuiltin(maker->function, {}, { amount }, type, expr.range, position);
+        return callBuiltin(quantityInfo(quantity).function, {}, { amount }, type, expr.range, position);
     }
     auto const* const known = typeAs<typedtree::PrimitiveType>(type);
     auto const number = known == nullptr ? Primitive::I64 : known->primitive;
@@ -250,38 +235,59 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Field const& node, Posit
         return finish(functionOf(expr), typeOf(expr), expr.range, position);
     if (node.access == syntax::FieldAccess::Optional)
         return lost(expr.range, not_lowered::OptionalFields);
-    auto const base = typeOf(*node.base);
-    if (typeAs<typedtree::RefType>(base) != nullptr)
-        return add(typedtree::ReadRefExpr {}, typeOf(expr), expr.range, { lower(*node.base) });
-    if (typeAs<typedtree::TupleType>(base) != nullptr)
-        return tuplePart(expr, node);
-    if (std::ranges::contains(CaseTestNames, std::string_view { node.name })
-        && typeAs<typedtree::NamedType>(base) == nullptr)
-        return lost(expr.range, not_lowered::CaseTests);
-    return lost(expr.range, not_lowered::Fields);
+    return member(lower(*node.base), node.name, typeOf(expr), expr.range);
 }
 
-ExprId Lowerer::tuplePart(syntax::Expr const& expr, syntax::Field const& node)
+ExprId Lowerer::member(ExprId value, std::string const& name, TypeId type, SourceRange range)
 {
-    auto const value = lower(*node.base);
-    auto const type = typeOf(*node.base);
+    auto const base = _tree.expr(value).type;
+    if (typeAs<typedtree::RefType>(base) != nullptr)
+        return add(typedtree::ReadRefExpr {}, type, range, { value });
+    if (typeAs<typedtree::TupleType>(base) != nullptr)
+        return tuplePart(value, name, range);
+    if (isWrapped(base) && isCaseTest(name))
+        return caseTest(value, name, range);
+    return add(typedtree::FieldExpr { name }, type, range, { value });
+}
+
+ExprId Lowerer::tuplePart(ExprId value, std::string_view name, SourceRange range)
+{
+    auto const type = _tree.expr(value).type;
     auto const elements = typeAs<typedtree::TupleType>(type)->elements;
-    auto const wanted = tupleIndex(node.name);
-    auto const local = newLocal(typeOf(expr));
+    auto const wanted = tupleIndex(name);
+    auto const local = newLocal(elements.at(wanted));
     auto parts = std::vector<PatternId> {};
     for (auto const index: std::views::iota(std::size_t { 0 }, elements.size()))
-        parts.push_back(_tree.addPattern(
-            { .kind = index == wanted
-                          ? typedtree::PatternKind { typedtree::BindPattern { .local = local, .name = {} } }
-                          : typedtree::PatternKind { typedtree::WildcardPattern {} },
-              .type = elements[index],
-              .range = expr.range,
-              .children = {} }));
-    auto const tuple = _tree.addPattern({ .kind = typedtree::TuplePattern {},
-                                          .type = type,
-                                          .range = expr.range,
-                                          .children = std::move(parts) });
-    return takeApart(value, tuple, localAt(local, expr.range), expr.range);
+        parts.push_back(index == wanted ? bindingOf(local, range) : wildcardAt(elements[index], range));
+    auto const tuple = addPattern(typedtree::TuplePattern {}, type, range, std::move(parts));
+    return takeApart(value, tuple, localAt(local, range), range);
+}
+
+Lowerer::Fields Lowerer::fieldsOf(std::span<syntax::FieldInit const> fields, std::vector<ExprId> before)
+{
+    auto result = Fields { .names = {}, .values = std::move(before) };
+    for (auto const& field: fields)
+    {
+        result.names.push_back(field.name);
+        result.values.push_back(lower(*field.value));
+    }
+    return result;
+}
+
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Record const& node, Position /*position*/)
+{
+    auto const type = typeOf(expr);
+    leaveOutConditionOf(type);
+    auto [names, values] = fieldsOf(node.fields);
+    return add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values));
+}
+
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Update const& node, Position /*position*/)
+{
+    auto const type = typeOf(expr);
+    leaveOutConditionOf(type);
+    auto [names, values] = fieldsOf(node.fields, { lower(*node.base) });
+    return add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values));
 }
 
 // }}}
@@ -305,6 +311,25 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::If const& node, Position
         result = add(
             typedtree::IfExpr {}, type, rangeOf(index), { parts[index].first, parts[index].second, result });
     return result;
+}
+
+std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, Position position)
+{
+    auto result = std::vector<typedtree::Arm> {};
+    for (auto const& arm: arms)
+    {
+        auto const parts = pattern(*arm.pattern);
+        auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
+        result.push_back({ .pattern = parts, .guard = guard, .body = lower(*arm.body, position) });
+    }
+    return result;
+}
+
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Match const& node, Position position)
+{
+    auto const subject = lower(*node.subject);
+    auto arms = armsOf(node.arms, position);
+    return add(typedtree::MatchExpr { std::move(arms) }, typeOf(expr), expr.range, { subject });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::LetIn const& node, Position position)

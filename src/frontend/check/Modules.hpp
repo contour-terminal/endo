@@ -41,6 +41,7 @@ struct ModuleValue
 {
     syntax::Visibility visibility {}; ///< Whether other files can use it.
     ValueKind kind {};                ///< What it is.
+    uint32_t arity = 0;               ///< The number of its parameters; 0 for a value, 1 for a property.
     /// The number of parameters in front of `...rest`; nothing if the function has no such parameter.
     std::optional<uint32_t> fixedArguments;
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an

@@ -19,6 +19,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/TreeDeclarations.hpp>
 #include <frontend/check/TreeUses.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
@@ -41,8 +42,12 @@ class Lowerer
   public:
     /// @param file The file; must outlive this object.
     /// @param catalogue The built-in functions; must outlive this object.
+    /// @param imported The modules that the file imports; must outlive this object.
     /// @param diagnostics Receives what is not supported yet; must outlive this object.
-    Lowerer(TypedFile const& file, Catalogue const& catalogue, Diagnostics& diagnostics);
+    Lowerer(TypedFile const& file,
+            Catalogue const& catalogue,
+            ModuleExports const& imported,
+            Diagnostics& diagnostics);
 
     /// @return The tree; nothing if the file uses something that is not supported yet.
     [[nodiscard]] std::optional<typedtree::Tree> run() &&;
@@ -163,6 +168,10 @@ class Lowerer
     void leaveOut(typedtree::ClauseKind kind) { _body.frames.back().notChecked.insert(kind); }
 
     void leaveOut(syntax::Clauses const& clauses);
+    /// Notes that a value of a type is made whose condition is not checked, if it has one.
+    /// @param caseName The case; empty for a record.
+    void leaveOutConditionOf(TypeId type, std::string const& caseName = {});
+    [[nodiscard]] static bool hasCondition(syntax::TypeExpr const& type);
     /// Notes the condition of a type, if it has one.
     void leaveOutCondition(syntax::TypePtr const& type);
     [[nodiscard]] static std::vector<typedtree::ClauseKind> clausesOf(Frame const& frame);
@@ -170,7 +179,12 @@ class Lowerer
     // }}}
     // {{{ LowererTop.cpp: the top level
 
-    void collectTopLevel(std::span<syntax::StmtPtr const> statements);
+    /// Collects what the statements define, and declares their types.
+    /// @param module The names of the inline modules around them, each with a `.` behind it.
+    void collectTopLevel(std::span<syntax::StmtPtr const> statements, std::string const& module = {});
+    void collect(syntax::Let const& let);
+    void declareType(syntax::Stmt const& statement, syntax::TypeDecl const& type, std::string const& module);
+    void useModule(syntax::ImportStmt const& node);
     void lowerTop(std::span<syntax::StmtPtr const> statements);
 
     template <typename Node>
@@ -253,6 +267,7 @@ class Lowerer
     ExprId statement(syntax::Stmt const& statement, syntax::Break const& node);
     ExprId statement(syntax::Stmt const& statement, syntax::Continue const& node);
     /// Those that are nothing when the program runs.
+    std::nullopt_t statement(syntax::Stmt const& statement, syntax::ImportStmt const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::OpenStmt const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::Assert const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::Assume const& node);
@@ -311,8 +326,10 @@ class Lowerer
     {
         /// Whether the names get locals of their own, which are only used to pass the values on.
         bool areCopies = false;
-        std::optional<syntax::NodeId> only; ///< If set, all other names are left out.
+        std::optional<std::string_view> only; ///< If set, all other names are left out.
         std::vector<std::pair<syntax::Pattern const*, LocalId>> copies; ///< Each name with its local.
+        /// The local of each name so far. The alternatives of a pattern give the same names.
+        std::map<std::string_view, LocalId> locals;
     };
 
     [[nodiscard]] PatternId pattern(syntax::Pattern const& pattern, PatternNames& names);
@@ -324,24 +341,37 @@ class Lowerer
     }
 
     [[nodiscard]] PatternId addPattern(typedtree::PatternKind kind,
+                                       TypeId type,
+                                       SourceRange range,
+                                       std::vector<PatternId> children = {});
+    [[nodiscard]] PatternId addPattern(typedtree::PatternKind kind,
                                        syntax::Pattern const& pattern,
                                        std::vector<PatternId> children = {});
-    /// @return Whether a pattern has more in it than `_` and `()`.
+    [[nodiscard]] PatternId wildcardAt(TypeId type, SourceRange range);
+    /// @return A pattern that gives a value to a local without a name.
+    [[nodiscard]] PatternId bindingOf(LocalId local, SourceRange range);
+    /// @return The patterns of parts, each with its own local.
+    [[nodiscard]] std::vector<PatternId> allPatterns(std::span<syntax::PatternPtr const> patterns,
+                                                     PatternNames& names);
+    /// @return The names that a pattern defines, each once.
+    [[nodiscard]] static std::vector<syntax::Pattern const*> namesOf(syntax::Pattern const& pattern);
+    /// @return Whether a pattern that always fits does anything.
     [[nodiscard]] static bool hasNames(syntax::Pattern const& pattern);
-    [[nodiscard]] static bool isUnit(syntax::Pattern const& pattern);
     PatternId visit(syntax::Pattern const& pattern, syntax::WildcardPattern const& node, PatternNames& names);
     PatternId visit(syntax::Pattern const& pattern, syntax::NamePattern const& node, PatternNames& names);
     PatternId visit(syntax::Pattern const& pattern, syntax::LiteralPattern const& node, PatternNames& names);
     PatternId visit(syntax::Pattern const& pattern, syntax::TuplePattern const& node, PatternNames& names);
+    PatternId visit(syntax::Pattern const& pattern,
+                    syntax::ConstructorPattern const& node,
+                    PatternNames& names);
+    PatternId visit(syntax::Pattern const& pattern, syntax::ListPattern const& node, PatternNames& names);
+    PatternId visit(syntax::Pattern const& pattern, syntax::ConsPattern const& node, PatternNames& names);
+    PatternId visit(syntax::Pattern const& pattern, syntax::RecordPattern const& node, PatternNames& names);
+    PatternId visit(syntax::Pattern const& pattern, syntax::OrPattern const& node, PatternNames& names);
+    PatternId visit(syntax::Pattern const& pattern, syntax::AsPattern const& node, PatternNames& names);
     PatternId visit(syntax::Pattern const& pattern, syntax::ErrorPattern const& node, PatternNames& names);
-
-    template <typename Node>
-        requires NotLowered<Node>
-    PatternId visit(syntax::Pattern const& pattern, Node const& /*node*/, PatternNames& /*names*/)
-    {
-        notSupported(pattern.range, NotLoweredName<Node>);
-        return addPattern(typedtree::WildcardPattern {}, pattern);
-    }
+    /// @return The local that a name of a pattern gets, or nothing if the name is left out.
+    [[nodiscard]] std::optional<LocalId> localFor(syntax::Pattern const& name, PatternNames& names);
 
     // }}}
     // {{{ LowererExpr.cpp: expressions
@@ -369,6 +399,9 @@ class Lowerer
     ExprId visit(syntax::Expr const& expr, syntax::Field const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Lambda const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::If const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::Match const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::Record const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::Update const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::LetIn const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Block const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Unreachable const& node, Position position);
@@ -385,7 +418,46 @@ class Lowerer
                                    TypeId type,
                                    SourceRange range,
                                    Position position);
-    [[nodiscard]] ExprId tuplePart(syntax::Expr const& expr, syntax::Field const& node);
+    /// Reads something behind a `.` that is no function.
+    /// @param value The value in front of it.
+    /// @param type The type of what is read.
+    [[nodiscard]] ExprId member(ExprId value, std::string const& name, TypeId type, SourceRange range);
+    [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
+    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
+
+    /// The names and values of fields, as they are written.
+    struct Fields
+    {
+        std::vector<std::string> names; ///< The names.
+        std::vector<ExprId> values;     ///< The value of each one.
+    };
+
+    /// @param before What is computed before the values.
+    [[nodiscard]] Fields fieldsOf(std::span<syntax::FieldInit const> fields, std::vector<ExprId> before = {});
+
+    // }}}
+    // {{{ LowererWrapped.cpp: options and results
+
+    /// Which case of an option or result is meant.
+    enum class WrappedCase : uint8_t
+    {
+        Value, ///< `Some` or `Ok`
+        Other, ///< `None` or `Error`
+    };
+
+    /// @return Whether a type is an option or result.
+    [[nodiscard]] bool isWrapped(TypeId type) const;
+    [[nodiscard]] static std::string_view nameOf(WrappedCase which, bool isOption);
+    /// @return The type of what a case holds; nothing for `None`.
+    [[nodiscard]] std::optional<TypeId> contentOf(TypeId wrapped, WrappedCase which) const;
+    /// @param local Receives what the case holds, if it is of interest.
+    [[nodiscard]] PatternId casePattern(TypeId wrapped,
+                                        WrappedCase which,
+                                        std::optional<LocalId> local,
+                                        SourceRange range);
+    /// @return `.isSome` and the like.
+    [[nodiscard]] ExprId caseTest(ExprId value, std::string_view name, SourceRange range);
+    [[nodiscard]] static bool isCaseTest(std::string_view name);
 
     // }}}
     // {{{ LowererOperator.cpp: operators
@@ -413,6 +485,7 @@ class Lowerer
         Marked,   ///< A built-in with marks, of which there are only full calls.
         NewRef,   ///< `ref`
         Convert,  ///< A number type.
+        Case,     ///< A case that holds something; several values are given as one tuple.
         Same,     ///< The name of a type with a condition: the value stays as it is.
         Indirect, ///< The value of an expression.
     };
@@ -434,6 +507,8 @@ class Lowerer
         TypeId type {};                         ///< The type of the function without the value before a `.`.
         std::optional<std::size_t> receiver;    ///< The slot of the value before a `.`.
         std::optional<uint32_t> fixedArguments; ///< See TopLevelInfo.
+        std::string caseName;                   ///< For Case: its name.
+        std::size_t caseParts = 0;              ///< For Case: how many values it holds.
         SourceRange range;                      ///< The place of the function.
         std::vector<Given> given;               ///< What is given, in the order in which it is computed.
         std::size_t next = 0;                   ///< The number of arguments, without that before a `.`.
@@ -463,6 +538,10 @@ class Lowerer
                                   TypeId type,
                                   SourceRange range,
                                   Position position);
+    [[nodiscard]] ExprId makeCase(Application const& application,
+                                  ExprId argument,
+                                  TypeId type,
+                                  SourceRange range);
     /// Makes a lambda for the arguments that are missing.
     [[nodiscard]] ExprId expand(Application const& application,
                                 std::vector<std::optional<ExprId>> arguments,
@@ -491,8 +570,13 @@ class Lowerer
 
     TypedFile const& _file;
     Diagnostics& _diagnostics;
+    ModuleExports const& _imported;
     typedtree::Tree _tree;
+    TreeDeclarations _declarations;
     TreeUses _uses;
+    /// The types of the file with conditions of their own, by the name in the tree. The second name is that
+    /// of a case, or empty if the condition holds for all values.
+    std::set<std::pair<std::string, std::string>> _conditions;
     TypeId _unit;
     std::vector<TopLevelInfo> _topLevel;  ///< By the number of the binding.
     Body _body;                           ///< What the current function has.
