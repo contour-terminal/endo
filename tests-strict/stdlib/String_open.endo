@@ -11,6 +11,6 @@ uses console
 import String
 open String
 
-println (upper "hello")
+println (toUpper "hello")
 println (rev "hello")
-println (lower "HELLO")
+println (toLower "HELLO")

@@ -1,5 +1,4 @@
-# description: String.endsWith checks suffix
-# module-path: STDLIB
+# description: endsWith checks suffix
 # expect: true
 # expect: false
 # expect:
@@ -7,6 +6,5 @@
 
 uses console
 
-import String
-println (String.endsWith "lo" "hello")
-println (String.endsWith "world" "hello")
+println (endsWith "lo" "hello")
+println (endsWith "world" "hello")

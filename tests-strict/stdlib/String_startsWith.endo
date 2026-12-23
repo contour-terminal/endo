@@ -1,5 +1,4 @@
-# description: String.startsWith checks prefix
-# module-path: STDLIB
+# description: startsWith checks prefix
 # expect: true
 # expect: false
 # expect:
@@ -7,6 +6,5 @@
 
 uses console
 
-import String
-println (String.startsWith "he" "hello")
-println (String.startsWith "world" "hello")
+println (startsWith "he" "hello")
+println (startsWith "world" "hello")

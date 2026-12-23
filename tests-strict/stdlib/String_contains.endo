@@ -1,5 +1,4 @@
-# description: String.contains checks substring
-# module-path: STDLIB
+# description: contains checks substring
 # expect: true
 # expect: false
 # expect:
@@ -7,6 +6,5 @@
 
 uses console
 
-import String
-println (String.contains "ell" "hello")
-println (String.contains "xyz" "hello")
+println (contains "ell" "hello")
+println (contains "xyz" "hello")

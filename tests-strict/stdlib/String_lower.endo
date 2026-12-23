@@ -1,5 +1,4 @@
-# description: String.lower converts to lowercase
-# module-path: STDLIB
+# description: toLower converts to lowercase
 # expect: hello
 # expect:
 # expect: hello world
@@ -8,7 +7,6 @@
 
 uses console
 
-import String
-println (String.lower "HELLO")
-println (String.lower "")
-println (String.lower "Hello World")
+println (toLower "HELLO")
+println (toLower "")
+println (toLower "Hello World")

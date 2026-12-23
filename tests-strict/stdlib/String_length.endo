@@ -1,5 +1,4 @@
-# description: String.length returns character count
-# module-path: STDLIB
+# description: grapheme_length returns character count
 # expect: 5
 # expect: 0
 # expect: 5
@@ -8,7 +7,6 @@
 
 uses console
 
-import String
-println (String.length "hello")
-println (String.length "")
-println (String.length "a b c")
+println (grapheme_length "hello")
+println (grapheme_length "")
+println (grapheme_length "a b c")
