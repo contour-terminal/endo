@@ -176,7 +176,7 @@ namespace
                                              StringKind string)
     {
         if (found.kind == Variable)
-            return std::format("{{{}}}", variableNameIn(source));
+            return std::format("{{{}}}", likelyExpression(variableNameIn(source)));
         if (found.kind != Braced)
         {
             auto const place = string == StringKind::Plain ? SubstitutionPlace::PlainString
@@ -186,7 +186,7 @@ namespace
         }
         auto const name = variableNameIn(source.substr(1));
         auto const isWhole = !name.empty() && source.substr(name.size() + 2).starts_with('}');
-        return std::format("{{{}}}", isWhole ? name : "…");
+        return std::format("{{{}}}", isWhole ? likelyExpression(name) : "…");
     }
 
     /// What is wrong with a string.
@@ -371,7 +371,7 @@ ExprPtr Parser::parseDoubleQuoted()
         }
         else if (at(Token::DollarName) || at(Token::DollarBraceName))
         {
-            replacement += std::format("{{{}}}", peek().text);
+            replacement += std::format("{{{}}}", likelyExpression(peek().text));
             if (!variable && !mistake)
                 variable = peek();
         }
@@ -417,7 +417,7 @@ ExprPtr Parser::parseDoubleQuoted()
                          "{} is not replaced in this string; use $\"{}\"", describe(*variable), replacement)
                    : std::format("{} is not replaced in this string; use $\"…{{{}}}…\"",
                                  describe(*variable),
-                                 variable->text),
+                                 likelyExpression(variable->text)),
                "write \\$ for a dollar sign");
     return make<Expr>(spanFrom(start), StringLit { .value = std::move(value) });
 }
@@ -445,12 +445,14 @@ ExprPtr Parser::parseInterpolated()
         auto const range = peek().range;
         auto part = readFragment(peek(), StringKind::Interpolated);
         take();
-        // What a shell can do with a variable, as in `${x:-y}`, is no expression.
+        // What a shell can do with a variable, as in `${x:-y}`, is no expression, and neither is `${type}`.
         auto const isBeforeHole = part.text.ends_with('$') && at(Token::FStringExprStart);
+        auto const isVariable =
+            isBeforeHole && _cursor.next().isName() && _cursor.ahead(2).kind == Token::FStringExprEnd;
         parts.push_back(make<Expr>(range, StringLit { .value = std::move(part.text) }));
         if (!mistake)
             mistake = std::move(part.mistake);
-        if (mistake && isBeforeHole && _cursor.ahead(2).kind != Token::FStringExprEnd)
+        if (mistake && isBeforeHole && !isVariable)
             fail(mistake->range, std::move(mistake->message), std::move(mistake->hint));
     }
     if (!at(Token::FStringEnd))

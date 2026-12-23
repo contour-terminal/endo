@@ -704,21 +704,6 @@ std::string TokenCursor::textUpTo(SourceRange const& range, uint32_t endLine) co
     return text;
 }
 
-std::string_view TokenCursor::wordAround(SourceRange const& range) const noexcept
-{
-    constexpr auto Ends = std::string_view { " \t|&;<>()" };
-    auto const line = textOf(range.line - 1);
-    auto const offset = line.size() - restOfLine(range).size();
-    auto const before = line.substr(0, offset).find_last_of(Ends);
-    auto const start = before == std::string_view::npos ? 0 : before + 1;
-    return line.substr(start, std::min(line.find_first_of(Ends, offset), line.size()) - start);
-}
-
-bool TokenCursor::isLastOnLine(SourceRange const& range) const noexcept
-{
-    return restOfLine(range).find_first_not_of(" \t", 1) == std::string_view::npos;
-}
-
 char32_t TokenCursor::characterAt(SourceRange const& range) const noexcept
 {
     auto const rest = restOfLine(range);

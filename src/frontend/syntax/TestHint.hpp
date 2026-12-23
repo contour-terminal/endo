@@ -64,6 +64,10 @@ namespace endo::frontend::syntax::testing
 {
     constexpr auto Starts = std::array<std::string_view, 6> { "$\"", "\"", "(", "{", "[", "& {" };
     constexpr auto Program = std::string_view { " program" };
+    // A remark, not code.
+    constexpr auto Note = std::string_view { " (passed as one argument)" };
+    if (hint.ends_with(Note))
+        hint.remove_suffix(Note.size());
     auto result = std::vector<std::string> {};
     auto isWordStart = true;
     while (!hint.empty())
