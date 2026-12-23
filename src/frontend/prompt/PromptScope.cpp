@@ -16,6 +16,7 @@
 #include <frontend/check/NameReporter.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptScope.hpp>
+#include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -57,30 +58,37 @@ namespace
                 if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
                 {
                     _owner = typedtree::BindingId { static_cast<uint32_t>(index) };
-                    collect(function->body, When::Later);
+                    collect(function->body,
+                            _names[std::to_underlying(*_owner)] ? When::InFunction : When::Later);
                 }
             return std::move(_uses);
         }
 
       private:
-        /// Whether an expression has run when the tree has.
+        /// When an expression runs.
         enum class When : uint8_t
         {
-            Now,
-            Later,
+            Now,        ///< It has run when the tree has.
+            InFunction, ///< Whenever something calls the function `_owner`.
+            Later,      ///< Whenever something uses a value, such as a lambda.
         };
 
         void add(typedtree::TopLevelRef const& ref)
         {
             auto const& name = _names[std::to_underlying(ref.binding)];
-            if (name && ref.binding != _owner)
+            if (!name || ref.binding == _owner)
+                return;
+            if (_ownUses != nullptr)
+                _ownUses->insert({ .session = std::string { _tree.sessionName() }, .name = *name });
+            else
                 _uses.kept.insert(*name);
         }
 
         void add(typedtree::ImportRef const& ref)
         {
             if (isSession(ref.module))
-                _uses.imports.insert({ .session = ref.module, .name = ref.name });
+                (_ownUses != nullptr ? *_ownUses : _uses.imports)
+                    .insert({ .session = ref.module, .name = ref.name });
         }
 
         void add(typedtree::BuiltinRef const& /*ref*/) {}
@@ -130,29 +138,33 @@ namespace
         /// Adds what an expression itself uses, if that matters after it has run.
         void addUses(typedtree::Expr const& expr, When when)
         {
-            // A function that main puts somewhere can be called later.
+            // A function that is put somewhere can be called later.
             auto const isFunction = std::holds_alternative<typedtree::FunctionType>(_tree.types()[expr.type]);
+            auto const isValue = isFunction && !std::holds_alternative<typedtree::CallDirectExpr>(expr.kind);
+            auto const isOwn = when == When::InFunction && !isValue;
+            _ownUses = isOwn ? &_uses.byFunction[*_names[std::to_underlying(*_owner)]] : nullptr;
             std::visit(
                 [&]<typename Kind>(Kind const& kind) {
                     if constexpr (std::is_same_v<Kind, typedtree::BlockExpr>)
                     {
-                        if (when == When::Later)
+                        if (when != When::Now)
                             for (auto const& cleanup: kind.cleanup)
                                 add(cleanup.close);
                     }
                     else if constexpr (requires { add(kind.target); })
                     {
-                        auto const isCall = std::is_same_v<Kind, typedtree::CallDirectExpr>;
-                        if (when == When::Later || (isFunction && !isCall))
+                        if (when != When::Now || isValue)
                             add(kind.target);
                     }
                 },
                 expr.kind);
+            _ownUses = nullptr;
         }
 
         typedtree::Tree const& _tree;
         std::vector<std::optional<std::string>> _names;
-        std::optional<typedtree::BindingId> _owner; ///< The function whose body is looked at.
+        std::optional<typedtree::BindingId> _owner;       ///< The function whose body is looked at.
+        std::set<ReleasedDefinition>* _ownUses = nullptr; ///< Where the uses of a running function belong.
         SessionUses _uses;
     };
 
@@ -315,6 +327,11 @@ std::vector<std::string> BroughtNames::names() const
     return names | std::ranges::to<std::vector>();
 }
 
+std::vector<std::string> definedNamesOf(ModuleInterface const& interface)
+{
+    return namesOf(interface, {})->all() | std::views::keys | std::ranges::to<std::vector>();
+}
+
 SessionUses usesOf(typedtree::Tree const& tree)
 {
     return UseCollector { tree }.run();
@@ -325,7 +342,9 @@ PromptScope::PromptScope(Catalogue const& catalogue):
 {
 }
 
-WordMeaning PromptScope::meaningOf(std::string_view name) const
+/// @return What a name means now; or why there is nothing. If fields of a value follow in it, the name is
+///         missing.
+std::expected<NameEntry, LookupResult> PromptScope::find(std::string_view name) const
 {
     constexpr auto Kinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type, NameKind::Module };
     auto file = NameTable {};
@@ -334,24 +353,77 @@ WordMeaning PromptScope::meaningOf(std::string_view name) const
                        | std::views::transform([](auto part) { return std::string_view { part }; })
                        | std::ranges::to<std::vector>();
     if (parts.empty())
-        return {};
+        return std::unexpected { LookupResult::Missing };
     auto const found = NameLookup { _library, file, later, &_table }.find(parts, Kinds);
+    if (found.result != LookupResult::Found)
+        return std::unexpected { found.result };
+    if (found.used != parts.size())
+        return std::unexpected { LookupResult::Missing };
+    return *found.entry;
+}
+
+WordMeaning PromptScope::meaningOf(std::string_view name) const
+{
+    auto const entry = find(name);
     // Its use has to be an error, so it must not be read as a command.
-    if (found.result == LookupResult::Lost)
-        return { .kind =
-                     parts.size() == 1 && syntax::isCapitalized(name) ? WordKind::Module : WordKind::Function,
-                 .origin = WordOrigin::User,
-                 .exported = WordExport::No };
-    // What follows a value are its fields, and no name in scope.
-    if (found.result != LookupResult::Found || found.used != parts.size())
+    if (!entry && entry.error() == LookupResult::Lost)
+        return { .kind = !name.contains('.') && syntax::isCapitalized(name) ? WordKind::Module
+                                                                            : WordKind::Function,
+                 .origin = WordOrigin::User };
+    if (!entry)
         return {};
-    auto const& entry = *found.entry;
-    auto const isLibrary = entry.home.starts_with(BuiltinModule);
-    auto const kind = isLibrary ? kindInLibrary(entry) : kindOfSession(parts.front(), entry);
+    auto const isLibrary = entry->home.starts_with(BuiltinModule);
+    auto const kind =
+        isLibrary ? kindInLibrary(*entry) : kindOfSession(name.substr(0, name.find('.')), *entry);
+    auto const* const value = isLibrary ? nullptr : valueOf(name, *entry);
     return { .kind = kind,
              .origin = isLibrary ? WordOrigin::Library : WordOrigin::User,
-             .exported =
-                 entry.visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No };
+             .exported = entry->visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No,
+             .fixedArguments = value == nullptr ? 0 : value->fixedArguments.value_or(0) };
+}
+
+std::string PromptScope::commandOf(std::string_view name) const
+{
+    auto const entry = find(name);
+    auto const* const value = entry ? valueOf(name, *entry) : nullptr;
+    return value == nullptr ? std::string {} : value->command;
+}
+
+/// @param name A name, with its module if it has one.
+/// @param entry What it means.
+/// @return The function or value of an earlier command that it is, or null.
+ModuleValue const* PromptScope::valueOf(std::string_view name, NameEntry const& entry) const
+{
+    auto const* const target = entry.target ? std::get_if<ImportRef>(&*entry.target) : nullptr;
+    auto const meanings = _meanings.find(name.substr(0, name.find('.')));
+    if (target == nullptr || meanings == _meanings.end())
+        return nullptr;
+    for (auto const& meaning: meanings->second)
+        if (target->module == meaning.origin->name)
+            return &meaning.origin->values.at(target->name);
+    return nullptr;
+}
+
+std::string_view PromptScope::whyUndefined(std::string_view name) const
+{
+    /// What a message says.
+    struct ReasonText
+    {
+        UndefinedReason reason {};
+        std::string_view text;
+    };
+
+    static constexpr auto Texts = std::to_array<ReasonText>({
+        { .reason = UndefinedReason::Mistake, .text = "its definition had a mistake" },
+        { .reason = UndefinedReason::LineMistake, .text = "the line that defines it had a mistake" },
+        { .reason = UndefinedReason::Failure, .text = "its definition failed" },
+    });
+    auto const found = _undefined.find(name);
+    if (found == _undefined.end())
+        return {};
+    if (auto const meanings = _meanings.find(name); meanings != _meanings.end() && !meanings->second.empty())
+        return {};
+    return syntax::findRow(Texts, found->second.reason, &ReasonText::reason)->text;
 }
 
 /// @param entry A meaning of the library.
@@ -449,10 +521,12 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
     _nameChangers.insert_range(brought.nameChangers);
     for (auto const& name: uses.kept)
         _used.insert({ .session = session->name, .name = name });
+    for (auto& [name, used]: uses.byFunction)
+        if (!used.empty())
+            _usedByFunction.insert_or_assign({ .session = session->name, .name = name }, std::move(used));
 
     // Of several values with one name, only the last one can ever be used by name.
     auto newest = std::map<std::string_view, std::string_view> {};
-    auto released = std::vector<ReleasedDefinition> {};
     for (std::string_view const name: counted)
     {
         auto const [known, isNew] = newest.emplace(writtenName(name), name);
@@ -460,7 +534,7 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
             continue;
         auto const older =
             numberOf(name) > numberOf(known->second) ? std::exchange(known->second, name) : name;
-        release({ .session = session->name, .name = std::string { older } }, released);
+        dropDefinition({ .session = session->name, .name = std::string { older } });
     }
 
     auto visible = ModuleInterface { .name = session->name,
@@ -485,8 +559,8 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
         for (auto const& entry: entries)
             if (isVisible(entry, Audience::Public))
                 add(name, entry, session, entry.kind == NameKind::Module ? name : std::string {}, own);
-    tidy(released);
-    return released;
+    tidy();
+    return releaseUnused();
 }
 
 /// Adds the modules that a part imports.
@@ -548,6 +622,8 @@ void PromptScope::add(std::string const& name,
                       std::string modulePath,
                       Arrival arrival)
 {
+    if (!didNotRun(origin->name))
+        _undefined.erase(name);
     auto exports = exportsOf(entry);
     for (auto const& definition: exports)
         ++_named[definition];
@@ -563,7 +639,7 @@ void PromptScope::add(std::string const& name,
 }
 
 /// Forgets what new meanings hide for good, and shows them.
-void PromptScope::tidy(std::vector<ReleasedDefinition>& released)
+void PromptScope::tidy()
 {
     for (auto const& name: std::exchange(_changed, {}))
     {
@@ -572,7 +648,7 @@ void PromptScope::tidy(std::vector<ReleasedDefinition>& released)
         for (auto const& [index, meaning]: std::views::enumerate(meanings))
         {
             if (isHidden(meanings, static_cast<std::size_t>(index)))
-                drop(meaning, released);
+                drop(meaning);
             else
                 kept.push_back(meaning);
         }
@@ -581,21 +657,27 @@ void PromptScope::tidy(std::vector<ReleasedDefinition>& released)
     }
 }
 
+void PromptScope::noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer)
+{
+    for (auto const& name: names)
+        _undefined.insert_or_assign(name, Undefined { .reason = reason, .layer = layer });
+}
+
 std::vector<ReleasedDefinition> PromptScope::close(Layer layer)
 {
-    auto released = std::vector<ReleasedDefinition> {};
     for (auto& [name, meanings]: _meanings)
     {
         auto const isOfLayer = [&](Meaning const& meaning) {
             return meaning.layer == layer;
         };
         for (auto const& meaning: meanings | std::views::filter(isOfLayer))
-            drop(meaning, released);
+            drop(meaning);
         if (std::erase_if(meanings, isOfLayer) > 0)
             show(name);
     }
+    std::erase_if(_undefined, [&](auto const& entry) { return entry.second.layer == layer; });
     std::erase_if(_meanings, [](auto const& entry) { return entry.second.empty(); });
-    return released;
+    return releaseUnused();
 }
 
 ModuleExports PromptScope::exportsFor(ResolvedFile const& file) const
@@ -735,8 +817,8 @@ NameEntry PromptScope::joinedModule(std::string const& name, std::span<Meaning c
     return entry;
 }
 
-/// Notes that a meaning of a name is gone. What has no other one is released.
-void PromptScope::drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released)
+/// Notes that a meaning of a name is gone. What has no other one can be released.
+void PromptScope::drop(Meaning const& meaning)
 {
     for (auto const& definition: meaning.exports)
     {
@@ -744,15 +826,49 @@ void PromptScope::drop(Meaning const& meaning, std::vector<ReleasedDefinition>& 
         if (--count->second > 0)
             continue;
         _named.erase(count);
-        release(definition, released);
+        dropDefinition(definition);
     }
 }
 
-/// Releases a definition that has no name any more, unless something holds on to it or it never ran.
-void PromptScope::release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const
+/// Notes that a definition has no name any more, unless it never ran.
+void PromptScope::dropDefinition(ReleasedDefinition definition)
 {
-    if (!_used.contains(definition) && !didNotRun(definition.session))
-        released.push_back(std::move(definition));
+    if (didNotRun(definition.session))
+        return;
+    _nameless.insert(std::move(definition));
+    _hasDropped = true;
+}
+
+/// Takes out the definitions without a name that nothing holds on to: no value, and no function that itself
+/// is still in use. Functions that only use each other can go.
+/// @return These definitions.
+std::vector<ReleasedDefinition> PromptScope::releaseUnused()
+{
+    // Without a name less, there is nothing new to release.
+    if (!std::exchange(_hasDropped, false))
+        return {};
+    auto unused = std::move(_nameless);
+    _nameless.clear();
+    auto pending = std::vector<ReleasedDefinition> {};
+    auto const keep = [&](ReleasedDefinition const& definition) {
+        if (auto node = unused.extract(definition))
+            pending.push_back(*_nameless.insert(std::move(node)).position);
+    };
+    for (auto const& definition: _used)
+        keep(definition);
+    for (auto const& [function, used]: _usedByFunction)
+        if (!unused.contains(function))
+            std::ranges::for_each(used, keep);
+    while (!pending.empty())
+    {
+        auto const function = std::move(pending.back());
+        pending.pop_back();
+        if (auto const used = _usedByFunction.find(function); used != _usedByFunction.end())
+            std::ranges::for_each(used->second, keep);
+    }
+    for (auto const& definition: unused)
+        _usedByFunction.erase(definition);
+    return unused | std::ranges::to<std::vector>();
 }
 
 } // namespace endo::frontend

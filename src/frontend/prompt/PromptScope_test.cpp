@@ -122,6 +122,21 @@ BindingId keptValue(TestTree& t, std::string name)
                                .definition = endo::typedtree::Value {} });
 }
 
+/// Adds a function of one number that outlives its command.
+BindingId keptFunction(TestTree& t, endo::typedtree::ExprId body)
+{
+    return t.tree.addBinding(
+        { .name = "f",
+          .type = t.fun({ t.i64 }, t.tree.expr(body).type),
+          .generics = {},
+          .outlivesCommand = true,
+          .definition = endo::typedtree::Function { .params = { TestTree::param(0, t.i64) },
+                                                    .body = body,
+                                                    .captures = {},
+                                                    .notChecked = {},
+                                                    .group = {} } });
+}
+
 /// @return The value `x` of the first session.
 endo::typedtree::ExprId importOfFirst(TestTree& t)
 {
@@ -438,9 +453,15 @@ TEST_CASE("PromptScope: what a tree holds on to", "[frontend][prompt][scope]")
 
     // What main only showed has run.
     CHECK(usesIn([](TestTree& t) { t.main({ importOfFirst(t) }); }).imports.empty());
-    CHECK(
-        usesIn([](TestTree& t) { t.function("f", { TestTree::param(0, t.i64) }, importOfFirst(t)); }).imports
-        == std::set { first });
+    // Only as long as the function is there.
+    auto const inFunction = usesIn([](TestTree& t) { keptFunction(t, importOfFirst(t)); });
+    CHECK(inFunction.imports.empty());
+    CHECK(inFunction.byFunction.at("f") == std::set { first });
+    // What a function gives can hold on to it for longer.
+    CHECK(usesIn([](TestTree& t) {
+              keptFunction(t, t.lambda({ TestTree::param(1, t.i64) }, importOfFirst(t)));
+          }).imports
+          == std::set { first });
     CHECK(usesIn([](TestTree& t) {
               t.main({ t.lambda({ TestTree::param(0, t.i64) }, importOfFirst(t)) });
           }).imports
@@ -464,9 +485,7 @@ TEST_CASE("PromptScope: what a tree holds on to", "[frontend][prompt][scope]")
           == std::set { first });
     // Values of modules are never released.
     CHECK(usesIn([](TestTree& t) {
-              t.function("f",
-                         { TestTree::param(0, t.i64) },
-                         t.call(ImportRef { .module = "Text", .name = "trim" }, t.i64));
+              keptFunction(t, t.call(ImportRef { .module = "Text", .name = "trim" }, t.i64));
           }).imports.empty());
 }
 
@@ -479,19 +498,19 @@ TEST_CASE("PromptScope: what a tree uses of itself", "[frontend][prompt][scope]"
     CHECK(usesIn([](TestTree& t) {
               auto const one = keptValue(t, "x");
               auto const two = keptValue(t, "x");
-              t.function("f", { TestTree::param(0, t.i64) }, t.topLevel(two, t.i64));
+              keptFunction(t, t.topLevel(two, t.i64));
               t.main({ t.init(one, t.integer()), t.init(two, t.topLevel(one, t.i64)) });
-          }).kept
-          == Kept { "x:2" });
+          }).byFunction.at("f")
+          == std::set { ReleasedDefinition { .session = "session:9", .name = "x:2" } });
     // An assignment in a function counts as well, and so does an arm.
     CHECK(usesIn([](TestTree& t) {
               auto const x = keptValue(t, "x");
               auto const assigned = t.add(AssignExpr { TopLevelRef { x } }, t.unit, { t.integer() });
               auto const match = t.matchOf(
                   t.integer(), { { .pattern = t.any(t.i64), .guard = {}, .body = assigned } }, t.unit);
-              t.function("f", { TestTree::param(0, t.i64) }, match);
-          }).kept
-          == Kept { "x" });
+              keptFunction(t, match);
+          }).byFunction.at("f")
+          == std::set { ReleasedDefinition { .session = "session:9", .name = "x" } });
     // A function that calls itself can go.
     CHECK(usesIn([](TestTree& t) {
               auto const f = t.tree.nextBindingId();

@@ -369,6 +369,12 @@ std::vector<typedtree::Tree> SessionModules::giveOut(Loaded loaded)
     return trees;
 }
 
+SessionModules::Module const* SessionModules::find(std::string_view name) const
+{
+    auto const kept = std::ranges::find(_kept | std::views::values, name, &Module::name);
+    return kept == std::ranges::end(_kept | std::views::values) ? nullptr : &*kept;
+}
+
 void SessionModules::forget(std::span<std::string const> modules)
 {
     for (auto const& name: modules)

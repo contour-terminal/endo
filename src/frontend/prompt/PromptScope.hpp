@@ -2,9 +2,12 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -13,6 +16,7 @@
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/NameLookup.hpp>
 #include <frontend/check/NameTable.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -36,12 +40,16 @@ struct VisibleName
 /// What a tree holds on to after it has run, so that it cannot be released.
 ///
 /// What only its `main` used does not count, since that has run. What counts are the uses in functions,
-/// lambdas, `lazy`, `seq` and closing functions, and the functions that `main` uses as values.
+/// lambdas, `lazy`, `seq` and closing functions, and the functions that are used as values.
 struct SessionUses
 {
-    std::set<ReleasedDefinition> imports; ///< What of other sessions it holds on to.
-    /// The exported names that another function or lambda of the tree refers to, or that are a `let use`.
+    /// What of other sessions it holds on to for good: a value can have it, and nobody knows where that is.
+    std::set<ReleasedDefinition> imports;
+    /// The same for its own exported names, and those that are a `let use`.
     std::set<std::string, std::less<>> kept;
+    /// What its functions use while they run, by their exported names. When a function is released, nothing
+    /// can call it any more, so it does not hold on to this either.
+    std::map<std::string, std::set<ReleasedDefinition>, std::less<>> byFunction {};
     /// Whether it has a command that can change the names in scope, or uses a function that has one.
     syntax::NameChange nameChange {};
 };
@@ -78,6 +86,17 @@ inline constexpr auto NotRunPrefix = std::string_view { "session:not-run-" };
     return module.starts_with(NotRunPrefix);
 }
 
+/// Why a name is not defined although a definition of it was typed.
+enum class UndefinedReason : uint8_t
+{
+    Mistake,     ///< The definition has a mistake.
+    LineMistake, ///< Something else in its line has one.
+    Failure,     ///< It ran and failed, or was stopped.
+};
+
+/// @return What an interface defines, also types, cases and modules.
+[[nodiscard]] std::vector<std::string> definedNamesOf(ModuleInterface const& interface);
+
 /// The names that a typed line sees.
 class PromptScope final: public syntax::WordScope
 {
@@ -86,6 +105,10 @@ class PromptScope final: public syntax::WordScope
     explicit PromptScope(Catalogue const& catalogue);
 
     [[nodiscard]] syntax::WordMeaning meaningOf(std::string_view name) const override;
+    [[nodiscard]] std::string commandOf(std::string_view name) const override;
+
+    /// A definition of the library is no other one: an alias that has failed must not become the program.
+    [[nodiscard]] std::string_view whyUndefined(std::string_view name) const override;
 
     /// @return The names in scope, sorted, without those of the library.
     [[nodiscard]] std::vector<VisibleName> names() const;
@@ -103,6 +126,13 @@ class PromptScope final: public syntax::WordScope
         SessionUses uses,
         Layer layer,
         BroughtNames const& brought = {});
+
+    /// Notes names that a line should have defined, but did not. As long as nothing else defines them, their
+    /// use is an error, and no program of such a name runs.
+    /// @param names The names.
+    /// @param reason Why they are not defined.
+    /// @param layer Where they would belong.
+    void noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer);
 
     /// Takes the names of a layer out of scope. What they hid is visible again.
     /// @param layer The layer.
@@ -173,12 +203,15 @@ class PromptScope final: public syntax::WordScope
              std::shared_ptr<ModuleInterface const> origin,
              std::string modulePath,
              Arrival arrival);
-    void tidy(std::vector<ReleasedDefinition>& released);
+    void tidy();
+    [[nodiscard]] std::expected<NameEntry, LookupResult> find(std::string_view name) const;
+    [[nodiscard]] ModuleValue const* valueOf(std::string_view name, NameEntry const& entry) const;
     void show(std::string const& name);
     [[nodiscard]] static NameEntry joinedModule(std::string const& name,
                                                 std::span<Meaning const* const> modules);
-    void drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released);
-    void release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const;
+    void drop(Meaning const& meaning);
+    void dropDefinition(ReleasedDefinition definition);
+    [[nodiscard]] std::vector<ReleasedDefinition> releaseUnused();
 
     Catalogue const& _catalogue;
     NameTable _library; ///< The names of the catalogue.
@@ -188,8 +221,22 @@ class PromptScope final: public syntax::WordScope
     std::set<std::string, std::less<>> _changed;      ///< The names with new meanings, up to the next tidy().
     std::size_t _lastOrder = 0;                       ///< The highest Meaning::order.
     std::map<ReleasedDefinition, std::size_t> _named; ///< How many meanings each value has.
-    /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
+    /// What values can hold on to. It never gets smaller: which of them are still there is not known.
     std::set<ReleasedDefinition> _used;
+    /// What each function uses that is not released.
+    std::map<ReleasedDefinition, std::set<ReleasedDefinition>> _usedByFunction;
+    /// The definitions without a name that something still uses.
+    std::set<ReleasedDefinition> _nameless;
+    bool _hasDropped = false; ///< Whether something was added to these since the last release.
+
+    /// A name that is not defined although a definition of it was typed.
+    struct Undefined
+    {
+        UndefinedReason reason {};
+        Layer layer {};
+    };
+
+    std::map<std::string, Undefined, std::less<>> _undefined;
     /// The sessions and modules that can change the names in scope.
     std::set<std::string, std::less<>> _nameChangers;
 };

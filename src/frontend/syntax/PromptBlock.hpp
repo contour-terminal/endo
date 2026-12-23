@@ -38,7 +38,8 @@ struct BlockWord
 ///         starts with a word such as `elif`. An empty last line ends it.
 [[nodiscard]] bool canGoOn(std::string_view source, LinePart const& last);
 
-/// Guesses whether a line belongs to a part with an error in its syntax.
+/// Guesses whether a line belongs to a part with an error in its syntax. In doubt it does: what was typed as
+/// a part of something must not run on its own.
 /// @param source The text up to the line.
 /// @param start Where the part starts.
 /// @param line The next line.

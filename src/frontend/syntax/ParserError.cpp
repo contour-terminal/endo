@@ -508,9 +508,23 @@ bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 /// @return A message about syntax that no shell of Endo has: at the prompt, it does not speak of files.
 std::string Parser::forDialect(std::string message) const
 {
-    constexpr auto InFiles = std::string_view { " in files" };
-    if (auto const place = message.find(InFiles); _dialect == Dialect::Prompt && place != std::string::npos)
-        message.erase(place, InFiles.size());
+    /// What a message about files says, and what it says in a typed line.
+    struct Wording
+    {
+        std::string_view inFile;
+        std::string_view atPrompt;
+    };
+
+    constexpr auto Wordings = std::to_array<Wording>({
+        { .inFile = "commands in files", .atPrompt = "commands here" },
+        { .inFile = " in files", .atPrompt = "" },
+        // A command that is not in a body or in parentheses can have it.
+        { .inFile = "is only available at the prompt", .atPrompt = "is not possible here" },
+    });
+    auto const* const wording =
+        findRowIf(Wordings, [&](Wording const& row) { return message.contains(row.inFile); });
+    if (_dialect == Dialect::Prompt && wording != nullptr)
+        message.replace(message.find(wording->inFile), wording->inFile.size(), wording->atPrompt);
     return message;
 }
 

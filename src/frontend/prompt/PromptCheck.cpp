@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -20,6 +21,7 @@
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
 namespace endo::frontend
@@ -114,6 +116,39 @@ namespace
                            exampleOfType(unknown.message));
     }
 
+    /// @param place The function in a pipeline whose value the next command cannot read.
+    /// @return How to pass the value of `cat f | (lines) | (length)` on; empty if no single function follows.
+    [[nodiscard]] std::string hintForPassedValue(TypedFile const& file,
+                                                 std::string_view source,
+                                                 SourceRange const& place)
+    {
+        auto const* const expr = expressionOf(file.resolved.file);
+        auto const* const command = expr == nullptr ? nullptr : std::get_if<syntax::CommandExpr>(&expr->node);
+        if (command == nullptr || command->stages.size() < 2)
+            return {};
+        auto const isInPlace = [&](syntax::Stage const& stage) {
+            auto const* const function = std::get_if<syntax::FunctionStage>(&stage);
+            return function != nullptr && function->function->range.line == place.line
+                   && function->function->range.column <= place.column
+                   && function->function->range.endColumn >= place.endColumn;
+        };
+        auto const& giver = command->stages[command->stages.size() - 2];
+        auto const* const taker = std::get_if<syntax::FunctionStage>(&command->stages.back());
+        if (taker == nullptr || !isInPlace(giver))
+            return {};
+        // Between the two functions stands `) | (`.
+        auto const front = textAt(source,
+                                  { .line = expr->range.line,
+                                    .column = expr->range.column,
+                                    .endLine = place.endLine,
+                                    .endColumn = place.endColumn });
+        auto const* const inner = std::get_if<syntax::Paren>(&taker->function->node);
+        auto const next = textAt(source, inner == nullptr ? taker->function->range : inner->inner->range);
+        if (front.empty() || next.empty())
+            return {};
+        return std::format("({}{}))? |> {}", front.starts_with('&') ? "" : "& ", front, next);
+    }
+
     /// Replaces hints for files by those that fit to a line.
     void sharpen(std::vector<Diagnostic>& diagnostics, TypedFile const& file, std::string_view source)
     {
@@ -122,11 +157,47 @@ namespace
             auto hint = std::string {};
             if (diagnostic.message == "expected bool, got unit")
                 hint = hintForCondition(file, source, diagnostic.range);
+            else if (diagnostic.message.starts_with("the next command reads str"))
+                hint = hintForPassedValue(file, source, diagnostic.range);
             else if (diagnostic.message.starts_with(UnknownTypeMessage))
                 hint = hintForType(file, diagnostic);
             if (!hint.empty())
                 diagnostic.hint = std::move(hint);
         }
+    }
+
+    /// Says of an unknown name that its definition failed.
+    void explainUndefined(std::vector<Diagnostic>& diagnostics,
+                          PromptScope const& scope,
+                          std::string_view source)
+    {
+        // An unknown name with arguments behind it is taken for a command.
+        constexpr auto Starts =
+            std::to_array<std::string_view>({ "unknown name '", "commands in files start with '&'" });
+        for (auto& diagnostic: diagnostics)
+        {
+            if (std::ranges::none_of(Starts,
+                                     [&](auto const start) { return diagnostic.message.starts_with(start); }))
+                continue;
+            auto const name = syntax::simpleName(textAt(source, diagnostic.range));
+            auto const why = scope.whyUndefined(name);
+            if (why.empty())
+                continue;
+            diagnostic = { .severity = diagnostic.severity,
+                           .message = syntax::undefinedMessage(name, why),
+                           .file = diagnostic.file,
+                           .range = diagnostic.range,
+                           .hint = "write it again" };
+        }
+    }
+
+    /// Says of a command without `&` in a body or in parentheses what is wrong there.
+    void rewordForLine(std::vector<Diagnostic>& diagnostics)
+    {
+        constexpr auto InFile = std::string_view { "commands in files start" };
+        for (auto& diagnostic: diagnostics)
+            if (diagnostic.message.starts_with(InFile))
+                diagnostic.message.replace(0, InFile.size(), "here, commands start");
     }
 
     /// Reports what a typed line cannot have, but a file can.
@@ -248,6 +319,18 @@ namespace
         for (auto const& lost: names.lost)
             diagnostics.error(lost.range, notThereMessage(lost.name));
     }
+
+    /// Adds the sessions that define types.
+    /// @param types The types.
+    /// @param known The sessions that can define them.
+    /// @param sessions Receives those that do.
+    void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
+    {
+        for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+            if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
+                if (auto const session = known.find(named->module); session != known.end())
+                    sessions.insert(*session);
+    }
 } // namespace
 
 CheckedPart checkPart(syntax::File file,
@@ -279,7 +362,10 @@ CheckedPart checkPart(syntax::File file,
     auto const shown = scope.shownTypes();
     auto known = needed;
     known.insert(shown.records.begin(), shown.records.end());
-    auto const typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
+    result.typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
+    auto const& typed = *result.typed;
+    result.imported = needed;
+    addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, known, diagnostics);
     checkRules(typed, catalogue, known, diagnostics, &part);
 
@@ -287,6 +373,9 @@ CheckedPart checkPart(syntax::File file,
         result.tree = lower(typed, catalogue, known, diagnostics, &part);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
     sharpen(result.diagnostics, typed, source);
+    explainUndefined(result.diagnostics, scope, source);
+    if (typed.resolved.file.name.empty())
+        rewordForLine(result.diagnostics);
     if (diagnostics.hasErrors())
         result.tree.reset();
     if (!result.tree)
@@ -295,11 +384,7 @@ CheckedPart checkPart(syntax::File file,
         return result;
     }
     // Of the records in scope, the interface holds only those that the part uses.
-    auto const& types = result.tree->types();
-    for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
-        if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
-            if (auto const session = known.find(named->module); session != known.end())
-                needed.insert(*session);
+    addSessionsOf(result.tree->types(), known, needed);
     result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed));
     result.uses = usesOf(*result.tree);
     result.uses.nameChange = std::max(part.nameChange, scope.nameChangeOf(*result.tree));

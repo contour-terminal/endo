@@ -144,6 +144,43 @@ TEST_CASE("PromptCheck: types of earlier lines", "[frontend][prompt][tree]")
     CHECK_THAT(prompt.run("p.y"), ContainsSubstring("Prompt.show"));
 }
 
+TEST_CASE("PromptCheck: a command that ends in a function shows the value", "[frontend][prompt][tree]")
+{
+    auto prompt = PromptRunner {};
+    prompt.define("type P = { t: str }");
+    for (auto const* const function: { "lines",
+                                       "fun s -> length (lines s)",
+                                       "fun s -> Some s",
+                                       "fun s -> None",
+                                       "fun s -> { t = s }",
+                                       "fun s -> s == \"a\"" })
+    {
+        CAPTURE(function);
+        CHECK_THAT(prompt.run(std::format("cat f | ({})", function)), ContainsSubstring("Prompt.show"));
+        CHECK_THAT(prompt.run(std::format("& cat f | ({})", function)), ContainsSubstring("Prompt.show"));
+    }
+    for (auto const* const function: { "trim", "fun s -> println s" })
+    {
+        CAPTURE(function);
+        CHECK_THAT(prompt.run(std::format("cat f | ({})", function)),
+                   ContainsSubstring("(tree ") && !ContainsSubstring("Prompt.show"));
+    }
+    // The command decides, unless its value is a truth value.
+    CHECK_THAT(prompt.run("cat f | (lines) && echo a"), ContainsSubstring("Prompt.show"));
+    CHECK_THAT(prompt.run("cat f | (fun s -> s == \"a\") && echo a"), !ContainsSubstring("Prompt.show"));
+
+    // Everywhere else nothing changes.
+    for (auto const* const line: { "if true then & cat f | (lines)", "let f () = & cat f | (lines)" })
+    {
+        CAPTURE(line);
+        CHECK_THAT(prompt.run(line), !ContainsSubstring("Prompt.show"));
+    }
+    CHECK_THAT(prompt.run("if true then & cat f | (lines)"), ContainsSubstring("which is not printed"));
+    CHECK_THAT(prompt.run("cat f | (fun s -> fun t -> t + s)"), ContainsSubstring("which is not printed"));
+    CHECK_THAT(prompt.run("cat f | (lines) | (length)"), ContainsSubstring("(& cat f | (lines))? |> length"));
+    CHECK_THAT(prompt.run("(& cat f | (lines))? |> length"), ContainsSubstring("Prompt.show"));
+}
+
 TEST_CASE("PromptCheck: bare values with an open type", "[frontend][prompt][tree]")
 {
     auto prompt = PromptRunner {};

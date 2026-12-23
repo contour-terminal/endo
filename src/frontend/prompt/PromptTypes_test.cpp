@@ -181,6 +181,56 @@ TEST_CASE("PromptTypes: a line that skips an import or open", "[frontend][prompt
     CHECK(test.run("false || open Text; first.number", { Failed }) == "1-6, 10-19, 21-33");
 }
 
+TEST_CASE("PromptTypes: a module whose import was refused", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    // `open Text` would open a file with the program of that name, and `Text.twice` would be a program.
+    auto const checkUndefined = [&](std::string const& why) {
+        for (auto const* const line: { "open Text", "Text.twice \"a\"", "Text.first |> println" })
+        {
+            CAPTURE(line);
+            checkError(test.run(line), why);
+        }
+    };
+    SECTION("it has a mistake")
+    {
+        test.files.addFile("/work/Text.endo", "let other: str = 1\n");
+        checkError(test.run("import Text"), "expected str, got i64");
+        checkUndefined("its definition had a mistake");
+        test.files.addFile("/work/Text.endo", TextModule);
+        CHECK(test.run("import Text; open Text") == "1-12, 14-23");
+    }
+    SECTION("its line has a mistake")
+    {
+        checkError(test.run("import Text; let x: str = 1"), "expected str, got i64");
+        checkUndefined("the line that defines it had a mistake");
+        checkError(test.run("let x: str = ; import Text"), "line: ");
+        checkUndefined("the line that defines it had a mistake");
+    }
+    SECTION("its tree could not run")
+    {
+        CHECK(test.run("import Text", { Lost }) == "1-12");
+        checkUndefined("its definition failed");
+    }
+}
+
+TEST_CASE("PromptTypes: the part around a place knows modules", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    auto const source = std::string { "import Text; Text.twice \"a\"" };
+    auto const found = test.frontEnd.examine(source, { .line = 1, .column = 20 }, "/work");
+    REQUIRE(found.has_value());
+    CHECK(found->diagnostics.empty());
+    REQUIRE(found->modules.modules.size() == 1);
+    CHECK(found->modules.modules.front().path == "/work/Text.endo");
+    CHECK(found->modules.modules.front().source == TextModule);
+    // Nothing is kept of it.
+    CHECK(test.frontEnd.scope().names().empty());
+    test.files.addFile("/work/Text.endo", "let other = 1\n");
+    CHECK(test.run("import Text; Text.other") == "1-12, 14-24");
+    CHECK(test.notices.size() == 1);
+}
+
 TEST_CASE("PromptTypes: where a line looks for a module", "[frontend][prompt][types]")
 {
     auto test = TextFrontEnd {};

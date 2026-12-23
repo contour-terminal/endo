@@ -8,6 +8,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -107,6 +108,10 @@ class SessionModules
     /// ones, since whoever runs them can know the old ones already.
     /// @param modules The names of the modules, all from one call of giveOut().
     void forget(std::span<std::string const> modules);
+
+    /// @param name The name of a module in the whole program.
+    /// @return The module, if it was given out; else null.
+    [[nodiscard]] Module const* find(std::string_view name) const;
 
     /// Takes over which notices a copy of this object has given, so that they are not given again.
     void noteShown(SessionModules const& copy) { _shown = copy._shown; }
