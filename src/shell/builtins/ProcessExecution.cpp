@@ -305,21 +305,34 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
     applyChildEnvironment(config);
     applyRedirects(config);
 
+    // Only the last program is waited for until it has started, and gets the terminal for the whole group
+    // before that: the first ones already run, and stop if they read from the terminal too early.
+    if (lastInChain)
+        config.foregroundTerminal = _tty.inputFd();
+    else
+        config.startCheck = StartCheck::Skip;
+
     auto const spawnResult = _processManager.spawn(config);
+    _currentPipelineBuilder.closePipeFdsInParent();
     if (!spawnResult.has_value())
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
-        context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
-        _currentPipelineBuilder.closePipeFdsInParent();
-        return;
+        // Those in front of it still have to be waited for.
+        if (!lastInChain || _currentProcessGroupPids.empty())
+        {
+            if (lastInChain)
+                _pipelineCommands.clear();
+            context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
+            return;
+        }
     }
-
-    core::platform::ProcessId const pid = spawnResult.value();
-    _leftPid = _rightPid;
-    _rightPid = pid;
-    _currentProcessGroupPids.push_back(pid);
-    _currentPipelineBuilder.closePipeFdsInParent();
+    else
+    {
+        _leftPid = _rightPid;
+        _rightPid = spawnResult.value();
+        _currentProcessGroupPids.push_back(spawnResult.value());
+    }
 
     // Track command string for job table display
     std::string cmdString;
@@ -417,6 +430,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         _pipelineInputLeft = false;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
+        if (!spawnResult.has_value())
+            _exitCode = EXIT_FAILURE;
     }
 
     context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));

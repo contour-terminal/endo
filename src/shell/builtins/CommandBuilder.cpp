@@ -143,6 +143,8 @@ void Shell::builtinCmdExec(CoreVM::Params& context)
     {
         error("Failed to run {}: {}", program, toString(fgResult.error()));
         _exitCode = EXIT_FAILURE;
+        if (!_cmdBuilderStack.empty())
+            _cmdBuilderStack.pop_back();
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         return;
     }
@@ -208,21 +210,36 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
 
     applyRedirects(config);
 
+    // Only the last program is waited for until it has started, and gets the terminal for the whole group
+    // before that: the first ones already run, and stop if they read from the terminal too early.
+    if (lastInChain)
+        config.foregroundTerminal = _tty.inputFd();
+    else
+        config.startCheck = StartCheck::Skip;
+
     auto const spawnResult = _processManager.spawn(config);
+    _currentPipelineBuilder.closePipeFdsInParent();
     if (!spawnResult.has_value())
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
-        context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
-        _currentPipelineBuilder.closePipeFdsInParent();
-        return;
+        // Those in front of it still have to be waited for.
+        if (!lastInChain || _currentProcessGroupPids.empty())
+        {
+            if (!_cmdBuilderStack.empty())
+                _cmdBuilderStack.pop_back();
+            if (lastInChain)
+                _pipelineCommands.clear();
+            context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
+            return;
+        }
     }
-
-    core::platform::ProcessId const pid = spawnResult.value();
-    _leftPid = _rightPid;
-    _rightPid = pid;
-    _currentProcessGroupPids.push_back(pid);
-    _currentPipelineBuilder.closePipeFdsInParent();
+    else
+    {
+        _leftPid = _rightPid;
+        _rightPid = spawnResult.value();
+        _currentProcessGroupPids.push_back(spawnResult.value());
+    }
 
     // Track command string for job table display
     std::string cmdString;
@@ -320,6 +337,8 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
         _pipelineInputLeft = false;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
+        if (!spawnResult.has_value())
+            _exitCode = EXIT_FAILURE;
     }
 
     if (!_cmdBuilderStack.empty())
@@ -378,6 +397,7 @@ std::expected<Shell::ForegroundResult, ShellError> Shell::runForeground(
 #if !defined(_WIN32)
     // Create new process group with child as leader
     config.processGroup = 0;
+    config.foregroundTerminal = _tty.inputFd();
 
     auto spawnResult = _processManager.spawn(config);
     if (!spawnResult)

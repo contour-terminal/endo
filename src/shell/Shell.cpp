@@ -1940,7 +1940,7 @@ void Shell::onSigchld()
         for (core::platform::ProcessId const pid: constJob->pids)
         {
             auto const waitResult = _processManager.wait(pid, WaitFlag::NoHang);
-            if (waitResult.has_value() && (waitResult->exitCode != 0 || !waitResult->stopped))
+            if (waitResult.has_value() && !waitResult->running)
                 jobTable.updateJobState(pid, *waitResult);
         }
     }
