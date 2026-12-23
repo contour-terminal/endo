@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <format>
+#include <string>
 #include <string_view>
 
 /// The syntax of the strict language.
@@ -59,6 +61,22 @@ class WordScope
     /// @param name A name, with its module if it has one, as in `Text.trim`.
     /// @return What it means; `WordMeaning {}` if nothing of this name is in scope.
     [[nodiscard]] virtual WordMeaning meaningOf(std::string_view name) const = 0;
+
+    /// @param name A name without dots.
+    /// @return Why nobody but the library has this name although a definition of it was typed, as in "its
+    ///         definition failed". Empty if there was none, or if the user has defined it otherwise.
+    [[nodiscard]] virtual std::string_view whyUndefined([[maybe_unused]] std::string_view name) const
+    {
+        return {};
+    }
 };
+
+/// @param name A name.
+/// @param why What WordScope::whyUndefined() says about it.
+/// @return The error for its use.
+[[nodiscard]] inline std::string undefinedMessage(std::string_view name, std::string_view why)
+{
+    return std::format("'{}' is not defined, since {}", name, why);
+}
 
 } // namespace endo::frontend::syntax

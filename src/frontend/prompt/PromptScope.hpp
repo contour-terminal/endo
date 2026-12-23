@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -61,6 +62,17 @@ inline constexpr auto NotRunPrefix = std::string_view { "session:not-run-" };
     return module.starts_with(NotRunPrefix);
 }
 
+/// Why a name is not defined although a definition of it was typed.
+enum class UndefinedReason : uint8_t
+{
+    Mistake,     ///< The definition has a mistake.
+    LineMistake, ///< Something else in its line has one.
+    Failure,     ///< It ran and failed, or was stopped.
+};
+
+/// @return What an interface defines, also types, cases and modules.
+[[nodiscard]] std::vector<std::string> definedNamesOf(ModuleInterface const& interface);
+
 /// The names that a typed line sees.
 class PromptScope final: public syntax::WordScope
 {
@@ -69,6 +81,9 @@ class PromptScope final: public syntax::WordScope
     explicit PromptScope(Catalogue const& catalogue);
 
     [[nodiscard]] syntax::WordMeaning meaningOf(std::string_view name) const override;
+
+    /// A definition of the library is no other one: an alias that has failed must not become the program.
+    [[nodiscard]] std::string_view whyUndefined(std::string_view name) const override;
 
     /// @return The names in scope, sorted, without those of the library.
     [[nodiscard]] std::vector<VisibleName> names() const;
@@ -84,6 +99,13 @@ class PromptScope final: public syntax::WordScope
         std::span<std::string const> counted,
         SessionUses uses,
         Layer layer);
+
+    /// Notes names that a line should have defined, but did not. As long as nothing else defines them, their
+    /// use is an error, and no program of such a name runs.
+    /// @param names The names.
+    /// @param reason Why they are not defined.
+    /// @param layer Where they would belong.
+    void noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer);
 
     /// Takes the names of a layer out of scope. What they hid is visible again.
     /// @param layer The layer.
@@ -142,6 +164,15 @@ class PromptScope final: public syntax::WordScope
     std::map<std::string, std::vector<Meaning>, std::less<>> _meanings;
     /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
     std::set<ReleasedDefinition> _used;
+
+    /// A name that is not defined although a definition of it was typed.
+    struct Undefined
+    {
+        UndefinedReason reason {};
+        Layer layer {};
+    };
+
+    std::map<std::string, Undefined, std::less<>> _undefined;
     std::set<std::string, std::less<>> _nameChangers; ///< The sessions that can change the names in scope.
 };
 

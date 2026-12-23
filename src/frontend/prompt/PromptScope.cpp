@@ -15,6 +15,7 @@
 #include <frontend/check/NameLookup.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptScope.hpp>
+#include <frontend/syntax/Table.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend
@@ -252,6 +253,11 @@ namespace
     // }}}
 } // namespace
 
+std::vector<std::string> definedNamesOf(ModuleInterface const& interface)
+{
+    return namesOf(interface, {})->all() | std::views::keys | std::ranges::to<std::vector>();
+}
+
 SessionUses usesOf(typedtree::Tree const& tree)
 {
     return UseCollector { tree }.run();
@@ -283,6 +289,28 @@ WordMeaning PromptScope::meaningOf(std::string_view name) const
              .origin = isLibrary ? WordOrigin::Library : WordOrigin::User,
              .exported =
                  entry.visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No };
+}
+
+std::string_view PromptScope::whyUndefined(std::string_view name) const
+{
+    /// What a message says.
+    struct ReasonText
+    {
+        UndefinedReason reason {};
+        std::string_view text;
+    };
+
+    static constexpr auto Texts = std::to_array<ReasonText>({
+        { .reason = UndefinedReason::Mistake, .text = "its definition had a mistake" },
+        { .reason = UndefinedReason::LineMistake, .text = "the line that defines it had a mistake" },
+        { .reason = UndefinedReason::Failure, .text = "its definition failed" },
+    });
+    auto const found = _undefined.find(name);
+    if (found == _undefined.end())
+        return {};
+    if (auto const meanings = _meanings.find(name); meanings != _meanings.end() && !meanings->second.empty())
+        return {};
+    return syntax::findRow(Texts, found->second.reason, &ReasonText::reason)->text;
 }
 
 /// @param entry A meaning of the library.
@@ -428,8 +456,16 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
         }
         meanings = std::move(kept);
         show(name);
+        if (!didNotRun(session->name))
+            _undefined.erase(name);
     }
     return released;
+}
+
+void PromptScope::noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer)
+{
+    for (auto const& name: names)
+        _undefined.insert_or_assign(name, Undefined { .reason = reason, .layer = layer });
 }
 
 std::vector<ReleasedDefinition> PromptScope::close(Layer layer)
@@ -445,6 +481,7 @@ std::vector<ReleasedDefinition> PromptScope::close(Layer layer)
         if (std::erase_if(meanings, isOfLayer) > 0)
             show(name);
     }
+    std::erase_if(_undefined, [&](auto const& entry) { return entry.second.layer == layer; });
     std::erase_if(_meanings, [](auto const& entry) { return entry.second.empty(); });
     return released;
 }

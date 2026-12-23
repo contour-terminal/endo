@@ -6,6 +6,7 @@
 #include <ranges>
 
 #include <frontend/syntax/PromptBlock.hpp>
+#include <frontend/syntax/PromptRest.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -95,10 +96,11 @@ bool canGoOn(std::string_view source, LinePart const& last)
 
 bool seemsToGoOn(std::string_view source, SourceRange const& start, std::string_view line)
 {
-    if (widthOfIndentation(line) > widthOfIndentation(lineAt(source, start.line))
-        || findBlockWord(line) != nullptr)
-        return true;
     auto const text = withoutBlanks(line);
+    if (widthOfIndentation(line) > widthOfIndentation(lineAt(source, start.line))
+        || findBlockWord(line) != nullptr || text.starts_with('|') || text.starts_with("&&")
+        || isOpenAtEnd(source))
+        return true;
     return source.contains('\n') && !text.empty() && Closers.contains(text.front());
 }
 
