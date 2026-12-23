@@ -29,6 +29,8 @@ add_library(endo-frontend STATIC
     check/NameReporter.cpp
     check/NameTable.hpp
     check/NameTable.cpp
+    check/NumberText.hpp
+    check/NumberText.cpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
     check/Resolver.hpp
@@ -36,6 +38,8 @@ add_library(endo-frontend STATIC
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
+    check/Unifier.hpp
+    check/Unifier.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -94,8 +98,10 @@ if(ENDO_TESTING)
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Modules_test.cpp
+        check/NumberText_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
+        check/Unifier_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp

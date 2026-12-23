@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+#include <frontend/check/NumberText.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    using typedtree::NumberClass;
+    using typedtree::Primitive;
+
+    /// How many bytes or milliseconds each unit has, in the order of syntax::Unit.
+    constexpr auto UnitFactors = std::to_array<uint64_t>(
+        { 1, 1ULL << 10U, 1ULL << 20U, 1ULL << 30U, 1ULL << 40U, 1, 1000, 60'000, 3'600'000 });
+    static_assert(UnitFactors.size() == syntax::UnitInfos.size());
+
+    /// How the digits of a number are to be read.
+    struct Radix
+    {
+        std::string_view prefix; ///< What stands in front of them, in lower case.
+        int base;                ///< The base.
+    };
+
+    constexpr auto Radices = std::to_array<Radix>({
+        { .prefix = "0x", .base = 16 },
+        { .prefix = "0o", .base = 8 },
+        { .prefix = "0b", .base = 2 },
+    });
+
+    /// A whole number, taken apart.
+    struct WholeNumber
+    {
+        bool isNegative = false;           ///< Whether there is a `-` in front.
+        std::optional<uint64_t> magnitude; ///< The number without it; none if it is larger than that.
+    };
+
+    /// @return The base of a number without its sign, and how many characters show it.
+    [[nodiscard]] Radix radixOf(std::string_view digits)
+    {
+        for (auto const& radix: Radices)
+            if (digits.size() > 1 && digits.front() == '0'
+                && (digits[1] == radix.prefix[1] || digits[1] == radix.prefix[1] - 'a' + 'A'))
+                return radix;
+        return { .prefix = {}, .base = 10 };
+    }
+
+    [[nodiscard]] WholeNumber wholeNumber(std::string_view text)
+    {
+        auto result = WholeNumber { .isNegative = text.starts_with('-'), .magnitude = {} };
+        if (result.isNegative)
+            text.remove_prefix(1);
+        auto const radix = radixOf(text);
+        text.remove_prefix(radix.prefix.size());
+        auto value = uint64_t { 0 };
+        if (std::from_chars(text.data(), text.data() + text.size(), value, radix.base).ec == std::errc {})
+            result.magnitude = value;
+        return result;
+    }
+
+    /// @return The largest magnitude of a signed 64-bit number with this sign.
+    [[nodiscard]] uint64_t largestSigned(unsigned bits, bool isNegative)
+    {
+        auto const beyond = uint64_t { 1 } << (bits - 1);
+        return isNegative ? beyond : beyond - 1;
+    }
+} // namespace
+
+NumberForm formOf(std::string_view text)
+{
+    if (text.starts_with('-'))
+        text.remove_prefix(1);
+    return radixOf(text).prefix.empty() && text.find_first_of(".eE") != std::string_view::npos
+               ? NumberForm::Fraction
+               : NumberForm::Whole;
+}
+
+bool fits(std::string_view text, Primitive type)
+{
+    auto const& info = primitiveInfo(type);
+    if (info.numberClass == NumberClass::BigInt)
+        return true;
+    if (info.numberClass == NumberClass::Float)
+    {
+        auto const terminated = std::string { text };
+        return type == Primitive::F32 ? std::isfinite(std::strtof(terminated.c_str(), nullptr))
+                                      : std::isfinite(std::strtod(terminated.c_str(), nullptr));
+    }
+
+    auto const number = wholeNumber(text);
+    if (!number.magnitude)
+        return false;
+    if (info.numberClass == NumberClass::Signed)
+        return *number.magnitude <= largestSigned(info.bits, number.isNegative);
+    auto const largest = std::numeric_limits<uint64_t>::max()
+                         >> static_cast<unsigned>(std::numeric_limits<uint64_t>::digits - info.bits);
+    return *number.magnitude <= largest && (!number.isNegative || *number.magnitude == 0);
+}
+
+bool fits(std::string_view text, syntax::Unit unit)
+{
+    constexpr auto Bits = 64U;
+    auto const factor = UnitFactors.at(std::to_underlying(unit));
+    if (formOf(text) == NumberForm::Fraction)
+    {
+        auto const beyond = static_cast<double>(largestSigned(Bits, true));
+        return std::abs(std::strtod(std::string { text }.c_str(), nullptr)) * static_cast<double>(factor)
+               < beyond;
+    }
+    auto const number = wholeNumber(text);
+    return number.magnitude && *number.magnitude <= largestSigned(Bits, number.isNegative) / factor;
+}
+
+} // namespace endo::frontend

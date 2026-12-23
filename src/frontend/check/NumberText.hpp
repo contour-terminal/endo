@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+#include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Types.hpp>
+
+/// What the numbers in a program stand for.
+namespace endo::frontend
+{
+
+/// Whether a number is written with a fraction or an exponent.
+enum class NumberForm : uint8_t
+{
+    Whole,    ///< `42` or `0x2A`
+    Fraction, ///< `1.5` or `1e9`
+};
+
+/// @param text A number as in syntax::NumberLit.
+/// @return How it is written.
+[[nodiscard]] NumberForm formOf(std::string_view text);
+
+/// @param text A number as in syntax::NumberLit.
+/// @param type A number type.
+/// @return Whether the type has such a value. A fraction may be rounded, but a number too large for a
+///         floating point type does not fit.
+[[nodiscard]] bool fits(std::string_view text, typedtree::Primitive type);
+
+/// @param text A number as in syntax::NumberLit.
+/// @param unit The unit behind it.
+/// @return Whether a Size or TimeSpan can hold it, as a number of bytes or milliseconds of the type `i64`.
+[[nodiscard]] bool fits(std::string_view text, syntax::Unit unit);
+
+} // namespace endo::frontend
