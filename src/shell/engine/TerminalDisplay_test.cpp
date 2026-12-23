@@ -153,6 +153,13 @@ std::string outputOf(Output output, std::string_view lines, Run const& run)
     return terminal.output();
 }
 
+/// @return Whether the system calls the terminal of the tests one. On Windows, it is a pipe.
+bool isTestTerminalOne()
+{
+    auto const terminal = TestPTY {};
+    return core::platform::isTerminal(terminal.outputFd());
+}
+
 /// What today's shell shows after some lines that are entered together.
 std::string shownByShell(Output output, std::string const& lines)
 {
@@ -371,15 +378,18 @@ std::string underlinedIn(std::string_view line, std::uint32_t column, std::uint3
 
 TEST_CASE("engine.TerminalDisplay.look")
 {
+    auto const isTerminal = isTestTerminalOne();
     for (auto const& row: shownValues())
     {
         INFO(row.name);
         CHECK(shownByEngine(Output::File, row.tree) == row.plain);
-        CHECK(withoutCodes(shownByEngine(Output::Terminal, row.tree)) == row.framed);
+        CHECK(withoutCodes(shownByEngine(Output::Terminal, row.tree))
+              == (isTerminal ? row.framed : row.plain));
     }
     // Borders are dim, names of columns are bold.
-    CHECK(shownByEngine(Output::Terminal, shownValues().back().tree)
-              .contains("\033[2m│\033[0m \033[1mname\033[0m \033[2m│\033[0m"));
+    if (isTerminal)
+        CHECK(shownByEngine(Output::Terminal, shownValues().back().tree)
+                  .contains("\033[2m│\033[0m \033[1mname\033[0m \033[2m│\033[0m"));
 
     // In a terminal it is rendered, and goes to the standard output of the process.
     CHECK(shownByEngine(Output::File, treeShowingTitle()) == "# Title\n");
@@ -397,6 +407,8 @@ TEST_CASE("engine.TerminalDisplay.files")
     CHECK(plain.contains("\nfolder/ "));
     CHECK_FALSE(plain.contains('\033'));
 
+    if (!isTestTerminalOne())
+        return;
     auto const framed = shownByEngine(Output::Terminal, treeListing(listing.folder()));
     INFO(framed);
     CHECK(framed.contains("/file.txt\033\\"));
@@ -575,15 +587,12 @@ TEST_CASE("engine.TerminalDisplay.tableSteersNoTerminal")
                 .rows = { { .cells = { "x\033]0;evil\007", "a\nb" },
                             .file = TableFile {
                                 .path = "/x\033]0;evil\007", .target = "y\033[2J", .isSymlink = true } } } };
-    auto isTerminal = false;
     auto const write = [&](TTY& tty) {
-        isTerminal = core::platform::isTerminal(tty.outputFd());
         CHECK(writeTable(tty, tty.outputFd(), table, {}) == platform::WriteResult::Complete);
     };
     auto const onTerminal = outputOf(Output::Terminal, "", write);
     INFO(onTerminal);
-    // On Windows, the terminal of the tests is a pipe.
-    if (isTerminal)
+    if (isTestTerminalOne())
     {
         CHECK(onTerminal.contains("na\uFFFDme"));
         CHECK(onTerminal.contains("x\uFFFD]0;evil\uFFFD -> y\uFFFD[2J"));
