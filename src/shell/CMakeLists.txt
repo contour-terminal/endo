@@ -179,6 +179,10 @@ add_library(endo-shell STATIC
     FormatCommand.hpp
     FormatCommand.cpp
 
+    # Check of programs in the strict language
+    CheckCommand.hpp
+    CheckCommand.cpp
+
     # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
     CompileCommand.hpp
     CompileCommand.cpp
@@ -233,6 +237,7 @@ else()
 endif()
 
 target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
+target_link_libraries(endo-shell PRIVATE endo-frontend)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
     target_link_libraries(endo-shell PUBLIC CoreVM-wasm)
@@ -294,6 +299,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-shell
         test_main.cpp
         Shell_test.cpp
+        CheckCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp

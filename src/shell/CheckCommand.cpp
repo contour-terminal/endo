@@ -1,0 +1,1074 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "CheckCommand.hpp"
+#include <shell/output/FileTypeStyle.hpp>
+
+#include <core/tui/Theme.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdlib>
+#include <expected>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <ostream>
+#include <ranges>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/Utf8.hpp>
+#include <frontend/check/Checker.hpp>
+#include <frontend/check/FileKind.hpp>
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Modules.hpp>
+#include <frontend/check/NotChecked.hpp>
+#include <frontend/check/NotLowered.hpp>
+#include <frontend/syntax/Parser.hpp>
+#include <nlohmann/json.hpp>
+#include <typedtree/Text.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace endo::check
+{
+
+using core::platform::FileSystem;
+using frontend::CheckResult;
+using frontend::Diagnostic;
+using frontend::NotChecked;
+using frontend::Severity;
+using frontend::SourceRange;
+
+namespace
+{
+    /// The exit status for wrong usage, files that cannot be read and output that cannot be written.
+    constexpr auto ExitUsage = 2;
+
+    // {{{ Arguments
+
+    /// What the command prints.
+    enum class Output : uint8_t
+    {
+        Summary, ///< Errors and a summary.
+        Json,    ///< One JSON object.
+        Tree,    ///< The typed tree of one file.
+    };
+
+    /// Whether the user asks for the help instead.
+    enum class Help : uint8_t
+    {
+        No,
+        Yes,
+    };
+
+    /// The arguments.
+    struct CheckOptions
+    {
+        std::vector<std::filesystem::path> paths;       ///< The files and folders.
+        std::vector<std::filesystem::path> modulePaths; ///< The folders of `--module-path`.
+        std::set<Output> outputs;                       ///< What was asked for, instead of the summary.
+        Help help {};                                   ///< Whether the help was asked for.
+
+        /// @return What to print.
+        [[nodiscard]] Output output() const { return outputs.empty() ? Output::Summary : *outputs.begin(); }
+    };
+
+    /// An option of the command.
+    struct OptionDef
+    {
+        std::string_view name;      ///< Its name.
+        std::string_view shortName; ///< Another name; empty if it has none.
+        std::string_view value;     ///< What its value is called in the help; empty if it takes none.
+        std::string_view help;      ///< What it does.
+        void (*apply)(CheckOptions& options, std::string_view value); ///< Notes that it was given.
+    };
+
+    constexpr auto OptionDefs = std::to_array<OptionDef>({
+        { .name = "--module-path",
+          .shortName = {},
+          .value = "DIR",
+          .help = "Look for modules in DIR too; can be given several times",
+          .apply = [](CheckOptions& options,
+                      std::string_view value) { options.modulePaths.emplace_back(value); } },
+        { .name = "--json",
+          .shortName = {},
+          .value = {},
+          .help = "Print one JSON object with all results instead of text",
+          .apply = [](CheckOptions& options, std::string_view) { options.outputs.insert(Output::Json); } },
+        { .name = "--tree",
+          .shortName = {},
+          .value = {},
+          .help = "Print the typed tree of the file, of which there must be exactly one",
+          .apply = [](CheckOptions& options, std::string_view) { options.outputs.insert(Output::Tree); } },
+        { .name = "--help",
+          .shortName = "-h",
+          .value = {},
+          .help = "Show this help message",
+          .apply = [](CheckOptions& options, std::string_view) { options.help = Help::Yes; } },
+    });
+
+    /// @param args The arguments behind `endo check`.
+    /// @return What they ask for, or what is wrong with one of them.
+    [[nodiscard]] std::expected<CheckOptions, std::string> parseOptions(std::span<char const* const> args)
+    {
+        auto options = CheckOptions {};
+        auto const defs = std::span { OptionDefs };
+        while (!args.empty())
+        {
+            auto const argument = std::string_view { args.front() };
+            args = args.subspan(1);
+            if (!argument.starts_with('-'))
+            {
+                options.paths.emplace_back(argument);
+                continue;
+            }
+
+            auto const equals = argument.find('=');
+            auto const name = argument.substr(0, equals);
+            auto const hasValue = equals != std::string_view::npos;
+            auto const def = std::ranges::find_if(
+                defs, [&](OptionDef const& each) { return each.name == name || each.shortName == name; });
+            if (name.empty() || def == defs.end() || (hasValue && def->value.empty()))
+                return std::unexpected(std::format("unknown option '{}'", argument));
+
+            auto value = hasValue ? argument.substr(equals + 1) : std::string_view {};
+            if (!def->value.empty() && !hasValue && !args.empty())
+            {
+                value = args.front();
+                args = args.subspan(1);
+            }
+            if (!def->value.empty() && value.empty())
+                return std::unexpected(std::format("'{}' needs a value", def->name));
+            if (value.starts_with("--"))
+                return std::unexpected(
+                    std::format("'{}' needs a value, but '{}' looks like an option", def->name, value));
+            def->apply(options, value);
+        }
+        return options;
+    }
+
+    /// @return The options, or what is wrong with them together.
+    [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(CheckOptions options,
+                                                                           FileSystem const& fs)
+    {
+        if (options.help == Help::Yes)
+            return options;
+        if (options.outputs.size() > 1)
+            return std::unexpected("'--json' and '--tree' exclude each other");
+        if (options.paths.empty())
+            return std::unexpected("no file or folder is given");
+        if (options.output() == Output::Tree
+            && (options.paths.size() != 1 || fs.isDirectory(options.paths.front())))
+            return std::unexpected("'--tree' needs exactly one file");
+        return options;
+    }
+
+    /// @return The text for `--help`.
+    [[nodiscard]] std::string helpText()
+    {
+        auto text = std::string {
+            "Usage: endo check [OPTIONS] FILE...\n"
+            "\n"
+            "Checks programs in the strict language without running them.\n"
+            "FILE can be a folder: then every .endo file in it and below is checked, except in hidden\n"
+            "folders and in those named build or node_modules.\n"
+            "\n"
+            "Options:\n"
+        };
+        for (auto const& def: OptionDefs)
+        {
+            auto const names = std::format("{}{}{}{}{}",
+                                           def.shortName,
+                                           def.shortName.empty() ? "" : ", ",
+                                           def.name,
+                                           def.value.empty() ? "" : "=",
+                                           def.value);
+            text += std::format("  {:<18} {}\n", names, def.help);
+        }
+        text += "\n"
+                "Modules are looked for next to the file that imports them, then in the folders of\n"
+                "--module-path, then in ~/.config/endo/modules.\n"
+                "\n"
+                "Exit status: 0 without errors; 1 with errors, also if an imported module cannot be read or\n"
+                "--tree finds no tree; 2 for wrong usage, for a FILE that cannot be read, or if the output\n"
+                "cannot be written.\n"
+                "\n"
+                "To run a script named check in the current folder, write: endo ./check\n";
+        return text;
+    }
+
+    // }}}
+    // {{{ Files
+
+    /// A file that was asked for.
+    struct InputFile
+    {
+        std::filesystem::path path; ///< Its path as the user gave it, or below the folder that was given.
+        std::string source;         ///< Its text.
+    };
+
+    /// Folders with files that other programs made. Hidden folders are left out too.
+    constexpr auto SkippedFolders = std::to_array<std::string_view>({ "build", "node_modules" });
+
+    /// @return Whether a folder that was found is searched.
+    [[nodiscard]] bool isSearched(std::filesystem::path const& folder)
+    {
+        auto const name = frontend::pathForMessage(folder.filename());
+        return !name.starts_with('.') && !std::ranges::contains(SkippedFolders, name);
+    }
+
+    /// @return An error about a whole file or folder.
+    [[nodiscard]] Diagnostic failure(std::string message, std::filesystem::path const& path)
+    {
+        return { .severity = Severity::Error,
+                 .message = std::move(message),
+                 .file = frontend::pathForMessage(path),
+                 .range = {},
+                 .hint = {} };
+    }
+
+    /// Searches a folder. Links to folders are not followed.
+    /// @return The files with Endo source in it and below, in order, or why there are none.
+    [[nodiscard]] std::expected<std::vector<std::filesystem::path>, Diagnostic> filesBelow(
+        FileSystem const& fs, std::filesystem::path const& root)
+    {
+        auto files = std::vector<std::filesystem::path> {};
+        auto folders = std::vector { root };
+        while (!folders.empty())
+        {
+            auto const folder = std::move(folders.back());
+            folders.pop_back();
+            auto const entries = fs.listDirectory(folder);
+            if (!entries)
+                return std::unexpected(failure("cannot read this folder", folder));
+            for (auto const& entry: *entries)
+            {
+                auto path = folder / entry.path.filename();
+                if (fs.isDirectory(path))
+                {
+                    if (!entry.isSymlink && isSearched(path))
+                        folders.push_back(std::move(path));
+                }
+                else if (path.extension() == frontend::EndoExtension && fs.isRegularFile(path))
+                {
+                    files.push_back(std::move(path));
+                }
+            }
+        }
+        if (files.empty())
+            return std::unexpected(failure("there is no .endo file in this folder", root));
+        std::ranges::sort(files);
+        return files;
+    }
+
+    /// Reads the files.
+    /// @param paths The files and folders that were asked for.
+    /// @return The files, or an error for each path that is of no use.
+    [[nodiscard]] std::expected<std::vector<InputFile>, std::vector<Diagnostic>> readFiles(
+        FileSystem const& fs, std::span<std::filesystem::path const> paths)
+    {
+        auto inputs = std::vector<InputFile> {};
+        auto failures = std::vector<Diagnostic> {};
+        for (auto const& path: paths)
+        {
+            auto files = fs.isDirectory(path) ? filesBelow(fs, path) : std::vector { path };
+            if (!files)
+            {
+                failures.push_back(std::move(files.error()));
+                continue;
+            }
+            for (auto& file: *files)
+            {
+                auto source = fs.readFile(file);
+                if (source)
+                    inputs.push_back({ .path = std::move(file), .source = std::move(*source) });
+                else
+                    failures.push_back(failure("cannot read this file", file));
+            }
+        }
+        if (!failures.empty())
+            return std::unexpected(std::move(failures));
+        return inputs;
+    }
+
+    // }}}
+    // {{{ Results
+
+    /// Why a file was checked.
+    enum class Origin : uint8_t
+    {
+        Asked,    ///< The user asked for it.
+        Imported, ///< Only since another file imports it.
+    };
+
+    /// Whether a list for a file has all that there is.
+    enum class Extent : uint8_t
+    {
+        All,  ///< Yes: if it is empty, there is nothing.
+        Part, ///< No, there can be more.
+    };
+
+    /// All that came out for one file, over all programs that it belongs to.
+    struct Report
+    {
+        Origin origin {}; ///< Why it was checked.
+        /// The result. Its name is the one that the user gave, and its lists are those of all programs.
+        CheckResult result;
+        Extent proofs {};  ///< For duties(). They are in the tree, and not every file has one.
+        Extent support {}; ///< For what is not supported yet, which is found only after all errors are gone.
+        Extent text {};    ///< For the clauses and manual resources, which need text that can be parsed.
+        Extent imports {}; ///< Whether all modules that it imports were checked.
+
+        /// @return How many diagnostics have the severity.
+        [[nodiscard]] std::size_t count(Severity severity) const
+        {
+            return static_cast<std::size_t>(
+                std::ranges::count(result.diagnostics, severity, &Diagnostic::severity));
+        }
+
+        /// @return The places that need a proof; none if the file has no tree.
+        [[nodiscard]] std::span<typedtree::Mark const> duties() const
+        {
+            return result.tree ? result.tree->marks() : std::span<typedtree::Mark const> {};
+        }
+    };
+
+    /// @return Whether the entry is about something that has no typed tree yet, so that it cannot run.
+    [[nodiscard]] bool isNotSupported(NotChecked const& entry)
+    {
+        return entry.what.starts_with(frontend::NotLoweredPrefix);
+    }
+
+    /// @param entry One for which isNotSupported() is true.
+    /// @return What is not supported, as `commands`.
+    [[nodiscard]] std::string_view kindOf(NotChecked const& entry)
+    {
+        return std::string_view { entry.what }.substr(frontend::NotLoweredPrefix.size());
+    }
+
+    /// The results for one file, one for each program that it belongs to.
+    struct FileResults
+    {
+        /// A result.
+        struct Entry
+        {
+            typedtree::FileKind
+                kind {};        ///< As what it was checked; a link can have another name than the file.
+            Origin origin {};   ///< Whether it was checked for itself.
+            CheckResult result; ///< What came out.
+        };
+
+        Origin origin {};           ///< Why it was checked.
+        std::string name;           ///< The first name that the user gave, or its whole path.
+        std::vector<Entry> entries; ///< The results, in the order in which they came.
+    };
+
+    /// @return Whether the whole text can be parsed.
+    [[nodiscard]] bool canBeParsed(CheckResult const& result)
+    {
+        auto rest = std::string_view { result.source };
+        while (!rest.empty())
+        {
+            auto const character = frontend::firstCharacterOf(rest);
+            if (character.value == frontend::ReplacementCharacter && character.length == 1)
+                return false;
+            rest.remove_prefix(character.length);
+        }
+        auto diagnostics = frontend::Diagnostics { result.file };
+        std::ignore = frontend::syntax::parse(result.source, result.file, diagnostics);
+        return !diagnostics.hasErrors();
+    }
+
+    /// Adds the diagnostics of a further result for the same file, except those that were reported before.
+    class DiagnosticMerger
+    {
+      public:
+        /// @param report Receives the diagnostics; must outlive this object.
+        explicit DiagnosticMerger(std::vector<Diagnostic>& report): _report { report } {}
+
+        /// @param kind As what the file was checked.
+        /// @param diagnostics What was found.
+        void add(typedtree::FileKind kind, std::vector<Diagnostic> diagnostics)
+        {
+            auto const places = _places;
+            auto const messages = _messages;
+            auto isNews = false;
+            for (auto& diagnostic: diagnostics)
+            {
+                // A note belongs to what stands in front of it.
+                if (diagnostic.severity != Severity::Note)
+                {
+                    auto place = Place { kind, diagnostic.severity, diagnostic.range };
+                    auto message = Message { diagnostic.severity, diagnostic.range, diagnostic.message };
+                    isNews = !places.contains(place) && !messages.contains(message);
+                    _places.insert(place);
+                    _messages.insert(std::move(message));
+                }
+                if (isNews)
+                    _report.push_back(std::move(diagnostic));
+            }
+        }
+
+      private:
+        /// For the same kind of file the place decides: names of types in a message differ between programs.
+        using Place = std::tuple<typedtree::FileKind, Severity, SourceRange>;
+        /// For different kinds the messages at one place can be about different things.
+        using Message = std::tuple<Severity, SourceRange, std::string>;
+
+        std::vector<Diagnostic>& _report;
+        std::set<Place> _places;
+        std::set<Message> _messages;
+    };
+
+    /// Orders diagnostics by their places. The checker reports them step by step: names before types.
+    void sortByPlace(std::vector<Diagnostic>& diagnostics)
+    {
+        auto placed = std::vector<std::pair<SourceRange, Diagnostic>> {};
+        for (auto& diagnostic: diagnostics)
+        {
+            // A note stays behind what it belongs to.
+            auto const isNote = diagnostic.severity == Severity::Note && !placed.empty();
+            auto const place = isNote ? placed.back().first : diagnostic.range;
+            placed.emplace_back(place, std::move(diagnostic));
+        }
+        std::ranges::stable_sort(placed, {}, &std::pair<SourceRange, Diagnostic>::first);
+        diagnostics.clear();
+        for (auto& [_, diagnostic]: placed)
+            diagnostics.push_back(std::move(diagnostic));
+    }
+
+    /// Puts the results for a file together. The order in which they came does not matter for the lists.
+    [[nodiscard]] Report reportOf(FileResults file)
+    {
+        // What was checked for itself comes first among those of its kind: that is the whole result.
+        std::ranges::stable_sort(file.entries, {}, [](FileResults::Entry const& entry) {
+            return std::pair { entry.kind, entry.origin };
+        });
+
+        auto report = Report { .origin = file.origin, .result = {} };
+        auto& whole = report.result;
+        whole.file = std::move(file.name);
+        auto diagnostics = DiagnosticMerger { whole.diagnostics };
+        for (auto& [kind, origin, result]: file.entries)
+        {
+            if (!result.tree)
+                report.proofs = Extent::Part;
+            if (!result.tree && std::ranges::none_of(result.notChecked, isNotSupported))
+                report.support = Extent::Part;
+            if (!whole.tree || (result.tree && result.tree->marks().size() > whole.tree->marks().size()))
+                whole.tree = std::move(result.tree);
+            for (auto& entry: result.notChecked)
+                if (!std::ranges::contains(whole.notChecked, entry))
+                    whole.notChecked.push_back(std::move(entry));
+            for (auto const& range: result.manualResources)
+                if (!std::ranges::contains(whole.manualResources, range))
+                    whole.manualResources.push_back(range);
+            diagnostics.add(kind, std::move(result.diagnostics));
+            whole.source = std::move(result.source);
+        }
+        for (auto& diagnostic: whole.diagnostics)
+            diagnostic.file = whole.file;
+        sortByPlace(whole.diagnostics);
+        std::ranges::stable_sort(whole.notChecked, {}, &NotChecked::range);
+        std::ranges::sort(whole.manualResources);
+        if (report.count(Severity::Error) > 0 && !canBeParsed(whole))
+            report.text = Extent::Part;
+        return report;
+    }
+
+    /// Notes which modules a check asks for, so that those without a result are known.
+    class RecordingModuleSource final: public frontend::ModuleSource
+    {
+      public:
+        /// @param source Finds the modules; must outlive this object.
+        explicit RecordingModuleSource(frontend::ModuleSource& source): _source { source } {}
+
+        [[nodiscard]] std::expected<frontend::LoadedModule, frontend::ImportError> load(
+            std::string_view moduleName, std::filesystem::path const& importer) override
+        {
+            auto loaded = _source.load(moduleName, importer);
+            auto const path = loaded ? std::optional { loaded->path } : std::nullopt;
+            _imports.emplace(canonical(importer), path);
+            return loaded;
+        }
+
+        [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override
+        {
+            return _source.canonical(path);
+        }
+
+        /// @param isChecked Tells of the canonical path of a module whether there is a result for it.
+        /// @return The files that import a module without one: it is missing, cannot be read, or its name is
+        ///         taken by another one.
+        template <typename Predicate>
+        [[nodiscard]] std::set<std::filesystem::path> incompleteImporters(Predicate const& isChecked) const
+        {
+            auto importers = std::set<std::filesystem::path> {};
+            for (auto const& [importer, module]: _imports)
+                if (!module || !isChecked(*module))
+                    importers.insert(importer);
+            return importers;
+        }
+
+      private:
+        frontend::ModuleSource& _source;
+        /// Each file with a module that it imports; that is nothing if it could not be loaded.
+        std::set<std::pair<std::filesystem::path, std::optional<std::filesystem::path>>> _imports;
+    };
+
+    /// Checks the files and the modules that they need.
+    /// @return A report on each file that was asked for, in their order, followed by those on other modules.
+    [[nodiscard]] std::vector<Report> checkFiles(frontend::ModuleSource& source,
+                                                 std::vector<InputFile> inputs)
+    {
+        auto modules = RecordingModuleSource { source };
+
+        // A module has its canonical path as name. The user can have asked for it too, by another path.
+        auto const keyOf = [&](InputFile const& input) {
+            return frontend::pathForMessage(modules.canonical(input.path));
+        };
+        auto files = std::vector<FileResults> {};
+        auto places = std::map<std::string, std::size_t> {};
+        auto const fileFor = [&](std::string const& key, Origin origin, std::string name) -> FileResults& {
+            auto const [place, isNew] = places.try_emplace(key, files.size());
+            if (isNew)
+                files.push_back({ .origin = origin, .name = std::move(name), .entries = {} });
+            return files.at(place->second);
+        };
+        for (auto const& input: inputs)
+            fileFor(keyOf(input), Origin::Asked, frontend::pathForMessage(input.path));
+
+        auto checker = frontend::Checker { frontend::builtInLibrary().catalogue, modules };
+        for (auto& input: inputs)
+        {
+            for (auto& result: checker.check(std::move(input.source), input.path))
+            {
+                auto const isInput = result.module.empty();
+                auto const key = isInput ? keyOf(input) : result.file;
+                auto& file = fileFor(key, Origin::Imported, key);
+                file.entries.push_back(
+                    { .kind = isInput ? frontend::fileKindOf(input.path) : typedtree::FileKind::Module,
+                      .origin = isInput ? Origin::Asked : Origin::Imported,
+                      .result = std::move(result) });
+            }
+        }
+        auto const isChecked = [&](std::filesystem::path const& module) {
+            return places.contains(frontend::pathForMessage(module));
+        };
+        auto reports =
+            files | std::views::as_rvalue | std::views::transform(reportOf) | std::ranges::to<std::vector>();
+        for (auto const& importer: modules.incompleteImporters(isChecked))
+            reports.at(places.at(frontend::pathForMessage(importer))).imports = Extent::Part;
+        return reports;
+    }
+
+    // }}}
+    // {{{ Text
+
+    /// How much of a line gets a style.
+    enum class Styled : uint8_t
+    {
+        Start, ///< Only what it starts with.
+        Line,  ///< All of it.
+    };
+
+    /// How a line of formatDiagnostic() behind the first one is colored.
+    struct LineStyle
+    {
+        std::string_view start; ///< What the line starts with.
+        core::tui::Style style; ///< The style.
+        Styled styled {};       ///< What gets it.
+    };
+
+    /// @return The style of the word that opens a diagnostic.
+    [[nodiscard]] core::tui::Style styleOf(Severity severity, core::tui::ColorPalette const& colors)
+    {
+        switch (severity)
+        {
+            case Severity::Error: return { .fg = colors.error, .bold = true };
+            case Severity::Warning: return { .fg = colors.warning, .bold = true };
+            case Severity::Note: return { .fg = colors.info, .bold = true };
+        }
+        return {};
+    }
+
+    /// @param text What formatDiagnostic() returns.
+    /// @return The same with colors.
+    [[nodiscard]] std::string colored(std::string_view text, Severity severity)
+    {
+        auto const theme = core::tui::darkTheme();
+        auto const muted = core::tui::Style { .fg = theme.colors.textMuted };
+        auto const main = styleOf(severity, theme.colors);
+        auto const lineStyles = std::to_array<LineStyle>({
+            { .start = "  --> ", .style = muted, .styled = Styled::Start },
+            { .start = "  | ", .style = muted, .styled = Styled::Start },
+            { .start = "  fix:",
+              .style = { .fg = theme.colors.info, .bold = true },
+              .styled = Styled::Start },
+            { .start = "    ", .style = main, .styled = Styled::Line },
+        });
+        auto const styles = std::span { lineStyles };
+
+        auto result = std::string {};
+        auto const add = [&](std::string_view line, std::size_t length, core::tui::Style const& style) {
+            result += std::format(
+                "{}{}\033[m{}\n", sgrSequence(style), line.substr(0, length), line.substr(length));
+        };
+
+        // The first line opens with the severity and a colon.
+        auto const firstEnd = text.find('\n');
+        add(text.substr(0, firstEnd), text.find(':'), main);
+        text.remove_prefix(firstEnd + 1);
+        while (!text.empty())
+        {
+            auto const end = text.find('\n');
+            auto const line = text.substr(0, end);
+            text.remove_prefix(end + 1);
+            auto const found = std::ranges::find_if(
+                styles, [&](LineStyle const& each) { return line.starts_with(each.start); });
+            if (found != styles.end())
+                add(line, found->styled == Styled::Line ? line.size() : found->start.size(), found->style);
+            else
+                result += std::format("{}\n", line);
+        }
+        return result;
+    }
+
+    /// Prints a diagnostic.
+    /// @param source The text of its file.
+    void print(std::ostream& err, Diagnostic const& diagnostic, std::string_view source, ErrorStyle style)
+    {
+        auto const text = frontend::formatDiagnostic(diagnostic, source);
+        err << (style == ErrorStyle::Colored ? colored(text, diagnostic.severity) : text);
+    }
+
+    /// Prints what was found in the files.
+    void printDiagnostics(std::ostream& err, std::span<Report const> reports, ErrorStyle style)
+    {
+        for (auto const& report: reports)
+            for (auto const& diagnostic: report.result.diagnostics)
+                print(err, diagnostic, report.result.source, style);
+    }
+
+    /// @return The number with the word for one or several.
+    [[nodiscard]] std::string counted(std::size_t count, std::string_view one, std::string_view several)
+    {
+        return std::format("{}{}", count, count == 1 ? one : several);
+    }
+
+    /// Words for one and for several.
+    struct Words
+    {
+        std::string_view one;     ///< What stands behind the number 1.
+        std::string_view several; ///< What stands behind another number.
+
+        /// @return The number with its word.
+        [[nodiscard]] std::string with(std::size_t count) const { return counted(count, one, several); }
+    };
+
+    /// @return The sum of what `count` finds in the reports.
+    template <typename Count>
+    [[nodiscard]] std::size_t sumOf(std::span<Report const> reports, Count const& count)
+    {
+        auto sum = std::size_t { 0 };
+        for (auto const& report: reports)
+            sum += count(report);
+        return sum;
+    }
+
+    /// What the summary knows about something.
+    struct Known
+    {
+        std::string all;     ///< The text if that is all there is; empty if there is nothing.
+        std::string atLeast; ///< The text if there can be more.
+    };
+
+    /// @param words What stands behind the number.
+    /// @param count Counts in a report.
+    /// @return The sum over the reports.
+    template <typename Count>
+    [[nodiscard]] Known numberOf(std::span<Report const> reports, Words const& words, Count const& count)
+    {
+        auto const sum = sumOf(reports, count);
+        if (sum == 0)
+            return { .all = {}, .atLeast = "number unknown" };
+        return { .all = words.with(sum), .atLeast = "at least " + words.with(sum) };
+    }
+
+    /// @return What is not supported yet, by name: the checker reports only the first place of each kind in a
+    ///         file, so there is no number of places.
+    [[nodiscard]] Known kindsNotSupported(std::span<Report const> reports)
+    {
+        auto files = std::map<std::string_view, std::size_t> {};
+        for (auto const& report: reports)
+            for (auto const& entry: report.result.notChecked | std::views::filter(isNotSupported))
+                ++files[kindOf(entry)];
+        auto text = std::string {};
+        for (auto const& [kind, count]: files)
+            text += std::format("{}{}{}",
+                                text.empty() ? "" : ", ",
+                                kind,
+                                count == 1 ? "" : std::format(" ({} files)", count));
+        if (text.empty())
+            return { .all = {}, .atLeast = "unknown" };
+        // The checker does not look inside of what is not supported.
+        text += "; there may be more inside them";
+        return { .all = text, .atLeast = text };
+    }
+
+    /// @return Whether everything that needs the types is known, or missing for another reason than an error.
+    [[nodiscard]] bool areTypesKnown(Report const& report)
+    {
+        return report.support == Extent::All;
+    }
+
+    /// @return Whether everything that stands in the text is known, with that of the modules it imports.
+    [[nodiscard]] bool isTextKnown(Report const& report)
+    {
+        return report.text == Extent::All && report.imports == Extent::All;
+    }
+
+    /// Something that the summary has a line about. That is missing only if there is nothing to say.
+    struct SummaryLine
+    {
+        std::string_view label;                          ///< What the line starts with.
+        std::string_view name;                           ///< What is counted, for a line about several.
+        Known (*known)(std::span<Report const> reports); ///< What is known.
+        bool (*isKnown)(Report const& report);           ///< Whether no error of a file hides anything.
+        /// What stands behind a number of files that lack something without an error; empty if none does.
+        Words others;
+    };
+
+    constexpr auto SummaryLines = std::to_array<SummaryLine>({
+        { .label = "not verified",
+          .name = "places to prove",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(
+                      reports,
+                      { .one = " place still needs a proof", .several = " places still need a proof" },
+                      [](Report const& report) { return report.duties().size(); });
+              },
+          .isKnown = areTypesKnown,
+          .others = { .one = " file has no tree yet", .several = " files have no tree yet" } },
+        { .label = "not supported yet",
+          .name = "kinds not supported yet",
+          .known = kindsNotSupported,
+          .isKnown = areTypesKnown,
+          .others = {} },
+        { .label = "not checked yet",
+          .name = "clauses",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(
+                      reports, { .one = " clause", .several = " clauses" }, [](Report const& report) {
+                          return static_cast<std::size_t>(
+                              std::ranges::count_if(report.result.notChecked, std::not_fn(isNotSupported)));
+                      });
+              },
+          .isKnown = isTextKnown,
+          .others = {} },
+        { .label = "manual resources",
+          .name = "manual resources",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(
+                      reports, {}, [](Report const& report) { return report.result.manualResources.size(); });
+              },
+          .isKnown = isTextKnown,
+          .others = {} },
+    });
+
+    /// What can be said about a SummaryLine.
+    struct Finding
+    {
+        SummaryLine line;            ///< The line.
+        Known known;                 ///< What is known.
+        std::size_t withErrors = 0;  ///< How many files have an error, if errors hide something.
+        std::size_t withoutTree = 0; ///< How many files have no tree without an error, if that matters.
+
+        /// @return Whether nothing is known, and only since there are errors.
+        [[nodiscard]] bool isHiddenByErrors() const
+        {
+            return withErrors > 0 && withoutTree == 0 && known.all.empty();
+        }
+    };
+
+    /// @return What can be said about the line.
+    [[nodiscard]] Finding findingOf(SummaryLine const& line, std::span<Report const> reports)
+    {
+        auto finding = Finding { .line = line, .known = line.known(reports) };
+        for (auto const& report: reports)
+        {
+            // A file without an error can lack a tree since a module has one: that is the file to name.
+            if (!line.isKnown(report))
+                finding.withErrors += report.count(Severity::Error) > 0 ? 1 : 0;
+            else if (!line.others.one.empty() && report.proofs == Extent::Part)
+                ++finding.withoutTree;
+        }
+        return finding;
+    }
+
+    /// @return The line with its line feed; nothing if there is nothing to say.
+    [[nodiscard]] std::string textOf(Finding const& finding)
+    {
+        auto reasons = std::string {};
+        if (finding.withErrors > 0)
+            reasons += ", errors in " + counted(finding.withErrors, " file", " files");
+        if (finding.withoutTree > 0)
+            reasons += ", " + finding.line.others.with(finding.withoutTree);
+        auto const& text = reasons.empty() ? finding.known.all : finding.known.atLeast;
+        return text.empty() ? "" : std::format("{}: {}{}\n", finding.line.label, text, reasons);
+    }
+
+    /// Prints a line for each finding, and only one for those that are hidden by the same errors.
+    void printFindings(std::ostream& out, std::span<Finding const> findings)
+    {
+        auto hidden = std::map<std::size_t, std::vector<std::string_view>> {}; // by the number of files
+        for (auto const& finding: findings)
+            if (finding.isHiddenByErrors())
+                hidden[finding.withErrors].push_back(finding.line.name);
+
+        for (auto const& finding: findings)
+        {
+            auto const group = finding.isHiddenByErrors() ? hidden.find(finding.withErrors) : hidden.end();
+            if (group == hidden.end() || group->second.size() == 1)
+            {
+                out << textOf(finding);
+                continue;
+            }
+            // The first of them stands for all.
+            if (group->second.front() != finding.line.name)
+                continue;
+            auto names = std::string {};
+            for (auto const name: group->second)
+                names += std::format("{}{}", names.empty() ? "" : ", ", name);
+            out << std::format("not counted because of errors in {}: {}\n",
+                               counted(finding.withErrors, " file", " files"),
+                               names);
+        }
+    }
+
+    /// Prints the summary. Modules that were only imported count too, but not as files.
+    void printSummary(std::ostream& out, std::span<Report const> reports)
+    {
+        auto const files = std::ranges::count(reports, Origin::Asked, &Report::origin);
+        auto const errors = sumOf(reports, [](Report const& each) { return each.count(Severity::Error); });
+        auto const warnings =
+            sumOf(reports, [](Report const& each) { return each.count(Severity::Warning); });
+        out << std::format("{}: {}, {}{}\n",
+                           errors == 0 ? "ok" : "failed",
+                           counted(static_cast<std::size_t>(files), " file", " files"),
+                           errors == 0 ? "no errors" : counted(errors, " error", " errors"),
+                           warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"));
+        auto findings = std::vector<Finding> {};
+        for (auto const& line: SummaryLines)
+            findings.push_back(findingOf(line, reports));
+        printFindings(out, findings);
+    }
+
+    /// Prints the tree of the first file or, if it has no error either, why there is none.
+    void printTree(std::ostream& out, std::ostream& err, Report const& report, ErrorStyle style)
+    {
+        if (report.result.tree)
+        {
+            auto const text = typedtree::toText(*report.result.tree);
+            out << text << (text.ends_with('\n') ? "" : "\n");
+            return;
+        }
+        for (auto const& entry: report.result.notChecked | std::views::filter(isNotSupported))
+            print(err,
+                  { .severity = Severity::Error,
+                    .message = std::format("there is no tree, {}", entry.what),
+                    .file = report.result.file,
+                    .range = entry.range,
+                    .hint = {} },
+                  report.result.source,
+                  style);
+    }
+
+    // }}}
+    // {{{ JSON
+
+    /// @return The word for a severity.
+    [[nodiscard]] std::string_view nameOf(Severity severity)
+    {
+        switch (severity)
+        {
+            case Severity::Error: return "error";
+            case Severity::Warning: return "warning";
+            case Severity::Note: return "note";
+        }
+        return {};
+    }
+
+    /// @return An object with a place. Lines and columns start at 1, and the end column is one past the end.
+    [[nodiscard]] nlohmann::json jsonOf(SourceRange const& range)
+    {
+        return { { "line", range.line },
+                 { "column", range.column },
+                 { "endLine", range.endLine },
+                 { "endColumn", range.endColumn } };
+    }
+
+    /// @return An object with a place and a text.
+    [[nodiscard]] nlohmann::json jsonOf(SourceRange const& range, std::string_view key, std::string_view text)
+    {
+        auto object = jsonOf(range);
+        object[key] = text;
+        return object;
+    }
+
+    [[nodiscard]] nlohmann::json jsonOf(Diagnostic const& diagnostic)
+    {
+        auto object = jsonOf(diagnostic.range);
+        object["severity"] = nameOf(diagnostic.severity);
+        object["message"] = diagnostic.message;
+        object["hint"] = diagnostic.hint;
+        object["file"] = diagnostic.file;
+        return object;
+    }
+
+    /// @return An object with all about a file. A list whose `…Known` is false can lack entries.
+    [[nodiscard]] nlohmann::json jsonOf(Report const& report)
+    {
+        auto diagnostics = nlohmann::json::array();
+        for (auto const& diagnostic: report.result.diagnostics)
+            diagnostics.push_back(jsonOf(diagnostic));
+
+        auto kindsNotSupported = nlohmann::json::array();
+        auto notChecked = nlohmann::json::array();
+        for (auto const& entry: report.result.notChecked)
+        {
+            if (isNotSupported(entry))
+                kindsNotSupported.push_back(
+                    { { "kind", kindOf(entry) }, { "firstPlace", jsonOf(entry.range) } });
+            else
+                notChecked.push_back(jsonOf(entry.range, "what", entry.what));
+        }
+
+        auto manual = nlohmann::json::array();
+        for (auto const& range: report.result.manualResources)
+            manual.push_back(jsonOf(range));
+
+        auto duties = nlohmann::json::array();
+        for (auto const& mark: report.duties())
+            duties.push_back(jsonOf(mark.range, "kind", typedtree::toString(mark.kind)));
+
+        return { { "file", report.result.file },
+                 { "diagnostics", std::move(diagnostics) },
+                 { "kindsNotSupported", std::move(kindsNotSupported) },
+                 { "notChecked", std::move(notChecked) },
+                 { "manual", std::move(manual) },
+                 { "duties", std::move(duties) },
+                 { "dutiesKnown", report.proofs == Extent::All },
+                 // Inside of something that is not supported, nobody looked for more.
+                 { "kindsNotSupportedKnown", report.proofs == Extent::All },
+                 { "notCheckedKnown", report.text == Extent::All },
+                 { "manualKnown", report.text == Extent::All } };
+    }
+
+    /// Prints all results as one object. Modules that were only imported have a list of their own.
+    void printJson(std::ostream& out, std::span<Report const> reports)
+    {
+        auto files = nlohmann::json::array();
+        auto modules = nlohmann::json::array();
+        for (auto const& report: reports)
+            (report.origin == Origin::Asked ? files : modules).push_back(jsonOf(report));
+        auto const object =
+            nlohmann::json { { "files", std::move(files) },
+                             { "modules", std::move(modules) },
+                             { "modulesKnown", std::ranges::none_of(reports, [](Report const& each) {
+                                   return each.imports == Extent::Part;
+                               }) } };
+        // The name of a file need not be UTF-8.
+        out << object.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+    }
+
+    // }}}
+
+    /// Runs the command, without a look at whether its output could be written.
+    /// @return The exit status.
+    [[nodiscard]] int runOptions(std::span<char const* const> args,
+                                 FileSystem const& fs,
+                                 std::ostream& out,
+                                 std::ostream& err,
+                                 CheckSettings const& settings)
+    {
+        auto const options = parseOptions(args).and_then(
+            [&](CheckOptions parsed) { return validateOptions(std::move(parsed), fs); });
+        if (!options)
+        {
+            err << std::format("endo check: {}\nTry 'endo check --help' for more information.\n",
+                               options.error());
+            return ExitUsage;
+        }
+        if (options->help == Help::Yes)
+        {
+            out << helpText();
+            return EXIT_SUCCESS;
+        }
+
+        auto inputs = readFiles(fs, options->paths);
+        if (!inputs)
+        {
+            for (auto const& failure: inputs.error())
+                print(err, failure, {}, settings.errorStyle);
+            return ExitUsage;
+        }
+
+        auto searchPaths = options->modulePaths;
+        searchPaths.append_range(settings.modulePaths);
+        auto modules = frontend::FileModuleSource { fs, std::move(searchPaths) };
+        auto const reports = checkFiles(modules, std::move(*inputs));
+
+        switch (options->output())
+        {
+            case Output::Summary:
+                printDiagnostics(err, reports, settings.errorStyle);
+                printSummary(out, reports);
+                break;
+            case Output::Json: printJson(out, reports); break;
+            case Output::Tree:
+                printDiagnostics(err, reports, settings.errorStyle);
+                printTree(out, err, reports.front(), settings.errorStyle);
+                break;
+        }
+        auto const hasErrors = std::ranges::any_of(
+            reports, [](Report const& report) { return report.count(Severity::Error) > 0; });
+        auto const lacksTree = options->output() == Output::Tree && !reports.front().result.tree;
+        return hasErrors || lacksTree ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
+} // namespace
+
+CheckSettings checkSettingsFor(core::Environment const& environment, ErrorTarget target)
+{
+    auto settings = CheckSettings {};
+    if (auto const home = environment.get("HOME"); home && !home->empty())
+        settings.modulePaths.push_back(std::filesystem::path { *home } / ".config" / "endo" / "modules");
+    if (target == ErrorTarget::Terminal && environment.get("NO_COLOR").value_or("").empty())
+        settings.errorStyle = ErrorStyle::Colored;
+    return settings;
+}
+
+int runCheckCommand(std::span<char const* const> args,
+                    FileSystem const& fs,
+                    std::ostream& out,
+                    std::ostream& err,
+                    CheckSettings const& settings)
+{
+    auto const status = runOptions(args, fs, out, err, settings);
+    out.flush();
+    if (out)
+        return status;
+    err << "endo check: cannot write the output\n";
+    return ExitUsage;
+}
+
+} // namespace endo::check
