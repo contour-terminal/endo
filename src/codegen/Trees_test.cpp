@@ -615,8 +615,8 @@ struct Expectations
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
     std::vector<runtime::CtrlC> interrupts;       ///< `interrupts`: what TestHost::reset() takes.
     std::optional<std::size_t> questions;         ///< `expect-questions`: how often it asks for Ctrl-C.
-    std::optional<std::string> compileError; ///< `expect-compile-error`: the message, and the range if any.
-    ProofTable proofs;                       ///< `proven`: the numbers of the proven marks.
+    std::string compileError; ///< `expect-compile-error`: the message, and the range if any; else empty.
+    ProofTable proofs;        ///< `proven`: the numbers of the proven marks.
 };
 
 /// A directive: what it is called, and what it does with the text after its name.
@@ -723,7 +723,7 @@ void runTreeFiles(fs::path const& path)
     {
         INFO(name);
         auto module = compile(tree, expected.proofs);
-        auto error = std::optional<std::string> {};
+        auto error = std::string {};
         if (!module)
             error = module.error().range
                         ? std::format("{} {}", module.error().message, textOf(*module.error().range))
@@ -779,8 +779,11 @@ TEST_CASE("Trees.files")
     REQUIRE(!paths.empty());
     for (auto const& path: paths)
     {
-        INFO(path.stem().string());
-        runTreeFiles(path);
+        // Sections, so that one can be run alone: -c <name>.
+        DYNAMIC_SECTION(path.stem().string())
+        {
+            runTreeFiles(path);
+        }
     }
 }
 
