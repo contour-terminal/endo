@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Create Some value
+# mode: check
+
+let x = Some 42

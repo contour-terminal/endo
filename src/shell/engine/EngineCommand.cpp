@@ -7,28 +7,21 @@
 #include <shell/engine/PromptLines.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
-#include <http/HttpClient.hpp>
-
-#include <core/Overloaded.hpp>
-#include <core/Random.hpp>
-#include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
-#include <core/tui/ClipboardWriter.hpp>
-#include <core/tui/GenericSyntaxHighlighter.hpp>
-#include <core/tui/TerminalChannel.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <print>
@@ -37,29 +30,26 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
+#include <codegen/CompiledModule.hpp>
 #include <codegen/Compiler.hpp>
 #include <commands/CommandError.hpp>
 #include <commands/Jobs.hpp>
-#include <commands/PipeSupport.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/PromptCommands.hpp>
 #include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
 #include <platform/InstallPaths.hpp>
-#include <platform/Process.hpp>
-#include <platform/ProcessProvider.hpp>
 #include <platform/Streams.hpp>
-#include <platform/SystemInformation.hpp>
+#include <program/Library.hpp>
+#include <program/Program.hpp>
+#include <program/System.hpp>
 #include <runtime/Host.hpp>
-#include <runtime/Session.hpp>
-#include <runtime/natives/Library.hpp>
 #include <typedtree/Text.hpp>
-#include <typedtree/Tree.hpp>
 
 namespace endo::engine
 {
@@ -67,12 +57,8 @@ namespace endo::engine
 namespace
 {
 
-    /// The exit code of a program that Ctrl-C ended.
-    constexpr auto CancelledExitCode = 130;
-
-    /// The exit code of a program that was stopped because nobody reads its output: that of one that ended
-    /// by `SIGPIPE`.
-    constexpr auto NobodyReadsExitCode = 141;
+    /// What the names of files with a typed tree end with. Every other file has source.
+    constexpr auto TreeExtension = std::string_view { ".tree" };
 
     /// Whether Ctrl-C was pressed and nobody has asked yet. Set by a handler of signals, so it is global.
     constinit std::atomic<bool> wasPressed = false;
@@ -151,191 +137,135 @@ namespace
 
 #if defined(_WIN32)
     using NativeTTY = WindowsTTY;
-    using NativeProcessManager = platform::WindowsProcessManager;
 #else
     using NativeTTY = RealTTY;
-    using NativeProcessManager = platform::PosixProcessManager;
 #endif
 
-    /// Gets files from the network. libcurl is only set up for a program that does this.
-    class Downloader final: public runtime::natives::Downloader
+    /// The terminal of endo, and the variables and the directory that programs and commands share.
+    struct Terminal
     {
-      public:
-        [[nodiscard]] std::expected<int64_t, std::string> download(
-            std::string const& url,
-            std::filesystem::path const& file,
-            runtime::natives::StopQuestion const& stop) override
-        {
-            auto const client = http::HttpClient {};
-            return runtime::natives::HttpDownloader { client }.download(url, file, stop);
-        }
-    };
-
-    /// The system endo runs on, for the library and the commands of a session. Both work with the same
-    /// environment variables and the same working directory, so `Env.set` counts for programs, and `cd` for
-    /// files.
-    class System
-    {
-      public:
-        /// @param arguments What the program was started with.
-        explicit System(std::vector<std::string> arguments): _arguments { std::move(arguments) }
-        {
-            // A new registry refuses only names that core::tui ships itself, and endo's is none of them.
-            std::ignore = _highlighters.registerLanguage(endoLanguageDefinition());
-        }
-
-        /// What a session needs to run commands. It refers to this object.
-        [[nodiscard]] commands::Services services()
-        {
-            auto const size = _tty.getSize().value_or(TerminalSize {});
-            return {
-                .files = _files,
-                .workingDirectory = *_directory,
-                .environment = *_variables,
-                .processes = _processes,
-                .processList = *_processList,
-                .system = platform::nativeSystemInformation(),
-                .highlighters = _highlighters,
-                .makeClipboard =
-                    [] {
-                        return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
-                                                            core::platform::defaultSteadyClock() };
-                    },
-                .terminal = { .columns = size.cols,
-                              .rows = size.rows,
-                              .widthInPixels = size.xpixel,
-                              .heightInPixels = size.ypixel,
-                              .inputIsTerminal = _tty.isTerminal(),
-                              .hyperlinks = true,
-                              .sixel = [this] { return _sixel.supportsSixel(); } },
-                .endoProgram = platform::executablePath().value_or("endo"),
-                .standard = { .input = _tty.inputFd(), .output = _tty.outputFd(), .errors = _tty.errorFd() },
-                .takeInterrupt = {},
-            };
-        }
-
-        /// The native functions of a session.
-        [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
-
-      private:
-        std::vector<std::string> _arguments;
-        TTY& _tty = NativeTTY::instance();
-        core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
-        platform::ProcessManager& _processes = NativeProcessManager::instance();
-        std::unique_ptr<core::platform::ProcessEnvironment> _variables =
+        TTY& tty = NativeTTY::instance();
+        std::unique_ptr<core::platform::ProcessEnvironment> variables =
             core::platform::nativeProcessEnvironment();
-        std::unique_ptr<core::platform::WorkingDirectory> _directory =
+        std::unique_ptr<core::platform::WorkingDirectory> directory =
             core::platform::nativeWorkingDirectory();
-        std::unique_ptr<platform::ProcessProvider> _processList = platform::createNativeProcessProvider();
-        core::tui::SyntaxHighlighterRegistry _highlighters;
-        TerminalSixelCapability _sixel { _tty, *_variables };
-
-        std::unique_ptr<runtime::natives::EntryReader> _entries = runtime::natives::nativeEntryReader();
-        std::unique_ptr<runtime::natives::ProcessControl> _control = runtime::natives::nativeProcessControl();
-        Downloader _downloader;
-        runtime::natives::NetRequestServer _server;
-        runtime::natives::ThreadPauser _pauser;
-        /// Refers to the members before it.
-        runtime::natives::Library _library { {
-            .variables = *_variables,
-            .files = _files,
-            .directory = *_directory,
-            .entries = *_entries,
-            .manager = _processes,
-            .provider = *_processList,
-            .control = *_control,
-            .downloader = _downloader,
-            .server = _server,
-            .steady = core::platform::defaultSteadyClock(),
-            .wall = core::platform::defaultSystemWallClock(),
-            .pauser = _pauser,
-            .random = core::systemRandom(),
-            .conventions = runtime::natives::nativeSystemConventions(),
-            .colors = core::platform::isTerminal(_tty.outputFd()) ? runtime::natives::Colors::Yes
-                                                                  : runtime::natives::Colors::No,
-            .arguments = _arguments,
-        } };
+        TerminalSixelCapability sixel { tty, *variables };
     };
 
-    /// Says why a program failed, unless it did that itself.
-    /// @param file The file of the tree.
-    /// @param ending How the program ended.
-    /// @return The exit code.
-    int report(std::string_view file, runtime::Ending const& ending)
+    /// The surroundings of a program that has the terminal of endo.
+    /// @param terminal The terminal; must outlive the program.
+    /// @param arguments What the program was started with.
+    [[nodiscard]] program::System::Surroundings surroundingsOf(Terminal& terminal,
+                                                               std::span<char const* const> arguments)
     {
-        return std::visit(core::Overloaded {
-                              [](runtime::Completed const&) { return EXIT_SUCCESS; },
-                              [](runtime::Failure const& failure) {
-                                  // A command typed at the prompt is in no file.
-                                  auto const place = failure.file.empty() ? std::string {}
-                                                                          : std::format("{}:{}:{}: ",
-                                                                                        failure.file,
-                                                                                        failure.range.line,
-                                                                                        failure.range.column);
-                                  std::println(stderr, "{}check failed: {}", place, toString(failure.kind));
-                                  return EXIT_FAILURE;
-                              },
-                              [&](runtime::RuntimeFailure const& failure) {
-                                  std::println(stderr, "{}: check failed: {}", file, failure.message);
-                                  return EXIT_FAILURE;
-                              },
-                              [&](runtime::Failed const& failed) {
-                                  if (!failed.message.empty())
-                                      std::println(stderr, "{}", failed.message);
-                                  return failed.code;
-                              },
-                              [](runtime::Exited const& exited) { return exited.code; },
-                              [](runtime::Cancelled const&) { return CancelledExitCode; },
-                              [](runtime::NobodyReads const&) { return NobodyReadsExitCode; },
-                              // Only calls of kept functions end like this, not programs.
-                              [](runtime::LimitReached const&) { return EXIT_FAILURE; },
-                              [&](runtime::Abandoned const& abandoned) {
-                                  std::println(stderr, "{}: {}", file, abandoned.reason);
-                                  return EXIT_FAILURE;
-                              },
-                          },
-                          ending);
+        auto& tty = terminal.tty;
+        auto const size = tty.getSize().value_or(TerminalSize {});
+        return {
+            .variables = *terminal.variables,
+            .directory = *terminal.directory,
+            .terminal = { .columns = size.cols,
+                          .rows = size.rows,
+                          .widthInPixels = size.xpixel,
+                          .heightInPixels = size.ypixel,
+                          .inputIsTerminal = tty.isTerminal(),
+                          .hyperlinks = true,
+                          .sixel = [&sixel = terminal.sixel] { return sixel.supportsSixel(); } },
+            .standard = { .input = tty.inputFd(), .output = tty.outputFd(), .errors = tty.errorFd() },
+            .endoProgram = platform::executablePath().value_or("endo"),
+            .colors = core::platform::isTerminal(tty.outputFd()) ? runtime::natives::Colors::Yes
+                                                                 : runtime::natives::Colors::No,
+            .arguments = { arguments.begin(), arguments.end() },
+            .languages = { endoLanguageDefinition() },
+        };
+    }
+
+    /// Messages for standard error, one for each line.
+    using Messages = std::vector<std::string>;
+
+    [[nodiscard]] Messages linesOf(std::vector<frontend::Diagnostic> const& diagnostics)
+    {
+        auto lines = Messages {};
+        std::ranges::transform(diagnostics, std::back_inserter(lines), program::toLine);
+        return lines;
+    }
+
+    void print(Messages const& messages)
+    {
+        for (auto const& message: messages)
+            std::println(stderr, "{}", message);
+    }
+
+    /// Reads and compiles a file with a typed tree.
+    [[nodiscard]] std::expected<program::Program, Messages> compileTree(std::string_view path)
+    {
+        auto const text = compile::readScriptSource(path);
+        if (!text)
+            return std::unexpected { Messages { std::format("endo: {}", text.error()) } };
+
+        auto const tree = typedtree::fromText(*text);
+        if (!tree)
+        {
+            auto lines = Messages {};
+            for (auto const& error: tree.error())
+                lines.push_back(std::format("{}:{}:{}: {}", path, error.line, error.column, error.message));
+            return std::unexpected { std::move(lines) };
+        }
+
+        auto module = codegen::compile(*tree, {});
+        if (!module)
+            return std::unexpected { Messages { std::format("endo: {}", module.error().message) } };
+        auto modules = std::vector<codegen::CompiledModule> {};
+        modules.push_back(*std::move(module));
+        return program::link(std::move(modules), program::LibraryCompiler::instance())
+            .transform_error(
+                [](std::string const& error) { return Messages { std::format("endo: {}", error) }; });
+    }
+
+    /// Reads and compiles a file with source. A `#!` line stays: it is a comment, and the places count it.
+    [[nodiscard]] std::expected<program::Program, Messages> compileSource(std::string_view name)
+    {
+        auto const& files = core::platform::NativeFileSystem::instance();
+        auto const path = std::filesystem::path { name };
+        auto source = files.readFile(path);
+        if (!source)
+            return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
+
+        auto modules = frontend::FileModuleSource { files, {} };
+        return program::compile(path, *std::move(source), modules, program::LibraryCompiler::instance())
+            .transform_error(
+                [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }
 
 } // namespace
 
-int runTreeFile(std::string_view path, std::span<char const* const> arguments)
+int runFile(std::string_view path, std::span<char const* const> arguments)
 {
-    auto const fail = [](std::string_view message) {
-        std::println(stderr, "endo: {}", message);
-        return EXIT_FAILURE;
-    };
-
-    auto const text = compile::readScriptSource(path);
-    if (!text)
-        return fail(text.error());
-
-    auto const tree = typedtree::fromText(*text);
-    if (!tree)
+    auto program = path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path);
+    if (!program)
     {
-        for (auto const& error: tree.error())
-            std::println(stderr, "{}:{}:{}: {}", path, error.line, error.column, error.message);
+        print(program.error());
+        return EXIT_FAILURE;
+    }
+    print(linesOf(program->warnings));
+
+    auto terminal = Terminal {};
+    auto surroundings = surroundingsOf(terminal, arguments);
+    auto host = ProcessHost { surroundings.standard };
+    auto system = program::System { std::move(surroundings) };
+    auto const ending = system.createSession(host).and_then(
+        [&](runtime::Session session) { return program::run(session, *std::move(program)); });
+    // What the program printed comes before why it failed.
+    std::ignore = host.flush();
+    if (!ending)
+    {
+        print({ std::format("endo: {}", ending.error()) });
         return EXIT_FAILURE;
     }
 
-    auto module = codegen::compile(*tree, {});
-    if (!module)
-        return fail(module.error().message);
-
-    commands::ignoreClosedPipes();
-    auto system = System { { arguments.begin(), arguments.end() } };
-    auto options = runtime::SessionOptions {};
-    options.library = &system.library();
-    options.commands.emplace(system.services());
-    auto host = ProcessHost { options.commands->standard };
-    auto session = runtime::Session::create(options, host);
-    if (!session)
-        return fail(session.error());
-
-    auto const ending = session->run(*std::move(module));
-    // What the program printed comes before why it failed.
-    std::ignore = host.flush();
-    return ending ? report(path, *ending) : fail(ending.error());
+    auto const [code, message] = program::exitOf(*ending, path);
+    if (!message.empty())
+        print({ message });
+    return code;
 }
 
 namespace
@@ -377,7 +307,8 @@ namespace
 
 int runLines()
 {
-    auto system = System { {} };
+    auto terminal = Terminal {};
+    auto system = program::System { surroundingsOf(terminal, {}) };
     auto services = system.services();
     std::ignore = std::signal(SIGINT, noteInterrupt);
     services.noteInterrupt = [] {
@@ -389,7 +320,10 @@ int runLines()
     services.jobs = &jobs;
     auto shell = NoShell {};
     services.promptCommands = &shell;
-    auto engine = Engine::create({ .host = host, .library = system.library(), .services = services });
+    auto engine = Engine::create({ .host = host,
+                                   .library = system.library(),
+                                   .modules = program::LibraryCompiler::instance(),
+                                   .services = services });
     if (!engine)
     {
         std::println(stderr, "endo: {}", engine.error());

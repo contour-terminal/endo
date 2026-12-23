@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String contains false
+# expect: false
+# mode: check
+
+uses console
+
+print (contains "xyz" "hello")

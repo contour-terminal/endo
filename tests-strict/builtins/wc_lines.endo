@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: wc -l counts lines from pipe
+# expect: 3
+# mode: check
+
+uses console, process
+
+& echo "one\ntwo\nthree" | wc -l

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholder ps map user
+# expect: ["root"; "alice"; "bob"]
+# mock-system: structured
+# mode: check
+
+uses console, env
+
+let users = ps () |> map _.user
+
+print users

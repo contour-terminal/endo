@@ -28,6 +28,7 @@
 #include <platform/PosixCompat.hpp>
 #include <platform/Streams.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
+#include <program/Library.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/TestLibrary.hpp>
 #include <typedtree/Text.hpp>
@@ -112,6 +113,7 @@ struct TestSurroundings
     {
         return { .host = host,
                  .library = system.library,
+                 .modules = program::LibraryCompiler::instance(),
                  .services = {
                      .files = _files,
                      .workingDirectory = system.directory,

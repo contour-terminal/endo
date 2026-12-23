@@ -84,10 +84,18 @@ TEST_CASE("Corpus: every strict program parses, unless it expects an error of th
     }
 }
 
+TEST_CASE("Corpus: most programs are looked at", "[frontend][corpus]")
+{
+    // Those that only endo-test can put together are left out, which must not become the rule.
+    CHECK(corpus().size() > 1500);
+}
+
 TEST_CASE("Corpus: every program in the folder for errors states one", "[frontend][corpus]")
 {
     auto const statesNoError = [](Program const& program) {
-        return program.name.starts_with("errors/") && errorsOf(program).empty();
+        // Some errors come only when the program runs: it then ends with an exit code.
+        return program.name.starts_with("errors/") && errorsOf(program).empty()
+               && valuesOf(program, "# expect-exit:").empty();
     };
     CHECK_THAT(namesWhere(corpus(), statesNoError), Catch::Matchers::IsEmpty());
 }
@@ -123,7 +131,8 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
 {
     auto const isModule = [](Program const& program) {
         auto const fileName = std::string_view { program.name }.substr(program.name.rfind('/') + 1);
-        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0;
+        // Converted tests keep their names, such as `String_open.endo`. No module has a `_` in its name.
+        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0 && !fileName.contains('_');
     };
     CHECK_THAT(namesWhere(corpus(), isModule),
                Catch::Matchers::RangeEquals(std::array { "completers/SshHosts.endo"sv,

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace endo::test
 {
@@ -27,6 +28,9 @@ namespace
         if (!s.empty() && s.back() == '\n')
             s.pop_back();
     }
+
+    /// How the directive without a value is mostly written.
+    constexpr auto NonEmptyWithoutColon = std::string_view { "# expect-nonempty" };
 
     /// Attempts to parse a directive value from a comment line.
     /// Returns the value if the line matches "# key: value", std::nullopt otherwise.
@@ -65,6 +69,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
 
     std::string sessionSeparator;
     bool inMetadata = true;
+    bool hasNonEmptyWithoutColon = false;
     std::ostringstream sourceStream;
     std::string line;
 
@@ -75,6 +80,16 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
 
     while (std::getline(file, line))
     {
+        // A line can end as on Windows, on every system.
+        if (line.ends_with('\r'))
+            line.pop_back();
+
+        // An auxiliary file and its markers leave empty lines, so that the places in the main file stay.
+        auto const isMarker = parseDirective(line, "aux-file") || parseDirective(line, "main-file");
+        if (!isMarker && !inAuxFile)
+            result.wholeSource += line;
+        result.wholeSource += '\n';
+
         // Check for aux-file / main-file markers at any point (even past metadata)
         if (auto val = parseDirective(line, "aux-file"))
         {
@@ -83,7 +98,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             {
                 auto content = currentAuxContent.str();
                 stripTrailingNewline(content);
-                result.auxiliaryFiles.emplace_back(std::move(currentAuxFileName), std::move(content));
+                result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
                 currentAuxContent.str("");
                 currentAuxContent.clear();
             }
@@ -100,7 +115,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             {
                 auto content = currentAuxContent.str();
                 stripTrailingNewline(content);
-                result.auxiliaryFiles.emplace_back(std::move(currentAuxFileName), std::move(content));
+                result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
                 currentAuxContent.str("");
                 currentAuxContent.clear();
             }
@@ -147,6 +162,18 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 result.expectedErrors.emplace_back(*val);
                 continue;
             }
+            // An error that only follows from another one. The front end should not report it, so its own
+            // tests do not know this directive.
+            if (auto val = parseDirective(line, "expect-follow-on-error"))
+            {
+                result.expectedErrors.emplace_back(*val);
+                continue;
+            }
+            if (auto val = parseDirective(line, "expect-parse-error")) // An error of the strict parser.
+            {
+                result.expectedParseErrors.emplace_back(*val);
+                continue;
+            }
             if (auto val = parseDirective(line, "expect"))
             {
                 result.expectedOutput.emplace_back(*val);
@@ -165,6 +192,8 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                     result.mode = TestMode::Shell;
                 else if (modeStr == "wasm")
                     result.mode = TestMode::Wasm;
+                else if (modeStr == "isoline" || modeStr == "check") // The files of tests-strict say `check`.
+                    result.mode = TestMode::Isoline;
                 else
                     result.mode = TestMode::Execute;
                 continue;
@@ -192,6 +221,21 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 auto sv = *val;
                 if (auto eqPos = sv.find('='); eqPos != std::string_view::npos)
                     result.mockWhichPaths.emplace_back(sv.substr(0, eqPos), sv.substr(eqPos + 1));
+                continue;
+            }
+            if (auto val = parseDirective(line, "only-on"))
+            {
+                result.onlyOn = std::string(*val);
+                continue;
+            }
+            if (auto val = parseDirective(line, "mock-system"))
+            {
+                result.mockSystem = std::string(*val);
+                continue;
+            }
+            if (auto val = parseDirective(line, "expect-warning"))
+            {
+                result.expectedWarnings.emplace_back(*val);
                 continue;
             }
             if (auto val = parseDirective(line, "mock-cwd"))
@@ -224,6 +268,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 auto sv = *val;
                 if (auto eqPos = sv.find('='); eqPos != std::string_view::npos)
                     result.expectedEnv.emplace_back(sv.substr(0, eqPos), sv.substr(eqPos + 1));
+                continue;
+            }
+            if (trimmedLine == NonEmptyWithoutColon)
+            {
+                hasNonEmptyWithoutColon = true;
                 continue;
             }
             if (parseDirective(line, "expect-nonempty"))
@@ -266,8 +315,13 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
         auto content = currentAuxContent.str();
         if (!content.empty() && content.back() == '\n')
             content.pop_back();
-        result.auxiliaryFiles.emplace_back(std::move(currentAuxFileName), std::move(content));
+        result.auxiliaryFiles.emplace_back(std::exchange(currentAuxFileName, {}), std::move(content));
     }
+
+    // Tests in other modes have it without a colon as well, where it never had an effect. Some of them print
+    // nothing, since their builtins are not there.
+    if (hasNonEmptyWithoutColon && result.mode == TestMode::Isoline)
+        result.expectNonEmptyOutput = true;
 
     result.source = sourceStream.str();
 

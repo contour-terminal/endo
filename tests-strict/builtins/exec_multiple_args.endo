@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: exec with multiple arguments
+# expect: hello world
+# expect: 
+# mode: check
+# only-on: posix
+
+uses process
+
+(exec "/bin/echo" ["hello", "world"])?

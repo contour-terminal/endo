@@ -11,17 +11,19 @@
 namespace endo::engine
 {
 
-/// Compiles and runs a typed tree: the hidden command `endo --engine=isoline FILE.tree ARGUMENTS`.
+/// Compiles and runs a file: the hidden command `endo --engine=isoline FILE ARGUMENTS`.
+///
+/// A file whose name ends with `.tree` has a typed tree in its text form (typedtree/Text.hpp); every other
+/// one has source in the strict language.
 ///
 /// The program prints to standard output and standard error. If a check fails, or if the file cannot be read,
 /// compiled or run, standard error says why.
-/// @param path The file, which holds the text form of the tree (typedtree/Text.hpp).
+/// @param path The file.
 /// @param arguments What the program sees as `args`.
 /// @return The exit code: 0 if the program ran to its end, its own if it ended itself, 130 after Ctrl-C, 141
-/// if
-///         it was stopped because nobody reads its output any more, and
+///         if it was stopped because nobody reads its output any more, and
 ///         1 in every other case.
-[[nodiscard]] int runTreeFile(std::string_view path, std::span<char const* const> arguments);
+[[nodiscard]] int runFile(std::string_view path, std::span<char const* const> arguments);
 
 /// Reads lines from standard input and runs each as if it was typed at the prompt: the hidden command
 /// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one. There is no prompt,

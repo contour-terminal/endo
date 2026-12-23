@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List each empty
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+each (print _) empty

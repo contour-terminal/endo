@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List hof map then fold
+# expect: 14
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+print (numbers |> map (_ * _) |> fold 0 (fun (acc: bigint) x -> acc + x))

@@ -61,6 +61,10 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/unknown_member.endo",
     "errors/unknown_name.endo",
     "errors/use_before_definition.endo",
+    "module/inline_private_access_denied.endo",
+    "module/inline_private_qualified_access_denied.endo",
+    "module/open_selective_invalid_name.endo",
+    "module/open_selective_private_name.endo",
 });
 
 /// A source and what the resolver makes of it.

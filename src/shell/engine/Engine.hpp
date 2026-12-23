@@ -31,6 +31,11 @@ namespace natives
 } // namespace natives
 } // namespace endo::runtime
 
+namespace endo::program
+{
+class LibraryModules;
+} // namespace endo::program
+
 namespace endo::engine
 {
 
@@ -84,6 +89,7 @@ struct Surroundings
 {
     runtime::Host& host;                ///< Output, errors and Ctrl-C.
     runtime::natives::Library& library; ///< The system, for the library.
+    program::LibraryModules& modules;   ///< The part of the library that is written in Endo.
     commands::Services services;        ///< The system, for commands. Must know the same variables.
     runtime::ShellProperties* properties = nullptr; ///< The properties of the shell; null if there are none.
     /// Shows the values of bare expressions; null if they are printed as text.

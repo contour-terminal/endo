@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Apply function to result of itself
+# expect: 12
+# mode: check
+
+uses console
+
+let double (x: bigint) = x * 2
+
+let twice f x = f (f x)
+
+print (twice double 3)

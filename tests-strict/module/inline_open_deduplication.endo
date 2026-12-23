@@ -1,0 +1,13 @@
+# description: Repeated open does not crash or duplicate entries
+# expect: 16
+# mode: check
+
+uses console
+
+module Math =
+    let square (x: bigint): bigint = x * x
+
+
+open Math
+open Math
+print (square 4)

@@ -532,9 +532,11 @@ TEST_CASE("Library.is_the_catalogue")
             CHECK(native->second == row.type);
         others.insert(row.name);
     }
+    // Those written in Endo are compared where their trees are, see src/program.
     for (auto const& builtin: builtins())
         // Those of the prompt are for the checker only.
-        CHECK((others.contains(builtin.name) || isPromptBuiltin(builtin.name)));
+        CHECK((others.contains(builtin.name) || isPromptBuiltin(builtin.name)
+               || builtin.home == BuiltinHome::Library));
     CHECK(described.size() + 1
           == static_cast<std::size_t>(std::ranges::count(builtins(), BuiltinHome::Host, &Builtin::home)));
 }

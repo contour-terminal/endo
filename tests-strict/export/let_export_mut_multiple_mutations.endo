@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Let export mut multiple mutations
+# expect: 3
+# expect-env: Z=3
+# skip: 'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
+# mode: check
+
+uses console, env
+
+let export mut Z = 1
+
+Z <- 2
+Z <- 3
+print Z

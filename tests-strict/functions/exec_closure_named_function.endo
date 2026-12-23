@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Named function (let f x = ...) captures outer variable
+# expect: 105
+# mode: check
+
+uses console
+
+let offset: bigint = 100
+
+let addOffset (x: bigint) = x + offset
+
+print (addOffset 5)

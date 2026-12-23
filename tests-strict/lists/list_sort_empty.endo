@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List sort empty
+# expect: []
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+print (sort empty)

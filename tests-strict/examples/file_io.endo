@@ -15,7 +15,7 @@
 
 uses console, fs.read, fs.write, diverge
 
-let path = "/tmp/endo_example_file_io.txt"
+let path = "endo_example_file_io.txt"
 
 # --- Write a file ---
 match File.writeAll path "Hello from Endo!\nLine 2\nLine 3" with

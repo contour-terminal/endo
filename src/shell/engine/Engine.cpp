@@ -19,6 +19,8 @@
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
+#include <program/Library.hpp>
+#include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/Session.hpp>
@@ -123,6 +125,7 @@ struct Engine::State
 
     runtime::Host* host;                             ///< Never null.
     core::platform::ProcessEnvironment* environment; ///< Never null.
+    program::LibraryModules* library;                ///< Has the modules of the library. Never null.
     runtime::Session session;                        ///< What runs the programs.
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
 
@@ -131,9 +134,15 @@ struct Engine::State
                               std::span<typedtree::Tree const> modules,
                               frontend::Layer layer);
 
-    /// Compiles and runs the modules that are not loaded.
+    /// Compiles and runs the modules that are not loaded, and those of the library.
+    /// @param program What is to run behind them.
     /// @return Completed; or how the first one ended that did not run to its end.
-    [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
+    [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules,
+                               codegen::CompiledModule const& program);
+
+    /// Runs the modules of the library that these need and that are not loaded.
+    /// @return As load().
+    [[nodiscard]] Outcome loadLibrary(std::span<codegen::CompiledModule const> modules);
 
     /// Notes what a directory config has changed.
     /// @param variablesBefore The names of the variables before it ran.
@@ -146,7 +155,19 @@ struct Engine::State
     [[nodiscard]] Outcome leave(frontend::Layer layer);
 };
 
-Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
+Outcome Engine::State::loadLibrary(std::span<codegen::CompiledModule const> modules)
+{
+    auto const needed = program::libraryOf(modules, *library);
+    if (!needed)
+        return abandoned(needed.error());
+    for (auto const& module: *needed)
+        if (!session.isLoaded(module->compiled().name))
+            if (auto outcome = outcomeOf(session.run(*module)); outcome.kind != Kind::Completed)
+                return outcome;
+    return {};
+}
+
+Outcome Engine::State::load(std::span<typedtree::Tree const> modules, codegen::CompiledModule const& program)
 {
     auto const isLoaded = [this](std::string_view name) {
         return session.isLoaded(name);
@@ -161,6 +182,10 @@ Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
             return abandoned(std::format("{}: {}", tree.fileName(), module.error().message));
         compiled.push_back(*std::move(module));
     }
+    for (auto const& users:
+         { std::span<codegen::CompiledModule const> { compiled }, std::span { &program, 1 } })
+        if (auto outcome = loadLibrary(users); outcome.kind != Kind::Completed)
+            return outcome;
     auto const order = runtime::initialisationOrder(compiled, isLoaded);
     if (!order)
         return abandoned(order.error());
@@ -179,7 +204,7 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
     auto module = codegen::compile(tree, {});
     if (!module)
         return abandoned(module.error().message);
-    if (auto loaded = load(modules); loaded.kind != Kind::Completed)
+    if (auto loaded = load(modules, *module); loaded.kind != Kind::Completed)
         return loaded;
     auto const canStayOpen = module->session && !module->session->closedLater.empty();
     auto outcome = outcomeOf(session.run(*std::move(module)));
@@ -257,6 +282,7 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
     return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {
         return Engine { std::make_unique<State>(State { .host = &surroundings.host,
                                                         .environment = &surroundings.services.environment,
+                                                        .library = &surroundings.modules,
                                                         .session = std::move(session),
                                                         .layers = {} }) };
     });

@@ -1,0 +1,12 @@
+# description: repeat repeats a string n times
+# expect: hahaha
+# expect:
+# expect: x
+# expect:
+# mode: check
+
+uses console
+
+println (repeat 3 "ha")
+println (repeat 0 "ha")
+println (repeat 1 "x")

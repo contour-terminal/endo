@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Shell is interactive conditional
+# skip: the library has no 'shell_is_interactive'
+# mode: check
+
+uses console
+
+if shell_is_interactive then print "yes"
+else print "no"

@@ -349,7 +349,10 @@ struct Session::State
                                                                             std::size_t number);
 
     /// Links and runs @p module.
-    [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+    /// @param shared The same module if it is one that several sessions use, which has loaded it; else null.
+    ///               Then @p module needs no bytes.
+    [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module,
+                                                         SharedModule const* shared);
 
     /// See Session::close().
     [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
@@ -607,7 +610,8 @@ std::expected<std::vector<api::Extern>, std::string> Session::State::link(api::M
     return externs;
 }
 
-std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule module)
+std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule module,
+                                                       SharedModule const* shared)
 {
     if (isRunning)
         return std::unexpected { std::string { "another program is still running" } };
@@ -627,7 +631,10 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { std::format("the module '{}' did not complete", *missing) };
 
     // The program may run for long, so its bytes go at once.
-    auto const loaded = engine.load(std::exchange(module.bytes, {}));
+    auto const loaded = shared != nullptr
+                            ? shared->loaded(kind == EngineKind::Compiled ? api::ExecutionEngine::Compiled
+                                                                          : api::ExecutionEngine::Interpreter)
+                            : engine.load(std::exchange(module.bytes, {}));
     if (!loaded)
         return std::unexpected { api::describe(loaded.error()) };
     if (!hasMain(*loaded))
@@ -922,7 +929,7 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
 std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
 {
     auto const file = module.file;
-    return _state->run(std::move(module)).transform_error([&](std::string const& error) {
+    return _state->run(std::move(module), nullptr).transform_error([&](std::string const& error) {
         // A command typed at the prompt is in no file.
         return file.empty() ? error : std::format("{}: {}", file, error);
     });
@@ -978,6 +985,27 @@ ShellFunctions const& Session::shellFunctions() const noexcept
 void Session::setShellFunctions(ShellFunctions functions) noexcept
 {
     _state->hostSide->shellFunctions = std::move(functions);
+}
+
+std::expected<Ending, std::string> Session::run(SharedModule const& module)
+{
+    auto const& compiled = module.compiled();
+    // All but the bytes.
+    auto description = codegen::CompiledModule {
+        .name = compiled.name,
+        .file = compiled.file,
+        .imports = compiled.imports,
+        .bytes = {},
+        .positions = {},
+        .localNames = {},
+        .marks = compiled.marks,
+        .commands = compiled.commands,
+        .tables = compiled.tables,
+        .session = compiled.session,
+    };
+    return _state->run(std::move(description), &module).transform_error([&](std::string const& error) {
+        return std::format("{}: {}", compiled.file, error);
+    });
 }
 
 api::OwnedRoot const* Session::completer(std::string_view command) const
