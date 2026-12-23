@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -30,14 +31,14 @@ namespace
 
 /// Around the commands of these tests. The types that TextAround has are followed by: 7 the built-in
 /// `Error`, 8 `result<unit, Error>`, 9 `result<str, Error>`, 10 `list<str>`, 11 a type `Error` of the module
-/// `M`, 12 a `result` with it, 13 `lazy` and 14 `seq` of the types 8 and 3, 15 `result<unit, str>` and 16
-/// `fun unit (result<unit, Error>)`.
+/// `M`, 12 a `result` with it, 13 `lazy` and 14 `seq` of the types 8 and 3, 15 `result<unit, str>`, 16
+/// `fun unit (result<unit, Error>)`, 17 `lazy` and 18 `seq` of the type 16, and 19 `list<i64>`.
 TextAround around()
 {
     auto text = TextAround {};
     text.types += R"( (7 (named "builtin" "Error")) (8 (result 2 7)) (9 (result 3 7)) (10 (list 3)))"
                   R"( (11 (named "M" "Error")) (12 (result 2 11)) (13 (lazy 8)) (14 (seq 3)))"
-                  R"( (15 (result 2 3)) (16 (fun 2 8)))";
+                  R"( (15 (result 2 3)) (16 (fun 2 8)) (17 (lazy 16)) (18 (seq 16)) (19 (list 0)))";
     text.uses = R"( (record "builtin" "Error" 0 (field "code" 0) (field "message" 3)))"
                 R"( (opaque "M" "Error" 0) (command "grep"))";
     return text;
@@ -81,6 +82,42 @@ std::string joined(std::initializer_list<std::string_view> parts)
     for (auto const part: parts)
         result.append(part).append(" ");
     return result;
+}
+
+/// A place in a `command` where an expression stands.
+struct OperandForm
+{
+    std::string_view name;   ///< The form around the expression.
+    std::string_view before; ///< The text of the parts up to the expression.
+    std::string_view after;  ///< The text of the parts behind it.
+};
+
+constexpr auto OperandForms = std::to_array<OperandForm>({
+    { .name = "set",
+      .before = R"((set "A" @1:1-1:2 )",
+      .after = R"() (program @1:1-1:2 (string "a" 3 @1:1-1:2)))" },
+    { .name = "input",
+      .before = "(input @1:1-1:2 ",
+      .after = R"() (program @1:1-1:2 (string "a" 3 @1:1-1:2)))" },
+    { .name = "program", .before = "(program @1:1-1:2 ", .after = ")" },
+    { .name = "argument", .before = R"((builtinCommand "grep" @1:1-1:2 )", .after = ")" },
+    { .name = "pattern", .before = R"((builtinCommand "grep" @1:1-1:2 (pattern @1:1-1:2 )", .after = "))" },
+    { .name = "redirect",
+      .before = R"((builtinCommand "grep" @1:1-1:2 (redirect output @1:1-1:2 )",
+      .after = "))" },
+});
+
+/// @return A statement with a `command` that has this expression in one of its forms.
+std::string withOperand(OperandForm const& form, std::string_view operand)
+{
+    return statement(printing(std::string { form.before }.append(operand).append(form.after)));
+}
+
+/// @return An expression of type `unit` that runs a command and ignores its result.
+std::string ignoring(std::string_view command)
+{
+    return std::string { "(match 2 @1:1-1:2 " }.append(command).append(
+        " (arm (wildcard 8 @1:1-1:2) (unit 2 @1:1-1:2)))");
 }
 
 /// A tree that breaks one rule about commands.
@@ -224,6 +261,11 @@ std::vector<BrokenCommand> brokenCommands()
             .message = "an argument of command has type i64, expected str or (list str)",
         },
         {
+            .rule = "an argument that is a list of numbers",
+            .text = statement(withArguments("(list 19 @1:1-1:2)")),
+            .message = "an argument of command has type (list i64), expected str or (list str)",
+        },
+        {
             .rule = "a pattern that is no text",
             .text = statement(withArguments("(pattern @1:1-1:2 (list 10 @1:1-1:2))")),
             .message = "the child of pattern has type (list str), expected str",
@@ -310,6 +352,93 @@ TEST_CASE("Commands.a_broken_rule_is_reported")
     }
 }
 
+TEST_CASE("Commands.operands_are_checked_in_every_form")
+{
+    auto const form = GENERATE(from_range(OperandForms));
+    DYNAMIC_SECTION(form.name)
+    {
+        CHECK(messagesIn(withOperand(form, "(local 9 3 @1:1-1:2)")) == Messages { "unknown local 9" });
+        CHECK(messagesIn(withOperand(form,
+                                     R"((if 3 @1:1-1:2 (int 1 0 @1:1-1:2) (string "a" 3 @1:1-1:2) )"
+                                     R"((string "b" 3 @1:1-1:2)))"))
+              == Messages { "child 1 of if has type i64, expected bool" });
+    }
+}
+
+TEST_CASE("Commands.the_ranges_of_all_forms_are_checked")
+{
+    struct Row
+    {
+        std::string_view form;
+        std::string_view parts; ///< With one range that ends before it starts.
+        std::string_view message;
+    };
+
+    static constexpr auto Rows = std::to_array<Row>({
+        { .form = "set",
+          .parts = R"((set "A" @1:2-1:1 (string "a" 3 @1:1-1:2)) (builtinCommand "grep" @1:1-1:2))",
+          .message = "set has an invalid range" },
+        { .form = "input",
+          .parts = R"((input @1:2-1:1 (string "a" 3 @1:1-1:2)) (builtinCommand "grep" @1:1-1:2))",
+          .message = "input has an invalid range" },
+        { .form = "program",
+          .parts = R"((program @1:2-1:1 (string "a" 3 @1:1-1:2)))",
+          .message = "a stage of command has an invalid range" },
+        { .form = "builtinCommand",
+          .parts = R"((builtinCommand "grep" @1:2-1:1))",
+          .message = "a stage of command has an invalid range" },
+        { .form = "pattern",
+          .parts = R"((builtinCommand "grep" @1:1-1:2 (pattern @1:2-1:1 (string "a" 3 @1:1-1:2))))",
+          .message = "pattern has an invalid range" },
+        { .form = "redirect",
+          .parts = R"((builtinCommand "grep" @1:1-1:2 (redirect errorsToOutput @1:2-1:1)))",
+          .message = "redirect has an invalid range" },
+    });
+    auto const row = GENERATE(from_range(Rows));
+    DYNAMIC_SECTION(row.form)
+    {
+        CHECK(messagesIn(statement(printing(row.parts))) == Messages { std::string { row.message } });
+    }
+}
+
+TEST_CASE("Commands.places_where_a_command_can_stand")
+{
+    auto const lambda =
+        R"((lambda 16 @1:1-1:2 (params (0 "x" 2)) (captures) (notChecked) )" + printing(Program) + ")";
+    auto const ignored = ignoring(printing(Program));
+    SECTION("in a lambda in a lazy")
+    {
+        auto const text = statement("(lazy 17 @1:1-1:2 (captures) " + lambda + ")", "17");
+        CHECK_THAT(messagesIn(text), Catch::Matchers::IsEmpty());
+    }
+    SECTION("in a lambda in a seq")
+    {
+        auto const text = statement("(seq 18 @1:1-1:2 (captures) (yield 2 @1:1-1:2 " + lambda + "))", "18");
+        CHECK_THAT(messagesIn(text), Catch::Matchers::IsEmpty());
+    }
+    SECTION("in a finally part")
+    {
+        auto const text = statement("(tryFinally 2 @1:1-1:2 (unit 2 @1:1-1:2) " + ignored + ")", "2");
+        CHECK_THAT(messagesIn(text), Catch::Matchers::IsEmpty());
+    }
+    SECTION("in the body of a tryWith")
+    {
+        auto const text = statement("(tryWith 0 2 @1:1-1:2 (catches 8) " + ignored
+                                        + " (arm (wildcard 8 @1:1-1:2) (unit 2 @1:1-1:2)))",
+                                    "2");
+        CHECK_THAT(messagesIn(text), Catch::Matchers::IsEmpty());
+    }
+    SECTION("in a lambda that captures a local only for it")
+    {
+        auto const text = statement(R"((block 16 @1:1-1:2 (cleanup) )"
+                                    R"((let 0 "v" 2 @1:1-1:2 (string "a" 3 @1:1-1:2)) )"
+                                    R"((lambda 16 @1:1-1:2 (params (1 "x" 2)) (captures 0) (notChecked) )"
+                                        + printing("(program @1:1-1:2 (local 0 3 @1:1-1:2))") + "))",
+                                    "16");
+        CHECK_THAT(messagesIn(text), Catch::Matchers::IsEmpty());
+    }
+}
+
 TEST_CASE("Commands.what_is_allowed")
 {
     SECTION("all kinds of arguments and redirects")
@@ -380,6 +509,23 @@ TEST_CASE("Commands.operands_stand_in_the_order_of_evaluation")
                            std::back_inserter(columns),
                            [&](ExprId id) { return tree->expr(id).range.column; });
     CHECK(columns == std::vector<uint32_t> { 35, 41, 46, 50, 67, 70, 74 });
+}
+
+TEST_CASE("Commands.operands_of_a_command_with_all_parts")
+{
+    // The column of each operand is its place in the order.
+    auto const tree = fromText(statement(
+        printing(R"((set "A" @1:1-1:2 (string "a" 3 @1:1-1:2)) (input @1:1-1:2 (string "b" 3 @1:2-1:3)) )"
+                 R"((program @1:1-1:2 (string "c" 3 @1:3-1:4) (pattern @1:1-1:2 (string "d" 3 @1:4-1:5)) )"
+                 R"((string "e" 3 @1:5-1:6) (redirect output @1:1-1:2 (string "f" 3 @1:6-1:7))) )"
+                 R"((builtinCommand "grep" @1:1-1:2 (string "g" 3 @1:7-1:8)))")));
+    REQUIRE(tree);
+    auto const& match = tree->expr(tree->main().statements.front());
+    auto columns = std::vector<uint32_t> {};
+    std::ranges::transform(operandsOf(std::get<CommandExpr>(tree->expr(match.children.front()).kind)),
+                           std::back_inserter(columns),
+                           [&](ExprId id) { return tree->expr(id).range.column; });
+    CHECK(columns == std::vector<uint32_t> { 1, 2, 3, 4, 5, 6, 7 });
 }
 
 TEST_CASE("Commands.the_writer_sorts_used_commands")

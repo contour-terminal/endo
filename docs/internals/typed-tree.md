@@ -351,7 +351,8 @@ guard, then the body.
 **Early exit.** Each `tryWith` has a number unique in its function. `exitWith` leaves with an `Error` or `None`
 to a named target: `(try n)` or `function`, through all cleanup in between. With `function`, the value has the
 function's result type and becomes its result. In `main` the value may have any `option` or `result` type; the
-program ends after cleanup, and the value decides what it prints to standard error and its exit code:
+program first runs cleanup, then prints to standard error, and then ends. The value decides what it prints and its
+exit code:
 
 | The value | Printed to standard error | Exit code |
 |---|---|---|
@@ -435,7 +436,8 @@ command `timeout` as a stage.
 **Ranges.** A `command` ranges from the `&` to the end of its last stage, without parentheses around it. If a
 function stage divides a pipeline, each further `command` ranges from its first stage to its last. A `set` ranges
 over `NAME = value`, a `redirect` from its operator to its target, and an `input` over the function stage in front
-of it. Source such as `&> f` becomes two redirects with the same range.
+of it. The call of `Command.endLine` in an `input` has the range of that function stage too. Source such as `&> f`
+becomes two redirects with the same range.
 
 ### What running a command does
 
@@ -444,8 +446,8 @@ of it. Source such as `&> f` becomes two redirects with the same range.
 | 1 | Evaluate all operands in the order listed. | as for the operands of any expression |
 | 2 | Write out what `print` and `println` have buffered. | |
 | 3 | Expand all patterns, in the order listed. | Nothing starts. The result is the `Error` of the first pattern that fails, with code 1. |
-| 4 | Find the files of all external programs, as the built-in command `which` does. If a `set` names `PATH`, its value is searched. | Nothing starts. The result is the `Error` of the last program that fails here: with code 127 if it is not found, and with code 126 if the file exists but may not be executed. A file whose name ends with `.endo` needs no permission to be executed. |
-| 5 | Look for the code point 0 in all arguments, names of programs and values of `set`. Then open the files of all redirects, in the order listed. | Nothing starts. The result is an `Error` with code 126: if the code point 0 occurs, for that, and no file is opened; otherwise for the first file that cannot be opened. Files opened before stay as they are, possibly emptied. |
+| 4 | Look for the code point 0 in all arguments, names of programs, values of `set` and targets of redirects. If there is none, find the files of all external programs, as the built-in command `which` does. If a `set` names `PATH`, its value is searched. | Nothing starts. If the code point 0 occurs, the result is an `Error` with code 126, and no program is searched. Otherwise it is the `Error` of the last program that fails here: with code 127 if it is not found, and with code 126 if the file exists but may not be executed. A file whose name ends with `.endo` needs no permission to be executed. |
+| 5 | Open the files of all redirects, in the order listed. | Nothing starts. The result is the `Error` of the first file that cannot be opened, with code 126. Files opened before stay as they are, possibly emptied. |
 | 6 | Connect the stages and start all of them. They run at the same time. | A stage that cannot start has failed with code 126. The others run on. |
 | 7 | Wait until every stage has ended. For `capture`, also read the output to its end. | |
 | 8 | Handle Ctrl-C, see [below](#ctrl-c-while-a-command-runs). | |
@@ -461,8 +463,9 @@ of it. Source such as `&> f` becomes two redirects with the same range.
 - **Errors.** What the stages write to their standard error goes to the standard error of Endo, also with
   `capture`.
 - **Variables** are added to the inherited environment of every `program`, and of the program that the built-in
-  command `timeout` starts. Other built-in commands do not see them. Endo's own environment does not change.
-- **Arguments** reach a stage exactly as they are. None can contain the code point 0; see step 5.
+  command `timeout` starts. Other built-in commands do not see them. The names of two `set` may differ only in
+  case; on Windows the last of them counts. Endo's own environment does not change.
+- **Arguments** reach a stage exactly as they are. None can contain the code point 0; see step 4.
 - **Endo scripts.** A `program` whose file name ends with `.endo` runs as `endo file arguments`, in a process of
   its own.
 - **Processes left behind.** A program may leave processes behind. Endo does not wait for them, except that
@@ -476,9 +479,11 @@ of it. Source such as `&> f` becomes two redirects with the same range.
 
 - `/` separates directories on every system.
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any
-  number of directories and follows no symbolic links. `\` makes the next character ordinary.
+  number of directories and follows no symbolic links. It does not match a directory whose name starts with `.`; to
+  reach into one, a pattern needs a part for it that starts with `.`. `\` makes the next character ordinary.
 - `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set. A
-  `[` without a `]` that closes it is an ordinary character.
+  `[` without a `]` that closes it is an ordinary character. A range such as `[a-z]` goes by code point on every
+  system.
 - A pattern is not valid if it has a reversed range such as `[9-0]`, or, on Windows, a drive behind the first part,
   as in `a/D:/*`.
 - A pattern that contains the code point 0 matches nothing.
@@ -515,10 +520,10 @@ The messages below are examples; their wording is not fixed.
 |---|---|---|
 | a pattern fails | 1 | `no file matches '*.tmp'` |
 | a stage ends with exit code 0 | not failed | |
-| a stage ends with another exit code | that code | `'git' failed with exit code 128` |
+| a stage ends with another exit code | that code, on Windows as a number without a sign, such as 3221225786 | `'git' failed with exit code 128` |
 | a stage is ended by signal *n* | 128 + *n* | `'git' was ended by signal 15` |
 | a program is not found | 127 | `'gti' was not found` |
-| the file of a program may not be executed, the code point 0 occurs where step 5 looks for it, the file of a redirect cannot be opened, or a stage cannot start | 126 | `cannot open 'out.txt': permission denied` |
+| the file of a program may not be executed, the code point 0 occurs where step 4 looks for it, the file of a redirect cannot be opened, or a stage cannot start | 126 | `cannot open 'out.txt': permission denied` |
 | a built-in command cannot write its output, except in the cases below | its exit code, or 1 if that is 0 | `'cat' could not write its output` |
 | a stage ends because the next one stopped reading | not failed | |
 
