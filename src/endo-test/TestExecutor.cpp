@@ -29,6 +29,7 @@
 
 #include "IsolineRunner.hpp"
 #include "OutputCheck.hpp"
+#include "PromptRunner.hpp"
 
 #if defined(ENDO_HAS_WASM) && !defined(_WIN32)
     #include <endo-language/CompileToWasm.hpp>
@@ -290,6 +291,8 @@ TestResult TestExecutor::run(TestFile const& testFile)
 
     if (testFile.mode == TestMode::Isoline)
         return runOnIsoline(testFile);
+    if (testFile.mode == TestMode::Prompt)
+        return runAtPrompt(testFile);
 
     auto const startTime = std::chrono::steady_clock::now();
 
@@ -521,7 +524,8 @@ TestResult TestExecutor::run(TestFile const& testFile)
 #endif
         }
 
-        case TestMode::Isoline: break; // Handled above.
+        case TestMode::Isoline: // Handled above.
+        case TestMode::Prompt: break;
 
         case TestMode::Structured: {
             // Execute with structured command state

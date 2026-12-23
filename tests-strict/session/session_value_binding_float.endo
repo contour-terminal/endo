@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Session value binding float
+# expect: 3.14
+# session-separator: ---
+# mode: prompt
+
+let pi = 3.14
+
+# ---
+print pi

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Basic command substitution in F# expression context
+# expect: hello
+# mode: prompt
+
+print $(echo hello)

@@ -190,6 +190,8 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                     result.mode = TestMode::Structured;
                 else if (modeStr == "shell")
                     result.mode = TestMode::Shell;
+                else if (modeStr == "prompt")
+                    result.mode = TestMode::Prompt;
                 else if (modeStr == "wasm")
                     result.mode = TestMode::Wasm;
                 else if (modeStr == "isoline" || modeStr == "check") // The files of tests-strict say `check`.

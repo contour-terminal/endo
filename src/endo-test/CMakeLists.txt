@@ -19,6 +19,7 @@ if(ENDO_TESTING)
         IsolineRunner.hpp IsolineRunner.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
+        PromptRunner.hpp PromptRunner.cpp
         Shard.hpp
         SkipLists.hpp SkipLists.cpp
         TestProcesses.hpp TestProcesses.cpp
