@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/output/TableFormatter.hpp>
 
-#include <endo-language/builtins/BuiltinImpls.hpp>
-
-#include <CoreVM/CoreVM.hpp>
-#include <CoreVM/types/TypeRegistry.hpp>
-#include <CoreVM/types/TypedObject.hpp>
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <ranges>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,86 +16,39 @@ using namespace endo;
 namespace
 {
 
-/// @brief One FileInfo record's worth of fixture data.
+/// @brief One file's worth of fixture data.
 struct FileFixture
 {
     std::string_view name;
-    int64_t size = 0;
-    int64_t mode = 0644;
+    std::string_view size;
+    std::string_view mode = "rw-r--r--";
+    int64_t modeBits = 0644;
     bool isDir = false;
     bool isSymlink = false;
     std::string_view target;
     std::string_view path;
 };
 
-/// @brief Owns a Runner and builds FileInfo lists from fixture rows.
-///
-/// formatRecordTable() reads real VM records, so a table test needs a live Runner. The Runner's
-/// string arena and object pool also keep the allocated records alive for the test's duration.
-class RecordBuilder
+/// @brief A listing of files, as whoever has the records delivers it.
+[[nodiscard]] Table makeListing(std::span<FileFixture const> fixtures)
 {
-  public:
-    RecordBuilder():
-        _program(makeHostProgram()),
-        _runner(_program.findFunction("host"),
-                nullptr,
-                &_globals,
-                CoreVM::RuntimeConfig::defaultConfig(),
-                nullptr)
-    {
-    }
-
-    /// @brief Builds a cons-list of FileInfo records, in fixture order.
-    [[nodiscard]] CoreVM::TypedObject* makeFileInfoList(std::span<FileFixture const> fixtures)
-    {
-        auto* list = _runner.makeNilList(CoreVM::LiteralType::Object);
-
-        for (auto const& f: fixtures | std::views::reverse)
-        {
-            // Through the shared builder, so these fixtures exercise the same slot layout the
-            // real producers write.
-            auto* record = builtins::makeFileInfoRecord(&_runner,
-                                                        { .name = f.name,
-                                                          .path = f.path,
-                                                          .symlinkTarget = f.target,
-                                                          .size = f.size,
-                                                          .mode = f.mode,
-                                                          .mtime = 1700000000,
-                                                          .isDir = f.isDir,
-                                                          .isSymlink = f.isSymlink });
-            // A fixture with no path is then nulled out deliberately: the builder never emits a
-            // null slot, but a record built before FileInfo carried the field would read as one,
-            // and the renderer has to survive it.
-            if (f.path.empty())
-                record->setSlot(7, uintptr_t { 0 });
-
-            list =
-                _runner.makeConsCell(reinterpret_cast<uintptr_t>(record), list, CoreVM::LiteralType::Object);
-        }
-        return list;
-    }
-
-    [[nodiscard]] CoreVM::Runner* runner() noexcept { return &_runner; }
-
-  private:
-    /// @brief Builds a minimal program, only so a Runner can be constructed.
-    ///
-    /// The Runner dereferences its function for the stack size and program pointer, so a null
-    /// one is not an option. The body is never executed — this test only needs the Runner's
-    /// object pool and string arena.
-    [[nodiscard]] static CoreVM::Program makeHostProgram()
-    {
-        auto pool = CoreVM::ConstantPool {};
-        pool.setFunction("host",
-                         { CoreVM::makeInstruction(CoreVM::Opcode::ILOAD, 0),
-                           CoreVM::makeInstruction(CoreVM::Opcode::URET) });
-        return CoreVM::Program { std::move(pool) };
-    }
-
-    CoreVM::Runner::Globals _globals;
-    CoreVM::Program _program;
-    CoreVM::Runner _runner;
-};
+    auto table = Table { .columns = { { .name = "name" },
+                                      { .name = "size", .kind = ColumnKind::Size },
+                                      { .name = "mode", .kind = ColumnKind::Mode },
+                                      { .name = "mtime", .kind = ColumnKind::Time } },
+                         .rows = {} };
+    for (auto const& f: fixtures)
+        table.rows.push_back({ .cells = { std::string { f.name },
+                                          std::string { f.size },
+                                          std::string { f.mode },
+                                          "2023-11-14 22:13:20" },
+                               .file = TableFile { .path = std::string { f.path },
+                                                   .target = std::string { f.target },
+                                                   .isDirectory = f.isDir,
+                                                   .isSymlink = f.isSymlink,
+                                                   .mode = f.modeBits } });
+    return table;
+}
 
 /// @brief Strips every SGR and OSC escape sequence, leaving only visible text.
 ///
@@ -141,13 +88,18 @@ class RecordBuilder
 }
 
 constexpr auto Fixtures = std::array {
-    FileFixture { .name = "docs", .size = 4096, .mode = 0755, .isDir = true, .path = "/tmp/d/docs" },
-    FileFixture { .name = "hello.txt", .size = 42, .path = "/tmp/d/hello.txt" },
+    FileFixture { .name = "docs",
+                  .size = "4.0 KB",
+                  .mode = "rwxr-xr-x",
+                  .modeBits = 0755,
+                  .isDir = true,
+                  .path = "/tmp/d/docs" },
+    FileFixture { .name = "hello.txt", .size = "42 B", .path = "/tmp/d/hello.txt" },
 };
 
 constexpr auto SymlinkFixture = std::array {
     FileFixture {
-        .name = "cfg", .size = 3, .isSymlink = true, .target = "/etc/real.conf", .path = "/tmp/d/cfg" },
+        .name = "cfg", .size = "3 B", .isSymlink = true, .target = "/etc/real.conf", .path = "/tmp/d/cfg" },
 };
 
 [[nodiscard]] TableConfig linkedConfig()
@@ -162,17 +114,28 @@ constexpr auto SymlinkFixture = std::array {
 }
 
 /// @brief Renders @p fixtures as a table under @p config.
-///
-/// The Runner only has to outlive the format call, so it lives and dies inside this helper —
-/// every case below would otherwise repeat the same three lines to say so.
 [[nodiscard]] std::string renderTable(std::span<FileFixture const> fixtures,
                                       TableConfig const& config = linkedConfig())
 {
-    auto builder = RecordBuilder {};
-    return formatRecordTable(builder.makeFileInfoList(fixtures), builder.runner(), config);
+    return formatTable(makeListing(fixtures), config);
 }
 
 } // namespace
+
+TEST_CASE("TableFormatter.kinds_decide_the_alignment")
+{
+    auto const table = Table { .columns = { { .name = "text" },
+                                            { .name = "number", .kind = ColumnKind::Number },
+                                            { .name = "size", .kind = ColumnKind::Size },
+                                            { .name = "ok", .kind = ColumnKind::Bool } },
+                               .rows = { { .cells = { "…é", "7", "42 B", "true" } },
+                                         { .cells = { "abc", "1234567", "1.5 KB", "false" } } } };
+    // The unit `B` is aligned with the first letter of `KB`.
+    CHECK(formatTable(table, { .style = TableStyle::Plain, .useColor = false })
+          == "text   number    size  ok   \n"
+             "…é          7   42 B   true \n"
+             "abc   1234567  1.5 KB  false\n");
+}
 
 TEST_CASE("TableFormatter.hyperlinks.emitted_for_each_file")
 {
@@ -234,12 +197,11 @@ TEST_CASE("TableFormatter.hyperlinks.padding_is_outside_the_link")
     CHECK(linked.find("  ") == std::string::npos);
 }
 
-TEST_CASE("TableFormatter.hyperlinks.missing_path_slot_is_not_linked")
+TEST_CASE("TableFormatter.hyperlinks.missing_path_is_not_linked")
 {
-    // A record built before FileInfo carried a path (or by a producer that forgot it) must
-    // render normally rather than emitting a bogus link or crashing.
+    // A file whose path is not known must render normally rather than emitting a bogus link.
     constexpr auto Pathless = std::array {
-        FileFixture { .name = "orphan.txt", .size = 7 },
+        FileFixture { .name = "orphan.txt", .size = "7 B" },
     };
     auto const table = renderTable(Pathless);
 
@@ -249,11 +211,11 @@ TEST_CASE("TableFormatter.hyperlinks.missing_path_slot_is_not_linked")
 
 TEST_CASE("TableFormatter.hyperlinks.truncated_name_keeps_full_uri")
 {
-    // The URI comes from the path slot, not from the rendered cell, so a name clipped to fit the
+    // The URI comes from the path, not from the rendered cell, so a name clipped to fit the
     // column still points at the right file.
     constexpr auto LongName = std::array {
         FileFixture { .name = "a-very-long-file-name-that-will-certainly-be-truncated.txt",
-                      .size = 1,
+                      .size = "1 B",
                       .path = "/tmp/d/a-very-long-file-name-that-will-certainly-be-truncated.txt" },
     };
     auto config = linkedConfig();
@@ -272,47 +234,4 @@ TEST_CASE("TableFormatter.hyperlinks.symlink_row_links_the_link_itself")
 
     CHECK(table.find("\033]8;;file://box/tmp/d/cfg\033\\") != std::string::npos);
     CHECK(table.find("file:///etc/real.conf") == std::string::npos);
-}
-
-TEST_CASE("TableFormatter.record_builder_fills_every_declared_field")
-{
-    // The guard the producers never had: nothing checked producer against registry, which is how
-    // `find` shipped records whose isSymlink/target slots were never written and read back as a
-    // null string. Now that one builder writes the layout, this asserts it covers all of it — add
-    // a field to FileInfo without teaching the builder and this fails.
-    RecordBuilder builder;
-    auto* list = builder.makeFileInfoList(SymlinkFixture);
-    auto* record = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(list->getSlot(0)));
-    REQUIRE(record != nullptr);
-
-    auto const* descriptor = CoreVM::builtinTypes().get(CoreVM::BuiltinTypeId::FileInfo);
-    REQUIRE(descriptor != nullptr);
-    REQUIRE_FALSE(descriptor->fields.empty());
-
-    for (auto const& field: descriptor->fields)
-    {
-        INFO("field: FileInfo." << field.name);
-        REQUIRE(field.offset < descriptor->slotCount);
-        auto const slot = record->getSlot(field.offset);
-
-        switch (field.type)
-        {
-            case CoreVM::LiteralType::String:
-                // Never null: a null CoreString misbehaves on read. Empty is fine.
-                CHECK(slot != 0);
-                break;
-            case CoreVM::LiteralType::Object: {
-                REQUIRE(builder.runner()->isKnownObject(slot));
-                auto const* nested =
-                    reinterpret_cast<CoreVM::TypedObject const*>(static_cast<uintptr_t>(slot));
-                auto const* expected = CoreVM::builtinTypes().getByName(field.nestedTypeName);
-                REQUIRE(expected != nullptr);
-                CHECK(nested->type->id == expected->id);
-                break;
-            }
-            default:
-                // Booleans and numbers carry no "unset" encoding to check.
-                break;
-        }
-    }
 }
