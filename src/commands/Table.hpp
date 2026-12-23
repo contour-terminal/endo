@@ -31,6 +31,8 @@ struct InlineOptionDef
     std::string_view longFlag;    ///< e.g., "--recursive" (empty if none)
     std::string_view description; ///< Help text for this option
     bool takesValue = false;      ///< Whether this flag consumes the next arg as its value
+    /// Whether the command knows a value, for the program of the system; null if it knows all of them.
+    bool (*knowsValue)(std::string_view value) = nullptr;
 };
 
 /// Completion of a command's positional arguments by a query.

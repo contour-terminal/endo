@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include <commands/Commands.hpp>
+#include <commands/InlineArgParser.hpp>
 #include <commands/Table.hpp>
 
 namespace endo::commands
@@ -59,7 +60,8 @@ namespace
         { .shortFlag = {},   .longFlag = "--epoch",  .description = "Print seconds since Unix epoch" },
         { .shortFlag = {},   .longFlag = "--iso",    .description = "Print in ISO 8601 format" },
         { .shortFlag = "-f", .longFlag = "--format", .description = "Use custom format (strftime)", .takesValue = true },
-        { .shortFlag = "-d", .longFlag = "--date",   .description = "Display given date instead of now", .takesValue = true },
+        { .shortFlag = "-d", .longFlag = "--date",   .description = "Display given date instead of now", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseEpoch(value).has_value(); } },
     };
 
     constexpr InlineOptionDef EchoOptions[] = {
@@ -68,7 +70,8 @@ namespace
     };
 
     constexpr InlineOptionDef HeadOptions[] = {
-        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true },
+        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseLineCount(value).has_value(); } },
     };
 
     constexpr InlineOptionDef LnOptions[] = {
@@ -148,11 +151,13 @@ namespace
         { .shortFlag = "-r", .longFlag = {}, .description = "Reverse sort order" },
         { .shortFlag = "-n", .longFlag = {}, .description = "Compare according to numerical value" },
         { .shortFlag = "-u", .longFlag = {}, .description = "Output only unique lines" },
-        { .shortFlag = "-k", .longFlag = {}, .description = "Sort by key field number", .takesValue = true },
+        { .shortFlag = "-k", .longFlag = {}, .description = "Sort by key field number", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseSortKey(value).has_value(); } },
     };
 
     constexpr InlineOptionDef TailOptions[] = {
-        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true },
+        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseLineCount(value).has_value(); } },
         { .shortFlag = "-f", .longFlag = {}, .description = "Follow: output appended data as file grows" },
     };
 

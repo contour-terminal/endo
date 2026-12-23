@@ -4,6 +4,8 @@
 /// @file InlineArgParser.hpp
 /// @brief Shared POSIX-style argument parser for inline builtin commands.
 
+#include <cstddef>
+#include <ctime>
 #include <optional>
 #include <span>
 #include <string>
@@ -60,7 +62,7 @@ struct ParsedInlineArgs
 /// @brief Finds the first word that a command does not know, by its row in the table.
 /// @param command The command; its `systemProgram` must be set.
 /// @param words Its arguments, without its name.
-/// @return The word, or std::nullopt if it knows all of them. Their values are not looked at.
+/// @return The word, or std::nullopt if it knows all of them. It can also be the value of an option.
 [[nodiscard]] std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
                                                               std::span<std::string const> words);
 
@@ -68,6 +70,21 @@ struct ParsedInlineArgs
 /// @param text Its digits, with a `-` in front if it is negative.
 /// @return The number, or std::nullopt if the text is anything else.
 [[nodiscard]] std::optional<int> parseNumber(std::string_view text) noexcept;
+
+/// @brief Reads how many lines `head` and `tail` are to output.
+/// @param text The value of `-n`.
+/// @return The number, or std::nullopt if the text is anything but digits.
+[[nodiscard]] std::optional<std::size_t> parseLineCount(std::string_view text) noexcept;
+
+/// @brief Reads the field by which `sort` compares.
+/// @param text The value of `-k`: `2`, or `2,2`, which is the same here.
+/// @return The number of the field, or std::nullopt for anything else, such as `2n` or `1,3`.
+[[nodiscard]] std::optional<int> parseSortKey(std::string_view text) noexcept;
+
+/// @brief Reads a point in time.
+/// @param text The value of `date -d`: `@` and the seconds since 1970.
+/// @return The time, or std::nullopt for anything else.
+[[nodiscard]] std::optional<std::time_t> parseEpoch(std::string_view text) noexcept;
 
 /// @brief Takes the first of the remaining arguments.
 /// @param rest The remaining arguments, at least one.

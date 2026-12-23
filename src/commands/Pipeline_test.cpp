@@ -354,19 +354,25 @@ TEST_CASE("commands.Pipeline.systemProgram")
     REQUIRE(fixture.environment.set("PATH", fromSystemPath(fixture.directory.path())));
     CHECK(fixture.run({ command("ls", { "-la" }) }).starts_with("1: "));
     CHECK(fixture.read("errors").contains("ls: unknown option '-la'"));
+    CHECK(fixture.run({ command("head", { "-n", "-1" }) }).starts_with("1: "));
+    CHECK(fixture.read("errors").contains("head: invalid number of lines: '-1'"));
 
     auto const test = std::filesystem::path { ENDO_TEST_PROGRAM };
     auto const pathOf = [&](std::string const& name) {
         return fixture.directory / (name + test.extension().string());
     };
-    for (auto const* const name: { "ls", "ps", "mkdir" })
+    for (auto const* const name: { "ls", "ps", "head", "find", "mkdir" })
         std::filesystem::copy_file(test, pathOf(name));
 
     CHECK(fixture.run({ command("ls", { "-la", "a b" }) }) == "ok: [-la][a b]");
     CHECK(fixture.run({ command("ps", { "aux" }), command("cat") }) == "ok: [aux]");
     CHECK(fixture.run({ command("echo", { "x" }), command("ls", { "-l" }) }) == "ok: [-l]");
 
+    CHECK(fixture.run({ command("head", { "-n", "-1" }) }) == "ok: [-n][-1]");
+    CHECK(fixture.run({ command("find", { ".", "-delete" }) }) == "ok: [.][-delete]");
+
     // What a command knows stays with it.
+    CHECK(fixture.run({ command("echo", { "a\nb" }), command("head", { "-n", "1" }) }) == "ok: a");
     CHECK(fixture.run({ command("ls", { "--", fixture.path("input") }) }) == "ok: " + fixture.path("input"));
     CHECK(fixture.run({ command("ps", { "--help" }) }).contains("List all processes."));
     // So does everything of one that changes files.

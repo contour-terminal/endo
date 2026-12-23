@@ -183,19 +183,18 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
 
 namespace
 {
-    /// What an option of a command says about the word behind it.
-    enum class NextWord : std::uint8_t
+    /// An option that a command knows.
+    struct KnownOption
     {
-        Free,  ///< Nothing.
-        Value, ///< It is the value of the option.
+        InlineOptionDef const* valueOf = nullptr; ///< The option whose value is the next word; null if none.
     };
 
     /// @param word A word that begins with a dash and is longer than that.
     /// @param valueInWord Whether the command knows values in the same word.
-    /// @return What it says about the next word, or std::nullopt if the command does not know it.
-    std::optional<NextWord> readOption(std::string_view word,
-                                       std::span<InlineOptionDef const> options,
-                                       SystemProgram::ValueInWord valueInWord)
+    /// @return The option, or std::nullopt if the command does not know it.
+    std::optional<KnownOption> readOption(std::string_view word,
+                                          std::span<InlineOptionDef const> options,
+                                          SystemProgram::ValueInWord valueInWord)
     {
         auto const knowsValues = valueInWord == SystemProgram::ValueInWord::Known;
         auto const* option = static_cast<InlineOptionDef const*>(nullptr);
@@ -204,7 +203,7 @@ namespace
             for (auto const letter: word.substr(1))
             {
                 if (option != nullptr && option->takesValue)
-                    return knowsValues ? std::optional { NextWord::Free } : std::nullopt;
+                    return knowsValues ? std::optional { KnownOption {} } : std::nullopt;
                 option = findShortOption(letter, options);
                 if (option == nullptr)
                     return std::nullopt;
@@ -215,11 +214,11 @@ namespace
             auto const equals = std::min(word.find('='), word.size());
             option = findLongOption(word.substr(0, equals), options);
             if (option != nullptr && equals < word.size())
-                return option->takesValue && knowsValues ? std::optional { NextWord::Free } : std::nullopt;
+                return option->takesValue && knowsValues ? std::optional { KnownOption {} } : std::nullopt;
         }
         if (option == nullptr)
             return std::nullopt;
-        return option->takesValue ? NextWord::Value : NextWord::Free;
+        return KnownOption { .valueOf = option->takesValue ? option : nullptr };
     }
 } // namespace
 
@@ -244,11 +243,14 @@ std::optional<std::string_view> findUnknownWord(CommandDescription const& comman
                 return std::nullopt;
             continue;
         }
-        auto const next = readOption(word, command.options, valueInWord);
-        if (!next)
+        auto const option = readOption(word, command.options, valueInWord);
+        if (!option)
             return word;
-        if (*next == NextWord::Value && !words.empty())
-            words = words.subspan(1);
+        if (option->valueOf == nullptr || words.empty())
+            continue;
+        if (auto const value = takeNext(words);
+            option->valueOf->knowsValue != nullptr && !option->valueOf->knowsValue(value))
+            return value;
     }
     return std::nullopt;
 }
@@ -260,6 +262,33 @@ std::optional<int> parseNumber(std::string_view text) noexcept
     if (error != std::errc {} || stoppedAt != text.data() + text.size())
         return std::nullopt;
     return value;
+}
+
+std::optional<std::size_t> parseLineCount(std::string_view text) noexcept
+{
+    auto const number = parseNumber(text);
+    return number && !text.starts_with('-') ? std::optional { static_cast<std::size_t>(*number) }
+                                            : std::nullopt;
+}
+
+std::optional<int> parseSortKey(std::string_view text) noexcept
+{
+    auto const comma = std::min(text.find(','), text.size());
+    auto const first = parseNumber(text.substr(0, comma));
+    auto const isOneField = comma == text.size() || parseNumber(text.substr(comma + 1)) == first;
+    return first && isOneField && *first > 0 ? first : std::nullopt;
+}
+
+std::optional<std::time_t> parseEpoch(std::string_view text) noexcept
+{
+    if (!text.starts_with('@'))
+        return std::nullopt;
+    text.remove_prefix(1);
+    auto seconds = 0LL;
+    auto const [stoppedAt, error] = std::from_chars(text.data(), text.data() + text.size(), seconds);
+    if (error != std::errc {} || stoppedAt != text.data() + text.size())
+        return std::nullopt;
+    return static_cast<std::time_t>(seconds);
 }
 
 std::string_view takeNext(std::span<std::string const>& rest)
