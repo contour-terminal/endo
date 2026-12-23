@@ -2,6 +2,7 @@
 #include <shell/engine/StrictLineLanguage.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -196,6 +197,66 @@ TEST_CASE("StrictLineLanguage: names in an expression", "[strict-line]")
     CHECK(prompt.offers("import To^", "Tools"));
     CHECK_FALSE(prompt.offers("let a = ear^", "abc"));
     CHECK_FALSE(prompt.offers("# ear^", "earlier"));
+}
+
+TEST_CASE("StrictLineLanguage: descriptions and order of names", "[strict-line]")
+{
+    auto const value = [](std::string name, std::string type) {
+        return frontend::VisibleName { .name = std::move(name),
+                                       .kind = frontend::NameKind::Value,
+                                       .type = std::move(type) };
+    };
+    auto prompt = Prompt {};
+    prompt.reader.earlier = { value("add", "i64 -> i64 -> i64"), value("calculateSum", "list<i64> -> i64"),
+                              value("myValue", "str"),           value("println", "str -> str"),
+                              value("sortedNames", "list<str>"), value("total", "i64 -> i64"),
+                              value("totalCount", "i64") };
+
+    struct Row
+    {
+        std::string_view line;        ///< With `^` at the cursor.
+        std::string_view first;       ///< The best candidate; empty for none at all.
+        std::string_view description; ///< What is shown beside it.
+        std::string_view second;      ///< The next one, with a lower score; empty if it does not matter.
+    };
+
+    auto const row = GENERATE(values<Row>({
+        // The type describes a function and a value.
+        { .line = "ad^", .first = "add", .description = "i64 -> i64 -> i64", .second = "" },
+        { .line = "println my^", .first = "myValue", .description = "str", .second = "" },
+        // The letters need not follow each other.
+        { .line = "calSum^", .first = "calculateSum", .description = "list<i64> -> i64", .second = "" },
+        // The whole name comes before a longer one.
+        { .line = "total^", .first = "total", .description = "i64 -> i64", .second = "totalCount" },
+        // A name of the user comes before one of the library, and replaces one that is called the same.
+        { .line = "let a = sorte^", .first = "sortedNames", .description = "list<str>", .second = "" },
+        { .line = "let a = printl^", .first = "println", .description = "str -> str", .second = "" },
+        // Without a type, as for a word of the language, nothing is shown.
+        { .line = "whil^", .first = "while", .description = "", .second = "" },
+        { .line = "zzz_unlikely^", .first = "", .description = "", .second = "" },
+        // In these places, names are no candidates.
+        { .line = "ls -tot^", .first = "", .description = "", .second = "" },
+        { .line = "ls > tot^", .first = "", .description = "", .second = "" },
+        { .line = "cat tot^", .first = "", .description = "", .second = "" },
+        { .line = "cat ./tot^", .first = "", .description = "", .second = "" },
+    }));
+    CAPTURE(row.line);
+    auto const source = marked(row.line).source;
+    auto const found = prompt.language.complete(source, row.line.find('^'));
+    REQUIRE(found.empty() == row.first.empty());
+    if (found.empty())
+        return;
+    CHECK(found[0].text == row.first);
+    CHECK(found[0].description == row.description);
+    CHECK(std::ranges::count(found, row.first, &CompletionItem::text) == 1);
+    // The letters that fit are marked if they are not the start.
+    auto const isStart = row.first.starts_with(source.substr(source.rfind(' ') + 1));
+    CHECK(found[0].matchPositions.empty() == isStart);
+    if (row.second.empty())
+        return;
+    REQUIRE(found.size() > 1);
+    CHECK(found[1].text == row.second);
+    CHECK(found[0].score > found[1].score);
 }
 
 TEST_CASE("StrictLineLanguage: words of a command", "[strict-line]")

@@ -298,8 +298,9 @@ std::vector<CompletionItem> StrictLineLanguage::candidatesIn(frontend::Analysis 
     if (spot.fileNames == ide::FileNames::Possible)
         append(items, _words.complete(with(CompletionPlace::Path), text, cursor, purpose));
 
-    std::ranges::sort(items, [](CompletionItem const& a, CompletionItem const& b) {
-        return a.score != b.score ? a.score > b.score : a.text < b.text;
+    // What starts with the word comes before that in which its letters only occur; that has their places.
+    std::ranges::sort(items, {}, [](CompletionItem const& item) {
+        return std::tuple { !item.matchPositions.empty(), -item.score, std::string_view { item.text } };
     });
     return items;
 }
