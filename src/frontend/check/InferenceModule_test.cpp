@@ -45,7 +45,8 @@ struct Sample
         { .name = "Net",
           .source = "type Port = i64 where self > 0\nlet listen (p: Port) = p + 1\nlet http = Port 80\n"
                     "let cell = ref http\ntype Vec<'a, 'n: i64> = { items: list<'a> }\n"
-                    "let first (v: Vec<i64, 3>) = v.items\n" },
+                    "let first (v: Vec<i64, 3>) = v.items\n"
+                    "type In<'a, 'p: Port> = { inner: list<'a> }\n" },
         { .name = "State",
           .source = "let cell = ref 1\nlet mut count = 1\n"
                     "let Level with\n    get () = cell.value\n    and set (v: i64) = cell <- v\n" },
@@ -143,6 +144,8 @@ TEST_CASE("Inference: wrong uses of other modules")
           "2:24 expected Net.Port, got i64 -> convert it with 'Net.Port'\n" },
         { "import Net\nlet r: ref<i64> = Net.cell", "2:19 expected ref<i64>, got ref<Net.Port>\n" },
         { "import Net\nlet s = \"a\"\nlet f (v: Net.Vec<i64, s>) = 1", "3:24 expected i64, got str\n" },
+        // The type of a value argument is one of the module.
+        { "import Net\nlet s = \"a\"\nlet f (v: Net.In<i64, s>) = 1", "3:23 expected Net.Port, got str\n" },
         { "import Net\nlet f (v: Net.Vec<i64>) = 1",
           "2:11 the type 'Net.Vec' needs 2 type arguments, but 1 is given\n" },
         // What can be changed
