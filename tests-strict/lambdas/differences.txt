@@ -1,0 +1,8 @@
+placeholder_ps_exists: the data is a list of records in the file instead of the mocked `ps`
+placeholder_ps_filter_map_command: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_filter_map: the data is a list of records in the file instead of the mocked `ps`
+placeholder_ps_filter_string_eq: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_map_command: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_map_pid: the data is a list of records in the file instead of the mocked `ps`
+placeholder_ps_map_user: the data is a list of records in the file instead of the mocked `ps`; strings in a list print with quotes
+placeholder_ps_sortBy: the data is a list of records in the file instead of the mocked `ps`

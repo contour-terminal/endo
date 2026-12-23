@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholder ps filter map command
+# expect: ["firefox"; "vim"]
+# mode: check
+
+uses console
+
+type Process = { pid: i64; user: str; command: str }
+let processes = [
+    { pid = 1; user = "root"; command = "/sbin/init" };
+    { pid = 42; user = "alice"; command = "firefox" };
+    { pid = 100; user = "bob"; command = "vim" }
+]
+let cmds = processes |> filter (_.pid > 10) |> map _.command
+
+print cmds

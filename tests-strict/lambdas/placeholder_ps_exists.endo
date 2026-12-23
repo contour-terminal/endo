@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholder ps exists
+# expect: true
+# mode: check
+
+uses console
+
+type Process = { pid: i64; user: str; command: str }
+let processes = [
+    { pid = 1; user = "root"; command = "/sbin/init" };
+    { pid = 42; user = "alice"; command = "firefox" };
+    { pid = 100; user = "bob"; command = "vim" }
+]
+let r = processes |> exists (_.pid > 50)
+
+print r
