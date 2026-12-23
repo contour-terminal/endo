@@ -314,7 +314,7 @@ syntax::Expr const* Lowerer::ownerOf(syntax::Expr const& expr)
     return owner;
 }
 
-std::vector<syntax::Expr const*> Lowerer::argumentsOf(syntax::Expr const& call) const
+std::vector<syntax::Expr const*> Lowerer::givenIn(syntax::Expr const& call) const
 {
     auto arguments = std::vector<syntax::Expr const*> {};
     // The calls and functions that are left. A function can have some of its arguments already.
@@ -381,7 +381,7 @@ std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) con
                 return add({ node.base.get() }, node.fields, &syntax::FieldInit::value);
             },
             // What a call gives can be what it was given.
-            [&](syntax::Call const& /*node*/) { return argumentsOf(expr); },
+            [&](syntax::Call const& /*node*/) { return givenIn(expr); },
             [&](syntax::Lazy const& node) { return Values { node.body.get() }; },
             [&](syntax::Index const& node) { return Values { node.base.get() }; },
             [&](syntax::Field const& node) {
@@ -393,7 +393,7 @@ std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) con
             },
             [&](syntax::Binary const& node) {
                 if (node.op == syntax::BinaryOp::Pipe)
-                    return argumentsOf(expr);
+                    return givenIn(expr);
                 return std::ranges::contains(PassingOperators, node.op)
                            ? Values { node.left.get(), node.right.get() }
                            : Values {};

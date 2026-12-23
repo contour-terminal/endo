@@ -274,7 +274,7 @@ class Lowerer
     /// @return What a call gives to a function, also behind a dot, in a pipe, or in a function that has some
     /// of
     ///         its arguments already.
-    [[nodiscard]] std::vector<syntax::Expr const*> argumentsOf(syntax::Expr const& call) const;
+    [[nodiscard]] std::vector<syntax::Expr const*> givenIn(syntax::Expr const& call) const;
     /// @param kept An expression for which isKept() is true.
     /// @return The name in it that has the value; `_` is one too.
     [[nodiscard]] syntax::Expr const& rootOf(syntax::Expr const& kept) const;
