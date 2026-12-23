@@ -211,6 +211,9 @@ the prompt are functions there. The functions give a `result`, so a `?` stands b
 `source` without `&` is an error that shows how to write it. `& bind` and `& source-env` are errors that name the
 function. At the prompt, you type all these commands without `&`, as before.
 
+Scripts and modules do not have `Shell.bind` and `Shell.loadEnvironment`, since these change the session of the user.
+They do have `Shell.setUserVariable`.
+
 `source` and `.` can only be used in top-level code, also inside an `if`, `match`, `for` or `try`. In a function they
 are an error.
 

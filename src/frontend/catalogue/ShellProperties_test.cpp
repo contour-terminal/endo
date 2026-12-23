@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -295,6 +296,50 @@ TEST_CASE("Shell properties: a completer can read them, but not set them", "[fro
           == "1:9 'shell_ls_icons' has another name now -> write Shell.lsIcons\n");
     CHECK(inCompleter("shell_ls_icons <- false")
           == "1:1 'shell_ls_icons' has another name now -> write in init.endo: Shell.lsIcons <- false\n");
+}
+
+/// The functions of the shell, each in a call.
+constexpr auto CallsOfShell = std::to_array<std::pair<std::string_view, std::string_view>>({
+    { "Shell.bind", R"((Shell.bind "ctrl+t" "transpose")?)" },
+    { "Shell.loadEnvironment", R"((Shell.loadEnvironment "vcvarsall.bat" ["x64"])?)" },
+    { "Shell.setUserVariable", R"((Shell.setUserVariable "NAME" "value")?)" },
+});
+
+TEST_CASE("Shell functions: a session file can call them", "[frontend][prompt][properties]")
+{
+    auto const [name, call] = GENERATE(from_range(CallsOfShell));
+    CAPTURE(name);
+    CHECK(reportedIn(call).empty());
+
+    auto const result = lowered(call, "init.endo", FileKind::Session);
+    REQUIRE(result.tree.has_value());
+    CHECK(mistakesOf(*result.tree).empty());
+    CHECK_THAT(endo::typedtree::toText(*result.tree), ContainsSubstring(std::string { name }));
+
+    // The arguments are texts, and the result has to be used.
+    CHECK_THAT(reportedIn(std::format("{} 1", name)), ContainsSubstring("expected str"));
+    CHECK_FALSE(reportedIn(call.substr(0, call.size() - 1)).empty());
+}
+
+TEST_CASE("Shell functions: which files have them", "[frontend][prompt][properties]")
+{
+    auto const [name, call] = GENERATE(from_range(CallsOfShell));
+    auto const kind = GENERATE(FileKind::Script, FileKind::Module);
+    CAPTURE(name);
+    auto const inFunction = std::format("let f () =\n    {}\n    Ok ()", call);
+    auto const inCompleter = reportedIn(inFunction, FileKind::Session, PropertyAccess::ReadOnly);
+    if (!std::ranges::contains(SessionFunctions, name))
+    {
+        CHECK(reportedIn(inFunction, kind).empty());
+        CHECK(inCompleter.empty());
+        return;
+    }
+    CHECK(reportedIn(inFunction, kind)
+          == std::format("2:6 '{}' belongs to the shell and can only be used in init.endo -> move it there\n",
+                         name));
+    CHECK(inCompleter == std::format("2:6 a completer cannot use '{}' -> call it in init.endo\n", name));
+    // Also without a call.
+    CHECK_THAT(reportedIn(std::format("let g = {}", name), kind), ContainsSubstring("belongs to the shell"));
 }
 
 TEST_CASE("Shell properties: settings of the AI features have no effect", "[frontend][prompt][properties]")

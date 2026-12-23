@@ -112,12 +112,12 @@ class NameReporter
                                             std::string_view name,
                                             syntax::Expr const* value);
 
-    /// Reports the use of a property of the shell that is not possible.
+    /// Reports the use of a property or of one of the SessionFunctions that is not possible in the file.
     /// @param range Its place.
     /// @param entry What the search gave for its name.
     /// @param isAssigned Whether it is assigned to; else it is read.
     /// @return Whether there is an error.
-    [[nodiscard]] bool reportShellProperty(SourceRange range, NameEntry const& entry, IsAssigned isAssigned);
+    [[nodiscard]] bool reportShellName(SourceRange range, NameEntry const& entry, IsAssigned isAssigned);
 
     /// Reports `import deploy` and `open text`, which are read as calls.
     /// @param call The call of a name that is not known.
