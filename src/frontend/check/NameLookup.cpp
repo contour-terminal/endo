@@ -272,7 +272,9 @@ std::optional<Lookup> NameLookup::findBelowOne(std::span<NameEntry const* const>
         }
         else if (!failure
                  || (failure->result == LookupResult::Missing && found.result != LookupResult::Missing))
+        {
             failure = found;
+        }
     }
     return result;
 }
