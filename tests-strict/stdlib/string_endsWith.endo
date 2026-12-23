@@ -1,0 +1,10 @@
+# description: endsWith checks suffix
+# expect: true
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+println (endsWith "lo" "hello")
+println (endsWith "world" "hello")

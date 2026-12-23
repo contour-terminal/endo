@@ -1,0 +1,5 @@
+float_arithmetic_add: a float prints with its fraction
+float_in_function: a float prints with its fraction
+float_pow: a float prints with its fraction
+scientific_notation_decimal: a float prints with its fraction
+scientific_notation: a float prints with its fraction, and without an exponent

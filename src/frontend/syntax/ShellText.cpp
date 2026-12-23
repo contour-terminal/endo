@@ -76,6 +76,44 @@ namespace
                   });
     }
 
+    /// @param rest A source.
+    /// @return Whether the last character of the line is next, and it is a backslash.
+    [[nodiscard]] bool isContinuation(std::string_view rest) noexcept
+    {
+        return rest == "\\";
+    }
+
+    /// Brackets in a word as a shell reads them.
+    struct ShellBrackets
+    {
+        bool isPattern = false; ///< Whether they stand for several words. Else they are text.
+        bool hasEscape = false; ///< Whether a backslash stands in them.
+    };
+
+    /// @param source The source from a `{` or `[` on.
+    /// @return The brackets, or nothing if they are not closed in the same word, or have quotes or other
+    ///         braces in them.
+    [[nodiscard]] std::optional<ShellBrackets> bracketsAt(std::string_view source) noexcept
+    {
+        auto const isSet = source.starts_with('[');
+        auto result = ShellBrackets { .isPattern = isSet };
+        auto isEscaped = false;
+        for (auto const index: std::views::iota(std::size_t { 1 }, source.size()))
+        {
+            auto const rest = source.substr(index);
+            if (std::exchange(isEscaped, false))
+                continue;
+            if (rest.front() == (isSet ? ']' : '}') && !(isSet && isFirstInSet(source, index)))
+                return result;
+            if (WordEnds.contains(rest.front()) || std::string_view { "\"'`{" }.contains(rest.front()))
+                return std::nullopt;
+            isEscaped = rest.front() == '\\';
+            result.hasEscape = result.hasEscape || isEscaped;
+            result.isPattern = result.isPattern || rest.front() == ',' || rest.starts_with("..");
+        }
+        return std::nullopt;
+    }
+
     /// Reads a word as a shell does.
     class ShellWordReader
     {
@@ -101,7 +139,7 @@ namespace
                 return std::nullopt;
             _word.role = _context.role;
             _word.length = position();
-            _word.isContinued = isContinuation();
+            _word.isContinued = isContinuation(_source.substr(position()));
             return std::move(_word);
         }
 
@@ -118,16 +156,9 @@ namespace
             return std::min(_source.size(), MaxRepeatedCode + 1) - _rest.size();
         }
 
-        /// @return Whether the last character of the line is next, and it is a backslash.
-        [[nodiscard]] bool isContinuation() const noexcept
-        {
-            return _rest == "\\" && position() + 1 == _source.size();
-        }
-
         [[nodiscard]] bool isAtEnd() const noexcept
         {
-            return _rest.empty() || WordEnds.contains(_rest.front())
-                   || (_context.closer != '\0' && _rest.front() == _context.closer) || isContinuation();
+            return _rest.empty() || endsWord(_source.substr(position()), _context);
         }
 
         [[nodiscard]] bool readPiece()
@@ -266,6 +297,8 @@ namespace
         /// Reads `{a,b}` or `{1..3}`. Other braces are text.
         [[nodiscard]] bool readBraces()
         {
+            if (auto const braces = bracketsAt(_rest); braces && braces->hasEscape)
+                return !braces->isPattern && add(ShellPieceKind::Text, takeFrom(_rest, 1));
             auto const end = _rest.find('}');
             if (end == std::string_view::npos)
                 return false;
@@ -347,15 +380,43 @@ namespace
             return quotedNames(run.front().text);
         return interpolated(run, origin);
     }
-
-    /// @return Whether code is correct on its own.
-    [[nodiscard]] bool isCode(std::string code)
-    {
-        auto diagnostics = Diagnostics { {} };
-        static_cast<void>(parse(std::move(code), {}, diagnostics));
-        return !diagnostics.hasErrors();
-    }
 } // namespace
+
+bool isCode(std::string code)
+{
+    auto diagnostics = Diagnostics { {} };
+    static_cast<void>(parse(std::move(code), {}, diagnostics));
+    return !diagnostics.hasErrors();
+}
+
+bool endsWord(std::string_view rest, ShellWordContext const& context) noexcept
+{
+    auto const isEnd = [&](std::string_view text) {
+        return text.empty() || WordEnds.contains(text.front())
+               || (context.closer != '\0' && text.front() == context.closer) || isContinuation(text);
+    };
+    return isEnd(rest)
+           || (context.lastComma == LastComma::Separator && rest.starts_with(',') && isEnd(rest.substr(1)));
+}
+
+bool hasEscapeInPattern(std::string_view source) noexcept
+{
+    auto isEscaped = false;
+    for (auto const index: std::views::iota(std::size_t { 0 }, source.size()))
+    {
+        auto const character = source[index];
+        if (std::exchange(isEscaped, false))
+            continue;
+        if (WordEnds.contains(character) || std::string_view { "\"'`" }.contains(character))
+            return false;
+        if (character == '{' || character == '[')
+            if (auto const brackets = bracketsAt(source.substr(index)))
+                if (brackets->isPattern && brackets->hasEscape)
+                    return true;
+        isEscaped = character == '\\';
+    }
+    return false;
+}
 
 std::string quotedText(std::string_view text)
 {
@@ -496,6 +557,7 @@ ShellSubstitution readSubstitution(std::string_view source, SubstitutionPlace pl
     constexpr auto Unknown = std::string_view { "(& command)?" };
     auto const isBacktick = source.starts_with('`');
     auto const ends = std::string_view { place == SubstitutionPlace::Code ? "\n" : "\"\n" };
+    auto const whole = source;
     // Only the start matters, and the source can be long.
     source = source.substr(0, MaxRepeatedCode + 3);
     auto const rest = source.substr(0, source.find_first_of(ends)).substr(isBacktick ? 1 : 2);
@@ -508,10 +570,9 @@ ShellSubstitution readSubstitution(std::string_view source, SubstitutionPlace pl
     auto const special = std::string_view { place == SubstitutionPlace::Interpolated ? "($`{" : "($`" };
     auto expression = std::format("(& {})?", command);
     if (!isClosed || command.find_first_of(special) != std::string_view::npos)
-        return { .expression = std::string { Unknown }, .isAlone = true };
-    auto const behind = rest.substr(command.size() + 1);
+        return { .expression = std::string { Unknown }, .behind = {} };
     return { .expression = isCode(expression) ? std::move(expression) : std::string { Unknown },
-             .isAlone = behind.empty() || (behind.front() != '(' && WordEnds.contains(behind.front())) };
+             .behind = whole.substr((isBacktick ? 1 : 2) + command.size() + 1) };
 }
 
 } // namespace endo::frontend::syntax

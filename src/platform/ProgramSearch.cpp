@@ -115,6 +115,12 @@ std::vector<std::filesystem::path> locatePrograms(std::string_view name,
     // The system would end the name at the code point 0, and find another program.
     if (name.contains('\0'))
         return {};
+    if (rules.known != nullptr && !isProgramPath(name, rules))
+    {
+        auto const program = rules.known->find(name);
+        return program != rules.known->end() ? std::vector { program->second }
+                                             : std::vector<std::filesystem::path> {};
+    }
     auto const directories = isProgramPath(name, rules) ? std::vector { std::filesystem::path {} }
                                                         : directoriesOf(environment, rules);
     auto const isProgram = [&](std::string_view fileName, std::filesystem::path const& path) {

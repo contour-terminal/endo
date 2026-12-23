@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GLab completer: options for unknown single subcommand
+# expect: --help
+# expect: --version
+# expect: -R
+# expect: --repo
+# expect:
+# source-file: tests-strict/completers/glab.endo
+# mode: check
+
+uses console
+
+glab_complete ["unknown"] "-" |> each (println _.text)

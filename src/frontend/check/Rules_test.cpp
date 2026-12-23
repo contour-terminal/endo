@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>

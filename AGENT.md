@@ -17,6 +17,8 @@ Source → Lexer → Parser → AST → Semantic Analysis → Code Generation �
 | `src/CoreVM/` | Bytecode virtual machine, IR, type system, garbage collector, runtime |
 | `src/endo-language/` | Compiler frontend: lexer, parser, AST, semantic analysis, codegen, formatter, IDE support |
 | `src/shell/` | Interactive shell: builtins, job control, completion, history, TTY abstraction |
+| `src/frontend/` | Front end of the strict language, behind `endo check`: parser, names, types, rules, and the translation into the typed tree. Free of CoreVM |
+| `src/typedtree/` | The typed tree, what the front end hands on: its data, text form and validator. Described in `docs/internals/typed-tree.md` |
 | `src/lsp/` | Language Server Protocol implementation (50+ providers across 4 tiers) |
 | `src/platform/` | endo's own OS abstraction: processes (`ProcessManager`), `Pipe`, `ProcessProvider`, `ProjectFileTree`, install paths. The generic layer is core-cpp's `core::platform` |
 | `src/agent/` | AI agent integration (LLM providers, MCP client) |
@@ -25,11 +27,14 @@ Source → Lexer → Parser → AST → Semantic Analysis → Code Generation �
 | `src/http/` | HTTP client abstraction (for `fetch` builtin) |
 | `src/commands/` | The built-in commands that need no shell (`cat`, `sort`, …): what they may use (`Context`), their table, and how they read and write. Today's shell runs them too. Uses neither the language nor the shell |
 | `src/runtime/` | Endo's future runtime on Isoline: the runtime module, and sessions, which link compiled modules and run them. In `endo` only with `ENDO_ISOLINE_SHELL` |
+| `src/runtime/library/` | The library of the strict language: `Natives.endoi` declares the built-in types and the functions that the runtime implements, `Prelude.endo` and `Seq.endo` are written in Endo |
 | `src/codegen/` | Endo's future code generator, from checked files to WebAssembly modules for `src/runtime`; so far the builders for modules and functions |
 | `src/endo-test/` | E2E test runner for `.endo` test files |
 | `src/testing/` | The Windows dialog suppression linked into every executable (`cmake/WindowsDialogs.cmake`) |
 | `tests/` | E2E test files organized by category (37+ subdirectories) |
+| `tests-strict/` | Programs in the strict language, checked by the tests of `src/frontend/`; those in `docs/` are the samples of `docs/strict/language/` |
 | `docs/language/` | Language specification (18 pages, MkDocs site) |
+| `docs/strict/` | Pages in the strict language, which replace today's at the switch; not published before |
 
 ---
 

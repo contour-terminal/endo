@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ? operator on None from env: propagates None
+# mode: check
+
+uses env
+
+let unwrap (opt: option<str>) = Some (opt?)
+
+let r = unwrap (env "MISSING")

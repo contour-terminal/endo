@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A script with arguments and an exit code
+# expect: Hello, nobody!
+# expect:
+# mode: check
+
+uses console
+
+let greeting (names: list<str>): str =
+    match names with
+    | [] -> "Hello, nobody!"
+    | [name] -> $"Hello, {name}!"
+    | first :: rest -> $"Hello, {first} and {length rest} more!"
+
+println (greeting args)
+# => Hello, nobody!
+
+if length args > 5 then exit 2

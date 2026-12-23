@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
 #include <span>
+#include <string>
+#include <string_view>
 
 #include <codegen/Builtins.hpp>
 
@@ -18,6 +21,9 @@ namespace
     constexpr auto ExponentMark = std::array { NegativeExponent };
     constexpr auto OverflowMark = std::array { Overflow };
     constexpr auto ShiftMark = std::array { ShiftAmount };
+
+    constexpr auto PreludeModule = std::string_view { "library/Prelude" };
+    constexpr auto SeqModule = std::string_view { "library/Seq" };
 
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
@@ -42,10 +48,40 @@ namespace
         { .name = "File.size", .home = Host, .import = {}, .marks = {} },
         { .name = "File.writeAll", .home = Host, .import = {}, .marks = {} },
         { .name = "FileMode.fromBits", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "FileMode.group",
+          .home = Library,
+          .import = "FileMode.group",
+          .marks = {},
+          .module = PreludeModule },
+        { .name = "FileMode.other",
+          .home = Library,
+          .import = "FileMode.other",
+          .marks = {},
+          .module = PreludeModule },
+        { .name = "FileMode.owner",
+          .home = Library,
+          .import = "FileMode.owner",
+          .marks = {},
+          .module = PreludeModule },
         { .name = "Json.query", .home = Host, .import = {}, .marks = {} },
         { .name = "Markdown.render", .home = Host, .import = {}, .marks = {} },
         { .name = "Markdown.toHtml", .home = Host, .import = {}, .marks = {} },
         { .name = "Markdown.toText", .home = Host, .import = {}, .marks = {} },
+        { .name = "Option.bind",
+          .home = Library,
+          .import = "Option.bind",
+          .marks = {},
+          .module = PreludeModule },
+        { .name = "Option.defaultValue",
+          .home = Library,
+          .import = "Option.defaultValue",
+          .marks = {},
+          .module = PreludeModule },
+        { .name = "Option.map",
+          .home = Library,
+          .import = "Option.map",
+          .marks = {},
+          .module = PreludeModule },
         { .name = "Path.basename", .home = Host, .import = {}, .marks = {} },
         { .name = "Path.delimiter", .home = Host, .import = {}, .marks = {} },
         { .name = "Path.dirname", .home = Host, .import = {}, .marks = {} },
@@ -56,6 +92,9 @@ namespace
         { .name = "Path.temporary_directory", .home = Host, .import = {}, .marks = {} },
         { .name = "Process.kill", .home = Host, .import = {}, .marks = {} },
         { .name = "Process.signal", .home = Host, .import = {}, .marks = {} },
+        { .name = "Seq.each", .home = Library, .import = "each", .marks = {}, .module = SeqModule },
+        { .name = "Seq.take", .home = Library, .import = "take", .marks = {}, .module = SeqModule },
+        { .name = "Seq.toList", .home = Library, .import = "toList", .marks = {}, .module = SeqModule },
         { .name = "Size.fromBytes", .home = InPlace, .import = {}, .marks = {} },
         { .name = "Size.fromGB", .home = InPlace, .import = {}, .marks = OverflowMark },
         { .name = "Size.fromKB", .home = InPlace, .import = {}, .marks = OverflowMark },
@@ -84,27 +123,45 @@ namespace
         { .name = "codepoints", .home = Host, .import = {}, .marks = {} },
         { .name = "concat", .home = InPlace, .import = {}, .marks = {} },
         { .name = "contains", .home = Host, .import = {}, .marks = {} },
+        { .name = "distinct", .home = Library, .import = "distinct", .marks = {}, .module = PreludeModule },
+        { .name = "drop", .home = Library, .import = "drop", .marks = {}, .module = PreludeModule },
+        { .name = "each", .home = Library, .import = "each", .marks = {}, .module = PreludeModule },
         { .name = "endsWith", .home = Host, .import = {}, .marks = {} },
         { .name = "env", .home = Host, .import = {}, .marks = {} },
         { .name = "exec", .home = Host, .import = {}, .marks = {} },
+        { .name = "exists", .home = Library, .import = "exists", .marks = {}, .module = PreludeModule },
         { .name = "exit", .home = RuntimeModule, .import = "exit_with", .marks = {} },
         { .name = "fetch", .home = Host, .import = {}, .marks = {} },
+        { .name = "filter", .home = Library, .import = "filter", .marks = {}, .module = PreludeModule },
+        { .name = "find", .home = Library, .import = "find", .marks = {}, .module = PreludeModule },
+        { .name = "flatten", .home = Library, .import = "flatten", .marks = {}, .module = PreludeModule },
+        { .name = "fold", .home = Library, .import = "fold", .marks = {}, .module = PreludeModule },
+        { .name = "forall", .home = Library, .import = "forall", .marks = {}, .module = PreludeModule },
         { .name = "force", .home = RuntimeModule, .import = "force", .marks = {} },
         { .name = "formatDateTime", .home = Host, .import = {}, .marks = {} },
         { .name = "formatMode", .home = Host, .import = {}, .marks = {} },
         { .name = "formatNumber", .home = Host, .import = {}, .marks = {} },
         { .name = "formatTimeSpan", .home = Host, .import = {}, .marks = {} },
+        { .name = "fst", .home = Library, .import = "fst", .marks = {}, .module = PreludeModule },
         { .name = "grapheme_length", .home = Host, .import = {}, .marks = {} },
         { .name = "graphemes", .home = Host, .import = {}, .marks = {} },
+        { .name = "groupBy", .home = Library, .import = "groupBy", .marks = {}, .module = PreludeModule },
+        { .name = "head", .home = Library, .import = "head", .marks = {}, .module = PreludeModule },
         { .name = "httpServe", .home = Host, .import = {}, .marks = {} },
+        { .name = "ignore", .home = Library, .import = "ignore", .marks = {}, .module = PreludeModule },
+        { .name = "isEmpty", .home = Library, .import = "isEmpty", .marks = {}, .module = PreludeModule },
         { .name = "isExecutable", .home = Host, .import = {}, .marks = {} },
         { .name = "isReadable", .home = Host, .import = {}, .marks = {} },
         { .name = "isWritable", .home = Host, .import = {}, .marks = {} },
         { .name = "join", .home = Host, .import = {}, .marks = {} },
+        { .name = "last", .home = Library, .import = "last", .marks = {}, .module = PreludeModule },
         { .name = "length", .home = RuntimeModule, .import = "length", .marks = {} },
         { .name = "lines", .home = Host, .import = {}, .marks = {} },
         { .name = "ls", .home = Host, .import = {}, .marks = {} },
+        { .name = "map", .home = Library, .import = "map", .marks = {}, .module = PreludeModule },
         { .name = "markdown", .home = Host, .import = {}, .marks = {} },
+        { .name = "not", .home = Library, .import = "not", .marks = {}, .module = PreludeModule },
+        { .name = "nth", .home = Library, .import = "nth", .marks = {}, .module = PreludeModule },
         { .name = "parseF64", .home = Host, .import = {}, .marks = {} },
         { .name = "parseI64", .home = Host, .import = {}, .marks = {} },
         { .name = "print", .home = RuntimeModule, .import = "print", .marks = {} },
@@ -113,8 +170,11 @@ namespace
         { .name = "rand", .home = Host, .import = {}, .marks = {} },
         { .name = "range", .home = InPlace, .import = {}, .marks = {} },
         { .name = "rangeStep", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "reduce", .home = Library, .import = "reduce", .marks = {}, .module = PreludeModule },
         { .name = "repeat", .home = Host, .import = {}, .marks = {} },
         { .name = "replace", .home = Host, .import = {}, .marks = {} },
+        { .name = "replicate", .home = Library, .import = "replicate", .marks = {}, .module = PreludeModule },
+        { .name = "reverse", .home = Library, .import = "reverse", .marks = {}, .module = PreludeModule },
         { .name = "saturatingAdd", .home = InPlace, .import = {}, .marks = {} },
         { .name = "saturatingDiv", .home = InPlace, .import = {}, .marks = DivisionMark },
         { .name = "saturatingMul", .home = InPlace, .import = {}, .marks = {} },
@@ -124,13 +184,19 @@ namespace
         { .name = "shiftLeft", .home = InPlace, .import = {}, .marks = ShiftMark },
         { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMark },
         { .name = "sleep", .home = Host, .import = {}, .marks = {} },
+        { .name = "snd", .home = Library, .import = "snd", .marks = {}, .module = PreludeModule },
+        { .name = "sort", .home = Library, .import = "sort", .marks = {}, .module = PreludeModule },
+        { .name = "sortBy", .home = Library, .import = "sortBy", .marks = {}, .module = PreludeModule },
         { .name = "split", .home = Host, .import = {}, .marks = {} },
         { .name = "startsWith", .home = Host, .import = {}, .marks = {} },
         { .name = "sum", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "tail", .home = Library, .import = "tail", .marks = {}, .module = PreludeModule },
+        { .name = "take", .home = Library, .import = "take", .marks = {}, .module = PreludeModule },
         { .name = "time", .home = Host, .import = {}, .marks = {} },
         { .name = "toLower", .home = Host, .import = {}, .marks = {} },
         { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },
         { .name = "toUpper", .home = Host, .import = {}, .marks = {} },
+        { .name = "trd", .home = Library, .import = "trd", .marks = {}, .module = PreludeModule },
         { .name = "trim", .home = Host, .import = {}, .marks = {} },
         { .name = "tryBigint", .home = InPlace, .import = {}, .marks = {} },
         { .name = "tryI16", .home = InPlace, .import = {}, .marks = {} },
@@ -148,6 +214,7 @@ namespace
         { .name = "wrappingNeg", .home = InPlace, .import = {}, .marks = {} },
         { .name = "wrappingPow", .home = InPlace, .import = {}, .marks = ExponentMark },
         { .name = "wrappingSub", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "zip", .home = Library, .import = "zip", .marks = {}, .module = PreludeModule },
     });
     // In order, and none twice.
     static_assert(std::ranges::adjacent_find(Builtins, std::ranges::greater_equal {}, &Builtin::name)
@@ -156,7 +223,18 @@ namespace
     static_assert(std::ranges::all_of(Builtins, [](Builtin const& it) {
         return it.home == InPlace || it.marks.empty();
     }));
+    static_assert(std::ranges::all_of(Builtins, [](Builtin const& it) {
+        return (it.home == Library) == it.module.starts_with(LibraryPrefix);
+    }));
 } // namespace
+
+std::string libraryModuleOf(std::string_view fileName)
+{
+    constexpr auto Extension = std::string_view { ".endo" };
+    if (fileName.ends_with(Extension))
+        fileName.remove_suffix(Extension.size());
+    return std::format("{}{}", LibraryPrefix, fileName);
+}
 
 Builtin const* findBuiltin(std::string_view name) noexcept
 {

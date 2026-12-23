@@ -14,6 +14,19 @@
 namespace endo
 {
 
+namespace
+{
+    /// @param directory The entry at hand; must outlive the answer.
+    /// @return The question for a FindEntry, asked of the disk that this command walks.
+    [[nodiscard]] find::DirectoryEmptiness emptinessOnDisk(std::filesystem::path const& directory)
+    {
+        return find::DirectoryEmptiness { [&directory] {
+            auto ec = std::error_code {};
+            return std::filesystem::is_empty(directory, ec) && !ec;
+        } };
+    }
+} // namespace
+
 FindCommand::FindCommand(find::FindOptions options, std::unique_ptr<find::Expr> expression):
     _options(std::move(options)), _expression(std::move(expression))
 {
@@ -58,6 +71,7 @@ CoreVM::TypedObject* FindCommand::execute(CoreVM::Runner& runner) const
                     .size = fs::is_regular_file(status) ? fs::file_size(canonicalSearch, ec) : 0,
                     .mtime = fs::last_write_time(canonicalSearch, ec),
                     .depth = 0,
+                    .isEmptyDirectory = emptinessOnDisk(canonicalSearch),
                 };
                 if (!_expression || _expression->evaluate(entry))
                 {
@@ -112,6 +126,7 @@ CoreVM::TypedObject* FindCommand::execute(CoreVM::Runner& runner) const
                 .size = dirEntry.is_regular_file(ec) ? dirEntry.file_size(ec) : 0,
                 .mtime = dirEntry.last_write_time(ec),
                 .depth = depth,
+                .isEmptyDirectory = emptinessOnDisk(dirEntry.path()),
             };
 
             if (!_expression || _expression->evaluate(entry))

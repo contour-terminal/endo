@@ -14,6 +14,7 @@
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <frontend/syntax/TextFunctions.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -141,6 +142,24 @@ bool Parser::startsWithCommand() const noexcept
     return false;
 }
 
+/// Fails if a function of the library starts the statement, and a path without quotes follows it.
+/// @return Whether it did.
+bool Parser::failBareText()
+{
+    auto const& token = peek();
+    if (!std::ranges::contains(TextFunctions, token.text))
+        return false;
+    auto text = _cursor.restOfLine(token.range).substr(token.text.size());
+    text.remove_prefix(std::min(text.find_first_not_of(" \t"), text.size()));
+    auto const word = text.substr(0, text.find_first_of(" \t"));
+    if (!startsPath(word) && !startsAbsolutePath(word) && !word.starts_with("*."))
+        return false;
+    fail(token.range,
+         std::format("'{}' is a function, and a text behind it needs quotes", token.text),
+         textHint(token.text, text));
+    return true;
+}
+
 /// Fails if the current token starts something that cannot stand where a statement starts.
 void Parser::inspectStatementStart()
 {
@@ -148,7 +167,7 @@ void Parser::inspectStatementStart()
     auto const isCommand = startsWithCommand();
     if (token.word == Word::Export && (isCommand || isFollowedBy(Follower::Name)))
         fail(token.range, "'export' is not available in files", "write: let export NAME = value");
-    if (isCommand)
+    if (isCommand && !failBareText())
         fail(token.range,
              "commands in files start with '&'",
              "write & in front of it; to subtract, put spaces on both sides of the '-'");

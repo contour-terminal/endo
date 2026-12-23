@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Let-in with typed function parameters and return
+# expect: 7
+# mode: check
+
+uses console
+
+let result = let add (x: bigint) (y: bigint): bigint = x + y in add 3 4
+
+print result

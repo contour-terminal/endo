@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unused function parameter produces an error
+# expect-error: is defined but never used
+# skip: the checker does not report a binding that is never used
+# mode: check
+
+uses console
+
+let f (x: i64) (y: i64) = x
+
+print (f 1 2)

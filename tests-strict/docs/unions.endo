@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A union type, and a field that every case has
+# expect: Cat ("Tom", 9)
+# expect: Tom has 9 lives
+# expect: Tom
+# expect:
+# mode: check
+
+uses console
+
+type Pet =
+    | Dog of name: str
+    | Cat of name: str * lives: i64
+
+let describe (pet: Pet): str =
+    match pet with
+    | Dog name -> $"{name} barks"
+    | Cat (name, lives) -> $"{name} has {lives} lives"
+
+let tom = Cat ("Tom", 9)
+
+println tom
+# => Cat ("Tom", 9)
+
+println (describe tom)
+# => Tom has 9 lives
+
+println tom.name
+# => Tom

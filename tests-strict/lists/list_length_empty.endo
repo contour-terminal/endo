@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List length empty
+# expect: 0
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+print (length empty)

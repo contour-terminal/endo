@@ -30,12 +30,13 @@ inline constexpr auto NativePathStyle =
 
 /// Finds the files that a pattern such as `src/*.c` matches.
 ///
-/// `*` matches any text, `?` one character, `[a-z]` one of a set and `[!a-z]` one outside of it; `^` is the
-/// same as `!`, and a `]` that comes first belongs to the set. None of them matches a separator, or a `.` at
-/// the start of a name. `**` as a whole part of the path matches any number of directories, without following
-/// symbolic links; at the end of the pattern, it matches everything below. `\` makes the next character
-/// ordinary, with PathStyle::Windows only in front of `*`, `?`, `[`, `]` and `\`. A `[` that starts no set in
-/// the same part is ordinary. An ordinary character that separates parts still does so.
+/// `*` matches any text, `?` one character, `[a-z]` one of a set and `[!a-z]` one outside of it, and a `]`
+/// that comes first belongs to the set. `[^ab]` means the same as `[!ab]`, never "`^`, `a` or `b`". None of
+/// them matches a separator, or a `.` at the start of a name. A part of the path is recursive only if it is
+/// exactly `**`: then it matches any number of directories, without following symbolic links, and at the end
+/// of the pattern everything below. `***` and more mean the same as `*`, and go into no directory. `\` makes
+/// the next character ordinary, with PathStyle::Windows only in front of `*`, `?`, `[`, `]` and `\`. A `[`
+/// that starts no set in the same part is ordinary. An ordinary character that separates parts still does so.
 /// @param pattern The pattern, in UTF-8.
 /// @param fileSystem Where to look.
 /// @param workingDirectory Where a relative pattern starts; an absolute path.

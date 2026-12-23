@@ -67,7 +67,7 @@ TEST_CASE("Words of a command are read as they are written", "[frontend][parser]
         { "& echo a#b http://x/y #c", "(command (run echo a#b http://x/y))" },
         { "& echo a // c", "(command (run echo a))" },
         { "& echo a /// c*", "(command (run echo a))" },
-        { "& echo a\n    //*c\n    b", "(command (run echo a b))" },
+        { "& echo a\n    // *c\n    b", "(command (run echo a b))" },
         { "& echo (* b *) a (* c\n *) b\nx", "(command (run echo a b))\nx" },
         { "& echo \u00FCber \u65E5\u672C \U0001F600",
           "(command (run echo \u00FCber \u65E5\u672C \U0001F600))" },

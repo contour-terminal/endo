@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Literals, and arithmetic with whole and floating point numbers
+# expect: (255, 10, 15, 1000.0)
+# expect: 205
+# expect: (3, -3, -1)
+# expect: 7.5
+# expect: 9999999999999999999800000000000000000001
+# expect: (inf, 0.30000000000000004)
+# expect:
+# mode: check
+
+uses console
+
+let whole = 5
+let fraction = 2.5
+let byte: u8 = 200
+let huge: bigint = 99999999999999999999
+
+println (0xff, 0b1010, 0o17, 1e3)
+# => (255, 10, 15, 1000.0)
+
+println (byte + 5)
+# => 205
+
+println (7 / 2, -7 / 2, -7 % 2)
+# => (3, -3, -1)
+
+println (f64 whole + fraction)
+# => 7.5
+
+println (huge * huge)
+# => 9999999999999999999800000000000000000001
+
+println (1.0 / 0.0, 0.1 + 0.2)
+# => (inf, 0.30000000000000004)

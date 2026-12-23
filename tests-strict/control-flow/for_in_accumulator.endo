@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: For in accumulator
+# expect: 6
+# mode: check
+
+uses console
+
+let pairs: list<(bigint, i64)> = [(1, 10); (2, 20); (3, 30)]
+let mut sum: bigint = 0
+
+for (x, _) in pairs do
+    sum <- sum + x
+
+print sum

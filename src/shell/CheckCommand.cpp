@@ -467,7 +467,10 @@ namespace
                 if (!std::ranges::contains(whole.notChecked, entry))
                     whole.notChecked.push_back(std::move(entry));
             for (auto const& range: result.manualResources)
-                if (!std::ranges::contains(whole.manualResources, range))
+                // Not std::ranges::contains: with clang, Microsoft's library does not compile it for this
+                // type.
+                if (std::ranges::none_of(whole.manualResources,
+                                         [&](SourceRange const& known) { return known == range; }))
                     whole.manualResources.push_back(range);
             diagnostics.add(kind, std::move(result.diagnostics));
             whole.source = std::move(result.source);

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String endsWith true
+# expect: true
+# mode: check
+
+uses console
+
+print (endsWith "llo" "hello")

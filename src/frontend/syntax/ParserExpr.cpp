@@ -16,7 +16,9 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
@@ -809,7 +811,18 @@ ExprPtr Parser::parseList()
     }
     if (!_failed)
         checkSeparators(list, separators);
-    expect(Token::BracketClose, "to close", opening, "the elements of a list are separated by ';'");
+    // In a command, `[]]` is a set with a `]` in it, so the last one does not close the list.
+    auto const& word = _cursor.previousText();
+    if (!at(Token::BracketClose) && endsWithBracketSet(word))
+        expect(
+            Token::BracketClose,
+            "to close",
+            opening,
+            std::format("the end of '{}' was read as a set with a ']' in it; write a space in front of the "
+                        "last ']', or put the word in quotes",
+                        shownCode(word)));
+    else
+        expect(Token::BracketClose, "to close", opening, "the elements of a list are separated by ';'");
     return make<Expr>(spanFrom(opening.range), std::move(list));
 }
 

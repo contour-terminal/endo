@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Optional chain none int
+# expect: 0
+# mode: check
+
+uses console
+
+type P = { age: i64 }
+
+let x = None
+
+print (x?.age ?| 0)

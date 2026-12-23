@@ -157,6 +157,25 @@ void Inferrer::checkRedirect(syntax::Redirect const& redirect)
 // }}}
 // {{{ Stages
 
+/// Checks what stands behind `cd`: at most one argument, and nothing that only other commands have.
+void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
+{
+    constexpr auto IsSplat = [](syntax::CommandArgument const& argument) {
+        return argument.kind == syntax::ArgumentKind::Splat;
+    };
+    auto const& arguments = stage.arguments;
+    if (auto const splat = std::ranges::find_if(arguments, IsSplat); splat != arguments.end())
+        _errors.report(
+            splat->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
+    else if (arguments.size() > 1)
+        _errors.report(
+            arguments[1].range, "'cd' takes only one directory", "if its name has spaces, put it in quotes");
+    if (!stage.redirects.empty())
+        _errors.report(stage.redirects.front().range,
+                       "'cd' reads and prints nothing, so it cannot have a redirect",
+                       "remove it");
+}
+
 void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
@@ -169,6 +188,10 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
                                        builtin->name,
                                        info == nullptr ? "" : info->reason),
                            std::string { info == nullptr ? "" : info->hint });
+        }
+        else if (builtin->name == ChangeDirectory)
+        {
+            checkChangeDirectory(stage);
         }
         else if (builtin->name == ReadLine)
         {

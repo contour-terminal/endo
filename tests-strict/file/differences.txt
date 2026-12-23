@@ -1,0 +1,3 @@
+file_readline.endo: the old test stated no output; the twin states what it prints
+file_size.endo: the old test stated no output; the twin states what it prints
+file_write_read.endo: the old test stated no output; the twin states what it prints

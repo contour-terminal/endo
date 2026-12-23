@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Chain of references
+# mode: check
+
+uses console
+
+let a = 1
+
+let b = a
+
+let c = b

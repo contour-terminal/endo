@@ -14,6 +14,24 @@ namespace endo::runtime
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> runtimeModule() noexcept;
 
+/// The runtime module as machine code, an object of Isoline that module/Precompile.cpp made when endo was
+/// built. It holds the module's bytes, too.
+/// @return The object, valid for as long as the process runs; empty if there is none, see precompilation().
+[[nodiscard]] std::span<std::byte const> precompiledRuntimeModule() noexcept;
+
+/// What the build made of the runtime module as machine code.
+enum class Precompilation : uint8_t
+{
+    Done = 0,          ///< precompiledRuntimeModule() holds the code.
+    CrossCompiled = 1, ///< There is none: the build tool compiles only for the machine it runs on.
+    /// There is none: the machine that built endo lacks some of FixedCpuFeatures.
+    BuildCpuLacksFeatures = 2,
+    Failed = 3, ///< There is none, though there should be: Isoline could not compile the module.
+};
+
+/// @return Why precompiledRuntimeModule() holds code, or none.
+[[nodiscard]] Precompilation precompilation() noexcept;
+
 /// How a program ended: the first result of the runtime module's `enter`. A trap is none of these: the call
 /// of `enter` itself fails.
 ///

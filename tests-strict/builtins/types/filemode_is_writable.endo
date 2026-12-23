@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: FileMode.isWritable property
+# expect: true
+# mode: check
+
+uses console
+
+let m = FileMode.fromBits 420
+
+print m.isWritable
