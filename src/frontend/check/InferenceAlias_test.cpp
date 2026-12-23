@@ -19,6 +19,7 @@ using namespace endo::frontend;
 using namespace endo::frontend::testing;
 using Catch::Generators::from_range;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::Equals;
 
 namespace
 {
@@ -321,4 +322,18 @@ TEST_CASE("Inference of types with a condition: deep types need no deep calls")
     for (auto const index: std::views::iota(1, 20'000))
         source += std::format("type T{} = list<T{}> where true\n", index, index - 1);
     CHECK_THAT(typeErrorsIn(source + "let f (x: T19999) = x"), ContainsSubstring("too large"));
+}
+
+TEST_CASE("Inference of types with a condition: of two types with one name, the first one counts")
+{
+    // The second one is an error in the names, and nothing else is.
+    auto const* const second = GENERATE("type U = { a: str }",
+                                        "type U<'a> = { a: 'a }",
+                                        "type U =\n    | One of i64",
+                                        "type U<'a> = 'a where true");
+    CAPTURE(second);
+    auto const source = std::format("type U = i64 where self > 0\n{}\nlet f (x: U): i64 = x + 1\nlet g () = "
+                                    "f (U 1)\nlet h (x: U) = x < U 2\n",
+                                    second);
+    CHECK_THAT(typeErrorsIn(source), Equals("2:6 the type 'U' is defined twice -> write another name\n"));
 }
