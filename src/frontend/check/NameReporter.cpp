@@ -72,7 +72,9 @@ namespace
         if (auto const* const name = std::get_if<syntax::Name>(&expr.node))
             return name->name;
         auto const* const field = std::get_if<syntax::Field>(&expr.node);
-        auto const base = field == nullptr ? std::string {} : moduleNameIn(*field->base);
+        if (field == nullptr)
+            return {};
+        auto const base = moduleNameIn(*field->base);
         return base.empty() ? base : std::format("{}.{}", base, field->name);
     }
 

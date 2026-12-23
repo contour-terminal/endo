@@ -45,10 +45,14 @@ namespace
                         add(*type, names);
                 }
                 else if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
+                {
                     for (auto const& name: lost->names)
                         names.add(name, { .kind = NameKind::Lost, .inside = nullptr });
+                }
                 else if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
+                {
                     add(*import, names);
+                }
             }
             defined.clear(); // a module can have the name of a type
             for (auto const& statement: statements)
@@ -73,14 +77,10 @@ namespace
                 return; // An error in an inline module.
             auto const& name = import.module.name;
             auto const found = _imported.find(name);
-            auto module = std::shared_ptr<NameTable> {};
-            if (found != _imported.end())
-                module = namesOf(*found->second, name);
-            else
-            {
-                module = std::make_shared<NameTable>(name);
+            auto const isLoaded = found != _imported.end();
+            auto const module = isLoaded ? namesOf(*found->second, name) : std::make_shared<NameTable>(name);
+            if (!isLoaded)
                 module->setUnknown();
-            }
             auto const place = placeOf(names, name);
             place.table.addModule(place.name, module);
         }

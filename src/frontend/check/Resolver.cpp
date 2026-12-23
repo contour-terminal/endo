@@ -132,7 +132,9 @@ namespace
             {
                 auto const open = OpenDefinitions { *this, let, binding };
                 if (kindOf(binding, let.kind) == DefinitionKind::Function)
+                {
                     counts.push_back(walkTopFunction(binding));
+                }
                 else
                 {
                     walkRightSide(binding);
@@ -495,9 +497,13 @@ namespace
             }
             else if (auto const type =
                          found.result == LookupResult::Missing ? typeOfTry(parts) : std::nullopt)
+            {
                 _result.targets.emplace(nodes.back()->id, TryRef { *type });
+            }
             else
+            {
                 _reporter.report(nodes[found.used - 1]->range, parts, ValueKinds, found, _open);
+            }
         }
 
         /// @return What a value refers to; nothing if it is a property that lacks that function.

@@ -59,9 +59,8 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
 /// A source and what the resolver makes of it.
 struct Sample
 {
-    std::string_view source;              ///< The source.
-    std::string_view expected;            ///< Its targets or messages.
-    std::vector<TestModule> modules = {}; ///< The modules that it can import.
+    std::string_view source;   ///< The source.
+    std::string_view expected; ///< Its targets or messages.
 };
 
 /// Resolves a program of the corpus with its modules.
@@ -148,6 +147,15 @@ TEST_CASE("Resolver: names refer to locals, definitions and built-in functions",
         { "let f (n: i64 where self > 0): i64\n    requires n > 1\n    ensures result == n\n  = n",
           "1:5 top 0, 1:8 local 0, 1:11 type builtin:i64, 1:21 condition self, 1:32 type builtin:i64, "
           "2:14 local 0, 3:13 condition result, 3:23 local 0, 4:5 local 0" },
+        // Values with fields, of which only the first part is a name.
+        { "let f x = x.y.z\nlet g x = x?.y",
+          "1:5 top 0, 1:7 local 0, 1:11 local 0, 2:5 top 1, 2:7 local 0, "
+          "2:11 local 0" },
+        // The names in a comprehension, and those of a local function.
+        { "let f xs = [for x in xs when x > 1 -> x]",
+          "1:5 top 0, 1:7 local 0, 1:17 local 1, 1:22 local 0, 1:30 local 1, 1:39 local 1" },
+        { "let f () =\n    let rec g x = g x\n    g 1",
+          "1:5 top 0, 2:13 local 0, 2:15 local 1, 2:19 local 0, 2:21 local 1, 3:5 local 0" },
         // A property.
         { "let mut n = 1\nlet Counter with\n    get () = n\n    and set (v) = n <- v\nCounter <- Counter + 1",
           "1:9 top 0, 3:5 top 1, 3:14 top 0, 4:9 top 2, 4:14 local 0, 4:19 top 0, 4:24 local 0, 5:1 top 2, "
@@ -249,7 +257,9 @@ TEST_CASE("Resolver: a name that refers to nothing", "[frontend][resolver]")
         CHECK_THAT(errors, Catch::Matchers::StartsWith(std::string { sample.expected }));
     }
     else
+    {
         CHECK_THAT(errorsIn(sample.source), Equals(std::string { sample.expected }));
+    }
 }
 
 TEST_CASE("Resolver: commands without their '&'", "[frontend][resolver]")
@@ -290,6 +300,7 @@ TEST_CASE("Resolver: errors about modules", "[frontend][resolver]")
           "3:9 more than one type has a case 'A' -> write T.A or U.A\n" },
         { "open Text", "1:6 unknown module 'Text' -> write import Text first\n" },
         { "let a = Text.trim 1", "1:9 unknown module 'Text' -> write import Text first\n" },
+        { "type P = i64 where slef > 0", "1:20 unknown name 'slef' -> did you mean 'self'?\n" },
         // The loader has reported the import.
         { "import Gone\nopen Gone\nlet a = Gone.x\nlet b = anything", "" },
         { "import deploy",
@@ -398,15 +409,15 @@ TEST_CASE("Resolver: the time is in proportion to the size of the file", "[front
     {
         std::string_view start;
         std::string_view part;
-        std::string_view end = {};
+        std::string_view end;
     };
 
     auto const large = GENERATE(values<Large>({
-        { "", "let f{0} x =\n    let y = x + 1\n    y * zz{0}\n" },
-        { "", "module M{0} =\n    let a = 1\nopen M{0}\n" },
+        { "", "let f{0} x =\n    let y = x + 1\n    y * zz{0}\n", "" },
+        { "", "module M{0} =\n    let a = 1\nopen M{0}\n", "" },
         { "let f x =\n", "    let a{0} = x\n    let a = a{0}\n", "    x\n" },
-        { "", "type T{0} = | A{0} | B\n" },
-        { "let f x =\n    match x with\n", "    | {0} -> misspelt\n" },
+        { "", "type T{0} = | A{0} | B\n", "" },
+        { "let f x =\n    match x with\n", "    | {0} -> misspelt\n", "" },
     }));
     auto const timeFor = [&](std::size_t count) {
         auto const source =

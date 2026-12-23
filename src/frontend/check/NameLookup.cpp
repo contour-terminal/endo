@@ -110,6 +110,8 @@ Lookup NameLookup::findBelow(NameEntry const& head,
                              std::span<NameKind const> kinds) const
 {
     auto const isValue = std::ranges::contains(kinds, NameKind::Value);
+    // In front of the last part there can be a value with fields.
+    auto const inFront = isValue ? std::span<NameKind const> { Values } : kinds.first(0);
     auto const* table = head.inside.get();
     auto container = head.kind;
     auto used = std::size_t { 1 };
@@ -118,7 +120,7 @@ Lookup NameLookup::findBelow(NameEntry const& head,
         ++used;
         auto const audience = audienceFor(*table);
         auto const isLast = used == parts.size();
-        auto const wanted = isLast ? kinds : isValue ? std::span<NameKind const> { Values } : kinds.first(0);
+        auto const wanted = isLast ? kinds : inFront;
         auto found =
             findIn(*table, part, wanted, audience).value_or(Lookup { .result = LookupResult::Missing });
         found.used = used;
@@ -138,7 +140,9 @@ Lookup NameLookup::findBelow(NameEntry const& head,
             }
         }
         if (isValue && table->later().contains(part))
+        {
             found.result = LookupResult::Later;
+        }
         else if (auto const hidden = table->find(part, wanted, Audience::Module); hidden.entry != nullptr)
         {
             found.result = LookupResult::Private;

@@ -113,13 +113,13 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
     constexpr auto Modules = std::array { NameKind::Module };
     auto const match = find(name, Modules, Audience::Module);
     if (match.entry == nullptr)
-        add(name, { .kind = NameKind::Module, .inside = table });
-    else
     {
-        match.entry->inside->addAll(*table);
-        if (table->isUnknown())
-            match.entry->inside->setUnknown();
+        add(name, { .kind = NameKind::Module, .inside = table });
+        return;
     }
+    match.entry->inside->addAll(*table);
+    if (table->isUnknown())
+        match.entry->inside->setUnknown();
 }
 
 void NameTable::addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases)
