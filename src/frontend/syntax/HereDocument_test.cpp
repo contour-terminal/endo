@@ -296,6 +296,29 @@ TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][
     }
 }
 
+TEST_CASE("A part that is read on its own passes the texts of the parts in front", "[frontend][prompt][here]")
+{
+    auto const secondInput = [](std::string_view text) {
+        auto const first = typedInput(text);
+        REQUIRE(first.line.parts.size() > 1);
+        return inputOf(sourceFrom(text, first.line.parts[1].range));
+    };
+    CHECK(secondInput("cat <<A; cat <<B\n1\nA\n2\nB") == "2\n");
+    CHECK(secondInput("cat <<A && cat <<B\n1\nA\n2\nB") == "2\n");
+    CHECK(secondInput("cat <<A; cat <<-B\n1\nA\n\t2\n\tB") == "2\n");
+    CHECK(secondInput("cat <<A \\\n ; cat <<B\n1\nA\n2\nB") == "2\n");
+    CHECK(secondInput("cat <<A; cat <<<b\n1\nA") == "b\n");
+    for (auto const* const text: { "cat <<A; echo x\n1\nA", "cat <<A; echo x\nit's (* \nA\necho y" })
+    {
+        auto const first = typedInput(text);
+        REQUIRE(first.line.parts.size() > 1);
+        auto const second = typedInput(sourceFrom(text, first.line.parts[1].range));
+        CAPTURE(text, second.messages);
+        CHECK(second.messages.empty());
+        CHECK(second.line.parts.size() == first.line.parts.size() - 1);
+    }
+}
+
 TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")
 {
     auto const plain = typedInput("cat <<EOF\none\n\ttwo\nEOF\necho a");

@@ -49,6 +49,23 @@ struct HereDelimiter
 [[nodiscard]] std::optional<std::pair<HereDelimiter, std::size_t>> readHereDelimiter(std::string_view rest,
                                                                                      TabHandling tabs);
 
+/// What stands for a line of a here-document that belongs to a command in front of the part that is read, see
+/// sourceFrom(). It is a comment, so it is passed over where no here-document takes it, and hardly a line of a
+/// source is it.
+inline constexpr auto TakenLine = std::string_view { "#<<taken>>" };
+
+/// Replaces the lines of here-documents whose operators stand in front of a place by TakenLine, where these
+/// lines stand behind the line of the place.
+/// @param source The source.
+/// @param read The same with everything in front of the place replaced by blanks, which is what is changed.
+/// @param line The line of the place, counted from 1.
+/// @param offset Where the place is, in bytes.
+/// @return The source with as many lines as before.
+[[nodiscard]] std::string withoutHereTexts(std::string_view source,
+                                           std::string_view read,
+                                           uint32_t line,
+                                           std::size_t offset);
+
 /// The delimiters of the here-documents that a line starts, to pass over their lines before the line is
 /// read.
 /// @param line A line of a typed input.

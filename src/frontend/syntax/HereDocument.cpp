@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <variant>
 #include <vector>
@@ -38,6 +39,70 @@ std::optional<std::pair<HereDelimiter, std::size_t>> readHereDelimiter(std::stri
         HereDelimiter { .text = std::string { word }, .expansion = HereExpansion::Expanded, .tabs = tabs },
         word.size(),
     };
+}
+
+std::string withoutHereTexts(std::string_view source,
+                             std::string_view read,
+                             uint32_t line,
+                             std::size_t offset)
+{
+    auto const linesOf = [](std::string_view text) {
+        auto result = std::vector<std::string_view> {};
+        for (auto const part: text | std::views::split('\n'))
+            result.emplace_back(part);
+        return result;
+    };
+    auto const lines = linesOf(source);
+    auto const readLines = linesOf(read);
+    auto const withoutReturn = [](std::string_view text) {
+        return text.substr(0, text.size() - (text.ends_with('\r') ? 1 : 0));
+    };
+    auto isTaken = std::vector<bool>(lines.size());
+    auto next = std::size_t { 0 };
+    auto start = std::size_t { 0 }; // of the line `next`, in bytes
+    while (next < lines.size() && next < line)
+    {
+        // The line of an operator goes on behind each `\`.
+        auto const first = start;
+        auto logical = std::string {};
+        do
+        {
+            if (!logical.empty())
+                logical.pop_back();
+            logical += withoutReturn(lines[next]);
+            start += lines[next].size() + 1;
+            ++next;
+        } while (next < lines.size() && isContinuedBelow(logical));
+        // Of the line with the place, only what stands in front of it counts.
+        auto const isLast = next >= line;
+        auto const front = isLast ? source.substr(first, offset - first) : std::string_view { logical };
+        for (auto const& delimiter: hereDelimitersIn(front))
+        {
+            auto const body = next;
+            auto isEnd = false;
+            while (next < lines.size() && !isEnd)
+            {
+                auto text = withoutReturn(lines[next]);
+                if (delimiter.tabs == TabHandling::Remove)
+                    text.remove_prefix(std::min(text.find_first_not_of('\t'), text.size()));
+                auto const isJoined = delimiter.expansion == HereExpansion::Expanded && next > body
+                                      && joinsNextLine(withoutReturn(lines[next - 1]));
+                isEnd = !isJoined && text == delimiter.text;
+                isTaken[next] = next >= line;
+                start += lines[next].size() + 1;
+                ++next;
+            }
+        }
+    }
+    auto result = std::string {};
+    result.reserve(read.size());
+    for (auto const index: std::views::iota(std::size_t { 0 }, lines.size()))
+    {
+        if (index > 0)
+            result += '\n';
+        result += isTaken[index] ? TakenLine : readLines[index];
+    }
+    return result;
 }
 
 std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)

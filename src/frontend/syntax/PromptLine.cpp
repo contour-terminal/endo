@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 
@@ -19,6 +20,7 @@ ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& di
 
 std::string sourceFrom(std::string_view source, SourceRange const& place)
 {
+    auto const whole = source;
     auto result = std::string {};
     result.reserve(source.size());
     auto line = uint32_t { 1 };
@@ -39,7 +41,10 @@ std::string sourceFrom(std::string_view source, SourceRange const& place)
         result += character == '\r' && source.starts_with('\n') ? '\r' : ' ';
         ++column;
     }
-    return result += source;
+    result += source;
+    // The texts of here-documents in front of the place are read already, also where they stand behind it.
+    // The operators in front of it are looked for in the source as it was, not in the blanks.
+    return withoutHereTexts(whole, result, place.line, whole.size() - source.size());
 }
 
 } // namespace endo::frontend::syntax

@@ -573,7 +573,10 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
     auto behind = std::size_t { _previousRange.endLine };
     while (behind > 0 && behind < _lines.size() && isContinuedBelow(textOf(behind - 1)))
         ++behind;
-    auto const first = std::max(behind, _takenLines);
+    auto first = std::max(behind, _takenLines);
+    // Those of commands in front of the part that is read.
+    while (first < _lines.size() && textOf(first) == TakenLine)
+        ++first;
     auto const indentationOf = [&](std::size_t index) {
         auto const line = textOf(index);
         return delimiter.tabs == TabHandling::Remove ? std::min(line.find_first_not_of('\t'), line.size())
