@@ -78,6 +78,13 @@
     ;; The value ()
     (type $unit (struct)))
 
+  ;; An unlimited integer: 1 if it is negative, and its magnitude in base 2^32, the least significant digit first
+  ;; and without leading zeros. Zero has no digits and is not negative.
+  (type $magnitude (array (mut i32)))
+  (type $bigint (struct
+    (field $negative i32)
+    (field $digits (ref $magnitude))))
+
   ;; A list that is not empty.
   (type $cell (struct
     (field $head eqref)
@@ -143,6 +150,25 @@
   (import "host" "format_f32" (func $format_f32 (param f32 (ref array)) (result i32)))
   (import "host" "format_f64" (func $format_f64 (param f64 (ref array)) (result i32)))
 
+  ;; Unlimited integers. ../BigintFunctions.hpp describes them.
+  (import "host" "bigint_add"
+    (func $host_add (param i32 i32 (ref array) i32 (ref array)) (result (ref array) i32 i32)))
+  (import "host" "bigint_subtract"
+    (func $host_subtract (param i32 i32 (ref array) i32 (ref array)) (result (ref array) i32 i32)))
+  (import "host" "bigint_multiply"
+    (func $host_multiply (param i32 i32 (ref array) i32 (ref array)) (result (ref array) i32 i32)))
+  (import "host" "bigint_divide"
+    (func $host_divide (param i32 i32 (ref array) i32 (ref array)) (result (ref array) i32 i32)))
+  (import "host" "bigint_remainder"
+    (func $host_remainder (param i32 i32 (ref array) i32 (ref array)) (result (ref array) i32 i32)))
+  (import "host" "bigint_power"
+    (func $host_power (param i32 i32 (ref array) i32 (ref array)) (result (ref array) i32 i32)))
+  (import "host" "bigint_to_text"
+    (func $host_to_text (param i32 i32 (ref array)) (result (ref array) i32)))
+  (import "host" "bigint_to_f32" (func $host_to_f32 (param i32 (ref array)) (result f32)))
+  (import "host" "bigint_to_f64" (func $host_to_f64 (param i32 (ref array)) (result f64)))
+  (import "host" "bigint_from_f64" (func $host_from_f64 (param f64) (result (ref array) i32)))
+
   ;; A failed check: the number of the module it is in, and the number of its mark there.
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
@@ -165,9 +191,12 @@
   (global $cleanup_started (mut i32) (i32.const 0))
 
   ;; Asks the host in the phase $phase and does what it answers. Throws `cancelled` only while Running.
-  (func $ask (param $phase i32) (local $answer i32)
+  (func $ask (param $phase i32)
     (global.set $countdown (global.get $interval))
-    (local.set $answer (call $poll (local.get $phase)))
+    (call $obey (call $poll (local.get $phase)) (local.get $phase)))
+
+  ;; Does what the host answered in the phase $phase.
+  (func $obey (param $answer i32) (param $phase i32)
     ;; GoOn
     (if (i32.eqz (local.get $answer)) (then (return)))
     ;; Cancel, while Running
@@ -183,8 +212,11 @@
 
   ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back.
   (func $check (export "check")
-    ;; Cleanup or Running
-    (call $ask (select (i32.const 2) (i32.const 0) (global.get $cleaning))))
+    (call $ask (call $phase)))
+
+  ;; The phase the program is in: Cleanup or Running.
+  (func $phase (result i32)
+    (select (i32.const 2) (i32.const 0) (global.get $cleaning)))
 
   ;; Counts for the next question for Ctrl-C.
   (func $count
@@ -306,6 +338,215 @@
     (if (ref.test (ref $box_i64) (local.get $box))
       (then (return (struct.get $box_i64 0 (ref.cast (ref $box_i64) (local.get $box))))))
     (struct.get $box_u64 0 (ref.cast (ref $box_u64) (local.get $box))))
+
+  ;; ---- Unlimited integers
+  ;;
+  ;; What fits into one digit is computed here, everything else by the host.
+
+  ;; The number with the magnitude $value.
+  (func $bigint_of (param $value i64) (param $negative i32) (result (ref $bigint))
+    (if (i64.eqz (local.get $value))
+      (then (return (struct.new $bigint (i32.const 0) (array.new_fixed $magnitude 0)))))
+    (struct.new $bigint
+      (local.get $negative)
+      (if (result (ref $magnitude)) (i64.eqz (i64.shr_u (local.get $value) (i64.const 32)))
+        (then (array.new_fixed $magnitude 1 (i32.wrap_i64 (local.get $value))))
+        (else
+          (array.new_fixed $magnitude 2
+            (i32.wrap_i64 (local.get $value))
+            (i32.wrap_i64 (i64.shr_u (local.get $value) (i64.const 32))))))))
+  (func $bigint_from_i64 (export "bigint_from_i64") (param $value i64) (result (ref $bigint))
+    (if (result (ref $bigint)) (i64.lt_s (local.get $value) (i64.const 0))
+      ;; The smallest number stays as it is, which is right as an unsigned one.
+      (then (call $bigint_of (i64.sub (i64.const 0) (local.get $value)) (i32.const 1)))
+      (else (call $bigint_of (local.get $value) (i32.const 0)))))
+  (func (export "bigint_from_u64") (param $value i64) (result (ref $bigint))
+    (call $bigint_of (local.get $value) (i32.const 0)))
+
+  ;; How many digits $value has.
+  (func $size_of (param $value (ref $bigint)) (result i32)
+    (array.len (struct.get $bigint $digits (local.get $value))))
+  ;; The digit $index of $value; 0 if it has fewer.
+  (func $digit_of (param $value (ref $bigint)) (param $index i32) (result i64)
+    (if (result i64) (i32.lt_u (local.get $index) (call $size_of (local.get $value)))
+      (then
+        (i64.extend_i32_u
+          (array.get $magnitude (struct.get $bigint $digits (local.get $value)) (local.get $index))))
+      (else (i64.const 0))))
+
+  ;; The lowest 64 bits of $value, a negative one in two's complement.
+  (func $lowest_bits (param $value (ref $bigint)) (result i64)
+    (local $bits i64)
+    (local.set $bits
+      (i64.or
+        (call $digit_of (local.get $value) (i32.const 0))
+        (i64.shl (call $digit_of (local.get $value) (i32.const 1)) (i64.const 32))))
+    (select
+      (i64.sub (i64.const 0) (local.get $bits))
+      (local.get $bits)
+      (struct.get $bigint $negative (local.get $value))))
+  ;; The lowest 64 bits of $value, and 1 if it does not fit into the type, otherwise 0.
+  (func (export "bigint_to_i64") (param $value (ref $bigint)) (result i64 i32)
+    (local $bits i64)
+    (local.set $bits (call $lowest_bits (local.get $value)))
+    (local.get $bits)
+    (i32.or
+      (i32.gt_u (call $size_of (local.get $value)) (i32.const 2))
+      (i32.ne
+        (i64.lt_s (local.get $bits) (i64.const 0))
+        (struct.get $bigint $negative (local.get $value)))))
+  (func (export "bigint_to_u64") (param $value (ref $bigint)) (result i64 i32)
+    (call $lowest_bits (local.get $value))
+    (i32.or
+      (i32.gt_u (call $size_of (local.get $value)) (i32.const 2))
+      (struct.get $bigint $negative (local.get $value))))
+
+  (func (export "bigint_to_f32") (param $value (ref $bigint)) (result f32)
+    (call $host_to_f32
+      (struct.get $bigint $negative (local.get $value)) (struct.get $bigint $digits (local.get $value))))
+  (func (export "bigint_to_f64") (param $value (ref $bigint)) (result f64)
+    (call $host_to_f64
+      (struct.get $bigint $negative (local.get $value)) (struct.get $bigint $digits (local.get $value))))
+  ;; $value without its fraction. It has to be finite.
+  (func (export "bigint_from_f64") (param $value f64) (result (ref $bigint))
+    (call $made (call $host_from_f64 (local.get $value)) (i32.const 0)))
+
+  ;; Whether both numbers have at most one digit.
+  (func $both_small (param $left (ref $bigint)) (param $right (ref $bigint)) (result i32)
+    (i32.and
+      (i32.le_u (call $size_of (local.get $left)) (i32.const 1))
+      (i32.le_u (call $size_of (local.get $right)) (i32.const 1))))
+  ;; Counts for the next question for Ctrl-C, more for longer numbers: the host asks only in operations that
+  ;; are long themselves, not after many shorter ones.
+  (func $count_digits (param $left (ref $bigint)) (param $right (ref $bigint))
+    (global.set $countdown
+      (i32.sub
+        (global.get $countdown)
+        (i32.add (call $size_of (local.get $left)) (call $size_of (local.get $right)))))
+    (if (i32.le_s (global.get $countdown) (i32.const 0)) (then (call $check))))
+  ;; The number that the host made, after doing what it answered.
+  (func $made (param $digits (ref array)) (param $negative i32) (param $answer i32) (result (ref $bigint))
+    (call $obey (local.get $answer) (call $phase))
+    (struct.new $bigint (local.get $negative) (ref.cast (ref $magnitude) (local.get $digits))))
+  (func (export "bigint_add") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (if (call $both_small (local.get $left) (local.get $right))
+      (then
+        (return
+          (call $bigint_from_i64
+            (i64.add (call $lowest_bits (local.get $left)) (call $lowest_bits (local.get $right)))))))
+    (call $count_digits (local.get $left) (local.get $right))
+    (call $made
+      (call $host_add
+        (call $phase)
+        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+  (func $bigint_sub (export "bigint_sub") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (if (call $both_small (local.get $left) (local.get $right))
+      (then
+        (return
+          (call $bigint_from_i64
+            (i64.sub (call $lowest_bits (local.get $left)) (call $lowest_bits (local.get $right)))))))
+    (call $count_digits (local.get $left) (local.get $right))
+    (call $made
+      (call $host_subtract
+        (call $phase)
+        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+  (func (export "bigint_mul") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (if (call $both_small (local.get $left) (local.get $right))
+      (then
+        (return
+          (call $bigint_of
+            (i64.mul
+              (call $digit_of (local.get $left) (i32.const 0)) (call $digit_of (local.get $right) (i32.const 0)))
+            (i32.xor
+              (struct.get $bigint $negative (local.get $left))
+              (struct.get $bigint $negative (local.get $right)))))))
+    (call $count_digits (local.get $left) (local.get $right))
+    (call $made
+      (call $host_multiply
+        (call $phase)
+        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+  (func (export "bigint_div") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (if (call $both_small (local.get $left) (local.get $right))
+      (then
+        (return
+          (call $bigint_from_i64
+            (i64.div_s (call $lowest_bits (local.get $left)) (call $lowest_bits (local.get $right)))))))
+    (call $count_digits (local.get $left) (local.get $right))
+    (call $made
+      (call $host_divide
+        (call $phase)
+        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+  (func (export "bigint_mod") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (if (call $both_small (local.get $left) (local.get $right))
+      (then
+        (return
+          (call $bigint_from_i64
+            (i64.rem_s (call $lowest_bits (local.get $left)) (call $lowest_bits (local.get $right)))))))
+    (call $count_digits (local.get $left) (local.get $right))
+    (call $made
+      (call $host_remainder
+        (call $phase)
+        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+  (func (export "bigint_pow") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+    (call $count_digits (local.get $left) (local.get $right))
+    (call $made
+      (call $host_power
+        (call $phase)
+        (struct.get $bigint $negative (local.get $left)) (struct.get $bigint $digits (local.get $left))
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $digits (local.get $right)))))
+  (func (export "bigint_negate") (param $value (ref $bigint)) (result (ref $bigint))
+    (if (i32.eqz (call $size_of (local.get $value))) (then (return (local.get $value))))
+    (struct.new $bigint
+      (i32.eqz (struct.get $bigint $negative (local.get $value)))
+      (struct.get $bigint $digits (local.get $value))))
+
+  ;; How $left and $right compare: below 0, 0 or above 0 if $left is less, equal or greater.
+  (func $compare_bigints (export "compare_bigints") (param $left (ref $bigint)) (param $right (ref $bigint)) (result i32)
+    (local $index i32) (local $difference i32)
+    (local.set $difference
+      (i32.sub
+        (struct.get $bigint $negative (local.get $right)) (struct.get $bigint $negative (local.get $left))))
+    (if (local.get $difference) (then (return (local.get $difference))))
+    ;; The one with more digits has the larger magnitude, otherwise the first difference decides.
+    (local.set $index (call $size_of (local.get $left)))
+    (local.set $difference (i32.sub (local.get $index) (call $size_of (local.get $right))))
+    (block $end
+      (br_if $end (local.get $difference))
+      (loop $next
+        (br_if $end (i32.eqz (local.get $index)))
+        (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+        (local.set $difference
+          (call $compare_digits
+            (call $digit_of (local.get $left) (local.get $index))
+            (call $digit_of (local.get $right) (local.get $index))))
+        (br_if $next (i32.eqz (local.get $difference)))))
+    ;; Of two negative numbers the one with the larger magnitude is less.
+    (select
+      (i32.sub (i32.const 0) (local.get $difference))
+      (local.get $difference)
+      (struct.get $bigint $negative (local.get $left))))
+  (func $compare_digits (param $left i64) (param $right i64) (result i32)
+    (i32.sub
+      (i64.gt_u (local.get $left) (local.get $right)) (i64.lt_u (local.get $left) (local.get $right))))
+
+  (func $bigint_text (param $value (ref $bigint)) (result (ref $string))
+    (local $text (ref array)) (local $answer i32)
+    (if (i32.le_u (call $size_of (local.get $value)) (i32.const 1))
+      (then (return (call $signed_digits (call $lowest_bits (local.get $value))))))
+    (call $count_digits (local.get $value) (local.get $value))
+    (call $host_to_text
+      (call $phase)
+      (struct.get $bigint $negative (local.get $value))
+      (struct.get $bigint $digits (local.get $value)))
+    (local.set $answer)
+    (local.set $text)
+    (call $obey (local.get $answer) (call $phase))
+    (ref.cast (ref $string) (local.get $text)))
 
   ;; ---- Text
 
@@ -773,6 +1014,8 @@
       (then (return (call $signed_digits (call $integer_in (local.get $value))))))
     (if (ref.test (ref $string) (local.get $value))
       (then (return (call $quoted (ref.cast (ref $string) (local.get $value))))))
+    (if (ref.test (ref $bigint) (local.get $value))
+      (then (return (call $bigint_text (ref.cast (ref $bigint) (local.get $value))))))
     (if (ref.test (ref $object) (local.get $value))
       (then (return (call $special_text (ref.cast (ref $object) (local.get $value))))))
     (if (i32.or
@@ -1042,6 +1285,22 @@
     (struct.set $cell $tail (local.get $last) (local.get $right))
     (struct.get $cell $tail (local.get $before)))
 
+  ;; The built-in range for unlimited integers: from $first to $last, both included.
+  (func (export "range_bigint") (param $first (ref $bigint)) (param $last (ref $bigint)) (result (ref null $cell))
+    (local $list (ref null $cell)) (local $one (ref $bigint))
+    (if (i32.gt_s (call $compare_bigints (local.get $first) (local.get $last)) (i32.const 0))
+      (then (return (local.get $list))))
+    (local.set $one (call $bigint_from_i64 (i64.const 1)))
+    ;; From the last number to the first, as a list grows at its front.
+    (loop $next
+      (call $count)
+      (local.set $list (struct.new $cell (local.get $last) (local.get $list)))
+      (if (call $compare_bigints (local.get $first) (local.get $last))
+        (then
+          (local.set $last (call $bigint_sub (local.get $last) (local.get $one)))
+          (br $next))))
+    (local.get $list))
+
   ;; ---- Functions
 
   ;; $count elements of $arguments from $start on.
@@ -1279,6 +1538,12 @@
           (i32.eq
             (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $left)))
             (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $right)))))))
+    (if (ref.test (ref $bigint) (local.get $left))
+      (then
+        (return
+          (i32.eqz
+            (call $compare_bigints
+              (ref.cast (ref $bigint) (local.get $left)) (ref.cast (ref $bigint) (local.get $right)))))))
     (select (i32.const 1) (i32.const 2) (ref.test (ref $unit) (local.get $left))))
 
   ;; Two values still to be compared. This is the stack of `equal_values`, which may not recurse either.
@@ -1352,6 +1617,14 @@
             (i32.lt_s (local.get $difference) (i32.const 0))
             (i32.eqz (local.get $difference))
             (i32.gt_s (local.get $difference) (i32.const 0))))))
+    (if (ref.test (ref $bigint) (local.get $left))
+      (then
+        (return
+          (call $order_signed
+            (i64.extend_i32_s
+              (call $compare_bigints
+                (ref.cast (ref $bigint) (local.get $left)) (ref.cast (ref $bigint) (local.get $right))))
+            (i64.const 0)))))
     (if (ref.test (ref $object) (local.get $left))
       (then
         ;; A DateTime goes by its field `epoch`, a Size and a TimeSpan by their only one.

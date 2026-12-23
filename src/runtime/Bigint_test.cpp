@@ -25,6 +25,49 @@ using namespace endo::runtime::bigint;
 namespace
 {
 
+/// The operations on numbers for which nobody would want to stop them.
+auto const Never = StopQuestion {};
+
+std::expected<Bigint, Error> multiply(BigintView left, BigintView right)
+{
+    return multiply(left, right, Never);
+}
+
+std::expected<Division, Error> divideWithRemainder(BigintView dividend, BigintView divisor)
+{
+    return divideWithRemainder(dividend, divisor, Never);
+}
+
+std::expected<Bigint, Error> divide(BigintView dividend, BigintView divisor)
+{
+    return divide(dividend, divisor, Never);
+}
+
+std::expected<Bigint, Error> remainder(BigintView dividend, BigintView divisor)
+{
+    return remainder(dividend, divisor, Never);
+}
+
+std::expected<Bigint, Error> power(BigintView base, BigintView exponent)
+{
+    return power(base, exponent, Never);
+}
+
+std::expected<Bigint, Error> power(BigintView base, int64_t exponent)
+{
+    return power(base, exponent, Never);
+}
+
+std::expected<std::string, Error> toText(BigintView value)
+{
+    return toText(value, Never);
+}
+
+std::expected<Bigint, Error> fromText(std::string_view text)
+{
+    return fromText(text, Never);
+}
+
 /// The value that @p text spells.
 Bigint big(std::string_view text)
 {
@@ -558,6 +601,8 @@ TEST_CASE("Bigint.long_operations_can_be_stopped")
     CHECK(text(divide(large, half, stop)) == "Stopped");
     CHECK(text(remainder(large, half, stop)) == "Stopped");
     CHECK(text(power(big("3"), 200'000, stop)) == "Stopped");
+    // The largest power of two within the limit.
+    CHECK(text(power(big("2"), (static_cast<int64_t>(MaxDigits) * 32) - 1, stop)) == "Stopped");
     CHECK(toText(large, stop) == std::unexpected { Error::Stopped });
     CHECK(text(fromText(repeated(40'000, '9'), stop)) == "Stopped");
 

@@ -47,7 +47,7 @@ struct HostFunction
 ///
 /// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
-/// - floatFunctions().
+/// - floatFunctions() and bigintFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();
 

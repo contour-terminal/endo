@@ -8,6 +8,7 @@
 #include <variant>
 
 #include <isoline/api/Roots.hpp>
+#include <runtime/BigintFunctions.hpp>
 #include <runtime/FloatFunctions.hpp>
 #include <runtime/HostFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
@@ -131,6 +132,7 @@ std::vector<HostFunction> hostFunctions()
         },
     };
     functions.append_range(floatFunctions());
+    functions.append_range(bigintFunctions());
     return functions;
 }
 
