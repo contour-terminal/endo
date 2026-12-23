@@ -164,6 +164,13 @@ namespace
     /// Each of these ends the pipeline before it has begun.
     using Refusal = std::variant<CommandError, Stopped, Abandoned>;
 
+    /// How Ctrl-C ends the pipeline.
+    /// @param press Not Interrupt::None.
+    Refusal refusalOf(Interrupt press)
+    {
+        return press == Interrupt::Abandon ? Refusal { Abandoned {} } : Refusal { Stopped {} };
+    }
+
     /// Turns arguments into texts.
     std::expected<std::vector<std::string>, Refusal> expandArguments(std::span<Argument const> arguments,
                                                                      Services& services)
@@ -370,9 +377,6 @@ namespace
             return std::unexpected(noThread(error));
         }
 
-        auto const refusalOf = [](Interrupt press) {
-            return press == Interrupt::Abandon ? Refusal { Abandoned {} } : Refusal { Stopped {} };
-        };
         auto lock = std::unique_lock { opening->mutex };
         while (
             !opening->hasEnded.wait_for(lock, InterruptInterval, [&] { return opening->result.has_value(); }))
@@ -461,6 +465,10 @@ namespace
     /// Does everything that can fail before the first stage starts.
     std::expected<Plan, Refusal> prepare(Pipeline const& pipeline, Services& services)
     {
+        // A press from before the start is meant for the script.
+        if (auto const press = services.takeInterrupt(); press != Interrupt::None)
+            return std::unexpected(refusalOf(press));
+
         auto plan = Plan {};
         for (auto const& stage: pipeline.stages)
         {

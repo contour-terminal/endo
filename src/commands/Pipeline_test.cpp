@@ -523,16 +523,18 @@ TEST_CASE("commands.Pipeline.namedPipeThatNobodyReads")
 
 TEST_CASE("commands.Pipeline.interrupt.namedPipeThatNobodyOpens")
 {
-    // The pipeline waits for a reader or a writer before anything starts.
+    // The pipeline waits for a reader or a writer before anything starts. Each has a pipe of its own, since
+    // the thread that stays behind may not have ended yet.
     auto fixture = Fixture {};
-    auto const path = fixture.path("fifo");
-    REQUIRE(mkfifo(path.c_str(), 0600) == 0);
-    for (auto const kind: { RedirectKind::Output, RedirectKind::Input })
+    for (auto const& [kind, name]:
+         { std::pair { RedirectKind::Output, "written" }, std::pair { RedirectKind::Input, "read" } })
     {
+        auto const path = fixture.path(name);
+        REQUIRE(mkfifo(path.c_str(), 0600) == 0);
         fixture.takeInterrupt = pressAt(2);
         CHECK(fixture.run({ command("tee", { fixture.path("ran") }, { { .kind = kind, .target = path } }) })
               == "stopped");
-        // Lets the thread that still waits come to its end.
+        // Lets that thread come to its end.
         close(open(path.c_str(), O_RDWR));
     }
     CHECK(fixture.read("ran") == "(no file)");
@@ -610,8 +612,13 @@ TEST_CASE("commands.Pipeline.interrupt.commands")
           == "stopped");
 
     // One that is faster than Ctrl-C has not handled it.
-    fixture.takeInterrupt = pressAt(1);
+    fixture.takeInterrupt = pressAt(2);
     CHECK(fixture.run({ command("echo", { "x" }) }) == "stopped");
+
+    // After a press from before the start, nothing starts.
+    fixture.takeInterrupt = pressAt(1);
+    CHECK(fixture.run({ command("tee", { fixture.path("ran") }) }) == "stopped");
+    CHECK(fixture.read("ran") == "(no file)");
 }
 
 TEST_CASE("commands.Pipeline.interrupt.programs")
@@ -637,11 +644,12 @@ TEST_CASE("commands.Pipeline.interrupt.processLeftBehind")
 {
     if (Windows)
         SKIP("there is no shell that starts it");
-    // Rule 4: the first press comes while the program runs, and is for that; the second one ends the waiting.
+    // Rule 4: the first press comes while the program runs, and is for that. A later one ends the waiting;
+    // those that still come too early on a busy computer are for the program as well.
     auto fixture = Fixture {};
-    fixture.takeInterrupt = [asked = 0]() mutable {
-        ++asked;
-        return asked == 2 || asked == 20 ? Interrupt::Noted : Interrupt::None;
+    auto const later = std::chrono::steady_clock::now() + std::chrono::milliseconds { 700 };
+    fixture.takeInterrupt = [later, asked = 0]() mutable {
+        return ++asked == 2 || std::chrono::steady_clock::now() > later ? Interrupt::Noted : Interrupt::None;
     };
     REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
     auto const start = std::chrono::steady_clock::now();
