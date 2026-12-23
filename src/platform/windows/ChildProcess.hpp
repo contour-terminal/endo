@@ -11,6 +11,7 @@
     #include <array>
     #include <cstddef>
     #include <memory>
+    #include <optional>
     #include <span>
     #include <string>
     #include <string_view>
@@ -129,6 +130,16 @@ class ChildHandles
     auto result = std::wstring(static_cast<std::size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
     return result;
+}
+
+/// @return The path of the system's own `cmd.exe`, whatever PATH and the working directory have.
+[[nodiscard]] inline std::optional<std::wstring> commandProcessorPath()
+{
+    auto buffer = std::array<wchar_t, MAX_PATH + 1> {};
+    auto const size = GetSystemDirectoryW(buffer.data(), static_cast<UINT>(buffer.size()));
+    if (size == 0 || size >= buffer.size())
+        return std::nullopt;
+    return std::wstring { buffer.data(), size } + L"\\cmd.exe";
 }
 
 } // namespace endo::platform

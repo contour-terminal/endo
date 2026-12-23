@@ -126,7 +126,18 @@ auto captureOutput(std::string_view program,
     if (!executable)
         return std::unexpected(PlatformError::ProgramNotFound);
 
-    auto commandLine = buildCommandLine(program, arguments);
+    // cmd.exe looks for a bare name in the working directory first, so it gets the path of a batch file.
+    auto const commandLine = buildCommandLine(
+        isBatchFile(program) ? core::toUtf8(*executable) : std::string { program }, arguments);
+    if (!commandLine)
+        return std::unexpected(commandLine.error());
+    auto const isBatch = commandLine->reader == CommandLineReader::CommandProcessor;
+    if (isBatch && GetFileAttributesW(executable->c_str()) == INVALID_FILE_ATTRIBUTES)
+        return std::unexpected(PlatformError::ProgramNotFound);
+    auto const application = isBatch ? commandProcessorPath() : executable;
+    if (!application)
+        return std::unexpected(PlatformError::ExecFailed);
+    auto wideCommandLine = utf8ToWide(commandLine->text);
     auto process = PROCESS_INFORMATION {};
     auto pipe = std::unique_ptr<Pipe> {};
     {
@@ -175,8 +186,8 @@ auto captureOutput(std::string_view program,
         // fails with 0xC0000142 and raises an error dialog -- which is what an orphaned shell's
         // prompt did.
         auto const started =
-            CreateProcessW(executable->c_str(),
-                           commandLine.data(),
+            CreateProcessW(application->c_str(),
+                           wideCommandLine.data(),
                            nullptr,
                            nullptr,
                            TRUE,

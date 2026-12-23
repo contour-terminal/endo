@@ -18,6 +18,8 @@ add_library(endo-platform STATIC
     ProjectFileTree.cpp
     InstallPaths.hpp
     InstallPaths.cpp
+    windows/CommandLine.hpp
+    windows/CommandLine.cpp
     testing/MockProcessManager.hpp
     testing/MockPipe.hpp
     testing/MockProcessProvider.hpp
@@ -28,8 +30,6 @@ if(WIN32)
     target_sources(endo-platform PRIVATE
         windows/CaptureOutput.cpp
         windows/ChildProcess.hpp
-        windows/CommandLine.hpp
-        windows/CommandLine.cpp
         windows/HandleInheritance.hpp
         windows/HandleInheritance.cpp
         windows/WindowsProcess.cpp
@@ -77,6 +77,7 @@ if(ENDO_TESTING)
         test_main.cpp
         InterruptThrottle_test.cpp
         CaptureOutput_test.cpp
+        CommandLine_test.cpp
         EnvironmentBlock_test.cpp
         Process_test.cpp
         Pipe_test.cpp

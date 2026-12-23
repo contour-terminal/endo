@@ -112,7 +112,8 @@ class ProcessManager
     ///
     /// @param config Process spawn configuration
     /// @return The PID of the spawned process on success, or an error: ProgramNotFound if there is no such
-    ///         program, ExecFailed if the system refuses to run it (see also SpawnConfig::startCheck)
+    ///         program, ExecFailed if the system refuses to run it (see also SpawnConfig::startCheck),
+    ///         InvalidArgument on Windows if an argument cannot be passed (see buildCommandLine())
     [[nodiscard]] virtual std::expected<core::platform::ProcessId, core::platform::PlatformError> spawn(
         SpawnConfig const& config) = 0;
 

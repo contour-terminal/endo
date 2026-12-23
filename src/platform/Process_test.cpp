@@ -178,4 +178,19 @@ TEST_CASE("WindowsProcessManager.several_threads", "[platform]")
     manager.closeHandle(*nullDevice);
 }
 
+TEST_CASE("WindowsProcessManager.batch_file_gets_its_arguments", "[platform]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_batch" };
+    std::ofstream { directory / "check.cmd" } << "@if \"%~1\"==\"x&exit 5\" exit 7\r\n@exit 9\r\n";
+    auto config = SpawnConfig {};
+    config.program = directory / "check.cmd";
+    config.arguments = { "x&exit 5" };
+    auto& manager = WindowsProcessManager::instance();
+    auto const pid = manager.spawn(config);
+    REQUIRE(pid.has_value());
+    auto const result = manager.wait(*pid);
+    REQUIRE(result.has_value());
+    CHECK(result->exitCode == 7);
+}
+
 #endif

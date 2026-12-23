@@ -14,7 +14,10 @@
 #include <platform/windows/HandleInheritance.hpp>
 
 #if defined(_WIN32)
+    #include <core/Utf8Path.hpp>
+
     #include <memory>
+    #include <optional>
     #include <utility>
 
     #include <fcntl.h>
@@ -85,7 +88,20 @@ WindowsProcessManager& WindowsProcessManager::instance()
 std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsProcessManager::spawn(
     SpawnConfig const& config)
 {
-    auto wideCommandLine = buildCommandLine(config.program.string(), config.arguments);
+    auto const commandLine = buildCommandLine(core::pathToUtf8(config.program), config.arguments);
+    if (!commandLine)
+        return std::unexpected(commandLine.error());
+    // Without it, Windows takes the program from the command line, and adds `.exe` if it has no extension.
+    auto application = std::optional<std::wstring> {};
+    if (commandLine->reader == CommandLineReader::CommandProcessor)
+    {
+        if (GetFileAttributesW(config.program.c_str()) == INVALID_FILE_ATTRIBUTES)
+            return std::unexpected(core::platform::PlatformError::ProgramNotFound);
+        application = commandProcessorPath();
+        if (!application)
+            return std::unexpected(core::platform::PlatformError::ExecFailed);
+    }
+    auto wideCommandLine = utf8ToWide(commandLine->text);
 
     DWORD flags = CREATE_UNICODE_ENVIRONMENT;
     if (config.newConsoleProcessGroup)
@@ -124,7 +140,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
                 return GetLastError();
             startup.lpAttributeList = attributes.get();
         }
-        auto const started = CreateProcessW(nullptr,
+        auto const started = CreateProcessW(application ? application->c_str() : nullptr,
                                             wideCommandLine.data(),
                                             nullptr,
                                             nullptr,
