@@ -51,6 +51,9 @@ struct Ending
     std::size_t endedBefore = 0; ///< How many stages were known to have ended before it.
 };
 
+/// The code of an error is this plus the number of the signal if a signal ended the program.
+constexpr auto SignalBase = 128;
+
 /// @return The ending of a stage that failed.
 [[nodiscard]] Ending failed(std::int64_t code, std::string message);
 
