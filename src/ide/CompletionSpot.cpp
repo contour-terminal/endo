@@ -113,10 +113,15 @@ namespace
         /// @param analysis The source with the inserted name.
         /// @param lines The source without it.
         /// @param position Where the name stands.
-        SpotFinder(Analysis const& analysis, SourceLines const& lines, SourcePosition position):
+        /// @param closing What was put behind the name, see completionSpotAt().
+        SpotFinder(Analysis const& analysis,
+                   SourceLines const& lines,
+                   SourcePosition position,
+                   std::string_view closing):
             _analysis { analysis },
             _lines { lines },
             _position { position },
+            _closing { closing },
             _nodes { analysis.nodesAt(position) }
         {
         }
@@ -192,7 +197,14 @@ namespace
         void write(CompletionPlace place, SourceRange word)
         {
             if (word.endLine == _position.line)
-                word.endColumn -= static_cast<uint32_t>(CompletionName.size());
+            {
+                word.endColumn -= static_cast<uint32_t>(CompletionName.size() + _closing.size());
+            }
+            else // a string without an end, which takes the lines below for its text
+            {
+                word.endLine = _position.line;
+                word.endColumn = _position.column;
+            }
             write(word);
             auto [text, quotes] = unquoted(_spot.written);
             _spot.place = place;
@@ -480,21 +492,53 @@ namespace
         Analysis const& _analysis;
         SourceLines const& _lines;
         SourcePosition _position;
+        std::string_view _closing;
         std::vector<NodeRef> _nodes; ///< Those around the place, the outermost first.
         CompletionSpot _spot;
     };
+
+    /// @param quotes Quotes that are open.
+    /// @return What closes them; empty for none.
+    [[nodiscard]] std::string_view closingOf(WordQuotes quotes)
+    {
+        switch (quotes)
+        {
+            case WordQuotes::None: break;
+            case WordQuotes::Single: return "'";
+            case WordQuotes::Double:
+            case WordQuotes::Interpolated: return "\"";
+        }
+        return {};
+    }
 } // namespace
 
-std::string withCompletionName(SourceLines const& source, SourcePosition position)
+FoundSpot completionSpotAt(SourceLines const& source, SourcePosition position, Examine const& examine)
 {
-    auto text = source.source();
-    text.insert(source.offsetOf(position), CompletionName);
-    return text;
-}
+    auto const at = source.offsetOf(position);
+    auto const findWith = [&](std::string_view closing) {
+        auto text = source.source();
+        text.insert(at, closing);
+        text.insert(at, CompletionName);
+        auto result = FoundSpot { .spot = {}, .analysis = examine(std::move(text)) };
+        if (result.analysis)
+            result.spot = SpotFinder { *result.analysis, source, position, closing }.run();
+        return result;
+    };
+    auto found = findWith({});
+    if (found.spot.place != CompletionPlace::None && found.spot.place != CompletionPlace::Value)
+        return found;
 
-CompletionSpot completionSpotAt(Analysis const& analysis, SourceLines const& source, SourcePosition position)
-{
-    return SpotFinder { analysis, source, position }.run();
+    // The parser gives up a string without an end. Whether a quote starts one, only the parser can tell, so
+    // the text with its end counts only if the place is in that string then.
+    auto const lineStart = source.offsetOf({ .line = position.line, .column = 1 });
+    auto const closing =
+        closingOf(unquoted(std::string_view { source.source() }.substr(lineStart, at - lineStart)).quotes);
+    if (closing.empty())
+        return found;
+    auto closed = findWith(closing);
+    auto const isInString =
+        closed.spot.quotes != WordQuotes::None || closed.spot.place == CompletionPlace::None;
+    return isInString ? std::move(closed) : std::move(found);
 }
 
 } // namespace endo::ide

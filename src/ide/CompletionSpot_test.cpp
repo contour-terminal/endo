@@ -2,8 +2,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <ide/CompletionSpot.hpp>
 #include <ide/TestAnalysis.hpp>
@@ -20,9 +22,13 @@ namespace
 {
     auto workspace = Workspace {};
     auto const [source, position] = marked(text);
-    auto const lines = SourceLines { source };
     return completionSpotAt(
-        workspace.analyzer().analyze("/p/t.endo", withCompletionName(lines, position)), lines, position);
+               SourceLines { source },
+               position,
+               [&](std::string withName) {
+                   return std::optional { workspace.analyzer().analyze("/p/t.endo", std::move(withName)) };
+               })
+        .spot;
 }
 
 [[nodiscard]] CompletionPlace placeAt(std::string_view text)
@@ -123,4 +129,18 @@ TEST_CASE("CompletionSpot: quotes of a word", "[ide][spot]")
     check("& cat $\"my fi^\"", "my fi", WordQuotes::Interpolated);
     check("& cat ~/a^", "~/a", WordQuotes::None);
     check("& cat a'b c'd^", "ab cd", WordQuotes::None);
+}
+
+TEST_CASE("CompletionSpot: a quote that is still open", "[ide][spot]")
+{
+    CHECK(commandAt("& cat \"my fi^") == "cat '\"my fi' 7-13");
+    CHECK(commandAt("& cat 'my fi^") == "cat ''my fi' 7-13");
+    CHECK(commandAt("& cat a \"^") == "cat [a] '\"' 9-10");
+    CHECK(commandAt("& cat \"my fi^\nlet x = 1") == "cat '\"my fi' 7-13");
+    CHECK(spotAt("& cat \"my fi^").prefix == "my fi");
+    CHECK(spotAt("& cat \"my fi^").quotes == WordQuotes::Double);
+    CHECK(spotAt("& cat 'my fi^").quotes == WordQuotes::Single);
+    CHECK(placeAt("let s = \"a ^") == CompletionPlace::None);
+    // This quote starts no string.
+    CHECK(placeAt("let f (x: 'a) = ^") == CompletionPlace::Value);
 }

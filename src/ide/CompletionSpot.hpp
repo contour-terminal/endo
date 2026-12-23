@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -71,23 +72,31 @@ struct CompletionSpot
     std::optional<frontend::Scheme> type;
 };
 
-/// What has to stand at the place for completionSpotAt(). No program has such a name.
+/// The name that completionSpotAt() puts at the place. No program has it.
 inline constexpr auto CompletionName = std::string_view { "completionIsAskedForHere" };
 
-/// @param source A text.
-/// @param position A place in it.
-/// @return The text with CompletionName at the place.
-[[nodiscard]] std::string withCompletionName(frontend::SourceLines const& source,
-                                             frontend::SourcePosition position);
+/// Reads a text for completionSpotAt(): a whole file with an Analyzer, or for a line of the prompt the part
+/// around the place.
+/// @return The analysis; nothing if there is nothing at the place.
+using Examine = std::function<std::optional<frontend::Analysis>(std::string text)>;
 
-/// Finds out what can stand at a place. The parser has read the text with a name there, so it has decided
-/// what the place is, also in unfinished text. This is the only function that says so.
-/// @param analysis The analysis of withCompletionName(): of a file by Analyzer, or of a part of a line by the
-///                 front end of the prompt.
-/// @param source The text without the name.
+/// A place, and what it was found in.
+struct FoundSpot
+{
+    CompletionSpot spot;                        ///< What the place is.
+    std::optional<frontend::Analysis> analysis; ///< The text with CompletionName at the place.
+};
+
+/// Finds out what can stand at a place, in a file or in a line of the prompt. This is the only function that
+/// says so. It puts a name at the place and lets the parser read that. So the parser decides what the place
+/// is, also in unfinished text. If a quote is open in front of the place, it tries the text with that closed
+/// too.
+/// @param source The text.
 /// @param position The place.
-[[nodiscard]] CompletionSpot completionSpotAt(frontend::Analysis const& analysis,
-                                              frontend::SourceLines const& source,
-                                              frontend::SourcePosition position);
+/// @param examine Reads the text with the name.
+/// @return What the place is.
+[[nodiscard]] FoundSpot completionSpotAt(frontend::SourceLines const& source,
+                                         frontend::SourcePosition position,
+                                         Examine const& examine);
 
 } // namespace endo::ide

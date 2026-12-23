@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include <ide/Completion.hpp>
 #include <ide/Members.hpp>
 #include <ide/Words.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::ide
 {
@@ -185,7 +187,9 @@ namespace
 
         void add(Candidate candidate)
         {
-            if (!candidate.text.contains(CompletionName) && _texts.insert(candidate.text).second)
+            // An earlier line of the prompt is imported by a name that nobody can write.
+            if (!candidate.text.contains(CompletionName) && !typedtree::isSessionName(candidate.text)
+                && _texts.insert(candidate.text).second)
                 _candidates.push_back(std::move(candidate));
         }
 
@@ -413,9 +417,10 @@ Completions completionsAt(Analyzer& analyzer,
 {
     // A place that the source does not have is moved to the nearest one.
     position = lines.positionAt(lines.offsetOf(position));
-    auto const analysis = analyzer.analyze(path, withCompletionName(lines, position));
-    auto spot = completionSpotAt(analysis, lines, position);
-    auto candidates = candidatesAt(spot, analysis, catalogue, position, [&](std::string_view folder) {
+    auto [spot, analysis] = completionSpotAt(lines, position, [&](std::string text) {
+        return std::optional { analyzer.analyze(path, std::move(text)) };
+    });
+    auto candidates = candidatesAt(spot, *analysis, catalogue, position, [&](std::string_view folder) {
         return analyzer.modulesIn(folder, path);
     });
     return { .spot = std::move(spot), .candidates = std::move(candidates) };
