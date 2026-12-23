@@ -117,12 +117,13 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
 }
 
 std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern,
-                                                        syntax::Expr const& subject)
+                                                        syntax::Expr const& subject,
+                                                        syntax::Expr const& body)
 {
     auto found = Closables {};
     addClosables(pattern, subject, found);
     // The copies of a generic function have the same patterns.
-    if (found.mixed && _mixedPatterns.insert(pattern.id).second)
+    if (found.mixed && _wrongArms.insert(pattern.id).second)
         _diagnostics.error(
             pattern.range,
             std::format("one alternative takes '{}' from '{}', which keeps it, and another one "
@@ -130,9 +131,40 @@ std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& p
                         std::get<syntax::NamePattern>(found.mixed->name->node).name,
                         rootName(*found.mixed->owner)),
             "write an arm for each of them");
+
+    auto const given = namesBuiltInto(_file, body).value_or(std::set<LocalId> {});
+    auto closed = ClosedNames {};
+    std::erase_if(found.cleanup, [&](typedtree::LocalCleanup const& each) {
+        auto const isIt = [&](Closables::Value const& value) {
+            return std::ranges::contains(value.locals, each.local);
+        };
+        auto const isGivenOn = [&](Closables::Value const& value) {
+            return std::ranges::any_of(value.names | std::views::keys,
+                                       [&](LocalId name) { return given.contains(name); });
+        };
+        auto const all = std::ranges::all_of(found.values | std::views::filter(isIt), isGivenOn);
+        for (auto const& value: found.values | std::views::filter(isIt))
+            if (all)
+                _body.givenOn.insert_range(value.names | std::views::keys);
+            else
+                closed.insert_range(value.names);
+        return all;
+    });
+    reportClosed(body, closed);
     // The tree wants the order in which it binds them; there, `as` comes first.
     std::ranges::sort(found.cleanup, {}, &typedtree::LocalCleanup::local);
     return std::move(found.cleanup);
+}
+
+void Lowerer::reportClosed(syntax::Expr const& body, ClosedNames const& closed)
+{
+    auto const results = closedResultsOf(_file, body, closed);
+    if (results.empty() || !_wrongArms.insert(body.id).second)
+        return;
+    _diagnostics.error(
+        results.front().range,
+        std::format("'{}' is closed at the end of this arm", results.front().name),
+        "give the whole result on, or bind the value with 'let manual' and close it in the caller");
 }
 
 bool Lowerer::leavesNothing(syntax::Stmt const& last) const
@@ -172,18 +204,30 @@ void Lowerer::addClosables(syntax::Pattern const& pattern, syntax::Expr const& s
                 addClosables(*part, *value, found);
             return;
         }
+        auto const* const named = std::get_if<syntax::AsPattern>(&pattern.node);
+        if (named != nullptr)
+            found.around.push_back(std::get<LocalRef>(*targetOf(named->name->id)).local);
         syntax::forEachChild(pattern, [&](auto const& child) {
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
                 addClosables(child, subject, found);
         });
+        if (named != nullptr)
+            found.around.pop_back();
         return;
     }
     // All names in it are names of this one value. Another alternative may have listed one of them.
     auto const* const owner = ownerOf(subject);
     auto locals = std::vector<LocalId> {};
+    auto names = ClosedNames {};
     for (auto const* const name: namesOf(pattern))
     {
-        auto const local = _body.names.at(std::get<LocalRef>(*targetOf(name->id)).local);
+        auto const source = std::get<LocalRef>(*targetOf(name->id)).local;
+        auto const& text = std::get<syntax::NamePattern>(name->node).name;
+        if (names.empty())
+            for (auto const holder: found.around)
+                names.emplace(holder, text);
+        names.emplace(source, text);
+        auto const local = _body.names.at(source);
         locals.push_back(local);
         auto const* const known = found.owners.emplace(local, owner).first->second;
         if (!found.mixed && (known == nullptr) != (owner == nullptr))
@@ -193,6 +237,8 @@ void Lowerer::addClosables(syntax::Pattern const& pattern, syntax::Expr const& s
         found.cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
     if (owner == nullptr && !isListed)
         found.cleanup.push_back({ .local = locals.front(), .close = *close });
+    if (owner == nullptr)
+        found.values.push_back({ .locals = std::move(locals), .names = std::move(names) });
 }
 
 syntax::Expr const& Lowerer::rootOf(syntax::Expr const& kept) const
@@ -285,7 +331,9 @@ syntax::Expr const* Lowerer::ownerOf(syntax::Expr const& expr)
     {
         auto const* const root = targetOf(rootOf(expr).id);
         auto const* const local = root == nullptr ? nullptr : std::get_if<LocalRef>(root);
-        return local != nullptr && _newElements.contains(local->local) ? nullptr : &expr;
+        auto const isNew =
+            local != nullptr && (_newElements.contains(local->local) || _body.givenOn.contains(local->local));
+        return isNew ? nullptr : &expr;
     }
     for (auto const* const value: valuesIn(_file, expr, CallResult::MayBeArgument))
         if (auto const* const owner = ownerOf(*value))

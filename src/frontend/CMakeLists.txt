@@ -20,6 +20,8 @@ add_library(endo-frontend STATIC
     check/CommandBraces.hpp
     check/CommandBraces.cpp
     check/CommandPlaces.hpp
+    check/ClosedResults.hpp
+    check/ClosedResults.cpp
     check/CommandPlaces.cpp
     check/CommandWords.hpp
     check/CommandWords.cpp

@@ -18,6 +18,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ClauseFinder.hpp>
+#include <frontend/check/ClosedResults.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
@@ -140,6 +141,8 @@ class Lowerer
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
         Replacement replacement;   ///< That of the current copy.
+        /// The locals of the source whose value an arm gives on without closing it. It is still new.
+        std::set<LocalId> givenOn;
     };
 
     // }}}
@@ -241,9 +244,14 @@ class Lowerer
                                  std::vector<typedtree::LocalCleanup> cleanup,
                                  Position position);
     /// @param subject What the pattern takes apart.
+    /// @param body What the arm gives. A value that it gives on is not closed; if that is not sure, but
+    ///             possible, it is an error.
     /// @return How to close the new values that the names of the pattern stand for, each value once.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern,
-                                                                 syntax::Expr const& subject);
+                                                                 syntax::Expr const& subject,
+                                                                 syntax::Expr const& body);
+    /// Reports what an arm gives out although it closes it.
+    void reportClosed(syntax::Expr const& body, ClosedNames const& closed);
 
     /// What is known about the values in a pattern that must be closed.
     struct Closables
@@ -260,6 +268,17 @@ class Lowerer
         };
 
         std::optional<Mixed> mixed; ///< The first such name.
+
+        /// A new value that must be closed, as one alternative takes it.
+        struct Value
+        {
+            std::vector<LocalId> locals; ///< Its names in the tree.
+            /// The locals of the source that have it, also inside of something else, as r in `(Ok h) as r`.
+            ClosedNames names;
+        };
+
+        std::vector<Value> values;
+        std::vector<LocalId> around; ///< The names of what is around the current part of the pattern.
     };
 
     /// Adds the values in a pattern that must be closed.
@@ -776,9 +795,9 @@ class Lowerer
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
-    std::set<LocalId> _newElements;          ///< See ownerOf(): the names of elements that nothing else has.
-    std::set<syntax::NodeId> _mixedPatterns; ///< Those reported because of Closables::mixed.
-    std::size_t _exprCount = 0;              ///< The number of expressions in the tree.
+    std::set<LocalId> _newElements;      ///< See ownerOf(): the names of elements that nothing else has.
+    std::set<syntax::NodeId> _wrongArms; ///< The patterns and bodies of arms that were reported.
+    std::size_t _exprCount = 0;          ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

@@ -34,6 +34,60 @@ CaseRef const* caseOf(TypedFile const& file, syntax::Expr const& function)
     return target == file.resolved.targets.end() ? nullptr : std::get_if<CaseRef>(&target->second);
 }
 
+std::optional<std::set<typedtree::LocalId>> namesBuiltInto(TypedFile const& file, syntax::Expr const& expr)
+{
+    auto names = std::set<typedtree::LocalId> {};
+    auto left = std::vector { &expr };
+    while (!left.empty())
+    {
+        auto const& next = *left.back();
+        left.pop_back();
+        auto const ofCall = [&](syntax::Expr const& function) {
+            if (caseOf(file, function) == nullptr)
+                return false;
+            left.append_range(argumentsOf(file, next));
+            return true;
+        };
+        auto const ofParts = [&](auto const& /*node*/) {
+            left.append_range(valuesIn(file, next, CallResult::New));
+            return true;
+        };
+        auto const isBuilt = std::visit(
+            Overloaded {
+                [&](syntax::Name const& /*node*/) {
+                    auto const target = file.resolved.targets.find(next.id);
+                    if (target != file.resolved.targets.end())
+                        if (auto const* const local = std::get_if<LocalRef>(&target->second))
+                            names.insert(local->local);
+                    return true;
+                },
+                [](syntax::NumberLit const& /*node*/) { return true; },
+                [](syntax::StringLit const& /*node*/) { return true; },
+                [](syntax::BoolLit const& /*node*/) { return true; },
+                [](syntax::UnitLit const& /*node*/) { return true; },
+                [&](syntax::Field const& node) {
+                    // One part of what a name has; the name itself is not given on.
+                    return std::holds_alternative<syntax::Name>(node.base->node)
+                           && !file.members.contains(next.id);
+                },
+                [&](syntax::Paren const& node) { return ofParts(node); },
+                [&](syntax::Tuple const& node) { return ofParts(node); },
+                [&](syntax::List const& node) { return ofParts(node); },
+                [&](syntax::Record const& node) { return ofParts(node); },
+                [&](syntax::Call const& node) { return ofCall(*node.callee); },
+                [&](syntax::Binary const& node) {
+                    return node.op == syntax::BinaryOp::Pipe && ofCall(*node.right);
+                },
+                [&](syntax::Block const& node) { return node.statements.size() == 1 && ofParts(node); },
+                [](auto const& /*node*/) { return false; },
+            },
+            next.node);
+        if (!isBuilt)
+            return std::nullopt;
+    }
+    return names;
+}
+
 std::vector<syntax::Expr const*> argumentsOf(TypedFile const& file, syntax::Expr const& call)
 {
     auto arguments = std::vector<syntax::Expr const*> {};

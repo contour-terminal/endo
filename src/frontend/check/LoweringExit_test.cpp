@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <string>
@@ -397,6 +398,92 @@ TEST_CASE("Lowering: a call can give back the handle that it was given")
         CHECK(shape.contains("(arm "));
         CHECK(shape.contains("(block (cleanup (") == isClosed);
     }
+}
+
+TEST_CASE("Lowering: an arm that gives its handle on does not close it")
+{
+    constexpr auto Functions = std::string_view { "type H = { h: FileHandle; n: i64 }\n"
+                                                  "let make (n: str): result<FileHandle, str> = unreachable\n"
+                                                  "let use2 (h: FileHandle): i64 = unreachable\n" };
+
+    struct Row
+    {
+        std::string_view body;
+        std::string_view cleanup; ///< The only `cleanup` with something in it; empty if there is none.
+    };
+
+    auto const rows = std::to_array<Row>({
+        { .body = R"x(match make "a" with | Ok f -> Ok f | Error e -> Error e)x", .cleanup = "" },
+        { .body = R"x(match make "a" with | Ok (f as g) -> Some g | Error _ -> None)x", .cleanup = "" },
+        { .body = R"x(match make "a" with | (Ok f) as r -> r | r -> r)x", .cleanup = "" },
+        { .body = R"x(match make "a" with | Ok f -> [(f, 1)] | Error _ -> [])x", .cleanup = "" },
+        { .body = R"x(match make "a" with | Ok f -> Some { h = f; n = 1 } | Error _ -> None)x",
+          .cleanup = "" },
+        { .body = R"x(match make "a" with | Ok f -> f |> Some | Error _ -> None)x", .cleanup = "" },
+        // Only the other one is closed.
+        { .body = R"x(match (make "a", make "b") with | (Ok f, Ok g) -> Some f | _ -> None)x",
+          .cleanup = R"x((cleanup (2 (builtin "File.close"))))x" },
+        // What is given on is still new, so the next arm closes it.
+        { .body = "match (match make \"a\" with | Ok f -> Some f | Error _ -> None) with\n    | Some g -> "
+                  "use2 g\n"
+                  "    | None -> 0",
+          .cleanup = R"x((cleanup (2 (builtin "File.close"))))x" },
+    });
+    for (auto const& [body, cleanup]: rows)
+    {
+        CAPTURE(body);
+        auto const shape = shapeOf(std::format("{}let f () =\n    {}", Functions, body));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains("(block (cleanup (") != cleanup.empty());
+        CHECK(shape.contains(cleanup));
+    }
+}
+
+TEST_CASE("Lowering: an arm cannot give out what it closes")
+{
+    constexpr auto Functions = std::string_view { "let make (n: str): result<FileHandle, str> = unreachable\n"
+                                                  "let use2 (h: FileHandle): i64 = unreachable\n" };
+
+    struct Row
+    {
+        std::string_view body;
+        std::string_view message; ///< Empty if it is right.
+    };
+
+    auto const rows = std::to_array<Row>({
+        { .body = "match make \"a\" with\n    | Ok f ->\n        println 1\n        Ok f\n    | Error e -> "
+                  "Error e",
+          .message = "7:12 'f' is closed at the end of this arm -> " },
+        { .body =
+              "match make \"a\" with\n    | Ok f -> if 1 > 2 then Some f else None\n    | Error e -> None",
+          .message = "5:34 'f' is closed at the end of this arm -> " },
+        { .body = "match make \"a\" with\n    | (Ok (f as g)) as r ->\n        println 1\n        (r, 1)\n   "
+                  " | r -> (r, 1)",
+          .message = "7:10 'f' is closed at the end of this arm -> " },
+        { .body = "match make \"a\" with\n    | Ok f -> Some (use2 f)\n    | Error e -> None",
+          .message = "" },
+        { .body =
+              "match make \"a\" with\n    | Ok f ->\n        println 1\n        use2 f\n    | Error e -> 0",
+          .message = "" },
+    });
+    for (auto const& [body, message]: rows)
+    {
+        CAPTURE(body);
+        auto const text = treeOf(std::format("{}let f () =\n    {}", Functions, body));
+        CAPTURE(text);
+        if (message.empty())
+            CHECK(text.contains("(cleanup ("));
+        else
+            CHECK(text.starts_with(message));
+    }
+    // The copies of a generic function report it once.
+    auto const text = treeOf(std::format("{}let f () =\n    let g x =\n        match make \"a\" with\n"
+                                         "        | Ok f ->\n            println 1\n            Some (f, x)\n"
+                                         "        | _ -> None\n    ((g 1).isSome, (g \"a\").isSome)",
+                                         Functions));
+    CAPTURE(text);
+    CHECK(std::ranges::count(text, '\n') == 1);
 }
 
 TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")

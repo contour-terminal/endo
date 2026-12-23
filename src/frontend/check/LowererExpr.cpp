@@ -326,7 +326,7 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
     {
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto const body = closing(*arm.body, cleanupOf(*arm.pattern, subject), position);
+        auto const body = closing(*arm.body, cleanupOf(*arm.pattern, subject, *arm.body), position);
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;

@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <set>
 #include <vector>
 
 #include <frontend/check/Inference.hpp>
@@ -37,5 +39,12 @@ enum class CallResult : uint8_t
 [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(TypedFile const& file,
                                                         syntax::Expr const& expr,
                                                         CallResult result);
+
+/// @return The locals of the source that a value is built from, if the expression does nothing but build it:
+/// from
+///         names, their fields, literals and cases. Nothing if it does more, such as a call or a choice; it
+///         could then end without giving them.
+[[nodiscard]] std::optional<std::set<typedtree::LocalId>> namesBuiltInto(TypedFile const& file,
+                                                                         syntax::Expr const& expr);
 
 } // namespace endo::frontend
