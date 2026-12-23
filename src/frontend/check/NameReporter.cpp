@@ -114,6 +114,18 @@ namespace
         first = static_cast<char>(std::toupper(static_cast<unsigned char>(first)));
         return name;
     }
+
+    /// The hint for a removed function; `{}` stands for what replaces it.
+    constexpr std::string_view hintFor(ReplacementKind kind)
+    {
+        switch (kind)
+        {
+            case ReplacementKind::Function: return "write {}";
+            case ReplacementKind::Field: return "write it as in {}";
+            case ReplacementKind::Advice: return "{}";
+        }
+        return "{}";
+    }
 } // namespace
 
 std::string joined(std::span<std::string_view const> parts)
@@ -365,11 +377,10 @@ bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
     }
     if (auto const* const removed = syntax::findRow(removedFunctions(), name, &RemovedFunction::name))
     {
-        auto const form = removed->kind == ReplacementKind::Function ? "write {}"
-                          : removed->kind == ReplacementKind::Field  ? "write it as in {}"
-                                                                     : "{}";
-        _errors.add(
-            range, name, std::format("'{}' was removed", name), syntax::filled(form, removed->replacement));
+        _errors.add(range,
+                    name,
+                    std::format("'{}' was removed", name),
+                    syntax::filled(hintFor(removed->kind), removed->replacement));
         return true;
     }
     if (auto const* const renamed = syntax::findRow(RenamedTypes, name, &RenamedType::before))
