@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Number
+# expect: 42
+# expect:
+# mode: check
+
+uses console
+
+println 42

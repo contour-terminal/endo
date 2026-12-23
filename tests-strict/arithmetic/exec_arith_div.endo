@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Exec arith div
+# expect: 5
+# mode: check
+
+uses console
+
+let x = 15 / 3
+
+print x

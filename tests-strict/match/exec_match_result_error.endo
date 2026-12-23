@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Exec match result error
+# expect: 0
+# mode: check
+
+uses console
+
+let res: result<i64, i64> = Error 404
+
+let r =
+    match res with
+    | Ok n -> n
+    | Error _ -> 0
+
+print r
