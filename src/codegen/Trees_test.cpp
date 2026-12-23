@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
@@ -59,6 +60,7 @@ using namespace endo::typedtree;
 namespace runtime = endo::runtime;
 
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::IsEmpty;
 using runtime::Completed;
 using runtime::Failure;
 
@@ -245,7 +247,7 @@ std::string describe(runtime::Ending const& ending)
 CompiledModule compiled(Program& program)
 {
     program.main(program.statements);
-    CHECK(program.messages() == test::Messages {});
+    CHECK_THAT(program.messages(), IsEmpty());
     auto module = compile(program.tree, {});
     INFO((module ? std::string {} : module.error().message));
     REQUIRE(module.has_value());
@@ -710,7 +712,7 @@ void runTreeFiles(fs::path const& path)
         CHECK(error == expected.compileError);
         if (!module)
             continue;
-        CHECK(forgottenCountdowns(decodedModule(*module)) == std::vector<std::string> {});
+        CHECK_THAT(forgottenCountdowns(decodedModule(*module)), IsEmpty());
         modules.emplace_back(*std::move(module), std::move(expected));
     }
     if (modules.empty())
@@ -1476,7 +1478,7 @@ TEST_CASE("Trees.shifts_are_compiled_in_place")
         { program.node(LocalExpr { LocalId { 0 } }, id), program.literal(I64, "1") });
     program.function("f", { Program::param(0, id) }, value);
     program.main({});
-    CHECK(program.messages() == test::Messages {});
+    CHECK_THAT(program.messages(), IsEmpty());
     auto const module = compile(program.tree, {});
     REQUIRE(module.has_value());
     auto const decoded = wasm::decodeModule(module->bytes, isoline::FeatureSet::wasm3());
@@ -1625,7 +1627,7 @@ TEST_CASE("Trees.loops_hand_the_countdown_on")
     auto const module = decodedModule(compiled(program));
     CHECK(countOf(module, { wasm::Opcode::Call }) > 5);
     CHECK(countOf(module, { wasm::Opcode::Throw }) > 5);
-    CHECK(forgottenCountdowns(module) == std::vector<std::string> {});
+    CHECK_THAT(forgottenCountdowns(module), IsEmpty());
 }
 
 // ---- Strings
