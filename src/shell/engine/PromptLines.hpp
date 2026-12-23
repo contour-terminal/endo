@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -15,8 +16,10 @@
 #include <string_view>
 #include <vector>
 
+#include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <runtime/Host.hpp>
 #include <typedtree/Tree.hpp>
 
 /// @file PromptLines.hpp
@@ -46,6 +49,13 @@ class InputTrees
 
     /// @return What is wrong or suspicious.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
+
+    /// @return The statements of a session file that do not run although it is Ready; none for a typed line.
+    [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
+
+    /// @return A session file and the modules that it needs, with their texts: what the user trusts when they
+    ///         trust a directory config. None for a typed line.
+    [[nodiscard]] virtual std::span<frontend::NeededFile const> neededFiles() const = 0;
 
     /// @param previous How the last part ended; Succeeded for the first call.
     /// @param folder The working directory now.
@@ -122,6 +132,10 @@ class PromptMessages
     virtual void show(std::string_view text) = 0;
 };
 
+/// Reads the next line of an input, with its line feed. At the end of the input the line feed can be missing,
+/// or all of it.
+using LineReader = std::function<std::expected<std::string, commands::ReadError>()>;
+
 /// Runs lines and session files, part by part.
 class PromptLines
 {
@@ -151,21 +165,34 @@ class PromptLines
 
     /// Reads and runs a typed line.
     /// @param source The line, or several that belong together.
-    [[nodiscard]] Result runLine(std::string source);
+    [[nodiscard]] Result runLine(std::string const& source);
 
     /// Reads and runs a session file. One that is incomplete is shown as faulty.
     /// @param source Its text.
     /// @param path The file.
     /// @param kind What kind of file it is.
     /// @param layer What its definitions belong to.
-    [[nodiscard]] Result runFile(std::string source,
+    [[nodiscard]] Result runFile(std::string const& source,
                                  std::filesystem::path const& path,
                                  frontend::SessionFile kind,
                                  frontend::Layer layer);
 
     /// Shows what is wrong with a line that stays incomplete, and sets `$?` to 1.
     /// @param source The line.
-    void refuseIncomplete(std::string source);
+    void refuseIncomplete(std::string const& source);
+
+    /// Runs all lines of an input, joining those that belong together, and leaves all layers at its end.
+    /// @param readLine Reads the input.
+    /// @param host Where the output of the lines goes; is flushed after each of them.
+    /// @return The exit code of the shell.
+    [[nodiscard]] int runInput(LineReader const& readLine, runtime::Host& host);
+
+    /// Leaves all layers and shows what was not closed properly. For the end of the shell.
+    void leaveAll();
+
+    /// Shows what was not closed properly.
+    /// @param failures What Engine::leave() has returned.
+    void show(std::span<ClosingFailure const> failures);
 
   private:
     /// Whether Incomplete is for the caller or a mistake.
@@ -177,7 +204,8 @@ class PromptLines
 
     Result run(InputTrees& input, std::string_view source, Ending ending);
     void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
-    void show(Outcome const& outcome);
+    void show(std::string const& message, std::optional<FailurePlace> const& place);
+    /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
     [[nodiscard]] std::filesystem::path folder() const;
 
     Engine* _engine;                                    ///< Never null.

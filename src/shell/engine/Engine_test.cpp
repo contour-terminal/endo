@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -18,6 +19,7 @@
 
 #include <codegen/Compiler.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <runtime/Interrupts.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -170,11 +172,11 @@ TEST_CASE("Engine.layers")
     CHECK(prompt.run(sessionTree(opening("config")), {}, Config) == "completed 0 ");
     CHECK(prompt.counted() == "0 1 ");
     CHECK(variables.get("OF_CONFIG") == "1");
-    CHECK(prompt.engine.leave(Config) == Outcome {});
+    CHECK(prompt.engine.leave(Config).empty());
     CHECK(prompt.around.output.take() == "close config\n");
     CHECK_FALSE(variables.get("OF_CONFIG"));
     // Once only.
-    CHECK(prompt.engine.leave(Config) == Outcome {});
+    CHECK(prompt.engine.leave(Config).empty());
     CHECK(prompt.around.output.take().empty());
 
     // A config that fails leaves nothing.
@@ -188,7 +190,7 @@ TEST_CASE("Engine.layers")
     // At the end, the last layer comes first, and in it the last command.
     CHECK(prompt.run(sessionTree(opening("prompt-2"))) == "completed 0 ");
     CHECK(prompt.run(sessionTree(opening("config-3")), {}, Layer { 3 }) == "completed 0 ");
-    CHECK(prompt.engine.leaveAll() == Outcome {});
+    CHECK(prompt.engine.leaveAll().empty());
     CHECK(prompt.around.output.take() == "close config-3\nclose prompt-2\nclose prompt\n");
 }
 
@@ -277,7 +279,7 @@ TEST_CASE("Engine.functions_of_properties")
     CHECK(set("config ", "", Config) == "completed 0 ");
     CHECK(set("config again ", "", Config) == "completed 0 ");
     CHECK(call() == "config again ");
-    CHECK(prompt.engine.leave(Config) == Outcome {});
+    CHECK(prompt.engine.leave(Config).empty());
     CHECK(call() == "> ");
     CHECK(set("failing ", "", Config, true) == "failed 2 ");
     CHECK(call() == "> ");
@@ -285,7 +287,7 @@ TEST_CASE("Engine.functions_of_properties")
     // One that was set at the prompt meanwhile stays.
     CHECK(set("config ", "", Config) == "completed 0 ");
     CHECK(set("$ ", "", Layer::Prompt) == "completed 0 ");
-    CHECK(prompt.engine.leave(Config) == Outcome {});
+    CHECK(prompt.engine.leave(Config).empty());
     CHECK(call() == "$ ");
 
     CHECK(set("never ", EndlessLoop, Layer::Prompt) == "completed 0 ");
@@ -330,26 +332,178 @@ TEST_CASE("Engine.jobs")
     CHECK_FALSE(command("jobs").contains("Running"));
 }
 
-TEST_CASE("Engine.a_thousand_lines_leave_no_handles")
+TEST_CASE("Engine.a_thousand_lines_leave_nothing")
 {
-    // There is room for fewer handles than lines, and each line gives the shell a function. The interpreter
-    // starts such short programs faster.
+    // Each line gives the shell a function and defines a text that hides the one before. There is room for
+    // fewer handles than lines, and for less memory than all texts need. The
+    // texts are computed, as a literal stays with its line. The interpreter starts such short
+    // programs faster.
+    constexpr auto Lines = 1'000;
+    constexpr auto TextSize = std::size_t { 20'000 };
     auto around = TestSurroundings {};
     auto options = endo::runtime::SessionOptions {};
     options.engine = endo::runtime::EngineKind::Interpreter;
-    options.limits.maxHostRoots = 500;
+    options.limits.maxHostRoots = Lines / 2;
+    options.limits.maxGcHeapBytes = Lines * TextSize / 2;
     auto session = endo::runtime::Session::create(options, around.host).value();
     auto completed = 0;
-    for (auto const number: std::views::iota(0, 1'000))
+    for (auto const number: std::views::iota(0, Lines))
     {
+        auto const name = std::format("{}", number);
         auto module = endo::codegen::compile(
-            sessionTree({ .name = std::format("{}", number),
-                          .uses = R"((builtin "Prompt.setFunction" (type 22) (arity 2) (generics)))",
-                          .statements = settingIndicator("> ", "") }),
+            sessionTree(
+                { .name = name,
+                  .uses =
+                      R"((builtin "Prompt.setFunction" (type 22) (arity 2) (generics)) (builtin "repeat" (type 25) (arity 2) (generics)))",
+                  .declarations = R"((value 0 "x" outlivesCommand (type 2) (generics)))",
+                  .statements =
+                      std::format(
+                          R"((initTopLevel 0 0 @1:1-1:9 (callDirect (builtin "repeat") 2 @1:1-1:9 (typeArgs) (int {} 1 @1:1-1:9) (string "x" 2 @1:1-1:9))))",
+                          TextSize)
+                      + settingIndicator("> ", "") }),
             {});
         REQUIRE(module.has_value());
         if (session.run(*std::move(module)) == endo::runtime::Ending { endo::runtime::Completed {} })
             ++completed;
+        session.release(std::array {
+            endo::runtime::DefinitionName { .session = std::format("session:{}", name), .name = "x" } });
     }
-    CHECK(completed == 1'000);
+    CHECK(completed == Lines);
+}
+
+TEST_CASE("Engine.modules_that_do_not_complete")
+{
+    auto prompt = Prompt {};
+    auto lines = 0;
+    auto const import = [&](std::string const& module, Tree const& tree) {
+        return prompt.run(sessionTree({ .name = std::format("import-{}", ++lines),
+                                        .modules = std::format(R"((module "{}"))", module),
+                                        .statements = printText("imported") }),
+                          { &tree, 1 });
+    };
+
+    // It fails with an `Error`, which does not end the shell, and can be run again once it is corrected.
+    CHECK(import("Needy", moduleTree("Needy", R"((exitWith function 0 @2:3-2:9 (case "Error" 7 @2:3-2:9
+        (record ("code" "message") 6 @2:3-2:9 (int 5 1 @2:3-2:9) (string "missing" 2 @2:3-2:9)))))"))
+          == "failed 5 Needy.endo:2:3: missing");
+    CHECK(prompt.counted() == "could not run");
+    CHECK(import("Needy", moduleTree("Needy", printText("corrected"))) == "completed 0 ");
+    CHECK(prompt.around.output.take() == "corrected\nimported\n");
+    CHECK(prompt.around.errors.take().empty());
+
+    // The built-in `exit` does end it.
+    CHECK(import("Leaving",
+                 moduleTree("Leaving",
+                            R"((callDirect (builtin "exit") 0 @1:1-1:9 (typeArgs 0) (int 4 1 @1:1-1:9)))"))
+          == "exited 4 ");
+}
+
+TEST_CASE("Engine.errors_that_were_told")
+{
+    // What the program has written stands for its own error, but not for what the user makes of it.
+    auto prompt = Prompt {};
+    auto lines = 0;
+    auto const fail = [&](std::string_view message, std::string const& file) {
+        auto const statements = std::format(R"((match 0 @1:1-1:9
+      (command print 7 @1:1-1:9 (program @1:1-1:9 (string "endo-test-program" 2 @1:1-1:9)
+        (string "exit" 2 @1:1-1:9) (string "4" 2 @1:1-1:9)))
+      (arm (case "Ok" 7 @1:1-1:9 (bind 0 "" 0 @1:1-1:9)) (local 0 0 @1:1-1:9))
+      (arm (case "Error" 7 @1:1-1:9 (record ("message") 6 @1:1-1:9 (bind 1 "text" 2 @1:1-1:9)))
+        (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9
+          (record ("code" "message") 6 @1:1-1:9 (int 4 1 @1:1-1:9) {}))))))",
+                                            message);
+        return prompt.run(sessionTree({ .name = std::format("fail-{}", ++lines),
+                                        .file = file,
+                                        .uses = R"((builtin "concat" (type 24) (arity 2) (generics)))",
+                                        .statements = statements }));
+    };
+    constexpr auto Same = std::string_view { "(local 1 2 @1:1-1:9)" };
+    constexpr auto Own = std::string_view {
+        R"((callDirect (builtin "concat") 2 @1:1-1:9 (typeArgs) (string "backup failed: " 2 @1:1-1:9) (local 1 2 @1:1-1:9)))"
+    };
+    CHECK(fail(Same, "") == "failed 4 ");
+    CHECK(fail(Same, "init.endo") == "failed 4 ");
+    CHECK(fail(Own, "").starts_with("failed 4 backup failed: "));
+    CHECK(fail(Own, "init.endo").starts_with("failed 4 init.endo:1:1: backup failed: "));
+}
+
+TEST_CASE("Engine.variables_of_modules")
+{
+    auto prompt = Prompt {};
+    auto& variables = prompt.around.system.variables;
+    auto lines = 0;
+    // The front end gives out each module once.
+    auto const enter = [&](std::span<Tree const> modules) {
+        return prompt.run(sessionTree({ .name = std::format("config-{}", ++lines),
+                                        .modules = R"((module "Outer"))",
+                                        .statements = printText("config") }),
+                          modules,
+                          Config);
+    };
+    auto trees = std::vector<Tree> {};
+    trees.push_back(moduleTree("Outer", setVariable("SHARED", "outer"), R"((module "Inner"))"));
+    trees.push_back(moduleTree("Inner", setVariable("SHARED", "inner") + setVariable("INNER", "1")));
+    CHECK(enter(trees) == "completed 0 ");
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK_FALSE(variables.get("INNER"));
+
+    CHECK(enter({}) == "completed 0 ");
+    CHECK(variables.get("INNER") == "1");
+    CHECK(variables.get("SHARED") == "outer");
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK_FALSE(variables.get("INNER"));
+    CHECK_FALSE(variables.get("SHARED"));
+}
+
+TEST_CASE("Engine.interrupt_while_leaving")
+{
+    /// A command that leaves something open. Its closing function prints the name and then does something.
+    auto const leavingOpen = [](std::string const& name, std::string_view closing) {
+        auto text = opening(name);
+        text.declarations =
+            std::format(R"((record "session:{0}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
+  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
+    (block 0 @1:1-1:9 (cleanup) (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2) (string "{0}" 2 @1:1-1:9)) {1}))
+  (value 1 "door" outlivesCommand (type 18) (generics)))",
+                        name,
+                        closing);
+        return sessionTree(text);
+    };
+    auto prompt = Prompt {};
+    CHECK(prompt.run(leavingOpen("never", "(unit 0 @1:1-1:9)")) == "completed 0 ");
+    CHECK(prompt.run(leavingOpen("endless", EndlessLoop)) == "completed 0 ");
+    CHECK(prompt.run(leavingOpen("broken", R"((callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 1)
+        (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9))))"),
+                     {},
+                     Config)
+          == "completed 0 ");
+    CHECK(prompt.run(leavingOpen("program", R"((match 0 @1:1-1:9 (command print 7 @1:1-1:9
+        (program @1:1-1:9 (string "endo-test-program" 2 @1:1-1:9) (string "done" 2 @1:1-1:9)))
+        (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))"),
+                     {},
+                     Config)
+          == "completed 0 ");
+
+    // Pressed once while the first is closed, in the layer of the config, and once in the endless one.
+    auto seen = std::string {};
+    auto presses = 0;
+    prompt.around.host.isPressed = [&] {
+        seen += prompt.around.output.take();
+        if (presses == (seen.contains("endless") ? 1 : 0))
+        {
+            ++presses;
+            return true;
+        }
+        return false;
+    };
+    auto const failures = prompt.engine.leaveAll();
+    CHECK(presses == 2);
+    seen += prompt.around.output.take();
+    CHECK(seen.contains("broken\n"));
+    CHECK_FALSE(seen.contains("never"));
+    // One warning, and each failure once.
+    CHECK(prompt.around.errors.take() == endo::runtime::Interrupts::Warning);
+    REQUIRE(failures.size() == 2);
+    CHECK(failures[0].message == "check failed: divisionByZero");
+    CHECK(failures[1].message == "the cleanup was abandoned after Ctrl-C");
 }

@@ -218,6 +218,7 @@ if(ENDO_TESTING)
         check/Resolver_test.cpp
         check/Rules_test.cpp
         check/Unifier_test.cpp
+        prompt/Prompt_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp
