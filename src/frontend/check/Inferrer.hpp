@@ -156,6 +156,18 @@ class Inferrer
     /// Enters or leaves the part of the program where the parameters of a definition are known.
     void swapLocals(Head& head);
     void inferBody(syntax::Binding const& binding, Head& head);
+    /// @return Whether a name refers to a case of a union, or to a type that is used as a function.
+    [[nodiscard]] bool isCase(syntax::Expr const& expr) const;
+    /// @return Whether an expression is a function or literal, so that its type can be generic. A
+    ///         call is none: it can make a `ref`, which has to have one type.
+    [[nodiscard]] bool isFunctionOrLiteral(syntax::Expr const& expr) const;
+    /// @return Whether the type of a definition can be generic.
+    [[nodiscard]] bool isGeneric(syntax::Let const& let, syntax::Binding const& binding) const;
+    /// Records the type arguments of the uses of a group in itself, now that its types are final.
+    /// @param firstOpenUse How many open uses there were before the group.
+    void closeUses(syntax::Let const& let, std::size_t firstOpenUse);
+    /// Reports a definition that cannot stand in a `let rec`.
+    void notRecursive(syntax::Pattern const& pattern);
     /// Defines the names of a definition, with their final types.
     void finish(syntax::Let const& let, syntax::Binding const& binding, Head const& head);
     void finishGeneric(syntax::Pattern const& pattern, Head const& head);
@@ -178,11 +190,6 @@ class Inferrer
     /// Checks that a `get` has no parameters, and that a `set` gives no value.
     void checkAccessor(syntax::Accessor const& accessor, Head const& head);
     [[nodiscard]] TermId parameterType(syntax::Parameter const& parameter);
-    void checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result);
-    /// Checks a condition.
-    void checkClause(syntax::Expr const& condition);
-    /// Checks a condition in which one more name is known.
-    void checkCondition(syntax::Expr const& condition, std::string const& name, TermId type);
 
     // }}}
     // {{{ Patterns
@@ -315,7 +322,7 @@ class Inferrer
     /// What a type is read for.
     enum class TypeUse : uint8_t
     {
-        Check,   ///< Its errors are reported, and its conditions are looked at.
+        Check,   ///< Its errors are reported.
         Declare, ///< It is a part of a declaration that is looked at again later.
     };
 
@@ -340,7 +347,6 @@ class Inferrer
 
     void visitAll(std::span<syntax::StmtPtr const> statements);
     void statement(syntax::Stmt const& statement);
-    void checkLoopBody(syntax::Clauses const& clauses, syntax::Expr const& body);
     /// Checks an expression whose value is not used.
     void checkUnused(syntax::Expr const& expr);
     void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node);
@@ -351,8 +357,6 @@ class Inferrer
     void visit(syntax::Stmt const& statement, syntax::While const& loop);
     void visit(syntax::Stmt const& statement, syntax::For const& loop);
     void visit(syntax::Stmt const& statement, syntax::Yield const& node);
-    void visit(syntax::Stmt const& statement, syntax::Assert const& node);
-    void visit(syntax::Stmt const& statement, syntax::Assume const& node);
 
     // These have no types.
     void visit(syntax::Stmt const& /*statement*/, syntax::ImportStmt const& /*node*/) {}
@@ -364,6 +368,11 @@ class Inferrer
     void visit(syntax::Stmt const& /*statement*/, syntax::Continue const& /*node*/) {}
 
     void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& /*node*/) {}
+
+    // Conditions have no types yet: the integers in them are unlimited, and of any types.
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/) {}
+
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/) {}
 
     // }}}
     // {{{ Expressions
@@ -610,18 +619,18 @@ class Inferrer
     /// The names with a tick that a definition uses.
     struct TickNames
     {
+        uint32_t level {};                                 ///< The level of the definition.
         std::map<std::string, TermId, std::less<>> types;  ///< The type variables.
         std::map<std::string, TermId, std::less<>> values; ///< The value parameters, each with its type.
     };
 
     /// Those of the definitions around the current place, the innermost last.
-    std::vector<TickNames> _tickNames { 1 };
+    std::vector<TickNames> _tickNames;
     std::vector<Exit> _exits;         ///< Where a `?` leads to, the innermost place last.
     std::vector<Branches> _sequences; ///< The type of the elements of each `seq`, as they were found.
     /// The `yield`s that stand where they can, with the index of their `seq`.
     std::unordered_map<syntax::Yield const*, std::size_t> _yields;
-    uint32_t _conditions = 0; ///< How many conditions of types and clauses are around the current place.
-    std::vector<std::pair<std::string, TermId>> _conditionNames; ///< What ConditionRef refers to.
+    uint32_t _conditions = 0;          ///< How many value arguments of types are around the current place.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
     std::unordered_map<syntax::NodeId, syntax::Expr const*> _pipedInto;

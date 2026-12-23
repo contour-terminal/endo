@@ -120,7 +120,8 @@ InferredScheme const* Inferrer::schemeOf(syntax::Expr const& expr, Target const&
                               return alias == nullptr ? nullptr : &alias->tryToMake;
                           },
                           [&](ImportRef const& /*ref*/) { return unsupported(not_supported::Imports); },
-                          // Without a definition: it had an error.
+                          // Without a definition: it had an error. A ConditionRef belongs to a condition, and
+                          // these are not looked at yet.
                           [&](auto const& ref) -> InferredScheme const* {
                               auto const* const definition = definitionOf(ref);
                               return definition == nullptr ? nullptr : &definition->scheme;
@@ -152,16 +153,6 @@ void Inferrer::use(syntax::Expr const& expr, TermId expected)
     if (target == nullptr)
     {
         giveUp(expr, expected);
-        return;
-    }
-    if (auto const* const condition = std::get_if<ConditionRef>(target))
-    {
-        auto const names = _conditionNames | std::views::reverse;
-        auto const known = std::ranges::find(names, condition->name, &std::pair<std::string, TermId>::first);
-        if (known == names.end())
-            giveUp(expr, expected);
-        else
-            give(expr, expected, known->second);
         return;
     }
     auto const* const scheme = schemeOf(expr, *target);

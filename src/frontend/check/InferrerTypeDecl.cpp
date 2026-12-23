@@ -111,7 +111,7 @@ void Inferrer::declareBuiltinRecords()
 std::vector<TermId> Inferrer::enterTypeParameters(syntax::TypeDecl const& type)
 {
     auto variables = std::vector<TermId> {};
-    auto& known = _tickNames.emplace_back();
+    auto& known = _tickNames.emplace_back(TickNames { .level = _level, .types = {}, .values = {} });
     for (auto const& parameter: type.parameters)
     {
         if (parameter.type)
@@ -245,9 +245,8 @@ void Inferrer::declareRecord(syntax::TypeDecl const& type,
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& type)
 {
-    // The types are known from declareTypes(). This reports the errors in them, and looks at the conditions
-    // of the parts, which can use the functions in front of the declaration. The condition of the declaration
-    // itself is not looked at yet.
+    // The types are known from declareTypes(). This reports the errors in them. Conditions are not looked at
+    // yet.
     deeper([&] {
         _result.reported.insert_range(enterTypeParameters(type));
         forEachPart(type, [&](syntax::TypeExpr const& part) { std::ignore = typeFrom(part); });

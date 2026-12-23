@@ -108,8 +108,6 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
       .expected = "'?' passes None on, but the function gives i64" },
     { .source = "let f (x: option<i64>): option<i64> =\n    try 1 finally println (x?)\n    x",
       .expected = "'?' cannot be used in a 'finally' part" },
-    { .source = "let f (x: option<i64>) requires x? > 1 = Some 1",
-      .expected = "'?' cannot be used in a condition" },
     { .source = "let f (r: result<i64, str>) = try r with | Error _ -> \"a\"",
       .expected = "the branches have different types: i64 and str" },
     { .source = "let f (r: result<i64, str>) = try r with | None -> 1",

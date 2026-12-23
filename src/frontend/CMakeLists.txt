@@ -132,6 +132,7 @@ if(ENDO_TESTING)
         check/InferenceCommand_test.cpp
         check/InferenceExit_test.cpp
         check/InferenceProperty_test.cpp
+        check/InferenceSound_test.cpp
         check/InferenceRecord_test.cpp
         check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp

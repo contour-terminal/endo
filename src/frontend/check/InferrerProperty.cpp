@@ -44,7 +44,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
     auto const firstNumber = _unifier.numberCount();
     ++_level;
     // One for both, so that 'a is the same type in them.
-    _tickNames.emplace_back();
+    _tickNames.push_back({ .level = _level, .types = {}, .values = {} });
     auto heads = std::vector<Head> {};
     for (auto const& accessor: property.accessors)
     {

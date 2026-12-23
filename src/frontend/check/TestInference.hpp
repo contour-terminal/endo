@@ -50,6 +50,29 @@ struct Inferred
     return type == result.file.exports.end() ? "no type" : toString(type->second);
 }
 
+/// @return The type arguments of each use of something generic as `line:column types`, in the order of their
+///         places, with `, ` in between; or the messages, if there are any.
+[[nodiscard]] inline std::string argumentsIn(std::string_view source)
+{
+    auto const result = inferred(source);
+    if (!result.diagnostics.empty())
+        return messages(result.diagnostics);
+    auto text = std::string {};
+    auto const visit = [&](this auto const& self, auto const& node) -> void {
+        if (auto const uses = result.file.typeArguments.find(node.id);
+            uses != result.file.typeArguments.end())
+        {
+            text += std::format("{}{}:{}", text.empty() ? "" : ", ", node.range.line, node.range.column);
+            for (auto const type: uses->second)
+                text += " " + toString(Scheme { .types = result.file.types, .type = type, .variables = {} });
+        }
+        syntax::forEachChild(node, self);
+    };
+    for (auto const& statement: result.file.resolved.file.statements)
+        visit(*statement);
+    return text;
+}
+
 /// @return What is reported for a source, and which code in the hints does not parse.
 [[nodiscard]] inline std::string typeErrorsIn(std::string_view source)
 {
