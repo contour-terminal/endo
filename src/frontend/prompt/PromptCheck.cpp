@@ -189,6 +189,15 @@ namespace
         }
     }
 
+    /// Says of a command without `&` in a body or in parentheses what is wrong there.
+    void rewordForLine(std::vector<Diagnostic>& diagnostics)
+    {
+        constexpr auto InFile = std::string_view { "commands in files start" };
+        for (auto& diagnostic: diagnostics)
+            if (diagnostic.message.starts_with(InFile))
+                diagnostic.message.replace(0, InFile.size(), "here, commands start");
+    }
+
     /// Reports what a typed line cannot have, but a file can.
     void checkTyped(syntax::File const& file, Diagnostics& diagnostics)
     {
@@ -315,6 +324,8 @@ CheckedPart checkPart(syntax::File file,
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
     sharpen(result.diagnostics, typed, source);
     explainUndefined(result.diagnostics, scope, source);
+    if (typed.resolved.file.name.empty())
+        rewordForLine(result.diagnostics);
     if (diagnostics.hasErrors())
         result.tree.reset();
     if (!result.tree)

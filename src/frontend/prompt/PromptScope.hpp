@@ -37,12 +37,16 @@ struct VisibleName
 /// What a tree holds on to after it has run, so that it cannot be released.
 ///
 /// What only its `main` used does not count, since that has run. What counts are the uses in functions,
-/// lambdas, `lazy`, `seq` and closing functions, and the functions that `main` uses as values.
+/// lambdas, `lazy`, `seq` and closing functions, and the functions that are used as values.
 struct SessionUses
 {
-    std::set<ReleasedDefinition> imports; ///< What of other sessions it holds on to.
-    /// The exported names that another function or lambda of the tree refers to, or that are a `let use`.
+    /// What of other sessions it holds on to for good: a value can have it, and nobody knows where that is.
+    std::set<ReleasedDefinition> imports;
+    /// The same for its own exported names, and those that are a `let use`.
     std::set<std::string, std::less<>> kept;
+    /// What its functions use while they run, by their exported names. When a function is released, nothing
+    /// can call it any more, so it does not hold on to this either.
+    std::map<std::string, std::set<ReleasedDefinition>, std::less<>> byFunction {};
     /// Whether it has a command that can change the names in scope, or uses a function that has one.
     syntax::NameChange nameChange {};
 };
@@ -154,16 +158,22 @@ class PromptScope final: public syntax::WordScope
     [[nodiscard]] syntax::WordKind kindInLibrary(NameEntry const& entry) const;
     [[nodiscard]] syntax::WordKind kindOfSession(std::string_view head, NameEntry const& entry) const;
     void show(std::string const& name);
-    void drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released) const;
-    void release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const;
+    void drop(Meaning const& meaning);
+    void dropDefinition(ReleasedDefinition definition);
+    [[nodiscard]] std::vector<ReleasedDefinition> releaseUnused();
 
     Catalogue const& _catalogue;
     NameTable _library; ///< The names of the catalogue.
     NameTable _table;
     /// The meanings of each name that can be visible now or when a layer is closed, the newest last.
     std::map<std::string, std::vector<Meaning>, std::less<>> _meanings;
-    /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
+    /// What values can hold on to. It never gets smaller: which of them are still there is not known.
     std::set<ReleasedDefinition> _used;
+    /// What each function uses that is not released.
+    std::map<ReleasedDefinition, std::set<ReleasedDefinition>> _usedByFunction;
+    /// The definitions without a name that something still uses.
+    std::set<ReleasedDefinition> _nameless;
+    bool _hasDropped = false; ///< Whether something was added to these since the last release.
 
     /// A name that is not defined although a definition of it was typed.
     struct Undefined

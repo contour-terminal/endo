@@ -185,3 +185,12 @@ TEST_CASE("PromptFeed: a name whose definition had a mistake", "[frontend][promp
     CHECK(textsOf("let clean dir =\n  let = 3\n  dir\nclean build")
           == Texts { "faulty: let clean dir =\n  let = 3", "faulty: clean build" });
 }
+
+TEST_CASE("PromptFeed: a 'let rec' whose partner is in the next line", "[frontend][prompt][feed]")
+{
+    std::string const even = "let rec even (n: i64): bool = if n == 0 then true else odd (n - 1)";
+    std::string const odd = "and odd (n: i64): bool = if n == 0 then false else even (n - 1)";
+    CHECK(textsOf(even + "\n" + odd + "\neven 4") == Texts { even + "\n" + odd, "even 4" });
+    CHECK(textsOf(even + "\necho a") == Texts { "faulty: " + even, "echo a" });
+    CHECK(textsOf(even) == Texts { "faulty: " + even });
+}

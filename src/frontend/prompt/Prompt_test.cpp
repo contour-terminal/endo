@@ -9,8 +9,10 @@
 #include <format>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -418,7 +420,7 @@ TEST_CASE("Prompt: each part is read from the whole line", "[frontend][prompt][i
 TEST_CASE("Prompt: a function that nothing names holds on to a value", "[frontend][prompt][input]")
 {
     auto test = TestFrontEnd {};
-    std::ignore = test.run("let t = 1; let mut f = fun () -> 0; f <- fun () -> t; let t = 2");
+    CHECK(test.run("let t = 1; let fs = [fun () -> t]; let t = 2") == "1-10, 12-34, 36-45");
     CHECK(test.released.empty());
     std::ignore = test.run("let u = 1; let g () = u",
                            { {}, { .end = PartEnd::Failed, .counted = {}, .isLost = true } });
@@ -656,4 +658,99 @@ TEST_CASE("Prompt: nothing of a text with a mistake runs, however it is divided"
         CHECK(test.run(text).starts_with("line: "));
     }
     CHECK(test.sessions.empty());
+}
+
+TEST_CASE("Prompt: what only a released function used is released", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    using Texts = std::set<std::string>;
+    auto const releasedBy = [&](std::string const& line) {
+        CHECK_FALSE(test.run(line).contains("line: "));
+        return std::exchange(test.released, {}) | std::ranges::to<Texts>();
+    };
+    SECTION("again and again")
+    {
+        std::ignore = releasedBy("let s = \"a\"");
+        std::ignore = releasedBy("let f () = s");
+        for (auto const count: std::views::iota(0, 5))
+        {
+            auto const older = [&](int behind) {
+                return std::format("session:{}", (2 * count) + behind);
+            };
+            // The older function still needs the older text.
+            CHECK(releasedBy("let s = \"b\"").empty());
+            CHECK(releasedBy("let f () = s") == Texts { older(1) + ".s", older(2) + ".f" });
+        }
+    }
+    SECTION("through other functions, also some that call each other")
+    {
+        std::ignore = releasedBy("let s = 1; let f () = s; let g () = f () + 1; let s = 2; let f () = 3");
+        CHECK(test.released.empty());
+        CHECK(releasedBy("let g () = 0") == Texts { "session:1.s", "session:2.f", "session:3.g" });
+        std::ignore = releasedBy("let t = true");
+        std::ignore = releasedBy("let rec even (n: i64): bool = if n == 0 then t else odd (n - 1)\n"
+                                 "and odd (n: i64): bool = if n == 0 then false else even (n - 1)\n");
+        CHECK(releasedBy("let t = 1; let even = 1").empty());
+        CHECK(releasedBy("let odd = 1") == Texts { "session:7.t", "session:8.even", "session:8.odd" });
+    }
+    SECTION("not what a value can still hold on to")
+    {
+        std::ignore = releasedBy("let s = 1; let mk (n: i64) = fun () -> s + n; let h = mk 3; let s = 2");
+        CHECK(releasedBy("let mk = 1") == Texts { "session:2.mk" });
+        std::ignore = releasedBy("let t = 1; let f () = t; let kept = [f]; let t = 2");
+        CHECK(releasedBy("let f = 1").empty());
+        std::ignore = releasedBy("let u = 1; let g () = u; let pick () = g; let k = pick (); let u = 2");
+        CHECK(releasedBy("let g = 1; let pick = 1").size() == 1);
+        std::ignore = releasedBy("let v = 1; let late () = seq { yield v }; let q = late (); let v = 2");
+        CHECK(releasedBy("let late = 1").size() == 1);
+    }
+    SECTION("when a layer is closed, and not because of a definition that fails")
+    {
+        std::ignore = releasedBy("let s = 1; let f () = s; let s = 2");
+        std::ignore = test.run("let f = 10 / 0", { Failed });
+        CHECK(test.released.empty());
+        CHECK(releasedBy("let f = 1") == Texts { "session:1.s", "session:2.f" });
+    }
+}
+
+TEST_CASE("Prompt: a 'let rec' whose partner is in the next line", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::string const even = "let rec even (n: i64): bool = if n == 0 then true else odd (n - 1)";
+    std::string const odd = "and odd (n: i64): bool = if n == 0 then false else even (n - 1)";
+    CHECK(test.frontEnd.look(even).status() == InputStatus::Open);
+    CHECK(test.frontEnd.look("echo a; " + even).status() == InputStatus::Open);
+    CHECK(test.frontEnd.readLine(even, "/").status() == InputStatus::Faulty);
+    CHECK(test.frontEnd.goesOnWith(even, odd));
+    CHECK_FALSE(test.frontEnd.goesOnWith(even, "echo a"));
+    CHECK_FALSE(test.run(even + "\n" + odd + "\n").contains("line: "));
+    CHECK(test.run("even 4") == "1-7");
+    // These are mistakes, whatever follows.
+    for (std::string const& line: { even + "\n",
+                                    std::string { "let rec f (n: i64): i64 = nosuch + \"a\" + (1 + \"b\")" },
+                                    std::string { "let f (n: i64): i64 = nosuch n" },
+                                    std::string { "println nosuch; let rec f (n: i64): i64 = other n" } })
+    {
+        CAPTURE(line);
+        CHECK(TestFrontEnd {}.frontEnd.look(line).status() == InputStatus::Faulty);
+    }
+}
+
+TEST_CASE("Prompt: messages inside of a construct speak of the line", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    for (auto const& [line, message]: {
+             std::pair { "let f () = git status", "here, commands start with '&'" },
+             std::pair { "let f () =\n  git status", "here, commands start with '&'" },
+             std::pair { "if true then git status", "here, commands start with '&'" },
+             std::pair { "println (git status)", "here, commands start with '&'" },
+             std::pair { "if true then git --version", "here, commands start with '&'" },
+             std::pair { "if true then (& a && b)", "'&&' between commands is not possible here" },
+             std::pair { "if true then & a && b", "'&&' between commands is not possible here" },
+             std::pair { "if true then & a || b", "'||' between commands is not possible here" },
+         })
+    {
+        CAPTURE(line);
+        CHECK(test.run(line) == std::format("line: {}", message));
+    }
 }

@@ -2,6 +2,7 @@
 #include <core/platform/FileSystem.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -160,6 +161,33 @@ namespace
         std::ranges::move(added, std::back_inserter(definitions));
     }
 
+    /// @param source A line, maybe an incomplete one.
+    /// @return Whether the user has ended it with an empty line.
+    [[nodiscard]] bool isEnded(std::string_view source)
+    {
+        auto const last = source.rfind('\n');
+        return last != std::string_view::npos && syntax::withoutBlanks(source.substr(last + 1)).empty();
+    }
+
+    /// @return Whether a part is a `let rec`, below which an `and` can follow.
+    [[nodiscard]] bool isRecursive(syntax::File const& part)
+    {
+        auto const* const let = std::get_if<syntax::Let>(&part.statements.front()->node);
+        return let != nullptr && let->recursion == syntax::Recursion::Recursive;
+    }
+
+    /// @return Whether nothing but unknown names is wrong. One with an argument looks like a command.
+    [[nodiscard]] bool lacksOnlyNames(std::span<Diagnostic const> diagnostics)
+    {
+        constexpr auto Starts =
+            std::to_array<std::string_view>({ "unknown name '", "here, commands start with '&'" });
+        return std::ranges::all_of(diagnostics, [&](Diagnostic const& diagnostic) {
+            return diagnostic.severity != Severity::Error
+                   || std::ranges::any_of(
+                       Starts, [&](auto const start) { return diagnostic.message.starts_with(start); });
+        });
+    }
+
     /// Checks a whole line, as if each of its parts runs and succeeds. Only the first error counts.
     ///
     /// Behind a part that can change the names in scope, only the syntax counts.
@@ -203,6 +231,8 @@ namespace
             }
             result.end = syntax::canGoOn(source, *read.part) ? LineEnd::Open : LineEnd::Complete;
 
+            auto const canDefineMore = !next && !isEnded(source) && isRecursive(read.part->file);
+
             // No tree that runs has such a name.
             auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
                                                .role = read.part->role,
@@ -211,6 +241,10 @@ namespace
             auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
             if (result.status == InputStatus::Empty)
                 result.status = InputStatus::Ready;
+            // The name can be that of a function in the next line.
+            if (canDefineMore && !checked.tree && lacksOnlyNames(checked.diagnostics)
+                && result.status != InputStatus::Faulty)
+                result.end = LineEnd::Open;
             if (!isSyntaxOnly)
             {
                 std::ranges::move(checked.diagnostics, std::back_inserter(result.diagnostics));
@@ -226,14 +260,6 @@ namespace
                 checked.interface, namesOfValues(*checked.interface), std::move(checked.uses), Layer::Prompt);
         }
         return result;
-    }
-
-    /// @param source A line that is refused although it is only incomplete.
-    /// @return Whether the user has ended it with an empty line.
-    [[nodiscard]] bool isEnded(std::string_view source)
-    {
-        auto const last = source.rfind('\n');
-        return last != std::string_view::npos && syntax::withoutBlanks(source.substr(last + 1)).empty();
     }
 
     /// Notes what a line would have defined that does not run.

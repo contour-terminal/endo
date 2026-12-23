@@ -56,30 +56,37 @@ namespace
                 if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
                 {
                     _owner = typedtree::BindingId { static_cast<uint32_t>(index) };
-                    collect(function->body, When::Later);
+                    collect(function->body,
+                            _names[std::to_underlying(*_owner)] ? When::InFunction : When::Later);
                 }
             return std::move(_uses);
         }
 
       private:
-        /// Whether an expression has run when the tree has.
+        /// When an expression runs.
         enum class When : uint8_t
         {
-            Now,
-            Later,
+            Now,        ///< It has run when the tree has.
+            InFunction, ///< Whenever something calls the function `_owner`.
+            Later,      ///< Whenever something uses a value, such as a lambda.
         };
 
         void add(typedtree::TopLevelRef const& ref)
         {
             auto const& name = _names[std::to_underlying(ref.binding)];
-            if (name && ref.binding != _owner)
+            if (!name || ref.binding == _owner)
+                return;
+            if (_ownUses != nullptr)
+                _ownUses->insert({ .session = std::string { _tree.sessionName() }, .name = *name });
+            else
                 _uses.kept.insert(*name);
         }
 
         void add(typedtree::ImportRef const& ref)
         {
             if (isSession(ref.module))
-                _uses.imports.insert({ .session = ref.module, .name = ref.name });
+                (_ownUses != nullptr ? *_ownUses : _uses.imports)
+                    .insert({ .session = ref.module, .name = ref.name });
         }
 
         void add(typedtree::BuiltinRef const& /*ref*/) {}
@@ -129,29 +136,33 @@ namespace
         /// Adds what an expression itself uses, if that matters after it has run.
         void addUses(typedtree::Expr const& expr, When when)
         {
-            // A function that main puts somewhere can be called later.
+            // A function that is put somewhere can be called later.
             auto const isFunction = std::holds_alternative<typedtree::FunctionType>(_tree.types()[expr.type]);
+            auto const isValue = isFunction && !std::holds_alternative<typedtree::CallDirectExpr>(expr.kind);
+            auto const isOwn = when == When::InFunction && !isValue;
+            _ownUses = isOwn ? &_uses.byFunction[*_names[std::to_underlying(*_owner)]] : nullptr;
             std::visit(
                 [&]<typename Kind>(Kind const& kind) {
                     if constexpr (std::is_same_v<Kind, typedtree::BlockExpr>)
                     {
-                        if (when == When::Later)
+                        if (when != When::Now)
                             for (auto const& cleanup: kind.cleanup)
                                 add(cleanup.close);
                     }
                     else if constexpr (requires { add(kind.target); })
                     {
-                        auto const isCall = std::is_same_v<Kind, typedtree::CallDirectExpr>;
-                        if (when == When::Later || (isFunction && !isCall))
+                        if (when != When::Now || isValue)
                             add(kind.target);
                     }
                 },
                 expr.kind);
+            _ownUses = nullptr;
         }
 
         typedtree::Tree const& _tree;
         std::vector<std::optional<std::string>> _names;
-        std::optional<typedtree::BindingId> _owner; ///< The function whose body is looked at.
+        std::optional<typedtree::BindingId> _owner;       ///< The function whose body is looked at.
+        std::set<ReleasedDefinition>* _ownUses = nullptr; ///< Where the uses of a running function belong.
         SessionUses _uses;
     };
 
@@ -399,10 +410,12 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
         _nameChangers.insert(session->name);
     for (auto const& name: uses.kept)
         _used.insert({ .session = session->name, .name = name });
+    for (auto& [name, used]: uses.byFunction)
+        if (!used.empty())
+            _usedByFunction.insert_or_assign({ .session = session->name, .name = name }, std::move(used));
 
     // Of several values with one name, only the last one can ever be used by name.
     auto newest = std::map<std::string_view, std::string_view> {};
-    auto released = std::vector<ReleasedDefinition> {};
     for (std::string_view const name: counted)
     {
         auto const [known, isNew] = newest.emplace(writtenName(name), name);
@@ -410,7 +423,7 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
             continue;
         auto const older =
             numberOf(name) > numberOf(known->second) ? std::exchange(known->second, name) : name;
-        release({ .session = session->name, .name = std::string { older } }, released);
+        dropDefinition({ .session = session->name, .name = std::string { older } });
     }
 
     auto visible = ModuleInterface { .name = session->name,
@@ -450,7 +463,7 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
         for (auto const& [index, meaning]: std::views::enumerate(meanings))
         {
             if (isHidden(meanings, static_cast<std::size_t>(index)))
-                drop(meaning, released);
+                drop(meaning);
             else
                 kept.push_back(meaning);
         }
@@ -459,7 +472,7 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
         if (!didNotRun(session->name))
             _undefined.erase(name);
     }
-    return released;
+    return releaseUnused();
 }
 
 void PromptScope::noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer)
@@ -470,20 +483,19 @@ void PromptScope::noteUndefined(std::span<std::string const> names, UndefinedRea
 
 std::vector<ReleasedDefinition> PromptScope::close(Layer layer)
 {
-    auto released = std::vector<ReleasedDefinition> {};
     for (auto& [name, meanings]: _meanings)
     {
         auto const isOfLayer = [&](Meaning const& meaning) {
             return meaning.layer == layer;
         };
         for (auto const& meaning: meanings | std::views::filter(isOfLayer))
-            drop(meaning, released);
+            drop(meaning);
         if (std::erase_if(meanings, isOfLayer) > 0)
             show(name);
     }
     std::erase_if(_undefined, [&](auto const& entry) { return entry.second.layer == layer; });
     std::erase_if(_meanings, [](auto const& entry) { return entry.second.empty(); });
-    return released;
+    return releaseUnused();
 }
 
 ModuleExports PromptScope::exportsFor(ResolvedFile const& file) const
@@ -589,17 +601,51 @@ void PromptScope::show(std::string const& name)
 }
 
 /// Notes that nothing can use a meaning by its name any more.
-void PromptScope::drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released) const
+void PromptScope::drop(Meaning const& meaning)
 {
     for (auto const& name: meaning.exports)
-        release({ .session = meaning.session->name, .name = name }, released);
+        dropDefinition({ .session = meaning.session->name, .name = name });
 }
 
-/// Releases a definition that has no name any more, unless something holds on to it or it never ran.
-void PromptScope::release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const
+/// Notes that a definition has no name any more, unless it never ran.
+void PromptScope::dropDefinition(ReleasedDefinition definition)
 {
-    if (!_used.contains(definition) && !didNotRun(definition.session))
-        released.push_back(std::move(definition));
+    if (didNotRun(definition.session))
+        return;
+    _nameless.insert(std::move(definition));
+    _hasDropped = true;
+}
+
+/// Takes out the definitions without a name that nothing holds on to: no value, and no function that itself
+/// is still in use. Functions that only use each other can go.
+/// @return These definitions.
+std::vector<ReleasedDefinition> PromptScope::releaseUnused()
+{
+    // Without a name less, there is nothing new to release.
+    if (!std::exchange(_hasDropped, false))
+        return {};
+    auto unused = std::move(_nameless);
+    _nameless.clear();
+    auto pending = std::vector<ReleasedDefinition> {};
+    auto const keep = [&](ReleasedDefinition const& definition) {
+        if (auto node = unused.extract(definition))
+            pending.push_back(*_nameless.insert(std::move(node)).position);
+    };
+    for (auto const& definition: _used)
+        keep(definition);
+    for (auto const& [function, used]: _usedByFunction)
+        if (!unused.contains(function))
+            std::ranges::for_each(used, keep);
+    while (!pending.empty())
+    {
+        auto const function = std::move(pending.back());
+        pending.pop_back();
+        if (auto const used = _usedByFunction.find(function); used != _usedByFunction.end())
+            std::ranges::for_each(used->second, keep);
+    }
+    for (auto const& definition: unused)
+        _usedByFunction.erase(definition);
+    return unused | std::ranges::to<std::vector>();
 }
 
 } // namespace endo::frontend
