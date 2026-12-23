@@ -211,10 +211,12 @@ endif()
 
 # Enables the standard library's checks if not building a release: an empty optional that is read, or an index
 # past the end, stops the program. Each library reads only its own macro: libstdc++ the first, libc++ (macOS)
-# the second. They cover endo's targets; core-cpp and Isoline are added above and are built without them.
+# the second. Its mode EXTENSIVE has these checks; DEBUG would also check comparison functions and iterators, which
+# makes the parser about five times slower. They cover endo's targets; core-cpp and Isoline are added above and are
+# built without them.
 if(NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_definitions(-D_GLIBCXX_ASSERTIONS)
-    add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG)
+    add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE)
 endif()
 
 option(ENDO_BUILTIN_CRARHDUMP "Enable built-in crashdump reporter, say NO to use system wide crashdump collection like coredumpctl [default: ON]" ON)
