@@ -404,6 +404,7 @@ void runPrinting(std::vector<Printed> const& rows, std::span<Setup const> setups
             INFO(row.name);
             CHECK(line == row.text);
         }
+        CHECK(machine.host.errors.empty());
     }
 }
 
@@ -1741,6 +1742,7 @@ TEST_CASE("Trees.long_strings")
     CHECK((ending && std::holds_alternative<Completed>(*ending)));
     // Not compared as text: a failure would print it.
     CHECK((machine.host.output == "true\ntrue\n" + std::string(Mebibyte, 'x') + "\n"));
+    CHECK(machine.host.errors.empty());
 }
 
 TEST_CASE("Trees.concat_of_more_than_an_array_can_hold")
