@@ -1,0 +1,30 @@
+; & echo hello | cat
+(tree 3 "pipeline.endo" script
+  (types
+    (0 str)
+    (1 unit)
+    (2 i64)
+    (3 (named "builtin" "Error"))
+    (4 (result 1 3)))
+  (uses
+    (record "builtin" "Error" 0
+      (field "code" 2)
+      (field "message" 0))
+    (command "cat")
+    (command "echo"))
+  (main (notChecked) (cleanup)
+    (match 1 @1:1-1:20
+      (command print 4 @1:1-1:20
+        (builtinCommand "echo" @1:3-1:13
+          (string "hello" 0 @1:8-1:13))
+        (builtinCommand "cat" @1:16-1:19))
+      (arm
+        (case "Ok" 4 @1:1-1:3
+          (bind 0 "" 1 @1:1-1:3))
+        (local 0 1 @1:1-1:3))
+      (arm
+        (case "Error" 4 @1:1-1:3
+          (bind 1 "" 3 @1:1-1:3))
+        (exitWith function 1 @1:1-1:3
+          (case "Error" 4 @1:1-1:3
+            (local 1 3 @1:1-1:3)))))))

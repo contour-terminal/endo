@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that is opened, and defined in the file further down
+# expect-error: 'size' is defined further down
+# mode: check
+
+uses console
+
+module Left =
+    let size = 1
+
+open Left
+
+println size
+
+let size = 2

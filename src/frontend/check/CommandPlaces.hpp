@@ -22,6 +22,7 @@ enum class CommandPlace : uint8_t
 ///
 /// Branches, arms, blocks and the body of a `try … finally` have the place of the whole. The body of a
 /// `try … with` whose value is not used elsewhere is a statement, since the `try` handles its error.
+/// If that body ends in a command, the arms are statements too, since none of them gives a value.
 /// Parentheses always make a Value of what is in them.
 /// @param file The file.
 /// @return The places, by the nodes of the commands.

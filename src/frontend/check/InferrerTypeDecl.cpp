@@ -70,12 +70,20 @@ void Inferrer::declareTypes()
     declareBuiltinUnions();
     declareImports();
     auto const& statements = _file.file.statements;
+    auto declarations = std::set<syntax::TypeDecl const*> {};
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
-        _declared.addName(name, parametersOf(type, [&](auto const&) { return _unifier.any(); }));
+        // The first of two types with one name counts, as in DeclaredTypes::add().
+        if (_declared.parametersOf(name) == nullptr)
+        {
+            declarations.insert(&type);
+            _declared.addName(name, parametersOf(type, [&](auto const&) { return _unifier.any(); }));
+        }
     });
     _typeUse = TypeUse::Declare;
     // Only now, since the type of a value can be one of these types.
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        if (!declarations.contains(&type))
+            return;
         std::ignore = enterTypeParameters(type);
         _declared.addName(name, parametersOf(type, [&](syntax::TypeParameter const& parameter) {
                               return _tickNames.back().values.at(parameter.name);

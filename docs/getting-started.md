@@ -22,7 +22,8 @@ Before building, ensure you have:
     extensively. CI builds it with Clang 22 on Linux and with Homebrew's current LLVM on macOS.
 
     A build with tests, the default, also compiles [Isoline](https://github.com/contour-terminal/isoline),
-    which needs Clang 19 or newer. With an older compiler, configure with `-DENDO_TESTING=OFF`.
+    which needs Clang 19 or newer. With an older compiler, configure with `-DENDO_TESTING=OFF` and leave
+    `ENDO_ISOLINE_SHELL` off, its default.
 
 ## Build from Source
 

@@ -52,7 +52,10 @@ struct NameEntry
     std::shared_ptr<NameTable> inside;
     std::string home;        ///< The origin() of the module that defines it.
     bool isProperty = false; ///< Whether it is a property. A half that is not there cannot be used.
-    TypeForm form {};        ///< Of a type: what it is.
+    /// Whether it is a module that is only there because of its longer name, as `Text` in `Tools` with
+    /// `import Tools.Text`. The module `Tools` does not define it, so it counts only behind `Tools.`.
+    bool isByPath = false;
+    TypeForm form {}; ///< Of a type: what it is.
     /// Of a type: what its parameters stand for. For a type of the language they are left out, since it has
     /// none for values.
     std::vector<ParameterKind> parameters;
@@ -115,13 +118,16 @@ class NameTable
     /// Adds a value that hides the ones of the same name in front of it.
     void replaceValue(std::string_view name, NameEntry entry);
 
-    /// Finds the module `name` in this one, and adds it if it is not there.
+    /// Finds the module `name` in this one, and adds it if it is not there. One that a file defines is
+    /// another one than the file of that name, see NameEntry::isByPath.
     [[nodiscard]] NameTable& module(std::string_view name, ModuleReason reason = ModuleReason::Definition);
 
-    /// Adds a module, or the names in it if this one has a module of that name.
+    /// Adds an imported module, or the names in it if this one has a module of that name. In a module other
+    /// than a file, it is one by its path.
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
-    /// Adds a type and its cases, by default also as names of their own.
+    /// Adds a type and its cases, by default also as names of their own. A type `Port` that can be called has
+    /// the function `tryPort`, unless there is a value of that name.
     void addType(std::string_view name,
                  TypeRef const& type,
                  ModuleType const& description,
@@ -166,6 +172,7 @@ class NameTable
 
   private:
     [[nodiscard]] std::string pathOf(std::string_view name) const;
+    [[nodiscard]] NameTable* findModule(std::string_view name, bool isByPath) const;
 
     std::string _path;
     std::string _origin;
@@ -176,6 +183,11 @@ class NameTable
     bool _isUnknown = false;
     bool _isOnlyPath = false;
 };
+
+/// @param type The name of a type.
+/// @return The name of the function that converts to it if its condition holds, `tryPort` for `Port`. Empty
+///         if there can be none.
+[[nodiscard]] std::string tryNameOf(std::string_view type);
 
 /// Where a name such as `Inner.x` belongs.
 struct NamePlace

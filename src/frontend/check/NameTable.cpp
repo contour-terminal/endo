@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <frontend/check/NameTable.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 
 namespace endo::frontend
 {
@@ -48,6 +49,11 @@ namespace
     }
 } // namespace
 
+std::string tryNameOf(std::string_view type)
+{
+    return syntax::isCapitalized(type) ? std::format("try{}", type) : std::string {};
+}
+
 NamePlace placeOf(NameTable& root, std::string_view path, ModuleReason reason)
 {
     auto* table = &root;
@@ -70,6 +76,7 @@ ModuleType describe(syntax::TypeDecl const& declaration)
     if (auto const* const choice = std::get_if<syntax::UnionDecl>(&declaration.definition))
         for (auto const& each: choice->cases)
             type.cases.push_back(each.name.name);
+    type.conditions = conditionsOf(declaration);
     return type;
 }
 
@@ -129,36 +136,52 @@ void NameTable::replaceValue(std::string_view name, NameEntry entry)
     add(name, std::move(entry));
 }
 
+/// @return The module with a name, or null.
+NameTable* NameTable::findModule(std::string_view name, bool isByPath) const
+{
+    auto const found = _entries.find(name);
+    if (found == _entries.end())
+        return nullptr;
+    auto const module = std::ranges::find_if(found->second, [&](NameEntry const& entry) {
+        return entry.kind == NameKind::Module && entry.isByPath == isByPath;
+    });
+    return module == found->second.end() ? nullptr : module->inside.get();
+}
+
 NameTable& NameTable::module(std::string_view name, ModuleReason reason)
 {
-    constexpr auto Modules = std::array { NameKind::Module };
-    if (auto const match = find(name, Modules, Audience::Module); match.entry != nullptr)
+    auto const isPath = reason == ModuleReason::Path;
+    auto const isByPath = isPath && !_path.empty();
+    auto* known = findModule(name, isByPath);
+    if (known == nullptr && isByPath)
+        known = findModule(name, false);
+    if (known != nullptr)
     {
-        auto& known = *match.entry->inside;
-        known._isOnlyPath = known._isOnlyPath && reason == ModuleReason::Path;
-        return known;
+        known->_isOnlyPath = known->_isOnlyPath && isPath;
+        return *known;
     }
-    auto table = std::make_shared<NameTable>(pathOf(name), std::format("{}.{}", _origin, name));
+    // A later definition of the same name is not the same module, so the origins must differ.
+    auto table =
+        std::make_shared<NameTable>(pathOf(name), std::format("{}.{}{}", _origin, name, isByPath ? "/" : ""));
     auto& result = *table;
-    result._isOnlyPath = reason == ModuleReason::Path;
-    add(name, { .kind = NameKind::Module, .inside = std::move(table) });
+    result._isOnlyPath = isPath;
+    add(name, { .kind = NameKind::Module, .inside = std::move(table), .isByPath = isByPath });
     return result;
 }
 
 void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> const& table)
 {
-    constexpr auto Modules = std::array { NameKind::Module };
-    auto const match = find(name, Modules, Audience::Module);
-    if (match.entry == nullptr)
+    auto const isByPath = !_path.empty();
+    auto* const known = findModule(name, isByPath);
+    if (known == nullptr)
     {
-        add(name, { .kind = NameKind::Module, .inside = table });
+        add(name, { .kind = NameKind::Module, .inside = table, .isByPath = isByPath });
         return;
     }
-    auto& known = *match.entry->inside;
-    known.addAll(*table);
-    known._isOnlyPath = false;
+    known->addAll(*table);
+    known->_isOnlyPath = false;
     if (table->isUnknown())
-        known.setUnknown();
+        known->setUnknown();
 }
 
 void NameTable::addType(std::string_view name,
@@ -177,6 +200,10 @@ void NameTable::addType(std::string_view name,
         if (caseScope == CaseScope::Beside)
             add(item, entry);
     }
+    constexpr auto Values = std::array { NameKind::Value };
+    auto const tryName = isCallable(description.form) ? tryNameOf(name) : std::string {};
+    if (!tryName.empty() && find(tryName, Values, Audience::Module).entry == nullptr)
+        add(tryName, { .kind = NameKind::Value, .target = TryRef { type } });
     add(name,
         { .kind = NameKind::Type,
           .target = type,
@@ -201,10 +228,17 @@ void NameTable::addFrom(NameTable const& other, std::string_view name)
     for (auto const& entry: found->second)
     {
         add(name, entry);
-        if (entry.kind == NameKind::Type && entry.inside && entry.caseScope == CaseScope::Beside)
+        if (entry.kind != NameKind::Type)
+            continue;
+        if (entry.inside && entry.caseScope == CaseScope::Beside)
             for (auto const& [caseName, cases]: entry.inside->_entries)
                 for (auto const& item: cases)
                     add(caseName, item);
+        auto const tryName = tryNameOf(name);
+        if (auto const functions = other._entries.find(tryName); functions != other._entries.end())
+            for (auto const& function: functions->second)
+                if (function.target == Target { TryRef { std::get<TypeRef>(*entry.target) } })
+                    add(tryName, function);
     }
 }
 

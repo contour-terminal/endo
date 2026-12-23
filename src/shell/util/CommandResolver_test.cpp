@@ -309,7 +309,7 @@ TEST_CASE("CommandResolver.resolve.invalidates_cache_on_PATHEXT_change")
 TEST_CASE("CommandResolver.findInPath.skips_non_executable")
 {
     // POSIX-only, even though the in-memory model carries an execute bit everywhere:
-    // on Windows candidateNames() never probes the extensionless name (it expands "noexec"
+    // on Windows searchPath() never probes the extensionless name (it expands "noexec"
     // to noexec.exe/.cmd/.bat/.com/.ps1), so the search would come back empty whatever the
     // execute bit says — and NativeFileSystem on Windows deliberately treats any existing
     // non-directory entry as executable, so the assertion would not describe the real

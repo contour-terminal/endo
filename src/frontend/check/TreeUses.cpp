@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <ranges>
 #include <utility>
 
@@ -93,6 +94,11 @@ typedtree::Generic genericFrom(std::span<TypeLimit const> limits)
         if (std::ranges::contains(limits, row.limit))
             generic.push_back(row.constraint);
     return generic;
+}
+
+std::string accessorName(std::string_view property, syntax::AccessorKind half)
+{
+    return std::format("{}{}", property, half == syntax::AccessorKind::Set ? ".set" : "");
 }
 
 typedtree::UsedFunction const& TreeUses::function(std::string_view name)
@@ -197,6 +203,28 @@ typedtree::UsedFunction const* TreeUses::import(ImportRef const& target)
     return _tree.findUsedFunction(target);
 }
 
+typedtree::UsedFunction const* TreeUses::accessor(ImportRef const& property, syntax::AccessorKind half)
+{
+    auto const target = ImportRef { .module = property.module, .name = accessorName(property.name, half) };
+    if (!_imports.contains(target))
+    {
+        auto const& value = _declarations.findModule(property.module)->values.at(property.name);
+        auto const known =
+            value.type.and_then([&](Scheme const& scheme) { return _declarations.typeOf(scheme); });
+        if (!known || !type(*known))
+            return nullptr;
+        auto& types = _tree.types();
+        auto const unit = types.intern(typedtree::PrimitiveType { typedtree::Primitive::Unit });
+        auto const isGetter = half == syntax::AccessorKind::Get;
+        auto const function = types.intern(typedtree::FunctionType { .parameter = isGetter ? unit : *known,
+                                                                     .result = isGetter ? *known : unit });
+        _tree.useFunction(
+            { .target = target, .type = function, .arity = value.arity, .generics = {}, .marks = {} });
+        _imports.insert(target);
+    }
+    return _tree.findUsedFunction(target);
+}
+
 std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
 {
     auto const* const named = std::get_if<typedtree::NamedType>(&_tree.types()[type]);
@@ -209,6 +237,8 @@ std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
 
 bool TreeUses::declareImported(TypeName const& name)
 {
+    if (!_importedTypes.insert(name).second)
+        return true; // If something in it has no form in the tree, the first use has told so.
     auto declaration = _declarations.declarationOf(name);
     if (!declaration)
         return false;

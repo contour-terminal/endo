@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include <platform/Streams.hpp>
+
 namespace endo::runtime
 {
 
@@ -38,7 +40,16 @@ class Host
     /// Writes what a program prints, or a message of the session.
     /// @param stream Where to.
     /// @param text The text, with its line ends.
-    virtual void write(Stream stream, std::string_view text) noexcept = 0;
+    /// @return Whether it could be written. A host that keeps text back may learn that late, and says it at
+    /// the
+    ///         next write() or flush(). After WriteResult::Closed, which says that nobody reads the stream
+    ///         any more, the program is stopped; after other failures it goes on.
+    [[nodiscard]] virtual platform::WriteResult write(Stream stream, std::string_view text) noexcept = 0;
+
+    /// Writes out everything that write() has kept back, for both streams: a command is about to write to
+    /// the same places itself, or is doing so, or the program is going to wait.
+    /// @return As write().
+    [[nodiscard]] virtual platform::WriteResult flush() noexcept = 0;
 
     /// Says whether Ctrl-C was pressed since the last call, however often. What that leads to is decided by
     /// Interrupts.

@@ -1,0 +1,29 @@
+; Ctrl-C twice during one long operation of a cleanup: the first press warns, the second abandons the cleanup.
+; interrupts: pressed pressed
+; expect-error-output: Cleaning up. Press Ctrl-C again to stop without cleaning up.
+; expect-abandoned: the cleanup was abandoned after Ctrl-C
+; expect-questions: 2
+(tree 3 "test.endo" script
+  (types
+    (0 (named "" "Res"))
+    (1 unit)
+    (2 (fun 0 1))
+    (3 bigint)
+    (4 (var 0))
+    (5 (fun 4 1)))
+  (uses
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (record "" "Res" 0 (closedBy (topLevel 0))
+    (field "number" 3))
+  (function 0 "close" (type 2) (arity 1) (generics) (params (0 "r" 0)) (captures) (notChecked)
+    (callDirect (builtin "println") 1 @1:1-1:9 tail (typeArgs 3)
+      (arith pow 3 @2:1-2:9 (marks (0 negativeExponent))
+        (field "number" 3 @3:1-3:9
+          (local 0 0 @4:1-4:9))
+        (int 3000000 3 @5:1-5:9))))
+  (main (notChecked) (cleanup)
+    (block 1 @6:1-6:9 (cleanup (0 (topLevel 0)))
+      (let 0 "a" 1 @7:1-7:9
+        (record ("number") 0 @8:1-8:9
+          (int 3 3 @9:1-9:9)))
+      (unit 1 @10:1-10:9))))

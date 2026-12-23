@@ -28,7 +28,8 @@ enum class BindingKind : uint8_t
 /// A function or value of a file. Its index in ResolvedFile::bindings is its number in a TopLevelRef.
 struct ResolvedBinding
 {
-    std::string name;                 ///< The name, with its inline modules, as in `Inner.x`.
+    /// The name, with its inline modules, as in `Inner.x`. Empty for `let use _`.
+    std::string name;
     BindingKind kind {};              ///< What it is.
     syntax::Visibility visibility {}; ///< Where it can be seen.
     syntax::NodeId node {};           ///< The NamePattern; for a property that of the word `get` or `set`.
@@ -55,6 +56,9 @@ struct ResolvedFile
     /// The modules that the file imports itself, by their names in the whole program, in the order in which
     /// they initialise. Each is there once.
     std::vector<std::string> imports;
+    /// The statements that are read as something else than what was meant, in the order of their places: they
+    /// have a clause behind the body. This has been reported, and their types would only cause more errors.
+    std::vector<SourceRange> misread;
     std::vector<ResolvedBinding> bindings; ///< Its functions and values, in the order of their definitions.
     uint32_t mainLocalCount =
         0; ///< The number of locals outside of functions, see ResolvedBinding::localCount.

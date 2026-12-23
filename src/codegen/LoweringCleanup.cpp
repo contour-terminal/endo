@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -261,23 +262,9 @@ void Exits::leaveTry(TryId number)
 
 void Exits::leaveFunction(Representation const& representation)
 {
-    auto const isMain = _lowering.kind() == BodyKind::Main;
-    auto const leave = [this, isMain] {
-        if (isMain)
-        {
-            callRuntime(_lowering, "leave_main");
-            _lowering.code().emit(Unreachable);
-            return;
-        }
+    auto const leave = [this] {
         _lowering.countdown().leave([&] { _lowering.code().emit(Return); });
     };
-    if (isMain)
-    {
-        // The runtime module keeps what is to be printed after the cleanup.
-        callRuntime(_lowering, "leaving_main");
-        jumpTo({ .number = FunctionTarget, .scopes = 0, .jump = leave });
-        return;
-    }
     if (_scopes.empty())
     {
         leave();
@@ -289,6 +276,14 @@ void Exits::leaveFunction(Representation const& representation)
     jumpTo({ .number = FunctionTarget, .scopes = 0, .jump = [this, leave] {
                 _functionResult->push();
                 leave();
+            } });
+}
+
+void Exits::leaveMain()
+{
+    jumpTo({ .number = FunctionTarget, .scopes = 0, .jump = [this] {
+                callRuntime(_lowering, "leave_main");
+                _lowering.code().emit(Unreachable);
             } });
 }
 
@@ -438,11 +433,41 @@ namespace
         });
     }
 
+    /// Whether a type is a result whose errors are the built-in record `Error`.
+    bool hasBuiltinError(Tree const& tree, TypeId id)
+    {
+        auto const* const result = std::get_if<ResultType>(&tree.types()[id]);
+        if (result == nullptr)
+            return false;
+        auto const* const error = std::get_if<NamedType>(&tree.types()[result->error]);
+        return error != nullptr && error->module == BuiltinModule && error->name == "Error";
+    }
+
+    /// Leaves `main` with an `Error` or `None`.
+    Lowered lowerExitOfMain(Lowering& lowering, Expr const& expr)
+    {
+        auto const& tree = lowering.module().tree();
+        auto const value = expr.children.front();
+        // The runtime module makes the text at once and keeps it until the cleanup has run.
+        auto const leave = [&](std::string_view note) {
+            callRuntime(lowering, note);
+            lowering.exits().leaveMain();
+        };
+        if (!hasBuiltinError(tree, lowering.expr(value).type))
+            return lowering.lower(value).transform([&] { leave("leaving_main"); });
+        return lowering.lower(value).transform([&] {
+            pushLiteral(lowering,
+                        std::format("{}:{}:{}: ", tree.fileName(), expr.range.line, expr.range.column));
+            leave("leaving_main_from");
+        });
+    }
+
     Lowered lowerExitWith(Lowering& lowering, Expr const& expr, ExitWithExpr const& exit)
     {
+        if (!exit.target && lowering.kind() == BodyKind::Main)
+            return lowerExitOfMain(lowering, expr);
         auto const value = expr.children.front();
-        auto const isInMain = lowering.kind() == BodyKind::Main;
-        auto const representation = exit.target || isInMain
+        auto const representation = exit.target
                                         ? representationOf(lowering.module(), lowering.expr(value).type)
                                         : std::expected<Representation, CompileError> { lowering.result() };
         if (!representation)

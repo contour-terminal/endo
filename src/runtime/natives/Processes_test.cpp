@@ -8,18 +8,23 @@
 
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include <commands/DetachedStreams.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
+#include <runtime/natives/Clock.hpp>
 #include <runtime/natives/Processes.hpp>
 
 using namespace endo::runtime;
@@ -49,6 +54,13 @@ class FakeControl final: public natives::ProcessControl
     std::vector<std::pair<int64_t, int64_t>> sent; ///< The processes and their signals.
 };
 
+/// Does not wait.
+class NoPauser final: public natives::Pauser
+{
+  public:
+    void pause(std::chrono::milliseconds /*duration*/) override {}
+};
+
 bool goOn()
 {
     return false;
@@ -63,11 +75,13 @@ struct Fixture
     endo::platform::testing::MockProcessManager manager;
     endo::platform::testing::MockProcessProvider provider;
     FakeControl control;
+    NoPauser pauser;
     natives::Processes processes { { .environment = environment,
                                      .files = files,
                                      .manager = manager,
                                      .provider = provider,
-                                     .control = control } };
+                                     .control = control,
+                                     .pauser = pauser } };
 
     Fixture()
     {
@@ -109,9 +123,9 @@ TEST_CASE("natives.Processes.exec.errors")
 
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
     CHECK(fixture.run("tool") == 3);
-    // Windows has this exit code.
+    // Windows has this exit code, a number without a sign.
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = -1 }; });
-    CHECK(fixture.run("tool") == -1);
+    CHECK(fixture.run("tool") == 4'294'967'295);
     fixture.manager.onWait(
         [](auto, auto) { return WaitResult { .exitCode = 137, .signaled = true, .signal = 9 }; });
     CHECK(fixture.run("tool") == 137);
@@ -138,11 +152,13 @@ TEST_CASE("natives.Processes.exec.realProgram")
     auto const environment = natives::Environment { variables, files, {} };
     auto const provider = endo::platform::testing::MockProcessProvider {};
     auto control = FakeControl {};
+    auto pauser = NoPauser {};
     auto processes = natives::Processes { { .environment = environment,
                                             .files = files,
                                             .manager = endo::platform::PosixProcessManager::instance(),
                                             .provider = provider,
-                                            .control = control } };
+                                            .control = control,
+                                            .pauser = pauser } };
     auto const refused = processes.exec(script.string(), {}, goOn);
     REQUIRE(refused);
     REQUIRE_FALSE(*refused);
@@ -212,6 +228,16 @@ TEST_CASE("natives.Processes.exec.press_after_end")
     CHECK(stop());
 }
 
+TEST_CASE("natives.Processes.exec.late_press")
+{
+    // The program has ended by Ctrl-C before endo itself learns of the press.
+    auto fixture = Fixture {};
+    fixture.manager.onWait(
+        [](auto, auto) { return WaitResult { .exitCode = 130, .signaled = true, .signal = 2 }; });
+    auto questions = 0;
+    CHECK_FALSE(fixture.processes.exec("tool", {}, [&] { return ++questions == 4; }));
+}
+
 TEST_CASE("natives.Processes.list")
 {
     auto fixture = Fixture {};
@@ -249,4 +275,53 @@ TEST_CASE("natives.Processes.nativeControl")
     CHECK(control->send(control->ownProcess(), 0));
     CHECK_FALSE(control->send(control->ownProcess(), 1'000));
     CHECK_FALSE(control->send(std::numeric_limits<int64_t>::max(), 0));
+}
+
+TEST_CASE("natives.Processes.execDetached")
+{
+#if defined(_WIN32)
+    SKIP("there is no shell");
+#else
+    auto fixture = Fixture {};
+    auto files = core::platform::NativeFileSystem {};
+    auto const environment = natives::Environment { fixture.variables, files, {} };
+    auto pauser = natives::ThreadPauser {};
+    auto processes = natives::Processes { { .environment = environment,
+                                            .files = files,
+                                            .manager = endo::platform::PosixProcessManager::instance(),
+                                            .provider = fixture.provider,
+                                            .control = fixture.control,
+                                            .pauser = pauser } };
+    auto errors = std::string {};
+    auto const run = [&](std::string const& script, natives::StopQuestion const& stop) {
+        return processes.execDetached("/bin/sh", std::array { "-c"s, script }, stop, errors);
+    };
+    // It can read nothing.
+    auto const failed = run("cat; echo error >&2; exit 7", goOn);
+    REQUIRE(failed.has_value());
+    REQUIRE(!failed->has_value());
+    CHECK(failed->error().code == 7);
+    CHECK(errors == "error\n");
+
+    // More than is kept, and more than fits into a pipe.
+    CHECK(run("head -c 200000 /dev/zero >&2", goOn).has_value());
+    CHECK(errors.size() == endo::commands::CollectedErrorsLimit);
+
+    auto const start = std::chrono::steady_clock::now();
+    CHECK_FALSE(run("sleep 30", [&] {
+                    return std::chrono::steady_clock::now() - start > std::chrono::milliseconds { 100 };
+                }).has_value());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+
+    // A process that is left writes the second file, and ends by itself before this test does.
+    auto const directory = core::testing::ScopedTempDir { "endo_exec" };
+    auto const ready = (directory / "ready").string();
+    auto const left = (directory / "left").string();
+    CHECK_FALSE(
+        run(std::format("(trap '' TERM; echo x > '{}'; sleep 3; echo x > '{}') & wait", ready, left), [&] {
+            return files.exists(ready);
+        }).has_value());
+    std::this_thread::sleep_for(std::chrono::milliseconds { 3500 });
+    CHECK_FALSE(files.exists(left));
+#endif
 }

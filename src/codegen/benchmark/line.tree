@@ -1,0 +1,12 @@
+; Prints a line.
+(tree 3 "line.endo" script
+  (types
+    (0 unit)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 2 0)))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @1:1-1:16 (typeArgs 1)
+      (string "hello" 1 @1:9-1:16))))

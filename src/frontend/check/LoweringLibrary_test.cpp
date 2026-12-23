@@ -33,7 +33,9 @@ TEST_CASE("Lowering: the trees of the library")
     for (auto const& tree: *trees)
     {
         CAPTURE(tree.fileName());
-        CHECK(mistakesOf(tree) == "");
+        auto const mistakes = mistakesOf(tree);
+        CAPTURE(mistakes);
+        CHECK(mistakes.empty());
         CHECK(tree.kind() == typedtree::FileKind::Module);
         CHECK(tree.usedModules().empty());
         CHECK(tree.main().statements.empty());

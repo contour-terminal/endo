@@ -47,8 +47,8 @@ namespace
     if (std::ranges::contains(result.diagnostics, Severity::Error, &Diagnostic::severity))
         return text;
     auto diagnostics = Diagnostics { "init.endo" };
-    checkExhaustiveness(result.file, Catalogue::builtIn(), diagnostics);
-    checkRules(result.file, Catalogue::builtIn(), diagnostics);
+    checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
+    checkRules(result.file, Catalogue::builtIn(), {}, diagnostics);
     return text + messages(diagnostics.all() | std::ranges::to<std::vector>());
 }
 

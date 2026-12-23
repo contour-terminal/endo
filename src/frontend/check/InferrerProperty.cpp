@@ -49,6 +49,9 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
     for (auto const& accessor: property.accessors)
     {
         heads.push_back(headOf(accessor.function));
+        // It is missing after an error of the parser.
+        if (heads.back().parameters.empty())
+            heads.back().parameters.push_back(_unifier.any());
         checkAccessor(accessor, heads.back());
     }
 
@@ -72,7 +75,9 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
         type = _unifier.any();
     }
     for (auto const& [accessor, head]: std::views::zip(property.accessors, heads))
-        inferBody(accessor.function, head);
+        inferBody(accessor.function,
+                  head,
+                  accessor.kind == syntax::AccessorKind::Set ? ResultChoice::Fixed : ResultChoice::Free);
     _tickNames.pop_back();
     --_level;
     _unifier.settleNumbers(firstNumber, _level);

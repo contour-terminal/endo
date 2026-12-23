@@ -31,6 +31,7 @@
 #include <runtime/Interrupts.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/SessionHost.hpp>
 #include <runtime/TestEngine.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -162,12 +163,15 @@ class TestHost final: public Host
         errors.clear();
     }
 
-    void write(Stream stream, std::string_view text) noexcept override
+    endo::platform::WriteResult write(Stream stream, std::string_view text) noexcept override
     {
         (stream == Stream::Output ? output : errors) += text;
         if (onWrite)
             onWrite();
+        return written;
     }
+
+    endo::platform::WriteResult flush() noexcept override { return written; }
 
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
@@ -179,6 +183,8 @@ class TestHost final: public Host
     std::string output;            ///< What was written to standard output.
     std::string errors;            ///< What was written to standard error.
     std::function<void()> onWrite; ///< Called after each write, if set.
+    /// What each write ends with.
+    endo::platform::WriteResult written = endo::platform::WriteResult::Complete;
 
   private:
     std::vector<std::size_t> _presses;
@@ -233,6 +239,8 @@ std::string text(std::expected<Ending, std::string> const& ending)
                           [](RuntimeFailure const& failure) { return "failure: " + failure.message; },
                           [](Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](Cancelled const&) { return std::string { "cancelled" }; },
+                          [](NobodyReads const&) { return std::string { "nobody reads" }; },
+                          [](LimitReached const&) { return std::string { "limit reached" }; },
                           [](Abandoned const& abandoned) { return "abandoned: " + abandoned.reason; },
                       },
                       *ending);
@@ -342,6 +350,32 @@ TEST_CASE("Session.interrupt_ends_a_loop")
     CHECK(text(session.run(script("(call $guarded (ref.func $spins))"))) == "cancelled");
     CHECK(host.output == "cleaning\ncleaned\n");
     CHECK(host.errors.empty());
+}
+
+TEST_CASE("Session.a_program_that_nobody_reads_is_stopped")
+{
+    auto host = TestHost {};
+    auto session = createOrSkip(eachWay(), host);
+    host.written = endo::platform::WriteResult::Closed;
+    CHECK(text(session.run(script("(call $hello) (call $guarded (ref.func $spins))"))) == "nobody reads");
+    CHECK(host.output == "hello\ncleaning\ncleaned\n");
+    CHECK(host.errors.empty());
+
+    host.reset();
+    host.written = endo::platform::WriteResult::Complete;
+    CHECK(text(session.run(script("(call $hello)"))) == "completed");
+}
+
+TEST_CASE("Session.a_kept_function_does_not_notice_that_nobody_reads")
+{
+    auto host = TestHost {};
+    host.written = endo::platform::WriteResult::Closed;
+    auto sessionHost = SessionHost { host };
+    CHECK(sessionHost.write(Stream::Output, "a") == endo::platform::WriteResult::Closed);
+    sessionHost.setMode(SessionHost::Mode::Detached);
+    CHECK(sessionHost.write(Stream::Output, "b") == endo::platform::WriteResult::Complete);
+    CHECK(sessionHost.write(Stream::Error, "c") == endo::platform::WriteResult::Complete);
+    CHECK(sessionHost.flush() == endo::platform::WriteResult::Complete);
 }
 
 TEST_CASE("Session.interrupt_during_cleanup")

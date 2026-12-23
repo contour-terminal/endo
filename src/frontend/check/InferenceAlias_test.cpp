@@ -12,6 +12,7 @@
 #include <string_view>
 #include <tuple>
 
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 
 using namespace endo::frontend;
@@ -125,6 +126,7 @@ constexpr auto TypeSamples = std::to_array<Sample>({
     { .source = "let rec f n = if n == 0 then Port 1 else if n == 1 then f 0 else 80",
       .expected = "i64 -> i64" },
     // Values as arguments of types
+    { .source = "type W<'n: Index<9>> = i64 where true\nlet f (w: W<1>) = 1", .expected = "W -> i64" },
     { .source = "let zip (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = unreachable",
       .expected = "Vec<'a> -> Vec<'b> -> Vec<('a, 'b)>" },
     { .source = "let at (xs: Vec<'a, 'n>) (i: Index<'n>): 'a = xs[i]", .expected = "Vec<'a> -> Index -> 'a" },

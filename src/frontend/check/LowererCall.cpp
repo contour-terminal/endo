@@ -54,6 +54,9 @@ Lowerer::Application Lowerer::applicationOf(syntax::Expr const& expr)
         return functionOf(inner);
 
     auto application = functionOf(*call->callee);
+    // Only the name itself takes a list as single arguments, as the inference has it.
+    if (targetOf(call->callee->id) == nullptr)
+        application.fixedArguments.reset();
     auto const arguments = std::span { call->arguments };
     auto const hasRest = application.fixedArguments && arguments.size() >= *application.fixedArguments;
     auto const fixed = hasRest ? arguments.first(*application.fixedArguments) : arguments;
@@ -117,6 +120,8 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, MemberUse con
 
 Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const& target)
 {
+    if (isProperty(target, syntax::AccessorKind::Get))
+        return applicationOfValue(readProperty(expr, target, Position::Inner));
     auto const type = typeOf(expr);
     auto const known = [&](CallKind kind, std::size_t arity) {
         return Application { .kind = kind, .arity = arity, .type = type, .range = expr.range };
@@ -170,8 +175,6 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             [&](TypeRef const& ref) {
                 if (ref.module == BuiltinModule)
                     return known(CallKind::Convert, 1);
-                // Whether the value fulfils the condition is not checked.
-                leaveOut(typedtree::ClauseKind::Where);
                 return known(CallKind::Same, 1);
             },
             [&](ImportRef const& ref) {
@@ -192,9 +195,11 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             },
             [&](CaseRef const& ref) {
                 auto const count = _declarations.partCountOf(ref);
-                leaveOutConditionOf(resultOf(type, count == 0 ? 0 : 1), ref.name);
                 if (count == 0)
+                {
+                    leaveOutConditionOf(type, ref.name);
                     return applicationOfValue(add(typedtree::CaseExpr { ref.name }, type, expr.range));
+                }
                 auto result = known(CallKind::Case, 1);
                 result.caseName = ref.name;
                 result.caseParts = count;
@@ -298,6 +303,9 @@ ExprId Lowerer::fullCall(Application const& application,
         case CallKind::Convert: return add(typedtree::ConvertExpr {}, type, range, std::move(arguments));
         case CallKind::Case: return makeCase(application, arguments.front(), type, range);
         case CallKind::Same:
+            // Whether the value fulfils the condition is not checked.
+            leaveOut({ typedtree::ClauseKind::Where });
+            return arguments.front();
         case CallKind::Indirect: return arguments.front();
     }
     return add(typedtree::CallDirectExpr { .target = application.target,
@@ -310,6 +318,7 @@ ExprId Lowerer::fullCall(Application const& application,
 
 ExprId Lowerer::makeCase(Application const& application, ExprId argument, TypeId type, SourceRange range)
 {
+    leaveOutConditionOf(type, application.caseName);
     auto const make = [&](std::vector<ExprId> parts) {
         return add(typedtree::CaseExpr { application.caseName }, type, range, std::move(parts));
     };
@@ -363,6 +372,14 @@ ExprId Lowerer::expand(Application const& application,
         auto const result = fullCall(application, std::move(all), rest, range, Position::Tail);
         return std::pair { std::move(params), result };
     });
+}
+
+ExprId Lowerer::toText(ExprId value, SourceRange range, Position position)
+{
+    auto const type = _tree.expr(value).type;
+    if (isText(type))
+        return value;
+    return callBuiltin("toText", { type }, { value }, primitive(typedtree::Primitive::Str), range, position);
 }
 
 ExprId Lowerer::callBuiltin(std::string_view name,

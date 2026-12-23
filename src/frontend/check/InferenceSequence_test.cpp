@@ -83,6 +83,12 @@ constexpr auto YieldPlace = std::string_view {
 };
 
 constexpr auto ErrorSamples = std::to_array<Sample>({
+    { .source = "let f c = seq { if c then yield 1 else 5 }",
+      .expected =
+          "2:40 the branches have different types: unit and i64 -> write 'yield' in front of the value\n" },
+    { .source = "let f c = seq {\n    match c with\n    | true -> 5\n    | false -> yield 1\n}",
+      .expected =
+          "5:16 the branches have different types: i64 and unit -> write 'yield' in front of the value\n" },
     { .source = "let x: lazy<str> = lazy 1",
       .expected = "2:25 expected str, got i64 -> convert it with 'toText'\n" },
     { .source = "let f (o: option<i64>) = Some (lazy (o?))",
@@ -142,5 +148,10 @@ TEST_CASE("A 'yield' only stands where the sequence itself runs")
     auto const& sample = GENERATE(from_range(PlaceSamples));
     CAPTURE(sample.source);
     CHECK(typeErrorsIn(std::string { Types }.append(sample.source))
-          == std::format("{} {}\n", sample.expected, YieldPlace));
+          == std::format("{} {}{}\n",
+                         sample.expected,
+                         YieldPlace,
+                         sample.source.contains("try\n")
+                             ? " -> collect the elements in a list and yield them behind the 'try'"
+                             : ""));
 }

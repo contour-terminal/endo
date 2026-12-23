@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/Shell.hpp>
-#include <shell/builtins/InlineArgParser.hpp>
 #include <shell/builtins/WhichDescriptor.hpp>
 #include <shell/commands/BindCommand.hpp>
 #include <shell/output/TableFormatter.hpp>
@@ -13,6 +12,8 @@
 #include <algorithm>
 #include <format>
 #include <ranges>
+
+#include <commands/InlineArgParser.hpp>
 
 #if !defined(_WIN32)
     #include <unistd.h>
@@ -223,7 +224,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
     argv.emplace_back("which"); // parseInlineArgs() skips argv[0] as the command name
     argv.insert(argv.end(), args.begin(), args.end());
 
-    auto const parsed = parseInlineArgs(argv, whichDescriptor().options);
+    auto const parsed = commands::parseInlineArgs(argv, whichDescriptor().options);
     auto const& programs = parsed.positionalArgs;
     bool const showAll = parsed.hasFlag("-a");
     bool const readAlias = parsed.hasFlag("-i");

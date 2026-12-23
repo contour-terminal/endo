@@ -48,6 +48,10 @@ struct WordMistake
 /// @return Whether it can be the name of an environment variable.
 [[nodiscard]] bool isVariableName(std::string_view text) noexcept;
 
+/// @param text A word.
+/// @return Whether it is a path of Windows from its root, in which a backslash can only be a separator.
+[[nodiscard]] bool isWindowsPath(std::string_view text) noexcept;
+
 /// Looks for something in a bare word that a shell would read differently.
 /// @param text The word.
 /// @param position Where it stands.

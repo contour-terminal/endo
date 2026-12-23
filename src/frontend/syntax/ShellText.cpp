@@ -359,10 +359,7 @@ namespace
 std::string quotedText(std::string_view text)
 {
     auto const escaped = escapedText(text);
-    auto const isControl = [](char character) {
-        return static_cast<unsigned char>(character) < ' ';
-    };
-    if (escaped == text || text.contains('\'') || std::ranges::any_of(text, isControl))
+    if (escaped == text || text.contains('\'') || hasHidden(text))
         return std::format("\"{}\"", escaped);
     return std::format("'{}'", text);
 }

@@ -53,6 +53,60 @@ namespace
         });
     }
 
+    /// How a value goes to a host function: the type of that cannot name one of a module.
+    wasm::ValueType passedToHost(Representation const& representation)
+    {
+        if (representation.layout != Layout::Object)
+            return representation.value;
+        return wasm::ValueType {
+            .kind = wasm::ValueKind::Ref,
+            .nullable = representation.value.nullable,
+            .heap = { .kind = representation.runtimeType == "string" ? wasm::AbstractHeapType::Array
+                                                                     : wasm::AbstractHeapType::Struct },
+        };
+    }
+
+    /// Writes a call of a native function.
+    /// @param lowering The function under construction.
+    /// @param expr The call.
+    /// @param name What the function is called.
+    /// @param target What it takes and returns, without the function.
+    Lowered lowerHostCall(Lowering& lowering,
+                          Expr const& expr,
+                          std::string_view name,
+                          CallTarget const& target)
+    {
+        auto& module = lowering.module();
+        auto& code = lowering.code();
+        auto type = wasm::FuncType {};
+        for (auto const& parameter: target.parameters)
+            if (parameter.layout != Layout::Nothing)
+                type.params.push_back(passedToHost(parameter));
+        auto const isObject = target.result.layout == Layout::Object;
+        // A string, or the description of an object.
+        if (isObject)
+            type.results.push_back({ .kind = wasm::ValueKind::Ref,
+                                     .nullable = wasm::Nullable::No,
+                                     .heap = { .kind = wasm::AbstractHeapType::Array } });
+        else if (target.result.layout == Layout::Unboxed)
+            type.results.push_back(target.result.value);
+
+        for (auto const& [argument, parameter]: std::views::zip(expr.children, target.parameters))
+            if (auto lowered = lowering.lowerAs(argument, parameter); !lowered)
+                return lowered;
+        lowering.call(module.hostFunction(name, type));
+        if (!isObject)
+            return {};
+        if (target.result.runtimeType == "string")
+        {
+            code.emit(RefCast, target.result.value);
+            return {};
+        }
+        lowering.call(module.runtimeFunction("decode"));
+        changeRepresentation(module, code, GenericRepresentation, target.result);
+        return {};
+    }
+
     Lowered lowerBuiltinCall(Lowering& lowering,
                              Expr const& expr,
                              CallPosition position,
@@ -70,6 +124,8 @@ namespace
         if (builtin->home == BuiltinHome::InPlace)
             return builtinInPlace(builtin->name)(lowering, expr);
         return signatureOf(module, *used).and_then([&](CallTarget target) {
+            if (builtin->home == BuiltinHome::Host)
+                return lowerHostCall(lowering, expr, builtin->name, target);
             target.function = module.runtimeFunction(builtin->import);
             return lowerCall(lowering, expr, position, target);
         });
@@ -162,6 +218,10 @@ namespace
 
     Lowered lowerBuiltin(Lowering& lowering, Expr const& expr, BuiltinExpr const& builtin)
     {
+        auto const* const used = lowering.module().tree().findUsedFunction(builtin.target);
+        // A value such as `Path.separator` comes from a function without parameters.
+        if (used != nullptr && used->arity == 0)
+            return lowerBuiltinCall(lowering, expr, CallPosition::Inner, builtin.target);
         return pushFunctionValue(lowering, builtin.target, {}, expr);
     }
 

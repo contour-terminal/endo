@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <frontend/check/CommandPlaces.hpp>
 
@@ -12,6 +13,71 @@ namespace endo::frontend
 namespace
 {
     using Places = std::unordered_map<syntax::NodeId, CommandPlace>;
+
+    /// Finds out whether a command can be the last thing that an expression does.
+    class LastFinder
+    {
+      public:
+        /// @return Whether one of the lines that end the expression is a command.
+        [[nodiscard]] static bool hasCommand(syntax::Expr const& expr)
+        {
+            auto finder = LastFinder {};
+            finder._todo.push_back(&expr);
+            while (!finder._todo.empty() && !finder._isFound)
+            {
+                auto const* const next = finder._todo.back();
+                finder._todo.pop_back();
+                std::visit([&](auto const& node) { finder.look(node); }, next->node);
+            }
+            return finder._isFound;
+        }
+
+      private:
+        void look(syntax::CommandExpr const& /*node*/) { _isFound = true; }
+
+        void look(syntax::LetIn const& node) { _todo.push_back(node.body.get()); }
+
+        void look(syntax::Block const& node)
+        {
+            if (node.statements.empty())
+                return;
+            if (auto const* const last = std::get_if<syntax::ExprStmt>(&node.statements.back()->node))
+                _todo.push_back(last->expr.get());
+        }
+
+        void look(syntax::If const& node)
+        {
+            for (auto const& branch: node.branches)
+                _todo.push_back(branch.body.get());
+            if (node.otherwise)
+                _todo.push_back(node.otherwise.get());
+        }
+
+        void look(syntax::Match const& node) { lookAtArms(node.arms); }
+
+        void look(syntax::TryWith const& node)
+        {
+            _todo.push_back(node.body.get());
+            lookAtArms(node.arms);
+        }
+
+        void look(syntax::TryFinally const& node) { _todo.push_back(node.body.get()); }
+
+        /// Everything else gives a value.
+        template <typename Node>
+        void look(Node const& /*node*/)
+        {
+        }
+
+        void lookAtArms(std::span<syntax::Arm const> arms)
+        {
+            for (auto const& arm: arms)
+                _todo.push_back(arm.body.get());
+        }
+
+        std::vector<syntax::Expr const*> _todo;
+        bool _isFound = false;
+    };
 
     /// Goes through a file, from the outside to the inside, with the place of each expression.
     class PlaceFinder
@@ -135,8 +201,12 @@ namespace
         void lookInside(syntax::TryWith const& node, CommandPlace place)
         {
             visit(*node.body, place == CommandPlace::Value ? place : CommandPlace::Statement);
+            // The arms give what the body gives, and a command as a statement gives nothing.
+            auto const placeOfArms = place == CommandPlace::Result && LastFinder::hasCommand(*node.body)
+                                         ? CommandPlace::Statement
+                                         : place;
             for (auto const& arm: node.arms)
-                visitWithBody(arm, *arm.body, place);
+                visitWithBody(arm, *arm.body, placeOfArms);
         }
 
         void lookInside(syntax::TryFinally const& node, CommandPlace place)
