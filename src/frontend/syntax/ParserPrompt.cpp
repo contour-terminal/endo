@@ -396,7 +396,10 @@ Parser::Item Parser::parseVariadicCall()
     auto const name = std::string { wordOf(startingText(start)) };
     auto const fixedArguments = _scope->meaningOf(name).fixedArguments;
     _layout.anchor = peek().serial;
-    auto function = parsePostfix();
+    // Behind a blank, `.git` and `?.txt` are words.
+    auto function = parsePrimary();
+    while (at(Token::Dot) && !peek().hasSpaceBefore)
+        function = parseField(start, std::move(function));
     auto stage = ProgramStage {
         .range = start,
         .kind = ProgramKind::Name,
