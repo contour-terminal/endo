@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List hof map reverse
+# expect: [6; 4; 2]
+# mode: check
+
+uses console
+
+print ([1; 2; 3] |> map (_ * 2) |> reverse)

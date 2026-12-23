@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List map closure
+# expect: [11; 12; 13]
+# mode: check
+
+uses console
+
+let offset = 10
+
+print (map (_ + offset) [1; 2; 3])

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List each with lambda body
+# expect: 20
+# expect: 40
+# expect: 60
+# expect: 
+# mode: check
+
+uses console
+
+[10; 20; 30] |> each (fun x -> println (x * 2)) |> ignore

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List map single
+# expect: [15]
+# mode: check
+
+uses console
+
+print (map (_ + 10) [5])
