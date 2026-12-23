@@ -22,6 +22,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <commands/Opening.hpp>
 #include <commands/Patterns.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/Reader.hpp>
@@ -280,8 +281,7 @@ namespace
     }
 
     /// Opens the file of a redirect.
-    std::expected<SharedStream, CommandError> openTarget(Redirect const& redirect,
-                                                         platform::ProcessManager& processes)
+    std::expected<SharedStream, Refusal> openTarget(Redirect const& redirect, Services& services)
     {
         auto const flags = [&] {
             switch (redirect.kind)
@@ -300,105 +300,50 @@ namespace
         auto const path = toSystemPath(redirect.target);
         if (!path)
             return refuse("the system cannot express this name");
-        auto const file = processes.openFile(*path, flags);
-        if (!file)
-            return refuse(core::platform::toString(file.error()));
-        return own(*file);
+
+        auto press = Interrupt::None;
+        auto const file = openUnlessStopped(services.processes, *path, flags, [&] {
+            press = services.takeInterrupt();
+            return press != Interrupt::None;
+        });
+        // Ctrl-C can also make the system give up the wait.
+        if (file && !*file && press == Interrupt::None)
+            press = services.takeInterrupt();
+        if (file && *file)
+        {
+            auto stream = own(**file);
+            if (press == Interrupt::None)
+                return stream;
+        }
+        if (press != Interrupt::None)
+            return std::unexpected(refusalOf(press));
+        return refuse(core::platform::toString(file->error()));
     }
 
     /// The files of all redirects by their stages, in the order of the redirects. Null for ErrorsToOutput.
     using Targets = std::vector<std::vector<SharedStream>>;
 
     /// Opens the files of all redirects, in their order.
-    /// @param redirects Those of each stage.
-    /// @param processes Opens the files.
-    /// @param isAbandoned Whether nobody wants them any more. Then no further file is opened, and so emptied.
-    std::expected<Targets, CommandError> openTargets(std::span<std::vector<Redirect> const> redirects,
-                                                     platform::ProcessManager& processes,
-                                                     std::atomic<bool> const& isAbandoned)
+    std::expected<Targets, Refusal> openTargets(Pipeline const& pipeline, Services& services)
     {
         auto result = Targets {};
-        for (auto const& ofStage: redirects)
+        for (auto const& stage: pipeline.stages)
         {
             auto& targets = result.emplace_back();
-            for (auto const& redirect: ofStage)
+            for (auto const& redirect: stage.redirects)
             {
-                if (isAbandoned)
-                    return Targets {};
                 if (redirect.kind == RedirectKind::ErrorsToOutput)
                 {
                     targets.emplace_back();
                     continue;
                 }
-                auto file = openTarget(redirect, processes);
+                auto file = openTarget(redirect, services);
                 if (!file)
                     return std::unexpected(std::move(file.error()));
                 targets.push_back(*std::move(file));
             }
         }
         return result;
-    }
-
-    /// What a thread that opens files leaves behind.
-    struct Opening
-    {
-        std::mutex mutex;                                           ///< Guards the result.
-        std::condition_variable hasEnded;                           ///< The result is there.
-        std::atomic<bool> isAbandoned = false;                      ///< Nobody waits for it any more.
-        std::optional<std::expected<Targets, CommandError>> result; ///< The files, or why there are none.
-    };
-
-    /// Does openTargets() in a thread of its own, since opening a named pipe waits for somebody at its other
-    /// end. If Ctrl-C ends that wait, the thread stays behind, and closes what it still opens.
-    std::expected<Targets, Refusal> openTargetsUnlessStopped(Pipeline const& pipeline, Services& services)
-    {
-        auto redirects = std::vector<std::vector<Redirect>> {};
-        for (auto const& stage: pipeline.stages)
-            redirects.push_back(stage.redirects);
-        if (std::ranges::all_of(redirects, [](auto const& ofStage) { return ofStage.empty(); }))
-            return Targets(redirects.size());
-
-        auto const opening = std::make_shared<Opening>();
-        auto thread = std::thread {};
-        try
-        {
-            thread =
-                services.startThread([opening, own = std::move(redirects), processes = &services.processes] {
-                    auto targets = openTargets(own, *processes, opening->isAbandoned);
-                    {
-                        auto const lock = std::scoped_lock { opening->mutex };
-                        opening->result = std::move(targets);
-                    }
-                    opening->hasEnded.notify_all();
-                });
-        }
-        catch (std::system_error const& error)
-        {
-            return std::unexpected(noThread(error));
-        }
-
-        auto lock = std::unique_lock { opening->mutex };
-        while (
-            !opening->hasEnded.wait_for(lock, InterruptInterval, [&] { return opening->result.has_value(); }))
-        {
-            lock.unlock();
-            auto const press = services.takeInterrupt();
-            lock.lock();
-            if (press == Interrupt::None)
-                continue;
-            opening->isAbandoned = true;
-            thread.detach();
-            return std::unexpected(refusalOf(press));
-        }
-        lock.unlock();
-        thread.join();
-        auto& result = *opening->result;
-        if (result)
-            return *std::move(result);
-        // Ctrl-C can also make the system give up the wait.
-        if (auto const press = services.takeInterrupt(); press != Interrupt::None)
-            return std::unexpected(refusalOf(press));
-        return std::unexpected(std::move(result.error()));
     }
 
     /// Applies the redirects of a stage, in their order.
@@ -492,7 +437,7 @@ namespace
 
         if (auto connected = connectStages(pipeline, services, plan); !connected)
             return std::unexpected(std::move(connected.error()));
-        auto targets = openTargetsUnlessStopped(pipeline, services);
+        auto targets = openTargets(pipeline, services);
         if (!targets)
             return std::unexpected(std::move(targets.error()));
         for (auto const index: std::views::iota(std::size_t { 0 }, plan.stages.size()))
@@ -508,6 +453,9 @@ namespace
             stage.areErrorsRedirected = stage.streams.errors != errors;
             stage.writesToPipe = !isLast && (stage.isOutputConnected || stage.areErrorsConnected);
         }
+        // One from meanwhile as well: no program would get it any more, and rule 3 would delete it.
+        if (auto const press = services.takeInterrupt(); press != Interrupt::None)
+            return std::unexpected(refusalOf(press));
         return plan;
     }
 
@@ -556,6 +504,8 @@ namespace
         bool hasCaptureFailed = false;  ///< Whether the system could not read all of it.
         bool isTooLarge = false;        ///< Whether it was more than allowed.
 
+        std::atomic<bool> isAbandoned =
+            false; ///< Programs that have not started yet must not do so any more.
         std::atomic<bool> stopCommands = false; ///< Asks the built-in commands to end.
         std::atomic<std::size_t> presses = 0; ///< How often Ctrl-C was pressed, for commands that pass it on.
         std::atomic<bool> stopStreams = false; ///< Asks those who feed the input and read the output to end.
@@ -634,6 +584,8 @@ namespace
         config.stdoutFd = stage.streams.output->handle();
         config.stderrFd = stage.streams.errors->handle();
         config.environmentOverlay = variables;
+        if (state.isAbandoned)
+            return {};
         auto const process = state.processes->spawn(config);
         // The program has its own copies, or needs none. With these open, the stages around it would not
         // learn that it has ended.
@@ -968,7 +920,10 @@ namespace
             }
 
             if (press == Interrupt::Abandon)
+            {
+                _state->isAbandoned = true;
                 return Abandoned {};
+            }
             // Only a process that a stage left behind still holds the output, and it need not end by Ctrl-C.
             if (haveEnded && press == Interrupt::Noted)
                 return Stopped {};
@@ -1001,8 +956,9 @@ namespace
             _state->hasChanged.wait_for(lock, std::chrono::milliseconds { 5 });
             press = takeInterrupt(lock);
         }
-        // Programs that went on have dealt with it themselves. Built-in commands never do: one that was
-        // faster than Ctrl-C has not handled it.
+        // On Windows the note of such a press can come even later than this. It then stays for the next
+        // question. Programs that went on have dealt with it themselves. Built-in commands never do: one that
+        // was faster than Ctrl-C has not handled it.
         return press == Interrupt::Noted && !wasInterrupted && _hasPrograms ? Interrupt::None : press;
     }
 

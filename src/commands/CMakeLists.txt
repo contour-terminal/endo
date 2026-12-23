@@ -21,6 +21,8 @@ add_library(endo-commands STATIC
     InputFile.hpp
     KillCommand.cpp
     KillCommand.hpp
+    Opening.cpp
+    Opening.hpp
     Patterns.cpp
     Patterns.hpp
     PgrepCommand.cpp

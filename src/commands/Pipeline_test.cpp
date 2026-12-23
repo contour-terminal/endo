@@ -540,6 +540,16 @@ TEST_CASE("commands.Pipeline.interrupt.namedPipeThatNobodyOpens")
     CHECK(fixture.read("ran") == "(no file)");
 }
 
+TEST_CASE("commands.Pipeline.interrupt.commandThatOpensNamedPipe")
+{
+    auto fixture = Fixture {};
+    auto const path = fixture.path("fifo");
+    REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+    fixture.takeInterrupt = pressAt(5);
+    CHECK(fixture.run({ command("cat", { path }) }) == "stopped");
+    close(open(path.c_str(), O_RDWR));
+}
+
 TEST_CASE("commands.Pipeline.interrupt.programUnderTimeout")
 {
     // It gets each press, and ends with the second one as it wants.
@@ -607,18 +617,21 @@ TEST_CASE("commands.Pipeline.interrupt.commands")
     CHECK(fixture.run({ command("cat") }) == "stopped");
     fixture.input = previous;
 
-    fixture.takeInterrupt = pressAt(3);
+    fixture.takeInterrupt = pressAt(4);
     CHECK(fixture.run({ command("echo", { std::string(500'000, 'x') }), program({ "wait", "500" }) })
           == "stopped");
 
     // One that is faster than Ctrl-C has not handled it.
-    fixture.takeInterrupt = pressAt(2);
+    fixture.takeInterrupt = pressAt(3);
     CHECK(fixture.run({ command("echo", { "x" }) }) == "stopped");
 
-    // After a press from before the start, nothing starts.
-    fixture.takeInterrupt = pressAt(1);
-    CHECK(fixture.run({ command("tee", { fixture.path("ran") }) }) == "stopped");
-    CHECK(fixture.read("ran") == "(no file)");
+    // After a press from before the start, also while programs are searched, nothing starts.
+    for (auto const question: { 1, 2 })
+    {
+        fixture.takeInterrupt = pressAt(question);
+        CHECK(fixture.run({ command("tee", { fixture.path("ran") }), program({ "x" }) }) == "stopped");
+        CHECK(fixture.read("ran") == "(no file)");
+    }
 }
 
 TEST_CASE("commands.Pipeline.interrupt.programs")
@@ -636,7 +649,7 @@ TEST_CASE("commands.Pipeline.interrupt.programs")
     CHECK(fixture.run({ program({ "exit", "130" }) }) == "130: 'P' failed with exit code 130");
 
     // Rule 3: it goes on.
-    fixture.takeInterrupt = pressAt(2);
+    fixture.takeInterrupt = pressAt(4);
     CHECK(fixture.run({ program({ "wait", "300" }) }) == "ok: done");
 }
 
@@ -649,7 +662,7 @@ TEST_CASE("commands.Pipeline.interrupt.processLeftBehind")
     auto fixture = Fixture {};
     auto const later = std::chrono::steady_clock::now() + std::chrono::milliseconds { 700 };
     fixture.takeInterrupt = [later, asked = 0]() mutable {
-        return ++asked == 2 || std::chrono::steady_clock::now() > later ? Interrupt::Noted : Interrupt::None;
+        return ++asked == 4 || std::chrono::steady_clock::now() > later ? Interrupt::Noted : Interrupt::None;
     };
     REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
     auto const start = std::chrono::steady_clock::now();
@@ -657,6 +670,23 @@ TEST_CASE("commands.Pipeline.interrupt.processLeftBehind")
     auto const duration = std::chrono::steady_clock::now() - start;
     CHECK(duration > std::chrono::milliseconds { 500 });
     CHECK(duration < std::chrono::seconds { 6 });
+}
+
+TEST_CASE("commands.Pipeline.interrupt.cleanup")
+{
+    // As the caller answers during cleanup: a warning for the first press, and only then the end.
+    auto fixture = Fixture {};
+    auto asked = 0;
+    auto warnings = 0;
+    fixture.takeInterrupt = [&] {
+        ++asked;
+        if (asked == 4)
+            ++warnings;
+        return asked == 8 ? Interrupt::Abandon : Interrupt::None;
+    };
+    CHECK(fixture.run({ program({ "wait", "4000" }), command("cat") }) == "abandoned");
+    CHECK(warnings == 1);
+    CHECK(asked == 8);
 }
 
 TEST_CASE("commands.Pipeline.interrupt.abandon")

@@ -122,9 +122,11 @@ struct Services
     core::platform::FileSystem& files;                  ///< All files, but not those of redirects.
     core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
     core::platform::ProcessEnvironment& environment;    ///< What programs inherit. Only `cd` changes it.
-    platform::ProcessManager& processes;                ///< Starts programs and opens files for them.
-    platform::ProcessProvider const& processList;       ///< All processes of the system.
-    platform::SystemInformation const& system;          ///< Names, the user, the time.
+    /// Starts programs and opens files for them. Must live as long as the process, since threads that wait
+    /// for the system can use it after run() has returned. They use nothing else of this.
+    platform::ProcessManager& processes;
+    platform::ProcessProvider const& processList;             ///< All processes of the system.
+    platform::SystemInformation const& system;                ///< Names, the user, the time.
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
     /// Makes what copies to the clipboard. Each command gets its own, since it cannot be shared.
     std::function<core::tui::ClipboardWriter()> makeClipboard;
@@ -141,8 +143,10 @@ struct Services
         return std::thread { std::move(run) };
     };
 
-    /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
-    /// cleanup. Must not be empty.
+    /// Whether Ctrl-C was pressed since the last question. Must not be empty.
+    ///
+    /// During cleanup, the caller prints a warning for the first press and answers None, so that the pipeline
+    /// goes on: `& rm -r tmp` in a cleanup has to do its work. For the second press it answers Abandon.
     std::function<Interrupt()> takeInterrupt;
 };
 
