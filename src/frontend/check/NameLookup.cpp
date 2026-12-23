@@ -18,7 +18,6 @@ namespace
 {
     constexpr auto LostNames = std::array { NameKind::Lost };
     constexpr auto Values = std::array { NameKind::Value };
-    constexpr auto ValuesAndCases = std::array { NameKind::Value, NameKind::Case };
     constexpr auto Modules = std::array { NameKind::Module };
     constexpr auto Types = std::array { NameKind::Type };
     constexpr auto Containers = std::array { NameKind::Module, NameKind::Type };
@@ -178,7 +177,11 @@ Lookup NameLookup::findFirst(std::span<std::string_view const> parts, std::span<
     auto const wanted = isDotted ? std::span { Heads }.subspan(isValue ? 0 : 1) : kinds;
     for (auto const& place: places())
     {
-        auto const entries = meaningsIn(place.tables, parts, wanted, place.audience);
+        auto entries = meaningsIn(place.tables, parts, wanted, place.audience);
+        if (isValue && !isDotted)
+            std::erase_if(entries, [](NameEntry const* entry) {
+                return entry->kind == NameKind::Type && !isCallable(entry->form);
+            });
         auto const isLost = [&](NameTable const* table) {
             return isLostIn(*table, name) || (place.audience == Audience::Module && table->isUnknown());
         };
@@ -271,10 +274,11 @@ Lookup NameLookup::find(std::span<std::string_view const> parts, std::span<NameK
     auto const isFound = [](Lookup const& found) {
         return found.result == LookupResult::Found || found.result == LookupResult::Ambiguous;
     };
-    auto const value = findFirst(parts, ValuesAndCases);
-    if (isFound(value) || !std::ranges::contains(kinds, NameKind::Type))
+    auto const value = findFirst(parts, kinds);
+    if (isFound(value) && (value.result == LookupResult::Ambiguous || value.entry->kind != NameKind::Type))
         return value;
-    auto const type = findFirst(parts, Types);
+    // The innermost type decides, also if it cannot be called.
+    auto const type = std::ranges::contains(kinds, NameKind::Type) ? findFirst(parts, Types) : value;
     return isFound(type) ? type : value;
 }
 

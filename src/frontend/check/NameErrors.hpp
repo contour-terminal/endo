@@ -53,6 +53,9 @@ class NameErrors
     /// Drops what follows, up to unmute().
     void mute() noexcept { _isMuted = true; }
 
+    /// @return Whether mute() is in effect.
+    [[nodiscard]] bool isMuted() const noexcept { return _isMuted; }
+
     /// Ends mute().
     void unmute() noexcept { _isMuted = false; }
 

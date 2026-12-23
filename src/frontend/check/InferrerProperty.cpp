@@ -72,7 +72,9 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
         type = _unifier.any();
     }
     for (auto const& [accessor, head]: std::views::zip(property.accessors, heads))
-        inferBody(accessor.function, head);
+        inferBody(accessor.function,
+                  head,
+                  accessor.kind == syntax::AccessorKind::Set ? ResultChoice::Fixed : ResultChoice::Free);
     _tickNames.pop_back();
     --_level;
     _unifier.settleNumbers(firstNumber, _level);

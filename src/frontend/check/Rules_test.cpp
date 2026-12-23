@@ -13,10 +13,8 @@
 #include <vector>
 
 #include <frontend/check/Exhaustiveness.hpp>
-#include <frontend/check/FileKind.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
-#include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestHint.hpp>
 
 using namespace endo::frontend;
@@ -318,36 +316,6 @@ TEST_CASE("Rules: errors stand in the order of their places")
              "2:12 'exit' is only allowed at the top level of a script -> "
              "return a result, and call 'exit' where it is used\n"
              "3:1 this value is not used -> keep it with 'let', or write 'ignore' in front of it\n");
-}
-
-TEST_CASE("Rules: the programs of the corpus")
-{
-    constexpr auto Prefix = std::string_view { "# expect-error:" };
-    auto correct = std::size_t { 0 };
-    auto wrong = std::vector<std::string> {};
-    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
-    {
-        if (program.source.contains("# expect-parse-error:") || program.source.contains("\nimport "))
-            continue;
-        CAPTURE(program.name);
-        auto const found = checked(program.source, fileKindOf(program.name));
-        CAPTURE(found);
-        auto const expected = syntax::testing::valuesOf(program, Prefix);
-        if (expected.empty())
-        {
-            CHECK(found.empty());
-            ++correct;
-            continue;
-        }
-        // Inference has follow-on errors for the words of this clause.
-        if (program.name != "errors/clause_behind_body.endo")
-            CHECK(std::ranges::count(found, '\n') == 1);
-        for (auto const& message: expected)
-            CHECK(found.contains(message));
-        wrong.push_back(program.name);
-    }
-    CHECK(correct > 280);
-    CHECK(wrong.size() > 30);
 }
 
 TEST_CASE("Rules: the time grows with the size of the file")

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
 #include <ranges>
 #include <string>
@@ -12,7 +13,9 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/Library.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 
 using namespace endo::frontend;
@@ -62,8 +65,13 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
         library->files, std::array { "Prelude.endo", "Seq.endo" }, {}, &CheckedLibraryFile::name));
 
     // Each function has the type that its head states.
-    auto count = std::size_t { 0 };
+    auto count = std::ptrdiff_t { 0 };
     for (auto const& [name, file]: library->files)
+    {
+        auto diagnostics = Diagnostics { name };
+        checkExhaustiveness(file, diagnostics);
+        checkRules(file, library->catalogue, diagnostics);
+        CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Equals(""));
         for (auto const& [function, type]: file.exports)
         {
             CAPTURE(name, function);
@@ -72,10 +80,11 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
             CHECK_THAT(toString(known->type), Equals(toString(type)));
             ++count;
         }
+    }
     auto const isEndo = [](CatalogueFunction const& function) {
         return !function.isNative;
     };
-    CHECK(count == static_cast<std::size_t>(std::ranges::count_if(library->catalogue.functions(), isEndo)));
+    CHECK(std::ranges::count_if(library->catalogue.functions(), isEndo) == count);
 }
 
 TEST_CASE("Library: what the port relies on")

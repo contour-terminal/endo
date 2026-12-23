@@ -79,9 +79,12 @@ class NameLookup
     ///
     /// | | Name | What counts |
     /// |---|---|---|
-    /// | 1 | `x` in an expression | a value or a case; if there is none anywhere, a type |
+    /// | 1 | `x` in an expression | a value, a case or a type that can be called, in this order |
     /// | 2 | `T` as a type, a case or a module | the same kind |
     /// | 3 | `X.y` | `X` as a value, a module or a type, in this order |
+    ///
+    /// In 1, a type that cannot be called, such as a record, does not hide a function. But it hides the types
+    /// of its name further out, and is what the result is about if nothing else is found.
     ///
     /// In 3, `y` is a field of the value, or it is looked for in the module and the type of the first place
     /// that defines `X`, and nowhere else. The only exception: if that place has no `y` at all, a built-in

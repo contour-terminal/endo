@@ -175,6 +175,47 @@ TEST_CASE("Inference: errors in a module are not reported again")
     CHECK_THAT(typeErrorsIn(source, importsOf(source)), Equals(""));
 }
 
+TEST_CASE("Inference: a mistake in the type of a module is not reported again")
+{
+    /// A declaration with a mistake, and a use that would be right without it.
+    struct WrongType
+    {
+        std::string_view declaration;
+        std::string_view use;
+    };
+
+    constexpr auto Match = std::string_view { "let f (x: A.U): i64 =\n    match x with\n    | A.One y -> 1\n"
+                                              "    | _ -> 2" };
+    constexpr auto MatchTwo = std::string_view { "let f (x: A.U): i64 =\n    match x with\n"
+                                                 "    | A.One (y, z) -> 1\n    | _ -> 2" };
+    auto const sample = GENERATE_COPY(values<WrongType>({
+        { "type U =\n    | One of Missing\n    | Two", Match },
+        { "type U =\n    | One of Missing\n    | Two", "let f () = A.One 1" },
+        { "type U =\n    | One of Missing\n    | Two", "let f (x: A.U) (y: A.U) = x == y" },
+        { "type U =\n    | One of (i64, Missing)\n    | Two", MatchTwo },
+        { "type U =\n    | One of (i64, Missing)\n    | Two", "let f () = A.One (1, 2)" },
+        { "type U =\n    | One of list<i64, i64>\n    | Two", Match },
+        { "type U =\n    | One of 'b\n    | Two", Match },
+        { "type U =\n    | One of 'b\n    | Two", "let f () = A.One 1" },
+        { "type U =\n    | One of i64\n    | One\n    | Two", Match },
+        { "type U<'a> =\n    | One of 'a\n    | Two\ntype U =\n    | Six",
+          "let f (x: A.U<i64>): i64 =\n    match x with\n    | A.One y -> y\n    | _ -> 2" },
+        { "type V = V where true\ntype U =\n    | One of V\n    | Two", Match },
+        { "type U = { one: Missing; two: i64 }", "let f (x: A.U) = x.one" },
+        { "type U = { one: Missing; two: i64 }", "let f (x: A.U) = { x with one = 1 }" },
+        { "type U = { one: Missing; two: i64 }", "let f () = { one = 1; two = 2 }" },
+        { "type U = { one: i64; one: str }", "let f () = { one = 1 }" },
+        { "type U = Missing where true", "let f () = A.U 1" },
+        { "type U = Missing where true", "let f () = A.tryU 1" },
+        { "type U = U where true", "let f () = A.U 1" },
+        { "type U = U where true", "let f () = A.tryU 1" },
+        { "type U = U where true", "let f (x: A.U) = x" },
+    }));
+    CAPTURE(sample.declaration, sample.use);
+    auto const imported = exportsOf({ { .name = "A", .source = sample.declaration } });
+    CHECK_THAT(typeErrorsIn(std::format("import A\n{}", sample.use), imported), Equals(""));
+}
+
 TEST_CASE("Inference: a module that is imported under two names is one module")
 {
     auto const& geo = modules().at("Geo");
