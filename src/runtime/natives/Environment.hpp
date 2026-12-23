@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-#include <commands/Programs.hpp>
+#include <platform/ProgramSearch.hpp>
 #include <runtime/natives/System.hpp>
 
 namespace endo::runtime::natives
@@ -56,7 +56,7 @@ class Environment
 
   private:
     /// How programs are found.
-    [[nodiscard]] commands::ProgramRules rules() const;
+    [[nodiscard]] platform::ProgramRules rules() const;
 
     core::platform::ProcessEnvironment* _variables; ///< Never null.
     core::platform::FileSystem const* _files;       ///< Never null.

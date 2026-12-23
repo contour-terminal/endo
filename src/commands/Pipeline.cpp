@@ -158,10 +158,9 @@ namespace
             auto const directory = currentDirectory(services.workingDirectory);
             if (!directory)
                 return std::unexpected(CommandError { .code = 1, .message = directory.error() });
-            auto files =
-                expand(argument.text, services.files, *directory, services.programRules.pathStyle, [&] {
-                    return services.takeInterrupt() != Interrupt::None;
-                });
+            auto files = expand(argument.text, services.files, *directory, services.patternStyle, [&] {
+                return services.takeInterrupt() != Interrupt::None;
+            });
             if (!files)
                 return std::unexpected(std::move(files.error()));
             std::ranges::move(*files, std::back_inserter(result));
@@ -218,19 +217,20 @@ namespace
         }
 
         auto rules = services.programRules;
-        rules.scripts = ScriptRule::RunByEndo;
-        auto file = findProgram(stage.name, environment, services.files, rules);
-        if (!file)
+        rules.scripts = platform::ScriptRule::RunByEndo;
+        auto found = platform::locatePrograms(
+            stage.name, environment, services.files, rules, platform::SearchExtent::First);
+        if (found.empty())
         {
             auto const path = toSystemPath(stage.name);
-            if (!path || !isProgramPath(stage.name, rules.pathStyle) || !services.files.exists(*path))
+            if (!path || !platform::isProgramPath(stage.name, rules) || !services.files.exists(*path))
                 return notFound();
             return std::unexpected(CommandError {
                 .code = NotStarted,
                 .message = std::format("cannot start '{}': it is not a program", stage.name) });
         }
-        prepared.program = *std::move(file);
-        if (auto const text = core::pathToUtf8(prepared.program); isEndoScript(text))
+        prepared.program = std::move(found.front());
+        if (auto const text = core::pathToUtf8(prepared.program); platform::isEndoScript(text))
         {
             prepared.arguments.insert(prepared.arguments.begin(), text);
             prepared.program = services.endoProgram;

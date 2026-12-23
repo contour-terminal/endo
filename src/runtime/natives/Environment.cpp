@@ -57,12 +57,15 @@ std::optional<std::string> Environment::which(std::string_view name) const
 
 std::optional<std::filesystem::path> Environment::findProgram(std::string_view name) const
 {
-    return commands::findProgram(name, *_variables, *_files, rules());
+    auto found = platform::locatePrograms(name, *_variables, *_files, rules(), platform::SearchExtent::First);
+    if (found.empty())
+        return std::nullopt;
+    return std::move(found.front());
 }
 
 bool Environment::isPath(std::string_view name) const
 {
-    return commands::isProgramPath(name, rules().pathStyle);
+    return platform::isProgramPath(name, rules());
 }
 
 std::string Environment::temporaryDirectory() const
@@ -78,11 +81,12 @@ std::string Environment::temporaryDirectory() const
     return "/tmp";
 }
 
-commands::ProgramRules Environment::rules() const
+platform::ProgramRules Environment::rules() const
 {
-    return { .pathStyle = _conventions.pathStyle == PathStyle::Windows ? commands::PathStyle::Windows
-                                                                       : commands::PathStyle::Posix,
-             .endings = _conventions.programEndings };
+    auto result = _conventions.pathStyle == PathStyle::Windows ? platform::windowsProgramRules()
+                                                               : platform::ProgramRules {};
+    result.endings = _conventions.programEndings;
+    return result;
 }
 
 } // namespace endo::runtime::natives

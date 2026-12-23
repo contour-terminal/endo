@@ -37,8 +37,6 @@ add_library(endo-commands STATIC
     PipeSupport.hpp
     Pipeline.cpp
     Pipeline.hpp
-    Programs.cpp
-    Programs.hpp
     Rendering.cpp
     Rendering.hpp
     StopCheck.hpp

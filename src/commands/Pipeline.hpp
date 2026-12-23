@@ -24,10 +24,11 @@
 
 #include <commands/CommandError.hpp>
 #include <commands/Context.hpp>
+#include <commands/Patterns.hpp>
 #include <commands/PipeSupport.hpp>
-#include <commands/Programs.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
+#include <platform/ProgramSearch.hpp>
 #include <platform/SystemInformation.hpp>
 
 namespace endo::commands
@@ -125,12 +126,13 @@ struct Services
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
     /// Makes what copies to the clipboard. Each command gets its own, since it cannot be shared.
     std::function<core::tui::ClipboardWriter()> makeClipboard;
+    PathStyle patternStyle = NativePathStyle; ///< How patterns are written.
     TerminalProperties terminal = {};  ///< The terminal. Its functions are never called at the same time.
     std::filesystem::path endoProgram; ///< Runs `.endo` files.
     StandardHandles standard;          ///< The streams of endo.
-    ProgramRules programRules = nativeProgramRules();       ///< How programs are found.
-    ClosedPipeRule closedPipeRule = nativeClosedPipeRule(); ///< When a stage has not failed.
-    std::size_t captureLimit = 0x7FFF'FFFF;                 ///< The most bytes to capture.
+    platform::ProgramRules programRules = platform::nativeProgramRules(); ///< How programs are found.
+    ClosedPipeRule closedPipeRule = nativeClosedPipeRule();               ///< When a stage has not failed.
+    std::size_t captureLimit = 0x7FFF'FFFF;                               ///< The most bytes to capture.
 
     /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
     /// cleanup. Must not be empty.
@@ -140,11 +142,15 @@ struct Services
 /// Ctrl-C was pressed again during cleanup.
 struct Abandoned
 {
+    /// All are equal.
+    [[nodiscard]] bool operator==(Abandoned const&) const = default;
 };
 
 /// More was captured than a text can hold, or than the memory allows. All stages were ended.
 struct TooLarge
 {
+    /// All are equal.
+    [[nodiscard]] bool operator==(TooLarge const&) const = default;
 };
 
 /// How a pipeline ended: with the captured output, which is empty for OutputMode::Print, or otherwise.

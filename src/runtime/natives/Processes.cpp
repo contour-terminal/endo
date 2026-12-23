@@ -5,7 +5,7 @@
 #include <format>
 #include <utility>
 
-#include <commands/Programs.hpp>
+#include <commands/CommandError.hpp>
 #include <runtime/natives/Processes.hpp>
 #include <runtime/natives/SystemText.hpp>
 
