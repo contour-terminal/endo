@@ -37,7 +37,10 @@ Endo has no users beyond people the owner knows, so breaking changes are accepta
 - Proving anything about external commands. Their output is untrusted input.
 - Types computed by programs (`match k with | Number -> i64 | Text -> str` as a type). The design
   leaves room for them; see Dependent types.
-- A separate proof language, borrow checking or separation logic.
+- A separate proof language or separation logic.
+- Not in stages 1 to 4, since a design of its own follows (decided by the owner on 2026-12-24): Endo as a systems
+  language too. That means borrow checking, threads without deadlocks and floats that are never not-a-number, beside
+  the collected values of today; and limits for effects, such as `fs.write "~/.cache/x"`, and for imports.
 - The Isoline port. It is a parallel project with its own design; see Stages.
 
 ## Anti-goals
@@ -74,7 +77,7 @@ Rust-like, dependently typed language whose programs are proven down to machine 
 | IO is off unless declared | `uses` |
 | Values that must be consumed | Unused `result`s and unclosed resources are errors |
 
-Not taken: the proof assistant, linear types and borrow checking in general, machine-code proofs,
+Not taken: the proof assistant, linear types and borrow checking in general (see Non-goals), machine-code proofs,
 and its rule that a build without proofs has no guarantees. Endo keeps runtime checks wherever a
 proof has not been done.
 
@@ -134,12 +137,15 @@ count as prompt input.
 
 | Kind | Which | Rules |
 |---|---|---|
-| Module | PascalCase file name | Can be imported, not run. Exports everything not `private`. Top-level code must be pure and must end. |
+| Module | PascalCase file name | Can be imported, not run. Exports everything not `private`. Top-level code must be pure and must end; it may define a `let mut` or a `ref`. |
 | Session file | `init.endo`, `.local-env.endo`, completers | Runs at a set moment. Definitions in the first two reach the prompt. |
 | Script | any other file | Can be run, not imported. No exports. |
 
 - Session files and scripts have a `uses` line for their top-level code; a module has none, so
-  importing it can never do anything.
+  importing it can never do anything. A module's `let r = ref …` with a pure value is allowed like a top-level
+  `let mut`: it runs once. Using it later has the effect `state`.
+- A missing or incomplete `uses` line is an error that shows the whole line. When the prompt loads `init.endo` or a
+  sourced file, it is a warning and the file runs, because a shell has to start. **(call)**
 - In the completers folder, a PascalCase file is a module and every other file a completer. The command
   name comes from `Completion.register`, not from the file name.
 - `source file` is prompt-only and lets the file's definitions reach the prompt. Files use `import`
@@ -444,7 +450,11 @@ let loadConfig (path: str): result<Config, Error>
   function. The effects of the function passed in are added at the call, without extra syntax; `map`
   works this way. In return, `f` may only be called, or passed on in the same way, also from a lambda
   that is itself only passed on. To store, return or keep `f`, its type must state its effects:
-  `(f: unit -> unit uses net)`, or `uses none`. So the signature always shows which case applies.
+  `(f: unit -> unit uses net)`, or `uses none`. So the signature always shows which case applies. This is an error only
+  where a type is written: in exported functions, fields and annotations. Private functions and those of scripts and
+  session files may return or store `f`, and the effects are inferred. The body of a `lazy` or `seq` may call `f` in no
+  file unless its type states its effects, since the type of a `lazy` or `seq` has no place for them.
+- An exported value that holds functions with effects states them in its type.
 - Everywhere except parameters, a function type without `uses` means pure. **(call)**
 - **Variadic functions:** calling a known function `let f a ...rest` with its fixed arguments only passes an
   empty list; with fewer it is a partial application. If `...rest` is the only parameter, `f ()` passes the empty
@@ -520,7 +530,7 @@ These rules close ways to change data, or to loop, behind the checker's back. **
 - Two `ref`s may be the same cell. Writing to one therefore forgets what is known about every `ref`
   that could have the same type, including those of generic type, except the value just written.
 - A function that returns a new `ref`, or anything containing one, is not pure: it has the effect
-  `state`. Two equal calls give two different cells.
+  `state`. Two equal calls give two different cells. The top-level code of a module runs once, so it may make one.
 - After any call with the effect `state`, nothing is known about any `ref` or top-level `let mut`.
 - A `ref` or top-level `let mut` cannot hold a function, or a type containing one. Otherwise a
   function could call itself through it without counting as recursive.
@@ -707,14 +717,17 @@ Separate projects, each with its own plan.
       over plain types, so 1.1 infers with plain types only.
    2. Effects, commands and pipelines, and the built-in catalogue. Also the rule that recursion ends: every
       recursive function and every `while` loop has a measure, found or written, or `uses diverge`. A measure that
-      only a proof can confirm is checked at run time until stage 3 is done.
+      only a proof can confirm is accepted without a check until plan 1.3, which adds the check at run time;
+      `endo check` names each one with its place. So until then such a program may run forever without `uses diverge`. A
+      written `decreases` that names nothing which the call or the loop changes is an error.
    3. Contracts, dependent types, lemmas and proof marks; the formatter; new documentation. Not needed for the
-      switch. Until then a file with such clauses is an error, `not supported yet`, never silently accepted.
+      switch. Until then a file with such clauses is an error, `not supported yet`, never silently accepted. `decreases`
+      belongs to plan 1.2.
 2. **Isoline port (parallel session, own design).** Generates code from the typed tree, implements the
    catalogue, and emits a runtime check for each unproven place.
 3. **Verification.** The verifier, the solver interface and Z3. It needs only stage 1, and comes after the
    switch (decided by the owner on 2026-12-23, so that both projects reach the main branch sooner).
-4. **The switch.** Needs stages 1.1, 1.2 and 2. Places that need a proof are checked at run time. A front end that turns prompt input into the typed
+4. **The switch.** Needs stages 1.1 and 2, and the commands of 1.2. The checks of effects and endings may follow it. Places that need a proof are checked at run time, except for measures, see 1.2. A front end that turns prompt input into the typed
    tree; the converter; conversion of tests, completers and examples; LSP support. Then the old
    pipeline goes away. This belongs to this project, not to the port.
 
