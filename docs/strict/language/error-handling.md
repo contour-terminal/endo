@@ -15,7 +15,8 @@ A function that can fail says so in its type, and its caller has to do something
 [Options and results](type-system.md#options-and-results) shows both types with a first example.
 
 A `result` that nobody looks at is an error of `endo check`. There are four ways to look at one: `match`, `?`, `?|`
-and `try`. `ignore (f x)` drops one on purpose.
+and `try`. `ignore (f x)` drops one on purpose. A few ways to lose one are
+[not noticed](variables-and-bindings.md#values-that-are-not-needed).
 
 ## Passing an Error On
 

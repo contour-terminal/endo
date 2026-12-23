@@ -346,7 +346,74 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "'r' holds a result",
       .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((_, n) as p) = pair 1",
       .kind = FileKind::Module },
-    // To take apart what has a name, or a part of it, loses nothing.
+    // To take apart what has a name, or a part of it, loses nothing if something else looks at the rest.
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet pair = (1, f 0)\nlet (a, _) = pair\nprintln a",
+      .message = "2:5 'pair' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet pair = (1, f 0)\nlet (a, _) = pair\nprintln "
+               "a\nignore pair" },
+    { .wrong = "type J = { id: i64; outcome: result<i64, str> }\nlet job = { id = 1; outcome = Ok 0 }\nlet "
+               "{ id; _ } = job\nprintln id",
+      .message = "2:5 'job' holds a result that is never looked at",
+      .right = "type J = { id: i64; outcome: result<i64, str> }\nlet job = { id = 1; outcome = Ok 0 }\nlet "
+               "{ id; _ } = job\nprintln (id, job.outcome)" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, f 2)\n    let (a, _) "
+               "= p\n    let (b, _) = p\n    (a, b)",
+      .message = "3:9 'p' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, f 2)\n    let (a, _) "
+               "= p\n    let (_, b) = p\n    (a, b)" },
+    // A part can be taken apart too.
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = ((f 1, 2), 3)\n    let (q, "
+               "_) = p\n    let (_, n) = q\n    n",
+      .message = "3:9 'p' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = ((f 1, 2), 3)\n    let (q, "
+               "_) = p\n    let (r, _) = q\n    r" },
+    // The arms of a `match` lose what none of them looks at.
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (match (1, f 0) with | (a, _) -> a)",
+      .message = "2:36 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (match (1, f 0) with | (0, _) -> 0 | (a, Ok "
+               "b) -> a + b | _ -> 1)" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | _ -> 2)",
+      .message = "2:27 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | Ok _ -> 1 | _ -> 2)" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | r -> 2)",
+      .message = "2:27 'r' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (match f 8 with | r when r.isOk -> 1 | _ -> "
+               "2)" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (_, "
+          "0) | (_, 1) -> 1\n    | _ -> 2",
+      .message = "4:8 this result is not used",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, f x) with\n    | _ "
+          "when x > 5 -> 0\n    | (_, Ok n) -> n\n    | (Ok n, _) -> n\n    | _ -> 2" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, 2)\n    match p with\n  "
+          "  | (_, n) -> n",
+      .message = "3:9 'p' holds a result that is never looked at",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let p = (f 1, 2)\n    match p with\n  "
+          "  | (Ok m, n) -> m + n\n    | (_, n) -> n" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g () =\n    let r = f 1\n    match r with | _ -> 1",
+      .message = "3:9 'r' holds a result that is never looked at",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nlet g (r: result<i64, str>) =\n    match map f [1] "
+               "with\n    | first :: _ -> first\n    | _ -> r" },
+    { .wrong =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (r, "
+          "0) | (r, 1) -> 1\n    | _ -> 2",
+      .message = "4:8 'r' holds a result that is never looked at",
+      .right =
+          "let f (n: i64): result<i64, str> = Ok n\nlet g (x: i64) =\n    match (f 1, x) with\n    | (r, "
+          "0) | (r, 1) -> r\n    | _ -> Ok 2" },
+    // To read a part of what is built in the same place
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln (f 7, 1).1",
+      .message = "2:10 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln (f 7, 1).0" },
+    { .wrong = "let f (n: i64): result<i64, str> = Ok n\nprintln ({ id = 1; outcome = f 7 }).id\ntype J = { "
+               "id: i64; outcome: result<i64, str> }",
+      .message = "2:30 this result is not used",
+      .right = "let f (n: i64): result<i64, str> = Ok n\nprintln ({ id = 1; outcome = f 7 }).outcome\ntype J "
+               "= { id: i64; outcome: result<i64, str> }" },
     { .wrong = "type S = { count: i64; last: result<i64, str> }\ntype O = { inner: S; n: i64 }\nlet mk (x: "
                "i64): S = { count = x; last = Ok x }\nlet f (s: S) =\n    let { count; _ } = mk 1\n    count",
       .message = "5:9 '_' drops the field 'last'",
@@ -400,7 +467,12 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "module M =\n    let P with\n        get (): (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) "
                "= M.P\nprintln n",
       .message = "4:6 this result is not used",
-      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln n" },
+      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln (n, "
+               "fst M.p)" },
+    { .wrong = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln n",
+      .message = "2:9 'p' holds a result that is never looked at",
+      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nlet r = "
+               "M.p.0\nprintln (n, r)" },
     // A type that is made of ever larger ones
     { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<FileHandle>) =\n    "
                "let u = t\n    1",
@@ -774,6 +846,14 @@ TEST_CASE("Rules: a value and a property of another module are taken apart")
     CHECK(checked("import Lib\nopen Lib\nlet (_, n) = pair\nprintln n", FileKind::Script, imported).empty());
     CHECK(checked("import Lib\nlet (_, n) = Lib.Next\nprintln n", FileKind::Script, imported)
               .contains("2:6 this result is not used"));
+}
+
+TEST_CASE("Rules: a 'match' whose arms cannot be read loses nothing")
+{
+    auto const found =
+        checked("let f (n: i64): result<i64, str> = Ok n\nlet r = f 1\nmatch r with\nmatch f 2 with\n");
+    CHECK(!found.empty());
+    CHECK(!found.contains("result"));
 }
 
 TEST_CASE("Rules: an error of inference causes no others")
