@@ -264,6 +264,14 @@ namespace
         return {};
     }
 
+    /// The error if the system has no more threads.
+    CommandError noThread(std::system_error const& error)
+    {
+        return CommandError { .code = NotStarted,
+                              .message = toValidUtf8(
+                                  std::format("cannot start the commands: {}", error.code().message())) };
+    }
+
     /// Opens the file of a redirect.
     std::expected<SharedStream, CommandError> openTarget(Redirect const& redirect,
                                                          platform::ProcessManager& processes)
@@ -291,30 +299,115 @@ namespace
         return own(*file);
     }
 
-    /// Applies the redirects of a stage, in their order.
-    std::expected<void, CommandError> applyRedirects(std::span<Redirect const> redirects,
-                                                     Streams& streams,
+    /// The files of all redirects by their stages, in the order of the redirects. Null for ErrorsToOutput.
+    using Targets = std::vector<std::vector<SharedStream>>;
+
+    /// Opens the files of all redirects, in their order.
+    /// @param redirects Those of each stage.
+    std::expected<Targets, CommandError> openTargets(std::span<std::vector<Redirect> const> redirects,
                                                      platform::ProcessManager& processes)
     {
-        for (auto const& redirect: redirects)
+        auto result = Targets {};
+        for (auto const& ofStage: redirects)
         {
-            if (redirect.kind == RedirectKind::ErrorsToOutput)
+            auto& targets = result.emplace_back();
+            for (auto const& redirect: ofStage)
             {
-                streams.errors = streams.output;
-                continue;
-            }
-            auto file = openTarget(redirect, processes);
-            if (!file)
-                return std::unexpected(std::move(file.error()));
-            switch (redirect.kind)
-            {
-                case RedirectKind::Input: streams.input = *std::move(file); break;
-                case RedirectKind::Output:
-                case RedirectKind::AppendOutput: streams.output = *std::move(file); break;
-                default: streams.errors = *std::move(file); break;
+                if (redirect.kind == RedirectKind::ErrorsToOutput)
+                {
+                    targets.emplace_back();
+                    continue;
+                }
+                auto file = openTarget(redirect, processes);
+                if (!file)
+                    return std::unexpected(std::move(file.error()));
+                targets.push_back(*std::move(file));
             }
         }
-        return {};
+        return result;
+    }
+
+    /// What a thread that opens files leaves behind.
+    struct Opening
+    {
+        std::mutex mutex;                                           ///< Guards the result.
+        std::condition_variable hasEnded;                           ///< The result is there.
+        std::optional<std::expected<Targets, CommandError>> result; ///< The files, or why there are none.
+    };
+
+    /// Does openTargets() in a thread of its own, since opening a named pipe waits for somebody at its other
+    /// end. If Ctrl-C ends that wait, the thread stays behind, and closes what it still opens.
+    std::expected<Targets, Refusal> openTargetsUnlessStopped(Pipeline const& pipeline, Services& services)
+    {
+        auto redirects = std::vector<std::vector<Redirect>> {};
+        for (auto const& stage: pipeline.stages)
+            redirects.push_back(stage.redirects);
+        if (std::ranges::all_of(redirects, [](auto const& ofStage) { return ofStage.empty(); }))
+            return Targets(redirects.size());
+
+        auto const opening = std::make_shared<Opening>();
+        auto thread = std::thread {};
+        try
+        {
+            thread =
+                services.startThread([opening, own = std::move(redirects), processes = &services.processes] {
+                    auto targets = openTargets(own, *processes);
+                    {
+                        auto const lock = std::scoped_lock { opening->mutex };
+                        opening->result = std::move(targets);
+                    }
+                    opening->hasEnded.notify_all();
+                });
+        }
+        catch (std::system_error const& error)
+        {
+            return std::unexpected(noThread(error));
+        }
+
+        auto const refusalOf = [](Interrupt press) {
+            return press == Interrupt::Abandon ? Refusal { Abandoned {} } : Refusal { Stopped {} };
+        };
+        auto lock = std::unique_lock { opening->mutex };
+        while (
+            !opening->hasEnded.wait_for(lock, InterruptInterval, [&] { return opening->result.has_value(); }))
+        {
+            lock.unlock();
+            auto const press = services.takeInterrupt();
+            lock.lock();
+            if (press == Interrupt::None)
+                continue;
+            thread.detach();
+            return std::unexpected(refusalOf(press));
+        }
+        lock.unlock();
+        thread.join();
+        auto& result = *opening->result;
+        if (result)
+            return *std::move(result);
+        // Ctrl-C can also make the system give up the wait.
+        if (auto const press = services.takeInterrupt(); press != Interrupt::None)
+            return std::unexpected(refusalOf(press));
+        return std::unexpected(std::move(result.error()));
+    }
+
+    /// Applies the redirects of a stage, in their order.
+    void applyRedirects(std::span<Redirect const> redirects,
+                        std::span<SharedStream> targets,
+                        Streams& streams)
+    {
+        for (auto const index: std::views::iota(std::size_t { 0 }, redirects.size()))
+        {
+            auto& target = targets[index];
+            switch (redirects[index].kind)
+            {
+                case RedirectKind::Input: streams.input = std::move(target); break;
+                case RedirectKind::Output:
+                case RedirectKind::AppendOutput: streams.output = std::move(target); break;
+                case RedirectKind::Errors:
+                case RedirectKind::AppendErrors: streams.errors = std::move(target); break;
+                case RedirectKind::ErrorsToOutput: streams.errors = streams.output; break;
+            }
+        }
     }
 
     /// Everything that is ready to start.
@@ -384,14 +477,14 @@ namespace
 
         if (auto connected = connectStages(pipeline, services, plan); !connected)
             return std::unexpected(std::move(connected.error()));
+        auto targets = openTargetsUnlessStopped(pipeline, services);
+        if (!targets)
+            return std::unexpected(std::move(targets.error()));
         for (auto const index: std::views::iota(std::size_t { 0 }, plan.stages.size()))
         {
             auto& stage = plan.stages[index];
             auto const [input, output, errors] = stage.streams;
-            if (auto applied =
-                    applyRedirects(pipeline.stages[index].redirects, stage.streams, services.processes);
-                !applied)
-                return std::unexpected(std::move(applied.error()));
+            applyRedirects(pipeline.stages[index].redirects, (*targets)[index], stage.streams);
             auto const isLast = index + 1 == plan.stages.size();
             auto const isRead = !isLast || pipeline.mode == OutputMode::Print;
             stage.isInputConnected = index > 0 && stage.streams.input == input;
@@ -693,10 +786,7 @@ namespace
         catch (std::system_error const& error)
         {
             _plan = {};
-            return std::unexpected(CommandError {
-                .code = NotStarted,
-                .message =
-                    toValidUtf8(std::format("cannot start the commands: {}", error.code().message())) });
+            return std::unexpected(noThread(error));
         }
         for (auto const index: std::views::iota(std::size_t { 0 }, _plan.stages.size()))
             startStage(index);

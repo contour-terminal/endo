@@ -491,14 +491,16 @@ TEST_CASE("commands.Pipeline.cannotWrite")
 
 TEST_CASE("commands.Pipeline.errorsThatNobodyReads")
 {
-    // The command writes its message once the next stage has ended.
+    // The command writes its message once the next stage has ended, which follows its last output.
     auto fixture = Fixture {};
-    fixture.beforeCommand = [] {
+    fixture.beforeCommand = [&] {
+        while (!fixture.read("last").contains('\n'))
+            std::this_thread::sleep_for(std::chrono::milliseconds { 10 });
         std::this_thread::sleep_for(std::chrono::milliseconds { 500 });
     };
     CHECK(fixture.run(
               { command("cat", { fixture.path("missing") }, { { .kind = RedirectKind::ErrorsToOutput } }),
-                program({ "exit", "0" }) })
+                program({ "x" }, { { .target = fixture.path("last") } }) })
           == "ok: ");
 }
 
@@ -517,6 +519,19 @@ TEST_CASE("commands.Pipeline.namedPipeThatNobodyReads")
     };
     CHECK(fixture.run({ command("echo", { "x" }, { { .target = path } }) })
           == "1: 'echo' could not write its output");
+}
+
+TEST_CASE("commands.Pipeline.interrupt.namedPipeThatNobodyOpens")
+{
+    // The pipeline waits for a reader before anything starts.
+    auto fixture = Fixture {};
+    auto const path = fixture.path("fifo");
+    REQUIRE(mkfifo(path.c_str(), 0600) == 0);
+    fixture.takeInterrupt = pressAt(2);
+    CHECK(fixture.run({ command("tee", { fixture.path("ran") }, { { .target = path } }) }) == "stopped");
+    CHECK(fixture.read("ran") == "(no file)");
+    // Lets the thread that still waits come to its end.
+    close(open(path.c_str(), O_RDONLY | O_NONBLOCK));
 }
 
 #endif
