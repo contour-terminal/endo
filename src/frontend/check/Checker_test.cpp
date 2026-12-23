@@ -374,6 +374,11 @@ TEST_CASE("Checker: a file that is no UTF-8")
     REQUIRE(results.front().diagnostics.size() == 1);
     CHECK(summaryOf(results) == "/Lib.endo\n  2: this is not valid UTF-8\n");
     CHECK(results.front().diagnostics.front().hint == "save the file as UTF-8");
+
+    // Nothing is listed from such a text, whatever it looks like.
+    auto const withClause = resultOf("let f (n: i64): i64\n    requires n > 0\n  = n\n" + bytes);
+    CHECK(withClause.notChecked.empty());
+    CHECK(withClause.manualResources.empty());
 }
 
 TEST_CASE("Checker: what is not UTF-8 has a place in characters")

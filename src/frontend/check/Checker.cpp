@@ -216,6 +216,9 @@ TypedFile Checker::runSteps(syntax::File file,
 
 void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const
 {
+    // What such a file seems to contain is not worth listing either, see runSteps().
+    if (findWrongByte(result.source))
+        return;
     result.notChecked = findNotChecked(file.resolved.file, file.resolved.kind);
     result.manualResources = findManualResources(file.resolved.file);
     if (!result.isCorrect())
