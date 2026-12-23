@@ -39,7 +39,7 @@ enum class Column : uint8_t
 
 struct NumberType
 {
-    Primitive primitive;
+    Primitive primitive {};
     std::string_view name;
     Column column;
 };
@@ -73,23 +73,34 @@ TEST_CASE("Tables.marks_by_node_and_number_type")
     using enum MarkKind;
     auto const rows = std::to_array<MarkRow>({
         // name, node, { signed, unsigned, float, bigint }
-        { "add", ArithExpr { ArithOp::Add }, { { { Overflow }, { Overflow }, {}, {} } } },
-        { "sub", ArithExpr { ArithOp::Sub }, { { { Overflow }, { Overflow }, {}, {} } } },
-        { "mul", ArithExpr { ArithOp::Mul }, { { { Overflow }, { Overflow }, {}, {} } } },
-        { "div",
-          ArithExpr { ArithOp::Div },
-          { { { Overflow, DivisionByZero }, { DivisionByZero }, {}, { DivisionByZero } } } },
-        { "mod",
-          ArithExpr { ArithOp::Mod },
-          { { { DivisionByZero }, { DivisionByZero }, {}, { DivisionByZero } } } },
-        { "pow",
-          ArithExpr { ArithOp::Pow },
-          { { { Overflow, NegativeExponent }, { Overflow, NegativeExponent }, {}, { NegativeExponent } } } },
-        { "negate", NegateExpr {}, { { { Overflow }, { Overflow }, {}, {} } } },
-        { "index", IndexExpr {}, { { { Index }, { Index }, { Index }, { Index } } } },
-        { "unreachable",
-          UnreachableExpr {},
-          { { { Unreachable }, { Unreachable }, { Unreachable }, { Unreachable } } } },
+        { .name = "add",
+          .kind = ArithExpr { ArithOp::Add },
+          .marks = { { { Overflow }, { Overflow }, {}, {} } } },
+        { .name = "sub",
+          .kind = ArithExpr { ArithOp::Sub },
+          .marks = { { { Overflow }, { Overflow }, {}, {} } } },
+        { .name = "mul",
+          .kind = ArithExpr { ArithOp::Mul },
+          .marks = { { { Overflow }, { Overflow }, {}, {} } } },
+        { .name = "div",
+          .kind = ArithExpr { ArithOp::Div },
+          .marks = { { { Overflow, DivisionByZero }, { DivisionByZero }, {}, { DivisionByZero } } } },
+        { .name = "mod",
+          .kind = ArithExpr { ArithOp::Mod },
+          .marks = { { { DivisionByZero }, { DivisionByZero }, {}, { DivisionByZero } } } },
+        { .name = "pow",
+          .kind = ArithExpr { ArithOp::Pow },
+          .marks = { { { Overflow, NegativeExponent },
+                       { Overflow, NegativeExponent },
+                       {},
+                       { NegativeExponent } } } },
+        { .name = "negate", .kind = NegateExpr {}, .marks = { { { Overflow }, { Overflow }, {}, {} } } },
+        { .name = "index",
+          .kind = IndexExpr {},
+          .marks = { { { Index }, { Index }, { Index }, { Index } } } },
+        { .name = "unreachable",
+          .kind = UnreachableExpr {},
+          .marks = { { { Unreachable }, { Unreachable }, { Unreachable }, { Unreachable } } } },
     });
 
     auto t = TestTree {};
@@ -149,7 +160,7 @@ TEST_CASE("Tables.ranges_of_integer_literals")
 {
     struct Range
     {
-        Primitive type;
+        Primitive type {};
         std::string_view name;
         std::string_view below;
         std::string_view lowest;
@@ -158,19 +169,54 @@ TEST_CASE("Tables.ranges_of_integer_literals")
     };
 
     constexpr auto Ranges = std::to_array<Range>({
-        { Primitive::I8, "i8", "-129", "-128", "127", "128" },
-        { Primitive::I16, "i16", "-32769", "-32768", "32767", "32768" },
-        { Primitive::I32, "i32", "-2147483649", "-2147483648", "2147483647", "2147483648" },
-        { Primitive::I64,
-          "i64",
-          "-9223372036854775809",
-          "-9223372036854775808",
-          "9223372036854775807",
-          "9223372036854775808" },
-        { Primitive::U8, "u8", "-1", "0", "255", "256" },
-        { Primitive::U16, "u16", "-1", "0", "65535", "65536" },
-        { Primitive::U32, "u32", "-1", "0", "4294967295", "4294967296" },
-        { Primitive::U64, "u64", "-1", "0", "18446744073709551615", "18446744073709551616" },
+        { .type = Primitive::I8,
+          .name = "i8",
+          .below = "-129",
+          .lowest = "-128",
+          .highest = "127",
+          .above = "128" },
+        { .type = Primitive::I16,
+          .name = "i16",
+          .below = "-32769",
+          .lowest = "-32768",
+          .highest = "32767",
+          .above = "32768" },
+        { .type = Primitive::I32,
+          .name = "i32",
+          .below = "-2147483649",
+          .lowest = "-2147483648",
+          .highest = "2147483647",
+          .above = "2147483648" },
+        { .type = Primitive::I64,
+          .name = "i64",
+          .below = "-9223372036854775809",
+          .lowest = "-9223372036854775808",
+          .highest = "9223372036854775807",
+          .above = "9223372036854775808" },
+        { .type = Primitive::U8,
+          .name = "u8",
+          .below = "-1",
+          .lowest = "0",
+          .highest = "255",
+          .above = "256" },
+        { .type = Primitive::U16,
+          .name = "u16",
+          .below = "-1",
+          .lowest = "0",
+          .highest = "65535",
+          .above = "65536" },
+        { .type = Primitive::U32,
+          .name = "u32",
+          .below = "-1",
+          .lowest = "0",
+          .highest = "4294967295",
+          .above = "4294967296" },
+        { .type = Primitive::U64,
+          .name = "u64",
+          .below = "-1",
+          .lowest = "0",
+          .highest = "18446744073709551615",
+          .above = "18446744073709551616" },
     });
 
     for (auto const& range: Ranges)
@@ -211,15 +257,15 @@ TEST_CASE("Tables.restrictions_that_a_type_variable_meets")
     };
     using enum Constraint;
     constexpr auto Pairs = std::to_array<Pair>({
-        { Ordered, Ordered, "" },
-        { Ordered, Comparable, "" },
-        { Ordered, FunctionFree, "" },
-        { Comparable, Ordered, "(var 0) is not ordered" },
-        { Comparable, Comparable, "" },
-        { Comparable, FunctionFree, "" },
-        { FunctionFree, Ordered, "(var 0) is not ordered" },
-        { FunctionFree, Comparable, "(var 0) is not comparable" },
-        { FunctionFree, FunctionFree, "" },
+        { .listed = Ordered, .needed = Ordered, .message = "" },
+        { .listed = Ordered, .needed = Comparable, .message = "" },
+        { .listed = Ordered, .needed = FunctionFree, .message = "" },
+        { .listed = Comparable, .needed = Ordered, .message = "(var 0) is not ordered" },
+        { .listed = Comparable, .needed = Comparable, .message = "" },
+        { .listed = Comparable, .needed = FunctionFree, .message = "" },
+        { .listed = FunctionFree, .needed = Ordered, .message = "(var 0) is not ordered" },
+        { .listed = FunctionFree, .needed = Comparable, .message = "(var 0) is not comparable" },
+        { .listed = FunctionFree, .needed = FunctionFree, .message = "" },
     });
 
     for (auto const& pair: Pairs)

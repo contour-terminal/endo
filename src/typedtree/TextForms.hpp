@@ -450,9 +450,9 @@ inline constexpr auto FormOf<Main> = form(std::tuple {
 template <typename Definition, typename Declared>
 struct NumberedBinding
 {
-    BindingId number;   ///< Its number.
-    uint32_t arity = 0; ///< The number of parameters.
-    Declared binding;   ///< The function or value.
+    BindingId number {}; ///< Its number.
+    uint32_t arity = 0;  ///< The number of parameters.
+    Declared binding;    ///< The function or value.
 };
 
 template <typename Declared>

@@ -29,10 +29,10 @@ namespace endo::typedtree
 /// A place in the source. Lines and columns count from 1, columns in Unicode characters.
 struct SourceRange
 {
-    uint32_t line;      ///< The line of the first character.
-    uint32_t column;    ///< The column of the first character.
-    uint32_t endLine;   ///< The line of the last character.
-    uint32_t endColumn; ///< One past the column of the last character.
+    uint32_t line {};      ///< The line of the first character.
+    uint32_t column {};    ///< The column of the first character.
+    uint32_t endLine {};   ///< The line of the last character.
+    uint32_t endColumn {}; ///< One past the column of the last character.
     auto operator<=>(SourceRange const&) const = default;
 };
 
@@ -100,7 +100,7 @@ enum class MarkState : uint8_t
 /// A place that needs a proof.
 struct Mark
 {
-    MarkKind kind;     ///< What is to be proven.
+    MarkKind kind {};  ///< What is to be proven.
     SourceRange range; ///< The place of the expression that carries the mark.
 };
 
@@ -133,14 +133,14 @@ enum class ClauseKind : uint8_t
 /// Refers to a local.
 struct LocalRef
 {
-    LocalId local; ///< The local.
+    LocalId local {}; ///< The local.
     auto operator<=>(LocalRef const&) const = default;
 };
 
 /// Refers to a top-level function or value of the same file.
 struct TopLevelRef
 {
-    BindingId binding; ///< The binding.
+    BindingId binding {}; ///< The binding.
     auto operator<=>(TopLevelRef const&) const = default;
 };
 
@@ -168,39 +168,39 @@ using ExternalRef = std::variant<ImportRef, BuiltinRef>;
 /// A parameter of a function or lambda.
 struct Param
 {
-    LocalId local;    ///< The local that holds the argument.
+    LocalId local {}; ///< The local that holds the argument.
     std::string name; ///< Its name.
-    TypeId type;      ///< Its type.
+    TypeId type {};   ///< Its type.
 };
 
 /// A local that is closed at the end of a block.
 struct LocalCleanup
 {
-    LocalId local; ///< The local to close.
-    Target close;  ///< The closing function of its type.
+    LocalId local {}; ///< The local to close.
+    Target close;     ///< The closing function of its type.
 };
 
 /// A top-level value that is closed when the program ends.
 struct BindingCleanup
 {
-    BindingId binding; ///< The value to close.
-    Target close;      ///< The closing function of its type.
+    BindingId binding {}; ///< The value to close.
+    Target close;         ///< The closing function of its type.
 };
 
 /// One arm of a `match` or `tryWith`.
 struct Arm
 {
-    PatternId pattern;           ///< What the arm matches.
+    PatternId pattern {};        ///< What the arm matches.
     std::optional<ExprId> guard; ///< A further condition, if there is one.
-    ExprId body;                 ///< The value of the arm.
+    ExprId body {};              ///< The value of the arm.
 };
 
 /// How many children a node can have. The arms of `match` and `tryWith` do not count.
 struct ChildCount
 {
     static constexpr uint32_t Unlimited = std::numeric_limits<uint32_t>::max();
-    uint32_t least; ///< The smallest number.
-    uint32_t most;  ///< The largest number, or Unlimited.
+    uint32_t least {}; ///< The smallest number.
+    uint32_t most {};  ///< The largest number, or Unlimited.
 };
 
 /// Describes one kind of expression or pattern.
@@ -250,7 +250,7 @@ struct IntExpr
 struct FloatExpr
 {
     static constexpr NodeInfo Info { .name = "float", .children = { .least = 0, .most = 0 } };
-    double value; ///< The value; for the type `f32` one that an `f32` holds exactly.
+    double value {}; ///< The value; for the type `f32` one that an `f32` holds exactly.
 };
 
 /// A string literal.
@@ -264,7 +264,7 @@ struct StringExpr
 struct BoolExpr
 {
     static constexpr NodeInfo Info { .name = "bool", .children = { .least = 0, .most = 0 } };
-    bool value; ///< The value.
+    bool value {}; ///< The value.
 };
 
 /// The value `()`.
@@ -277,7 +277,7 @@ struct UnitExpr
 struct LocalExpr
 {
     static constexpr NodeInfo Info { .name = "local", .children = { .least = 0, .most = 0 } };
-    LocalId local; ///< The local.
+    LocalId local {}; ///< The local.
 };
 
 /// The value of a top-level binding.
@@ -349,7 +349,7 @@ struct LambdaExpr
 /// The name of one lambda of a `letRec`.
 struct RecName
 {
-    LocalId local;    ///< The local bound to the lambda.
+    LocalId local {}; ///< The local bound to the lambda.
     std::string name; ///< Its name.
 };
 
@@ -367,7 +367,7 @@ struct LetRecExpr
 struct ArithExpr
 {
     static constexpr NodeInfo Info { .name = "arith", .children = { .least = 2, .most = 2 } };
-    ArithOp op; ///< The operator.
+    ArithOp op {}; ///< The operator.
 };
 
 /// The negated operand.
@@ -380,7 +380,7 @@ struct NegateExpr
 struct CompareExpr
 {
     static constexpr NodeInfo Info { .name = "compare", .children = { .least = 2, .most = 2 } };
-    CompareOp op; ///< The operator.
+    CompareOp op {}; ///< The operator.
 };
 
 /// Logical and. Children: left, right.
@@ -427,7 +427,7 @@ struct BlockExpr
 struct LetExpr
 {
     static constexpr NodeInfo Info { .name = "let", .children = { .least = 1, .most = 1 } };
-    LocalId local;          ///< The local.
+    LocalId local {};       ///< The local.
     std::string name;       ///< Its name.
     bool isMutable = false; ///< Whether it can be assigned to.
 };
@@ -436,7 +436,7 @@ struct LetExpr
 struct InitTopLevelExpr
 {
     static constexpr NodeInfo Info { .name = "initTopLevel", .children = { .least = 1, .most = 1 } };
-    BindingId binding; ///< The top-level value.
+    BindingId binding {}; ///< The top-level value.
 };
 
 /// Assigns the child to something mutable.
@@ -487,7 +487,7 @@ struct WhileExpr
 struct ForListExpr
 {
     static constexpr NodeInfo Info { .name = "forList", .children = { .least = 2, .most = 2 } };
-    LocalId local;    ///< The local that holds the element.
+    LocalId local {}; ///< The local that holds the element.
     std::string name; ///< Its name.
 };
 
@@ -495,7 +495,7 @@ struct ForListExpr
 struct ForRangeExpr
 {
     static constexpr NodeInfo Info { .name = "forRange", .children = { .least = 4, .most = 4 } };
-    LocalId local;    ///< The local that holds the number.
+    LocalId local {}; ///< The local that holds the number.
     std::string name; ///< Its name.
 };
 
@@ -503,7 +503,7 @@ struct ForRangeExpr
 struct ForSeqExpr
 {
     static constexpr NodeInfo Info { .name = "forSeq", .children = { .least = 2, .most = 2 } };
-    LocalId local;    ///< The local that holds the element.
+    LocalId local {}; ///< The local that holds the element.
     std::string name; ///< Its name.
 };
 
@@ -604,8 +604,8 @@ struct YieldAllExpr
 struct TryWithExpr
 {
     static constexpr NodeInfo Info { .name = "tryWith", .children = { .least = 1, .most = 1 } };
-    TryId number;          ///< The number by which `exitWith` refers to it.
-    TypeId catches;        ///< The `option` or `result` type of the values it catches.
+    TryId number {};       ///< The number by which `exitWith` refers to it.
+    TypeId catches {};     ///< The `option` or `result` type of the values it catches.
     std::vector<Arm> arms; ///< One or more handlers.
 };
 
@@ -685,7 +685,7 @@ using ExprKind = std::variant<IntExpr,
 struct Expr
 {
     ExprKind kind;                ///< What it is.
-    TypeId type;                  ///< Its type.
+    TypeId type {};               ///< Its type.
     SourceRange range;            ///< Where it stands in the source.
     std::vector<ExprId> children; ///< Its children in order, without the guards and bodies of arms.
     std::vector<MarkId> marks;    ///< Its marks, in the order of MarkKind.
@@ -701,7 +701,7 @@ struct WildcardPattern
 struct BindPattern
 {
     static constexpr NodeInfo Info { .name = "bind", .children = { .least = 0, .most = 0 } };
-    LocalId local;    ///< The local bound.
+    LocalId local {}; ///< The local bound.
     std::string name; ///< Its name.
 };
 
@@ -769,7 +769,7 @@ struct OrPattern
 struct AsPattern
 {
     static constexpr NodeInfo Info { .name = "as", .children = { .least = 1, .most = 1 } };
-    LocalId local;    ///< The local bound.
+    LocalId local {}; ///< The local bound.
     std::string name; ///< Its name.
 };
 
@@ -789,7 +789,7 @@ using PatternKind = std::variant<WildcardPattern,
 struct Pattern
 {
     PatternKind kind;                ///< What it is.
-    TypeId type;                     ///< The type of the values it is matched with.
+    TypeId type {};                  ///< The type of the values it is matched with.
     SourceRange range;               ///< Where it stands in the source.
     std::vector<PatternId> children; ///< Its children in order.
 };
@@ -813,7 +813,7 @@ struct Pattern
 struct Function
 {
     std::vector<Param> params;          ///< One or more parameters; their number is the arity.
-    ExprId body;                        ///< The body.
+    ExprId body {};                     ///< The body.
     std::vector<LocalId> captures;      ///< Always empty: a top-level function captures nothing.
     std::vector<ClauseKind> notChecked; ///< The clauses whose checks are missing.
     std::optional<BindingId> group;     ///< The first function of its recursive group of two or more.
@@ -828,7 +828,7 @@ struct Value
 struct Binding
 {
     std::string name;                         ///< Its name.
-    TypeId type;                              ///< Its type; curried for a function.
+    TypeId type {};                           ///< Its type; curried for a function.
     std::vector<Generic> generics;            ///< Its generics.
     bool isMutable = false;                   ///< Whether it can be assigned to; only values can.
     bool outlivesCommand = false;             ///< Used by the prompt; false in every file.
@@ -840,7 +840,7 @@ struct Binding
 struct Field
 {
     std::string name; ///< Its name; empty for an unnamed field of a case.
-    TypeId type;      ///< Its type.
+    TypeId type {};   ///< Its type.
 };
 
 /// A case of a union.
@@ -881,7 +881,7 @@ struct TypeDecl
 struct UsedFunction
 {
     ExternalRef target;            ///< Which one.
-    TypeId type;                   ///< Its type; curried for a function.
+    TypeId type {};                ///< Its type; curried for a function.
     uint32_t arity = 0;            ///< The number of parameters; 0 for a value.
     std::vector<Generic> generics; ///< Its generics.
     std::vector<MarkKind> marks;   ///< The marks that a call of it carries.

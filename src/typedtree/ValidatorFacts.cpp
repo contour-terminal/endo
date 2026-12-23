@@ -138,7 +138,7 @@ namespace
     /// Tells whether a written integer is a value of a type.
     struct IntegerRange
     {
-        Primitive type;
+        Primitive type {};
         bool (*contains)(std::string_view text);
     };
 

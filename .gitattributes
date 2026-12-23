@@ -1,1 +1,3 @@
 *.tree text eol=lf
+docs/internals/typed-tree.md text eol=lf
+src/typedtree/testdata/*.endo text eol=lf

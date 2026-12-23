@@ -125,6 +125,8 @@ namespace
                 report("lambda has no parameters");
                 return;
             }
+            if (repeatsAClause(node.notChecked))
+                report("lambda lists a clause twice in notChecked");
             auto const signature = _facts.requireSignature(_expr.type, node.params.size(), _name, _id);
             if (!signature)
                 return;

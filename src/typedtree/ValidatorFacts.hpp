@@ -22,7 +22,7 @@ namespace endo::typedtree::validation
 /// A type written in terms of the generics of a declaration, with the types that stand for them.
 struct Instance
 {
-    TypeId type; ///< The type as declared.
+    TypeId type {}; ///< The type as declared.
     std::optional<std::span<TypeId const>>
         arguments; ///< The types for its variables; empty to take it as it is.
 };
@@ -30,8 +30,8 @@ struct Instance
 /// What a use of a function or value needs to know about it.
 struct Definition
 {
-    TypeId type;                         ///< Its type; curried for a function.
-    uint32_t arity;                      ///< The number of parameters; 0 for a value.
+    TypeId type {};                      ///< Its type; curried for a function.
+    uint32_t arity {};                   ///< The number of parameters; 0 for a value.
     std::span<Generic const> generics;   ///< Its generics.
     std::span<MarkKind const> callMarks; ///< The marks that a call of it carries.
 };
@@ -40,7 +40,7 @@ struct Definition
 struct Signature
 {
     std::vector<TypeId> parameters; ///< The types of the first parameters.
-    TypeId result;                  ///< The type that remains.
+    TypeId result {};               ///< The type that remains.
 };
 
 /// A union case or record, as seen through a type with arguments.

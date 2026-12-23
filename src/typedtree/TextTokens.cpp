@@ -39,14 +39,18 @@ namespace
         {
             auto tokens = std::vector<Token> {};
             auto depth = std::size_t { 0 };
+            if (_rest.size() > TextSizeLimit)
+                return std::unexpected { TextError {
+                    .message = "text is larger than 16 MiB", .line = 1, .column = 1 } };
+            static_assert(TextSizeLimit == std::size_t { 16 } * 1024 * 1024, "the message names the limit");
             if (_rest.starts_with(ByteOrderMark))
                 return std::vector { invalid("the text starts with a byte order mark") };
             while (true)
             {
                 auto const sizeBefore = _rest.size();
-                skipSpace();
+                auto const isSpaceValid = skipSpace();
                 auto const isSeparated = _rest.size() != sizeBefore;
-                auto token = next();
+                auto token = isSpaceValid ? next() : invalid("invalid UTF-8");
                 if (!isSeparated && !tokens.empty() && !isParenthesis(tokens.back()) && !isParenthesis(token)
                     && token.kind != TokenKind::End && token.kind != TokenKind::Invalid)
                     token = Token {
@@ -102,17 +106,43 @@ namespace
         }
 
         /// Skips spaces, line breaks and comments. A carriage return counts only before a line feed.
-        void skipSpace()
+        /// @return False if a comment holds invalid UTF-8; the place is then that of the first such byte.
+        [[nodiscard]] bool skipSpace()
         {
             while (!_rest.empty())
             {
                 if (_rest.front() == ';')
-                    _rest.remove_prefix(std::min(_rest.find('\n'), _rest.size()));
+                {
+                    if (!skipComment())
+                        return false;
+                }
                 else if (_rest.front() == ' ' || _rest.front() == '\n' || _rest.starts_with("\r\n"))
+                {
                     advance();
+                }
                 else
-                    return;
+                {
+                    break;
+                }
             }
+            return true;
+        }
+
+        /// Skips a comment up to its line feed. A comment takes no columns, so the end of a text is where the
+        /// comment at its end starts.
+        /// @return False at invalid UTF-8.
+        [[nodiscard]] bool skipComment()
+        {
+            auto const start = _column;
+            while (!_rest.empty() && _rest.front() != '\n')
+            {
+                auto const character = decodeUtf8(_rest);
+                if (!character)
+                    return false;
+                advance(character->length);
+            }
+            _column = start;
+            return true;
         }
 
         Token next()

@@ -16,8 +16,8 @@ namespace
     /// A local bound by a pattern, with the position of its first binding.
     struct Bound
     {
-        TypeId type;
-        std::size_t position;
+        TypeId type {};
+        std::size_t position {};
     };
 
     using BoundLocals = std::map<LocalId, Bound>;
@@ -75,7 +75,7 @@ namespace
         /// A pattern still to be checked. A pattern below a wrong one is only expected to have its own type.
         struct Expected
         {
-            PatternId id;
+            PatternId id {};
             Instance type;
         };
 

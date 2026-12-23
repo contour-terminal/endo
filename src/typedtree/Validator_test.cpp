@@ -231,7 +231,7 @@ TEST_CASE("Validator.child_counts_of_every_kind")
     {
         std::variant<ExprKind, PatternKind> kind;
         std::string name;
-        std::size_t least;
+        std::size_t least {};
         std::optional<std::size_t> most; ///< Empty if there is no limit.
     };
 
@@ -1619,7 +1619,7 @@ TEST_CASE("Validator.generic_types_are_compared_part_by_part")
         std::function<TypeId(TestTree&, TypeId)>
             parameter;                             ///< The parameter's type, with a type for `(var 0)`.
         std::function<TypeId(TestTree&)> argument; ///< The type of the argument.
-        bool isValid;
+        bool isValid {};
     };
 
     static auto const box = [](TestTree& t, std::string module, std::string name, TypeId content) {

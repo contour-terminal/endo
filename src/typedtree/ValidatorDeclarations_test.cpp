@@ -649,3 +649,34 @@ TEST_CASE("Validator.a_module_has_no_cleanup")
     t.main({ t.init(a, t.call(open, type, { t.nothing() })) }, { { .binding = a, .close = close } });
     CHECK(t.messages() == Messages { "a module cannot have cleanup" });
 }
+
+TEST_CASE("ValidatorDeclarations.a_kind_of_unchecked_clause_is_listed_once")
+{
+    auto t = TestTree {};
+    auto const repeated = std::vector { ClauseKind::Assert, ClauseKind::Assume, ClauseKind::Assert };
+    SECTION("by a function")
+    {
+        t.tree.addBinding({ .name = "f",
+                            .type = t.fun({ t.i64 }, t.i64),
+                            .generics = {},
+                            .definition = Function { .params = { TestTree::param(0, t.i64) },
+                                                     .body = t.integer(),
+                                                     .captures = {},
+                                                     .notChecked = repeated,
+                                                     .group = {} } });
+        CHECK(t.messages() == Messages { "function 'f' lists a clause twice in notChecked" });
+    }
+    SECTION("by main")
+    {
+        t.tree.setMain({ .statements = {}, .notChecked = repeated, .cleanup = {} });
+        CHECK(t.messages() == Messages { "main lists a clause twice in notChecked" });
+    }
+    SECTION("by a lambda")
+    {
+        t.inFunction(t.add(
+            LambdaExpr { .params = { TestTree::param(1, t.i64) }, .captures = {}, .notChecked = repeated },
+            t.fun({ t.i64 }, t.i64),
+            { t.integer() }));
+        CHECK(t.messages() == Messages { "lambda lists a clause twice in notChecked" });
+    }
+}

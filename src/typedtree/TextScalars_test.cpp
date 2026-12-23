@@ -19,7 +19,7 @@ namespace
 /// A float and how it is written.
 struct FloatCase
 {
-    double value;
+    double value {};
     FloatWidth width;
     std::string_view text;
 };

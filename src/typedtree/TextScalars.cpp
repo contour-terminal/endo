@@ -19,11 +19,11 @@ namespace
     /// The characters that UTF-8 writes with a certain number of bytes.
     struct Utf8Form
     {
-        std::size_t length; ///< The number of bytes.
-        uint32_t mask;      ///< The bits of the first byte that tell the length.
-        uint32_t lead;      ///< What those bits are.
-        char32_t first;     ///< The smallest character written so.
-        char32_t last;      ///< The largest one.
+        std::size_t length {}; ///< The number of bytes.
+        uint32_t mask {};      ///< The bits of the first byte that tell the length.
+        uint32_t lead {};      ///< What those bits are.
+        char32_t first;        ///< The smallest character written so.
+        char32_t last;         ///< The largest one.
     };
 
     constexpr auto Utf8Forms = std::to_array<Utf8Form>({
@@ -83,7 +83,7 @@ namespace
     {
         if (auto const point = text.find('.'); point != std::string::npos)
             text.replace(point, 1, std::localeconv()->decimal_point);
-        return width == FloatWidth::F32 ? double { std::strtof(text.c_str(), nullptr) }
+        return width == FloatWidth::F32 ? static_cast<double>(std::strtof(text.c_str(), nullptr))
                                         : std::strtod(text.c_str(), nullptr);
     }
 
