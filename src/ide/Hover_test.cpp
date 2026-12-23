@@ -60,12 +60,28 @@ TEST_CASE("Hover: names of the file", "[ide][hover]")
           == "let say: str -> unit\nuses console");
 }
 
+TEST_CASE("Hover: a comment belongs to the definition below it only", "[ide][hover]")
+{
+    constexpr auto Comment = std::string_view { "/// Of the line below.\n" };
+    auto const textAt = [&](std::string_view source) {
+        return hoverOf(std::string { Comment }.append(source)).contains("Of the line below.");
+    };
+    CHECK(textAt("let f^ x = x"));
+    CHECK(textAt("let rec f^ x = f x"));
+    CHECK(textAt("type P^ = { x: i64 }"));
+    CHECK_FALSE(textAt("let f x = x^"));
+    CHECK_FALSE(textAt("let f = fun x -> x^"));
+    CHECK_FALSE(textAt("let f x = let y = x in y^"));
+    CHECK_FALSE(textAt("type P = { x^: i64 }"));
+    CHECK_FALSE(textAt("for i in [1] do println i^"));
+}
+
 TEST_CASE("Hover: types, cases and fields", "[ide][hover]")
 {
     constexpr auto Declaration = "/// A place.\ntype Point = { x: i64; y: i64 }\n";
     CHECK(hoverOf(std::string { Declaration } + "let f (p: Po^int) = p.x")
           == "type Point = { x: i64; y: i64 }\nA place.");
-    CHECK(hoverOf(std::string { Declaration } + "let f (p: Point) = p.x^") == "field Point.x: i64\nA place.");
+    CHECK(hoverOf(std::string { Declaration } + "let f (p: Point) = p.x^") == "field Point.x: i64");
     CHECK(hoverOf("type S =\n    /// Round.\n    | Circle of f64\n    | Dot\nlet c = Cir^cle 1.0")
           == "case S.Circle: f64 -> S\nRound.");
     CHECK(hoverOf("let a = So^me 1") == "case Some: i64 -> option<i64>");
@@ -99,6 +115,9 @@ TEST_CASE("Hover: words and signs of the language", "[ide][hover]")
     CHECK(hoverOf("let x = [1] ^|> length").contains("Passes a value to a function"));
     CHECK(hoverOf("let  ^  x = 1") == "nothing");
     CHECK(hoverOf("let x = 1 # le^t") == "nothing");
+    CHECK(hoverOf("let x = 1 # let^") == "nothing");
+    CHECK(hoverOf("& echo let^") == "nothing");
+    CHECK(hoverOf("(* a *)^let x = 1").contains("Defines a value or function"));
     CHECK(hoverOf("let x = \"le^t\"") == "nothing");
     CHECK(hoverOf("& echo le^t") == "nothing");
     CHECK(hoverOf("let x = 1\n\n\n^") == "nothing");

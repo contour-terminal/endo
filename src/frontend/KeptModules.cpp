@@ -12,7 +12,9 @@ namespace endo::frontend
 std::expected<LoadedModule, ImportError> KeptModules::load(std::string_view moduleName,
                                                            std::filesystem::path const& importer)
 {
-    auto import = Import { moduleName, importer };
+    // The folder counts and not how it is written: a relative path means another one after a `cd`. Links in
+    // the name of the file stay, since they matter to where a module is looked for.
+    auto import = Import { moduleName, _source.canonical(importer.parent_path()) / importer.filename() };
     if (auto const known = _kept.find(import); known != _kept.end())
         return known->second;
     return _kept.emplace(std::move(import), _source.load(moduleName, importer)).first->second;

@@ -38,11 +38,23 @@ struct Candidate
     uint8_t rank = 0;    ///< The lower, the more likely it is meant.
 };
 
+/// What part of a command is written at a place.
+enum class CommandPart : uint8_t
+{
+    Program,  ///< The name of the program.
+    Argument, ///< An argument.
+    File,     ///< The file of a redirect, as behind `>`.
+};
+
 /// Where in a command a place is.
 struct CommandPlace
 {
+    CommandPart part {};      ///< What is written there.
     std::string program;      ///< The name of the program as written; empty while this itself is written.
-    std::size_t argument = 0; ///< The number of the argument, counted from 1; 0 for the program.
+    std::size_t argument = 0; ///< The number of the argument, counted from 1; 0 for the other parts.
+    /// The whole part around the place, which a completed one replaces. It is empty if a new one starts here.
+    frontend::SourceRange range;
+    std::string text; ///< What of it stands in front of the place, exactly as written: with quotes and `~`.
 };
 
 /// What could stand at a place.
@@ -53,8 +65,8 @@ struct Completions
     /// All that could stand there, whatever the word is so far, by rank and then by text. The caller chooses
     /// those that fit the word in the way that its user expects.
     std::vector<Candidate> candidates;
-    /// Set in a command. The names of programs, files and options are for the caller to add: they do not come
-    /// from the source.
+    /// Set in a command; then its range counts and not `word`, since a path is more than one word. The names
+    /// of programs, files and options are for the caller to add: they do not come from the source.
     std::optional<CommandPlace> command;
 };
 

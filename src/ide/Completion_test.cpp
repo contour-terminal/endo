@@ -195,23 +195,56 @@ TEST_CASE("Completion: fields in braces", "[ide][completion]")
 
 TEST_CASE("Completion: in a command", "[ide][completion]")
 {
-    auto const program = completed("& ^");
+    auto const program = completed("& ec^");
     REQUIRE(program.command);
-    CHECK(program.command->argument == 0);
+    CHECK(program.command->part == CommandPart::Program);
+    CHECK(program.command->text == "ec");
     CHECK(std::ranges::contains(program.candidates, "echo", &Candidate::text));
-    auto const argument = completed("& git log ^");
-    REQUIRE(argument.command);
-    CHECK(argument.command->program == "git");
-    CHECK(argument.command->argument == 2);
-    CHECK(argument.candidates.empty());
-    auto const second = completed("& ls | grep a^");
-    REQUIRE(second.command);
-    CHECK(second.command->program == "grep");
-    CHECK(second.command->argument == 1);
+    CHECK(completed("& ^").command);
     // A value in a command is an expression.
     auto const value = completed("let a = 1\n& echo (^)");
     CHECK_FALSE(value.command);
     CHECK(std::ranges::contains(value.candidates, "a", &Candidate::text));
+}
+
+TEST_CASE("Completion: the argument of a command", "[ide][completion]")
+{
+    // The program, the number of the argument, its text in front of the cursor, and its columns.
+    auto const placeAt = [](std::string_view text) {
+        auto const result = completed(text);
+        CHECK(result.candidates.empty());
+        if (!result.command)
+            return std::string { "nothing" };
+        auto const& place = *result.command;
+        return std::format("{} {}{} '{}' {}-{}",
+                           place.program,
+                           place.part == CommandPart::File ? "file " : "",
+                           place.argument,
+                           place.text,
+                           place.range.column,
+                           place.range.endColumn);
+    };
+    CHECK(placeAt("& git log ^") == "git 2 '' 11-11");
+    CHECK(placeAt("& git log ^ --all") == "git 2 '' 11-11");
+    CHECK(placeAt("& ls | grep a^") == "grep 1 'a' 13-14");
+    CHECK(placeAt("& cat src/ma^") == "cat 1 'src/ma' 7-13");
+    CHECK(placeAt("& cat src/ma^in.cpp next") == "cat 1 'src/ma' 7-19");
+    CHECK(placeAt("& cat 2024^") == "cat 1 '2024' 7-11");
+    CHECK(placeAt("& tar xf 1.^") == "tar 2 '1.' 10-12");
+    CHECK(placeAt("& cat \"my fi^\"") == "cat 1 '\"my fi' 7-14");
+    CHECK(placeAt("& cat ~/a^") == "cat 1 '~/a' 7-10");
+    CHECK(placeAt("& ls --al^") == "ls 1 '--al' 6-10");
+    CHECK(placeAt("& sort < in^") == "sort file 0 'in' 10-12");
+    CHECK(placeAt("& sort a > ou^t b") == "sort file 0 'ou' 12-15");
+}
+
+TEST_CASE("Completion: modules around the place", "[ide][completion]")
+{
+    constexpr auto Outer = std::string_view { "module Outer =\n    module Inner =\n        let one = 1\n" };
+    CHECK(namesAt(std::format("{}    let two = Inner.^", Outer)) == "one");
+    CHECK(namesAt(std::format("{}    let two = Inner.^\nlet three = 3", Outer)) == "one");
+    CHECK(namesAt(std::format("{}let two = Outer.Inner.^", Outer)) == "one");
+    CHECK(namesAt(std::format("{}let two = Inner.^", Outer)).empty());
 }
 
 TEST_CASE("Completion: where nothing is to be offered", "[ide][completion]")
@@ -219,6 +252,9 @@ TEST_CASE("Completion: where nothing is to be offered", "[ide][completion]")
     CHECK(namesAt("# a ^").empty());
     CHECK(namesAt("(* a ^ *)").empty());
     CHECK(namesAt("let s = \"a ^\"").empty());
+    CHECK(namesAt("(* a\nimport ^\n*)", std::nullopt, tools()).empty());
+    CHECK(namesAt("let s = \"a\nimport ^\"", std::nullopt, tools()).empty());
+    CHECK(namesAt("import .^", std::nullopt, tools()).empty());
     CHECK(namesAt("let ^").empty());
     CHECK(namesAt("let na^").empty());
     CHECK(namesAt("let f x^ = 1").empty());

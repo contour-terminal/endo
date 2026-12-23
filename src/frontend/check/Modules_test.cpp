@@ -398,4 +398,10 @@ TEST_CASE("Modules: what an import could name", "[frontend][modules]")
     CHECK(source.namesIn("", "/p/script.endo") == std::vector<std::string> { "Math", "Tools" });
     CHECK(source.namesIn("Tools", "/p/script.endo") == std::vector<std::string> { "List", "Text" });
     CHECK(source.namesIn("Other", "/p/script.endo").empty());
+    // These are no names, and must not lead to other folders.
+    for (auto const* const folder: { ".", "..", ".Tools", "Tools.", "Tools..Text", "/p", "../p" })
+    {
+        CAPTURE(folder);
+        CHECK(source.namesIn(folder, "/p/script.endo").empty());
+    }
 }

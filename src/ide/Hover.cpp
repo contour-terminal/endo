@@ -140,14 +140,14 @@ namespace
 
     [[nodiscard]] std::optional<Hover> hoverOfWord(Analysis const& analysis, SourcePosition position)
     {
-        if (isPlainText(analysis, position))
-            return std::nullopt;
         auto const isSign = [](char32_t character) {
             return std::u32string_view { U"|><=:@&?!*+-/%." }.contains(character);
         };
         for (auto const& [range, text]: { runAt(analysis.lines(), position, syntax::isNameCharacter),
                                           runAt(analysis.lines(), position, isSign) })
-            if (auto const* const word = findWord(text))
+            // Its start tells what it is, since the place can be the one behind it.
+            if (auto const* const word = findWord(text);
+                word != nullptr && !isPlainText(analysis, startOf(range)))
                 return Hover {
                     .range = range, .signature = {}, .effects = {}, .text = std::string { word->meaning }
                 };

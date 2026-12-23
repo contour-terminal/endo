@@ -333,6 +333,27 @@ TEST_CASE("Analysis: errors in an imported module are not those of the file", "[
           == "value good: i64 @ /p/Tools.endo:2:5-9; 2:15-19");
 }
 
+TEST_CASE("Analysis: two modules that import each other", "[frontend][analysis]")
+{
+    auto const files = std::vector<FileEntry> {
+        { .path = "/p/Left.endo", .content = "import Right\nlet one = 1\nlet two = Right.two\n" },
+        { .path = "/p/Right.endo", .content = "import Left\nlet two = 2\nlet one = Left.one\n" }
+    };
+    auto const analysis = analysed("import Left\nimport Right\nlet a = Left.one\n", files);
+    CHECK(analysis.diagnostics().empty());
+    REQUIRE(analysis.modules().modules.size() == 2);
+    CHECK(std::ranges::any_of(analysis.modules().modules,
+                              [](ImportedModule const& module) { return module.diagnostics.hasErrors(); }));
+    CHECK(symbolAt("import Left\nlet a = Left.on^e\n", files)
+          == "value one: i64 @ /p/Left.endo:2:5-8; 2:14-17");
+    // The file itself can be a part of the circle.
+    CHECK(analysed("import Left\nlet two = 2\n",
+                   { { .path = "/p/Left.endo", .content = "import Left\nlet one = 1\n" } })
+              .modules()
+              .modules.size()
+          == 1);
+}
+
 TEST_CASE("Analysis: where names are visible", "[frontend][analysis]")
 {
     CHECK(visibleAt("let a = 1\nlet f x =\n    let y = x\n    ^y\nlet b = 2") == "a x y");

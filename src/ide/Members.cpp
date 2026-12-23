@@ -133,6 +133,8 @@ namespace
             _members.push_back(std::move(member));
         }
 
+        [[nodiscard]] bool empty() const noexcept { return _members.empty(); }
+
         [[nodiscard]] std::vector<Member> take() && { return std::move(_members); }
 
       private:
@@ -361,12 +363,30 @@ std::vector<Member> membersOfValue(Analysis const& analysis, Catalogue const& ca
     return std::move(list).take();
 }
 
+std::string modulesAround(Analysis const& analysis, SourcePosition position)
+{
+    auto path = std::string {};
+    for (auto const& node: analysis.nodesAt(position))
+        if (auto const* const statement = std::get_if<syntax::Stmt const*>(&node))
+            if (auto const* const module = std::get_if<syntax::ModuleDecl>(&(*statement)->node))
+                path.append(path.empty() ? "" : ".").append(module->name.name);
+    return path;
+}
+
 std::vector<Member> membersOfModule(Analysis const& analysis,
                                     Catalogue const& catalogue,
-                                    std::string_view path)
+                                    std::string_view path,
+                                    std::string_view around)
 {
     auto list = MemberList {};
-    addOwn(list, analysis, std::string { path });
+    // The innermost module that has it counts.
+    while (!around.empty() && list.empty())
+    {
+        addOwn(list, analysis, std::format("{}.{}", around, path));
+        around = around.substr(0, around.contains('.') ? around.rfind('.') : 0);
+    }
+    if (list.empty())
+        addOwn(list, analysis, std::string { path });
     if (auto const imported = importedAt(analysis, path))
         addInterface(list, *imported->first, imported->second);
     auto const prefix = std::string { path } + ".";

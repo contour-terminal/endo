@@ -156,6 +156,13 @@ std::expected<LoadedModule, ImportError> FileModuleSource::load(std::string_view
 std::vector<std::string> FileModuleSource::namesIn(std::string_view folder,
                                                    std::filesystem::path const& importer)
 {
+    // An empty part would make another folder of it: `.` is the root of the file system.
+    auto const areNames = std::ranges::all_of(folder | std::views::split('.'), [](auto const& part) {
+        auto const name = std::string_view { part };
+        return !name.empty() && syntax::isNameText(name);
+    });
+    if (!folder.empty() && !areNames)
+        return {};
     auto relative = std::string { folder };
     std::ranges::replace(relative, '.', '/');
     auto const below = core::pathFromUtf8(relative);

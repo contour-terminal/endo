@@ -54,9 +54,15 @@ struct Member
 
 /// @param analysis A source.
 /// @param path A module or union as it can be written in the source, as `Tools` or `Shape`.
+/// @param around The inline modules around the place where it is written, as `Outer.Inner`; empty at the top.
 /// @return Its public functions, values, types, cases and inline modules; none if there is no such module.
 [[nodiscard]] std::vector<Member> membersOfModule(frontend::Analysis const& analysis,
                                                   frontend::Catalogue const& catalogue,
-                                                  std::string_view path);
+                                                  std::string_view path,
+                                                  std::string_view around);
+
+/// @return The inline modules around a place, as `Outer.Inner`; empty if there are none.
+[[nodiscard]] std::string modulesAround(frontend::Analysis const& analysis,
+                                        frontend::SourcePosition position);
 
 } // namespace endo::ide

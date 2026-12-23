@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -48,6 +49,34 @@ namespace
         return result;
     }
 
+    /// The words and signs that can stand on a line in front of what it defines.
+    constexpr auto DefinitionStarts = std::to_array<std::string_view>({
+        "let",
+        "and",
+        "rec",
+        "mut",
+        "use",
+        "manual",
+        "private",
+        "export",
+        "type",
+        "module",
+        "|",
+    });
+
+    /// @return Whether a line defines a name before anything else, so that the comment above it is about that
+    ///         name and not about a function that the name is a part of.
+    [[nodiscard]] bool isFirstDefinition(SourceLines const& lines, SourceRange const& name)
+    {
+        auto const start = lines.offsetOf({ .line = name.line, .column = 1 });
+        auto const front =
+            std::string_view { lines.source() }.substr(start, lines.offsetOf(startOf(name)) - start);
+        return std::ranges::all_of(front | std::views::split(' '), [](auto const& part) {
+            auto const word = std::string_view { part };
+            return word.empty() || std::ranges::contains(DefinitionStarts, word);
+        });
+    }
+
     [[nodiscard]] std::vector<std::string> namesOf(std::optional<syntax::EffectList> const& uses)
     {
         if (!uses)
@@ -80,7 +109,8 @@ namespace
 
         [[nodiscard]] Documentation result() &&
         {
-            _found.text = textAbove(_lines, _name.line);
+            if (isFirstDefinition(_lines, _name))
+                _found.text = textAbove(_lines, _name.line);
             return std::move(_found);
         }
 

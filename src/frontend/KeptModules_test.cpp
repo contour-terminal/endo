@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -41,6 +43,26 @@ class LinkSource final: public ModuleSource
 };
 
 } // namespace
+
+TEST_CASE("KeptModules: the current folder changes", "[frontend][modules]")
+{
+    auto files = core::platform::testing::InMemoryFileSystem { { .path = "/a/Tools.endo", .content = "a" },
+                                                               { .path = "/b/Tools.endo", .content = "b" },
+                                                               { .path = "/b/Other.endo", .content = "b" } };
+    auto source = FileModuleSource { files, {} };
+    auto modules = KeptModules { source };
+    // Without a file, as at the prompt, and with a relative path.
+    for (auto const* const importer: { "", "t.endo" })
+    {
+        CAPTURE(importer);
+        files.setCurrentPath("/a");
+        CHECK(modules.load("Tools", importer).value().source == "a");
+        CHECK_FALSE(modules.load("Other", importer));
+        files.setCurrentPath("/b");
+        CHECK(modules.load("Tools", importer).value().source == "b");
+        CHECK(modules.load("Other", importer));
+    }
+}
 
 TEST_CASE("KeptModules: a link that leads to another file", "[frontend][modules]")
 {

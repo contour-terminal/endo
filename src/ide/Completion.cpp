@@ -114,19 +114,36 @@ namespace
         /// @param analysis The source with the inserted name.
         /// @param position Where that stands.
         Completer(Analysis const& analysis, Catalogue const& catalogue, SourcePosition position):
-            _analysis { analysis }, _catalogue { catalogue }, _position { position }
+            _analysis { analysis },
+            _catalogue { catalogue },
+            _position { position },
+            _nodes { analysis.nodesAt(position) },
+            _around { modulesAround(analysis, position) }
         {
+        }
+
+        /// @return Whether the place is in a comment, or in a string that is no argument of a command.
+        [[nodiscard]] bool isInText() const
+        {
+            return std::ranges::any_of(_analysis.tree().comments,
+                                       [&](syntax::Comment const& each) { return isAround(each.range); })
+                   || (parentAs<syntax::StringLit>(0) != nullptr && commandAround() == nullptr);
+        }
+
+        /// @return The command if the place is in one of its words, or null.
+        [[nodiscard]] syntax::CommandExpr const* commandAround() const
+        {
+            if (auto const* const command = parentAs<syntax::CommandExpr>(0))
+                return command;
+            // The text in quotes is a node, with one more around it if it has holes.
+            if (parentAs<syntax::StringLit>(0) == nullptr)
+                return nullptr;
+            return parentAs<syntax::CommandExpr>(parentAs<syntax::Interpolation>(1) == nullptr ? 1 : 2);
         }
 
         /// @param before The character in front of the word; 0 if there is none.
         void run(char before, Completions& result) &&
         {
-            auto const isAround = [&](SourceRange const& range) {
-                return startOf(range) <= _position && _position < endOf(range);
-            };
-            if (std::ranges::any_of(_analysis.tree().comments, isAround, &syntax::Comment::range))
-                return;
-            _nodes = _analysis.nodesAt(_position);
             if (!_nodes.empty())
                 std::visit([&](auto const* node) { complete(*node); }, _nodes.back());
             // In what the parser gave up, a word behind a dot belongs to something that is not known.
@@ -135,7 +152,6 @@ namespace
             std::ranges::sort(
                 _candidates, {}, [](Candidate const& each) { return std::tie(each.rank, each.text); });
             result.candidates = std::move(_candidates);
-            result.command = std::move(_command);
         }
 
       private:
@@ -193,34 +209,11 @@ namespace
                 return;
             }
             if (auto const path = pathOf(*field.base))
-                addMembers(membersOfModule(_analysis, _catalogue, *path));
+                addMembers(membersOfModule(_analysis, _catalogue, *path, _around));
         }
 
-        void complete(syntax::Expr const& /*expr*/, syntax::CommandExpr const& command)
-        {
-            for (auto const& stage: command.stages)
-            {
-                auto const* const program = std::get_if<syntax::ProgramStage>(&stage);
-                if (program == nullptr || !isAround(program->range))
-                    continue;
-                if (isAround(program->program.range))
-                {
-                    _command = CommandPlace {};
-                    for (auto const& builtin: BuiltinCommands)
-                        if (builtin.use == CommandUse::Files)
-                            add(std::string { builtin.name }, CandidateKind::Command, RankBuiltin);
-                    return;
-                }
-                auto const argument = std::ranges::find_if(
-                    program->arguments, [&](auto const& each) { return isAround(each.range); });
-                auto const& parts = program->program.parts;
-                _command =
-                    CommandPlace { .program = parts.empty() ? std::string {} : parts.front().text,
-                                   .argument =
-                                       static_cast<std::size_t>(argument - program->arguments.begin()) + 1 };
-                return;
-            }
-        }
+        /// Its words are looked at before, see completeCommand().
+        void complete(syntax::Expr const& /*expr*/, syntax::CommandExpr const& /*node*/) {}
 
         void complete(syntax::TypeExpr const& type)
         {
@@ -230,7 +223,8 @@ namespace
             auto const dot = named->name.rfind('.');
             if (dot != std::string::npos)
             {
-                for (auto& member: membersOfModule(_analysis, _catalogue, named->name.substr(0, dot)))
+                for (auto& member:
+                     membersOfModule(_analysis, _catalogue, named->name.substr(0, dot), _around))
                     if (member.kind == MemberKind::Type || member.kind == MemberKind::Module)
                         add(std::move(member), RankOwn);
                 return;
@@ -257,7 +251,7 @@ namespace
             if (constructor != nullptr && constructor->name.contains('.'))
             {
                 auto const path = constructor->name.substr(0, constructor->name.rfind('.'));
-                for (auto& member: membersOfModule(_analysis, _catalogue, path))
+                for (auto& member: membersOfModule(_analysis, _catalogue, path, _around))
                     if (member.kind == MemberKind::Case)
                         add(std::move(member), RankOwn);
                 return;
@@ -431,7 +425,7 @@ namespace
                 auto const* const open = std::get_if<syntax::OpenStmt>(&statement->node);
                 if (open == nullptr || _position < startOf(statement->range))
                     continue;
-                for (auto& member: membersOfModule(_analysis, _catalogue, open->module.name))
+                for (auto& member: membersOfModule(_analysis, _catalogue, open->module.name, _around))
                     if (open->names.empty()
                         || std::ranges::contains(open->names, member.name, &syntax::Identifier::name))
                         visit(std::move(member));
@@ -578,22 +572,68 @@ namespace
         Catalogue const& _catalogue;
         SourcePosition _position;
         std::vector<NodeRef> _nodes; ///< Those around the place, the outermost first.
+        std::string _around;         ///< The inline modules around the place.
         std::vector<Candidate> _candidates;
         std::set<std::string, std::less<>>
             _texts; ///< Those that are there, since the first one of a name counts.
-        std::optional<CommandPlace> _command;
     };
+
+    /// Finds out where in a command a place is.
+    /// @param command The command, with the inserted name.
+    /// @param lines The source without it.
+    /// @param position The place.
+    /// @return What is written there; nothing between the words.
+    [[nodiscard]] std::optional<CommandPlace> placeIn(syntax::CommandExpr const& command,
+                                                      SourceLines const& lines,
+                                                      SourcePosition position)
+    {
+        auto const isAround = [&](SourceRange const& range) {
+            return startOf(range) <= position && position < endOf(range);
+        };
+        auto const placeOf =
+            [&](CommandPart part, std::string program, std::size_t argument, SourceRange range) {
+                if (range.endLine == position.line)
+                    range.endColumn -= static_cast<uint32_t>(Inserted.size());
+                auto const start = lines.offsetOf(startOf(range));
+                return CommandPlace { .part = part,
+                                      .program = std::move(program),
+                                      .argument = argument,
+                                      .range = range,
+                                      .text =
+                                          lines.source().substr(start, lines.offsetOf(position) - start) };
+            };
+        for (auto const& stage: command.stages)
+        {
+            auto const* const program = std::get_if<syntax::ProgramStage>(&stage);
+            if (program == nullptr || !isAround(program->range))
+                continue;
+            if (isAround(program->program.range))
+                return placeOf(CommandPart::Program, {}, 0, program->program.range);
+            auto name = std::string {};
+            for (auto const& part: program->program.parts)
+                name += part.text;
+            for (auto const index: std::views::iota(std::size_t { 0 }, program->arguments.size()))
+                if (auto const& range = program->arguments[index].range; isAround(range))
+                    return placeOf(CommandPart::Argument, std::move(name), index + 1, range);
+            for (auto const& redirect: program->redirects)
+                if (redirect.target && isAround(redirect.target->range))
+                    return placeOf(CommandPart::File, std::move(name), 0, redirect.target->range);
+        }
+        return std::nullopt;
+    }
 
     /// The words that a line with the name of a module starts with.
     constexpr auto ModuleLines = std::to_array<std::string_view>({ "import", "open" });
 
     /// Completes the name in an `import` or `open`, which the parser reads as a whole or not at all.
     /// @param front The line in front of the word.
+    /// @param around The inline modules around it.
     /// @return Whether it is such a line.
     [[nodiscard]] bool completeModuleLine(Analyzer& analyzer,
                                           Analysis const& analysis,
                                           Catalogue const& catalogue,
                                           std::string_view front,
+                                          std::string_view around,
                                           Completions& result)
     {
         front.remove_prefix(std::min(front.find_first_not_of(" \t"), front.size()));
@@ -616,13 +656,15 @@ namespace
             if (front.contains(')'))
                 return false;
             for (auto& member:
-                 membersOfModule(analysis, catalogue, front.substr(0, front.find_first_of(" \t("))))
+                 membersOfModule(analysis, catalogue, front.substr(0, front.find_first_of(" \t(")), around))
                 add(std::move(member.name), kindOf(member.kind), member.type ? toString(*member.type) : "");
             return true;
         }
         if (front.contains(' ') || (!front.empty() && !front.ends_with('.')))
             return front.contains(' ');
         auto const path = front.empty() ? front : front.substr(0, front.size() - 1);
+        if (path.empty() && !front.empty())
+            return true; // only a dot, with no module in front of it
         if (word == "import")
         {
             for (auto& name: analyzer.modulesIn(path, analysis.path()))
@@ -631,7 +673,7 @@ namespace
         }
         if (!path.empty())
         {
-            for (auto& member: membersOfModule(analysis, catalogue, path))
+            for (auto& member: membersOfModule(analysis, catalogue, path, around))
                 if (member.kind == MemberKind::Module)
                     add(std::move(member.name), CandidateKind::Module, {});
             return true;
@@ -663,16 +705,31 @@ Completions completionsAt(Analyzer& analyzer,
     auto result = Completions { .word = wordAt(lines, position), .candidates = {}, .command = {} };
     auto const start = lines.offsetOf(startOf(result.word));
     auto const at = lines.offsetOf(position);
-    if (isInNumber(lines, result.word, position))
-        return result;
-
     auto source = lines.source();
     source.insert(at, Inserted);
     auto const analysis = analyzer.analyze(path, std::move(source));
+    auto completer = Completer { analysis, catalogue, position };
+    if (auto const* const command = completer.commandAround())
+    {
+        result.command = placeIn(*command, lines, position);
+        if (result.command && result.command->part == CommandPart::Program)
+            for (auto const& builtin: BuiltinCommands)
+                if (builtin.use == CommandUse::Files)
+                    result.candidates.push_back({ .text = std::string { builtin.name },
+                                                  .kind = CandidateKind::Command,
+                                                  .type = {},
+                                                  .builtin = {},
+                                                  .rank = RankBuiltin });
+        return result;
+    }
+    if (completer.isInText() || isInNumber(lines, result.word, position))
+        return result;
+
     auto const lineStart = lines.offsetOf({ .line = position.line, .column = 1 });
     auto const front = std::string_view { lines.source() }.substr(lineStart, start - lineStart);
-    if (!completeModuleLine(analyzer, analysis, catalogue, front, result))
-        Completer { analysis, catalogue, position }.run(front.empty() ? '\0' : front.back(), result);
+    auto const around = modulesAround(analysis, position);
+    if (!completeModuleLine(analyzer, analysis, catalogue, front, around, result))
+        std::move(completer).run(front.empty() ? '\0' : front.back(), result);
     return result;
 }
 

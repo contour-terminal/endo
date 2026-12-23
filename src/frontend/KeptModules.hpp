@@ -43,7 +43,7 @@ class KeptModules final: public ModuleSource
     void textChanged(std::filesystem::path const& path);
 
   private:
-    /// The name in the import and the importing file.
+    /// The name in the import and the importing file, in its canonical folder.
     using Import = std::pair<std::string, std::filesystem::path>;
 
     ModuleSource& _source;
