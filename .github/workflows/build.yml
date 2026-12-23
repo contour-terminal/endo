@@ -112,9 +112,9 @@ jobs:
         path: ${{ matrix.build_dir }}/endo-*.dmg
         retention-days: 30
 
-  # The AI agent features are experimental and off by default (ENDO_ENABLE_AGENT), here as well. Only the
-  # .deb job builds them, since releases still have them. This job checks with sanitizers and clang-tidy,
-  # and makes sure that the features really are absent and their agent_* properties are accepted.
+  # The AI agent features are experimental and off by default (ENDO_ENABLE_AGENT), in CI and in
+  # releases as well. This job checks with sanitizers and clang-tidy, and makes sure that the features
+  # really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
     name: "Linux x86_64 (no AI features)"
