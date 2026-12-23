@@ -108,6 +108,7 @@ TEST_CASE("Completion: behind a dot", "[ide][completion]")
     CHECK_FALSE(offers("let n = [1].^", "let"));
     CHECK(offers("let n = Option.^", "map"));
     CHECK(offers("let n = (Some 1).^", "isSome"));
+    CHECK(offers("let f x = [x].^", "length"));
     CHECK(offers("let f (s: Size) = s.^", "bytes"));
     CHECK(namesAt("type Port = P where true\ntype P = { x: i64 }\nlet f (p: Port) = p.^", Field) == "x");
     CHECK(namesAt("let n = nothing.^").empty());
