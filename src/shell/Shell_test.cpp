@@ -24,7 +24,7 @@ using core::escape;
 #include <shell/completion/LetBindingCompleter.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
 #include <shell/history/PersistentHistory.hpp>
-#include <shell/output/TableFormatter.hpp>
+#include <shell/output/CoreVMTable.hpp>
 #include <shell/testing/InjectedShell.hpp>
 
 #include <endo-language/LogCategories.hpp>
@@ -3941,8 +3941,8 @@ TEST_CASE("shell.shell_command_expr.capture_in_pipeline")
 TEST_CASE("table.plain.no_borders_no_escapes")
 {
     // Verify Plain style produces no special characters
-    auto table = endo::formatRecordTable(nullptr, nullptr, { .style = endo::TableStyle::Plain });
-    CHECK(table == "[]\n"); // nullptr → empty
+    auto table = endo::formatTable({}, { .style = endo::TableStyle::Plain });
+    CHECK(table == "[]\n"); // no records → empty
 }
 
 TEST_CASE("table.isListOfRecords.nullptr_returns_false")
@@ -3956,7 +3956,7 @@ TEST_CASE("table.terminalWidth.zero_no_constraint")
     endo::TableConfig config;
     config.terminalWidth = 0;
     config.maxColumnWidth = 40;
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n"); // empty list, no width constraint
 }
 
@@ -3966,8 +3966,8 @@ TEST_CASE("table.bordered.renders_header_and_rows")
     endo::TableConfig config;
     config.style = endo::TableStyle::Bordered;
     config.useColor = false;
-    // nullptr list → "[]", but we verify the config is accepted
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    // no records → "[]", but we verify the config is accepted
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n");
 }
 
@@ -3977,7 +3977,7 @@ TEST_CASE("table.compact.renders_underline")
     endo::TableConfig config;
     config.style = endo::TableStyle::Compact;
     config.useColor = false;
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n");
 }
 
@@ -3988,7 +3988,7 @@ TEST_CASE("table.terminalWidth.minimum_column_width")
     config.terminalWidth = 10;
     config.style = endo::TableStyle::Plain;
     config.useColor = false;
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n");
 }
 

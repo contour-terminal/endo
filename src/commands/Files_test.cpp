@@ -9,9 +9,11 @@
 #include <algorithm>
 #include <filesystem>
 #include <initializer_list>
+#include <set>
 #include <string>
 #include <system_error>
 #include <tuple>
+#include <vector>
 
 #include <commands/TestServices.hpp>
 
@@ -279,4 +281,231 @@ TEST_CASE("find ends when nobody reads", "[commands]")
                        output->writer(),
                        core::platform::standardError())
           == std::pair { 0, endo::platform::WriteResult::Closed });
+}
+
+TEST_CASE("rm removes what it is told to", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/t/file", "/t/-weird", "/t/tree/inner/f", "/t/loud/sub/file" });
+    REQUIRE(services.files.createDirectory("/t/empty").has_value());
+
+    CHECK(runWith(services, { "rm", "/t/file" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/file"));
+    CHECK(runWith(services, { "rm", "/t/file" }).exitCode == 1);
+    CHECK(runWith(services, { "rm", "-f", "/t/file" }) == Outcome {});
+
+    CHECK(runWith(services, { "rm", "/t/empty" }).exitCode == 1);
+    CHECK(runWith(services, { "rm", "-d", "/t/empty" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/empty"));
+
+    CHECK(runWith(services, { "rm", "-rf", "/t/tree" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/tree"));
+
+    CHECK(runWith(services, { "rm", "--", "/t/-weird" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/-weird"));
+
+    auto const verbose = runWith(services, { "rm", "-vr", "/t/loud" });
+    CHECK(verbose.exitCode == 0);
+    CHECK(std::ranges::count(verbose.output, '\n') == 3);
+    CHECK(verbose.output.contains("file"));
+    CHECK(verbose.output.contains("sub"));
+
+    for (auto const* const path: { "/", ".", ".." })
+    {
+        CAPTURE(path);
+        CHECK(runWith(services, { "rm", "-rf", path }).exitCode == 1);
+    }
+
+    auto const help = runWith(services, { "rm", "--help" });
+    CHECK(help.exitCode == 0);
+    for (auto const* const text: { "# rm", "--force", "--recursive" })
+        CHECK(help.output.contains(text));
+}
+
+TEST_CASE("mkdir creates directories", "[commands]")
+{
+    auto services = Services {};
+    REQUIRE(services.files.createDirectory("/t").has_value());
+
+    CHECK(runWith(services, { "mkdir", "/t/a" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/a"));
+    CHECK(runWith(services, { "mkdir", "/t/a" }).exitCode == 1);
+    CHECK(runWith(services, { "mkdir", "-p", "/t/a" }) == Outcome {});
+    CHECK(runWith(services, { "mkdir", "-p", "/t/b/c/d" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/b/c/d"));
+    CHECK(runWith(services, { "mkdir", "--parents", "/t/x/y" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/x/y"));
+    CHECK(runWith(services, { "mkdir" }).exitCode == 1);
+
+    auto const verbose = runWith(services, { "mkdir", "-v", "/t/loud" });
+    CHECK(verbose.output.contains("created directory"));
+    auto const combined = runWith(services, { "mkdir", "-pv", "/t/e/f" });
+    CHECK(combined.output.contains("created directory"));
+    CHECK(services.files.isDirectory("/t/e/f"));
+
+    CHECK(runWith(services, { "mkdir", "--", "/t/-weird" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/-weird"));
+    CHECK(runWith(services, { "mkdir", "/t/one", "/t/two", "/t/three" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/three"));
+
+    auto const help = runWith(services, { "mkdir", "--help" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("# mkdir"));
+    CHECK(help.output.contains("--parents"));
+}
+
+TEST_CASE("cp copies files and refuses what it cannot", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/t/source", "/t/other", "/t/-weird", "/t/dir/kept" });
+
+    CHECK(runWith(services, { "cp", "/t/source", "/t/copy" }) == Outcome {});
+    CHECK(services.files.readFile("/t/copy") == "/t/source");
+    CHECK(runWith(services, { "cp", "/t/other", "/t/copy" }) == Outcome {});
+    CHECK(services.files.readFile("/t/copy") == "/t/other");
+    CHECK(runWith(services, { "cp", "-n", "/t/source", "/t/copy" }) == Outcome {});
+    CHECK(services.files.readFile("/t/copy") == "/t/other");
+    CHECK(runWith(services, { "cp", "-f", "/t/source", "/t/copy" }) == Outcome {});
+    CHECK(services.files.readFile("/t/copy") == "/t/source");
+    CHECK(runWith(services, { "cp", "-v", "/t/source", "/t/loud" }).output.contains("->"));
+    CHECK(runWith(services, { "cp", "-rv", "/t/dir", "/t/dir2" }).output.contains("->"));
+    CHECK(services.files.exists("/t/dir2/kept"));
+    CHECK(runWith(services, { "cp", "--", "/t/-weird", "/t/plain" }) == Outcome {});
+    CHECK(services.files.readFile("/t/plain") == "/t/-weird");
+    CHECK(runWith(services, { "cp", "/t/source", "/t/other", "/t/dir" }) == Outcome {});
+    CHECK(services.files.exists("/t/dir/source"));
+    CHECK(services.files.exists("/t/dir/other"));
+
+    for (auto const& arguments: std::initializer_list<Arguments> {
+             { "cp" },
+             { "cp", "/t/source" },
+             { "cp", "/t/none", "/t/to" },
+             { "cp", "/t/dir", "/t/to" },
+             { "cp", "/t/source", "/t/other", "/t/copy" },
+         })
+    {
+        CAPTURE(arguments);
+        auto const refused = runWith(services, arguments);
+        CHECK(refused.exitCode == 1);
+        CHECK(refused.errors.starts_with("cp: "));
+    }
+
+    auto const help = runWith(services, { "cp", "--help" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("# cp"));
+    CHECK(help.output.contains("--recursive"));
+}
+
+TEST_CASE("mv moves files and refuses what it cannot", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/t/source", "/t/in", "/t/-dash", "/t/a", "/t/b", "/t/file" });
+    REQUIRE(services.files.createDirectory("/t/sub").has_value());
+    REQUIRE(services.files.createDirectory("/t/target").has_value());
+
+    CHECK(runWith(services, { "mv", "/t/source", "/t/dest" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/source"));
+    CHECK(services.files.readFile("/t/dest") == "/t/source");
+    CHECK(runWith(services, { "mv", "/t/in", "/t/sub" }) == Outcome {});
+    CHECK(services.files.readFile("/t/sub/in") == "/t/in");
+    CHECK(runWith(services, { "mv", "--", "/t/-dash", "/t/plain" }) == Outcome {});
+    CHECK(services.files.readFile("/t/plain") == "/t/-dash");
+    CHECK(runWith(services, { "mv", "/t/a", "/t/b", "/t/target" }) == Outcome {});
+    CHECK(services.files.exists("/t/target/a"));
+    CHECK(services.files.exists("/t/target/b"));
+
+    for (auto const& arguments: std::initializer_list<Arguments> {
+             { "mv" },
+             { "mv", "/t/file" },
+             { "mv", "/t/none", "/t/to" },
+             { "mv", "/t/file", "/t/dest", "/t/plain" },
+         })
+    {
+        CAPTURE(arguments);
+        auto const refused = runWith(services, arguments);
+        CHECK(refused.exitCode == 1);
+        CHECK(refused.errors.starts_with("mv: "));
+    }
+
+    auto const help = runWith(services, { "mv", "--help" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("# mv"));
+    CHECK(help.output.contains("--no-clobber"));
+}
+
+TEST_CASE("mv changes only the case of a name", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.createDirectories(directory.path() / "foo").has_value());
+    REQUIRE(files.writeFile(directory.path() / "foo/keep", "data").has_value());
+    REQUIRE(files.writeFile(directory.path() / "readme", "hello").has_value());
+    // The names as the disk has them; the file system may not tell the cases apart.
+    auto const names = [&] {
+        auto result = std::set<std::string> {};
+        for (auto const& entry: std::filesystem::directory_iterator { directory.path() })
+            result.insert(entry.path().filename().string());
+        return result;
+    };
+    auto services = Services {};
+    services.fileSystem = &files;
+
+    CHECK(
+        runWith(services, { "mv", (directory.path() / "foo").string(), (directory.path() / "Foo").string() })
+        == Outcome {});
+    CHECK(runWith(services,
+                  { "mv", (directory.path() / "readme").string(), (directory.path() / "README").string() })
+          == Outcome {});
+    CHECK(names() == std::set<std::string> { "Foo", "README" });
+    CHECK(files.readFile(directory.path() / "Foo/keep") == "data");
+    CHECK(files.readFile(directory.path() / "README") == "hello");
+}
+
+TEST_CASE("find selects entries of a tree", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/x/top.cpp", "/x/obj.o", "/x/a/mid.hpp", "/x/a/b/deep.txt" });
+
+    struct Row
+    {
+        Arguments arguments;
+        std::vector<std::string_view> found;
+        std::vector<std::string_view> left;
+    };
+
+    for (auto const& [arguments, found, left]: std::initializer_list<Row> {
+             { .arguments = { "find", "/x" }, .found = { "top.cpp", "deep.txt", "/x/a/b\n" }, .left = {} },
+             { .arguments = { "find", "/x", "-name", "*.cpp" }, .found = { "top.cpp" }, .left = { "obj.o" } },
+             { .arguments = { "find", "/x", "-type", "f" }, .found = { "mid.hpp" }, .left = { "/x/a\n" } },
+             { .arguments = { "find", "/x", "-type", "d" }, .found = { "/x/a\n" }, .left = { "mid.hpp" } },
+             { .arguments = { "find", "/x", "-maxdepth", "1" },
+               .found = { "top.cpp" },
+               .left = { "deep.txt" } },
+             { .arguments = { "find", "/x", "(", "-name", "*.cpp", "-o", "-name", "*.hpp", ")" },
+               .found = { "top.cpp", "mid.hpp" },
+               .left = { "obj.o", "deep.txt" } },
+             { .arguments = { "find", "/x", "-type", "f", "-not", "-name", "*.o" },
+               .found = { "top.cpp" },
+               .left = { "obj.o" } },
+             { .arguments = { "find", "/x", "-name", "*.none" }, .found = {}, .left = { "/x" } },
+         })
+    {
+        CAPTURE(arguments);
+        auto const outcome = runWith(services, arguments);
+        CHECK(outcome.exitCode == 0);
+        for (auto const text: found)
+            CHECK(outcome.output.contains(text));
+        for (auto const text: left)
+            CHECK_FALSE(outcome.output.contains(text));
+    }
+
+    auto const nullSeparated = runWith(services, { "find", "/x", "-name", "*.txt", "-print0" });
+    CHECK(nullSeparated.output == std::string("/x/a/b/deep.txt") + '\0');
+
+    REQUIRE(services.files.createDirectory("/x/emptydir").has_value());
+    REQUIRE(services.files.writeFile("/x/empty", "").has_value());
+    auto const empty = runWith(services, { "find", "/x", "-empty" });
+    CHECK(empty.output.contains("/x/emptydir\n"));
+    CHECK(empty.output.contains("/x/empty\n"));
+    CHECK_FALSE(empty.output.contains("top.cpp"));
 }
