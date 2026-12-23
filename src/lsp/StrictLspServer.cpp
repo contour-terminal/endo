@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <format/StrictFormatter.hpp>
+#include <frontend/syntax/Table.hpp>
 #include <ide/Completion.hpp>
 #include <ide/Definition.hpp>
 #include <ide/Documentation.hpp>
@@ -144,8 +145,8 @@ namespace
 
     [[nodiscard]] CompletionItemKind symbolOf(ide::CandidateKind kind)
     {
-        auto const* const row = std::ranges::find(KindRows, kind, &KindRow::kind);
-        return row == KindRows.end() ? CompletionItemKind::Text : row->symbol;
+        auto const* const row = syntax::findRow(KindRows, kind, &KindRow::kind);
+        return row == nullptr ? CompletionItemKind::Text : row->symbol;
     }
 
     /// What has to stand in front of a space so that it asks for candidates. Others would be in the way.
@@ -235,8 +236,8 @@ Json StrictLspServer::answer(Json const& id, std::string const& method, Json con
         return makeErrorResponse(id, ErrorCode::InvalidRequest, "The server is shutting down");
     if (_stage != Stage::Connected && method == "initialize")
         return makeErrorResponse(id, ErrorCode::InvalidRequest, "The server is initialized already");
-    auto const* const rule = std::ranges::find(Rules, method, &RequestRule::method);
-    if (rule == Rules.end())
+    auto const* const rule = syntax::findRow(Rules, method, &RequestRule::method);
+    if (rule == nullptr)
         return makeErrorResponse(id, ErrorCode::MethodNotFound, "Method not found: " + method);
     // The JSON library reports a member that is missing, or of another type, as an exception.
     try
@@ -274,8 +275,8 @@ void StrictLspServer::dispatch(Json const& message)
         writeMessage(_output, answer(message["id"], method, params));
         return;
     }
-    auto const* const rule = std::ranges::find(Rules, method, &NotificationRule::method);
-    if (rule == Rules.end() || (_stage != Stage::Initialized && method != "exit"))
+    auto const* const rule = syntax::findRow(Rules, method, &NotificationRule::method);
+    if (rule == nullptr || (_stage != Stage::Initialized && method != "exit"))
         return;
     try
     {

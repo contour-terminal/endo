@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A clause that ends with a match whose last arm has its own line, before the = of the function
+# expect: 5
+# mode: check
+
+uses console
+
+let near_zero (x: i64): i64
+    requires
+        match x > 0 with
+        | true -> x < 9
+        | false ->
+            x > -9
+  =
+    x
+
+println (near_zero 5)

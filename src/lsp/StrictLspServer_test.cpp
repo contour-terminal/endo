@@ -54,7 +54,8 @@ struct Session
     {
         auto last = Json {};
         for (auto const& each: answers)
-            if (each.value("method", "") == "textDocument/publishDiagnostics" && each["params"]["uri"] == uri)
+            if (each.value("method", "") == "textDocument/publishDiagnostics"
+                && each["params"]["uri"].get<std::string>() == uri)
                 last = each["params"]["diagnostics"];
         return last;
     }
@@ -150,7 +151,8 @@ struct Session
 
 [[nodiscard]] bool offers(Json const& items, std::string_view label)
 {
-    return std::ranges::any_of(items, [&](Json const& item) { return item["label"] == label; });
+    return std::ranges::any_of(items,
+                               [&](Json const& item) { return item["label"].get<std::string>() == label; });
 }
 
 } // namespace
@@ -459,7 +461,7 @@ TEST_CASE("Server: paths in URIs", "[lsp][uri]")
     CHECK(pathFromUri("file:///c%3A/x.endo").generic_string() == "c:/x.endo");
     CHECK(pathFromUri("file://localhost/p/x.endo") == "/p/x.endo");
     CHECK(pathFromUri("file://localhost/C:/x.endo").generic_string() == "C:/x.endo");
-    CHECK(pathFromUri("file://host/x.endo").generic_string() == "//host/x.endo");
+    CHECK(pathFromUri("file://host/x.endo") == "//host/x.endo");
     CHECK(pathFromUri("file:///p/100%.endo") == "/p/100%.endo");
     CHECK(pathFromUri("untitled:Untitled-1").empty());
 }
@@ -471,7 +473,7 @@ TEST_CASE("Server: a document without a file", "[lsp][uri]")
     request["params"]["textDocument"]["uri"] = Untitled;
     auto const session = run({ opened("let x = 1\nlet y = x", Untitled), request });
     CHECK(session.diagnosticsOf(Untitled) == Json::array());
-    CHECK(session.resultOf(2)["uri"] == Untitled);
+    CHECK(session.resultOf(2)["uri"].get<std::string>() == Untitled);
 }
 
 // }}}

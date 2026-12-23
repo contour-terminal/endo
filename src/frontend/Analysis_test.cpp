@@ -407,6 +407,18 @@ TEST_CASE("Analysis: one mistake in a function is one error", "[frontend][analys
     }
 }
 
+TEST_CASE("Analysis: one mistake at the top level is one error", "[frontend][analysis]")
+{
+    for (auto const* const line: { "n = 5", "n )", "n = n + 1" })
+    {
+        auto const source = std::format("let mut n = 1\n{}\nprintln n\n", line);
+        CAPTURE(source);
+        auto const analysis = analysed(source);
+        CHECK(testing::messages({ std::from_range, analysis.diagnostics() }).starts_with("2:"));
+        CHECK(analysis.diagnostics().size() == 1);
+    }
+}
+
 TEST_CASE("Analysis: each name covers exactly its text", "[frontend][analysis]")
 {
     auto const check = [](std::string const& name, std::string const& source, Analysis const& analysis) {
