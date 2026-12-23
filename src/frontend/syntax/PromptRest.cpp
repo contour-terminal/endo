@@ -7,9 +7,12 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <tuple>
 #include <utility>
+#include <vector>
 
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptRest.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -78,23 +81,14 @@ namespace
     /// A here-document whose lines follow.
     struct Document
     {
-        std::string end;        ///< The line that ends it.
-        std::size_t place = 0;  ///< Where its operator stands.
-        bool isTabbed = false;  ///< Whether tabs in front of that do not count.
-        bool isLiteral = false; ///< Whether a `\` at the end of a line means nothing.
+        HereDelimiter delimiter; ///< What ends it.
+        std::size_t place = 0;   ///< Where its operator stands.
     };
 
     /// @return The first line of a text.
     [[nodiscard]] std::string_view firstLineOf(std::string_view text) noexcept
     {
         return text.substr(0, text.find('\n'));
-    }
-
-    /// @return Whether a line ends with a `\` that takes the line break away.
-    [[nodiscard]] bool isJoinedBelow(std::string_view line) noexcept
-    {
-        auto const behind = line.find_last_not_of('\\') + 1;
-        return (line.size() - behind) % 2 == 1;
     }
 
     /// Goes through a text without knowing what its parts are.
@@ -264,8 +258,9 @@ namespace
         /// @return true, since a text ends inside of the here-document.
         bool failDocument(Document const& document)
         {
-            noteUnclosed(
-                "here-document", std::format("has no line '{}' at its end", document.end), document.place);
+            noteUnclosed("here-document",
+                         std::format("has no line '{}' at its end", document.delimiter.text),
+                         document.place);
             return true;
         }
 
@@ -465,36 +460,10 @@ namespace
         /// Reads `<<END`, `<<'END'` or `<<-END`. The lines come behind the current one.
         [[nodiscard]] std::size_t readDocument(std::string_view rest)
         {
-            constexpr auto Ends = std::string_view { " \t\r\n;|&<>()" };
-            auto document =
-                Document { .end = {}, .place = _position, .isTabbed = rest.substr(2).starts_with('-') };
-            auto const operatorLength = std::size_t { document.isTabbed ? 3U : 2U };
-            auto const line = firstLineOf(rest);
-            auto length = line.size() - withoutBlanks(line.substr(operatorLength)).size();
-            auto const start = length;
-            // `1 << 2`
-            if (length < line.size() && isDigit(line[length]))
-                return operatorLength;
-            while (length < line.size() && !Ends.contains(line[length]))
-            {
-                auto const character = line[length++];
-                auto const isQuote = character == '"' || character == '\'';
-                if (!isQuote && character != '\\')
-                {
-                    document.end += character;
-                    continue;
-                }
-                document.isLiteral = true;
-                auto const inside = line.substr(length);
-                auto const size = isQuote ? std::min(inside.find(character), inside.size())
-                                          : std::min(inside.size(), std::size_t { 1 });
-                document.end += inside.substr(0, size);
-                length = std::min(length + size + (isQuote ? 1 : 0), line.size());
-            }
-            if (length == start)
-                return operatorLength;
-            _documents.push_back(std::move(document));
-            return length;
+            auto operation = readHereOperator(rest);
+            if (operation.delimiter)
+                _documents.push_back({ .delimiter = std::move(*operation.delimiter), .place = _position });
+            return operation.length;
         }
 
         /// Goes to the next line that is no text of a here-document.
@@ -504,11 +473,17 @@ namespace
             if (std::exchange(_isJoined, false))
                 return true;
             _start = PartStart::Line;
+            auto const hasDocument = !_documents.empty();
             for (auto const& document: std::exchange(_documents, {}))
-                if (!skipDocument(document))
+            {
+                auto const length =
+                    hereTextsLength(_text.substr(_position), std::span { &document.delimiter, 1 });
+                if (!length)
                     return !failDocument(document);
+                _position += *length;
+            }
             // Behind the last line of a here-document, there can be no line at all.
-            auto const hasLine = _position <= _text.size();
+            auto const hasLine = !hasDocument || _position < _text.size() || _text.ends_with('\n');
             _position = std::min(_position, _text.size());
             if (hasLine && withoutBlanks(firstLineOf(_text.substr(_position))).empty())
                 forgetOpen();
@@ -519,24 +494,6 @@ namespace
                 _hasCommand = false;
             }
             return true;
-        }
-
-        [[nodiscard]] bool skipDocument(Document const& document) noexcept
-        {
-            auto isJoined = false;
-            while (_position <= _text.size())
-            {
-                auto line = firstLineOf(_text.substr(_position));
-                _position += line.size() + 1;
-                if (line.ends_with('\r'))
-                    line.remove_suffix(1);
-                if (document.isTabbed)
-                    line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
-                if (!isJoined && line == document.end)
-                    return true;
-                isJoined = !document.isLiteral && isJoinedBelow(line);
-            }
-            return false;
         }
 
         [[nodiscard]] bool isBehindOperator() const

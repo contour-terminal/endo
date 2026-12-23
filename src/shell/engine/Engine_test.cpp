@@ -22,8 +22,11 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/prompt/PromptScope.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <frontend/prompt/TestPrompt.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
@@ -63,6 +66,24 @@ struct Prompt
 
     Outcome last;
 };
+
+/// @param line A typed line of one part.
+/// @return Its tree, as the prompt makes it.
+Tree treeOfLine(std::string const& line)
+{
+    auto const& catalogue = endo::frontend::Catalogue::builtIn();
+    auto scope = endo::frontend::PromptScope { catalogue };
+    auto diagnostics = endo::frontend::Diagnostics { "" };
+    auto parsed = endo::frontend::syntax::parseLine(line, scope, diagnostics);
+    REQUIRE_FALSE(diagnostics.hasErrors());
+    REQUIRE(parsed.parts.size() == 1);
+    auto& part = parsed.parts.front();
+    auto const session =
+        endo::frontend::SessionPart { .session = "session:1", .role = part.role, .deciding = part.deciding };
+    auto checked = endo::frontend::checkPart(std::move(part.file), line, session, scope, catalogue, {});
+    REQUIRE(checked.tree.has_value());
+    return *std::move(checked.tree);
+}
 
 /// The layer of a directory config.
 constexpr auto Config = Layer { 1 };
@@ -124,6 +145,22 @@ TEST_CASE("Engine.library_modules")
         CHECK(prompt.run(treeOf(renamed)) == "completed 0 ");
         CHECK(prompt.around.output.take() == "[1; 2]\n");
     }
+}
+
+TEST_CASE("Engine.here_document_of_a_typed_line")
+{
+    auto prompt = Prompt {};
+    REQUIRE(prompt.around.system.variables.set("NAME", "world"));
+    CHECK(prompt.run(treeOfLine("cat <<EOF\nhello $NAME\nEOF")) == "completed 0 ");
+    CHECK(prompt.around.output.take() == "hello world\n");
+}
+
+TEST_CASE("Engine.output_to_the_errors")
+{
+    auto prompt = Prompt {};
+    CHECK(prompt.run(treeOfLine("echo a >&2")) == "completed 0 ");
+    CHECK(prompt.around.errors.take() == "a\n");
+    CHECK(prompt.around.output.take().empty());
 }
 
 TEST_CASE("Engine.words_of_functions")

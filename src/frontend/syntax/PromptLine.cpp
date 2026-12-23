@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 
@@ -51,9 +52,15 @@ std::string sourceFrom(std::string_view source, SourceRange const& place)
     // A tab in front would count as one in the indentation, so it is a blank as well.
     auto result = std::string {};
     auto const text = textFrom(source, place);
+    auto const offset = source.size() - text.size();
     result.reserve(place.line + place.column + text.size());
     result.append(std::max(place.line, 1U) - 1, '\n').append(std::max(place.column, 1U) - 1, ' ');
-    return result += text;
+    result += text;
+    // The texts of here-documents in front of the place are read already, also where they stand behind it.
+    // The operators in front of it are looked for in the source as it was, not in the blanks.
+    if (!source.substr(0, offset).contains("<<"))
+        return result;
+    return withoutHereTexts(source, result, place.line, offset);
 }
 
 } // namespace endo::frontend::syntax

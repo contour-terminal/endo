@@ -153,6 +153,9 @@ add_library(endo-frontend STATIC
     syntax/DroppedSyntax.cpp
     syntax/DroppedSyntax.hpp
     syntax/LostNames.hpp
+    syntax/Dialect.hpp
+    syntax/HereDocument.cpp
+    syntax/HereDocument.hpp
     syntax/LostNames.cpp
     syntax/Natives.hpp
     syntax/Dialect.hpp
@@ -272,6 +275,7 @@ if(ENDO_TESTING)
         prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp
+        syntax/HereDocument_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp
         syntax/ParserDecl_test.cpp
@@ -281,6 +285,7 @@ if(ENDO_TESTING)
         syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
+        syntax/PromptEscape_test.cpp
         syntax/PromptLine_test.cpp
         syntax/PromptRest_test.cpp
         syntax/PromptStart_test.cpp

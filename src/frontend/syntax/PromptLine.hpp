@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/Dialect.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <frontend/syntax/WordScope.hpp>
@@ -69,6 +70,7 @@ struct LineToken
     bool isBareWord = false;     ///< Whether it is a word of a command.
     bool startsPart = false;     ///< Whether a part starts with it.
     bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
+    bool isHereText = false;     ///< Whether it is the text of a here-document, below the line of its `<<`.
 };
 
 /// What parseLine() returns.

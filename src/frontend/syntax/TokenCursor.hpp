@@ -15,7 +15,9 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Dialect.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -171,7 +173,8 @@ enum class ReadMode : uint8_t
     Expression, ///< As an expression: operators are tokens of their own.
     Command,    ///< As the words of a command. A bare word is a Token::Identifier with the text exactly as it
                 ///< is written, up to a blank or a character that means something in a command. It has
-                ///< complete pairs of `{}` and `[]` only. All other tokens are those of an expression.
+                ///< complete pairs of `{}` and `[]` only. At the prompt, a `\` in it can take the meaning of
+                ///< such a character or of a line break. All other tokens are those of an expression.
 };
 
 /// Reads the tokens of a file, one at a time.
@@ -237,6 +240,10 @@ class TokenCursor
     /// @param mode How to read them.
     void reread(ReadMode mode);
 
+    /// Reads the current token, the one behind a command, and all behind it again as an expression. A `\` at
+    /// the end of a line in front of it still belongs to the command.
+    void endCommand();
+
     /// Takes a `"…"` of the prompt; the current token is its first quote. A `\` and what follows it does not
     /// end the string, and neither does a `"` in the `$(…)` in it.
     /// @param behind How the token behind the string is read.
@@ -256,6 +263,19 @@ class TokenCursor
     /// Goes to a place inside of a text that has been taken, and reads a token there as in a command.
     /// @param place Where the token starts.
     void jumpInto(SourceRange const& place);
+
+    /// Finds the lines below the one of the previous token up to the delimiter; lines that an earlier call
+    /// took are passed over. With TabHandling::Remove, the tabs in front of them leave the source. The
+    /// current token is read again. The lines stay in the source until dropHereDocument(), so that what
+    /// stands in them can be read.
+    /// @param delimiter The word on a line of its own that ends the text.
+    /// @return Their text, as it stands in the source, with all line breaks as line feeds; nothing if the
+    ///         delimiter does not come, and then nothing is taken.
+    [[nodiscard]] std::optional<RawString> takeHereDocument(HereDelimiter const& delimiter);
+
+    /// Takes the lines of the last takeHereDocument() out of the source: they are empty lines from then on.
+    /// The current token is read again.
+    void dropHereDocument();
 
     /// Has to be called where a part of a line of the prompt starts, with its first token as the current one.
     /// If the part starts with a path such as `//bin/ls`, which is a comment in an expression, that becomes
@@ -362,6 +382,10 @@ class TokenCursor
     [[nodiscard]] bool canStartPart(Position const& position) const noexcept;
     [[nodiscard]] bool startsComment(Position const& position, ReadMode mode) const noexcept;
     [[nodiscard]] Position skipBlanksAndComments(Position position, ReadMode mode) noexcept;
+    [[nodiscard]] bool isBehindSeparator() const noexcept;
+    [[nodiscard]] bool canContinueLine(ReadMode mode) const noexcept;
+    [[nodiscard]] Position behindContinuations(Position const& position) noexcept;
+    [[nodiscard]] Position endOfWord(Position position, WordPosition place) const noexcept;
     [[nodiscard]] std::optional<SyntaxToken> readWord();
     void noteComment(SourceRange const& range) noexcept;
     void notePath(SourceRange const& range) noexcept;
@@ -382,13 +406,19 @@ class TokenCursor
     Predecessor _last;                                       ///< The last token that was read.
     Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
-    SourceRange _partSeparator {};               ///< The token in front of the part of the line. A
-                                                 ///< `&` can also be the start of a part.
-    std::size_t _partStart = 0;                  ///< Where the part of the line starts, in bytes.
-    ReadMode _mode = ReadMode::Expression;       ///< How the source is read.
-    TickMeaning _ticks = TickMeaning::String;    ///< What a `'` starts.
-    bool _isLexerBehind = false;                 ///< Whether the lexer has to be moved before it can read on.
-    CommentChain _comments;                      ///< The last comments that were read.
+    SourceRange _partSeparator {};            ///< The token in front of the part of the line. A
+                                              ///< `&` can also be the start of a part.
+    std::size_t _partStart = 0;               ///< Where the part of the line starts, in bytes.
+    ReadMode _mode = ReadMode::Expression;    ///< How the source is read.
+    TickMeaning _ticks = TickMeaning::String; ///< What a `'` starts.
+    bool _isLexerBehind = false;              ///< Whether the lexer has to be moved before it can read on.
+    bool _isTouched = false;                  ///< Whether the token to be read touches the last one.
+    CommentChain _comments;      ///< The last comments that were read. A `\` at the end of a line
+                                 ///< connects lines like a comment.
+    SourceRange _commandEnd {};  ///< Where the last token of the last command stands.
+    uint32_t _continuedLine = 0; ///< The line below the last `\` that continued one.
+    std::optional<std::pair<std::size_t, std::size_t>> _hereLines; ///< The first and last line to drop.
+    std::size_t _takenLines = 0;                 ///< The first line that no here-document took.
     std::optional<PathInComment> _pathInComment; ///< The one in front of the token that is read next.
     std::size_t _inspectedLines = 0;             ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;                      ///< Whether the lexer still has its first token.

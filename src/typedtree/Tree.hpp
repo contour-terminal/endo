@@ -674,7 +674,8 @@ struct CommandVariable
 /// What the first stage of a `command` reads.
 struct CommandInput
 {
-    SourceRange range; ///< Where the function stage that computes it stands in the source.
+    SourceRange range; ///< Where the function stage that computes it, or the here operator and its word,
+                       ///< stand in the source.
     ExprId text {};    ///< The text, a `str`.
 };
 

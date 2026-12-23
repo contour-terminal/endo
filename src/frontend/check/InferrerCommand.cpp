@@ -381,6 +381,8 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
             expect(plain, primitive(Primitive::Str));
         checkTextual(variable.value->range, type, { .what = "the value of a variable", .hint = "" });
     }
+    if (node.input)
+        check(*node.input, primitive(Primitive::Str));
     checkPipeline(node);
     // What the last stage gives.
     auto value = primitive(Primitive::Str);

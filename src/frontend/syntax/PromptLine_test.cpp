@@ -610,7 +610,6 @@ TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
         "is not possible here",
         "is not available in files",
         "is not replaced in this string",
-        "does not change what follows it",
     });
     return std::ranges::any_of(Later, [&](auto const part) { return message.contains(part); });
 }
