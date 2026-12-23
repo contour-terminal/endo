@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <format>
+#include <iterator>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include <frontend/syntax/HereDocument.hpp>
+#include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/PromptWords.hpp>
+
+namespace endo::frontend::syntax
+{
+
+std::optional<std::pair<HereDelimiter, std::size_t>> readHereDelimiter(std::string_view rest,
+                                                                       TabHandling tabs)
+{
+    if (rest.starts_with('"') || rest.starts_with('\''))
+    {
+        auto const end = rest.find(rest.front(), 1);
+        if (end == std::string_view::npos || end == 1)
+            return std::nullopt;
+        return std::pair {
+            HereDelimiter {
+                .text = std::string { rest.substr(1, end - 1) },
+                .expansion = HereExpansion::Literal,
+                .tabs = tabs,
+            },
+            end + 1,
+        };
+    }
+    auto const word = rest.substr(0, rest.find_first_of(" \t\r;|&<>()\"'"));
+    if (word.empty() || word.find_first_of("\\$`") != std::string_view::npos)
+        return std::nullopt;
+    return std::pair {
+        HereDelimiter { .text = std::string { word }, .expansion = HereExpansion::Expanded, .tabs = tabs },
+        word.size(),
+    };
+}
+
+std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)
+{
+    auto delimiters = std::vector<HereDelimiter> {};
+    while (true)
+    {
+        // A comment ends what the line says.
+        auto const found = findOutside(line, [](std::string_view rest) {
+            return rest.starts_with("<<") || rest.starts_with(" #") || rest.starts_with("\t#");
+        });
+        if (found >= line.size() || line[found] != '<')
+            return delimiters;
+        line.remove_prefix(found);
+        if (line.starts_with("<<<"))
+        {
+            line.remove_prefix(3);
+            continue;
+        }
+        auto const tabs = line.starts_with("<<-") ? TabHandling::Remove : TabHandling::Keep;
+        line = withoutBlanks(line.substr(tabs == TabHandling::Remove ? 3 : 2));
+        if (auto delimiter = readHereDelimiter(line, tabs))
+        {
+            line.remove_prefix(delimiter->second);
+            delimiters.push_back(std::move(delimiter->first));
+        }
+    }
+}
+
+/// Reads `<<EOF` with its lines, or `<<< word`. The current token is the operator. The result has the text as
+/// its target until takeHereInput() moves it to the command.
+Redirect Parser::parseHereRedirect()
+{
+    auto const operation = peek();
+    auto const start = operation.range;
+    take();
+    auto value = operation.kind == Token::LessLessLess
+                     ? parseHereString()
+                     : parseHereDocument(operation.kind == Token::LessLessDash ? TabHandling::Remove
+                                                                               : TabHandling::Keep);
+    auto const range = spanFrom(start);
+    // What the command reads is named by the operator and its word, not by the lines of the text.
+    value->range = range;
+    return { .kind = RedirectKind::HereText,
+             .range = range,
+             .target = CommandArgument {
+                 .kind = ArgumentKind::Value, .range = range, .parts = {}, .value = std::move(value) } };
+}
+
+/// Reads the word behind `<<<` and gives it with a line break.
+ExprPtr Parser::parseHereString()
+{
+    if (isBoundary(peek()) || at(Token::EndOfInput))
+        failIncurably("a word after '<<<'");
+    if (at(Token::Identifier) && peek().text.starts_with("..."))
+        fail(peek().range, "'<<<' takes one word", "write <<< (join \"\\n\" list)");
+    if (_failed)
+        return errorExpr();
+    auto argument = parseCommandArgument(CommandPart::Target);
+    if (_failed)
+        return errorExpr();
+    // Patterns are no patterns here, so such a word is one text.
+    auto const isPlain =
+        argument.kind == ArgumentKind::Word && std::ranges::none_of(argument.parts, [](WordPart const& part) {
+            return part.value || part.kind == WordPartKind::Home;
+        });
+    if (isPlain)
+    {
+        auto text = std::string {};
+        for (auto const& part: argument.parts)
+            text += part.text;
+        return make<Expr>(argument.range, StringLit { .value = text + '\n' });
+    }
+    auto word = makeText(std::move(argument));
+    auto const range = word->range;
+    if (auto* const literal = std::get_if<StringLit>(&word->node))
+    {
+        literal->value += '\n';
+        return word;
+    }
+    auto parts = std::vector<ExprPtr> {};
+    parts.push_back(std::move(word));
+    parts.push_back(make<Expr>(range, StringLit { .value = "\n" }));
+    return make<Expr>(range, Interpolation { .parts = std::move(parts) });
+}
+
+/// Reads the delimiter behind `<<` and takes the lines of the text out of the source.
+ExprPtr Parser::parseHereDocument(TabHandling tabs)
+{
+    auto const found =
+        isBoundary(peek()) ? std::nullopt : readHereDelimiter(_cursor.restOfLine(peek().range), tabs);
+    if (!found)
+    {
+        fail(peek().range, "expected a word that ends the here-document", "write <<EOF, or <<'EOF'");
+        return errorExpr();
+    }
+    auto const& delimiter = found->first;
+    auto const range = peek().range;
+    if (at(Token::DblQuoteStart))
+    {
+        if (!_cursor.takeQuoted(ReadMode::Command))
+            failUnclosedString(range);
+        else
+            readFirst();
+    }
+    else
+    {
+        take();
+    }
+    if (_failed)
+        return errorExpr();
+    auto const raw = _cursor.takeHereDocument(delimiter);
+    if (!raw)
+    {
+        // More lines can bring the end, so this is no mistake yet.
+        _isIncomplete = true;
+        fail(range,
+             "the here-document is not closed",
+             std::format("write a line with only {}", delimiter.text));
+        return errorExpr();
+    }
+    readFirst();
+    auto value = delimiter.expansion == HereExpansion::Literal
+                     ? make<Expr>(raw->range, StringLit { .value = raw->text })
+                     : expandText(*raw, ExpansionPlace::HereDocument);
+    _cursor.dropHereDocument();
+    readFirst();
+    return value;
+}
+
+/// Moves the text of a here-document or here-string of a command to its input, and fails if it cannot have
+/// one there.
+void Parser::takeHereInput(CommandExpr& command)
+{
+    auto const isHere = [](Redirect const& redirect) {
+        return redirect.kind == RedirectKind::HereText;
+    };
+    for (auto& stage: command.stages)
+    {
+        auto* const program = std::get_if<ProgramStage>(&stage);
+        if (program == nullptr)
+            continue;
+        auto& redirects = program->redirects;
+        auto const found = std::ranges::find_if(redirects, isHere);
+        if (found == redirects.end())
+            continue;
+        if (&stage != &command.stages.front())
+            fail(found->range,
+                 "only the first command of a pipeline can have a here-document or here-string",
+                 "move it to the first command");
+        else if (std::ranges::count_if(redirects, isHere) > 1)
+            fail(std::ranges::find_if(std::next(found), redirects.end(), isHere)->range,
+                 "a command can have only one here-document or here-string",
+                 "join the texts");
+        else if (auto const file = std::ranges::find(redirects, RedirectKind::Input, &Redirect::kind);
+                 file != redirects.end())
+            fail(found->range,
+                 "a command cannot read a file and a here-document or here-string",
+                 "remove one of the two");
+        command.input = std::move(found->target->value);
+        redirects.erase(found);
+    }
+}
+
+} // namespace endo::frontend::syntax

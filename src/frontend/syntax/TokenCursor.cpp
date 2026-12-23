@@ -548,6 +548,54 @@ void TokenCursor::jumpInto(SourceRange const& place)
     reread(ReadMode::Command);
 }
 
+std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& delimiter)
+{
+    auto const first = std::max<std::size_t>(_previousRange.endLine, _takenLines);
+    auto const indentationOf = [&](std::size_t index) {
+        auto const line = textOf(index);
+        return delimiter.tabs == TabHandling::Remove ? std::min(line.find_first_not_of('\t'), line.size())
+                                                     : std::size_t { 0 };
+    };
+    auto const below = std::views::iota(std::min(first, _lines.size()), _lines.size());
+    auto const found = std::ranges::find_if(below, [&](std::size_t index) {
+        return textOf(index).substr(indentationOf(index)) == delimiter.text;
+    });
+    if (found == below.end())
+        return std::nullopt;
+    auto const index = *found;
+
+    // The tabs leave the source itself, since a `$(…)` in the text is read where it stands. From the last
+    // line on, so that the offsets of the lines above stay right.
+    for (auto const line: std::views::iota(first, index + 1) | std::views::reverse)
+        if (auto const tabs = indentationOf(line); tabs > 0)
+            _text.erase(_lines[line].offset, tabs);
+    _lines = linesOf(_text);
+    _takenLines = index + 1;
+    _hereLines = std::pair { first, index };
+    _known = { .offset = 0, .line = 1, .column = 1 };
+    reread(_mode);
+    auto const start = _lines[first].offset;
+    return RawString { .text = _text.substr(start, _lines[index].offset - start),
+                       .range = { .line = static_cast<uint32_t>(first + 1),
+                                  .column = 1,
+                                  .endLine = static_cast<uint32_t>(index + 1),
+                                  .endColumn = 1 } };
+}
+
+void TokenCursor::dropHereDocument()
+{
+    if (!_hereLines)
+        return;
+    auto const [first, index] = *std::exchange(_hereLines, std::nullopt);
+    auto const start = _lines[first].offset;
+    auto const end = _lines[index].offset + textOf(index).size();
+    _text.replace(start, end - start, std::string(index - first, '\n'));
+    _lines = linesOf(_text);
+    _known = { .offset = 0, .line = 1, .column = 1 };
+    _comments = {};
+    reread(_mode);
+}
+
 void TokenCursor::startPart()
 {
     auto const last = std::exchange(_last, _previous);

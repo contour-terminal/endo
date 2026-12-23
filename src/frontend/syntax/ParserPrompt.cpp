@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/PromptOperand.hpp>
@@ -484,7 +485,25 @@ ExprPtr Parser::parseBehindValue(SourceRange const& start, ExprPtr value)
 std::string Parser::startingText(SourceRange const& place) const
 {
     auto text = std::string { _cursor.restOfLine(place) };
-    for (auto const line: std::views::iota(std::size_t { place.line } + 1, _cursor.lineCount() + 1))
+    // The lines of here-documents are text, whatever they look like.
+    auto first = std::size_t { place.line } + 1;
+    auto const lineAt = [this](std::size_t line) {
+        auto const number = static_cast<uint32_t>(line);
+        return _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 });
+    };
+    for (auto const& delimiter: hereDelimitersIn(text))
+    {
+        auto const isEnd = [&](std::size_t line) {
+            auto rest = lineAt(line);
+            if (delimiter.tabs == TabHandling::Remove)
+                rest.remove_prefix(std::min(rest.find_first_not_of('\t'), rest.size()));
+            return rest == delimiter.text;
+        };
+        while (first <= _cursor.lineCount() && !isEnd(first))
+            ++first;
+        ++first;
+    }
+    for (auto const line: std::views::iota(std::min(first, _cursor.lineCount() + 1), _cursor.lineCount() + 1))
     {
         auto const number = static_cast<uint32_t>(line);
         auto const below = withoutBlanks(

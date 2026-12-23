@@ -15,6 +15,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 
 namespace endo::frontend::syntax
@@ -246,6 +247,19 @@ class TokenCursor
     /// @param place Where the token starts.
     void jumpInto(SourceRange const& place);
 
+    /// Finds the lines below the one of the previous token up to the delimiter; lines that an earlier call
+    /// took are passed over. With TabHandling::Remove, the tabs in front of them leave the source. The
+    /// current token is read again. The lines stay in the source until dropHereDocument(), so that what
+    /// stands in them can be read.
+    /// @param delimiter The word on a line of its own that ends the text.
+    /// @return Their text, as it stands in the source, with all line breaks as line feeds; nothing if the
+    ///         delimiter does not come, and then nothing is taken.
+    [[nodiscard]] std::optional<RawString> takeHereDocument(HereDelimiter const& delimiter);
+
+    /// Takes the lines of the last takeHereDocument() out of the source: they are empty lines from then on.
+    /// The current token is read again.
+    void dropHereDocument();
+
     /// Has to be called where a part of a line of the prompt starts, with its first token as the current one.
     /// If the part starts with a path such as `//bin/ls`, which is a comment in an expression, that becomes
     /// the current token.
@@ -368,13 +382,15 @@ class TokenCursor
     std::deque<SyntaxToken> _pending; ///< Tokens that were read but are behind the current one.
     SourceRange _previousRange { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 };
     std::string _previousText;
-    Predecessor _previous;                                   ///< The token before the current one.
-    Predecessor _last;                                       ///< The last token that was read.
-    Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
-    uint32_t _serial = 0;                                    ///< The number of tokens read so far.
-    std::size_t _partStart = 0;                              ///< Where the part of the line starts, in bytes.
-    ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
-    TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
+    Predecessor _previous;                                         ///< The token before the current one.
+    Predecessor _last;                                             ///< The last token that was read.
+    Position _known { .offset = 0, .line = 1, .column = 1 };       ///< The last place that endOfLast() found.
+    uint32_t _serial = 0;                                          ///< The number of tokens read so far.
+    std::optional<std::pair<std::size_t, std::size_t>> _hereLines; ///< The first and last line to drop.
+    std::size_t _takenLines = 0;               ///< The first line that no here-document took.
+    std::size_t _partStart = 0;                ///< Where the part of the line starts, in bytes.
+    ReadMode _mode = ReadMode::Expression;     ///< How the source is read.
+    TickMeaning _ticks = TickMeaning::String;  ///< What a `'` starts.
     bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.
     CommentChain _comments;                    ///< The last comments that were read.
     std::optional<SourceRange> _pathInComment; ///< See pathInComment().

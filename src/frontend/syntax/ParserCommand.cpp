@@ -37,6 +37,9 @@ namespace
     constexpr auto RedirectOperators =
         std::array { Token::Greater, Token::GreaterGreater, Token::GreaterAmp, Token::Less };
 
+    /// The operators of here-documents and here-strings, which only the prompt has.
+    constexpr auto HereOperators = std::array { Token::LessLess, Token::LessLessDash, Token::LessLessLess };
+
     /// How a redirect is written: its operator, and what touches it on the left.
     struct RedirectInfo
     {
@@ -211,6 +214,7 @@ CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
             command.stages.emplace_back(parseProgramStage("|"));
     }
     endCommand(command);
+    takeHereInput(command);
     return command;
 }
 
@@ -578,6 +582,8 @@ void Parser::failConstructWord(SourceRange range, std::string_view word)
 /// @return Whether a redirect starts at the current token.
 bool Parser::startsRedirect()
 {
+    if (_dialect == Dialect::Prompt && std::ranges::contains(HereOperators, peek().kind))
+        return true;
     if (std::ranges::contains(RedirectOperators, peek().kind))
         return true;
     auto const isNumber = at(Token::Identifier) && std::ranges::all_of(peek().text, isDigit);
@@ -600,6 +606,8 @@ void Parser::checkProcessSubstitution()
 /// Reads a redirect.
 Redirect Parser::parseRedirect()
 {
+    if (_dialect == Dialect::Prompt && std::ranges::contains(HereOperators, peek().kind))
+        return parseHereRedirect();
     auto const start = peek().range;
     auto source = std::string {};
     if (!std::ranges::contains(RedirectOperators, peek().kind))

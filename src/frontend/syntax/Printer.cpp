@@ -289,6 +289,11 @@ namespace
                 write(" ");
                 list("env", command.env);
             }
+            if (command.input)
+            {
+                write(" ");
+                list("input", command.input);
+            }
             sequenceBehind(command.stages);
             write(")");
         }

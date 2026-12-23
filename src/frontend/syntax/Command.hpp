@@ -85,14 +85,15 @@ struct CommandArgument
 /// The ways to redirect input and output.
 enum class RedirectKind : uint8_t
 {
-    Input,         ///< `< file`
-    Output,        ///< `> file`
-    AppendOutput,  ///< `>> file`
-    Errors,        ///< `2> file`
-    AppendErrors,  ///< `2>> file`
-    Both,          ///< `&> file`
-    AppendBoth,    ///< `&>> file`
-    ErrorsToOutput ///< `2>&1`
+    Input,          ///< `< file`
+    Output,         ///< `> file`
+    AppendOutput,   ///< `>> file`
+    Errors,         ///< `2> file`
+    AppendErrors,   ///< `2>> file`
+    Both,           ///< `&> file`
+    AppendBoth,     ///< `&>> file`
+    ErrorsToOutput, ///< `2>&1`
+    HereText        ///< `<<` or `<<<`; the parser moves its text to CommandExpr::input, so no tree has it.
 };
 
 /// A redirect of a program.
@@ -152,9 +153,11 @@ struct EnvBinding
 struct CommandExpr
 {
     std::vector<EnvBinding> env; ///< Variables for the external programs in it.
+    ExprPtr input;               ///< What the first stage reads, a `str`; null if there is nothing.
     std::vector<Stage> stages;   ///< At least one; the first is a ProgramStage.
 
-    static constexpr auto Children = std::tuple { &CommandExpr::env, &CommandExpr::stages };
+    static constexpr auto Children =
+        std::tuple { &CommandExpr::env, &CommandExpr::input, &CommandExpr::stages };
 };
 
 } // namespace endo::frontend::syntax

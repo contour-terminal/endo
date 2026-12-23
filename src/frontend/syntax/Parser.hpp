@@ -655,6 +655,10 @@ class Parser
     [[nodiscard]] static std::span<ExpansionRule const> expansionRules() noexcept;
     [[nodiscard]] ExprPtr expandText(RawString const& raw, ExpansionPlace place);
     [[nodiscard]] ExprPtr parseExpanded(ExpansionPlace place);
+    [[nodiscard]] Redirect parseHereRedirect();
+    [[nodiscard]] ExprPtr parseHereString();
+    [[nodiscard]] ExprPtr parseHereDocument(TabHandling tabs);
+    void takeHereInput(CommandExpr& command);
 
     // }}}
     // {{{ Variables and outputs at the prompt (PromptVariables.cpp)
