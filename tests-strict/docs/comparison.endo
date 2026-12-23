@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What can be compared
+# expect: (true, true, true, true)
+# expect: (true, false, true)
+# expect: (true, true)
+# expect:
+# mode: check
+
+uses console
+
+println (1 == 1, 1 <> 2, "a" < "b", "Z" < "a")
+# => (true, true, true, true)
+
+println ([1; 2] == [1; 2], Some 1 == None, (1, "a") == (1, "a"))
+# => (true, false, true)
+
+println (2KB > 1500B, 90s == 1min + 30s)
+# => (true, true)

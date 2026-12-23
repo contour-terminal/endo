@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <ctime>
 #include <functional>
+#include <limits>
+#include <ranges>
 
 /// Measures time in tests.
 namespace endo::frontend::testing
@@ -26,17 +28,19 @@ class ProcessorTime
 };
 
 /// Measures how long a function takes, see ProcessorTime.
-/// @param body The function. It is called twice.
-/// @return The shorter time of the two runs, in seconds.
+/// @param body The function. It is called three times.
+/// @return The shortest time of the runs, in seconds.
 [[nodiscard]] inline double timeOf(std::function<void()> const& body)
 {
-    auto const measure = [&] {
+    constexpr auto Runs = 3;
+    auto shortest = std::numeric_limits<double>::infinity();
+    for ([[maybe_unused]] auto const run: std::views::iota(0, Runs))
+    {
         auto const time = ProcessorTime {};
         body();
-        return time.seconds();
-    };
-    auto const first = measure();
-    return std::min(first, measure());
+        shortest = std::min(shortest, time.seconds());
+    }
+    return shortest;
 }
 
 } // namespace endo::frontend::testing

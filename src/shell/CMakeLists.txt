@@ -20,6 +20,8 @@ add_library(endo-shell-common STATIC
     ContextSignalling.cpp
     ShellIntegration.hpp
     ShellIntegration.cpp
+    UserVariable.hpp
+    UserVariable.cpp
     history/History.hpp
     history/History.cpp
     history/PersistentHistory.hpp
@@ -106,6 +108,8 @@ add_library(endo-shell STATIC
     # Completion
     completion/Completer.hpp
     completion/Completer.cpp
+    completion/CoreVmCompletion.hpp
+    completion/CoreVmCompletion.cpp
     completion/CompletionProvider.hpp
     completion/CompletionAdapter.hpp
     completion/CompletionAdapter.cpp
@@ -182,8 +186,6 @@ add_library(endo-shell STATIC
     # Builtins
     builtins/InlineCommandDescriptor.hpp
     builtins/InlineCommandDescriptors.cpp
-    builtins/WhichDescriptor.hpp
-    builtins/WhichDescriptor.cpp
     builtins/InlineCommands.cpp
     builtins/Registration.cpp
     builtins/ProcessExecution.cpp
@@ -203,6 +205,10 @@ add_library(endo-shell STATIC
     # Format
     FormatCommand.hpp
     FormatCommand.cpp
+
+    # Check of programs in the strict language
+    CheckCommand.hpp
+    CheckCommand.cpp
 
     # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
     CompileCommand.hpp
@@ -281,7 +287,7 @@ if(ENDO_ISOLINE_SHELL)
     else()
         target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
     endif()
-    target_link_libraries(endo-shell PUBLIC endo-ide PRIVATE endo-engine endo-program)
+    target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -333,6 +339,8 @@ if(ENDO_TESTING)
     add_executable(test-endo-shell
         test_main.cpp
         Shell_test.cpp
+        CheckCommand_test.cpp
+        FormatCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp
@@ -345,10 +353,13 @@ if(ENDO_TESTING)
         ui/modules/GitModule_test.cpp
         ui/modules/HostnameModule_test.cpp
         ui/modules/PathModule_test.cpp
+        ui/modules/ShellLevelModule_test.cpp
         ui/Gradient_test.cpp
         builtins/BuiltinCommands_test.cpp
+        completion/BuiltinSpecs_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
+        completion/FileCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
         completion/CompleterFunctionRegistry_test.cpp
         completion/ScriptedCompleter_test.cpp
@@ -413,6 +424,22 @@ if(ENDO_TESTING)
         enable_sanitizers(test-endo-interactive)
         enable_clang_tidy(test-endo-interactive)
         enable_static_linking(test-endo-interactive)
+
+        # Lines of the prompt on the engine. A program of its own for the same reason as test-endo-display.
+        add_executable(test-endo-prompt
+            test_main.cpp
+            interactive/PromptCommands_test.cpp
+            interactive/PromptControl_test.cpp
+            interactive/PromptValues_test.cpp
+            interactive/PromptWords_test.cpp
+            interactive/TestPrompt.hpp
+        )
+        target_link_libraries(test-endo-prompt endo-shell endo-engine core::testing Catch2::Catch2)
+        add_test(NAME test-endo-prompt COMMAND test-endo-prompt)
+        set_tests_properties(test-endo-prompt PROPERTIES TIMEOUT 300)
+        enable_sanitizers(test-endo-prompt)
+        enable_clang_tidy(test-endo-prompt)
+        enable_static_linking(test-endo-prompt)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
@@ -430,6 +457,7 @@ if(ENDO_TESTING)
             "engine-mistake|tests-strict/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
             "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
             "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: divisionByZero|read"
+            "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
             "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index|read"
             "engine-missing-file|tests-trees/missing.tree|1|^endo: [^\n]*missing.tree: |read"
             "engine-invalid-tree|src/shell/engine/testdata/invalid.tree|1|invalid.tree:1:1: expected|read"
@@ -438,6 +466,12 @@ if(ENDO_TESTING)
     else()
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline|read")
+    endif()
+    if(ENDO_ISOLINE_SHELL)
+        # The formatter of the strict language is chosen by the engine that is asked for.
+        add_test(NAME engine-format
+            COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/tests-strict/completers/gh.endo)
+        set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
     endif()
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")

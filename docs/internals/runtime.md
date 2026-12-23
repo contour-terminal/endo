@@ -72,8 +72,10 @@ smallest of 300 runs that took turns:
 | `println 1` | 26.3 ms | 25.9 ms |
 | `println ([1; 2; 3] \|> map (fun x -> x + 1))` | 28.5 ms | 44.3 ms |
 
-The embedded library makes `endo` 0.2 MB larger. At every start, the front end still reads and checks the source of the
-library to know the types of its functions. That takes 7.9 ms, in both columns.
+The embedded library makes `endo` 0.2 MB larger. When this was measured, the front end
+also checked the source of the library at every start, in both columns, to know what its functions need of their type
+variables, such as `'a: ordered` for `sort`. Now the build tool `endo-write-limits` does that, and the front end only reads
+the declarations. A mistake in the library, or a function whose limits are not known, fails the build.
 
 ## Tests
 

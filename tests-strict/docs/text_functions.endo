@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions for texts
+# expect: ("Hello, World", "é IS E", "ababab")
+# expect: (true, false, "aLL")
+# expect: (["a"; "b"; ""; "c"], "a+b")
+# expect: (["one"; "two"], ["n"; "é"])
+# expect: (3, 2, 2)
+# expect: (Ok 2.5, "1,234,567")
+# expect:
+# mode: check
+
+uses console
+
+let text = "  Hello, World  "
+
+println (trim text, toUpper "é is e", repeat 3 "ab")
+# => ("Hello, World", "é IS E", "ababab")
+
+println (contains "World" text, startsWith "He" text, replace "l" "L" "all")
+# => (true, false, "aLL")
+
+println (split "," "a,b,,c", join "+" ["a"; "b"])
+# => (["a"; "b"; ""; "c"], "a+b")
+
+println (lines "one\ntwo\n", graphemes "né")
+# => (["one"; "two"], ["n"; "é"])
+
+println (byte_length "né", codepoint_length "né", grapheme_length "né")
+# => (3, 2, 2)
+
+println (parseF64 "2.5", formatNumber "," 1234567)
+# => (Ok 2.5, "1,234,567")

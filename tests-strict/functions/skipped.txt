@@ -1,12 +1,3 @@
-captured_implicit_return_type.endo  not supported yet: commands
+clause_ends_with_if.endo  not supported yet: the clauses requires
+clause_ends_with_match.endo  not supported yet: the clauses requires
 tail_recursive_hof.endo  not supported yet: the clauses requires
-variadic_alias_multiple_string_args.endo  not supported yet: commands
-variadic_alias_with_string_args.endo  not supported yet: commands
-variadic_capture_mode_with_splat.endo  not supported yet: commands
-variadic_flag_args.endo  not supported yet: commands
-variadic_ir_generation_1.endo  not supported yet: commands
-variadic_ir_generation_2.endo  not supported yet: commands
-variadic_ir_generation_3.endo  not supported yet: commands
-variadic_stmt_level_ampersand.endo  not supported yet: commands
-variadic_stmt_level_with_splat.endo  not supported yet: commands
-variadic_unquoted_shell_args.endo  not supported yet: commands

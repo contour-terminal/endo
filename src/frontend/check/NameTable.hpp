@@ -126,6 +126,10 @@ class NameTable
     /// than a file, it is one by its path.
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
+    /// Puts a module in the place of all modules of that name. Nothing is known about the names that it
+    /// lacks, since they can be those of the others.
+    void replaceModule(std::string_view name);
+
     /// Adds a type and its cases, by default also as names of their own. A type `Port` that can be called has
     /// the function `tryPort`, unless there is a value of that name.
     void addType(std::string_view name,
@@ -183,6 +187,9 @@ class NameTable
     bool _isUnknown = false;
     bool _isOnlyPath = false;
 };
+
+/// @return Whether a meaning is the function `tryPort` of a type.
+[[nodiscard]] bool isTryFunction(NameEntry const& entry);
 
 /// @param type The name of a type.
 /// @return The name of the function that converts to it if its condition holds, `tryPort` for `Port`. Empty

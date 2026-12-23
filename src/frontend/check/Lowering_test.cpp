@@ -14,6 +14,7 @@
 
 #include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <typedtree/TestTree.hpp>
@@ -382,6 +383,9 @@ TEST_CASE("Lowering: what is not supported yet is reported once")
         // What stands for it is no option.
         "type Port = i64 where self > 0\nlet a = (tryPort 1)?",
         "type Port = i64 where self > 0\nlet p = Port 1\nlet a = tryPort 1 ?| p",
+        "type P = (i64, i64) where fst self > 0\nlet a = (tryP (1, 2))?.fst",
+        "type P = (i64, i64) where fst self > 0\ntype S = | R of i64 * i64\n"
+        "let f () = Some (R ((tryP (1, 2))?))",
     });
     for (auto const source: samples)
     {

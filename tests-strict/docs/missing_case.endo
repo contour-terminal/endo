@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A match without an arm for one of the cases
+# expect-error: missing: Triangle _
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of radius: f64
+    | Square of side: f64
+    | Triangle of base: f64 * height: f64
+
+let area (shape: Shape): f64 =
+    match shape with
+    | Circle radius -> 3.14159 * radius * radius
+    | Square side -> side * side
+
+println (area (Square 2.0))

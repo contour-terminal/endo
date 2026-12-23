@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Taking tuples and records apart
+# expect: ("a", 1, 2.5, "Alice", 30)
+# expect:
+# mode: check
+
+uses console
+
+type Person = { name: str; age: i64 }
+
+let (first, second) = ("a", 1)
+let (_, third) = (true, 2.5)
+let { name; age } = { name = "Alice"; age = 30 }
+
+println (first, second, third, name, age)
+# => ("a", 1, 2.5, "Alice", 30)

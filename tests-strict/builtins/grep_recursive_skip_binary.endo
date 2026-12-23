@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: grep -rI detects binary files through the injected FileSystem (text files are searched)
-# expect: /test/dir/b.txt:has a needle
+# expect: dir/b.txt:has a needle
 # mode: check
 
 # aux-file: dir/a.txt
@@ -11,4 +11,4 @@ has a needle
 # main-file:
 uses console, process, fs.read
 
-& grep -rI --color=never needle /test/dir
+& grep -rI --color=never needle dir

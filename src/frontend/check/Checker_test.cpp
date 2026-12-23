@@ -26,6 +26,7 @@
 #include <frontend/check/Library.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 
@@ -383,6 +384,11 @@ TEST_CASE("Checker: a file that is no UTF-8")
     REQUIRE(results.front().diagnostics.size() == 1);
     CHECK(summaryOf(results) == "/Lib.endo\n  2: this is not valid UTF-8\n");
     CHECK(results.front().diagnostics.front().hint == "save the file as UTF-8");
+
+    // Nothing is listed from such a text, whatever it looks like.
+    auto const withClause = resultOf("let f (n: i64): i64\n    requires n > 0\n  = n\n" + bytes);
+    CHECK(withClause.notChecked.empty());
+    CHECK(withClause.manualResources.empty());
 }
 
 TEST_CASE("Checker: what is not UTF-8 has a place in characters")
@@ -464,13 +470,12 @@ TEST_CASE("Checker: a module with statements")
     CHECK(resultOf(source).notChecked.empty());
 }
 
-TEST_CASE("Checker: a command is listed as not checked")
+TEST_CASE("Checker: a command has a tree and is not listed as not checked")
 {
     auto const result = resultOf("& git status\nprintln \"a\"\n");
     CHECK(result.isCorrect());
-    REQUIRE(!result.notChecked.empty());
-    CHECK(result.notChecked.front().what == "command");
-    CHECK(result.notChecked.front().kind == NotCheckedKind::Unverified);
+    CHECK(result.notChecked.empty());
+    CHECK(result.tree);
 }
 
 TEST_CASE("Checker: a file that needs what is not supported yet has no tree and no error")
@@ -874,7 +879,7 @@ TEST_CASE("Checker: every program of the corpus")
               == counter.clauses);
         CHECK(listed["where"] == counter.conditions);
         CHECK(listed["assert"] + listed["assume"] == counter.claims);
-        CHECK(listed["command"] == counter.commands);
+        CHECK(!listed.contains("command"));
         CHECK(std::ranges::is_sorted(result.notChecked, {}, &NotChecked::range));
         total.uses += counter.uses;
         total.clauses += counter.clauses;
@@ -938,7 +943,7 @@ TEST_CASE("Checker: the path of a file tells what it can do with the shell's pro
     auto const messagesOf = [&](std::string const& path) {
         auto const results = files.check(path);
         REQUIRE(results.size() == 1);
-        CHECK(results.front().tree.has_value() == results.front().diagnostics.empty());
+        CHECK((results.front().tree != nullptr) == results.front().diagnostics.empty());
         return testing::messages(results.front().diagnostics);
     };
     CHECK(messagesOf("/c/init.endo").empty());

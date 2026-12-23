@@ -6,7 +6,7 @@
 # expect: Unix Makefiles
 # expect: Watcom WMake
 # expect:
-# source-file: tests-strict/completers/cmake.endo
+# source-file: data/strict/completers/cmake.endo
 # mode: check
 
 uses console

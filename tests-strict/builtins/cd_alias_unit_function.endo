@@ -5,6 +5,6 @@
 
 uses console, process
 
-let cdr () = & cd /tmp
+let cdr () = & cd /
 
 (cdr ())?

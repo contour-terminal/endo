@@ -219,9 +219,10 @@ void Parser::failExpected(std::string_view expected, std::string_view hint)
         return;
     if (auto const* const confusion = rowOf(ConfusionHints, token); hint.empty() && confusion != nullptr)
         hint = confusion->hint;
+    auto address = addressHint();
     fail(token.range,
          std::format("expected {}, but found {}", expected, describe(token)),
-         std::string { hint });
+         address.empty() ? std::string { hint } : std::move(address));
 }
 
 /// @return A part of a construct and the place of the construct, for a message.
@@ -524,7 +525,7 @@ void Parser::inspectToken()
     _isQuiet = isQuiet;
 
     auto const& token = peek();
-    if (_isQuiet || _dialect == Dialect::Prompt || _hasReportedTab || !token.hasTabInIndent)
+    if (_dialect == Dialect::Prompt || _isQuiet || _hasReportedTab || !token.hasTabInIndent)
         return;
     _hasReportedTab = true;
     report({ .line = token.range.line,

@@ -20,7 +20,7 @@
 # expect: --version
 # expect: --help
 # expect:
-# source-file: tests-strict/completers/cmake.endo
+# source-file: data/strict/completers/cmake.endo
 # mode: check
 
 uses console

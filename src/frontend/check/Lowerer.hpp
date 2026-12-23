@@ -61,6 +61,8 @@ class Lowerer
     {
         uint32_t arity = 0;     ///< The number of parameters; 0 for a value.
         bool isMutable = false; ///< Whether it can be assigned.
+        /// The environment variable that has its value as text; empty if there is none.
+        std::string exportedAs;
         /// For a function with a `...rest`: how many parameters stand in front of it.
         std::optional<uint32_t> fixedArguments;
     };
@@ -217,7 +219,19 @@ class Lowerer
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
     void closeAtEnd(syntax::Pattern const& target);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
-    void exportVariable(syntax::Pattern const& name, SourceRange range);
+
+    /// @return Whether the bindings of the top level stay when the file has run, as those of a session file
+    ///         do: later lines of the prompt use them, and functions that the file has given to the shell.
+    [[nodiscard]] bool outlivesCommand() const noexcept
+    {
+        return _file.resolved.kind == typedtree::FileKind::Session;
+    }
+
+    /// Writes the value of a name at the top level into its environment variable.
+    /// @param target A name for which TopLevelInfo::exportedAs is set.
+    /// @param type Its type.
+    /// @param range The place of the whole statement, which the name and the value get too.
+    [[nodiscard]] ExprId setVariable(TopLevelRef target, TypeId type, SourceRange range, Position position);
     [[nodiscard]] std::vector<typedtree::Generic> genericsOf(syntax::NodeId name) const;
 
     // }}}
@@ -238,21 +252,46 @@ class Lowerer
     /// @return How to close the new values that the names of the pattern stand for, each value once.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern,
                                                                  syntax::Expr const& subject);
-    /// Adds one name for each new value in a pattern that must be closed.
-    void addCleanup(syntax::Pattern const& pattern,
-                    syntax::Expr const& subject,
-                    std::vector<typedtree::LocalCleanup>& cleanup);
+
+    /// What is known about the values in a pattern that must be closed.
+    struct Closables
+    {
+        std::vector<typedtree::LocalCleanup> cleanup; ///< One name for each new value.
+        /// For each name what its value belongs to; null if it is new. See ownerOf().
+        std::map<LocalId, syntax::Expr const*> owners;
+
+        /// A name whose value is new in one alternative and belongs to something in another.
+        struct Mixed
+        {
+            syntax::Pattern const* name = nullptr;
+            syntax::Expr const* owner = nullptr;
+        };
+
+        std::optional<Mixed> mixed; ///< The first such name.
+    };
+
+    /// Adds the values in a pattern that must be closed.
+    void addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found);
     /// @param type A type whose declarations are in the tree.
-    /// @return Whether a value of it can have one in it that must be closed. Nothing is known about a type
-    ///         variable, so it counts.
+    /// @return Whether a value of it can have one in it that must be closed, and that a pattern can take out.
+    ///         Nothing is known about a type variable, so it counts; a function does not.
     [[nodiscard]] bool canHoldClosable(TypeId type);
-    /// @return Whether the value of an expression, or a part of it, belongs to a name, which outlives the
-    /// arms
-    ///         of a `match` on it.
-    [[nodiscard]] bool belongsToName(syntax::Expr const& expr);
-    /// @return The expressions inside of another one that can give its value or a part of it; none if it
-    /// makes
-    ///         a value in any other way, such as by a call.
+    /// @return The name, or the field or element of one, that the value of an expression or a part of it
+    ///         belongs to, and that outlives the arms of a `match` on it; null if the value is new.
+    [[nodiscard]] syntax::Expr const* ownerOf(syntax::Expr const& expr);
+    /// @return What a call gives to a function, also behind a dot, in a pipe, or in a function that has some
+    /// of
+    ///         its arguments already.
+    [[nodiscard]] std::vector<syntax::Expr const*> givenIn(syntax::Expr const& call) const;
+    /// @param kept An expression for which isKept() is true.
+    /// @return The name in it that has the value; `_` is one too.
+    [[nodiscard]] syntax::Expr const& rootOf(syntax::Expr const& kept) const;
+    /// @param kept What ownerOf() found.
+    /// @return The name in it that has the value.
+    [[nodiscard]] std::string_view rootName(syntax::Expr const& kept) const;
+    /// @return The expressions inside of another one that can give its value or a part of it. For a call,
+    /// these
+    ///         are its arguments.
     [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(syntax::Expr const& expr) const;
 
     /// A block that is being lowered.
@@ -340,14 +379,6 @@ class Lowerer
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ModuleDecl const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ErrorStmt const& node);
-
-    template <typename Node>
-        requires NotLowered<Node>
-    std::nullopt_t statement(syntax::Stmt const& statement, Node const& /*node*/)
-    {
-        notSupported(statement.range, NotLoweredName<Node>);
-        return std::nullopt;
-    }
 
     // }}}
     // {{{ LowererSequence.cpp: what runs later, and comprehensions
@@ -521,13 +552,6 @@ class Lowerer
     ExprId visit(syntax::Expr const& expr, syntax::Unreachable const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::ErrorExpr const& node, Position position);
 
-    template <typename Node>
-        requires NotLowered<Node>
-    ExprId visit(syntax::Expr const& expr, Node const& /*node*/, Position /*position*/)
-    {
-        return lost(expr.range, NotLoweredName<Node>);
-    }
-
     [[nodiscard]] ExprId rangeCall(syntax::Range const& node,
                                    TypeId type,
                                    SourceRange range,
@@ -602,6 +626,43 @@ class Lowerer
     /// @return `.isSome` and the like.
     [[nodiscard]] ExprId caseTest(ExprId value, std::string_view name, SourceRange range);
     [[nodiscard]] static bool isCaseTest(std::string_view name);
+
+    // }}}
+    // {{{ LowererCommand.cpp: commands
+
+    struct Pipeline;
+    struct Operand;
+    struct StagePlan;
+    struct CommandPlan;
+    ExprId visit(syntax::Expr const& expr, syntax::CommandExpr const& node, Position position);
+    /// Lowers the stages from one on. A function among them divides them into several nodes `command`.
+    /// @param input What the first of them reads, if a function computes it.
+    [[nodiscard]] ExprId stagesFrom(Pipeline& pipeline,
+                                    std::size_t first,
+                                    std::optional<typedtree::CommandInput> input);
+    /// Lowers some stages without functions.
+    [[nodiscard]] ExprId command(Pipeline& pipeline,
+                                 std::span<syntax::Stage const> stages,
+                                 std::optional<typedtree::CommandInput> input,
+                                 typedtree::CommandMode mode,
+                                 TypeId type);
+    [[nodiscard]] ExprId callStage(syntax::FunctionStage const& stage, ExprId text);
+    [[nodiscard]] ExprId withLineEnd(ExprId text, SourceRange range);
+    /// @return A value as a text.
+    [[nodiscard]] ExprId textOf(syntax::Expr const& expr);
+    [[nodiscard]] Operand operandOf(syntax::CommandArgument const& argument);
+    /// Makes the arguments of an operand from its words.
+    void assemble(Operand& operand);
+    /// Moves what has to be computed before the command, so that each thing is computed once and in the
+    /// order in which it is written.
+    void arrange(CommandPlan& plan, std::vector<ExprId>& before);
+    /// Lowers the operands of some stages without functions.
+    [[nodiscard]] CommandPlan planOf(Pipeline& pipeline,
+                                     std::span<syntax::Stage const> stages,
+                                     std::optional<typedtree::CommandInput> const& input);
+    /// @return Another node for an expression without parts that can be computed at any time.
+    [[nodiscard]] ExprId again(ExprId constant);
+    [[nodiscard]] TypeId resultWithError(TypeId ok);
 
     // }}}
     // {{{ LowererOperator.cpp: operators
@@ -743,7 +804,9 @@ class Lowerer
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
-    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
+    std::set<LocalId> _newElements;          ///< See ownerOf(): the names of elements that nothing else has.
+    std::set<syntax::NodeId> _mixedPatterns; ///< Those reported because of Closables::mixed.
+    std::size_t _exprCount = 0;              ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

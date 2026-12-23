@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -9,6 +10,7 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/PromptWords.hpp>
 #include <frontend/syntax/StringEscape.hpp>
@@ -281,14 +283,15 @@ namespace
     }
 
     /// @param comment A comment up to the end of the line.
-    /// @return Whether it starts with a path such as `//server/share`.
+    /// @return Whether something touches its `//`, as in `//server/share` and `//*`, or if it is only
+    /// slashes.
+    ///         It could be an argument, and a command must not lose one without a word.
     [[nodiscard]] bool isPathInComment(std::string_view comment) noexcept
     {
         if (!comment.starts_with("//"))
             return false;
-        auto const path = comment.substr(2);
-        auto const word = path.substr(0, path.find_first_of(IndentBlanks));
-        return !word.starts_with('/') && word.contains('/');
+        auto const behind = comment.find_first_not_of('/');
+        return behind == std::string_view::npos || !IndentBlanks.contains(comment[behind]);
     }
 
     /// @param kind A token.
@@ -315,6 +318,7 @@ namespace
         rest.isFirstOnLine = false;
         rest.hasSpaceBefore = false;
         rest.hasTabInIndent = false;
+        rest.pathBefore.reset();
         token.range.endLine = token.range.line;
         token.range.endColumn = rest.range.column;
         return rest;
@@ -798,20 +802,15 @@ TokenCursor::Position TokenCursor::skipBlanksAndComments(Position position, Read
         else
         {
             auto const length = std::min(rest.find('\n'), rest.size());
-            if (_dialect == Dialect::File && position.line == _last.range.endLine
-                && isPathInComment(rest.substr(0, length)))
-                _pathInComment = { .line = position.line,
-                                   .column = position.column,
-                                   .endLine = position.line,
-                                   .endColumn = position.column + 2 };
             // Only the end of the line or file follows.
             auto const endColumn = _lines[position.line - 1].length + 1;
+            auto const range = SourceRange { .line = position.line,
+                                             .column = position.column,
+                                             .endLine = position.line,
+                                             .endColumn = endColumn };
+            notePath(range);
             if (mode == ReadMode::Command)
-                keepComment({ .line = position.line,
-                              .column = position.column,
-                              .endLine = position.line,
-                              .endColumn = endColumn },
-                            CommentForm::Line);
+                keepComment(range, CommentForm::Line);
             position.offset += length;
             position.column = endColumn;
         }
@@ -826,15 +825,17 @@ std::optional<SyntaxToken> TokenCursor::readWord()
     auto const end = endOfLast();
     _pathInComment.reset();
     auto const start = skipBlanksAndComments(end, ReadMode::Command);
+    auto const rest = std::string_view { _text }.substr(start.offset);
     auto length = std::size_t { 0 };
     auto column = start.column;
     auto braces = 0;
     auto brackets = 0;
-    while (start.offset + length < _text.size())
+    while (length < rest.size())
     {
-        auto const character = firstCharacterOf(std::string_view { _text }.substr(start.offset + length));
+        auto const character = firstCharacterOf(rest.substr(length));
         braces += static_cast<int>(character.value == U'{') - static_cast<int>(character.value == U'}');
-        brackets += static_cast<int>(character.value == U'[') - static_cast<int>(character.value == U']');
+        auto const isCloser = character.value == U']' && !isFirstInSet(rest, length);
+        brackets += static_cast<int>(character.value == U'[') - static_cast<int>(isCloser);
         if (!isWordCharacter(character.value) || braces < 0 || brackets < 0)
             break;
         length += character.length;
@@ -1107,7 +1108,11 @@ uint32_t TokenCursor::layoutLineOf(SyntaxToken const& token)
     // Each comment is looked at once, since a line can have many.
     auto const& comments = _lexer.comments();
     for (auto const& comment: comments | std::views::drop(_comments.count))
+    {
         keepComment(comment);
+        if (comment.style != CommentStyle::FSharp)
+            notePath(rangeOf(comment.location));
+    }
     _comments.count = comments.size();
     return token.range.line == _comments.endLine ? _comments.line : token.range.line;
 }
@@ -1118,6 +1123,25 @@ void TokenCursor::noteComment(SourceRange const& range) noexcept
     if (range.line != _comments.endLine)
         _comments.line = range.line;
     _comments.endLine = range.endLine;
+}
+
+/// Remembers a comment up to the end of the line if it could be a path. Of several, one behind a token counts
+/// first, and then the one that is furthest right. At the prompt, a path in a command is never read as a
+/// comment.
+void TokenCursor::notePath(SourceRange const& range) noexcept
+{
+    if (_dialect == Dialect::Prompt || !isPathInComment(restOfLine(range)))
+        return;
+    auto const line = range.line == _comments.endLine ? _comments.line : range.line;
+    auto const column = line > _last.range.endLine ? widthOfIndentation(textOf(line - 1)) + 1 : 0;
+    if (_pathInComment
+        && (_pathInComment->layoutColumn == 0 || (column != 0 && column <= _pathInComment->layoutColumn)))
+        return;
+    _pathInComment = { .range = { .line = range.line,
+                                  .column = range.column,
+                                  .endLine = range.line,
+                                  .endColumn = range.column + 2 },
+                       .layoutColumn = column };
 }
 
 /// Adds a comment to those of the file. One in `(* … *)` also counts for the layout.
@@ -1251,6 +1275,7 @@ void TokenCursor::place(SyntaxToken& token)
     }
 
     auto const line = layoutLineOf(token);
+    token.pathBefore = std::exchange(_pathInComment, std::nullopt);
     token.isFirstOnLine = line > _last.range.endLine;
     token.lineColumn = _last.lineColumn;
     token.lineSerial = _last.lineSerial;

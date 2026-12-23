@@ -1046,7 +1046,7 @@ std::expected<Ending, std::string> Session::run(SharedModule const& module)
         .marks = compiled.marks,
         .commands = compiled.commands,
         .tables = compiled.tables,
-        .session = std::nullopt,
+        .session = compiled.session,
     };
     return _state->run(std::move(description), &module).transform_error([&](std::string const& error) {
         return std::format("{}: {}", compiled.file, error);

@@ -31,8 +31,10 @@ files, so `endo format` skips the folder in CI.
 - Declare the effects of the top-level code with `uses`.
 - A test is a script. With `# session-file: init`, `directory-config` or `completer` it counts as a file of the
   user's session, which can use the properties of the shell.
+- The files in `docs/` are the samples of the pages in `docs/strict/language/`, which show everything behind the
+  directives. Change both together. A line with `# =>` there repeats an `# expect:` line.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
-- Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
+- Do not depend on time, user, folder or network. `completers/` and `examples/fetch.endo`, which is skipped, are the
   exceptions. A test runs in an empty folder of its own, where it can write files.
 - A test that needs a program such as `/bin/echo` has `# only-on: posix`. Windows skips it, without an entry in
   `skipped.txt`.
@@ -100,6 +102,10 @@ Not converted from these folders:
 - tests of the difference between inlined and compiled functions, which the strict language does not have.
 
 From `examples/` and `data/completers/`, every file was converted. In them:
+
+The programs themselves are in `data/strict/`, as they are shipped. The files in `examples/` and in the folders of
+`completers/` load them with `# source-file:`, so what users get is what is tested. `clauses/` has the forms of five
+examples with `requires`, `decreases` and `where`, which are not shipped as long as clauses are not supported.
 
 - `examples/calculator.endo`: a division by zero gives "no result" instead of 0.
 - `examples/tuples.endo`: `fst` of a tuple with three elements became `.fst`, since a function for pairs does not accept

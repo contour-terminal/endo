@@ -183,6 +183,12 @@ inline constexpr auto ShellProperties = std::to_array<ShellProperty>({
       .description = "Gives the color of the time of day." },
 });
 
+/// The functions of Natives.endoi that change the session of the user, so only files with
+/// PropertyAccess::Full have them. `Shell.setUserVariable` is none of them: it only writes to the terminal,
+/// as scripts do.
+inline constexpr auto SessionFunctions =
+    std::to_array<std::string_view>({ "Shell.bind", "Shell.loadEnvironment" });
+
 /// @param name A name, as in `Prompt.layout`.
 /// @return The property with it, or null if there is none.
 [[nodiscard]] constexpr ShellProperty const* findShellProperty(std::string_view name) noexcept

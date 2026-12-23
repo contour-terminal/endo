@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -177,6 +178,14 @@ TEST_CASE("Shell properties: what init.endo can do with them", "[frontend][promp
     CHECK(reportedIn(source).empty());
 }
 
+TEST_CASE("Shell properties: a program cannot use what is meant for the prompt itself",
+          "[frontend][prompt][properties]")
+{
+    auto const name = GENERATE(as<std::string> {}, "words", "lastExitCode", "get", "set", "setFunction");
+    CAPTURE(name);
+    CHECK_FALSE(reportedIn("let x = Prompt." + name).empty());
+}
+
 TEST_CASE("Shell properties: mistakes", "[frontend][prompt][properties]")
 {
     auto const mistake = GENERATE(from_range(std::to_array<Mistake>({
@@ -297,6 +306,50 @@ TEST_CASE("Shell properties: a completer can read them, but not set them", "[fro
           == "1:1 'shell_ls_icons' has another name now -> write in init.endo: Shell.lsIcons <- false\n");
 }
 
+/// The functions of the shell, each in a call.
+constexpr auto CallsOfShell = std::to_array<std::pair<std::string_view, std::string_view>>({
+    { "Shell.bind", R"((Shell.bind "ctrl+t" "transpose")?)" },
+    { "Shell.loadEnvironment", R"((Shell.loadEnvironment "vcvarsall.bat" ["x64"])?)" },
+    { "Shell.setUserVariable", R"((Shell.setUserVariable "NAME" "value")?)" },
+});
+
+TEST_CASE("Shell functions: a session file can call them", "[frontend][prompt][properties]")
+{
+    auto const [name, call] = GENERATE(from_range(CallsOfShell));
+    CAPTURE(name);
+    CHECK(reportedIn(call).empty());
+
+    auto const result = lowered(call, "init.endo", FileKind::Session);
+    REQUIRE(result.tree.has_value());
+    CHECK(mistakesOf(*result.tree).empty());
+    CHECK_THAT(endo::typedtree::toText(*result.tree), ContainsSubstring(std::string { name }));
+
+    // The arguments are texts, and the result has to be used.
+    CHECK_THAT(reportedIn(std::format("{} 1", name)), ContainsSubstring("expected str"));
+    CHECK_FALSE(reportedIn(call.substr(0, call.size() - 1)).empty());
+}
+
+TEST_CASE("Shell functions: which files have them", "[frontend][prompt][properties]")
+{
+    auto const [name, call] = GENERATE(from_range(CallsOfShell));
+    auto const kind = GENERATE(FileKind::Script, FileKind::Module);
+    CAPTURE(name);
+    auto const inFunction = std::format("let f () =\n    {}\n    Ok ()", call);
+    auto const inCompleter = reportedIn(inFunction, FileKind::Session, PropertyAccess::ReadOnly);
+    if (!std::ranges::contains(SessionFunctions, name))
+    {
+        CHECK(reportedIn(inFunction, kind).empty());
+        CHECK(inCompleter.empty());
+        return;
+    }
+    CHECK(reportedIn(inFunction, kind)
+          == std::format("2:6 '{}' belongs to the shell and can only be used in init.endo -> move it there\n",
+                         name));
+    CHECK(inCompleter == std::format("2:6 a completer cannot use '{}' -> call it in init.endo\n", name));
+    // Also without a call.
+    CHECK_THAT(reportedIn(std::format("let g = {}", name), kind), ContainsSubstring("belongs to the shell"));
+}
+
 TEST_CASE("Shell properties: settings of the AI features have no effect", "[frontend][prompt][properties]")
 {
     // What stands behind the arrow does not matter, also if it would be a mistake.
@@ -364,6 +417,9 @@ TEST_CASE("Shell properties: calls in the tree", "[frontend][prompt][properties]
                      R"("Shell.isInteractive")",
                      R"x((callDirect (builtin "Prompt.set"))x",
                      R"("Prompt.spacing")" } },
+        { .source = "let mine () = \"> \"\nPrompt.indicator <- mine",
+          .parts = { R"x((function 0 "mine" outlivesCommand)x",
+                     R"x((callDirect (builtin "Prompt.setFunction"))x" } },
         { .source = "open Prompt\nlet f () =\n    match layout with\n    | Layout.Boxed -> 1\n    | _ -> 2",
           .parts = { R"x((callDirect (builtin "Prompt.get"))x", R"("Prompt.layout")", R"("Boxed")" } },
     };

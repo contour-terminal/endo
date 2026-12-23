@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -115,6 +116,9 @@ class LineLanguage
     [[nodiscard]] virtual EditedLine inserted(std::string_view text,
                                               std::size_t cursor,
                                               std::string_view candidate) = 0;
+
+    /// @return The names of the built-in commands, and of what else can stand in their place.
+    [[nodiscard]] virtual std::set<std::string> const& builtinCommandNames() const = 0;
 
     /// @return What went wrong in functions of the user that complete() called, once.
     [[nodiscard]] virtual std::vector<std::string> takeCompletionErrors() = 0;

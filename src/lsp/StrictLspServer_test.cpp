@@ -159,15 +159,18 @@ struct Session
 
 // {{{ The connection
 
-TEST_CASE("Server: it announces the four functions that it has", "[lsp][lifecycle]")
+TEST_CASE("Server: it announces the functions that it has", "[lsp][lifecycle]")
 {
     auto const capabilities = run({}).resultOf(1)["capabilities"];
     auto names = std::vector<std::string> {};
     for (auto const& [name, value]: capabilities.items())
         names.push_back(name);
     CHECK(names
-          == std::vector<std::string> {
-              "completionProvider", "definitionProvider", "hoverProvider", "textDocumentSync" });
+          == std::vector<std::string> { "completionProvider",
+                                        "definitionProvider",
+                                        "documentFormattingProvider",
+                                        "hoverProvider",
+                                        "textDocumentSync" });
     CHECK(capabilities["textDocumentSync"]["change"] == 1);
 }
 
@@ -474,3 +477,24 @@ TEST_CASE("Server: a document without a file", "[lsp][uri]")
 }
 
 // }}}
+
+TEST_CASE("Server: formatting is one edit of the whole text, and none for a mistake", "[lsp][formatting]")
+{
+    auto const formattingOf = [](std::string_view source) {
+        auto const request = sendRequest(
+            "textDocument/formatting",
+            Json { { "textDocument", Json { { "uri", Uri } } }, { "options", Json { { "tabSize", 4 } } } },
+            2);
+        return run({ opened(source), request }).resultOf(2);
+    };
+
+    // The end of the range is counted in UTF-16 units: the last line has two for its one emoji.
+    auto const edits = formattingOf("let   x = 1\nlet s = \"\xF0\x9F\x98\x80\"");
+    REQUIRE(edits.size() == 1);
+    CHECK(edits[0]["newText"] == "let x = 1\nlet s = \"\xF0\x9F\x98\x80\"\n");
+    CHECK(edits[0]["range"]["start"] == Json { { "line", 0 }, { "character", 0 } });
+    CHECK(edits[0]["range"]["end"] == Json { { "line", 1 }, { "character", 12 } });
+
+    CHECK(formattingOf("let = 1\n") == Json::array());
+    CHECK(formattingOf("let x = 1\n") == Json::array());
+}

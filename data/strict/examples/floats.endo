@@ -1,0 +1,62 @@
+// Floating-point arithmetic and conversions
+
+uses console
+
+let pi = 3.14
+
+println pi
+
+// Basic arithmetic
+print "1.5 + 2.5 = "
+println (1.5 + 2.5)
+print "5.0 - 2.5 = "
+println (5.0 - 2.5)
+print "3.0 * 2.5 = "
+println (3.0 * 2.5)
+print "7.0 / 2.0 = "
+println (7.0 / 2.0)
+print "7.5 % 2.0 = "
+println (7.5 % 2.0)
+
+// Exponentiation
+print "2.0 ** 3.0 = "
+println (2.0 ** 3.0)
+
+// Negation
+print "-3.14 = "
+println (-3.14)
+
+// A whole number must be converted before it meets a float
+let one = 1
+
+print "f64 one + 2.5 = "
+println (f64 one + 2.5)
+print "2.5 + f64 one = "
+println (2.5 + f64 one)
+
+// Comparisons
+let yesOrNo condition = if condition then "yes" else "no"
+
+print "2.5 < 3.0 ? "
+println (yesOrNo (2.5 < 3.0))
+print "3.0 > 2.5 ? "
+println (yesOrNo (3.0 > 2.5))
+print "2.5 == 2.5 ? "
+println (yesOrNo (2.5 == 2.5))
+
+// Floats in an interpolated string
+println $"pi={pi}"
+
+// Functions with float arguments
+let double x = x * 2.0
+
+print "double 3.5 = "
+println (double 3.5)
+
+// Circle area
+let radius = 5.0
+
+let area = 3.14159 * radius * radius
+
+print "area = "
+println area

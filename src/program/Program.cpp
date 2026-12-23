@@ -15,7 +15,6 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/NotChecked.hpp>
-#include <frontend/check/NotLowered.hpp>
 #include <program/Program.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -67,12 +66,12 @@ namespace
     [[nodiscard]] std::vector<Diagnostic> notSupportedIn(frontend::CheckResult const& file)
     {
         auto reasons = std::vector<Diagnostic> {};
-        for (auto const& place: file.notChecked)
-            if (place.what.starts_with(frontend::NotLoweredPrefix))
+        for (auto const& entry: file.notChecked)
+            if (entry.kind == frontend::NotCheckedKind::NotSupported)
                 reasons.push_back({ .severity = Severity::Error,
-                                    .message = place.what,
+                                    .message = entry.what,
                                     .file = file.file,
-                                    .range = place.range,
+                                    .range = entry.range,
                                     .hint = {} });
         return reasons;
     }
@@ -219,11 +218,12 @@ Exit exitOf(runtime::Ending const& ending, std::string_view file)
         core::Overloaded {
             [](runtime::Completed const&) { return Exit {}; },
             [&](runtime::Failure const& failure) {
-                return failed(std::format("{}:{}:{}: check failed: {}",
-                                          failure.file,
-                                          failure.range.line,
-                                          failure.range.column,
-                                          toString(failure.kind)));
+                // A command typed at the prompt is in no file.
+                auto const place =
+                    failure.file.empty()
+                        ? std::string {}
+                        : std::format("{}:{}:{}: ", failure.file, failure.range.line, failure.range.column);
+                return failed(std::format("{}check failed: {}", place, toString(failure.kind)));
             },
             [&](runtime::RuntimeFailure const& failure) {
                 return failed(std::format("{}: check failed: {}", file, failure.message));

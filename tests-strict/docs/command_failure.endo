@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Where the error of a command goes
+# expect: exit code 1: 'cat' failed with exit code 1
+# expect: exit code 127: 'no-such-program' was not found
+# expect:
+# mode: check
+
+uses process, console
+
+let show (path: str): result<unit, Error> =
+    & cat (path) 2> /dev/null
+    println "shown"
+    Ok ()
+
+match show "no-such-file" with
+| Ok _ -> println "fine"
+| Error e -> println $"exit code {e.code}: {e.message}"
+# => exit code 1: 'cat' failed with exit code 1
+
+try
+    & no-such-program
+with
+| Error e -> println $"exit code {e.code}: {e.message}"
+# => exit code 127: 'no-such-program' was not found

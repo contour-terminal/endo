@@ -8,11 +8,7 @@
 namespace endo
 {
 
-/// @brief Completion provider for builtin command arguments with enumerated values.
-///
-/// Handles argument completion for builtins like `set_prompt_preset`, `set_prompt_layout`,
-/// etc. that accept a known set of string values. Delegates to `builtinArgumentCandidates()`
-/// from the shared completion engine.
+/// @brief Completes the arguments of `bind`: options, keys and actions.
 class BuiltinArgumentCompleter: public CompletionProvider
 {
   public:
@@ -20,6 +16,7 @@ class BuiltinArgumentCompleter: public CompletionProvider
     [[nodiscard]] bool canHandle(CompletionContextType type) const override;
 
     [[nodiscard]] int priority() const override { return 92; }
+
     [[nodiscard]] bool isExclusiveFor(CompletionContext const& context) const override;
 };
 

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/catalogue/EmbeddedLimits.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/RepeatedNames.hpp>
@@ -69,6 +70,15 @@ namespace
     constexpr auto RemovedFunctions = std::to_array<RemovedFunction>({
         { .name = "Markdown.content", .replacement = "md.content", .kind = ReplacementKind::Field },
         { .name = "int_of_string", .replacement = "parseI64" },
+        { .name = "open_csv",
+          .replacement = "there is no reader of CSV yet",
+          .kind = ReplacementKind::Advice },
+        { .name = "open_json",
+          .replacement = "read the text of the file and use Json.query",
+          .kind = ReplacementKind::Advice },
+        { .name = "run_script",
+          .replacement = "share code with import, or run the script by its path with &",
+          .kind = ReplacementKind::Advice },
         { .name = "string", .replacement = "toText" },
         { .name = "string_length", .replacement = "grapheme_length" },
         { .name = "string_of_int", .replacement = "toText" },
@@ -208,7 +218,8 @@ class Catalogue::Loader
 {
   public:
     /// @param limits See Catalogue::load(); must outlive this object.
-    explicit Loader(FunctionLimits const& limits): _limits { limits } {}
+    /// @param missing See there, too.
+    Loader(FunctionLimits const& limits, MissingLimits missing): _limits { limits }, _missing { missing } {}
 
     [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(
         std::span<LibraryFile const> files, std::span<ShellProperty const> properties)
@@ -675,6 +686,9 @@ class Catalogue::Loader
         }
         if (auto const limits = _limits.find(fullName); limits != _limits.end())
             scheme.variables = limits->second;
+        else if (_missing == MissingLimits::Refused)
+            source.diagnostics.error(binding.target->range,
+                                     std::format("the limits of '{}' are not known", fullName));
         addFunction(source,
                     binding.target->range,
                     { .name = std::move(fullName),
@@ -741,6 +755,7 @@ class Catalogue::Loader
     };
 
     FunctionLimits const& _limits;
+    MissingLimits _missing;
     Catalogue _catalogue;
     std::vector<PendingType> _pending;
     std::set<std::string, std::less<>> _names; ///< The names of all functions, also of the private ones.
@@ -748,9 +763,10 @@ class Catalogue::Loader
 
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files,
                                                                   FunctionLimits const& limits,
-                                                                  std::span<ShellProperty const> properties)
+                                                                  std::span<ShellProperty const> properties,
+                                                                  MissingLimits missing)
 {
-    return Loader { limits }.load(files, properties);
+    return Loader { limits, missing }.load(files, properties);
 }
 
 std::string libraryNameOf(std::string_view file, std::string_view name)
@@ -760,7 +776,17 @@ std::string libraryNameOf(std::string_view file, std::string_view name)
 
 Catalogue const& Catalogue::builtIn()
 {
-    return builtInLibrary().catalogue;
+    // To check the library takes several times as long as to load it, and this happens at every start.
+    static auto const loaded = [] {
+        auto const limits = embeddedLimits();
+        // endo-write-limits has loaded the same files with the same limits, so there is no error.
+        return limits.rows.empty()
+                   ? std::optional<Catalogue> {}
+                   : Catalogue::load(
+                         embeddedLibraryFiles(), limitsFrom(limits), ShellProperties, MissingLimits::Refused)
+                         .value();
+    }();
+    return loaded ? *loaded : builtInLibrary().catalogue;
 }
 
 CatalogueFunction const* Catalogue::findFunction(std::string_view name) const

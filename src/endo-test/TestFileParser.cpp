@@ -285,6 +285,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 result.expectExprs.emplace_back(*val);
                 continue;
             }
+            if (parseDirective(line, "needs-endo"))
+            {
+                result.needsEndo = true;
+                continue;
+            }
             if (parseDirective(line, "unused-detection"))
             {
                 result.unusedValueDetection = true;

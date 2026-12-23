@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "CommandResolver.hpp"
 
-#include <endo-language/builtins/BuiltinSignatures.hpp>
-
 #include <core/Environment.hpp>
 
 #include <filesystem>
+#include <utility>
 
 #include <platform/ProgramSearch.hpp>
 
 namespace endo
 {
 
-CommandResolver::CommandResolver(core::Environment const& env, core::platform::FileSystem const& fs):
-    _env(env), _fs(fs)
+CommandResolver::CommandResolver(core::Environment const& env,
+                                 core::platform::FileSystem const& fs,
+                                 std::set<std::string> builtins):
+    _env(env), _fs(fs), _builtins(std::move(builtins))
 {
 }
 
@@ -23,8 +24,7 @@ CommandInfo CommandResolver::resolve(std::string_view command) const
         return { .type = CommandType::NotFound, .tooltip = "command not found" };
 
     // Check for builtins first
-    auto const& builtins = builtinNames();
-    if (builtins.count(std::string(command)))
+    if (_builtins.contains(std::string(command)))
         return { .type = CommandType::Builtin, .tooltip = "shell builtin" };
 
     // TODO: Check for aliases when implemented
@@ -98,18 +98,6 @@ std::string CommandResolver::resolutionCacheKey(core::Environment const& env)
 std::vector<std::filesystem::path> CommandResolver::pathDirectories(core::Environment const& env)
 {
     return platform::pathDirectories(env);
-}
-
-std::set<std::string> const& CommandResolver::builtinNames()
-{
-    static auto const names = [] {
-        auto const builtins = userFacingBuiltins();
-        auto result = std::set<std::string>();
-        for (auto const& info: builtins)
-            result.insert(info.name);
-        return result;
-    }();
-    return names;
 }
 
 } // namespace endo

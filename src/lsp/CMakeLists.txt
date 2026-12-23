@@ -84,7 +84,7 @@ add_library(endo-lsp-strict STATIC
     StrictLspServer.cpp
 )
 target_link_libraries(endo-lsp-strict PUBLIC endo-ide core::platform nlohmann_json::nlohmann_json
-                                      PRIVATE endo-editor-protocol core::base)
+                                      PRIVATE endo-editor-protocol endo-format core::base)
 target_include_directories(endo-lsp-strict PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 enable_sanitizers(endo-lsp-strict)
 enable_clang_tidy(endo-lsp-strict)

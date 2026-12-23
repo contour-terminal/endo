@@ -211,6 +211,9 @@ the prompt are functions there. The functions give a `result`, so a `?` stands b
 `source` without `&` is an error that shows how to write it. `& bind` and `& source-env` are errors that name the
 function. At the prompt, you type all these commands without `&`, as before.
 
+Scripts and modules do not have `Shell.bind` and `Shell.loadEnvironment`, since these change the session of the user.
+They do have `Shell.setUserVariable`.
+
 `source` and `.` can only be used in top-level code, also inside an `if`, `match`, `for` or `try`. In a function they
 are an error.
 
@@ -481,8 +484,10 @@ let update () =
 
 ### Effects
 
-A file whose top-level code does something to the outside begins with a `uses` line. The error for a
-missing one lists the words.
+A file whose top-level code does something to the outside begins with a `uses` line.
+
+**The `uses` line is accepted, but not checked yet:** a file without it runs. Write it now all the same,
+since it will be checked.
 
 <!-- strict -->
 <!-- endo-no-check -->
@@ -507,6 +512,7 @@ if File.exists "/etc/hosts" then
 - An exported function in a module needs a `uses` line of its own. Functions in `init.endo` and in scripts do
   not.
 - A loop or recursion that visibly comes to an end needs nothing. For any other, write `uses diverge`.
+  This is also accepted, but not checked yet; write it now, since it will be checked.
 - At the prompt you never write effects.
 
 ### Modules
