@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <expected>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <isoline/api/Store.hpp>
+#include <isoline/api/Types.hpp>
+#include <isoline/binary/Types.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/Interrupts.hpp>
+
+namespace endo::runtime
+{
+
+/// `(ref array)`, which every array type fits: the type of a host function cannot name one of a module.
+inline constexpr auto AnyArray = isoline::api::ValueType {
+    .kind = isoline::api::ValueKind::Ref,
+    .nullable = isoline::binary::Nullable::No,
+    .heap = { .kind = isoline::binary::AbstractHeapType::Array },
+};
+
+/// What the host functions of a session work with. All of it outlives them.
+struct HostServices
+{
+    isoline::api::Store& store; ///< The store of the program that calls.
+    Host& host;                 ///< The session's surroundings.
+    Interrupts& interrupts;     ///< The rules for Ctrl-C.
+    std::string& complaint;     ///< Why a host function failed; see hostFailure().
+};
+
+/// A function that programs import from the module `host`.
+struct HostFunction
+{
+    std::string name;            ///< The name programs import it by.
+    isoline::api::FuncType type; ///< Its type.
+    /// Makes the function for one session. Like every host function, it must not throw.
+    std::function<std::shared_ptr<isoline::api::IHostFunction>(HostServices)> make;
+};
+
+/// The host functions every session has:
+///
+/// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
+/// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
+/// - floatFunctions().
+/// @return Them.
+[[nodiscard]] std::vector<HostFunction> hostFunctions();
+
+/// Ends the program because a host function was used in a way the code generator never should: Session::run()
+/// then returns an error, not an Ending.
+/// @param services The session's services.
+/// @param name The name of the host function.
+/// @param complaint What is wrong.
+/// @return What the host function is to return as its error.
+[[nodiscard]] std::unexpected<isoline::api::Abrupt> hostFailure(HostServices const& services,
+                                                                std::string_view name,
+                                                                std::string_view complaint);
+
+/// Calls a function of a program from a host function. Every host function that calls back does it with this
+/// one, and returns the error it gives, whatever else it does.
+///
+/// It does not go through the runtime module's `enter`, which would catch the exception only for it to be
+/// thrown again. So `failure`, `exit` and `cancelled` stay the runtime module's exceptions and a trap stays a
+/// trap. The function may have parameters and results.
+/// @param context The context of the host function.
+/// @param function The function to call: the reference the program passed.
+/// @param args Its arguments.
+/// @param results Receives its results.
+/// @return Nothing if it returned; else how it ended.
+[[nodiscard]] std::expected<void, isoline::api::Abrupt> callBack(
+    isoline::api::HostContext& context,
+    isoline::api::Ref const& function,
+    std::span<isoline::api::Value const> args = {},
+    std::span<isoline::api::Value> results = {}) noexcept;
+
+/// Makes a host function that collects garbage before each call of @p function, to find references that are
+/// not kept properly. If @p function leaves a handle to an object behind, the call fails with hostFailure().
+/// Only a function that returns no reference is checked for that.
+/// @param function What to call; its `make` is used up.
+/// @param services The session's services.
+/// @return The host function.
+[[nodiscard]] std::shared_ptr<isoline::api::IHostFunction> makeCollecting(HostFunction const& function,
+                                                                          HostServices services);
+
+} // namespace endo::runtime

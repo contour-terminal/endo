@@ -181,9 +181,8 @@ cmake --build --preset clang-release
 sudo cmake --install build/clang-release
 ```
 
-The experimental AI agent features are off by default in a source build; add
-`-DENDO_ENABLE_AGENT=ON` at configure time to include them. The packages below are built
-with them enabled.
+The experimental AI agent features are off by default, also in the packages below; build from
+source with `-DENDO_ENABLE_AGENT=ON` at configure time to include them.
 
 ### Debian / Ubuntu (`.deb`)
 

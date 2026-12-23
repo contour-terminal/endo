@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <utility>
+
+#include <codegen/Lowering.hpp>
+
+namespace endo::codegen
+{
+
+namespace
+{
+    /// The rules of all groups of nodes.
+    constexpr auto RuleGroups = std::array { numberRules, controlRules, functionRules };
+
+    /// The rules of all groups of built-ins.
+    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins };
+
+    using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
+
+    /// The rules by the position of the kind in ExprKind; null for a kind without one.
+    RuleTable makeRuleTable()
+    {
+        auto table = RuleTable {};
+        for (auto const group: RuleGroups)
+            for (auto const& rule: group())
+                if (std::exchange(table.at(rule.kind), rule.lower) != nullptr)
+                    throw BuilderMisuse { std::format("node kind {} has two rules", rule.kind) };
+        return table;
+    }
+
+    /// The reference called @p name, which @p lookUp finds the first time.
+    template <typename Known, typename LookUp>
+    auto remembered(Known& known, std::string_view name, LookUp const& lookUp)
+    {
+        auto const found = known.find(name);
+        return found != known.end() ? found->second : known.emplace(name, lookUp()).first->second;
+    }
+
+    /// Gives an error the place @p range unless it has one.
+    auto placedAt(typedtree::SourceRange range)
+    {
+        return [range](CompileError error) {
+            error.range = error.range.value_or(range);
+            return error;
+        };
+    }
+} // namespace
+
+std::unexpected<CompileError> notSupported(std::string_view what, std::optional<typedtree::SourceRange> range)
+{
+    return std::unexpected { CompileError { .message = std::format("not supported yet: {}", what),
+                                            .range = range } };
+}
+
+LowerFunction builtinInPlace(std::string_view name)
+{
+    for (auto const group: BuiltinRuleGroups)
+        for (auto const& rule: group())
+            if (rule.name == name)
+                return rule.lower;
+    throw BuilderMisuse { std::format("the built-in '{}' has no rule", name) };
+}
+
+// ---- ModuleContext
+
+ModuleContext::ModuleContext(typedtree::Tree const& tree,
+                             typedtree::ProofTable const& proofs,
+                             RuntimeTypes const& runtime,
+                             ModuleBuilder& builder) noexcept:
+    _tree { tree }, _proofs { proofs }, _runtime { runtime }, _builder { builder }
+{
+}
+
+bool ModuleContext::isProven(typedtree::MarkId mark) const
+{
+    auto const found = _proofs.find(mark);
+    return found != _proofs.end() && found->second == typedtree::MarkState::Proven;
+}
+
+TypeRef ModuleContext::runtimeType(std::string_view name)
+{
+    return remembered(_types, name, [&] { return _runtime.type(_builder, name); });
+}
+
+FunctionRef ModuleContext::runtimeFunction(std::string_view name)
+{
+    return remembered(_functions, name, [&] { return _runtime.function(_builder, name); });
+}
+
+GlobalRef ModuleContext::runtimeGlobal(std::string_view name)
+{
+    return remembered(_globals, name, [&] { return _runtime.global(_builder, name); });
+}
+
+TagRef ModuleContext::runtimeTag(std::string_view name)
+{
+    return remembered(_tags, name, [&] { return _runtime.tag(_builder, name); });
+}
+
+FunctionRef ModuleContext::hostFunction(std::string_view name, wasm::FuncType const& type)
+{
+    return _builder.importFunction("host", name, _builder.internType(type));
+}
+
+GlobalRef ModuleContext::moduleNumber()
+{
+    return _builder.importGlobal("module", "number", wasm::GlobalType { .type = wasm::I32 });
+}
+
+void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)
+{
+    _declared.insert_or_assign(binding, std::move(target));
+}
+
+CallTarget const& ModuleContext::function(typedtree::BindingId binding) const
+{
+    return _declared.at(binding);
+}
+
+// ---- LocalStorage
+
+LocalStorage::LocalStorage(Place place, Representation const& representation):
+    _place { place }, _representation { representation }
+{
+    if (std::holds_alternative<std::monostate>(place) != (representation.layout == Layout::Nothing))
+        throw BuilderMisuse { "a local has a place but no value, or a value but no place" };
+}
+
+wasm::ValueType LocalStorage::slotType(Representation const& representation) noexcept
+{
+    auto type = representation.value;
+    if (type.kind == wasm::ValueKind::Ref)
+        type.nullable = wasm::Nullable::Yes;
+    return type;
+}
+
+void LocalStorage::read(FunctionBuilder& code) const
+{
+    // What slotType() made nullable.
+    auto const restoreType = [&] {
+        if (slotType(_representation) != _representation.value)
+            code.emit(wasm::Opcode::RefAsNonNull);
+    };
+    std::visit(core::Overloaded {
+                   [](std::monostate) {},
+                   [&](Local local) { code.emit(wasm::Opcode::LocalGet, local); },
+                   [&](FrameSlot const& slot) {
+                       code.emit(wasm::Opcode::LocalGet, slot.frame);
+                       code.emit(wasm::Opcode::StructGet, slot.type, slot.field);
+                       restoreType();
+                   },
+                   [&](GlobalRef global) {
+                       code.emit(wasm::Opcode::GlobalGet, global);
+                       restoreType();
+                   },
+               },
+               _place);
+}
+
+Lowered LocalStorage::write(FunctionBuilder& code, std::function<Lowered()> const& pushValue) const
+{
+    if (auto const* const slot = std::get_if<FrameSlot>(&_place))
+        code.emit(wasm::Opcode::LocalGet, slot->frame);
+    return pushValue().transform([&] {
+        std::visit(
+            core::Overloaded {
+                [](std::monostate) {},
+                [&](Local local) { code.emit(wasm::Opcode::LocalSet, local); },
+                [&](FrameSlot const& slot) { code.emit(wasm::Opcode::StructSet, slot.type, slot.field); },
+                [&](GlobalRef global) { code.emit(wasm::Opcode::GlobalSet, global); },
+            },
+            _place);
+    });
+}
+
+// ---- Lowering
+
+Lowering::Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept:
+    _module { module }, _code { code }, _result { result }
+{
+}
+
+Lowered Lowering::lower(typedtree::ExprId id)
+{
+    static auto const rules = makeRuleTable();
+    auto const& node = expr(id);
+    auto const scope = _code.within(node.range);
+    auto const lowerNode = rules.at(node.kind.index());
+    if (lowerNode == nullptr)
+        return notSupported(typedtree::nodeInfo(node.kind).name, node.range);
+    return lowerNode(*this, node).transform_error(placedAt(node.range));
+}
+
+Lowered Lowering::lowerAll(std::span<typedtree::ExprId const> ids)
+{
+    for (auto const id: ids)
+        if (auto lowered = lower(id); !lowered)
+            return lowered;
+    return {};
+}
+
+Lowered Lowering::lowerAs(typedtree::ExprId id, Representation const& wanted)
+{
+    return lower(id)
+        .and_then([&] { return representationOf(_module, expr(id).type); })
+        .transform([&](Representation const& actual) {
+            auto const scope = _code.within(expr(id).range);
+            changeRepresentation(_module, _code, actual, wanted);
+        })
+        .transform_error(placedAt(expr(id).range));
+}
+
+void Lowering::bind(typedtree::LocalId local, LocalStorage const& storage)
+{
+    _locals.insert_or_assign(local, storage);
+}
+
+LocalStorage const& Lowering::storageOf(typedtree::LocalId local) const
+{
+    return _locals.at(local);
+}
+
+std::optional<typedtree::MarkId> Lowering::openMark(typedtree::Expr const& expr,
+                                                    typedtree::MarkKind kind) const
+{
+    auto const mark = std::ranges::find(
+        expr.marks, kind, [&](typedtree::MarkId id) { return _module.tree().mark(id).kind; });
+    if (mark == expr.marks.end())
+        throw BuilderMisuse { std::format("a node lacks its mark {}", typedtree::toString(kind)) };
+    return _module.isProven(*mark) ? std::nullopt : std::optional { *mark };
+}
+
+void Lowering::fail(typedtree::MarkId mark)
+{
+    _code.emit(wasm::Opcode::GlobalGet, _module.moduleNumber());
+    _code.constI32(static_cast<int32_t>(std::to_underlying(mark)));
+    _code.emit(wasm::Opcode::Throw, _module.runtimeTag("failure"));
+}
+
+} // namespace endo::codegen

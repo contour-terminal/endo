@@ -17,6 +17,7 @@
 #include <isoline/api/TypedCall.hpp>
 #include <isoline/text/TextLimits.hpp>
 #include <isoline/text/TopLevel.hpp>
+#include <runtime/TestEngine.hpp>
 
 namespace api = isoline::api;
 
@@ -42,35 +43,18 @@ constexpr auto SumModule = std::string_view { R"(
   (func (export "trap") (result i64) (unreachable)))
 )" };
 
-/// The configuration of an engine of kind @p engine. Compiled code may use only the CPU features the
-/// embedder names: here, all this machine has.
-/// @param engine The kind of engine.
-/// @return Its configuration.
-api::EngineConfig configFor(api::ExecutionEngine engine)
-{
-    if (engine == api::ExecutionEngine::Compiled)
-        return api::EngineConfig { .features = api::compiledFeatures(),
-                                   .engine = engine,
-                                   .cpuFeatures = api::HostCpuFeatureProbe {}.features() };
-    return api::EngineConfig { .engine = engine };
-}
-
 /// SumModule, loaded and instantiated: what each test calls into.
 class SumGuest
 {
   public:
     /// Loads and instantiates the module; skips the test where @p engine cannot run on this machine.
     /// @param engine The kind of engine.
-    explicit SumGuest(api::ExecutionEngine engine): _engine { configFor(engine) }
+    explicit SumGuest(api::ExecutionEngine engine): _engine { endo::runtime::testing::configFor(engine) }
     {
         auto const bytes = isoline::text::compileText(SumModule, isoline::text::TextLimits {});
         REQUIRE(bytes.has_value());
 
-        auto const module = _engine.load(*bytes);
-        if (!module && std::holds_alternative<api::EngineUnavailable>(module.error()))
-            SKIP(api::describe(module.error()));
-        INFO((module ? std::string {} : api::describe(module.error())));
-        REQUIRE(module.has_value());
+        auto const module = endo::runtime::testing::loadOrSkip(_engine, *bytes);
         REQUIRE(_engine.prepareThread().has_value());
 
         // The main thread of a Windows program has a stack of 1 MiB, too small for the default depth
@@ -81,7 +65,7 @@ class SumGuest
         REQUIRE(store.has_value());
         _store = std::move(*store);
 
-        auto instance = _store->instantiate(*module, api::Imports {});
+        auto instance = _store->instantiate(module, api::Imports {});
         REQUIRE(instance.has_value());
         _instance.emplace(std::move(*instance));
     }

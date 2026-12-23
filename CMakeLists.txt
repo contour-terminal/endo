@@ -105,7 +105,7 @@ endif()
 
 # The AI agent features are experimental, so they are opt-in: a default configure
 # builds no LLM providers, no agent mode and no MCP client, and skips the llama.cpp
-# dependency entirely. Official packages are built with this switched ON.
+# dependency entirely. Official packages do not have them either.
 option(ENDO_ENABLE_AGENT
        "Build with experimental AI agent support (LLM providers, agent mode, MCP) [default: OFF]" OFF)
 option(ENDO_ENABLE_WASM "Build the WebAssembly compilation backend (requires binaryen) [default: ON]" ON)

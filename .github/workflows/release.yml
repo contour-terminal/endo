@@ -68,7 +68,6 @@ jobs:
       - name: Configure
         run: >
           cmake --preset clang-release-static
-          -DENDO_ENABLE_AGENT=ON
           -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
           -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
@@ -143,7 +142,7 @@ jobs:
         uses: ssrobins/install-cmake@v1
 
       - name: Configure
-        run: cmake --preset clang-release -DENDO_ENABLE_AGENT=ON
+        run: cmake --preset clang-release
 
       - name: Build
         run: cmake --build --preset clang-release
@@ -202,7 +201,7 @@ jobs:
           if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
       - name: Configure
-        run: cmake --preset clangcl-release -DENDO_ENABLE_AGENT=ON
+        run: cmake --preset clangcl-release
 
       - name: Build
         run: cmake --build --preset clangcl-release

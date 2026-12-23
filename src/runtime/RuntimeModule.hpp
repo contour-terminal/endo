@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+/// The enumerations here name the i32 numbers that the module and its host exchange.
+namespace endo::runtime
+{
+
+/// The runtime module: the WebAssembly module every compiled program is linked against. Its source,
+/// module/runtime.wat, documents what it exports; it is assembled when endo is built.
+/// @return The module's bytes, valid for as long as the process runs.
+[[nodiscard]] std::span<std::byte const> runtimeModule() noexcept;
+
+/// How a program ended: the first result of the runtime module's `enter`. A trap is none of these: the call
+/// of `enter` itself fails.
+///
+/// The other two results depend on it, and are 0 where nothing is said.
+enum class EndingKind : uint8_t
+{
+    Returned = 0,  ///< It returned.
+    Failure = 1,   ///< It threw `failure`; the results are the module number and the mark number.
+    Exit = 2,      ///< It threw `exit`; the first result is the exit code.
+    Cancelled = 3, ///< It threw `cancelled`, because of Ctrl-C.
+    Foreign = 4,   ///< It threw an exception the runtime module does not define.
+};
+
+/// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.
+enum class InterruptPhase : uint8_t
+{
+    Running = 0, ///< No cleanup is running.
+    /// An exception ends the program's normal run, and the first cleanup after it starts now. A press seen
+    /// here is older than the cleanup and belongs to what stopped the program, so the host forgets it and
+    /// answers GoOn.
+    UnwindingStart = 1,
+    Cleanup = 2, ///< A cleanup is running.
+};
+
+/// What the program is to do now: the result of the host function `host.poll`. An answer that the phase does
+/// not allow ends the program with a trap.
+enum class InterruptAnswer : uint8_t
+{
+    GoOn = 0,             ///< Go on.
+    Cancel = 1,           ///< Throw `cancelled`. Only while Running.
+    Abandon = 2,          ///< Trap, so that not even cleanup goes on.
+    StopAfterCleanup = 3, ///< Go on, and throw `cancelled` after the cleanup unless the program is being
+                          ///< stopped already. Only during Cleanup.
+};
+
+} // namespace endo::runtime
