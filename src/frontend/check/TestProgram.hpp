@@ -12,6 +12,7 @@
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
@@ -49,12 +50,12 @@ enum class CheckedUntil : uint8_t
         auto imported = ModuleExports {};
         for (auto const& [importName, index]: imports)
             imported.emplace(importName, interfaces.at(index));
-        auto resolved = resolve(std::move(parsed), kind, Catalogue::builtIn(), imported, messages);
+        auto resolved = resolve(std::move(parsed), kind, builtInLibrary().catalogue, imported, messages);
         if (until == CheckedUntil::Names)
             return interfaceOf(resolved, name);
-        auto const typed = infer(std::move(resolved), Catalogue::builtIn(), imported, messages);
+        auto const typed = infer(std::move(resolved), builtInLibrary().catalogue, imported, messages);
         checkExhaustiveness(typed, imported, messages);
-        checkRules(typed, Catalogue::builtIn(), imported, messages);
+        checkRules(typed, builtInLibrary().catalogue, imported, messages);
         return interfaceOf(typed, name, imported);
     };
     auto const write = [&](Diagnostics const& messages, std::string const& content) {

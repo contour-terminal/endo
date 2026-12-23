@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <frontend/check/Inference.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -39,7 +40,7 @@ struct Lowered
                                      std::string name = "t.endo",
                                      typedtree::FileKind kind = typedtree::FileKind::Script,
                                      ModuleExports const& imported = {},
-                                     Catalogue const& catalogue = Catalogue::builtIn())
+                                     Catalogue const& catalogue = builtInLibrary().catalogue)
 {
     auto diagnostics = Diagnostics { name };
     auto parsed = syntax::parse(std::string { source }, std::move(name), diagnostics);
@@ -83,7 +84,7 @@ struct Lowered
                                         std::string name = "t.endo",
                                         typedtree::FileKind kind = typedtree::FileKind::Script,
                                         ModuleExports const& imported = {},
-                                        Catalogue const& catalogue = Catalogue::builtIn())
+                                        Catalogue const& catalogue = builtInLibrary().catalogue)
 {
     auto const result = lowered(source, std::move(name), kind, imported, catalogue);
     if (!result.tree)

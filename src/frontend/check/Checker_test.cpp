@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <frontend/check/Checker.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -61,7 +62,7 @@ class Workspace
   private:
     InMemoryFileSystem _files;
     FileModuleSource _source { _files, { "/lib" } };
-    Checker _checker { Catalogue::builtIn(), _source };
+    Checker _checker { builtInLibrary().catalogue, _source };
 };
 
 /// @return Each result on a line: the file, whether it has a tree, and its messages with their lines.
@@ -332,7 +333,7 @@ TEST_CASE("Checker: circular imports")
 TEST_CASE("Checker: a module that cannot be read")
 {
     auto source = BrokenSource {};
-    auto checker = Checker { Catalogue::builtIn(), source };
+    auto checker = Checker { builtInLibrary().catalogue, source };
     auto const text = std::string { "import Lib\nlet x: Lib.T = Lib.make 1\nprintln (Lib.f x)\n" };
     CHECK(summaryOf(checker.check(text, "a.endo")) == "a.endo\n  1: cannot read 'Lib'\n");
     // At the prompt there is no file.
@@ -562,7 +563,7 @@ TEST_CASE("Checker: every program of the corpus")
     for (auto const& program: programs)
         REQUIRE(files.writeFile("/" + program.name, program.source).has_value());
     auto source = FileModuleSource { files, {} };
-    auto checker = Checker { Catalogue::builtIn(), source };
+    auto checker = Checker { builtInLibrary().catalogue, source };
     auto trees = std::size_t { 0 };
     auto total = Counter {};
     for (auto const& program: programs)
@@ -574,6 +575,17 @@ TEST_CASE("Checker: every program of the corpus")
         auto const hasMistake =
             program.source.contains("# expect-error:") || program.source.contains("# expect-parse-error:");
         CHECK(result.isCorrect() != hasMistake);
+
+        // The mistake is in the program itself, and nothing else is reported.
+        auto const found = testing::messages(result.diagnostics);
+        CAPTURE(found);
+        for (auto const* const directive: { "# expect-error:", "# expect-parse-error:" })
+            for (auto const& message: syntax::testing::valuesOf(program, directive))
+                CHECK(found.contains(message));
+        if (!hasMistake)
+            CHECK(found.empty());
+        CHECK(std::ranges::all_of(results | std::views::drop(1),
+                                  [](CheckResult const& module) { return module.diagnostics.empty(); }));
 
         // What is listed is all that is in the syntax tree.
         auto diagnostics = Diagnostics { program.name };

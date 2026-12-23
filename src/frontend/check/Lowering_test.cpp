@@ -542,7 +542,7 @@ TEST_CASE("Lowering: long files and long lists")
             CHECK(messages(file.diagnostics).empty());
             return timeOf([&] {
                 auto diagnostics = Diagnostics { "t.endo" };
-                CHECK(lower(file.file, Catalogue::builtIn(), {}, diagnostics));
+                CHECK(lower(file.file, builtInLibrary().catalogue, {}, diagnostics));
             });
         };
         constexpr auto Count = 1000;
