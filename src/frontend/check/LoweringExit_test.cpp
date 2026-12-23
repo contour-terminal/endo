@@ -339,6 +339,66 @@ TEST_CASE("Lowering: what a 'ref' or 'lazy' hands out still belongs to it")
     }
 }
 
+TEST_CASE("Lowering: a call can give back the handle that it was given")
+{
+    struct Row
+    {
+        std::string_view subject;
+        bool isClosed;
+    };
+
+    auto const rows = std::to_array<Row>({
+        // What is given has a name, so what comes back may be the same.
+        { .subject = "(Some) g", .isClosed = false },
+        { .subject = "g |> (Some)", .isClosed = false },
+        { .subject = "g |> (Some _)", .isClosed = false },
+        { .subject = "(fun x -> Some x) g", .isClosed = false },
+        { .subject = "l |> (force >> Some)", .isClosed = false },
+        { .subject = "l |> force |> Some", .isClosed = false },
+        { .subject = "Some ((force) l)", .isClosed = false },
+        { .subject = "Some (fst (g, 1))", .isClosed = false },
+        { .subject = "Some (own (g, 1))", .isClosed = false },
+        { .subject = "Some (again g)", .isClosed = false },
+        { .subject = "Some (Option.defaultValue g None)", .isClosed = false },
+        { .subject = "(append [Some (make ())] all)[0]", .isClosed = false },
+        { .subject = "([Some (make ())] |> append all)[0]", .isClosed = false },
+        { .subject = "(all.append [])[0]", .isClosed = false },
+        { .subject = "[g].head", .isClosed = false },
+        // So is what a comprehension runs over, or puts into its elements.
+        { .subject = "Some [for h in [g] -> h][0]", .isClosed = false },
+        { .subject = "[for o in all -> o][0]", .isClosed = false },
+        { .subject = "Some [for i in 1..2 -> g][0]", .isClosed = false },
+        // Nothing that is given can hold a handle.
+        { .subject = "Some (make ())", .isClosed = true },
+        { .subject = "openIn \"dir\"", .isClosed = true },
+        { .subject = "openIn path", .isClosed = true },
+        { .subject = "path |> openIn", .isClosed = true },
+        { .subject = "(File.open path \"r\") |> toOption", .isClosed = true },
+        { .subject = "openIn (nameOf g)", .isClosed = true },
+        { .subject = "make () |> (Some _)", .isClosed = true },
+        { .subject = "(fun x -> Some x) (make ())", .isClosed = true },
+        { .subject = "[for p in [path] -> openIn p][0]", .isClosed = true },
+        { .subject = "Some [for h in [make ()] -> h][0]", .isClosed = true },
+    });
+    for (auto const& [subject, isClosed]: rows)
+    {
+        CAPTURE(subject);
+        auto const shape = shapeOf(std::format(
+            "let make (): FileHandle = unreachable\n"
+            "let openIn (dir: str): option<FileHandle> = unreachable\n"
+            "let toOption (r: result<FileHandle, str>): option<FileHandle> = unreachable\n"
+            "let nameOf (h: FileHandle): str = unreachable\n"
+            "let again (h: FileHandle): FileHandle = unreachable\n"
+            "let own (p: (FileHandle, i64)) = p.0\n"
+            "let f (path: str) (l: lazy<FileHandle>) (g: FileHandle) (all: list<option<FileHandle>>): i64 =\n"
+            "    match {} with\n    | Some h -> 1\n    | None -> 0",
+            subject));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains("(block (cleanup (") == isClosed);
+    }
+}
+
 TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")
 {
     constexpr auto Types = std::string_view { "type S = { o: option<FileHandle> }\n"
