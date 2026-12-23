@@ -369,12 +369,11 @@ bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
     }
     if (auto const* const removed = syntax::findRow(removedFunctions(), name, &RemovedFunction::name))
     {
+        auto const form = removed->kind == ReplacementKind::Function ? "write {}"
+                          : removed->kind == ReplacementKind::Field  ? "write it as in {}"
+                                                                     : "{}";
         _errors.add(
-            range,
-            name,
-            std::format("'{}' was removed", name),
-            syntax::filled(removed->kind == ReplacementKind::Function ? "write {}" : "write it as in {}",
-                           removed->replacement));
+            range, name, std::format("'{}' was removed", name), syntax::filled(form, removed->replacement));
         return true;
     }
     if (auto const* const renamed = syntax::findRow(RenamedTypes, name, &RenamedType::before))

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: open_csv, which files no longer have
+# expect-error: 'open_csv' was removed
+# expect-error: there is no reader of CSV yet
+# mode: check
+
+uses console, fs.read
+
+println (open_csv "a.csv")
