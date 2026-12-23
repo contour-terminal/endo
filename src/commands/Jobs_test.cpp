@@ -77,7 +77,9 @@ namespace
 class Terminal
 {
   public:
-    Terminal(): _keyboard { posix_openpt(O_RDWR | O_NOCTTY) }
+    /// @param variables Set for the shell.
+    explicit Terminal(endo::platform::EnvironmentOverlay const& variables = {}):
+        _keyboard { posix_openpt(O_RDWR | O_NOCTTY) }
     {
         REQUIRE(_keyboard >= 0);
         REQUIRE(grantpt(_keyboard) == 0);
@@ -89,6 +91,7 @@ class Terminal
         config.stdinFd = device;
         config.stdoutFd = device;
         config.stderrFd = device;
+        config.environmentOverlay = variables;
         auto const shell = nativeProcesses().spawn(config);
         close(device);
         REQUIRE(shell);
@@ -258,6 +261,21 @@ TEST_CASE("commands.Jobs.interruptEndsLoop")
         terminal.expect("::");
         // The program should have started. If not, endo gets the key itself, which has the same result.
         std::this_thread::sleep_for(500ms);
+        terminal.type(CtrlC);
+        terminal.expect("=> interrupted in round 1");
+    }
+}
+
+TEST_CASE("commands.Jobs.interruptBetweenTwoProcesses")
+{
+    // TestShell.cpp describes the two moments. In both, no process that ends by the key has it yet.
+    for (auto const& [gap, line]: { std::pair { "job", "loop P wait 1000\n" },
+                                    std::pair { "timeout", "loop timeout 9 P wait 1000\n" } })
+    {
+        INFO("gap: " << gap);
+        auto terminal = Terminal { { { "ENDO_TEST_GAP", gap } } };
+        terminal.type(line);
+        terminal.expect("gap");
         terminal.type(CtrlC);
         terminal.expect("=> interrupted in round 1");
     }
