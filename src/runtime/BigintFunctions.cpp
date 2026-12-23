@@ -40,12 +40,6 @@ namespace
 
     using Outcome = std::expected<void, api::Abrupt>;
 
-    /// Ends the program as out of memory.
-    std::unexpected<api::Abrupt> outOfMemory()
-    {
-        return std::unexpected { api::Abrupt { api::Trap { api::TrapCode::AllocationLimitExceeded } } };
-    }
-
     /// Answers the question whether a long operation is to go on by the rules for Ctrl-C.
     class Asking
     {

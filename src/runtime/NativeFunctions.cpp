@@ -244,10 +244,6 @@ namespace
                 [name, body, services](api::HostContext& context,
                                        std::span<api::Value const> args,
                                        std::span<api::Value> results) noexcept -> Outcome {
-                    auto const outOfMemory = [] {
-                        return std::unexpected { api::Abrupt {
-                            api::Trap { api::TrapCode::AllocationLimitExceeded } } };
-                    };
                     try
                     {
                         auto call = Call { services, context };

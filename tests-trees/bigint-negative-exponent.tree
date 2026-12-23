@@ -1,6 +1,6 @@
 ; The exponent is negative.
 ; expect-failure: test.endo negativeExponent @2:1-2:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 bigint)
     (1 unit)

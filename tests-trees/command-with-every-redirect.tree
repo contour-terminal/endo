@@ -1,0 +1,156 @@
+; `>` and `2>` empty their files first, `>>` and `2>>` keep what is there, and `<` reads.
+; expect: [first]
+; expect: output
+; expect: errors
+; expect: errors
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 (fun 0 0))
+    (2 (fun 0 1))
+    (3 unit)
+    (4 i64)
+    (5 (named "builtin" "Error"))
+    (6 (result 3 5)))
+  (uses
+    (record "builtin" "Error" 0 (field "code" 4) (field "message" 0))
+    (builtin "Command.home" (type 1) (arity 1) (generics))
+    (builtin "concat" (type 2) (arity 2) (generics))
+    (command "cat"))
+  (main (notChecked) (cleanup)
+    (match 3 @23:1-23:9
+      (command print 6 @14:1-14:9
+        (program @13:1-13:9
+          (string "endo-test-program" 0 @12:1-12:9)
+          (string "both" 0 @1:1-1:9)
+          (redirect output @6:1-6:9
+            (callDirect (builtin "concat") 0 @5:1-5:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @3:1-3:9 (typeArgs)
+                (string "" 0 @2:1-2:9))
+              (string "/log" 0 @4:1-4:9)))
+          (redirect errors @11:1-11:9
+            (callDirect (builtin "concat") 0 @10:1-10:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @8:1-8:9 (typeArgs)
+                (string "" 0 @7:1-7:9))
+              (string "/errors" 0 @9:1-9:9)))))
+      (arm
+        (case "Ok" 6 @15:1-15:9
+          (bind 0 "" 3 @16:1-16:9))
+        (local 0 3 @17:1-17:9))
+      (arm
+        (case "Error" 6 @18:1-18:9
+          (bind 1 "" 5 @19:1-19:9))
+        (exitWith function 3 @22:1-22:9
+          (case "Error" 6 @21:1-21:9
+            (local 1 5 @20:1-20:9)))))
+    (match 3 @46:1-46:9
+      (command print 6 @37:1-37:9
+        (program @36:1-36:9
+          (string "endo-test-program" 0 @35:1-35:9)
+          (string "first" 0 @24:1-24:9)
+          (redirect output @29:1-29:9
+            (callDirect (builtin "concat") 0 @28:1-28:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @26:1-26:9 (typeArgs)
+                (string "" 0 @25:1-25:9))
+              (string "/log" 0 @27:1-27:9)))
+          (redirect errors @34:1-34:9
+            (callDirect (builtin "concat") 0 @33:1-33:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @31:1-31:9 (typeArgs)
+                (string "" 0 @30:1-30:9))
+              (string "/errors" 0 @32:1-32:9)))))
+      (arm
+        (case "Ok" 6 @38:1-38:9
+          (bind 2 "" 3 @39:1-39:9))
+        (local 2 3 @40:1-40:9))
+      (arm
+        (case "Error" 6 @41:1-41:9
+          (bind 3 "" 5 @42:1-42:9))
+        (exitWith function 3 @45:1-45:9
+          (case "Error" 6 @44:1-44:9
+            (local 3 5 @43:1-43:9)))))
+    (match 3 @69:1-69:9
+      (command print 6 @60:1-60:9
+        (program @59:1-59:9
+          (string "endo-test-program" 0 @58:1-58:9)
+          (string "both" 0 @47:1-47:9)
+          (redirect appendOutput @52:1-52:9
+            (callDirect (builtin "concat") 0 @51:1-51:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @49:1-49:9 (typeArgs)
+                (string "" 0 @48:1-48:9))
+              (string "/log" 0 @50:1-50:9)))
+          (redirect appendErrors @57:1-57:9
+            (callDirect (builtin "concat") 0 @56:1-56:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @54:1-54:9 (typeArgs)
+                (string "" 0 @53:1-53:9))
+              (string "/errors" 0 @55:1-55:9)))))
+      (arm
+        (case "Ok" 6 @61:1-61:9
+          (bind 4 "" 3 @62:1-62:9))
+        (local 4 3 @63:1-63:9))
+      (arm
+        (case "Error" 6 @64:1-64:9
+          (bind 5 "" 5 @65:1-65:9))
+        (exitWith function 3 @68:1-68:9
+          (case "Error" 6 @67:1-67:9
+            (local 5 5 @66:1-66:9)))))
+    (match 3 @92:1-92:9
+      (command print 6 @83:1-83:9
+        (program @82:1-82:9
+          (string "endo-test-program" 0 @81:1-81:9)
+          (string "both" 0 @70:1-70:9)
+          (redirect output @75:1-75:9
+            (callDirect (builtin "concat") 0 @74:1-74:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @72:1-72:9 (typeArgs)
+                (string "" 0 @71:1-71:9))
+              (string "/other" 0 @73:1-73:9)))
+          (redirect appendErrors @80:1-80:9
+            (callDirect (builtin "concat") 0 @79:1-79:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @77:1-77:9 (typeArgs)
+                (string "" 0 @76:1-76:9))
+              (string "/errors" 0 @78:1-78:9)))))
+      (arm
+        (case "Ok" 6 @84:1-84:9
+          (bind 6 "" 3 @85:1-85:9))
+        (local 6 3 @86:1-86:9))
+      (arm
+        (case "Error" 6 @87:1-87:9
+          (bind 7 "" 5 @88:1-88:9))
+        (exitWith function 3 @91:1-91:9
+          (case "Error" 6 @90:1-90:9
+            (local 7 5 @89:1-89:9)))))
+    (match 3 @108:1-108:9
+      (command print 6 @99:1-99:9
+        (builtinCommand "cat" @98:1-98:9
+          (redirect input @97:1-97:9
+            (callDirect (builtin "concat") 0 @96:1-96:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @94:1-94:9 (typeArgs)
+                (string "" 0 @93:1-93:9))
+              (string "/log" 0 @95:1-95:9)))))
+      (arm
+        (case "Ok" 6 @100:1-100:9
+          (bind 8 "" 3 @101:1-101:9))
+        (local 8 3 @102:1-102:9))
+      (arm
+        (case "Error" 6 @103:1-103:9
+          (bind 9 "" 5 @104:1-104:9))
+        (exitWith function 3 @107:1-107:9
+          (case "Error" 6 @106:1-106:9
+            (local 9 5 @105:1-105:9)))))
+    (match 3 @124:1-124:9
+      (command print 6 @115:1-115:9
+        (builtinCommand "cat" @114:1-114:9
+          (redirect input @113:1-113:9
+            (callDirect (builtin "concat") 0 @112:1-112:9 (typeArgs)
+              (callDirect (builtin "Command.home") 0 @110:1-110:9 (typeArgs)
+                (string "" 0 @109:1-109:9))
+              (string "/errors" 0 @111:1-111:9)))))
+      (arm
+        (case "Ok" 6 @116:1-116:9
+          (bind 10 "" 3 @117:1-117:9))
+        (local 10 3 @118:1-118:9))
+      (arm
+        (case "Error" 6 @119:1-119:9
+          (bind 11 "" 5 @120:1-120:9))
+        (exitWith function 3 @123:1-123:9
+          (case "Error" 6 @122:1-122:9
+            (local 11 5 @121:1-121:9)))))))

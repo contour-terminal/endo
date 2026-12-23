@@ -1,6 +1,6 @@
 ; There is no whole number for nan.
 ; expect-failure: test.endo narrowing @2:1-2:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 bigint)
     (1 unit)

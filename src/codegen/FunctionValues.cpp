@@ -126,12 +126,11 @@ std::string nameForArguments(std::string_view prefix, std::size_t count)
                                           : std::format("{}many", prefix);
 }
 
-std::expected<FunctionRef, CompileError> addGenericEntry(
-    ModuleContext& module,
-    std::string_view name,
-    std::span<Param const> params,
-    SourceRange range,
-    std::function<std::expected<ExprId, CompileError>(Lowering&)> const& prepare)
+std::expected<FunctionRef, CompileError> addGenericEntry(ModuleContext& module,
+                                                         std::string_view name,
+                                                         std::span<Param const> params,
+                                                         SourceRange range,
+                                                         std::function<Lowered(Lowering&)> const& writeBody)
 {
     auto& code =
         module.builder().addFunction(module.runtimeType(nameForArguments("code_", params.size())), name);
@@ -141,9 +140,7 @@ std::expected<FunctionRef, CompileError> addGenericEntry(
     for (auto const index: std::views::iota(std::size_t { 0 }, params.size()))
         if (auto bound = bindParameter(lowering, params[index], index, params.size()); !bound)
             return std::unexpected { std::move(bound).error() };
-    return prepare(lowering)
-        .and_then([&](ExprId body) { return lowering.lowerAs(body, lowering.result()); })
-        .transform([&] { return code.ref(); });
+    return writeBody(lowering).transform([&] { return code.ref(); });
 }
 
 std::expected<KnownFunction, CompileError> knownFunction(ModuleContext& module,
@@ -206,7 +203,7 @@ std::expected<GlobalRef, CompileError> FunctionValues::of(KnownFunction const& f
           })
         | std::ranges::to<std::vector>();
     // As if the source had a lambda that calls the function.
-    auto const call = [&](Lowering& lowering) -> std::expected<ExprId, CompileError> {
+    auto const call = [&](Lowering& lowering) {
         auto arguments = std::vector<ExprId> {};
         for (auto const& param: params)
             arguments.push_back(lowering.invent({ .kind = LocalExpr { param.local },
@@ -214,13 +211,14 @@ std::expected<GlobalRef, CompileError> FunctionValues::of(KnownFunction const& f
                                                   .range = range,
                                                   .children = {},
                                                   .marks = {} }));
-        return lowering.invent({ .kind = CallDirectExpr { .target = function.target,
-                                                          .typeArguments = {},
-                                                          .position = CallPosition::Tail },
-                                 .type = function.result,
-                                 .range = range,
-                                 .children = std::move(arguments),
-                                 .marks = {} });
+        auto const body = lowering.invent({ .kind = CallDirectExpr { .target = function.target,
+                                                                     .typeArguments = {},
+                                                                     .position = CallPosition::Tail },
+                                            .type = function.result,
+                                            .range = range,
+                                            .children = std::move(arguments),
+                                            .marks = {} });
+        return lowering.lowerAs(body, lowering.result());
     };
     return addGenericEntry(_module, std::format("{}#generic", name), params, range, call)
         .transform([&](FunctionRef entry) {

@@ -4,7 +4,7 @@
 ; expect: 31
 ; expect: next
 ; expect: end
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 i64)

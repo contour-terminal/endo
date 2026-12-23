@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
+#include <commands/Pipeline.hpp>
 #include <isoline/api/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
@@ -36,6 +37,13 @@ struct Failure
     bool operator==(Failure const&) const = default;
 };
 
+/// A check failed that has no mark in the tree, so its place is not known.
+struct RuntimeFailure
+{
+    std::string message; ///< What is wrong.
+    bool operator==(RuntimeFailure const&) const = default;
+};
+
 /// The program ended itself.
 struct Exited
 {
@@ -58,7 +66,7 @@ struct Abandoned
 };
 
 /// How a program ended.
-using Ending = std::variant<Completed, Failure, Exited, Cancelled, Abandoned>;
+using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, Abandoned>;
 
 /// How a call of a kept function ended.
 /// @tparam Result What it returns.
@@ -103,6 +111,12 @@ struct SessionOptions
     /// cannot be linked.
     natives::Library* library = nullptr;
     std::vector<HostFunction> moreHostFunctions; ///< Host functions besides hostFunctions(). For tests.
+    /// What running commands needs. Without it, Session::run() returns an error once a program comes to a
+    /// `command`. Everything it refers to must outlive the session. The session answers `takeInterrupt`
+    /// itself, by the rules of Interrupts.
+    ///
+    /// Whoever runs programs with commands has to call commands::ignoreClosedPipes() before.
+    std::optional<commands::Services> commands = std::nullopt;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can

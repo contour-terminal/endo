@@ -30,6 +30,8 @@ class PressingHost final: public Host
             _errors += text;
     }
 
+    void flush() noexcept override {}
+
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
         return std::exchange(_pressed, CtrlC::NotPressed);

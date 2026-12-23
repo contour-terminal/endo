@@ -1,6 +1,6 @@
 ; A result that would need more memory than a number may have.
 ; expect-abandoned: out of memory
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 bigint)
     (1 unit)

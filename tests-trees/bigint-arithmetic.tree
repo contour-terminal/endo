@@ -15,7 +15,7 @@
 ; expect: -18446744073709551616
 ; expect: 0
 ; expect: 12345678901234567890123456789012345678901234567890
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 bigint)
     (1 unit)

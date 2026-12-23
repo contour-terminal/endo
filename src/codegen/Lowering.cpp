@@ -28,8 +28,9 @@ namespace
     constexpr auto FirstInvented = uint32_t { 1 } << 31;
 
     /// The rules of all groups of nodes.
-    constexpr auto RuleGroups = std::array { numberRules,  stringRules,  dataRules,    patternRules,
-                                             cleanupRules, controlRules, functionRules };
+    constexpr auto RuleGroups =
+        std::array { numberRules,  stringRules, dataRules,     patternRules, cleanupRules,
+                     controlRules, loopRules,   functionRules, commandRules };
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups =
@@ -69,20 +70,6 @@ namespace
         return found != known.end() ? found->second : known.emplace(name, lookUp()).first->second;
     }
 
-    /// Pushes the value that a WebAssembly local of @p type starts with.
-    void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type)
-    {
-        switch (type.kind)
-        {
-            case wasm::ValueKind::I32: code.constI32(0); return;
-            case wasm::ValueKind::I64: code.constI64(0); return;
-            case wasm::ValueKind::F32: code.constF32(0); return;
-            case wasm::ValueKind::F64: code.constF64(0); return;
-            case wasm::ValueKind::Ref: code.emit(wasm::Opcode::RefNull, type); return;
-            default: throw BuilderMisuse { "a global has a type without a default value" };
-        }
-    }
-
     /// Gives an error the place @p range unless it has one.
     auto placedAt(typedtree::SourceRange range)
     {
@@ -111,6 +98,19 @@ Lowered requireChecked(std::string_view what,
     return std::unexpected { CompileError {
         .message = std::format("{} has clauses that are not checked yet: {}", what, names),
         .range = range } };
+}
+
+void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type)
+{
+    switch (type.kind)
+    {
+        case wasm::ValueKind::I32: code.constI32(0); return;
+        case wasm::ValueKind::I64: code.constI64(0); return;
+        case wasm::ValueKind::F32: code.constF32(0); return;
+        case wasm::ValueKind::F64: code.constF64(0); return;
+        case wasm::ValueKind::Ref: code.emit(wasm::Opcode::RefNull, type); return;
+        default: throw BuilderMisuse { "a global has a type without a default value" };
+    }
 }
 
 LowerFunction builtinInPlace(std::string_view name)
@@ -202,6 +202,12 @@ FunctionRef ModuleContext::hostFunction(std::string_view name, wasm::FuncType co
 GlobalRef ModuleContext::moduleNumber()
 {
     return _builder.importGlobal("module", "number", wasm::GlobalType { .type = wasm::I32 });
+}
+
+uint32_t ModuleContext::addCommand(CommandDescription command)
+{
+    _commands.push_back(std::move(command));
+    return static_cast<uint32_t>(_commands.size() - 1);
 }
 
 void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)
@@ -389,6 +395,8 @@ LocalStorage const& Lowering::declareLocal(typedtree::LocalId local,
                                            std::string_view name,
                                            Representation const& representation)
 {
+    if (auto const known = _locals.find(local); known != _locals.end())
+        return known->second;
     auto place = LocalStorage::Place {};
     if (representation.layout != Layout::Nothing)
         place = _code.local(representation.value, name);
@@ -411,11 +419,16 @@ void Lowering::call(FunctionRef function, typedtree::CallPosition position)
 
 Lowered Lowering::lowerLoopBody(LoopLabels const& labels, typedtree::ExprId body)
 {
+    return lowerLoopBody(labels, [&] { return lower(body); });
+}
+
+Lowered Lowering::lowerLoopBody(LoopLabels const& labels, std::function<Lowered()> const& writeBody)
+{
     auto const to = [this](Label label) {
         return _exits.target([this, label] { _code.branch(label); });
     };
     _loops.push_back({ .end = to(labels.end), .next = to(labels.next) });
-    auto lowered = lower(body);
+    auto lowered = writeBody();
     _loops.pop_back();
     return lowered;
 }

@@ -1,7 +1,7 @@
 ; A string inside another value is quoted. Control characters are U+0000 to U+001F and U+007F to U+009F.
 ; expect: ["\"\\\n\t\r\u{0}\u{1}\u{1f}\u{7f} ~ü"; "\u{80}\u{9f} "]
 ; expect: Some "a\nb"
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 str)

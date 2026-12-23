@@ -1,4 +1,4 @@
-(tree 2 "Geometry.endo" module
+(tree 3 "Geometry.endo" module
   (types
     (0 i64)
     (1 (fun 0 0))

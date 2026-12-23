@@ -3,7 +3,7 @@
 ; expect: close a
 ; expect-error-output: no luck
 ; expect-failure: test.endo divisionByZero @8:1-8:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "" "Res"))
     (1 unit)

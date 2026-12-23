@@ -23,7 +23,7 @@
 ; expect: # "a"
 ; expect: (1 B, Some 1ms, [a
 ; expect: "b])
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 i64)
     (1 (named "builtin" "Size"))

@@ -1,0 +1,27 @@
+; Ctrl-C while a built-in command runs stops it and the script. The first question comes before the command starts.
+; interrupts: not-pressed pressed
+; expect: finally
+; expect-cancelled: yes
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 unit)
+    (2 i64)
+    (3 (named "builtin" "Error"))
+    (4 (result 1 3))
+    (5 (var 0))
+    (6 (fun 5 1)))
+  (uses
+    (record "builtin" "Error" 0 (field "code" 2) (field "message" 0))
+    (builtin "println" (type 6) (arity 1) (generics ()))
+    (command "sleep"))
+  (main (notChecked) (cleanup)
+    (tryFinally 1 @7:1-7:9
+      (callDirect (builtin "println") 1 @4:1-4:9 (typeArgs 4)
+        (command print 4 @3:1-3:9
+          (builtinCommand "sleep" @2:1-2:9
+            (string "10" 0 @1:1-1:9))))
+      (callDirect (builtin "println") 1 @6:1-6:9 (typeArgs 0)
+        (string "finally" 0 @5:1-5:9)))
+    (callDirect (builtin "println") 1 @9:1-9:9 (typeArgs 0)
+      (string "never" 0 @8:1-8:9))))

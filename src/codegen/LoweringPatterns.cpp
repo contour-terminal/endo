@@ -429,11 +429,12 @@ namespace
     /// The `match` being lowered.
     struct MatchState
     {
-        Lowering& lowering;        ///< The function under construction.
-        std::span<Arm const> arms; ///< The arms.
-        PushValue pushValue;       ///< Pushes the value matched; as often as needed.
-        Representation result;     ///< How the values of the arms look.
-        Label done;                ///< Where an arm goes with its value.
+        Lowering& lowering;            ///< The function under construction.
+        std::span<Arm const> arms;     ///< The arms.
+        PushValue pushValue;           ///< Pushes the value matched; as often as needed.
+        Representation result;         ///< How the values of the arms look.
+        Label done;                    ///< Where an arm goes with its value.
+        LowerBody writeBody = nullptr; ///< Writes the body of an arm; if empty, it stands in place.
     };
 
     /// Writes an arm.
@@ -454,7 +455,9 @@ namespace
                     code.branchIf(next);
                 });
             })
-            .and_then([&] { return lowering.lowerAs(arm.body, state.result); })
+            .and_then([&] {
+                return state.writeBody ? state.writeBody(arm.body) : lowering.lowerAs(arm.body, state.result);
+            })
             .transform([&] { code.branch(state.done); });
     }
 
@@ -521,50 +524,57 @@ namespace
         });
     }
 
-    Lowered lowerMatch(Lowering& lowering, Expr const& expr, MatchExpr const& match)
+    Lowered lowerMatch(Lowering& lowering, Expr const& expr, MatchExpr const& /*kind*/)
     {
-        auto& module = lowering.module();
-        auto& code = lowering.code();
-        auto const subject = expr.children.front();
-        auto const type = lowering.expr(subject).type;
-        auto const result = representationOf(module, expr.type);
-        if (!result)
-            return std::unexpected { result.error() };
-        return lowering.lower(subject)
-            .and_then([&] { return representationOf(module, type); })
-            .and_then([&](Representation const& representation) {
-                auto value = std::optional<Temporary> {};
-                if (representation.layout != Layout::Nothing)
-                {
-                    value.emplace(code.temporary(representation.value));
-                    code.emit(LocalSet, *value);
-                }
-                auto const pushValue = [&] {
-                    if (value)
-                        code.emit(LocalGet, *value);
-                };
-                auto const isUnion = representation.runtimeType == "object";
-                auto const forms = isUnion ? formsOf(module, type) : std::vector<ObjectForm> {};
-                return code.block(shapeOf(*result), [&](Label done) {
-                    auto const state = MatchState { .lowering = lowering,
-                                                    .arms = match.arms,
-                                                    .pushValue = pushValue,
-                                                    .result = *result,
-                                                    .done = done };
-                    auto starts = std::vector<Label> {};
-                    auto lowered = forms.size() >= LeastCasesInTable
-                                       ? lowerArmsBehindTable(state, forms, match.arms.size(), starts)
-                                       : lowerArms(state);
-                    // A valid tree has an arm for every value.
-                    return lowered.transform([&] { code.emit(Unreachable); });
-                });
-            });
+        return lowerMatchWith(lowering, expr, {});
     }
 
     constexpr auto Rules = std::array {
         rule<MatchExpr, lowerMatch>(),
     };
 } // namespace
+
+Lowered lowerMatchWith(Lowering& lowering, Expr const& expr, LowerBody const& writeBody)
+{
+    auto const arms = armsOf(expr);
+    auto& module = lowering.module();
+    auto& code = lowering.code();
+    auto const subject = expr.children.front();
+    auto const type = lowering.expr(subject).type;
+    auto const result = representationOf(module, expr.type);
+    if (!result)
+        return std::unexpected { result.error() };
+    return lowering.lower(subject)
+        .and_then([&] { return representationOf(module, type); })
+        .and_then([&](Representation const& representation) {
+            auto value = std::optional<Temporary> {};
+            if (representation.layout != Layout::Nothing)
+            {
+                value.emplace(code.temporary(representation.value));
+                code.emit(LocalSet, *value);
+            }
+            auto const pushValue = [&] {
+                if (value)
+                    code.emit(LocalGet, *value);
+            };
+            auto const isUnion = representation.runtimeType == "object";
+            auto const forms = isUnion ? formsOf(module, type) : std::vector<ObjectForm> {};
+            return code.block(shapeOf(*result), [&](Label done) {
+                auto const state = MatchState { .lowering = lowering,
+                                                .arms = arms,
+                                                .pushValue = pushValue,
+                                                .result = *result,
+                                                .done = done,
+                                                .writeBody = writeBody };
+                auto starts = std::vector<Label> {};
+                auto lowered = forms.size() >= LeastCasesInTable
+                                   ? lowerArmsBehindTable(state, forms, arms.size(), starts)
+                                   : lowerArms(state);
+                // A valid tree has an arm for every value.
+                return lowered.transform([&] { code.emit(Unreachable); });
+            });
+        });
+}
 
 Lowered lowerHandlers(Lowering& lowering,
                       std::span<Arm const> arms,

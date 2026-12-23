@@ -3,7 +3,7 @@
 ; expect: é
 ; expect: é
 ; expect: ééé
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 str)

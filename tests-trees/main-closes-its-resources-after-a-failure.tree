@@ -1,7 +1,7 @@
 ; A failed check among the top-level statements.
 ; expect: close a
 ; expect-failure: test.endo divisionByZero @10:1-10:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "" "Res"))
     (1 unit)

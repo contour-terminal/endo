@@ -28,13 +28,7 @@ namespace
 
     Lowered lowerString(Lowering& lowering, Expr const& /*expr*/, StringExpr const& literal)
     {
-        emitKeptLiteral(lowering, "string", literal.value, [&] {
-            auto& code = lowering.code();
-            auto& module = lowering.module();
-            code.constI32(0);
-            code.constI32(static_cast<int32_t>(lengthOf(literal.value)));
-            code.emit(ArrayNewData, module.runtimeType("string"), module.literalData(literal.value));
-        });
+        pushLiteral(lowering, literal.value);
         return {};
     }
 
@@ -166,6 +160,17 @@ void emitKeptLiteral(Lowering& lowering,
         code.emit(LocalTee, value);
         code.emit(GlobalSet, global);
         code.emit(LocalGet, value);
+    });
+}
+
+void pushLiteral(Lowering& lowering, std::string const& literal)
+{
+    emitKeptLiteral(lowering, "string", literal, [&] {
+        auto& code = lowering.code();
+        auto& module = lowering.module();
+        code.constI32(0);
+        code.constI32(static_cast<int32_t>(lengthOf(literal)));
+        code.emit(ArrayNewData, module.runtimeType("string"), module.literalData(literal));
     });
 }
 

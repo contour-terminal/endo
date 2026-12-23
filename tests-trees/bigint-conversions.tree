@@ -21,7 +21,7 @@
 ; expect: -9.223372036854776e18
 ; expect: inf
 ; expect: 1.1529216e18
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 bigint)
     (1 i8)

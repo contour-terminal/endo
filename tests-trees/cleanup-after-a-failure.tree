@@ -4,7 +4,7 @@
 ; expect: close a
 ; expect: finally
 ; expect-failure: test.endo divisionByZero @57:1-57:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "" "Res"))
     (1 unit)

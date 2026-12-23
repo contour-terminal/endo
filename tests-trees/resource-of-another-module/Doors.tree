@@ -1,5 +1,5 @@
 ; Declares a type and the function that closes it, which fails for one name.
-(tree 2 "Doors.endo" module
+(tree 3 "Doors.endo" module
   (types
     (0 (named "Doors" "Door"))
     (1 unit)

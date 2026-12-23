@@ -88,7 +88,14 @@ namespace
     {
         auto exitCode = DWORD { 0 };
         GetExitCodeProcess(process, &exitCode);
-        return WaitResult { .exitCode = static_cast<int>(exitCode) };
+        auto creation = FILETIME {};
+        auto exit = FILETIME {};
+        auto kernel = FILETIME {};
+        auto user = FILETIME {};
+        // Without an answer, the time stays 0.
+        GetProcessTimes(process, &creation, &exit, &kernel, &user);
+        return WaitResult { .exitCode = static_cast<int>(exitCode),
+                            .exitTime = (std::uint64_t { exit.dwHighDateTime } << 32U) | exit.dwLowDateTime };
     }
 } // namespace
 
@@ -264,12 +271,13 @@ std::expected<void, core::platform::PlatformError> WindowsProcessManager::sendSi
 {
     if (signal == SIGINT)
     {
-        // CTRL_C can only be delivered to a console process group. This succeeds for a
+        // CTRL_C reaches no process group but the own one: the call succeeds, but the group never hears
+        // of it. CTRL_BREAK does. This succeeds for a
         // child created in its own group (CREATE_NEW_PROCESS_GROUP). A foreground child
         // that shares the shell's console group is not a group leader, so the event cannot
         // be targeted at it individually; fall back to terminating it by handle so callers
         // like `timeout --foreground -s INT` still stop the command.
-        if (GenerateConsoleCtrlEvent(CTRL_C_EVENT, pid))
+        if (GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid))
             return {};
         return terminateByHandle(pid);
     }
@@ -284,6 +292,11 @@ std::expected<void, core::platform::PlatformError> WindowsProcessManager::sendSi
         return resumeProcess(pid);
 
     return {};
+}
+
+std::optional<int> WindowsProcessManager::forcingInterrupt() const noexcept
+{
+    return 2;
 }
 
 auto WindowsProcessManager::terminateByHandle(core::platform::ProcessId pid)

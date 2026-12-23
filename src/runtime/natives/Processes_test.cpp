@@ -119,7 +119,7 @@ TEST_CASE("natives.Processes.exec.errors")
 
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
     CHECK(fixture.run("tool") == 3);
-    // Windows has this exit code, which has no sign there.
+    // Windows has this exit code, a number without a sign.
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = -1 }; });
     CHECK(fixture.run("tool") == 4'294'967'295);
     fixture.manager.onWait(

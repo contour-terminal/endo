@@ -24,6 +24,9 @@
 namespace endo::codegen
 {
 
+/// The module of the types that no file declares.
+inline constexpr auto BuiltinModule = std::string_view { "builtin" };
+
 /// The fields of `$cell` in runtime.wat.
 enum class CellField : uint8_t
 {

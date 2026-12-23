@@ -2,7 +2,7 @@
 ; interrupts: not-pressed not-pressed not-pressed not-pressed not-pressed not-pressed not-pressed not-pressed not-pressed pressed
 ; expect-cancelled: Ctrl-C
 ; expect-questions: 10
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 unit)
     (1 str)

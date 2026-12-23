@@ -6,6 +6,7 @@
 #include <ranges>
 #include <utility>
 
+#include <commands/CommandError.hpp>
 #include <runtime/natives/Processes.hpp>
 #include <runtime/natives/SystemText.hpp>
 
@@ -46,11 +47,12 @@ namespace
             return std::unexpected(
                 CommandError { .code = SignalBase + result.signal,
                                .message = std::format("signal {} ended '{}'", result.signal, program) });
-        // On Windows, the exit code is a number without a sign.
-        auto const code = int64_t { static_cast<uint32_t>(result.exitCode) };
-        if (code != 0)
+        if (result.exitCode != 0)
+        {
+            auto const code = commands::toErrorCode(result.exitCode);
             return std::unexpected(
                 CommandError { .code = code, .message = std::format("'{}' ended with {}", program, code) });
+        }
         return {};
     }
 

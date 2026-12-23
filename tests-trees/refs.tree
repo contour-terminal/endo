@@ -8,7 +8,7 @@
 ; expect: ref Some { value = 1; next = ref … }
 ; expect: [ref Some { value = 1; next = ref … }]
 ; expect: Some { value = 1; next = ref Some { value = 1; next = ref … } }
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 i64)
     (1 (named "" "Node"))

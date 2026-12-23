@@ -15,7 +15,8 @@
 ;;
 ;;   The body ended normally:      `begin_cleanup`, the cleanup, `end_cleanup`, `cleaned`.
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
-;;   An `exitWith` leaves `main`:  `leaving_main` with its value, then for each cleanup the same as if the body
+;;   An `exitWith` leaves `main`:  `leaving_main` with its value, or `leaving_main_from` for an `Error` with
+;;                                 the built-in record; then for each cleanup the same as if the body
 ;;                                 had ended normally, and last `leave_main`.
 ;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
@@ -44,6 +45,14 @@
 ;; knows it.
 ;;
 ;; A `ref` is a `$ref` with its content as an `eqref`. A `lazy` is a `$lazy`, which `force` reads.
+;;
+;; Sequences. A `seq` is a `$seq`, and `start` begins a traversal: it gives a `$frame`, which belongs to whoever
+;; asked for it. The frame holds everything that the body needs to go on where it was. To get an element, call
+;; its function `$next` with the frame itself. The result is the frame that now holds the element, to be used
+;; instead of the old one from then on, or null after the last element; then the traversal is over, and nobody
+;; may call again. It is another frame if the body ends with all elements of a second sequence: the first frame
+;; is not needed any more then, so a chain of sequences needs neither stack nor memory. A traversal that is
+;; left early is simply dropped. An element can be null, the empty list.
 ;;
 ;; Functions. A function value is a `$function`: the number of its parameters, as many as its definition has, and
 ;; its generic entry. What it captured follows in fields that only the entry knows. The generic entry takes the
@@ -142,7 +151,7 @@
   (type $function (sub (struct
     (field $arity i32)
     (field $code (ref func)))))
-  ;; Its generic entry, by the number of arguments. Without any it is the body of a `lazy`.
+  ;; Its generic entry, by the number of arguments. Without any it is that of a `lazy` or `seq`.
   (type $code_0 (func (param (ref $function)) (result eqref)))
   (type $code_1 (func (param (ref $function) eqref) (result eqref)))
   (type $code_2 (func (param (ref $function) eqref eqref) (result eqref)))
@@ -159,7 +168,18 @@
     ;; Computes it: a function without parameters, which no program can call itself. Null once it has done so. Not the value tells that,
     ;; as an empty list is null.
     (field $body (mut (ref null $function)))
-    (field $value (mut eqref))))
+    (field $value (mut eqref))
+    ;; The $era in which $body is running; 0 if it is not.
+    (field $computed_in (mut i32))))
+  ;; A sequence: a function without parameters that gives a new $frame, which no program can call itself.
+  (type $seq (struct (field $body (ref $function))))
+  (rec
+    (type $next (func (param (ref $frame)) (result (ref null $frame))))
+    ;; A traversal. What the body keeps follows in fields that only $next knows.
+    (type $frame (sub (struct
+      (field $next (ref $next))
+      (field $segment (mut i32)) ;; where $next goes on
+      (field $element (mut eqref))))))
   ;; A function that already has its first arguments.
   (type $partial (sub final $function (struct
     (field $arity i32)
@@ -197,7 +217,23 @@
   (import "host" "bigint_to_f64" (func $host_to_f64 (param i32 (ref array)) (result f64)))
   (import "host" "bigint_from_f64" (func $host_from_f64 (param f64) (result (ref array) i32)))
 
-  ;; A failed check: the number of the module it is in, and the number of its mark there.
+  ;; Runs a `command` and waits for it: the number of the module it is in, and its number there. The operands
+  ;; are an $arguments. Results: 1 if it failed, else 0; the code and the message of the `Error`, or 0 and the
+  ;; captured output; and an InterruptAnswer.
+  (import "host" "run_command"
+    (func $host_run_command
+      (param $module i32) (param $command i32) (param $operands (ref array)) (param $phase i32)
+      (result i32 i64 (ref array) i32)))
+  ;; The built-in functions of commands: a CommandFunction and its argument.
+  (import "host" "command_text"
+    (func $command_text (param $function i32) (param $text (ref array)) (result (ref array))))
+
+  ;; Counts the calls of `recover`, from 1. A trap leaves the marks of all that was going on behind, as in a
+  ;; $lazy; that they name an earlier era tells that they no longer hold.
+  (global $era (mut i32) (i32.const 1))
+
+  ;; A failed check: the number of the module it is in, and the number of its mark there. If this module itself
+  ;; checked something, -1 and a RuntimeCheck.
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
   (tag $exit (export "exit") (param i32))
@@ -306,25 +342,76 @@
     (call $write_line (i32.const 1)
       (array.get $values (call $fields_of (local.get $result)) (i32.const 0))))
 
-  ;; What `enter` prints to standard error when the program has ended, however it did: the content of the
-  ;; `Error` that left the top-level statements. Null if there is none.
+  ;; What `enter` prints to standard error when the program has ended, however it did: the text of the `Error`
+  ;; that left the top-level statements. Null if there is none.
   (global $last_words (mut (ref null $string)) (ref.null $string))
+  ;; The exit code after an `Error` or a `None` left them.
+  (global $last_code (mut i32) (i32.const 1))
   ;; Notes that an `exitWith` leaves the top-level statements with $value, an `Error` or a `None`.
   (func (export "leaving_main") (param $value (ref $object)) (local $fields (ref $values))
+    (global.set $last_code (i32.const 1))
     (local.set $fields (call $fields_of (local.get $value)))
     (if (array.len (local.get $fields))
       (then
         (global.set $last_words (call $line_of (array.get $values (local.get $fields) (i32.const 0)))))))
+  ;; The same for an `Error` with the built-in record, which has a code and a message. $place is where the
+  ;; `exitWith` stands: what the text starts with.
+  (func (export "leaving_main_from") (param $value (ref $object)) (param $place (ref $string))
+    (local $error (ref $object)) (local $text (ref $buffer))
+    (local.set $error
+      (ref.cast (ref $object) (array.get $values (call $fields_of (local.get $value)) (i32.const 0))))
+    (global.set $last_code (call $exit_code (call $number_in (local.get $error) (i32.const 0))))
+    ;; It must not look as if the script had succeeded.
+    (if (i32.eqz (global.get $last_code)) (then (global.set $last_code (i32.const 1))))
+    (local.set $text (call $new_buffer))
+    (call $append_text (local.get $text) (local.get $place))
+    (call $append_text (local.get $text)
+      (ref.cast (ref $string) (array.get $values (call $fields_of (local.get $error)) (i32.const 1))))
+    (call $append_byte (local.get $text) (i32.const 10))
+    (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
-  (func (export "leave_main") (throw $exit (i32.const 1)))
+  (func (export "leave_main") (throw $exit (global.get $last_code)))
 
-  ;; The built-in exit. A code that no process can end with becomes 255.
+  ;; The built-in exit.
   (func (export "exit_with") (param $code i64) (result eqref)
-    (throw $exit
-      (select
-        (i32.wrap_i64 (local.get $code))
-        (i32.const 255)
-        (i64.le_u (local.get $code) (i64.const 255)))))
+    (throw $exit (call $exit_code (local.get $code))))
+  ;; A code that no process can end with becomes 255.
+  (func $exit_code (param $code i64) (result i32)
+    (select
+      (i32.wrap_i64 (local.get $code))
+      (i32.const 255)
+      (i64.le_u (local.get $code) (i64.const 255))))
+
+  ;; ---- Commands
+
+  ;; Runs a `command`. Results: 1 if it failed, else 0; then the code and the message of the `Error`, or 0 and
+  ;; the captured output.
+  (func (export "run_command")
+    (param $module i32) (param $command i32) (param $operands (ref $arguments))
+    (result i32 i64 (ref $string))
+    (local $phase i32) (local $answer i32)
+    (local $failed i32) (local $code i64) (local $text (ref array))
+    ;; A press from before the command is none that its programs could have handled.
+    (call $check)
+    (local.set $phase (call $phase))
+    (call $host_run_command
+      (local.get $module) (local.get $command) (local.get $operands) (local.get $phase))
+    (local.set $answer)
+    (local.set $text)
+    (local.set $code)
+    (local.set $failed)
+    (call $obey (local.get $answer) (local.get $phase))
+    (local.get $failed)
+    (local.get $code)
+    (ref.cast (ref $string) (local.get $text)))
+
+  ;; The built-ins Command.quote, Command.home and Command.endLine.
+  (func (export "command_quote") (param $text (ref $string)) (result (ref $string))
+    (ref.cast (ref $string) (call $command_text (i32.const 0) (local.get $text))))
+  (func (export "command_home") (param $text (ref $string)) (result (ref $string))
+    (ref.cast (ref $string) (call $command_text (i32.const 1) (local.get $text))))
+  (func (export "command_end_line") (param $text (ref $string)) (result (ref $string))
+    (ref.cast (ref $string) (call $command_text (i32.const 2) (local.get $text))))
 
   ;; ---- Whole numbers
 
@@ -738,6 +825,7 @@
   (global $t_false (ref $string) (array.new_fixed $string 5 (i32.const 102) (i32.const 97) (i32.const 108) (i32.const 115) (i32.const 101))) ;; false
   (global $t_unit (ref $string) (array.new_fixed $string 2 (i32.const 40) (i32.const 41))) ;; ()
   (global $t_lazy (ref $string) (array.new_fixed $string 6 (i32.const 60) (i32.const 108) (i32.const 97) (i32.const 122) (i32.const 121) (i32.const 62))) ;; <lazy>
+  (global $t_seq (ref $string) (array.new_fixed $string 5 (i32.const 60) (i32.const 115) (i32.const 101) (i32.const 113) (i32.const 62))) ;; <seq>
   (global $t_ref (ref $string) (array.new_fixed $string 4 (i32.const 114) (i32.const 101) (i32.const 102) (i32.const 32))) ;; ref 
   (global $t_open_ref (ref $string) (array.new_fixed $string 7 (i32.const 114) (i32.const 101) (i32.const 102) (i32.const 32) (i32.const 226) (i32.const 128) (i32.const 166))) ;; ref …
   (global $t_function (ref $string) ;; <function>
@@ -1155,7 +1243,7 @@
             (i32.const 0)))))
     (if (ref.test (ref $function) (local.get $value)) (then (return (global.get $t_function))))
     (if (ref.test (ref $lazy) (local.get $value)) (then (return (global.get $t_lazy))))
-    ;; Here is the place for `<seq>`.
+    (if (ref.test (ref $seq) (local.get $value)) (then (return (global.get $t_seq))))
     (ref.null $string))
 
   ;; What is still to be printed, one after the other. This is the stack of $to_text: nothing here may
@@ -1877,18 +1965,37 @@
       (f64.eq (local.get $left) (local.get $right))
       (f64.gt (local.get $left) (local.get $right))))
 
-  ;; The built-in force: the value of $lazy, which is computed the first time. If that fails, the next call
-  ;; tries again.
+  ;; The built-in force: the value of $lazy, which is computed the first time. If that ends with an exception,
+  ;; the next call tries again. A body that needs the value it computes is a failed check.
   (func (export "force") (param $lazy (ref $lazy)) (result eqref)
-    (local $body (ref $function))
+    (local $body (ref $function)) (local $exception exnref)
     (block $known
       (local.set $body (br_on_null $known (struct.get $lazy $body (local.get $lazy))))
-      (struct.set $lazy $value (local.get $lazy)
-        (call_ref $code_0
-          (local.get $body)
-          (ref.cast (ref $code_0) (struct.get $function $code (local.get $body)))))
-      (struct.set $lazy $body (local.get $lazy) (ref.null $function)))
+      (if (i32.eq (struct.get $lazy $computed_in (local.get $lazy)) (global.get $era))
+        ;; RuntimeCheck LazyNeedsItself
+        (then (throw $failure (i32.const -1) (i32.const 0))))
+      (struct.set $lazy $computed_in (local.get $lazy) (global.get $era))
+      (local.set $exception
+        (block $failed (result exnref)
+          (try_table (catch_all_ref $failed)
+            (struct.set $lazy $value (local.get $lazy)
+              (call_ref $code_0
+                (local.get $body)
+                (ref.cast (ref $code_0) (struct.get $function $code (local.get $body))))))
+          (struct.set $lazy $body (local.get $lazy) (ref.null $function))
+          (br $known)))
+      (struct.set $lazy $computed_in (local.get $lazy) (i32.const 0))
+      (throw_ref (local.get $exception)))
     (struct.get $lazy $value (local.get $lazy)))
+
+  ;; Begins a traversal of $seq.
+  (func (export "start") (param $seq (ref $seq)) (result (ref $frame))
+    (local $body (ref $function))
+    (local.set $body (struct.get $seq $body (local.get $seq)))
+    (ref.cast (ref $frame)
+      (call_ref $code_0
+        (local.get $body)
+        (ref.cast (ref $code_0) (struct.get $function $code (local.get $body))))))
 
   ;; ---- Values from the host
   ;;
@@ -2227,6 +2334,7 @@
   ;; Makes this module's state right again after a trap, which skips the code that does so otherwise. To be
   ;; called once no program is running any more.
   (func (export "recover")
+    (global.set $era (i32.add (global.get $era) (i32.const 1)))
     (global.set $countdown (global.get $interval))
     (global.set $cleaning (i32.const 0))
     (global.set $stop_later (i32.const 0))

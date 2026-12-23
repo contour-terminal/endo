@@ -1,6 +1,6 @@
 ; When the stack runs out, no cleanup runs.
 ; expect-abandoned: out of stack
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))

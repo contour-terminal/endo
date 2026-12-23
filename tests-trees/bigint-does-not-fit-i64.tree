@@ -1,6 +1,6 @@
 ; One less than the smallest i64.
 ; expect-failure: test.endo narrowing @2:1-2:9
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 i64)
     (1 unit)

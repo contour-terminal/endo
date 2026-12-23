@@ -2,7 +2,7 @@
 ; expect: close a
 ; expect-error-output: no b
 ; expect-exit: 1
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "" "Res"))
     (1 unit)

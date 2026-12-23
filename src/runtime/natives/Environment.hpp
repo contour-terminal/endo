@@ -9,8 +9,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
+#include <platform/ProgramSearch.hpp>
 #include <runtime/natives/System.hpp>
 
 namespace endo::runtime::natives
@@ -55,8 +55,8 @@ class Environment
     [[nodiscard]] std::string temporaryDirectory() const;
 
   private:
-    /// The names of the files that can be meant by the name of a program.
-    [[nodiscard]] std::vector<std::string> fileNames(std::string_view name) const;
+    /// How programs are found.
+    [[nodiscard]] platform::ProgramRules rules() const;
 
     core::platform::ProcessEnvironment* _variables; ///< Never null.
     core::platform::FileSystem const* _files;       ///< Never null.

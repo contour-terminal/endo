@@ -232,6 +232,13 @@ namespace
             });
     }
 
+    /// The place of a top-level binding: the body of a function, or where a value gets its value.
+    std::optional<typedtree::SourceRange> placeOf(typedtree::Tree const& tree, typedtree::BindingId id)
+    {
+        auto const* const function = std::get_if<typedtree::Function>(&tree.binding(id).definition);
+        return function != nullptr ? tree.expr(function->body).range : initialisationOf(tree, id);
+    }
+
     /// Exports what other modules can import.
     Lowered exportBindings(ModuleContext& module)
     {
@@ -242,7 +249,8 @@ namespace
             // The tree's document does not say which of them another module would get.
             if (!binding.isPrivate && !names.insert(binding.name).second)
                 return notSupported(
-                    std::format("a module that exports two bindings named '{}'", binding.name));
+                    std::format("a module that exports two bindings named '{}'", binding.name),
+                    placeOf(module.tree(), id));
             if (auto exported = exportBinding(module, id); !exported)
                 return exported;
         }
@@ -288,7 +296,10 @@ namespace
     }
 
     /// Assembles the module and what the session needs to know about it.
-    CompiledModule assemble(typedtree::Tree const& tree, std::string name, ModuleBuilder& builder)
+    CompiledModule assemble(typedtree::Tree const& tree,
+                            std::string name,
+                            ModuleBuilder& builder,
+                            std::vector<CommandDescription> commands)
     {
         auto compiled = CompiledModule {
             .name = std::move(name),
@@ -298,6 +309,7 @@ namespace
             .positions = {},
             .localNames = {},
             .marks = tree.marks() | std::ranges::to<std::vector>(),
+            .commands = std::move(commands),
         };
         for (auto const& function: builder.functions())
         {
@@ -360,7 +372,8 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
             tree.kind() == typedtree::FileKind::Module ? moduleNameOf(tree.fileName()) : std::string {};
         auto builder = ModuleBuilder { name.empty() ? tree.fileName() : name };
         auto module = ModuleContext { tree, proofs, *types, builder };
-        return define(module).transform([&] { return assemble(tree, std::move(name), builder); });
+        return define(module).transform(
+            [&] { return assemble(tree, std::move(name), builder, module.takeCommands()); });
     }
     catch (std::bad_alloc const&)
     {

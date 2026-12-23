@@ -3,7 +3,7 @@
 ; expect-error-output: Cleaning up. Press Ctrl-C again to stop without cleaning up.
 ; expect-abandoned: the cleanup was abandoned after Ctrl-C
 ; expect-questions: 2
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (named "" "Res"))
     (1 unit)

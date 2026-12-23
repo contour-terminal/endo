@@ -1,4 +1,4 @@
-(tree 2 "shapes.endo" script
+(tree 3 "shapes.endo" script
   (types
     (0 (named "" "Shape"))
     (1 f64)

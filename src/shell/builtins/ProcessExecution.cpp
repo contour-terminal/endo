@@ -427,6 +427,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         }
 #endif
         _currentProcessGroupPids.clear();
+        _programsWithoutReader = 0;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
         if (!spawnResult.has_value())

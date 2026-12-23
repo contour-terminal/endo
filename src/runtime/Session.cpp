@@ -9,7 +9,9 @@
 #include <functional>
 #include <map>
 #include <new>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -70,6 +72,29 @@ namespace
         return row != rows.end() ? std::string { row->text } : api::specMessage(trap);
     }
 
+    /// What users read about a check of the runtime module.
+    struct CheckText
+    {
+        RuntimeCheck check;    ///< The check.
+        std::string_view text; ///< What users read.
+    };
+
+    constexpr auto CheckTexts = std::array {
+        CheckText { .check = RuntimeCheck::LazyNeedsItself, .text = "a lazy value needs its own value" },
+    };
+
+    /// @return What users read about a `failure` with these numbers; nothing if it is none of the runtime
+    ///         module.
+    std::optional<std::string_view> describeRuntimeCheck(int32_t module, int32_t check)
+    {
+        if (module != RuntimeModuleNumber)
+            return std::nullopt;
+        auto const rows = std::span { CheckTexts };
+        auto const row = std::ranges::find(
+            rows, check, [](CheckText const& it) { return int32_t { std::to_underlying(it.check) }; });
+        return row != rows.end() ? std::optional { row->text } : std::nullopt;
+    }
+
     /// The part of a session that host functions refer to, so it never moves.
     struct HostSide
     {
@@ -80,6 +105,8 @@ namespace
         RuntimeCalls calls;                  ///< See HostServices.
         KeptFunctions completers;            ///< See HostServices.
         natives::Library* library = nullptr; ///< See HostServices.
+        std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
+        std::optional<commands::Services> commands;
     };
 
     /// Tells the library when a program has ended, however it does.
@@ -103,12 +130,13 @@ namespace
         natives::Library* _library;
     };
 
-    /// What a session keeps of a module, for failure messages. There is one for each command ever typed at a
-    /// prompt, so it has to be small.
+    /// What a session keeps of a module, for failure messages and to run commands. There is one for each
+    /// command ever typed at a prompt, so it has to be small.
     struct ModuleRecord
     {
         std::string file;
         std::vector<typedtree::Mark> marks;
+        std::vector<codegen::CommandDescription> commands;
     };
 
     /// The mark @p mark of the module @p module among @p records; null if there is none.
@@ -289,7 +317,9 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                                                           .describeFailure = {},
                                                           .calls = {},
                                                           .completers = {},
-                                                          .library = options.library }),
+                                                          .library = options.library,
+                                                          .findCommand = {},
+                                                          .commands = options.commands }),
         .store = *std::move(store),
         .hostFunctions = {},
         .runtime = std::nullopt,
@@ -300,6 +330,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
 
     // The state does not move, and outlives its store and with it the host functions.
     state->hostSide->describeFailure = [records = &state->records](int32_t number, int32_t mark) {
+        if (auto const check = describeRuntimeCheck(number, mark))
+            return std::format("check failed during cleanup: {}\n", *check);
         // A check that does not exist becomes an error only if it ends the program: see endingOf().
         auto const* const failed = findMark(*records, number, mark);
         if (failed == nullptr)
@@ -310,6 +342,14 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                            failed->range.column,
                            toString(failed->kind));
     };
+    state->hostSide->findCommand =
+        [records = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
+        auto const position = static_cast<uint32_t>(command);
+        if (static_cast<uint32_t>(number) >= records->size())
+            return nullptr;
+        auto const& all = records->at(static_cast<uint32_t>(number)).commands;
+        return position < all.size() ? &all[position] : nullptr;
+    };
     auto const services = HostServices {
         .store = *state->store,
         .host = host,
@@ -319,6 +359,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .calls = state->hostSide->calls,
         .completers = state->hostSide->completers,
         .library = options.library,
+        .findCommand = state->hostSide->findCommand,
+        .commands = state->hostSide->commands,
     };
     auto functions = endo::runtime::hostFunctions();
     auto const addNatives = [&](std::vector<NativeFunction> natives) {
@@ -477,7 +519,10 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
-    records.push_back({ .file = std::move(module.file), .marks = std::move(module.marks) });
+    module.commands.shrink_to_fit();
+    records.push_back({ .file = std::move(module.file),
+                        .marks = std::move(module.marks),
+                        .commands = std::move(module.commands) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
     if (!instance)
     {
@@ -563,6 +608,8 @@ std::expected<Ending, std::string> Session::State::endingOf(
     {
         case EndingKind::Returned: return Completed {};
         case EndingKind::Failure: {
+            if (auto const check = describeRuntimeCheck(first, second))
+                return RuntimeFailure { .message = std::string { *check } };
             auto const* const mark = findMark(records, first, second);
             if (mark == nullptr)
                 return std::unexpected { std::format(

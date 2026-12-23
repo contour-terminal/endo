@@ -8,7 +8,7 @@
 ; expect: ([], [])
 ; expect: unit
 ; expect: inner
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 (var 0))
     (1 (lazy 0))

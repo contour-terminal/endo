@@ -18,15 +18,19 @@ if(ENDO_TESTING)
         FunctionValues.hpp
         Linking.cpp
         Linking.hpp
+        Loops.hpp
         Lowering.cpp
         Lowering.hpp
         LoweringCleanup.cpp
+        LoweringCommands.cpp
         LoweringControl.cpp
         LoweringData.cpp
         LoweringFunctions.cpp
         LoweringLibrary.cpp
+        LoweringLoops.cpp
         LoweringNumbers.cpp
         LoweringPatterns.cpp
+        LoweringSequences.cpp
         LoweringStrings.cpp
         ModuleBuilder.cpp
         ModuleBuilder.hpp
@@ -38,6 +42,7 @@ if(ENDO_TESTING)
         Representation.hpp
         RuntimeTypes.cpp
         RuntimeTypes.hpp
+        Sequences.hpp
     )
     target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(endo-codegen PUBLIC endo-typedtree isoline::core)
@@ -57,7 +62,10 @@ if(ENDO_TESTING)
         ENDO_NATIVES_FILE="${CMAKE_SOURCE_DIR}/src/runtime/library/Natives.endoi"
         ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
         ENDO_TREES_OF_THE_FRONT_END="${CMAKE_SOURCE_DIR}/src/typedtree/testdata"
+        # The external program that commands in trees run.
+        ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
     )
+    add_dependencies(test-endo-codegen endo-test-program)
     add_test(NAME test-endo-codegen COMMAND test-endo-codegen)
     enable_sanitizers(test-endo-codegen)
     enable_clang_tidy(test-endo-codegen)

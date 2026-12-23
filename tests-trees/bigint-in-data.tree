@@ -11,7 +11,7 @@
 ; expect: true
 ; expect: [18446744073709551615; 18446744073709551616; 18446744073709551617]
 ; expect: []
-(tree 2 "test.endo" script
+(tree 3 "test.endo" script
   (types
     (0 bigint)
     (1 (list 0))

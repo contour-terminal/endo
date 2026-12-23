@@ -6,14 +6,12 @@
 #include <new>
 #include <ranges>
 
-#include <isoline/binary/Types.hpp>
 #include <runtime/Values.hpp>
 
 namespace endo::runtime
 {
 
 namespace api = isoline::api;
-namespace binary = isoline::binary;
 
 namespace
 {
@@ -199,10 +197,10 @@ void ValueWriter::number(uint64_t value, std::size_t size)
 
 std::string ValueReader::text(api::Value const& text) const
 {
-    auto const& array = as<api::Ref>(text);
-    auto result = std::string(checked(_store->arrayLength(array)), '\0');
-    checked(_store->arrayReadBytes(array, 0, std::as_writable_bytes(std::span { result })));
-    return result;
+    auto result = readText(*_store, as<api::Ref>(text));
+    if (!result)
+        throw ValueMisuse {};
+    return *std::move(result);
 }
 
 api::Value ValueReader::field(api::Value const& object, uint32_t index) const
@@ -230,12 +228,10 @@ void ValueReader::forEach(api::Value const& list,
 
 api::Ref makeBytes(api::Store& store, std::string_view bytes)
 {
-    // The store knows the type of the runtime module's `$string` already, so this is only a lookup.
-    auto const type = store.defineArrayType(api::ArrayType {
-        .element = { .storage = { .packed = binary::PackedType::I8 }, .mutability = api::Mutability::Var } });
-    if (!type || bytes.size() > UINT32_MAX)
+    auto const array = newText(store, bytes);
+    if (!array)
         throw std::bad_alloc {};
-    return checked(store.newArrayFromBytes(*type, std::as_bytes(std::span { bytes })));
+    return *array;
 }
 
 } // namespace endo::runtime
