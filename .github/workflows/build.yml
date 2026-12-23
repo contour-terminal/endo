@@ -99,6 +99,7 @@ jobs:
           -not -path './src/typedtree/testdata/*' \
           -not -path './tests-strict/*' -not -path './data/strict/*' \
           -not -path './src/runtime/library/*' \
+          -not -path './scripts/speed/*' \
           | xargs ${{ matrix.build_dir }}/src/shell/endo format --check
       timeout-minutes: 2
 

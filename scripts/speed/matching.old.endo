@@ -1,0 +1,22 @@
+# Matching numbers and the cases of a union.
+type Shape =
+    | Square of int
+    | Rect of int * int
+    | Dot
+
+let shape (n: int) =
+    match n % 5 with
+    | 0 -> Dot
+    | 1 | 2 -> Square n
+    | _ -> Rect (n, 2)
+
+let area s =
+    match s with
+    | Square a when a > 1000 -> 1000
+    | Square a -> a
+    | Rect (w, h) -> w * h
+    | Dot -> 0
+
+let work (seed: int) = [1..3000] |> map (fun x -> area (shape (x + seed))) |> fold 0 (fun a b -> a + b)
+
+println ([1..100] |> map work |> fold 0 (fun a b -> a + b))
