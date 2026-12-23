@@ -66,10 +66,6 @@ Parser::Item Parser::parseItem()
     };
 
     _layout.anchor = peek().serial;
-    // A statement that begins a line is the first body on it, so that the lines below it mean the same as
-    // when it stands behind a `=`.
-    if (peek().isFirstOnLine)
-        _layout.operators.line = peek().serial;
     auto const* const rule = findRow(Rules, peek().word, &StatementRule::word);
     if (rule != nullptr)
         return (this->*rule->parse)();
@@ -157,10 +153,13 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyR
         if (token.layoutColumn == _layout.blockColumn)
             return toExpression(parseItem(), BlockStyle::Layout);
         auto layout = blockLayout();
-        if (role == BodyRole::Scope)
-            layout.operators = _layout.operators;
-        else if (layout.operatorRule != OperatorRule::Column && role != BodyRole::Loop)
-            layout.operators = operatorsInBrackets(role);
+        // In brackets, a line further left still belongs to a definition or `fun` that nothing else in them
+        // follows.
+        auto const isInBrackets = layout.surrounding != Surrounding::Statement;
+        if (role == BodyRole::Scope || (role == BodyRole::Value && isInBrackets))
+            layout.operatorColumn = std::min(layout.operatorColumn, _layout.operatorColumn);
+        else if (role == BodyRole::Function && layout.surrounding == Surrounding::Brackets)
+            layout.operatorColumn = 0;
         auto const scope = LayoutScope { *this, layout };
         return parseBlock(BlockStyle::Layout, parseItem());
     }
@@ -171,7 +170,6 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyR
     if (token.word == Word::Let)
     {
         layout.column = token.layoutColumn;
-        layout.exprColumn = token.layoutColumn;
         auto const scope = LayoutScope { *this, layout };
         return parseBlock(BlockStyle::Layout, parseItem());
     }
@@ -236,7 +234,7 @@ Parser::Item Parser::parseYield()
     auto const isSequence = at(Token::Not) && !peek().hasSpaceBefore;
     if (isSequence)
         take();
-    auto const scope = LayoutScope { *this, statementLayout() };
+    auto const scope = LayoutScope { *this, _layout };
     auto value = parseExpr();
     return itemOf(make<Stmt>(
         spanFrom(start),
@@ -254,7 +252,7 @@ ExprPtr Parser::parseLoopBody(Opening const& opening, Clauses& clauses)
         failClause(ClausePlace::OnSameLine);
     if (!startsLoopClause())
     {
-        auto body = parseBody("do", opening, BodyRole::Loop);
+        auto body = parseBody("do", opening);
         auto const isBehind = startsClause(peek()) && peek().layoutColumn > _layout.column
                               && findClauseRule(peek(), ClauseOwner::Loop) != nullptr;
         if (isBehind)

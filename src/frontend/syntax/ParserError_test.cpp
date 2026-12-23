@@ -599,17 +599,38 @@ TEST_CASE("Indented lines with an operator behind a body on the line", "[fronten
           "this line belongs to the whole 'if', but the 'elif' at 4:5 still belongs to it",
           "lines of its own" },
         // In brackets, the line applies to everything in them.
-        { "(if a then b\n    && c\n else d)", 2, 5, "whole 'if', but the 'else' at 3:2", "put parentheses" },
-        { "(if a then\n    b\n    && c\n elif d then e)", 3, 5, "whole 'if', but the 'elif'", "" },
+        { "(if a then b\n    && c\n else d)", 2, 5, "whole 'if', but the 'else' at 3:2", "of its own" },
+        { "(if a then\n    b\n   && c\n elif d then e)", 3, 4, "whole 'if', but the 'elif'", "" },
         { "(match a with\n | A -> b\n        && c\n | B -> d)",
           3,
           9,
           "this line belongs to the whole 'match', but the '|' at 4:2 still belongs to it",
-          "in brackets, such a line applies to all that stands in them" },
+          "put the body on lines of its own" },
+        { "match a with\n| A -> b\n       && c\n| B -> d",
+          3,
+          8,
+          "this line belongs to the whole 'match', but the '|' at 4:1 still belongs to it",
+          "put the body on lines of its own" },
         { "(try a with\n | A -> b\n        && c\n | B -> d)", 3, 9, "belongs to the whole 'try'", "" },
-        { "(fun x -> while a do b\n   |> c)", 2, 4, "a 'while' has no value", "put parentheses" },
+        { "(fun x -> while a do b\n   |> c)", 2, 4, "a 'while' has no value", "of its own" },
         { "(fun x ->\n   while a do b\n   |> c)", 3, 4, "a 'while' has no value", "" },
         { "(fun x ->\n   for y in x do\n       b\n     |> c)", 4, 6, "a 'for' has no value", "" },
+    })));
+}
+
+TEST_CASE("A line in brackets beside one with an operator", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "(a\n |> f\n b)", 3, 2, "not further right than the one that starts with '|>' at 2:2", "indent" },
+        { "(a\n   && b\n c)", 3, 2, "not further right than the one that starts with '&&' at 2:4", "" },
+        { "(a\n && b\n == c)", 3, 2, "not further right than the one that starts with '&&' at 2:2", "" },
+        { "(if a then b else c\n   |> f\n   d)", 3, 4, "that starts with '|>' at 2:4", "" },
+        { "(match a with | _ -> b\n   |> f\n  d)", 3, 3, "that starts with '|>' at 2:4", "" },
+        { "(lazy a\n   |> f\n   d)", 3, 4, "that starts with '|>' at 2:4", "" },
+        { "(fun x -> x\n   |> f\n   d)", 3, 4, "that starts with '|>' at 2:4", "" },
+        { "import as", 1, 8, "'as' is a reserved word", "" },
+        { "module as = 1", 1, 8, "'as' is a reserved word", "" },
+        { "fun x as -> 1", 1, 7, "'as' is a reserved word", "" },
     })));
 }
 

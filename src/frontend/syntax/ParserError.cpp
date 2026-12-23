@@ -319,12 +319,7 @@ void Parser::failSplit(std::string_view construct, SourceRange const& operatorRa
 /// @return How a line that begins with an operator is made to belong to the body above it.
 std::string_view Parser::continueBodyHint() const noexcept
 {
-    return _layout.operatorRule != OperatorRule::Column
-               ? "in brackets, such a line applies to all that stands in them; put parentheses around the "
-                 "body "
-                 "to continue only that"
-               : "to continue the body, put the body on lines of its own, and start this line in the same "
-                 "column";
+    return "to continue the body, put the body on lines of its own, and start this line in the same column";
 }
 
 /// Fails if the current token is an operator that would apply to a loop, which has no value.
@@ -333,12 +328,29 @@ void Parser::failOperatorBehindLoop(Opening const& opening)
 {
     auto const& token = peek();
     auto const isForLoop =
-        _layout.operatorRule != OperatorRule::Column || token.layoutColumn > _layout.column;
+        _layout.surrounding != Surrounding::Statement || token.layoutColumn > _layout.column;
     if (isOperatorOnNewLine(token) && !isBoundary(token) && isForLoop)
         fail(token.range,
              std::format(
                  "this line belongs to the whole '{}', but a '{}' has no value", opening.text, opening.text),
              std::string { continueBodyHint() });
+}
+
+/// Fails if the current token starts a line in brackets that is no further right than the one above with an
+/// operator, but would continue it.
+/// @param operatorToken The operator.
+void Parser::failBesideOperator(SyntaxToken const& operatorToken)
+{
+    auto const& token = peek();
+    if (!token.isFirstOnLine || token.layoutColumn > operatorToken.layoutColumn || isBoundary(token)
+        || isOperatorOnNewLine(token) || (findOperator(token) == nullptr && !startsArgument()))
+        return;
+    fail(token.range,
+         std::format("this line is not further right than the one that starts with {} at {}:{}",
+                     describe(operatorToken),
+                     operatorToken.range.line,
+                     operatorToken.range.column),
+         "to continue that line, indent this one further");
 }
 
 void Parser::failNotSupported(std::string_view what)

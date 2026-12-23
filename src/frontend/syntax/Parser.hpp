@@ -68,8 +68,9 @@ struct OperatorInfo;
 /// **Layout.** isBoundary() tells whether a token on a new line ends the expression before it; it
 /// compares the column with that of the block around it (see Layout). Three kinds of lines can belong to
 /// one of several constructs that are open:
-/// - One that begins with `|>`, `&&` or `||` belongs to the innermost body that it is far enough right for
-///   (see OperatorLines). In brackets, its column does not matter (see operatorsInBrackets()).
+/// - One that begins with `|>`, `&&` or `||` belongs to the innermost body on lines of its own that it is far
+///   enough right for. A body that begins on the line of its opener never takes one: the line applies to the
+///   whole expression that the body belongs to (see bodyLayout()).
 /// - An arm belongs to the `match` or `try` whose arms begin in its column (see startsArm()).
 /// - An `else` or `elif` belongs to the innermost `if` that is not further right (see startsBranch()).
 /// In brackets, only what has been opened in them counts.
@@ -101,16 +102,6 @@ class Parser
         EndsElement,   ///< It separates the elements of the list or record around the block.
     };
 
-    /// Which lines that begin with `|>`, `&&` or `||` belong to the current expression. The others end
-    /// it, and belong to what stands around it.
-    struct OperatorLines
-    {
-        uint32_t leastColumn = 0; ///< Those that start here or further right, ...
-        uint32_t outerColumn = 0; ///< ... except in this column, where the whole expression starts.
-        uint32_t line = 0;        ///< The line on which the innermost body starts, as the serial of its
-                                  ///< first token; 0 if there is no body in the block or brackets.
-    };
-
     /// Whether the condition of an `if` or the like is being read.
     enum class Place : uint8_t
     {
@@ -118,12 +109,13 @@ class Parser
         Head, ///< In the condition; a word such as `then` has to follow.
     };
 
-    /// What decides to which construct a line belongs that begins with `|>`, `&&` or `||`.
-    enum class OperatorRule : uint8_t
+    /// What stands around the current expression, as far as it matters for a line that begins with `|>`, `&&`
+    /// or `||`.
+    enum class Surrounding : uint8_t
     {
-        Column,    ///< Its column.
-        Brackets,  ///< The brackets around it: it applies to all that stands in them.
-        Condition, ///< The condition around it, which stands in brackets: it applies to all of that.
+        Statement, ///< No brackets.
+        Brackets,  ///< Brackets. The line can be as far left as it likes, and a `fun` reaches to their end.
+        Condition, ///< A condition in brackets. The same, but a `fun` is a part like others.
     };
 
     /// Which words end an expression, although they could be the name of an argument.
@@ -145,15 +137,15 @@ class Parser
     {
         uint32_t column;      ///< A line that starts here or further left ends an expression. 0 in brackets.
         uint32_t blockColumn; ///< The column of the block around it. Bodies have to be further right.
-        uint32_t exprColumn;  ///< Where the statement, or the element in brackets, starts.
         uint32_t anchor;      ///< The token that starts the current statement; it ends nothing.
         Semicolon semicolon;  ///< What a `;` does.
-        OperatorLines operators {};                       ///< The lines that begin with an operator.
-        uint32_t ifColumn = NoColumn;                     ///< The leftmost `if` that an `else` can belong to.
-        uint32_t firstArms = 0;                           ///< The first of _armColumns that counts.
-        Place place = Place::Anywhere;                    ///< Where in a construct this is.
+        uint32_t operatorColumn = 0;   ///< A line that begins with `|>`, `&&` or `||` belongs to the current
+                                       ///< expression if it starts here or further right.
+        uint32_t ifColumn = NoColumn;  ///< The leftmost `if` that an `else` can belong to.
+        uint32_t firstArms = 0;        ///< The first of _armColumns that counts.
+        Place place = Place::Anywhere; ///< Where in a construct this is.
         Terminator terminator = Terminator::None;         ///< Which words end an expression.
-        OperatorRule operatorRule = OperatorRule::Column; ///< What decides about `operators`.
+        Surrounding surrounding = Surrounding::Statement; ///< What stands around it.
     };
 
     /// Sets the layout and restores the one before.
@@ -264,9 +256,6 @@ class Parser
         Scope,    ///< What stands behind `in`. The same holds, since the line can use the name. It may also
                   ///< start in the column of the block.
         Function, ///< The body of a `fun`. It is a part, but reaches to the end of the brackets around it.
-        Try,      ///< What stands behind `try`. It is a part, but nothing around it can take a line in
-                  ///< brackets, since the `with` is still to come.
-        Loop,     ///< The body of a loop. It is a part, but the loop itself has no value.
     };
 
     /// How the condition of a construct is read, or what stands in its place.
@@ -378,8 +367,6 @@ class Parser
     [[nodiscard]] SourceRange spanFrom(SourceRange const& start) const noexcept;
     [[nodiscard]] Layout blockLayout() const noexcept;
     [[nodiscard]] Layout bodyLayout(BodyRole role) const noexcept;
-    [[nodiscard]] OperatorLines operatorsInBrackets(BodyRole role) const noexcept;
-    [[nodiscard]] Layout statementLayout() const noexcept;
     [[nodiscard]] Layout headLayout(Place place) const noexcept;
     [[nodiscard]] Layout bracketLayout(Semicolon semicolon) const noexcept;
     [[nodiscard]] Layout fieldLayout(Semicolon semicolon) const noexcept;
@@ -425,6 +412,7 @@ class Parser
     [[nodiscard]] std::string_view continueBodyHint() const noexcept;
     void failSplit(std::string_view construct, SourceRange const& operatorRange);
     void failOperatorBehindLoop(Opening const& opening);
+    void failBesideOperator(SyntaxToken const& operatorToken);
 
     // }}}
     // {{{ Nodes
@@ -574,7 +562,6 @@ class Parser
     [[nodiscard]] ExprPtr parseExpr() { return parseOperators(Precedence::Assign); }
 
     [[nodiscard]] ExprPtr parseOperators(Precedence loosest);
-    [[nodiscard]] ExprPtr parseElement(Precedence loosest = Precedence::Assign);
     [[nodiscard]] ExprPtr parseHead(HeadRule const& rule, Opening const& opening);
     [[nodiscard]] ExprPtr parseGuard();
     [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;

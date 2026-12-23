@@ -234,7 +234,7 @@ ExprPtr Parser::parseTry()
 {
     auto const opening = Opening { .text = "try", .range = peek().range };
     take();
-    auto body = parseBody("try", opening, BodyRole::Try);
+    auto body = parseBody("try", opening);
     if (atWord(Word::Finally))
     {
         take();
@@ -256,9 +256,9 @@ ExprPtr Parser::parseLambda()
     auto const opening = Opening { .text = "fun", .range = peek().range };
     take();
     auto parameters = parseParameters();
+    failReservedAs();
     if (parameters.empty())
     {
-        failReservedAs();
         failExpected("a parameter", "behind", opening, "write: fun x -> value, or fun () -> value");
     }
     auto type = at(Token::Colon) ? parseTypeAnnotation(ArrowMeaning::EndsType) : TypePtr {};

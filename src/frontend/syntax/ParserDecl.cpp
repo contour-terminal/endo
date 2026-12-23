@@ -66,7 +66,10 @@ bool Parser::isFollowedBy(Follower follower)
     auto const& next = _cursor.next();
     if (follower == Follower::Operand)
         return startsOperand(next);
-    return next.isName() && !next.isFirstOnLine && (follower == Follower::Name || isCapitalized(next.text));
+    // An `as` is no name, but it is meant as one, which is an error of its own.
+    auto const isName =
+        next.word == Word::As || (next.isName() && (follower == Follower::Name || isCapitalized(next.text)));
+    return isName && !next.isFirstOnLine;
 }
 
 /// Fails if the current token starts something that cannot stand where a statement starts.
@@ -202,7 +205,7 @@ Parser::Item Parser::parseAssert()
 {
     auto const start = peek().range;
     take();
-    auto const scope = LayoutScope { *this, statementLayout() };
+    auto const scope = LayoutScope { *this, _layout };
     auto condition = parseOperators(Precedence::Pipe);
     return itemOf(make<Stmt>(spanFrom(start), Assert { .condition = std::move(condition) }));
 }
@@ -215,7 +218,7 @@ Parser::Item Parser::parseAssume()
     take();
     auto condition = ExprPtr {};
     {
-        auto layout = statementLayout();
+        auto layout = _layout;
         layout.terminator = Terminator::Because;
         auto const scope = LayoutScope { *this, layout };
         condition = parseOperators(Precedence::Pipe);
@@ -233,6 +236,7 @@ Parser::Item Parser::parseAssume()
 Identifier Parser::parseModuleName(std::string_view statement)
 {
     auto const start = peek().range;
+    failReservedAs();
     auto name = parseDottedName();
     if (peek().word == Word::As && !isBoundary(peek()))
         fail(peek().range,

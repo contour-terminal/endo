@@ -188,7 +188,7 @@ ExprPtr Parser::parseHole()
     auto const opening = Opening { .text = "{", .range = peek().range };
     auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsStatement) };
     take();
-    auto expr = parseElement();
+    auto expr = parseExpr();
     expect(Token::FStringExprEnd, "to close", opening, "write {{ for a brace that is text");
     return expr;
 }

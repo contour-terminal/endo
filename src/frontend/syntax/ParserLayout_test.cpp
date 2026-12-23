@@ -27,6 +27,8 @@ struct Form
     std::string_view printed;
     std::optional<std::string_view> printedInBrackets =
         std::nullopt; ///< The same directly in brackets, if that differs.
+    std::optional<std::string_view> printedInBody =
+        std::nullopt; ///< The same if the line is far enough right for a body on a line of its own.
 };
 
 /// Where an expression stands: what is around it in the source and in what is printed.
@@ -49,7 +51,9 @@ constexpr auto Forms = std::to_array<Form>({
     { .source = "if a then b else fun x -> x",
       .printed = "(OP (if a b (lambda x x)) z)",
       .printedInBrackets = "(if a b (lambda x (OP x z)))" },
-    { .source = "if a then b else\n      c", .printed = "(OP (if a b c) z)" },
+    { .source = "if a then b else\n      c",
+      .printed = "(OP (if a b c) z)",
+      .printedInBody = "(if a b (OP c z))" },
     { .source = "if a then b > 0 else c == 0", .printed = "(OP (if a (> b 0) (== c 0)) z)" },
     { .source = "if a then b elif c then d else e", .printed = "(OP (if a b (if c d e)) z)" },
     { .source = "match a with | _ -> c", .printed = "(OP (match a (arm _ c)) z)" },
@@ -60,6 +64,9 @@ constexpr auto Forms = std::to_array<Form>({
     { .source = "g (fun x -> x)", .printed = "(OP (call g (lambda x x)) z)" },
     { .source = "let x = a in b", .printed = "(in (let x a) (OP b z))" },
 });
+
+/// An indentation further right than everything else.
+constexpr auto FarRight = std::size_t { 70 };
 
 /// Checks that a source has no errors and prints as expected.
 void checkSample(Sample const& sample)
@@ -610,40 +617,40 @@ TEST_CASE("A line that begins with an operator applies to the statement in its c
     })));
 }
 
-TEST_CASE("A line that begins with an operator further right belongs to a body", "[frontend][parser]")
+TEST_CASE("A line that begins with an operator belongs to a body on lines of its own", "[frontend][parser]")
 {
     checkSample(GENERATE(values<Sample>({
         // The body's own column.
-        { "if a then b\nelse c\n     |> f", "(if a b (|> c f))" },
+        { "if a then b\nelse c\n     |> f", "(|> (if a b c) f)" },
         { "if a then b\nelse\n    c\n    |> f", "(if a b (|> c f))" },
-        { "match a with\n| _ -> c\n       |> f", "(match a (arm _ (|> c f)))" },
+        { "match a with\n| _ -> c\n       |> f", "(|> (match a (arm _ c)) f)" },
         { "match a with\n| _ ->\n    c\n    |> f", "(match a (arm _ (|> c f)))" },
-        { "try a with\n| _ -> c\n       |> f", "(try a with (arm _ (|> c f)))" },
+        { "try a with\n| _ -> c\n       |> f", "(|> (try a with (arm _ c)) f)" },
         { "try a finally\n    c\n    |> f", "(try a finally (|> c f))" },
-        { "try a finally c\n              |> f", "(try a finally (|> c f))" },
-        { "fun x -> x\n         |> f", "(lambda x (|> x f))" },
+        { "try a finally c\n              |> f", "(|> (try a finally c) f)" },
+        { "fun x -> x\n         |> f", "(|> (lambda x x) f)" },
         { "fun x ->\n    x\n    |> f", "(lambda x (|> x f))" },
-        { "a ?| b\n     |> f", "(?| a (|> b f))" },
+        { "a ?| b\n     |> f", "(|> (?| a b) f)" },
         { "a ?|\n    b\n    |> f", "(?| a (|> b f))" },
-        { "a ?| b\n     || c", "(?| a (|| b c))" },
-        // Further right than the line, it continues the outermost body that starts on it, as if that
-        // body stood on a line of its own.
-        { "match a with\n| 0 -> c\n    |> f\n| _ -> d", "(match a (arm 0 (|> c f)) (arm _ d))" },
-        { "match a with\n| 0 -> if b then c else d\n    |> f\n| _ -> e",
+        { "a ?| b\n     || c", "(|| (?| a b) c)" },
+        // A body that begins on the line of its opener never takes such a line.
+        { "match a with\n| 0 ->\n    c\n    |> f\n| _ -> d", "(match a (arm 0 (|> c f)) (arm _ d))" },
+        { "match a with\n| 0 ->\n    if b then c else d\n    |> f\n| _ -> e",
           "(match a (arm 0 (|> (if b c d) f)) (arm _ e))" },
+        { "if a then b else lazy c\n                      |> f", "(|> (if a b (lazy c)) f)" },
         { "let r = if a then b else c\n    |> f", "(let r (|> (if a b c) f))" },
         { "let g = fun x -> x\n    |> f", "(let g (|> (lambda x x) f))" },
         { "let r = a ?| b\n    |> f", "(let r (|> (?| a b) f))" },
-        { "if a then b\nelse c\n  |> f", "(if a b (|> c f))" },
-        { "if a then b\nelse if d then e else c\n  |> f", "(if a b (|> (if d e c) f))" },
-        // In the column of the `else` or the arms, or further left, that body ends.
+        { "if a then b\nelse c\n  |> f", "(|> (if a b c) f)" },
+        { "if a then b\nelse if d then e else c\n  |> f", "(|> (if a b (if d e c)) f)" },
+        // The column of the `else` or of the arms does not matter either.
         { "let r = if a then b\n        else c\n        |> f", "(let r (|> (if a b c) f))" },
         { "let r = if a then b\n        else c\n    |> f", "(let r (|> (if a b c) f))" },
         { "let r = match a with\n        | 0 -> b\n        | _ -> c\n        |> f",
           "(let r (|> (match a (arm 0 b) (arm _ c)) f))" },
         { "let r = match a with\n        | 0 -> b\n        | _ -> match d with\n               | _ -> c\n"
           "               |> f",
-          "(let r (match a (arm 0 b) (arm _ (|> (match d (arm _ c)) f))))" },
+          "(let r (|> (match a (arm 0 b) (arm _ (match d (arm _ c)))) f))" },
         { "if a then b else let x = 1 in x\n    |> f x", "(|> (if a b (in (let x 1) x)) (call f x))" },
         // The text of a string does not start a line.
         { "let r = if a == \"\n\" then b else c\n    |> f", "(let r (|> (if (== a \"\\n\") b c) f))" },
@@ -824,7 +831,7 @@ TEST_CASE("A line that begins with an operator applies to all that stands in bra
     });
     auto const op = GENERATE(std::string_view { "|>" }, "&&", "||");
     // Further left than everything, further right than the start, and further right than everything.
-    auto const indentation = GENERATE(as<std::size_t> {}, 0, 5, 70);
+    auto const indentation = GENERATE(as<std::size_t> {}, 0, 5, FarRight);
 
     for (auto const& place: Places)
         for (auto const& bracket: Brackets)
@@ -840,7 +847,10 @@ TEST_CASE("A line that begins with an operator applies to all that stands in bra
                                                 place.after);
                 // Of a condition in brackets, a `fun` is a part like others.
                 auto const isWhole = !form.printedInBrackets || bracket.before.ends_with("if ");
-                auto printed = std::string { isWhole ? form.printed : *form.printedInBrackets };
+                auto const isInBody = indentation == FarRight && form.printedInBody;
+                auto printed = std::string { isInBody  ? *form.printedInBody
+                                             : isWhole ? form.printed
+                                                       : *form.printedInBrackets };
                 printed.replace(printed.find("OP"), 2, op);
                 auto const expected = std::format("{}{}{}{}{}",
                                                   place.printedBefore,
@@ -862,7 +872,7 @@ TEST_CASE("A line that begins with an operator belongs to what is not complete i
 {
     checkSample(GENERATE(values<Sample>({
         // A `try` waits for its `with`, a definition has no value of its own, and neither has `assert`.
-        { "(try\n   a\n |> f\n with | _ -> b)", "(try (|> a f) with (arm _ b))" },
+        { "(try\n   a\n   |> f\n with | _ -> b)", "(try (|> a f) with (arm _ b))" },
         { "(let x = if a then b else c\n && d in x)", "(in (let x (&& (if a b c) d)) x)" },
         { "(fun x ->\n   let r = x\n     |> f\n   r)", "(lambda x (block (let r (|> x f)) r))" },
         { "(fun x ->\n   assert if a then b else c\n     && d\n   x)",
@@ -872,8 +882,26 @@ TEST_CASE("A line that begins with an operator belongs to what is not complete i
           "(lambda x (block (for y x (|> y f)) x))" },
         { "seq { if p then\n        yield a\n          |> f }",
           "(seq (block (if p (block (yield (|> a f))))))" },
-        // In the last branch it still applies to everything.
-        { "(match a with\n | A -> b\n | B ->\n     c\n     |> f)", "(|> (match a (arm A b) (arm B c)) f)" },
+        // A body on lines of its own takes a line in its column, and one further left applies to everything.
+        { "(match a with\n | A -> b\n | B ->\n     c\n     |> f)", "(match a (arm A b) (arm B (|> c f)))" },
+        { "(match a with\n | A -> b\n | B ->\n     c\n    |> f)", "(|> (match a (arm A b) (arm B c)) f)" },
+        { "(match m with\n  | A ->\n      ys\n      |> f\n  | B -> zs)",
+          "(match m (arm A (|> ys f)) (arm B zs))" },
+        { "(fun x ->\n    if p x then\n        x\n        |> print\n        log x)",
+          "(lambda x (if (call p x) (block (|> x print) (call log x))))" },
+        { "(fun x ->\n    if p x then\n        x\n    |> print)", "(lambda x (|> (if (call p x) x) print))" },
+        { "(fun x ->\n    if p x then\n        x\n  |> print)", "(lambda x (|> (if (call p x) x) print))" },
+        { "(fun y -> if a then b else c\n   && d)", "(lambda y (&& (if a b c) d))" },
+        { "(lazy\n    a\n    |> f\n    b)", "(lazy (block (|> a f) b))" },
+        // Several such lines at several levels.
+        { "(fun x ->\n    (if a then\n        b\n        && c\n      || d)\n    |> f\n  |> g)",
+          "(lambda x (|> (|> (|| (if a (&& b c)) d) f) g))" },
+        { "(xs\n |> map (fun x ->\n     x\n     |> f\n     |> g)\n |> h)",
+          "(|> (|> xs (call map (lambda x (|> (|> x f) g)))) h)" },
+        // An operand may start in the column of its operator.
+        { "(a\n &&\n b)", "(&& a b)" },
+        { "(a\n || b &&\n c)", "(|| a (&& b c))" },
+        { "(a\n |> f\n     b\n |> g)", "(|> (|> a (call f b)) g)" },
         { "(if a then b else (c\n   && d))", "(if a b (&& c d))" },
     })));
 }

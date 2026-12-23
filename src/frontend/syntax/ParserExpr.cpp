@@ -194,16 +194,6 @@ OperatorInfo const* Parser::operatorHere() const noexcept
     return isBoundary(peek()) ? nullptr : findOperator(peek());
 }
 
-/// Reads an expression in brackets, for which the column where it starts counts as that of a statement.
-/// @param loosest The weakest operator to take.
-ExprPtr Parser::parseElement(Precedence loosest)
-{
-    auto layout = _layout;
-    layout.exprColumn = peek().layoutColumn;
-    auto const scope = LayoutScope { *this, layout };
-    return parseOperators(loosest);
-}
-
 /// Reads the condition of a construct, or what stands in its place, and the word behind it. There is no
 /// `<-` in it.
 /// @param rule What it is.
@@ -282,9 +272,8 @@ std::string_view Parser::splitConstruct(Expr const& expr) const noexcept
             !conditional->otherwise && (startsBranch(Word::Else, column) || startsBranch(Word::Elif, column));
         return isSplit ? "if" : "";
     }
-    // Outside of brackets, the column of an arm tells what is wrong; see startsArm().
-    if (_layout.operatorRule == OperatorRule::Column || !at(Token::Pipe)
-        || _armColumns.size() > _layout.firstArms)
+    // If another `match` is open, the arm can belong to that.
+    if (!at(Token::Pipe) || _armColumns.size() > _layout.firstArms)
         return {};
     if (std::holds_alternative<Match>(first->node))
         return "match";
@@ -307,11 +296,13 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
              "only a variable made with 'let mut', and the 'value' of a 'ref', can be changed");
     if (isSubtraction(peek()))
         _cursor.splitMinus();
-    auto const operatorRange = peek().range;
-    auto const isOnNewLine = isOperatorOnNewLine(peek());
+    auto const operatorToken = peek();
+    auto const operatorRange = operatorToken.range;
+    auto const isOnNewLine = isOperatorOnNewLine(operatorToken);
+    auto const isInBrackets = _layout.surrounding != Surrounding::Statement;
     take();
     // The function behind a `|>` at the end of a line may stand in the column of the block.
-    if (info.op == BinaryOp::Pipe && continuesConstruct(peek()) && !startsDefinition(peek())
+    if ((info.op == BinaryOp::Pipe || isInBrackets) && continuesConstruct(peek()) && !startsDefinition(peek())
         && !startsClause(peek()))
         _layout.anchor = peek().serial;
     if (!info.op)
@@ -319,7 +310,17 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     auto const loosest = info.associativity == Right ? info.precedence : above(info.precedence);
     if (info.op == BinaryOp::Pipe)
         _placeholders.stage = stage;
-    auto right = parseOperators(loosest);
+    auto right = ExprPtr {};
+    {
+        // The next line in the column of this one must not silently become an argument.
+        auto layout = _layout;
+        if (isOnNewLine && isInBrackets)
+            layout.column = std::max(layout.column, operatorToken.layoutColumn);
+        auto const scope = LayoutScope { *this, layout };
+        right = parseOperators(loosest);
+    }
+    if (isOnNewLine && isInBrackets)
+        failBesideOperator(operatorToken);
     if (info.op == BinaryOp::Pipe)
         _placeholders.stage = PlaceholderBinder::Parentheses;
     if (auto const construct = isOnNewLine ? splitConstruct(*left) : ""; !construct.empty())
@@ -531,7 +532,7 @@ ExprPtr Parser::parseIndex(SourceRange const& start, ExprPtr base)
     auto const opening = Opening { .text = "[", .range = peek().range };
     auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsElement) };
     take();
-    auto index = parseElement();
+    auto index = parseExpr();
     expect(Token::BracketClose,
            "to close",
            opening,
@@ -641,7 +642,7 @@ ExprPtr Parser::parseParen()
         std::exchange(_placeholders, { .count = 0, .binder = PlaceholderBinder::Parentheses });
     auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsStatement) };
     take();
-    auto inner = at(Token::RndClose) ? ExprPtr {} : parseElement();
+    auto inner = at(Token::RndClose) ? ExprPtr {} : parseExpr();
     if (at(Token::Comma))
         inner = parseTupleRest(opening.range, std::move(inner), Precedence::Assign);
     expect(Token::RndClose, "to close", opening);
@@ -672,7 +673,7 @@ ExprPtr Parser::parseTupleRest(SourceRange const& start, ExprPtr first, Preceden
     while (at(Token::Comma))
     {
         take();
-        elements.push_back(parseElement(loosest));
+        elements.push_back(parseOperators(loosest));
     }
     return make<Expr>(spanFrom(start), Tuple { .elements = std::move(elements) });
 }
@@ -689,7 +690,7 @@ ExprPtr Parser::parseList()
     auto list = List { .elements = {}, .separator = ListSeparator::Semicolon };
     while (!at(Token::BracketClose) && !_failed)
     {
-        list.elements.push_back(parseElement());
+        list.elements.push_back(parseExpr());
         if (!at(Token::Semicolon) && !at(Token::Comma))
             break;
         if (list.elements.size() == 1 && at(Token::Comma))
@@ -710,7 +711,7 @@ ExprPtr Parser::parseComprehension(Opening const& opening)
         generators.push_back(parseGenerator());
         expect(Token::Arrow, "after the list in", start, "write [for x in xs -> x]");
     } while (peek().word == Word::For);
-    auto body = parseElement();
+    auto body = parseExpr();
     expect(Token::BracketClose, "to close", opening);
     auto const extraLevels = generators.size() - 1;
     return make<Expr>(spanFrom(opening.range),

@@ -24,12 +24,9 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
     _cursor { std::move(source) },
     _fileName { std::move(fileName) },
     _diagnostics { diagnostics },
-    _layout { .column = 1,
-              .blockColumn = 1,
-              .exprColumn = 1,
-              .anchor = 0,
-              .semicolon = Semicolon::EndsStatement,
-              .operators = { .leastColumn = 1 } }
+    _layout {
+        .column = 1, .blockColumn = 1, .anchor = 0, .semicolon = Semicolon::EndsStatement, .operatorColumn = 1
+    }
 {
 }
 
@@ -136,8 +133,7 @@ bool Parser::isLayoutBoundary(SyntaxToken const& token) const noexcept
     if (startsDefinition(token) || isTerminator(token))
         return true;
     if (token.kind == Token::Pipe || isOperatorOnNewLine(token))
-        return token.layoutColumn < _layout.operators.leastColumn
-               || token.layoutColumn == _layout.operators.outerColumn;
+        return token.layoutColumn < _layout.operatorColumn;
     return token.layoutColumn <= _layout.column;
 }
 
@@ -195,61 +191,27 @@ Parser::Layout Parser::blockLayout() const noexcept
     auto const& token = peek();
     layout.column = std::max(uint32_t { 1 }, token.layoutColumn);
     layout.blockColumn = layout.column;
-    layout.exprColumn = layout.column;
     layout.anchor = token.serial;
-    layout.operators = { .leastColumn = layout.column };
+    layout.operatorColumn = layout.column;
     layout.place = Place::Anywhere;
     return layout;
 }
 
-/// @return The layout inside of a body that starts at the current token and is no block.
+/// @param role What a body is that starts at the current token and is no block.
+/// @return The layout inside of it.
 Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
 {
     auto layout = _layout;
-    auto const& token = peek();
     layout.place = Place::Anywhere;
-    if (layout.operatorRule != OperatorRule::Column)
-    {
-        layout.operators = operatorsInBrackets(role);
+    // What a definition defines is a whole expression.
+    if (role == BodyRole::Value || role == BodyRole::Scope)
         return layout;
-    }
-    layout.operators.line = token.lineSerial;
-    if (role != BodyRole::Value && role != BodyRole::Scope)
-    {
-        // A line further right than this one belongs to the first body on this line, as if that stood on
-        // a line of its own. To belong to another body, it has to be as far right as that.
-        auto const isInner = token.isFirstOnLine || _layout.operators.line == token.lineSerial;
-        layout.operators.leastColumn = isInner ? token.layoutColumn : token.lineColumn + 1;
-        layout.operators.outerColumn = _layout.exprColumn;
-    }
-    return layout;
-}
-
-/// @return Which lines that begin with an operator belong to a body in brackets. Such a line applies to the
-///         whole content of the innermost brackets, or to the whole condition in them, at any indentation.
-/// @param role What the body is.
-Parser::OperatorLines Parser::operatorsInBrackets(BodyRole role) const noexcept
-{
-    switch (role)
-    {
-        case BodyRole::Part:
-        case BodyRole::Loop: return { .leastColumn = NoColumn };
-        case BodyRole::Function:
-            return { .leastColumn = _layout.operatorRule == OperatorRule::Brackets ? 0 : NoColumn };
-        case BodyRole::Value:
-        case BodyRole::Try: return {};
-        case BodyRole::Scope: return _layout.operators;
-    }
-    return {};
-}
-
-/// @return The layout inside of a statement that has no value, such as `assert`. So in brackets, a line that
-///         begins with an operator belongs to it.
-Parser::Layout Parser::statementLayout() const noexcept
-{
-    auto layout = _layout;
-    if (layout.operatorRule != OperatorRule::Column)
-        layout.operators = {};
+    auto const isWhole = role == BodyRole::Function && _layout.surrounding == Surrounding::Brackets;
+    auto const& token = peek();
+    if (isWhole)
+        layout.operatorColumn = 0;
+    else
+        layout.operatorColumn = token.isFirstOnLine ? token.layoutColumn : NoColumn;
     return layout;
 }
 
@@ -259,14 +221,13 @@ Parser::Layout Parser::headLayout(Place place) const noexcept
 {
     auto layout = _layout;
     layout.place = place;
-    if (layout.operatorRule == OperatorRule::Column)
+    if (layout.surrounding == Surrounding::Statement)
     {
-        layout.operators = { .leastColumn = std::min(_layout.column, _layout.operators.leastColumn),
-                             .line = peek().lineSerial };
+        layout.operatorColumn = std::min(_layout.column, _layout.operatorColumn);
         return layout;
     }
-    layout.operators = {};
-    layout.operatorRule = OperatorRule::Condition;
+    layout.operatorColumn = 0;
+    layout.surrounding = Surrounding::Condition;
     return layout;
 }
 
@@ -275,12 +236,11 @@ Parser::Layout Parser::bracketLayout(Semicolon semicolon) const noexcept
 {
     return { .column = 0,
              .blockColumn = _layout.blockColumn,
-             .exprColumn = 0,
              .anchor = peek().serial,
              .semicolon = semicolon,
              .firstArms = static_cast<uint32_t>(_armColumns.size()),
              .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None,
-             .operatorRule = OperatorRule::Brackets };
+             .surrounding = Surrounding::Brackets };
 }
 
 /// @return The layout inside of braces: lines in the column of the current token or further left start
@@ -290,12 +250,11 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
     auto const& token = peek();
     return { .column = token.layoutColumn,
              .blockColumn = token.isFirstOnLine ? token.layoutColumn : _layout.blockColumn,
-             .exprColumn = token.layoutColumn,
              .anchor = token.serial,
              .semicolon = semicolon,
              .firstArms = static_cast<uint32_t>(_armColumns.size()),
              .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None,
-             .operatorRule = OperatorRule::Brackets };
+             .surrounding = Surrounding::Brackets };
 }
 
 Parser::TickScope::~TickScope()
