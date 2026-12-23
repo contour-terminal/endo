@@ -280,3 +280,74 @@ TEST_CASE("find ends when nobody reads", "[commands]")
                        core::platform::standardError())
           == std::pair { 0, endo::platform::WriteResult::Closed });
 }
+
+TEST_CASE("rm removes what it is told to", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/t/file", "/t/-weird", "/t/tree/inner/f", "/t/loud/sub/file" });
+    REQUIRE(services.files.createDirectory("/t/empty").has_value());
+
+    CHECK(runWith(services, { "rm", "/t/file" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/file"));
+    CHECK(runWith(services, { "rm", "/t/file" }).exitCode == 1);
+    CHECK(runWith(services, { "rm", "-f", "/t/file" }) == Outcome {});
+
+    CHECK(runWith(services, { "rm", "/t/empty" }).exitCode == 1);
+    CHECK(runWith(services, { "rm", "-d", "/t/empty" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/empty"));
+
+    CHECK(runWith(services, { "rm", "-rf", "/t/tree" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/tree"));
+
+    CHECK(runWith(services, { "rm", "--", "/t/-weird" }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/t/-weird"));
+
+    auto const verbose = runWith(services, { "rm", "-vr", "/t/loud" });
+    CHECK(verbose.exitCode == 0);
+    CHECK(std::ranges::count(verbose.output, '\n') == 3);
+    CHECK(verbose.output.contains("file"));
+    CHECK(verbose.output.contains("sub"));
+
+    for (auto const* const path: { "/", ".", ".." })
+    {
+        CAPTURE(path);
+        CHECK(runWith(services, { "rm", "-rf", path }).exitCode == 1);
+    }
+
+    auto const help = runWith(services, { "rm", "--help" });
+    CHECK(help.exitCode == 0);
+    for (auto const* const text: { "# rm", "--force", "--recursive" })
+        CHECK(help.output.contains(text));
+}
+
+TEST_CASE("mkdir creates directories", "[commands]")
+{
+    auto services = Services {};
+    REQUIRE(services.files.createDirectory("/t").has_value());
+
+    CHECK(runWith(services, { "mkdir", "/t/a" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/a"));
+    CHECK(runWith(services, { "mkdir", "/t/a" }).exitCode == 1);
+    CHECK(runWith(services, { "mkdir", "-p", "/t/a" }) == Outcome {});
+    CHECK(runWith(services, { "mkdir", "-p", "/t/b/c/d" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/b/c/d"));
+    CHECK(runWith(services, { "mkdir", "--parents", "/t/x/y" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/x/y"));
+    CHECK(runWith(services, { "mkdir" }).exitCode == 1);
+
+    auto const verbose = runWith(services, { "mkdir", "-v", "/t/loud" });
+    CHECK(verbose.output.contains("created directory"));
+    auto const combined = runWith(services, { "mkdir", "-pv", "/t/e/f" });
+    CHECK(combined.output.contains("created directory"));
+    CHECK(services.files.isDirectory("/t/e/f"));
+
+    CHECK(runWith(services, { "mkdir", "--", "/t/-weird" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/-weird"));
+    CHECK(runWith(services, { "mkdir", "/t/one", "/t/two", "/t/three" }) == Outcome {});
+    CHECK(services.files.isDirectory("/t/three"));
+
+    auto const help = runWith(services, { "mkdir", "--help" });
+    CHECK(help.exitCode == 0);
+    CHECK(help.output.contains("# mkdir"));
+    CHECK(help.output.contains("--parents"));
+}
