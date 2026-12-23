@@ -249,7 +249,7 @@ namespace
                 auto const* const open = std::get_if<syntax::OpenStmt>(&statement->node);
                 if (open == nullptr || _position < startOf(statement->range))
                     continue;
-                for (auto& member: membersOfModule(_analysis, _catalogue, open->module.name, _around))
+                for (auto& member: membersOfModule(_analysis, _catalogue, open->module.name, {}))
                     if (open->names.empty()
                         || std::ranges::contains(open->names, member.name, &syntax::Identifier::name))
                         visit(std::move(member));
