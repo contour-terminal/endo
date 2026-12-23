@@ -116,6 +116,7 @@ if(ENDO_TESTING)
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
+        check/InferenceSound_test.cpp
         check/InferenceRecord_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp

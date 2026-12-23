@@ -21,35 +21,68 @@ namespace
 {
     using typedtree::Primitive;
 
-    /// @return Whether an expression is a function or literal, so that its type can be generic.
-    [[nodiscard]] bool isFunctionOrLiteral(syntax::Expr const& expr)
+    /// @return Whether the right side of a definition is a `fun`, maybe in parentheses.
+    [[nodiscard]] bool isLambda(syntax::Expr const& expr)
     {
-        auto const areAll = [](std::vector<syntax::ExprPtr> const& parts) {
-            return std::ranges::all_of(parts, [](auto const& part) { return isFunctionOrLiteral(*part); });
-        };
-        auto const isCase = [](syntax::Expr const& callee) {
-            // The names of cases, and only these, begin with a capital letter.
-            auto const* const name = std::get_if<syntax::Name>(&callee.node);
-            return name != nullptr && name->name.front() >= 'A' && name->name.front() <= 'Z';
-        };
-        if (auto const* const paren = std::get_if<syntax::Paren>(&expr.node))
-            return isFunctionOrLiteral(*paren->inner);
-        if (auto const* const tuple = std::get_if<syntax::Tuple>(&expr.node))
-            return areAll(tuple->elements);
-        if (auto const* const list = std::get_if<syntax::List>(&expr.node))
-            return areAll(list->elements);
-        if (auto const* const call = std::get_if<syntax::Call>(&expr.node))
-            return isCase(*call->callee) && areAll(call->arguments);
-        return isCase(expr) || std::holds_alternative<syntax::Lambda>(expr.node)
-               || std::holds_alternative<syntax::PlaceholderLambda>(expr.node)
-               || std::holds_alternative<syntax::NumberLit>(expr.node)
-               || std::holds_alternative<syntax::StringLit>(expr.node)
-               || std::holds_alternative<syntax::BoolLit>(expr.node)
-               || std::holds_alternative<syntax::UnitLit>(expr.node);
+        auto const* inner = &expr;
+        while (auto const* const paren = std::get_if<syntax::Paren>(&inner->node))
+            inner = paren->inner.get();
+        return std::holds_alternative<syntax::Lambda>(inner->node);
+    }
+
+    /// @return Whether a definition can stand in a `let rec`.
+    [[nodiscard]] bool isFunction(syntax::Binding const& binding)
+    {
+        return std::holds_alternative<syntax::NamePattern>(binding.target->node)
+               && (!binding.parameters.empty() || isLambda(*binding.body));
     }
 } // namespace
 
 // {{{ Definitions
+
+bool Inferrer::isCase(syntax::Expr const& expr) const
+{
+    auto const* const target = targetOf(expr.id);
+    return target != nullptr
+           && (std::holds_alternative<CaseRef>(*target) || std::holds_alternative<TypeRef>(*target));
+}
+
+bool Inferrer::isFunctionOrLiteral(syntax::Expr const& expr) const
+{
+    auto const areAll = [&](std::vector<syntax::ExprPtr> const& parts) {
+        return std::ranges::all_of(parts, [&](auto const& part) { return isFunctionOrLiteral(*part); });
+    };
+    if (auto const* const paren = std::get_if<syntax::Paren>(&expr.node))
+        return isFunctionOrLiteral(*paren->inner);
+    if (auto const* const tuple = std::get_if<syntax::Tuple>(&expr.node))
+        return areAll(tuple->elements);
+    if (auto const* const list = std::get_if<syntax::List>(&expr.node))
+        return areAll(list->elements);
+    if (auto const* const call = std::get_if<syntax::Call>(&expr.node))
+        return isCase(*call->callee) && areAll(call->arguments);
+    return isCase(expr) || std::holds_alternative<syntax::Lambda>(expr.node)
+           || std::holds_alternative<syntax::PlaceholderLambda>(expr.node)
+           || std::holds_alternative<syntax::NumberLit>(expr.node)
+           || std::holds_alternative<syntax::StringLit>(expr.node)
+           || std::holds_alternative<syntax::BoolLit>(expr.node)
+           || std::holds_alternative<syntax::UnitLit>(expr.node);
+}
+
+bool Inferrer::isGeneric(syntax::Let const& let, syntax::Binding const& binding) const
+{
+    return let.kind == syntax::LetKind::Plain
+           && std::holds_alternative<syntax::NamePattern>(binding.target->node)
+           && (!binding.parameters.empty() || isFunctionOrLiteral(*binding.body));
+}
+
+void Inferrer::notRecursive(syntax::Pattern const& pattern)
+{
+    auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node);
+    _errors.report(pattern.range,
+                   name == nullptr ? std::string { "this is not a function" }
+                                   : std::format("'{}' is not a function", name->name),
+                   "define it before the 'let rec'");
+}
 
 void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
 {
@@ -65,20 +98,32 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Let const& let)
     for (auto const& binding: let.bindings)
         heads.push_back(headOf(binding));
     if (let.recursion == syntax::Recursion::Recursive)
-        for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
-            if (std::holds_alternative<syntax::NamePattern>(binding.target->node))
+        for (auto&& [binding, head]: std::views::zip(let.bindings, heads))
+        {
+            if (!isFunction(binding))
+            {
+                // Its uses in the group cause no further errors.
+                notRecursive(*binding.target);
+                head.type = head.result = _unifier.any();
+                bind(*binding.target, head.type);
+            }
+            else
                 define(binding.target->id,
                        { .scheme = { .type = head.type, .variables = {} },
                          .fixedArguments = head.fixedArguments,
                          .open = binding.target->id });
+        }
     for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
         inferBody(binding, head);
     _typeVariables.pop_back();
     --_level;
     _unifier.settleNumbers(firstNumber, _level);
 
-    for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
-        finish(let, binding, head);
+    // What has one type only comes first: a type that it shares with a function is not generic there.
+    for (auto const isGenericNext: { false, true })
+        for (auto const& [binding, head]: std::views::zip(let.bindings, heads))
+            if (isGeneric(let, binding) == isGenericNext)
+                finish(let, binding, head);
     for (auto const& openUse: _openUses | std::views::drop(firstOpenUse))
         if (auto const& scheme = _result.definitions.at(openUse.definition); !scheme.variables.empty())
             _result.typeArguments.insert_or_assign(openUse.node, scheme.variables);
@@ -132,10 +177,7 @@ void Inferrer::finish(syntax::Let const& let, syntax::Binding const& binding, He
         bind(*binding.target, _unifier.any());
         return;
     }
-    auto const isGeneric = let.kind == syntax::LetKind::Plain
-                           && std::holds_alternative<syntax::NamePattern>(binding.target->node)
-                           && (!binding.parameters.empty() || isFunctionOrLiteral(*binding.body));
-    if (isGeneric)
+    if (isGeneric(let, binding))
         finishGeneric(*binding.target, head);
     else
         finishValue(let, *binding.target, head.type);

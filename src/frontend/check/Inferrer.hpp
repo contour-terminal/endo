@@ -146,6 +146,16 @@ class Inferrer
     /// Enters or leaves the part of the program where the parameters of a definition are known.
     void swapLocals(Head& head);
     void inferBody(syntax::Binding const& binding, Head& head);
+    /// @return Whether a name refers to a case of a union, or to a type that is used as a function.
+    [[nodiscard]] bool isCase(syntax::Expr const& expr) const;
+    /// @return Whether an expression is a function or literal, so that nothing is lost if its type is
+    /// generic.
+    ///         A call is none: it can make a `ref`, which has to have one type.
+    [[nodiscard]] bool isFunctionOrLiteral(syntax::Expr const& expr) const;
+    /// @return Whether the type of a definition can be generic.
+    [[nodiscard]] bool isGeneric(syntax::Let const& let, syntax::Binding const& binding) const;
+    /// Reports a definition that cannot stand in a `let rec`.
+    void notRecursive(syntax::Pattern const& pattern);
     /// Defines the names of a definition, with their final types.
     void finish(syntax::Let const& let, syntax::Binding const& binding, Head const& head);
     void finishGeneric(syntax::Pattern const& pattern, Head const& head);
