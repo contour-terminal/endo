@@ -180,8 +180,8 @@ so its function needs `uses fs.read, env` (`env` for `HOME`).
   the terminal and yields `result<unit, Error>`. This keeps aliases such as
   `let ll ...args = & exa -l ...args` working, and `let passthrough` is no longer needed. In
   parentheses, or as the value of a `let` or an argument, it captures: `result<str, Error>`, or
-  `result<T, Error>` if the last stage is a function returning `T`. Printing needs `console`,
-  which `process` includes. **(call)**
+  `result<T, Error>` if the last stage is a function returning `T`. Captured text loses one line break
+  at its end, as today. Printing needs `console`, which `process` includes. **(call)**
 - **A pipeline fails** if any stage fails. A stage that ends only because the next one stopped reading,
   as `git log` does before `head -n 5`, has not failed. The error is that of the last failing stage.
   **(call)**
