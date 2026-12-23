@@ -1,0 +1,4 @@
+host_after_args.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
+host_completion.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
+option_completion.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
+option_with_prior_args.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'

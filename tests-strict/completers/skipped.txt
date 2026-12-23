@@ -1,0 +1,3 @@
+cmake.endo  not supported yet: commands
+ctest.endo  not supported yet: commands
+flatpak.endo  not supported yet: commands
