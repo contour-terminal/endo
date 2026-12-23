@@ -1,0 +1,1 @@
+path_temporary_directory.endo  endo-test wants an empty output from an isoline test even with expect-nonempty
