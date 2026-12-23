@@ -42,6 +42,14 @@ Inferrer::Branches Inferrer::branchesOf(TermId expected)
     return { .type = isExpected ? expected : fresh(), .isExpected = isExpected };
 }
 
+Inferrer::Branches Inferrer::branchesOf(syntax::Expr const& expr, TermId expected)
+{
+    auto branches = branchesOf(expected);
+    if (_branchesWithYield.contains(expr.id))
+        branches.hintForValue = "write 'yield' in front of the value";
+    return branches;
+}
+
 void Inferrer::checkBranch(syntax::Expr const& body, Branches& branches)
 {
     if (branches.isExpected)
@@ -61,12 +69,14 @@ void Inferrer::addBranch(SourceRange range, TermId type, Branches& branches)
     auto const isOne = [&](auto const& matches) {
         return matches(branches.type) || matches(type);
     };
-    auto const hasNoResult = isOne([&](TermId id) { return _unifier.kind(id) == TermKind::Result; })
-                             && isOne([&](TermId id) { return _unifier.is(id, Primitive::Unit); });
+    auto const hasUnit = isOne([&](TermId id) { return _unifier.is(id, Primitive::Unit); });
+    auto const hasResult = isOne([&](TermId id) { return _unifier.kind(id) == TermKind::Result; });
+    auto const useResultHint = hasResult && branches.hintForValue.empty();
+    auto const hint = useResultHint ? branches.hintForResult : branches.hintForValue;
     _errors.report(
         range,
         std::format("the branches have different types: {} and {}", write(branches.type), write(type)),
-        hasNoResult ? "write Ok () in the one that gives no result, on a line behind the rest" : "");
+        hasUnit ? std::string { hint } : std::string {});
     _unifier.giveUp(type);
     _unifier.giveUp(branches.type);
     branches.type = _unifier.any();
@@ -90,7 +100,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::If const& node, TermId ex
         give(expr, expected, primitive(Primitive::Unit));
         return;
     }
-    auto branches = branchesOf(expected);
+    auto branches = branchesOf(expr, expected);
     for (auto const& branch: node.branches)
     {
         check(*branch.condition, primitive(Primitive::Bool));
@@ -103,7 +113,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::If const& node, TermId ex
 void Inferrer::visit(syntax::Expr const& expr, syntax::Match const& node, TermId expected)
 {
     auto const subject = infer(*node.subject);
-    auto branches = branchesOf(expected);
+    auto branches = branchesOf(expr, expected);
     checkArms(node.arms, subject, branches);
     finishBranches(expr, expected, branches);
 }

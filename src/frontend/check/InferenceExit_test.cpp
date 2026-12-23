@@ -167,6 +167,29 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let use f x = x", .expected = "'let use' is for a value that must be closed" },
 });
 
+/// Functions that a `?` or a failing command leaves, although their result has a condition.
+constexpr auto ConditionSamples = std::to_array<Sample>({
+    { .source = "let f (r: result<i64, Error>): R = (let n = r? in R (Ok n))",
+      .expected = "'?' cannot give a value of the type 'R'" },
+    { .source = "let f (o: option<i64>): O =\n    let n = o?\n    O (Some n)",
+      .expected = "'?' cannot give a value of the type 'O'" },
+    { .source = "let f (r: result<i64, Error>): R2 =\n    let n = r?\n    R2 (R (Ok n))",
+      .expected = "'?' cannot give a value of the type 'R2'" },
+    { .source = "let f (r: result<i64, Error>): G<i64> =\n    let n = r?\n    G (Ok n)",
+      .expected = "'?' cannot give a value of the type 'G<i64>'" },
+    { .source = "let f = fun (r: result<i64, Error>): R -> (let n = r? in R (Ok n))",
+      .expected = "'?' cannot give a value of the type 'R'" },
+    { .source = "let run (g: unit -> R) = g ()\nlet f (r: result<i64, Error>) = run (fun () -> (let n = r? "
+                "in R (Ok n)))",
+      .expected = "'?' cannot give a value of the type 'R'" },
+    { .source = "let f (): R =\n    & a\n    R (Ok 1)",
+      .expected = "a failing command cannot give a value of the type 'R'" },
+    { .source = "let f (): R2 =\n    if true then & a\n    R2 (R (Ok 1))",
+      .expected = "a failing command cannot give a value of the type 'R2'" },
+    { .source = "let f = fun (): R ->\n    & a\n    R (Ok 1)",
+      .expected = "a failing command cannot give a value of the type 'R'" },
+});
+
 /// @return A sample behind the declarations.
 [[nodiscard]] std::string withTypes(std::string_view source)
 {
@@ -199,4 +222,33 @@ TEST_CASE("Inference of what can fail: errors")
     auto const messages = typeErrorsIn(withTypes(sample.source));
     CHECK_THAT(messages, ContainsSubstring(std::string { sample.expected }));
     CHECK(std::ranges::count(messages, '\n') == 1);
+}
+
+TEST_CASE("Inference of what can fail: a failure is not given as a type with a condition")
+{
+    auto const declarations =
+        std::string { "type R = result<i64, Error> where self.isOk\ntype R2 = R where true\n"
+                      "type O = option<i64> where self.isSome\n"
+                      "type G<'a> = result<'a, Error> where self.isOk\n" };
+    SECTION("errors")
+    {
+        auto const sample = GENERATE(from_range(ConditionSamples));
+        CAPTURE(sample.source);
+        auto const messages = typeErrorsIn(declarations + std::string { sample.source });
+        CHECK_THAT(messages,
+                   ContainsSubstring(std::string { sample.expected } + ", its condition has to be checked"));
+        CHECK_THAT(messages, ContainsSubstring("use 'match', with "));
+        CHECK(std::ranges::count(messages, '\n') == 1);
+    }
+    SECTION("a 'try' inside the function handles it")
+    {
+        CHECK(
+            lastType(declarations + "let f (r: result<i64, Error>): R = R (Ok (try r? with | Error _ -> 1))")
+            == "result<i64, Error> -> R");
+        CHECK(lastType(declarations
+                       + "let f (): R =\n    try & a\n    with\n    | Error _ -> println 1\n    R (Ok 1)")
+              == "unit -> R");
+        CHECK(lastType(declarations + "let f (r: R) = Ok (r?)") == "R -> result<i64, Error>");
+        CHECK(lastType(declarations + "let f (r: R) = (try r with | Error _ -> 1)") == "R -> i64");
+    }
 }

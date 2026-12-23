@@ -80,7 +80,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Result)
         expect(type, _unifier.make(TermKind::Result, { fresh(), _unifier.part(target, 1) }));
     auto const wrapped = wrappedType(*node.operand, type, "?");
-    if (!wrapped || !leaveWith(expr, *wrapped, exit, { .what = "'?'", .hint = "use 'match'" }))
+    if (!wrapped || !leaveWith(expr, *wrapped, exit, { .what = "'?'", .hint = "use 'match'", .result = {} }))
     {
         _exits.back().use = ExitUse::Reported;
         giveUp(expr, expected);
@@ -122,6 +122,13 @@ bool Inferrer::reportEnd(syntax::Expr const& expr, TermId expected, TermId actua
     return true;
 }
 
+bool Inferrer::canGiveResult() const
+{
+    auto const& exit = _exits.back();
+    return exit.kind == ExitKind::Function && exit.choice == ResultChoice::Free
+           && _unifier.kind(_aliases.plain(exit.type)) != TermKind::Result;
+}
+
 bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit, Leaving const& leaving)
 {
     if (exit.kind == ExitKind::File)
@@ -132,10 +139,22 @@ bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& e
     auto const needed = isOption ? _unifier.make(TermKind::Option, { fresh() })
                                  : _unifier.make(TermKind::Result, { fresh(), _unifier.part(wrapped, 1) });
     auto const target = _aliases.plain(exit.type);
+    auto write = TermWriter { _unifier };
+    if (target != _unifier.resolve(exit.type))
+    {
+        // The function promises more than an option or a result, and nothing would check it.
+        use = ExitUse::Reported;
+        _errors.report(
+            expr.range,
+            std::format("{} cannot give a value of the type '{}', its condition has to be checked",
+                        leaving.what,
+                        write(exit.type)),
+            std::format("{}, with {} (…) around each result", leaving.hint, _unifier.nameOf(exit.type).name));
+        return false;
+    }
     if (_aliases.fit(target, needed))
         return true;
     use = ExitUse::Reported;
-    auto write = TermWriter { _unifier };
     auto const passed = isOption ? std::string { "None" }
                                  : std::format("an error of the type {}", write(_unifier.part(wrapped, 1)));
     _errors.report(expr.range,
@@ -144,7 +163,9 @@ bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& e
                                passed,
                                exit.kind == ExitKind::Try ? "'try' handles" : "function gives",
                                write(target)),
-                   std::string { leaving.hint });
+                   leaving.result.empty() || !canGiveResult()
+                       ? std::string { leaving.hint }
+                       : std::format("let the function give {}, or {}", leaving.result, leaving.hint));
     return false;
 }
 
@@ -221,10 +242,26 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::TryWith const& node, Term
     within({ .kind = ExitKind::Try, .type = handled }, [&] { type = inferPlain(*node.body); });
     auto const value = valueOfTry(*node.body, type, handled, errorsBefore);
 
-    auto branches = branchesOf(expected);
+    // The body gives its value without the Ok around it. So if a function that must give a result ends here,
+    // the whole 'try' is wrong, and not its body or arms.
+    constexpr auto OkBehind = std::string_view { "write Ok () behind the whole 'try', on a line of its own" };
+    auto const isResultMissing = [&](TermId given) {
+        return _unifier.is(given, Primitive::Unit) && _unifier.kind(expected) == TermKind::Result;
+    };
+    auto branches = branchesOf(isResultMissing(value) ? fresh() : expected);
+    branches.hintForResult = OkBehind;
     addValue(*node.body, value, branches);
     checkArms(node.arms, handled, branches);
-    finishBranches(expr, expected, branches);
+    // An arm can be the first to tell that the function gives a result.
+    if (!isResultMissing(branches.type))
+    {
+        finishBranches(expr, expected, branches);
+        return;
+    }
+    auto write = TermWriter { _unifier };
+    _errors.report(
+        expr.range, std::format("expected {}, got unit", write(expected)), std::string { OkBehind });
+    giveUp(expr, expected);
 }
 
 TermId Inferrer::valueOfTry(syntax::Expr const& body, TermId type, TermId handled, std::size_t errorsBefore)

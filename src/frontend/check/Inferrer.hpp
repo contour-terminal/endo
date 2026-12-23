@@ -143,6 +143,13 @@ class Inferrer
     // }}}
     // {{{ Definitions
 
+    /// Whether a function can be written with another type of its result.
+    enum class ResultChoice : uint8_t
+    {
+        Fixed, ///< What uses it decides, as for a lambda and `set`.
+        Free,  ///< Its author decides.
+    };
+
     /// The types that the head of a definition gives.
     struct Head
     {
@@ -157,7 +164,8 @@ class Inferrer
     [[nodiscard]] Head headOf(syntax::Binding const& binding);
     /// Enters or leaves the part of the program where the parameters of a definition are known.
     void swapLocals(Head& head);
-    void inferBody(syntax::Binding const& binding, Head& head);
+    /// @param choice Whether the program could give the function another result.
+    void inferBody(syntax::Binding const& binding, Head& head, ResultChoice choice);
     /// @return Whether a name refers to a case of a union, or to a type that is used as a function.
     [[nodiscard]] bool isCase(syntax::Expr const& expr) const;
     /// @return Whether an expression is a function or literal, so that its type can be generic. A
@@ -456,9 +464,16 @@ class Inferrer
         TermId type {}; ///< It, as far as it is known.
         bool isExpected =
             false; ///< Whether it is given from outside, so that each branch is wrong on its own.
+        /// What to write if only some branches give a result, and others nothing.
+        std::string_view hintForResult =
+            "write Ok () in the one that gives no result, on a line behind the rest";
+        /// What to write if only some branches give any other value; empty if there is no suggestion.
+        std::string_view hintForValue;
     };
 
     [[nodiscard]] Branches branchesOf(TermId expected);
+    /// @param expr An `if` or `match`.
+    [[nodiscard]] Branches branchesOf(syntax::Expr const& expr, TermId expected);
     void checkBranch(syntax::Expr const& body, Branches& branches);
     /// Adds the type of a branch.
     void addBranch(SourceRange range, TermId type, Branches& branches);
@@ -508,10 +523,11 @@ class Inferrer
     /// Where a `?` leads to.
     struct Exit
     {
-        ExitKind kind {};      ///< What it leaves.
-        TermId type {};        ///< What it must give: the result of the function, or what the `try` handles.
-        std::string_view name; ///< For Nothing and Cleanup: what is around it, for the message.
-        ExitUse use {};        ///< For Function.
+        ExitKind kind {};       ///< What it leaves.
+        TermId type {};         ///< What it must give: the result of the function, or what the `try` handles.
+        std::string_view name;  ///< For Nothing and Cleanup: what is around it, for the message.
+        ResultChoice choice {}; ///< For Function.
+        ExitUse use {};         ///< For Function.
     };
 
     /// Runs a function in which a `?` leads to another place.
@@ -531,10 +547,14 @@ class Inferrer
     /// What passes a failure on, for the message if that is not possible.
     struct Leaving
     {
-        std::string_view what; ///< It.
-        std::string_view hint; ///< What to write instead.
+        std::string_view what;   ///< It.
+        std::string_view hint;   ///< What to write instead.
+        std::string_view result; ///< Another result for the function that helps; empty if there is none.
     };
 
+    /// @return Whether the function around the current place could give a result instead. One that does so
+    /// already gives another one for a reason.
+    [[nodiscard]] bool canGiveResult() const;
     /// Makes the place where a `?` leads to take what it passes on.
     /// @param wrapped The type of its operand.
     /// @return Whether that is possible; otherwise it has been reported.
@@ -656,6 +676,8 @@ class Inferrer
     std::vector<Branches> _sequences; ///< The type of the elements of each `seq`, as they were found.
     /// The `yield`s that stand where they can, with the index of their `seq`.
     std::unordered_map<syntax::Yield const*, std::size_t> _yields;
+    /// Each `if` and `match` in a sequence whose branches can add to it.
+    std::unordered_set<syntax::NodeId> _branchesWithYield;
     uint32_t _conditions = 0;          ///< How many value arguments of types are around the current place.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
