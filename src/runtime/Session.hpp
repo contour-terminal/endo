@@ -21,6 +21,7 @@
 #include <isoline/api/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/Interrupts.hpp>
 #include <runtime/SharedModule.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
@@ -257,8 +258,11 @@ class Session
     /// Closes what outlives a prompt command, the last first. This is like running a program. The session
     /// does not do it by itself, not even when it is destroyed.
     /// @param name The name of the prompt command.
+    /// @param presses Whether Ctrl-C during the close() before counts. If that was abandoned, this closes
+    ///                nothing and ends in the same way.
     /// @return As run() does; Completed if nothing is open, also if this was called before.
-    [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
+    [[nodiscard]] std::expected<Ending, std::string> close(
+        std::string_view name, Interrupts::Presses presses = Interrupts::Presses::Forgotten);
 
     /// @return The functions that programs have set as properties of the shell, by the name of the property,
     /// for
@@ -270,6 +274,14 @@ class Session
     /// program runs.
     /// @param functions Some that shellFunctions() of this session returned.
     void setShellFunctions(ShellFunctions functions) noexcept;
+
+    /// @return The functions that programs have set to complete the arguments of commands, by command. As
+    ///         shellFunctions().
+    [[nodiscard]] ShellFunctions const& completers() const noexcept;
+
+    /// Replaces all of them. As setShellFunctions().
+    /// @param functions Some that completers() of this session returned.
+    void setCompleters(ShellFunctions functions) noexcept;
 
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.

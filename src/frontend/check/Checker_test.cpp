@@ -214,6 +214,16 @@ TEST_CASE("Checker: the kind of a file comes from its name")
     auto const result = resultOf("let f (n: i64): i64 = n\n", path);
     REQUIRE(result.tree);
     CHECK(result.tree->kind() == kind);
+    CHECK(testing::mistakesOf(*result.tree).empty());
+}
+
+TEST_CASE("Checker: the types of a session file belong to its session")
+{
+    auto const result = resultOf("type Point = { x: i64 }\nlet p = { x = 1 }\nprintln p.x\n", "/init.endo");
+    REQUIRE(result.tree);
+    CHECK(typedtree::isSessionName(result.tree->moduleName()));
+    CHECK(testing::mistakesOf(*result.tree).empty());
+    CHECK(typedtree::toText(*result.tree).contains("(named \"session:file\" \"Point\")"));
 }
 
 TEST_CASE("Checker: a module is checked and reported once")

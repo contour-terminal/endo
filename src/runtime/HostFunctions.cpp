@@ -100,15 +100,13 @@ namespace
                 return _function->call(context, args, results);
 
             auto const& handles = context.store().hostRoots();
-            // The functions that the session keeps are no mistake.
-            auto const& kept = _services.completers;
-            auto const before = handles.used() - kept.size();
+            auto const before = handles.used();
             auto outcome = [&] {
                 // Releases the handles the function took and did not keep, as the end of the call would.
                 auto const scope = api::RootScope { _services.store };
                 return _function->call(context, args, results);
             }();
-            if (auto const after = handles.used() - kept.size(); after > before)
+            if (auto const after = handles.used(); after > before)
                 return hostFailure(_services, _name, std::format("handles left behind: {}", after - before));
             return outcome;
         }

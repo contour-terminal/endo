@@ -982,7 +982,7 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         background.text = "first";
         CHECK(fixture.run(background) == "ok: ");
         background.text = "second";
-        background.stages = { program({ "wait", "300" }) };
+        background.stages = { program({ "wait", "3000" }) };
         CHECK(fixture.run(background) == "ok: ");
         CHECK(fixture.run({ command("wait", { "%1" }) }) == "3: 'P' failed with exit code 3");
         CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");

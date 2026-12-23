@@ -5,6 +5,7 @@
 #include <exception>
 #include <expected>
 #include <format>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -145,7 +146,8 @@ namespace
             auto kept = _services.store.own(function);
             if (!kept)
                 throw std::bad_alloc {};
-            _services.completers.insert_or_assign(command, *std::move(kept));
+            _services.completers.insert_or_assign(command,
+                                                  std::make_shared<api::OwnedRoot const>(*std::move(kept)));
         }
 
       private:
@@ -372,6 +374,13 @@ namespace
         return row;
     }
 
+    /// A row whose function keeps a value of the program when it has returned.
+    NativeFunction keeping(NativeFunction row)
+    {
+        row.function.handles = Handles::Kept;
+        return row;
+    }
+
     // ---- What the table needs
 
     using Text = std::string_view;
@@ -478,13 +487,13 @@ std::vector<NativeFunction> pureFunctions()
         native(
             "isExecutable", +[](FileMode mode) { return isExecutable(mode.bits); }),
         native("DateTime.fromEpoch", dateTimeFromEpoch),
-        native(
+        keeping(native(
             "Completion.register",
             +[](Call& call,
                 Text command,
                 FunctionValue<vector<Completion>(vector<string>, string)> function) {
                 call.keepCompleter(string { command }, function.value);
-            }),
+            })),
         native(
             "Completion.entry",
             +[](Text text) {

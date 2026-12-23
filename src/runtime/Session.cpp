@@ -56,6 +56,9 @@ namespace
     /// The runtime module's `enter`: see EndingKind.
     using Enter = api::TypedCall<std::tuple<int32_t, int32_t, int32_t>(api::Ref)>;
 
+    /// Why a cleanup did not go on that a second Ctrl-C has stopped.
+    constexpr auto AbandonedByPress = std::string_view { "the cleanup was abandoned after Ctrl-C" };
+
     /// What users read about a trap that can happen to a correct program. The others have Isoline's message.
     struct TrapText
     {
@@ -127,7 +130,7 @@ namespace
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
         RuntimeCalls calls;            ///< See HostServices.
-        KeptFunctions completers;      ///< See HostServices.
+        ShellFunctions completers;     ///< See HostServices.
         ShellFunctions shellFunctions; ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
         int lastExitCode = 0;          ///< See HostServices.
@@ -356,7 +359,8 @@ struct Session::State
                                                          SharedModule const* shared);
 
     /// See Session::close().
-    [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
+    [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name,
+                                                           Interrupts::Presses presses);
 
     /// Who shows the text of an `Error` that left the top-level statements.
     enum class Messages : uint8_t
@@ -382,8 +386,10 @@ struct Session::State
 
     /// Prepares for a program: nothing of the one before counts any more.
     /// @param limit How long it may run, if there is a limit.
+    /// @param presses Whether to forget the presses of Ctrl-C too.
     [[nodiscard]] std::expected<void, std::string> prepare(
-        std::optional<std::chrono::milliseconds> limit = std::nullopt);
+        std::optional<std::chrono::milliseconds> limit = std::nullopt,
+        Interrupts::Presses presses = Interrupts::Presses::Forgotten);
 
     /// Finds the functions of the runtime module that the host calls, and describes the types of
     /// objectForms() to it.
@@ -736,27 +742,33 @@ natives::Files::Handle Session::State::nextFile() const
     return hostSide->library ? hostSide->library->files.nextHandle() : 0;
 }
 
-std::expected<Ending, std::string> Session::State::close(std::string_view name)
+std::expected<Ending, std::string> Session::State::close(std::string_view name, Interrupts::Presses presses)
 {
     if (isRunning)
         return std::unexpected { std::string { "another program is still running" } };
     message.clear();
+    // Also if nothing is open, as the next one can count from here.
+    if (presses == Interrupts::Presses::Forgotten)
+        hostSide->interrupts.startProgram();
     auto const found = open.find(name);
     if (found == open.end())
         return Completed {};
     // Whatever happens, nothing is closed twice.
     auto const closing = open.extract(found);
+    if (presses == Interrupts::Presses::Counted && hostSide->interrupts.isCleanupAbandoned())
+        return Abandoned { .reason = std::string { AbandonedByPress } };
     auto const running = Setting { isRunning };
-    if (auto const ready = prepare(); !ready)
+    if (auto const ready = prepare(std::nullopt, presses); !ready)
         return std::unexpected { ready.error() };
     return enterProgram(closing.mapped().close, Messages::Kept);
 }
 
-std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit)
+std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit,
+                                                         Interrupts::Presses presses)
 {
     // Faulty code can have left a cleanup open, although its program ended without a trap.
-    return resetRuntime().transform([this, limit] {
-        hostSide->interrupts.startProgram(limit);
+    return resetRuntime().transform([this, limit, presses] {
+        hostSide->interrupts.startProgram(limit, presses);
         hostSide->complaint.clear();
         hostSide->spokenError.clear();
         hostSide->defined.clear();
@@ -911,7 +923,7 @@ std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError co
                                   && hostSide->interrupts.reason() == Interrupts::Reason::Limit)
                                   return LimitReached {};
                               if (hostSide->interrupts.isCleanupAbandoned())
-                                  return Abandoned { .reason = "the cleanup was abandoned after Ctrl-C" };
+                                  return Abandoned { .reason = std::string { AbandonedByPress } };
                               return Abandoned { .reason = describeTrap(trap) };
                           },
                           [&](api::HostFailure const&) -> std::expected<Ending, std::string> {
@@ -999,9 +1011,9 @@ bool Session::isLoaded(std::string_view name) const
     return _state->named.contains(name);
 }
 
-std::expected<Ending, std::string> Session::close(std::string_view name)
+std::expected<Ending, std::string> Session::close(std::string_view name, Interrupts::Presses presses)
 {
-    return _state->close(name);
+    return _state->close(name, presses);
 }
 
 ShellFunctions const& Session::shellFunctions() const noexcept
@@ -1035,11 +1047,21 @@ std::expected<Ending, std::string> Session::run(SharedModule const& module)
     });
 }
 
+ShellFunctions const& Session::completers() const noexcept
+{
+    return _state->hostSide->completers;
+}
+
+void Session::setCompleters(ShellFunctions functions) noexcept
+{
+    _state->hostSide->completers = std::move(functions);
+}
+
 api::OwnedRoot const* Session::completer(std::string_view command) const
 {
     auto const& completers = _state->hostSide->completers;
     auto const found = completers.find(command);
-    return found != completers.end() ? &found->second : nullptr;
+    return found != completers.end() ? found->second.get() : nullptr;
 }
 
 std::expected<Session::KeptEnding, std::string> Session::callKept(
