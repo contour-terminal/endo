@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: wc -w counts words
+# expect: 3
+# mode: check
+
+uses console, process
+
+& echo "one two three" | wc -w

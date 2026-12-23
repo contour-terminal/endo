@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: two dots in braces that are no range of integers or letters
+# expect-error: ..
+# skip: the checker does not expand braces yet
+# mode: check
+
+uses console
+
+& echo {1..}

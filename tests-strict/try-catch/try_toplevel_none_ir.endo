@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: IR generation succeeds for top-level ? on None
+# expect-exit: 1
+# mode: check
+
+let missing: option<i64> = None
+let x = missing?

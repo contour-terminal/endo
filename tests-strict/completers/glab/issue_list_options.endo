@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GLab completer: issue list options
+# expect: --state
+# expect: --label
+# expect: --assignee
+# expect: --author
+# expect: --milestone
+# expect: --confidential
+# expect: --per-page
+# expect: --page
+# expect:
+# source-file: tests-strict/completers/glab.endo
+# mode: check
+
+uses console
+
+glab_complete ["issue"; "list"] "-" |> each (println _.text)

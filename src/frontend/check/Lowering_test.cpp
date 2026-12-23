@@ -378,6 +378,9 @@ TEST_CASE("Lowering: what is not supported yet is reported once")
 {
     auto const samples = std::to_array<std::string_view>({
         "let port = tryPort 1\ntype Port = i64 where self > 0\nlet a = tryPort 1\nlet b = tryPort 2",
+        // What stands for it is no option.
+        "type Port = i64 where self > 0\nlet a = (tryPort 1)?",
+        "type Port = i64 where self > 0\nlet p = Port 1\nlet a = tryPort 1 ?| p",
     });
     for (auto const source: samples)
     {

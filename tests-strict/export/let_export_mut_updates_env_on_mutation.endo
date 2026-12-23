@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Let export mut updates env on mutation
+# expect: 100
+# expect-env: X=100
+# skip: 'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
+# mode: check
+
+uses console, env
+
+let export mut X = 10
+
+X <- 100
+print X

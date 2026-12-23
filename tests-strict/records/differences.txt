@@ -1,0 +1,2 @@
+record_println_with_string_fields: strings inside a record print with quotes
+union_named_fields_pretty_print: a named field prints as `Circle 42`

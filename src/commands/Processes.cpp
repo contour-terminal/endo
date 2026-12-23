@@ -629,6 +629,10 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
     if (!process)
         return process.error();
     auto program = TimedProgram { context, *options, *process };
+    // From the terminal, a Ctrl-C reaches the program only if that exists already. Until then only this
+    // command gets it.
+    if (context.childGroup == ChildGroup::Shared && context.stop())
+        std::ignore = context.processes.sendSignal(*process, SIGINT);
 
     // 0 means without a limit.
     auto const limit =

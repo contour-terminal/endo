@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: (10 - 3) - 2 = 5
+# expect: 5
+# mode: check
+
+uses console
+
+let r = reduce (fun (a: bigint) b -> a - b) [10; 3; 2]
+
+match r with
+| Some v -> print v
+| None -> print "none"

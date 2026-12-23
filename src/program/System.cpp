@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <http/HttpClient.hpp>
+
+#include <core/Random.hpp>
+#include <core/platform/Clock.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/TerminalChannel.hpp>
+
+#include <tuple>
+#include <utility>
+
+#include <commands/PipeSupport.hpp>
+#include <platform/ProgramSearch.hpp>
+#include <platform/SystemInformation.hpp>
+#include <program/System.hpp>
+
+namespace endo::program
+{
+
+platform::ProcessManager& nativeProcesses()
+{
+#if defined(_WIN32)
+    return platform::WindowsProcessManager::instance();
+#else
+    return platform::PosixProcessManager::instance();
+#endif
+}
+
+System::System(Surroundings surroundings):
+    _surroundings { std::move(surroundings) },
+    _processList { platform::createNativeProcessProvider() },
+    _entries { runtime::natives::nativeEntryReader() },
+    _control { runtime::natives::nativeProcessControl() },
+    _library { {
+        .variables = _surroundings.variables,
+        .files = _surroundings.files,
+        .directory = _surroundings.directory,
+        .entries = _surroundings.entries != nullptr ? *_surroundings.entries : *_entries,
+        .manager = _surroundings.processes,
+        .provider = processList(),
+        .control = _surroundings.control != nullptr ? *_surroundings.control : *_control,
+        .downloader = _downloader,
+        .server = _server,
+        .steady = core::platform::defaultSteadyClock(),
+        .wall = core::platform::defaultSystemWallClock(),
+        .pauser = _pauser,
+        .random = core::systemRandom(),
+        .conventions = _surroundings.conventions,
+        .colors = _surroundings.colors,
+        .arguments = _surroundings.arguments,
+        .streams = { .input = _surroundings.standard.input,
+                     .output = _surroundings.standard.output,
+                     .errors = _surroundings.standard.errors },
+    } }
+{
+    for (auto& language: _surroundings.languages)
+        std::ignore = _highlighters.registerLanguage(std::move(language));
+}
+
+std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host)
+{
+    commands::ignoreClosedPipes();
+    auto options = runtime::SessionOptions {};
+    options.library = &_library;
+    options.commands.emplace(services());
+    return runtime::Session::create(options, host);
+}
+
+platform::ProcessProvider const& System::processList() const noexcept
+{
+    return _surroundings.processList != nullptr ? *_surroundings.processList : *_processList;
+}
+
+commands::Services System::services()
+{
+    auto rules = platform::nativeProgramRules();
+    rules.known = _surroundings.conventions.knownPrograms;
+    return {
+        .files = _surroundings.files,
+        .workingDirectory = _surroundings.directory,
+        .environment = _surroundings.variables,
+        .processes = _surroundings.processes,
+        .processList = processList(),
+        .system = platform::nativeSystemInformation(),
+        .highlighters = _highlighters,
+        .makeClipboard =
+            [] {
+                return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
+                                                    core::platform::defaultSteadyClock() };
+            },
+        .patternStyle = _surroundings.conventions.pathStyle == runtime::natives::PathStyle::Windows
+                            ? commands::PathStyle::Windows
+                            : commands::PathStyle::Posix,
+        .terminal = _surroundings.terminal,
+        .endoProgram = _surroundings.endoProgram,
+        .standard = _surroundings.standard,
+        .programRules = rules,
+        .takeInterrupt = {},
+    };
+}
+
+std::expected<int64_t, std::string> System::Downloader::download(std::string const& url,
+                                                                 std::filesystem::path const& file,
+                                                                 runtime::natives::StopQuestion const& stop)
+{
+    auto const client = http::HttpClient {};
+    return runtime::natives::HttpDownloader { client }.download(url, file, stop);
+}
+
+} // namespace endo::program

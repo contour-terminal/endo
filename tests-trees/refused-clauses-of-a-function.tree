@@ -1,5 +1,5 @@
 ; What the compiler does not accept.
-; expect-compile-error: the function 'half' has clauses that are not checked yet: requires, assume @1:1-1:9
+; expect-compile-error: not supported yet: the clauses requires, assume @1:1-1:9
 (tree 3 "test.endo" script
   (types
     (0 i64)

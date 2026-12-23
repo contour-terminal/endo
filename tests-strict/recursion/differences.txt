@@ -1,0 +1,7 @@
+exec_rec_factorial: the arithmetic is checked, so the result is an `option`
+exec_rec_fibonacci: the arithmetic is checked, so the result is an `option`
+exec_rec_sum: the arithmetic is checked, so the result is an `option`
+non_tail_rec_list_reverse_sum: the arithmetic is checked, so the result is an `option`
+non_tail_rec_list_sum: the arithmetic is checked, so the result is an `option`
+non_tail_rec_tree_fibonacci: the arithmetic is checked, so the result is an `option`
+nested_rec_ir_generation: the old test ran no program; the twin states what it prints

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: if-then without else returns unit (F# style)
+# mode: check
+
+uses console
+
+if false then print 1

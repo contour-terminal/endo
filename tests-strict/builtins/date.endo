@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: date prints current date/time
+# expect-nonempty
+# mode: check
+
+uses console, process
+
+& date

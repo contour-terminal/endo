@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: braces inside of braces, and two in one word from left to right
+# expect: a b1 b2
+# expect: ay by cy
+# expect: a1 a2 b1 b2
+# expect:
+# mode: check
+
+uses console
+
+& echo {a,b{1,2}}
+& echo {a,{b,c}}y
+& echo {a,b}{1,2}

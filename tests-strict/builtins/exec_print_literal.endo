@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Exec print literal
+# expect: hello
+# mode: check
+
+uses console
+
+print "hello"

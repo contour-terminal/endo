@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: clip without arguments copies standard input byte for byte, trailing newline included
+# expect-clipboard: hi\n
+# mode: check
+
+uses console, process
+
+& echo hi | clip

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Function with float parameter and return type
+# expect: 3.14
+# mode: check
+
+uses console
+
+let f (x: f64): f64 = x
+
+print (f 3.14)

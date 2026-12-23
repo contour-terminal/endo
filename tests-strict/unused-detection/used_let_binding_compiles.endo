@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Used let binding compiles successfully
+# expect: 42
+# mode: check
+
+uses console
+
+let x = 42
+
+print x

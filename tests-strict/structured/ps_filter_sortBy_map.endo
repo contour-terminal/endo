@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 3-stage pipeline: filter pid > 1, sortBy mem, map to command
+# expect: ["vim"; "firefox"]
+# mock-system: structured
+# mode: check
+
+uses console, env
+
+print (ps () |> filter (_.pid > 1)
+    |> sortBy (_.mem)
+    |> map (_.command))

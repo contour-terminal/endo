@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Exec print multiple
+# expect: abc
+# mode: check
+
+uses console
+
+print "a"
+print "b"
+print "c"

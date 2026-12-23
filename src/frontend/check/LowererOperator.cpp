@@ -142,6 +142,9 @@ ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& nod
 {
     auto const wrapped = lower(*node.left);
     auto const type = _tree.expr(wrapped).type;
+    // Something that is not supported stands for a value of another type. It has been reported.
+    if (!isWrapped(type))
+        return wrapped;
     auto const value = newLocal(*contentOf(type, WrappedCase::Value));
     auto const isValue = casePattern(type, WrappedCase::Value, value, expr.range);
     auto const isOther = casePattern(type, WrappedCase::Other, {}, expr.range);
