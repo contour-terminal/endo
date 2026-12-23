@@ -17,6 +17,8 @@ add_library(endo-frontend STATIC
     check/CommandPlaces.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
+    check/Exhaustiveness.hpp
+    check/Exhaustiveness.cpp
     check/FileKind.hpp
     check/FileKind.cpp
     check/FileNames.hpp
@@ -55,6 +57,11 @@ add_library(endo-frontend STATIC
     check/NotSupported.hpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/PatternMatrix.hpp
+    check/PatternMatrix.cpp
+    check/PatternShape.hpp
+    check/PatternShape.cpp
+    check/Reports.hpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
     check/Resolver.hpp
@@ -70,6 +77,8 @@ add_library(endo-frontend STATIC
     check/TypeOutput.cpp
     check/Unifier.hpp
     check/Unifier.cpp
+    check/UnionCases.hpp
+    check/UnionCases.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -125,6 +134,7 @@ if(ENDO_TESTING)
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
         check/ClosestName_test.cpp
+        check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
