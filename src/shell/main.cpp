@@ -30,8 +30,6 @@
 #endif
 #include <shell/EndoVersion.hpp>
 
-#include <core/platform/NativeFileSystem.hpp>
-
 #include "CheckCommand.hpp"
 #include "CompileCommand.hpp"
 #include "FormatCommand.hpp"
