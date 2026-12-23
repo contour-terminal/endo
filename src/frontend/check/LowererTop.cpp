@@ -42,7 +42,7 @@ void Lowerer::collect(syntax::Let const& let)
             auto const& parameters =
                 whole == nullptr ? binding.parameters : std::get<syntax::Lambda>(whole->node).parameters;
             info.arity = static_cast<uint32_t>(parameters.size());
-            info.fixedArguments = fixedArgumentsOf(parameters);
+            info.fixedArguments = fixedArgumentsOf(binding.parameters);
         });
 }
 

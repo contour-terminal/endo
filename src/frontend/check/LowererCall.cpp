@@ -54,6 +54,9 @@ Lowerer::Application Lowerer::applicationOf(syntax::Expr const& expr)
         return functionOf(inner);
 
     auto application = functionOf(*call->callee);
+    // Only the name itself takes a list as single arguments, as the inference has it.
+    if (targetOf(call->callee->id) == nullptr)
+        application.fixedArguments.reset();
     auto const arguments = std::span { call->arguments };
     auto const hasRest = application.fixedArguments && arguments.size() >= *application.fixedArguments;
     auto const fixed = hasRest ? arguments.first(*application.fixedArguments) : arguments;
@@ -162,8 +165,6 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             [&](TypeRef const& ref) {
                 if (ref.module == BuiltinModule)
                     return known(CallKind::Convert, 1);
-                // Whether the value fulfils the condition is not checked.
-                leaveOut({ typedtree::ClauseKind::Where });
                 return known(CallKind::Same, 1);
             },
             [&](ImportRef const& ref) {
@@ -184,9 +185,11 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             },
             [&](CaseRef const& ref) {
                 auto const count = _declarations.partCountOf(ref);
-                leaveOutConditionOf(resultOf(type, count == 0 ? 0 : 1), ref.name);
                 if (count == 0)
+                {
+                    leaveOutConditionOf(type, ref.name);
                     return applicationOfValue(add(typedtree::CaseExpr { ref.name }, type, expr.range));
+                }
                 auto result = known(CallKind::Case, 1);
                 result.caseName = ref.name;
                 result.caseParts = count;
@@ -290,6 +293,9 @@ ExprId Lowerer::fullCall(Application const& application,
         case CallKind::Convert: return add(typedtree::ConvertExpr {}, type, range, std::move(arguments));
         case CallKind::Case: return makeCase(application, arguments.front(), type, range);
         case CallKind::Same:
+            // Whether the value fulfils the condition is not checked.
+            leaveOut({ typedtree::ClauseKind::Where });
+            return arguments.front();
         case CallKind::Indirect: return arguments.front();
     }
     return add(typedtree::CallDirectExpr { .target = application.target,
@@ -302,6 +308,7 @@ ExprId Lowerer::fullCall(Application const& application,
 
 ExprId Lowerer::makeCase(Application const& application, ExprId argument, TypeId type, SourceRange range)
 {
+    leaveOutConditionOf(type, application.caseName);
     auto const make = [&](std::vector<ExprId> parts) {
         return add(typedtree::CaseExpr { application.caseName }, type, range, std::move(parts));
     };

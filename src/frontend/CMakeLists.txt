@@ -183,6 +183,7 @@ if(ENDO_TESTING)
         check/Library_test.cpp
         check/LoweringData_test.cpp
         check/LoweringClauses_test.cpp
+        check/LoweringOrder_test.cpp
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp

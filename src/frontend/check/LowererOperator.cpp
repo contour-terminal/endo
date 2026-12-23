@@ -92,10 +92,10 @@ ExprId Lowerer::comparison(syntax::Expr const& expr, syntax::Binary const& node,
                { left, right });
 }
 
-ExprId Lowerer::logic(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
+ExprId Lowerer::logic(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
     auto const left = lower(*node.left);
-    auto const right = lower(*node.right);
+    auto const right = lower(*node.right, position);
     auto kind = node.op == syntax::BinaryOp::And ? typedtree::ExprKind { typedtree::AndExpr {} }
                                                  : typedtree::ExprKind { typedtree::OrExpr {} };
     return add(std::move(kind), typeOf(expr), expr.range, { left, right });
@@ -129,10 +129,12 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
     if (auto const* const source = target == nullptr ? nullptr : std::get_if<LocalRef>(target))
         if (auto const known = _body.names.find(source->local);
             known != _body.names.end() && _body.locals.at(std::to_underlying(known->second)).isMutable)
-            return add(typedtree::AssignExpr { LocalRef { known->second } },
-                       _unit,
-                       expr.range,
-                       { lower(*node.right) });
+        {
+            // The right side can define names, so nothing may point into `names` any more.
+            auto const local = known->second;
+            auto const value = lower(*node.right);
+            return add(typedtree::AssignExpr { LocalRef { local } }, _unit, expr.range, { value });
+        }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
         return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });

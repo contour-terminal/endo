@@ -92,12 +92,16 @@ class Lowerer
             std::vector<LocalId> locals;   ///< The local of each definition.
         };
 
-        std::span<syntax::Binding const> bindings;          ///< One definition, or all of a `let rec`.
-        SourceRange range;                                  ///< The place of the definition.
-        syntax::Recursion recursion {};                     ///< Whether they can use themselves.
-        std::vector<uint32_t> variables;                    ///< The type variables of all of them.
+        std::span<syntax::Binding const> bindings; ///< One definition, or all of a `let rec`.
+        SourceRange range;                         ///< The place of the definition.
+        syntax::Recursion recursion {};            ///< Whether they can use themselves.
+        std::vector<uint32_t> variables;           ///< The type variables of all of them.
+        /// For each variable the place of the first one that is the same: each definition of a `let rec …
+        /// and` has numbers of its own.
+        std::vector<std::size_t> first;
         std::vector<Copy> copies;                           ///< Those that are needed so far.
         std::map<std::vector<TypeId>, std::size_t> numbers; ///< The number of each copy by its arguments.
+        std::optional<std::size_t> current;                 ///< The copy that is being lowered.
         std::size_t frame = 0; ///< The number of the frame that its block belongs to.
         std::size_t place = 0; ///< The number of the statement whose place they take.
     };
@@ -239,11 +243,18 @@ class Lowerer
                   syntax::Binding const& binding,
                   SourceRange range,
                   OpenBlock& block);
+    /// @return Whether a last statement of a block becomes nothing: a clause, or a generic definition, which
+    ///         nobody can use there.
+    [[nodiscard]] bool leavesNothing(syntax::Stmt const& last) const;
+    /// @return The type variables that definitions have of their own.
+    [[nodiscard]] std::set<uint32_t> variablesOf(std::span<syntax::Binding const> bindings) const;
     /// @return Whether the definitions are generic; their copies are made at the end of the block.
     [[nodiscard]] bool deferGeneric(std::span<syntax::Binding const> bindings,
                                     SourceRange range,
                                     syntax::Recursion recursion,
                                     OpenBlock& block);
+    /// Finds out which variables of a group are the same, from the uses of its names inside of it.
+    void relateVariables(GenericGroup& group) const;
     /// Lowers the copies of a generic definition that are needed.
     [[nodiscard]] std::vector<ExprId> copiesOf(GenericGroup& group);
     /// Replaces the variables of a group. @return What leaveCopy() needs.
