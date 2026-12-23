@@ -3,12 +3,18 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/check/Inference.hpp>
+#include <frontend/check/Resolver.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptLine.hpp>
@@ -41,7 +47,59 @@ namespace
     return file;
 }
 
+/// @return The built-in functions, with those that only the prompt has.
+[[nodiscard]] Catalogue const& catalogueOfPrompt()
+{
+    static auto const catalogue = [] {
+        auto files = embeddedLibraryFiles() | std::ranges::to<std::vector<LibraryFile>>();
+        files.push_back(
+            { .name = "Prompt.endoi",
+              .content = "val Prompt.lastExitCode : i64\nval Prompt.words : str -> list<str>\n" });
+        return Catalogue::load(files).value();
+    }();
+    return catalogue;
+}
+
+/// @return The type of the last value that a typed line defines, empty if there is none; or the messages.
+[[nodiscard]] std::string typeOfLine(std::string_view text)
+{
+    auto diagnostics = Diagnostics { "" };
+    auto line = syntax::parseLine(std::string { text }, TestWordScope { "" }, diagnostics);
+    REQUIRE(line.parts.size() == 1);
+    auto names = resolve(std::move(line.parts.front().file),
+                         endo::typedtree::FileKind::Script,
+                         catalogueOfPrompt(),
+                         {},
+                         diagnostics);
+    auto const file = infer(std::move(names), catalogueOfPrompt(), {}, diagnostics);
+    if (diagnostics.hasErrors())
+        return messages(diagnostics.all() | std::ranges::to<std::vector>());
+    auto const& bindings = file.resolved.bindings;
+    return bindings.empty() ? "" : toString(file.exports.at(bindings.back().name));
+}
+
 } // namespace
+
+TEST_CASE("PromptCalls: the types of variables and outputs", "[frontend][prompt][words]")
+{
+    CHECK(typeOfLine("let a = $? + 1") == "i64");
+    CHECK(typeOfLine("let a = $HOME") == "str");
+    CHECK(typeOfLine("let a = \"$? $HOME $(date)\"") == "str");
+    CHECK(typeOfLine("let a = $(whoami)") == "str");
+    for (auto const* const text: { "echo $?",
+                                   "ls $OPTS",
+                                   "echo \"$OPTS$?\" $A/b > $C",
+                                   "kill $(pidof x)",
+                                   "$EDITOR a.txt",
+                                   "echo a$(b)",
+                                   "let f () = & echo $(date) $HOME" })
+    {
+        CAPTURE(text);
+        CHECK_FALSE(typeOfLine(text).contains("expected"));
+    }
+    // A failing command leaves the function, as `(& date)?` does.
+    CHECK_THAT(typeOfLine("let f () = println \"$(date)\""), ContainsSubstring("write Ok () behind it"));
+}
 
 TEST_CASE("PromptCalls: a rewritten call has the tree of the call in a file", "[frontend][prompt][calls]")
 {

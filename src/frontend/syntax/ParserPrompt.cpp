@@ -286,6 +286,7 @@ LinePart Parser::parsePart(Joiner joiner)
     _nodeCount = 0;
     _nameChange = NameChange::None;
     _listNames = 0;
+    _ownNames.clear();
     // Behind another part, `&&` and `||` go from left to right: `make && test () || undo ()` has three parts.
     _valueDivision = joiner == Joiner::Always ? Division::BeforeParts : Division::Always;
     _layout = { .column = rule.column == 0 ? first.layoutColumn : rule.column,
@@ -445,13 +446,7 @@ ExprPtr Parser::makeText(CommandArgument argument)
         auto value = part.value ? std::move(part.value)
                                 : make<Expr>(part.range, StringLit { .value = std::move(part.text) });
         if (part.kind == WordPartKind::Home)
-        {
-            auto function = make<Expr>(part.range, BuiltinName { .name = "Command.home" });
-            auto user = std::vector<ExprPtr> {};
-            user.push_back(std::move(value));
-            value =
-                make<Expr>(part.range, Call { .callee = std::move(function), .arguments = std::move(user) });
-        }
+            value = makeBuiltinCall("Command.home", part.range, std::move(value));
         parts.push_back(std::move(value));
     }
     if (parts.size() == 1)
@@ -468,10 +463,7 @@ ExprPtr Parser::makeName(CommandArgument argument)
     auto text = makeText(std::move(argument));
     if (isPlainName(*text))
         return text;
-    auto function = make<Expr>(range, BuiltinName { .name = "Command.quote" });
-    auto arguments = std::vector<ExprPtr> {};
-    arguments.push_back(std::move(text));
-    return make<Expr>(range, Call { .callee = std::move(function), .arguments = std::move(arguments) });
+    return makeBuiltinCall("Command.quote", range, std::move(text));
 }
 
 /// Reads the operators behind a value that the start of a part stands for.
@@ -486,9 +478,9 @@ ExprPtr Parser::parseBehindValue(SourceRange const& start, ExprPtr value)
 }
 
 /// @param place The first token of a part.
-/// @return The text from there on, up to the end of the line. Lines below that begin with a `|` or `|>`
-/// belong
-///         to it, since they can tell what the part is: `ls` in front of a `|` is a command.
+/// @return The text from there on, up to the end of the line. Lines below also belong to it if they can tell
+///         what the part is: those that begin with a `|` or `|>`, since `ls` in front of a `|` is a command,
+///         and those up to the end of a `$(…)` at the start.
 std::string Parser::startingText(SourceRange const& place) const
 {
     auto text = std::string { _cursor.restOfLine(place) };
@@ -501,8 +493,9 @@ std::string Parser::startingText(SourceRange const& place) const
             continue;
         auto const part = syntax::partOf(text);
         auto const behind = withoutBlanks(std::string_view { text }.substr(part.size()));
-        auto const isContinued =
-            below.starts_with('|') && !below.starts_with("||") && (behind.empty() || behind.starts_with('#'));
+        auto const isContinued = (below.starts_with('|') && !below.starts_with("||")
+                                  && (behind.empty() || behind.starts_with('#')))
+                                 || (text.starts_with("$(") && !substitutionLength(text));
         if (!isContinued)
             break;
         text = std::format("{} {}", part, below);
@@ -606,10 +599,12 @@ void Parser::checkCommandAsValue(Opening const& opening, SourceRange const& name
     fail(peek().range, "a list as a value needs the function with its argument, in parentheses", hint);
 }
 
-/// Remembers that a name hides a built-in function that gives a list.
+/// Remembers a name, which can hide a built-in function that gives a list.
 /// @param name A name that the current part defines.
-void Parser::noteListName(std::string_view name)
+void Parser::noteName(std::string_view name)
 {
+    if (_dialect == Dialect::Prompt)
+        _ownNames.emplace_back(name);
     if (findRow(ListCommands, name, &ListCommand::name) != nullptr)
         ++_listNames;
 }

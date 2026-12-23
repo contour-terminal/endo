@@ -32,19 +32,6 @@ namespace
         EscapeRule { .place = ExpansionPlace::DoubleQuotes, .characters = "$`\"\\\n" },
         EscapeRule { .place = ExpansionPlace::HereDocument, .characters = "$`\\\n" },
     };
-
-    /// @return What a shell would replace at the start of a text; empty if there is nothing.
-    [[nodiscard]] std::string_view replacedAtStart(std::string_view text) noexcept
-    {
-        if (text.starts_with('`'))
-            return text.substr(0, 1);
-        if (!text.starts_with('$') || text.size() == 1)
-            return {};
-        if (auto const name = simpleName(text.substr(1)); !name.empty())
-            return text.substr(0, name.size() + 1);
-        auto const isSpecial = std::string_view { "{(?@*#!$-0123456789" }.contains(text[1]);
-        return text.substr(0, isSpecial ? 2 : 0);
-    }
 } // namespace
 
 SourceRange placeBehind(std::string_view text, SourceRange start) noexcept
@@ -62,7 +49,13 @@ SourceRange placeBehind(std::string_view text, SourceRange start) noexcept
 /// @return What is expanded in texts, longer starts first.
 std::span<ExpansionRule const> Parser::expansionRules() noexcept
 {
-    return {};
+    static constexpr auto Rules = std::to_array<ExpansionRule>({
+        { .start = "$(", .read = &Parser::readSubstitutionIn },
+        { .start = "${?}", .read = &Parser::readExitCodeIn },
+        { .start = "$?", .read = &Parser::readExitCodeIn },
+        { .start = "$", .read = &Parser::readVariableIn },
+    });
+    return Rules;
 }
 
 /// Makes an expression of a text of a command.
@@ -71,7 +64,8 @@ std::span<ExpansionRule const> Parser::expansionRules() noexcept
 /// @return A StringLit, or an Interpolation if there are expansions in it.
 ExprPtr Parser::expandText(RawString const& raw, ExpansionPlace place)
 {
-    auto const& escaped = findRow(EscapeRules, place, &EscapeRule::place)->characters;
+    // Without a row, the escapes are those of files.
+    auto const* const escapes = findRow(EscapeRules, place, &EscapeRule::place);
     auto parts = std::vector<ExprPtr> {};
     auto text = std::string {};
     auto rest = std::string_view { raw.text };
@@ -106,7 +100,14 @@ ExprPtr Parser::expandText(RawString const& raw, ExpansionPlace place)
             textStart = here;
             continue;
         }
-        if (rest.size() > 1 && rest.front() == '\\' && escaped.contains(rest[1]))
+        if (rest.size() > 1 && rest.front() == '\\' && escapes == nullptr)
+        {
+            auto const escape = readEscapeIn(raw.text, raw.text.size() - rest.size(), character);
+            text += escape.text;
+            advance(escape.length);
+            continue;
+        }
+        if (rest.size() > 1 && rest.front() == '\\' && escapes->characters.contains(rest[1]))
         {
             if (rest[1] != '\n')
                 text += rest[1];
@@ -130,19 +131,21 @@ ExprPtr Parser::expandText(RawString const& raw, ExpansionPlace place)
     return make<Expr>(raw.range, Interpolation { .parts = std::move(parts) }, extraLevels);
 }
 
-/// Reads a `"…"` in a command of the prompt, where the rules of shells hold. The current token is its first
-/// quote.
-ExprPtr Parser::parseShellQuoted()
+/// Reads a `"…"` of the prompt. The current token is its first quote.
+/// @param place Whether it stands in a command, where the rules of shells hold, or in an expression.
+ExprPtr Parser::parseExpanded(ExpansionPlace place)
 {
     auto const start = peek().range;
-    auto const raw = _cursor.takeQuoted();
+    auto const raw =
+        _cursor.takeQuoted(place == ExpansionPlace::Expression ? ReadMode::Expression : ReadMode::Command);
     if (!raw)
     {
-        failUnclosedString(start);
+        failUnclosedString(start,
+                           _openString == OpenString::Interpolated ? UnclosedHoleHint : UnclosedStringHint);
         return errorExpr();
     }
     readFirst();
-    auto text = expandText(*raw, ExpansionPlace::DoubleQuotes);
+    auto text = expandText(*raw, place);
     text->range = spanFrom(start);
     return text;
 }

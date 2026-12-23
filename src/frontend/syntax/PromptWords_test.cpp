@@ -317,19 +317,15 @@ TEST_CASE("PromptWords: a string in a command that is not closed", "[frontend][p
 
 TEST_CASE("PromptWords: what a string cannot replace yet is an error", "[frontend][prompt][calls]")
 {
-    for (auto const* const text: { R"(echo "$HOME")",
-                                   R"(echo "${HOME}")",
-                                   R"(echo "$?")",
-                                   R"(echo "$1")",
-                                   R"x(echo "$(git log "a b")")x",
-                                   R"(echo "`date`")" })
+    for (auto const* const text:
+         { R"(echo "${HOME:-a}")", R"(echo "$1")", R"x(echo "$((1 + 2))")x", R"(echo "`date`")" })
     {
         CAPTURE(text);
         auto const read = readText(text);
         CHECK_FALSE(read.line.isIncomplete);
         CHECK_THAT(read.messages, ContainsSubstring("in a string is not supported yet"));
     }
-    CHECK(readText("echo a | \"$(b \"c; d\")\"; echo e").line.parts.size() == 1);
+    CHECK(readText("echo a | \"$(b \"c; d\")\"; echo e").line.parts.size() == 2);
 }
 
 TEST_CASE("PromptWords: calls that nothing marks", "[frontend][prompt][calls]")

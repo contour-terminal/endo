@@ -167,6 +167,7 @@ add_library(endo-frontend STATIC
     syntax/PromptStartHints.cpp
     syntax/PromptText.hpp
     syntax/PromptText.cpp
+    syntax/PromptVariables.cpp
     syntax/PromptWords.hpp
     syntax/PromptWords.cpp
     syntax/ShellText.hpp
@@ -249,6 +250,7 @@ if(ENDO_TESTING)
         syntax/ParserRobust_test.cpp
         syntax/PromptLine_test.cpp
         syntax/PromptStart_test.cpp
+        syntax/PromptVariables_test.cpp
         syntax/PromptWords_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)

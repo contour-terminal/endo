@@ -140,12 +140,25 @@ namespace
     {
         if (program.isQuoted())
             return ProgramKind::Quoted;
+        auto const isExpansion = [](WordPart const& part) {
+            return part.kind == WordPartKind::Expansion;
+        };
         auto const isPath = [](WordPart const& part) {
             return part.kind == WordPartKind::Home || part.text.find_first_of(R"(/\)") != std::string::npos;
         };
-        return std::ranges::any_of(program.parts, isPath) ? ProgramKind::Path : ProgramKind::Name;
+        if (std::ranges::any_of(program.parts, isPath))
+            return ProgramKind::Path;
+        // What it is shows only when it runs, and only an external program can be found then.
+        return std::ranges::any_of(program.parts, isExpansion) ? ProgramKind::Quoted : ProgramKind::Name;
     }
 } // namespace
+
+/// @return Whether a word of a command or a value starts with a token.
+bool Parser::startsWord(SyntaxToken const& token) const noexcept
+{
+    return std::ranges::contains(ArgumentStarts, token.kind)
+           || (_dialect == Dialect::Prompt && std::ranges::contains(ExpansionStarts, token.kind));
+}
 
 /// Reads a command that is an operand. The current token is the `&`.
 ExprPtr Parser::parseCommand()
@@ -217,6 +230,7 @@ void Parser::endCommand(CommandExpr const& command)
     if (_failed)
         return;
     checkComment();
+    checkSubstitutionEnd();
     auto const& token = peek();
     auto const isCloser = std::ranges::contains(Closers, token.kind);
     // In a shell, the bracket would be a part of the word. On a line of its own it can only be another one.
@@ -284,7 +298,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         .redirects = {}
     };
     checkComment();
-    auto const isMissing = isBoundary(peek()) || !std::ranges::contains(ArgumentStarts, peek().kind);
+    auto const isMissing = isBoundary(peek()) || !startsWord(peek());
     if (at(Token::Ampersand) && !isBoundary(peek()))
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
     else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program, start))
@@ -310,7 +324,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         checkComment();
         if (startsRedirect())
             stage.redirects.push_back(parseRedirect());
-        else if (std::ranges::contains(ArgumentStarts, peek().kind))
+        else if (startsWord(peek()))
             stage.arguments.push_back(parseCommandArgument(CommandPart::Argument));
         else
             break;
@@ -381,8 +395,7 @@ FunctionStage Parser::parseFunctionStage()
 {
     auto const start = peek().range;
     auto function = parseCommandValue();
-    auto const isEnd = isBoundary(peek()) || at(Token::Pipe)
-                       || !(std::ranges::contains(ArgumentStarts, peek().kind) || startsRedirect());
+    auto const isEnd = isBoundary(peek()) || at(Token::Pipe) || !(startsWord(peek()) || startsRedirect());
     if (!isEnd)
         fail(peek().range,
              "a function in a pipeline has no arguments and redirects of its own",
@@ -411,11 +424,14 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
     auto argument =
         CommandArgument { .kind = ArgumentKind::Word, .range = start, .parts = {}, .value = nullptr };
     auto const isTouched = [this] {
-        return !peek().hasSpaceBefore && std::ranges::contains(ArgumentStarts, peek().kind);
+        return !peek().hasSpaceBefore && startsWord(peek());
     };
     if (at(Token::Identifier) && peek().text.starts_with("..."))
     {
         parseSplat(argument, part);
+        while (_dialect == Dialect::Prompt && argument.kind == ArgumentKind::Word && isTouched()
+               && !at(Token::RndOpen))
+            parseWordPart(argument.parts, part);
     }
     else if (at(Token::RndOpen))
     {
@@ -424,9 +440,13 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
     }
     else
     {
+        auto const kind = peek().kind;
+        auto const name = startsExpansion() ? peek().text : std::string {};
         do
             parseWordPart(argument.parts, part);
         while (isTouched() && !at(Token::RndOpen));
+        if (part == CommandPart::Argument && argument.parts.size() == 1 && !isTouched())
+            divideExpansion(argument, kind, name);
     }
     if (isTouched())
         fail(peek().range,
@@ -489,6 +509,11 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
         take();
         return;
     }
+    if (startsExpansion())
+    {
+        parts.push_back(parseExpansion());
+        return;
+    }
     auto part =
         WordPart { .kind = WordPartKind::Quoted, .range = peek().range, .text = {}, .value = nullptr };
     if (at(Token::String))
@@ -497,7 +522,7 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
     }
     else if (at(Token::DblQuoteStart) && _dialect == Dialect::Prompt)
     {
-        part.value = parseShellQuoted();
+        part.value = parseExpanded(ExpansionPlace::DoubleQuotes);
         if (std::holds_alternative<Interpolation>(part.value->node))
             part.kind = WordPartKind::Interpolated;
     }
@@ -606,7 +631,7 @@ Redirect Parser::parseRedirect()
     }
     else
     {
-        auto const isTarget = !isBoundary(peek()) && std::ranges::contains(ArgumentStarts, peek().kind)
+        auto const isTarget = !isBoundary(peek()) && startsWord(peek())
                               && !(at(Token::Identifier) && peek().text.starts_with("..."));
         if (!isTarget && !isBoundary(peek()))
             static_cast<void>(failForeignPart(CommandPart::Target, peek().range));

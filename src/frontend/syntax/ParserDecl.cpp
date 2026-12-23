@@ -301,7 +301,7 @@ Parser::Item Parser::parseAssume()
     expectWord(Word::Because, "because", "after the condition of", opening, Hint);
     if (!at(Token::String) && !at(Token::DblQuoteStart))
         failExpected("a reason in quotes after 'because'", Hint);
-    auto reason = parsePrimary();
+    auto reason = parsePlainString();
     return itemOf(make<Stmt>(spanFrom(opening.range),
                              Assume { .condition = std::move(condition), .reason = std::move(reason) }));
 }

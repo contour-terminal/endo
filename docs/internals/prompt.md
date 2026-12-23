@@ -154,7 +154,10 @@ These rules hold in every command of a typed line, also behind `&`.
 | `$"…{x}…"`, `(expr)`, `...list`, `*`, `?`, `[a-z]`, `{a,b}`, `~` | as in files. A pattern that matches nothing is an error |
 
 - In expressions of a typed line, `$NAME`, `${NAME}`, `$?` and `$(…)` are values of type `str` (`$?`: `i64`), also in `"…"`. Apart from that, strings in expressions are those of files, with their escapes.
-- `$name`, if `name` is a value of the user that was not made with `let export`, is an error that shows `(name)` and `(env "name")`. (which of them was meant is not certain)
+- `$name`, if `name` is a value of the user that was not made with `let export`, is an error that shows `(name)` and `(env "name" ?| "")`. (which of them was meant is not certain) The same holds for a function, a parameter and any other name that the part itself defines.
+- `$RANDOM`, `$UID`, `$SECONDS`, `$_` and others that a shell has without exporting them are errors that name a replacement. Here they would be empty.
+- `$(f)` with a function `f` of the user is an error that shows `(f ())` and `$(& f)`. A `&` is allowed there and says that the program is meant.
+- A `$` in front of anything else is a character, as in `a$`. A letter outside of ASCII directly behind `$NAME` is an error that shows `${NAME}`, since shells do not agree on where the name ends.
 - **Function with `...rest`:** its arguments are words as above. Each gives one element, a pattern one for each file. Redirects, `&` and `|` behind it are errors that name the program in it. (such a function is no stage; an alias in a pipeline does not work today either)
 - **`cmd |> f`** is `(& cmd)? |> f`.
 - **Here-documents.** `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. `<<< word` gives the word and a line break; `<<< (expr)` works too. All of them are for the first stage only, and only one per command. (the tree has one `input`)

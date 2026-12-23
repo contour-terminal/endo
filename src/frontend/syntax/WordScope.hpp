@@ -29,11 +29,19 @@ enum class WordOrigin : uint8_t
     Library, ///< Endo itself.
 };
 
+/// Whether a name is a variable of the environment, too.
+enum class WordExport : uint8_t
+{
+    No,
+    Yes, ///< It was defined with `let export`.
+};
+
 /// What a name means.
 struct WordMeaning
 {
-    WordKind kind {};     ///< What it can be used for.
-    WordOrigin origin {}; ///< Who defines it.
+    WordKind kind {};       ///< What it can be used for.
+    WordOrigin origin {};   ///< Who defines it.
+    WordExport exported {}; ///< Whether `$name` is its value.
 };
 
 /// The names that the parser of the prompt has to know, since they decide what a line is.

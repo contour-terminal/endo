@@ -214,11 +214,22 @@ namespace
                && !(isRedirect && canBeProgram(string));
     }
 
-    /// `$HOME |> …`, `$? == 0` or `$(cmd) |> …`; `$EDITOR a.txt` is a command.
+    /// `$HOME |> …`, `$? == 0`, `$(cmd)` or `$(cmd) |> …`; `$EDITOR a.txt` is a command.
     [[nodiscard]] bool isVariableValue(Start const& start)
     {
         if (!start.text.starts_with('$') || startsWithString(start.text))
             return false;
+        // `$?` is a number, and no program has one as its name. An output alone is shown, not run.
+        constexpr auto ExitCode = std::string_view { "$?" };
+        if (start.text.starts_with(ExitCode))
+            return startsWithBlank(start.text.substr(ExitCode.size()))
+                   || endsPart(start.text.substr(ExitCode.size()));
+        if (auto const output = substitutionLength(start.text))
+        {
+            auto const behind = start.text.substr(*output);
+            if (!behind.starts_with('#') && endsPart(withoutBlanks(behind)))
+                return true;
+        }
         auto const length = findOutside(
             start.text, [](auto rest) { return WordEnds.contains(rest.front()) && rest.front() != '('; });
         return std::ranges::contains(OperatorsBehindVariable,

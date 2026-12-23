@@ -172,15 +172,15 @@ PatternPtr Parser::parseNamePattern()
     take();
     if (name == "_")
         return make<Pattern>(range, WildcardPattern {});
-    noteListName(name);
+    noteName(name);
     return make<Pattern>(range, NamePattern { .name = std::move(name) });
 }
 
 /// `1`, `"a"` or `true`
 PatternPtr Parser::parseLiteralPattern()
 {
-    auto const* const rule = findPrimaryRule(peek());
-    auto literal = (this->*rule->parse)();
+    auto const isString = at(Token::String) || at(Token::DblQuoteStart);
+    auto literal = isString ? parsePlainString() : (this->*findPrimaryRule(peek())->parse)();
     auto const range = literal->range;
     return make<Pattern>(range, LiteralPattern { .literal = std::move(literal) });
 }
@@ -308,7 +308,7 @@ FieldPattern Parser::parseFieldPattern()
     take();
     if (!at(Token::Equal))
     {
-        noteListName(name);
+        noteName(name);
         auto pattern = make<Pattern>(spanFrom(start), NamePattern { name });
         return { .range = spanFrom(start),
                  .name = std::move(name),

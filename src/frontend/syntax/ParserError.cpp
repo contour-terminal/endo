@@ -397,6 +397,9 @@ void Parser::failReservedAs()
 bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 {
     auto const& token = peek();
+    // The prompt has these, so they only stand in the wrong place.
+    if (_dialect == Dialect::Prompt && std::ranges::contains(ExpansionStarts, token.kind))
+        return false;
     if (auto const* const foreign = rowOf(ForeignTokens, token))
     {
         auto advice = hint.value_or(filled(foreign->hint, token.text));

@@ -2,7 +2,9 @@
 // Definitions with `let`, and clauses.
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -249,6 +251,7 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
                         && _cursor.next().word != Word::As;
     auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
     auto const listNames = _listNames;
+    auto const ownNames = _ownNames.size();
     auto binding = Binding { .range = start,
                              .target = isName ? parseNamePattern() : parsePattern(),
                              .parameters = {},
@@ -259,6 +262,10 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     // The value does not see its own name, so `let ls () = ls` means the built-in function.
     auto const ownListNames = isInGroup ? 0 : _listNames - listNames;
     _listNames -= ownListNames;
+    auto definedNames = std::vector<std::string> { _ownNames.begin() + static_cast<std::ptrdiff_t>(ownNames),
+                                                   _ownNames.end() };
+    if (!isInGroup)
+        _ownNames.resize(ownNames);
     {
         auto layout = _layout;
         layout.terminator = Terminator::Clause;
@@ -286,6 +293,10 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     checkCommandInLet(*binding.body);
     checkListFunction(binding);
     _listNames += ownListNames;
+    // The parameters end here.
+    _ownNames.resize(ownNames);
+    if (let.visibility != Visibility::Exported)
+        std::ranges::move(definedNames, std::back_inserter(_ownNames));
     auto const isClauseBehind = !canClauseFollow() && startsClause(peek())
                                 && peek().layoutColumn > _layout.column
                                 && findClauseRule(peek(), ClauseOwner::Function) != nullptr;
