@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -40,6 +41,7 @@ struct ResolvedBinding
     uint32_t arity = 0; ///< The number of parameters, those of a `fun` included; 0 for a value.
     /// The number of parameters in front of `...rest`; nothing if there is no such parameter.
     std::optional<uint32_t> fixedArguments;
+    bool isMutable = false; ///< Whether it is made with `let mut`.
 };
 
 /// A file with what its names refer to.
@@ -79,7 +81,12 @@ struct ResolvedFile
                                    Diagnostics& diagnostics,
                                    NameTable const* earlier = nullptr);
 
-/// @param file A module.
+/// @param file A file.
+/// @return What its bindings are in a ModuleInterface, by their numbers. In a session, a second `x` is `x:2`,
+///         and private bindings are nothing. The halves of a property have one name.
+[[nodiscard]] std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file);
+
+/// @param file A module or session.
 /// @param name Its name in the whole program, see ImportedModule::name.
 /// @return What other files can know about it.
 [[nodiscard]] ModuleInterface interfaceOf(ResolvedFile const& file, std::string name);

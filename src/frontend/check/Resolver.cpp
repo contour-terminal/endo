@@ -349,6 +349,7 @@ namespace
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
                 _result.bindings.back().arity = isFunction ? arityOf(binding) : 0;
                 _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
+                _result.bindings.back().isMutable = let.kind == syntax::LetKind::Mutable;
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -1160,21 +1161,48 @@ namespace
     }
 } // namespace
 
+std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file)
+{
+    auto names = std::vector<std::optional<std::string>> {};
+    // The halves of a property are counted for themselves, as they have different names in the tree.
+    auto counts = std::map<std::pair<std::string_view, bool>, uint32_t> {};
+    for (auto const& binding: file.bindings)
+    {
+        if (file.kind != typedtree::FileKind::Session)
+        {
+            names.emplace_back(binding.name);
+            continue;
+        }
+        if (binding.visibility == syntax::Visibility::Private || binding.name.empty())
+        {
+            names.emplace_back();
+            continue;
+        }
+        auto const count = ++counts[{ binding.name, binding.kind == BindingKind::Setter }];
+        names.emplace_back(count == 1 ? binding.name
+                                      : std::format("{}{}{}", binding.name, SessionMark, count));
+    }
+    return names;
+}
+
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
     auto interface = ModuleInterface {
         .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
     };
-    for (auto const& binding: file.bindings)
+    for (auto const& [binding, valueName]: std::views::zip(file.bindings, interfaceNamesOf(file)))
     {
-        // A module defines each name once, so a second binding is the other half of a property.
-        auto const isNew = !interface.values.contains(binding.name);
+        if (!valueName)
+            continue;
+        // Each name is there once, so a second binding is the other half of a property.
+        auto const isNew = !interface.values.contains(*valueName);
         interface.values.insert_or_assign(
-            binding.name,
+            *valueName,
             ModuleValue { .visibility = binding.visibility,
                           .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
                           .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
+                          .isMutable = binding.isMutable && file.kind == typedtree::FileKind::Session,
                           .type = {} });
     }
     addTypesTo(file.file.statements, interface);

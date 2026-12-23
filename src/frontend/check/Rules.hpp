@@ -5,6 +5,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/SessionPart.hpp>
 
 namespace endo::frontend
 {
@@ -17,9 +18,11 @@ namespace endo::frontend
 /// @param catalogue The built-in functions and types.
 /// @param imported The modules that the file imports.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param part What the file is if it is a part of a typed line, whose value is shown or decides; else null.
 void checkRules(TypedFile const& file,
                 Catalogue const& catalogue,
                 ModuleExports const& imported,
-                Diagnostics& diagnostics);
+                Diagnostics& diagnostics,
+                SessionPart const* part = nullptr);
 
 } // namespace endo::frontend

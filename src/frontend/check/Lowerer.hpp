@@ -20,6 +20,7 @@
 #include <frontend/check/ClauseFinder.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/SessionPart.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
 #include <frontend/check/TreeUses.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -45,10 +46,12 @@ class Lowerer
     /// @param catalogue The built-in functions; must outlive this object.
     /// @param imported The modules that the file imports; must outlive this object.
     /// @param diagnostics Receives what is not supported yet; must outlive this object.
+    /// @param part See lower(); must outlive this object.
     Lowerer(TypedFile const& file,
             Catalogue const& catalogue,
             ModuleExports const& imported,
-            Diagnostics& diagnostics);
+            Diagnostics& diagnostics,
+            SessionPart const* part);
 
     /// @return The tree; nothing if the file uses something that is not supported yet.
     [[nodiscard]] std::optional<typedtree::Tree> run() &&;
@@ -220,11 +223,32 @@ class Lowerer
     void closeAtEnd(syntax::Pattern const& target);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
     /// Writes the value of a name at the top level into its environment variable.
-    /// @param target A name for which TopLevelInfo::exportedAs is set.
-    /// @param type Its type.
-    /// @param range The place of the whole statement, which the name and the value get too.
+    /// @param name The variable, see TopLevelInfo::exportedAs.
+    /// @param value The value.
+    /// @param range The place of the whole statement, which the name gets too.
+    [[nodiscard]] ExprId setVariable(std::string name, ExprId value, SourceRange range, Position position);
+    /// The same for a name for which TopLevelInfo::exportedAs is set.
     [[nodiscard]] ExprId setVariable(TopLevelRef target, TypeId type, SourceRange range, Position position);
     [[nodiscard]] std::vector<typedtree::Generic> genericsOf(syntax::NodeId name) const;
+
+    /// @return Whether the names of the top level outlive the program: those of a session do.
+    [[nodiscard]] bool isSession() const noexcept
+    {
+        return _file.resolved.kind == typedtree::FileKind::Session;
+    }
+
+    // }}}
+    // {{{ LowererPrompt.cpp: the value of a part of a typed line
+
+    /// Lowers an expression as the only statement of a part: what it gives is shown or decides, by its type.
+    void lowerBareValue(syntax::Expr const& expr);
+    /// @return Leaves the part as a failure with code 1 and without a message.
+    [[nodiscard]] ExprId failure(SourceRange range);
+    [[nodiscard]] ExprId shown(ExprId value, SourceRange range);
+    /// @param value A result.
+    [[nodiscard]] ExprId shownOrFailed(ExprId value, SourceRange range);
+    /// @param value A truth value.
+    [[nodiscard]] ExprId decidingOrShown(ExprId value, SourceRange range);
 
     // }}}
     // {{{ LowererBlock.cpp: statements and definitions inside functions
@@ -666,6 +690,13 @@ class Lowerer
     ExprId comparison(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId logic(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId assign(syntax::Expr const& expr, syntax::Binary const& node, Position position);
+    /// @return Whether later commands can assign to a value of an earlier one.
+    [[nodiscard]] bool isMutable(ImportRef const& target) const;
+    /// Assigns to a variable of an earlier command.
+    [[nodiscard]] ExprId assignToEarlier(syntax::Expr const& expr,
+                                         syntax::Binary const& node,
+                                         ImportRef const& target,
+                                         Position position);
     ExprId pipe(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId compose(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId cons(syntax::Expr const& expr, syntax::Binary const& node, Position position);
@@ -770,6 +801,7 @@ class Lowerer
     // }}}
 
     TypedFile const& _file;
+    SessionPart const* _part; ///< Null for a file.
     Diagnostics& _diagnostics;
     ModuleExports const& _imported;
     typedtree::Tree _tree;

@@ -70,6 +70,7 @@ add_library(endo-frontend STATIC
     check/LowererFunction.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
+    check/LowererPrompt.cpp
     check/LowererProperty.cpp
     check/LowererSequence.cpp
     check/LowererTop.cpp
@@ -134,6 +135,8 @@ add_library(endo-frontend STATIC
     check/UnionCases.cpp
     prompt/Prompt.hpp
     prompt/Prompt.cpp
+    prompt/PromptCheck.hpp
+    prompt/PromptCheck.cpp
     prompt/PromptScope.hpp
     prompt/PromptScope.cpp
     prompt/PromptTypes.hpp
@@ -248,7 +251,9 @@ if(ENDO_TESTING)
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
         prompt/PromptCorpus_test.cpp
+        prompt/PromptCheck_test.cpp
         prompt/PromptScope_test.cpp
+        prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp

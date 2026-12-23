@@ -91,6 +91,11 @@ void Lowerer::lowerTop(std::span<syntax::StmtPtr const> statements)
 
 void Lowerer::top(syntax::Stmt const& statement, syntax::ExprStmt const& node)
 {
+    if (_part != nullptr && _part->role != syntax::PartRole::Statement)
+    {
+        lowerBareValue(*node.expr);
+        return;
+    }
     auto const value = lower(*node.expr);
     auto const type = _tree.expr(value).type;
     if (type == _unit)
@@ -175,6 +180,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     _tree.addBinding({ .name = nameInTree(known),
                        .type = typeOf(binding.target->id),
                        .generics = genericsOf(binding.target->id),
+                       .outlivesCommand = isSession(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = std::move(lowered) });
     _body = std::move(outside);
@@ -190,6 +196,7 @@ void Lowerer::addTopValue(syntax::Let const& let, syntax::Pattern const& name)
                        .type = typeOf(name.id),
                        .generics = genericsOf(name.id),
                        .isMutable = let.kind == syntax::LetKind::Mutable,
+                       .outlivesCommand = isSession(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = typedtree::Value {} });
 }
@@ -236,11 +243,14 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
 
 ExprId Lowerer::setVariable(TopLevelRef target, TypeId type, SourceRange range, Position position)
 {
-    auto const text =
-        add(typedtree::StringExpr { _topLevel.at(std::to_underlying(target.binding)).exportedAs },
-            primitive(typedtree::Primitive::Str),
-            range);
     auto const value = add(typedtree::TopLevelExpr { .target = target, .typeArguments = {} }, type, range);
+    return setVariable(_topLevel.at(std::to_underlying(target.binding)).exportedAs, value, range, position);
+}
+
+ExprId Lowerer::setVariable(std::string name, ExprId value, SourceRange range, Position position)
+{
+    auto const text =
+        add(typedtree::StringExpr { std::move(name) }, primitive(typedtree::Primitive::Str), range);
     // The environment has only texts; the name itself keeps its type.
     auto const content = toText(value, range, Position::Inner);
     return callBuiltin("Env.set", {}, { text, content }, _unit, range, position);

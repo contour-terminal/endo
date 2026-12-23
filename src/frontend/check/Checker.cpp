@@ -137,14 +137,17 @@ void Checker::forgetOldTexts(std::filesystem::path const& path, std::string_view
     release(std::move(released));
 }
 
-std::vector<CheckResult> Checker::check(std::string source, std::filesystem::path const& path)
+std::vector<CheckResult> Checker::check(std::string source,
+                                        std::filesystem::path const& path,
+                                        std::string session)
 {
     auto results = std::vector<CheckResult> {};
     auto file = examineWith(std::move(source), path, &results);
     auto result = resultFor(std::move(file.name), {}, std::move(file.source));
     result.diagnostics = std::move(file.diagnostics);
     result.faultyModules = std::move(file.faultyModules);
-    complete(result, file.typed, file.imported);
+    auto const part = SessionPart { .session = std::move(session) };
+    complete(result, file.typed, file.imported, &part);
     results.insert(results.begin(), std::move(result));
     return results;
 }
@@ -214,7 +217,10 @@ TypedFile Checker::runSteps(syntax::File file,
     return typed;
 }
 
-void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const
+void Checker::complete(CheckResult& result,
+                       TypedFile const& file,
+                       ModuleExports const& imported,
+                       SessionPart const* part) const
 {
     // What such a file seems to contain is not worth listing either, see runSteps().
     if (findWrongByte(result.source))
@@ -225,7 +231,7 @@ void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports
         return;
 
     auto diagnostics = Diagnostics { result.file };
-    auto tree = lower(file, _catalogue, imported, diagnostics);
+    auto tree = lower(file, _catalogue, imported, diagnostics, part);
     for (auto const& diagnostic: diagnostics.all())
     {
         if (diagnostic.cause == DiagnosticCause::NotSupported)
@@ -297,7 +303,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         auto result = resultFor(typed.resolved.file.name, module.name, module.source);
         result.diagnostics = listOf(module.diagnostics);
         result.faultyModules.assign(imports.faulty.begin(), imports.faulty.end());
-        complete(result, typed, imports.exports);
+        complete(result, typed, imports.exports, nullptr);
         results->push_back(result);
         known->result = std::move(result);
     }
