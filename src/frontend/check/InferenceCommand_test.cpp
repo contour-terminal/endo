@@ -114,7 +114,7 @@ constexpr auto TypeSamples = std::to_array<Sample>({
     { .source = "let x = (& read -r -p \"Name: \" -t 5)?", .expected = "str" },
     // An option can be in quotes.
     { .source = "let x = (& read \"-r\")?", .expected = "str" },
-    { .source = "let x = (& read \"-p\" \"Name: \")?", .expected = "str" },
+    { .source = R"(let x = (& read "-p" "Name: ")?)", .expected = "str" },
     { .source = "let x = (& read '-p' 'Name: ')?", .expected = "str" },
     { .source = "let x = & { A = \"1\" } timeout 5 a", .expected = "result<str, Error>" },
     { .source = "let x = & { A = \"1\" } cat f | a", .expected = "result<str, Error>" },

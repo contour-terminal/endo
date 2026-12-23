@@ -62,10 +62,12 @@ namespace
     {
         if (argument.parts.size() != 1)
             return std::nullopt;
-        auto const kind = argument.parts.front().kind;
-        if (kind != syntax::WordPartKind::Text && kind != syntax::WordPartKind::Quoted)
-            return std::nullopt;
-        return argument.parts.front().text;
+        auto const& part = argument.parts.front();
+        if (part.kind == syntax::WordPartKind::Text)
+            return part.text;
+        // Only a quoted part has a literal, without its quotes.
+        auto const* const quoted = part.value ? std::get_if<syntax::StringLit>(&part.value->node) : nullptr;
+        return quoted == nullptr ? std::nullopt : std::optional<std::string_view> { quoted->value };
     }
 
     /// @return The first argument of `read` that is the name of a variable, or null if there is none.
