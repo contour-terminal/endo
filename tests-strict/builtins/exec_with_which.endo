@@ -3,6 +3,7 @@
 # description: The motivating use case: which + match + exec
 # expect: found it
 # mode: check
+# only-on: posix
 
 uses console, process, fs.read, env
 

@@ -36,7 +36,10 @@ struct TestFile
     std::vector<std::string> expectedWarnings;    ///< The same for warnings; the program runs all the same
     TestMode mode = TestMode::Execute;            ///< Execution mode
     std::optional<std::string> skipReason;        ///< If set, test is skipped with this reason
-    std::string source;                           ///< Source code (everything after metadata)
+    /// The only systems that the test is for: `posix` or `windows`. All if not set. Only for the isoline
+    /// mode.
+    std::optional<std::string> onlyOn;
+    std::string source; ///< Source code (everything after metadata)
     /// The whole file with its directives, and an empty line for each line of an auxiliary file and its
     /// markers.
     std::string wholeSource;

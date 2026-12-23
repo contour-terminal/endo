@@ -252,6 +252,37 @@ TEST_CASE("IsolineRunner.an_auxiliary_file_comes_first")
     CHECK(result.outcome == TestOutcome::Pass);
 }
 
+TEST_CASE("IsolineRunner.lines_can_end_as_on_windows")
+{
+    auto const withCarriageReturns = [](std::string_view text) {
+        auto result = std::string {};
+        for (auto const character: text)
+            result += character == '\n' ? std::string { "\r\n" } : std::string { character };
+        return result;
+    };
+    auto const folder = core::testing::ScopedTempDir { "endo_test_lines" };
+    std::ofstream { folder / "first.endo", std::ios::binary }
+        << withCarriageReturns("uses console\nlet twice (x: bigint): bigint = x * 2\n");
+    // The two `uses` become one line. An absolute path counts as it is.
+    auto const test = std::format("# mode: check\n# source-file: {}/first.endo\n# expect: 4\n"
+                                  "# aux-file: M.endo\nlet two: bigint = 2\n# main-file:\n"
+                                  "uses console\nimport M\nprintln (twice M.two)\n",
+                                  folder.string());
+    auto const result = resultOf(withCarriageReturns(test));
+    CAPTURE(result.failureMessage);
+    CHECK(result.outcome == TestOutcome::Pass);
+}
+
+TEST_CASE("IsolineRunner.a_test_can_be_for_one_system")
+{
+    auto const posix = resultOf("# mode: check\n# only-on: posix\n# expect: 1\nprintln 1");
+    auto const windows = resultOf("# mode: check\n# only-on: windows\n# expect: 1\nprintln 1");
+    CHECK((posix.outcome == TestOutcome::Pass) != (windows.outcome == TestOutcome::Pass));
+    CHECK(posix.isForOtherSystem != windows.isForOtherSystem);
+    CHECK((posix.isForOtherSystem ? posix : windows).outcome == TestOutcome::Skip);
+    CHECK(resultOf("# mode: check\n# only-on: other\nlet x = 1").outcome == TestOutcome::Fail);
+}
+
 TEST_CASE("IsolineRunner.warnings_are_compared_if_expected")
 {
     auto const source = std::string {

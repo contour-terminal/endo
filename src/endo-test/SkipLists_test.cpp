@@ -72,6 +72,11 @@ TEST_CASE("SkipLists.only_listed_tests_may_be_skipped")
     CHECK(before->judge(results[3]).outcome == TestOutcome::Skip);
     CHECK(before->missingTests(paths) == std::vector<std::string> { "types/old.endo" });
 
+    // One for another system is skipped only here, so no list has it.
+    auto elsewhere = resultOf(other, TestOutcome::Skip);
+    elsewhere.isForOtherSystem = true;
+    CHECK(before->judge(elsewhere).outcome == TestOutcome::Skip);
+
     REQUIRE(SkipLists::write(folder.path(), results).has_value());
     CHECK(contentOf(folder / "lists/skipped.txt") == "Deep/z.endo  a; b\na.endo  a; b\n");
     CHECK_FALSE(std::filesystem::exists(folder / "types/skipped.txt"));

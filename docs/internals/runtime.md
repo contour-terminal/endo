@@ -48,6 +48,7 @@ Some directives mean something else here, or are only here:
 | `# mock-system: structured` | `ls` and `File` see only the three files of the mode `structured`, in `/tmp`, which is also the home directory, and `ps` its three processes. `Process.kill` sends nothing. |
 | `# mock-which: NAME=PATH` | With at least one of them, a search by name finds only these programs. |
 | `# mock-env: NAME=VALUE` | Set in addition to `PATH`, also for the programs that the test starts. Without one for `HOME`, the home directory is an empty one of the test. |
+| `# only-on: posix` | Skipped on Windows, or with `windows` everywhere else. The skip lists do not have such a test. |
 | `# aux-file: NAME` | A file in the working directory, which is deleted after the test. The main file imports modules from there. |
 | `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
 | `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |

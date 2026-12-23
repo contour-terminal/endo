@@ -6,6 +6,7 @@
 # expect: hello
 # expect: 
 # mode: check
+# only-on: posix
 
 uses console, process, fs.read, env
 
