@@ -167,7 +167,7 @@ projects, will replace CoreVM together with the switch to the strict language. F
 `endo` itself if it is configured with `-DENDO_ISOLINE_SHELL=ON` (default `OFF`); a build with neither does not
 fetch it.
 
-- With the option, `endo --engine=isoline FILE` runs a strict program, or a typed tree if the name ends with `.tree`. In `src/shell` only
+- With the option, `endo --engine=isoline FILE.tree` runs a typed tree in its text form. In `src/shell` only
   `engine/Engine.cpp` may use `src/codegen` and `src/runtime`, and no header there names an `isoline::` type.
 - What it costs is in `docs/internals/runtime.md`.
 - It is pinned to a commit in `cmake/EndoThirdParties.cmake`; it has no release yet. To move the pin, change the
