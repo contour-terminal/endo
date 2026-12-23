@@ -304,8 +304,11 @@ namespace
 
     /// Opens the files of all redirects, in their order.
     /// @param redirects Those of each stage.
+    /// @param processes Opens the files.
+    /// @param isAbandoned Whether nobody wants them any more. Then no further file is opened, and so emptied.
     std::expected<Targets, CommandError> openTargets(std::span<std::vector<Redirect> const> redirects,
-                                                     platform::ProcessManager& processes)
+                                                     platform::ProcessManager& processes,
+                                                     std::atomic<bool> const& isAbandoned)
     {
         auto result = Targets {};
         for (auto const& ofStage: redirects)
@@ -313,6 +316,8 @@ namespace
             auto& targets = result.emplace_back();
             for (auto const& redirect: ofStage)
             {
+                if (isAbandoned)
+                    return Targets {};
                 if (redirect.kind == RedirectKind::ErrorsToOutput)
                 {
                     targets.emplace_back();
@@ -332,6 +337,7 @@ namespace
     {
         std::mutex mutex;                                           ///< Guards the result.
         std::condition_variable hasEnded;                           ///< The result is there.
+        std::atomic<bool> isAbandoned = false;                      ///< Nobody waits for it any more.
         std::optional<std::expected<Targets, CommandError>> result; ///< The files, or why there are none.
     };
 
@@ -351,7 +357,7 @@ namespace
         {
             thread =
                 services.startThread([opening, own = std::move(redirects), processes = &services.processes] {
-                    auto targets = openTargets(own, *processes);
+                    auto targets = openTargets(own, *processes, opening->isAbandoned);
                     {
                         auto const lock = std::scoped_lock { opening->mutex };
                         opening->result = std::move(targets);
@@ -376,6 +382,7 @@ namespace
             lock.lock();
             if (press == Interrupt::None)
                 continue;
+            opening->isAbandoned = true;
             thread.detach();
             return std::unexpected(refusalOf(press));
         }
