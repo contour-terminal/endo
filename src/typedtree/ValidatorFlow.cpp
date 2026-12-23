@@ -78,6 +78,7 @@ namespace
         bool isInLoop = false;          ///< Whether `break` and `continue` have a loop to refer to.
         bool isRepeated = false;        ///< Whether it can be evaluated several times.
         bool hasCleanup = false;        ///< Whether leaving the function runs cleanup.
+        bool canYield = false;          ///< Whether `yield` may stand here.
         std::optional<ExprId> block;    ///< The parent, if it is a block.
         std::optional<TypeId> sequence; ///< The type of the `seq` whose body this is in.
     };
@@ -213,6 +214,8 @@ namespace
                 inner.isRepeated = true;
             if (rule.unwind != UnwindRule::Keep)
                 inner.hasCleanup = rule.unwind == UnwindRule::Cleanup;
+            if (rule.yield != YieldRule::Keep)
+                inner.canYield = rule.yield == YieldRule::Allow;
             if (!rule.barrier.empty())
             {
                 _barriers.push_back(rule.barrier);
@@ -598,6 +601,10 @@ namespace
                 report(id, std::format("{} stands outside a seq", nodeInfo(expr.kind).name));
                 return std::nullopt;
             }
+            if (!context.canYield)
+                report(
+                    id,
+                    std::format("{} stands in a part of a seq where it may not", nodeInfo(expr.kind).name));
             auto const* const sequence = _facts.as<SeqType>(*context.sequence);
             return sequence ? std::optional { sequence->element } : std::nullopt;
         }

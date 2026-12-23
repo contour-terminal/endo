@@ -134,7 +134,11 @@ other file.
 from it is used.
 
 On an expression the clause is written `(marks (number kind)…)`, giving each mark's number; in `uses` it is
-`(marks kind…)`, without numbers.
+`(marks kind…)`, without numbers. In both, the kinds stand in the order of the table under [Marks](#marks).
+
+A closing function must be listed if a `cleanup` in the file names it, or if it is a built-in or import that
+closes a type declared in this file. For other types under `uses` it need not be listed. A closing function has
+no marks.
 
 The built-in catalogue may allow a generic of a built-in to be any integer type only. The tree does not
 list that restriction; each use names the type in its type arguments.
@@ -149,7 +153,9 @@ got its value is not closed. Modules have none.
 
 `(initTopLevel …)` stands where a value gets its value, in modules
 too; there is exactly one for each value, and none for a function. Imported modules initialise once,
-dependencies first, otherwise in the order of the import lines.
+dependencies first, otherwise in the order of the import lines. `initTopLevel` does not stand in a loop,
+which includes the condition of a `while`, nor in a lambda, `lazy` or `seq`. It may stand in the arm of a
+`match`.
 
 ## Functions and calls
 
@@ -273,8 +279,11 @@ checker rebuilds it. The arms cover every `Error` or `None` that can arrive; an 
 lambda is a function of its own: no exit crosses it. A handler's own exits go past its `tryWith`. A handler
 never sees errors from inside called functions.
 
-**Sequences.** `yield` may stand anywhere in a `seq` body, also in loops and `match`, but not in a lambda
-inside it. The body is pure, so whether a second traversal runs it again is open.
+**Sequences.** `yield` and `yieldAll` may stand only in these places: as the body of the `seq`, as a child of a
+`block` (also the last), as a branch of `if`, as the body of an arm of `match`, or as the body of a loop, with
+nothing but these kinds between them and the `seq`. So they do not stand in an operand, argument, condition or
+guard, in the value of a `let`, under `tryWith` or `tryFinally`, or in a `block` whose `cleanup` is not empty.
+The body is pure, so whether a second traversal runs it again is open.
 
 ### What the surface language turns into
 
@@ -446,6 +455,9 @@ The text form holds a whole tree. It can be written by hand and is validated whe
 The version of this document is 1. `kind` is `script`, `module` or `session`. `types`, `uses` and `main` are
 always written, also when empty, and so are the `notChecked` and `cleanup` clauses of `main`. Everywhere else in
 a tree, a type is its id.
+
+The entries of `uses` stand in this order: modules, types, built-ins, imports. Within each of these groups
+they keep the order that the tree has them in.
 
 **Tokens** are `(`, `)`, words, numbers, strings and ranges, separated by spaces or line breaks. Strings use the
 escapes `\n \t \r \" \\ \u{…}`; control characters are U+0000 to U+001F and U+007F to U+009F; `;` outside a
