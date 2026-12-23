@@ -1120,7 +1120,7 @@ struct File
     /// All comments, in the order of their places. In what the parser skips after an error, they are found as
     /// if there were only expressions, so a `#` in a word of a command can be taken for one.
     std::vector<Comment> comments = {};
-    MoveOnly moveOnly {};            ///< Without it, File would seem to be copyable.
+    MoveOnly moveOnly {}; ///< Without it, File would seem to be copyable.
 };
 
 static_assert(!std::is_copy_constructible_v<File> && std::is_nothrow_move_constructible_v<File>);
