@@ -55,12 +55,10 @@ using Lowered = std::expected<void, CompileError>;
     std::string_view what, std::optional<typedtree::SourceRange> range = std::nullopt);
 
 /// Refuses a function or file if checks of clauses are missing from the tree.
-/// @param what The function or file, for the message.
 /// @param clauses The clauses.
-/// @param range The place of the function, if there is one.
+/// @param range The place of the function; nothing for the file.
 /// @return Nothing, or the error.
-[[nodiscard]] Lowered requireChecked(std::string_view what,
-                                     std::span<typedtree::ClauseKind const> clauses,
+[[nodiscard]] Lowered requireChecked(std::span<typedtree::ClauseKind const> clauses,
                                      std::optional<typedtree::SourceRange> range);
 
 /// Pushes the value that a WebAssembly local of a type starts with.

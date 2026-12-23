@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: take first 2 files, map to names
+# expect: ["docs"; "hello.txt"]
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> take 2 |> map (_.name))

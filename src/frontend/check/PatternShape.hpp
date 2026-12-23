@@ -69,9 +69,8 @@ struct PatternShape
 /// Whether the patterns of a `match` can be compared with each other.
 enum class PatternState : uint8_t
 {
-    Sound,        ///< They can.
-    HasError,     ///< Something in it is wrong, and that has been reported.
-    UnknownUnion, ///< The cases of a union are not known.
+    Sound,    ///< They can.
+    HasError, ///< Something in it is wrong, and that has been reported.
 };
 
 /// @param pattern A pattern.

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Typed HOF with indirect call — closure argument capturing a variable
+# expect: 15
+# mode: check
+
+uses console
+
+let factor: bigint = 3
+
+let multiply (x: bigint) = x * factor
+
+let apply (f: bigint -> bigint) (x: bigint) = f x
+
+print (apply multiply 5)

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Stmt if then else
+# expect: 1
+# mode: check
+
+uses console
+
+if true then print 1
+else print 0

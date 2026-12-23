@@ -56,6 +56,9 @@ namespace
     /// The runtime module's `enter`: see EndingKind.
     using Enter = api::TypedCall<std::tuple<int32_t, int32_t, int32_t>(api::Ref)>;
 
+    /// Why a cleanup did not go on that a second Ctrl-C has stopped.
+    constexpr auto AbandonedByPress = std::string_view { "the cleanup was abandoned after Ctrl-C" };
+
     /// What users read about a trap that can happen to a correct program. The others have Isoline's message.
     struct TrapText
     {
@@ -127,7 +130,7 @@ namespace
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
         RuntimeCalls calls;            ///< See HostServices.
-        KeptFunctions completers;      ///< See HostServices.
+        ShellFunctions completers;     ///< See HostServices.
         ShellFunctions shellFunctions; ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
         int lastExitCode = 0;          ///< See HostServices.
@@ -330,6 +333,7 @@ struct Session::State
     std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                            ///< By module number.
     std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
+    std::string runningFile; ///< The file of the module that was run last; empty for a typed line.
     std::string message; ///< Of the `Error` that left the statements of the last prompt command, if one did.
     std::map<std::string, OpenResources, std::less<>> open; ///< What closes what outlives a session, by name.
     bool isRunning = false;                                 ///< Whether a program is running.
@@ -349,10 +353,14 @@ struct Session::State
                                                                             std::size_t number);
 
     /// Links and runs @p module.
-    [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+    /// @param shared The same module if it is one that several sessions use, which has loaded it; else null.
+    ///               Then @p module needs no bytes.
+    [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module,
+                                                         SharedModule const* shared);
 
     /// See Session::close().
-    [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name);
+    [[nodiscard]] std::expected<Ending, std::string> close(std::string_view name,
+                                                           Interrupts::Presses presses);
 
     /// Who shows the text of an `Error` that left the top-level statements.
     enum class Messages : uint8_t
@@ -378,8 +386,10 @@ struct Session::State
 
     /// Prepares for a program: nothing of the one before counts any more.
     /// @param limit How long it may run, if there is a limit.
+    /// @param presses Whether to forget the presses of Ctrl-C too.
     [[nodiscard]] std::expected<void, std::string> prepare(
-        std::optional<std::chrono::milliseconds> limit = std::nullopt);
+        std::optional<std::chrono::milliseconds> limit = std::nullopt,
+        Interrupts::Presses presses = Interrupts::Presses::Forgotten);
 
     /// Finds the functions of the runtime module that the host calls, and describes the types of
     /// objectForms() to it.
@@ -607,7 +617,8 @@ std::expected<std::vector<api::Extern>, std::string> Session::State::link(api::M
     return externs;
 }
 
-std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule module)
+std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule module,
+                                                       SharedModule const* shared)
 {
     if (isRunning)
         return std::unexpected { std::string { "another program is still running" } };
@@ -627,7 +638,10 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { std::format("the module '{}' did not complete", *missing) };
 
     // The program may run for long, so its bytes go at once.
-    auto const loaded = engine.load(std::exchange(module.bytes, {}));
+    auto const loaded = shared != nullptr
+                            ? shared->loaded(kind == EngineKind::Compiled ? api::ExecutionEngine::Compiled
+                                                                          : api::ExecutionEngine::Interpreter)
+                            : engine.load(std::exchange(module.bytes, {}));
     if (!loaded)
         return std::unexpected { api::describe(loaded.error()) };
     if (!hasMain(*loaded))
@@ -642,6 +656,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { ready.error() };
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
+    runningFile = module.file;
     module.marks.shrink_to_fit();
     module.commands.shrink_to_fit();
     module.tables.shrink_to_fit();
@@ -662,7 +677,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { describeRefusal(*loaded, instance.error()) };
     }
     auto ending = enterProgram(instance->function(MainName).value(),
-                               module.session ? Messages::Kept : Messages::Printed);
+                               module.name.empty() ? Messages::Printed : Messages::Kept);
     if (module.session)
     {
         // Whatever ended the command, nothing can use them any more.
@@ -727,27 +742,33 @@ natives::Files::Handle Session::State::nextFile() const
     return hostSide->library ? hostSide->library->files.nextHandle() : 0;
 }
 
-std::expected<Ending, std::string> Session::State::close(std::string_view name)
+std::expected<Ending, std::string> Session::State::close(std::string_view name, Interrupts::Presses presses)
 {
     if (isRunning)
         return std::unexpected { std::string { "another program is still running" } };
     message.clear();
+    // Also if nothing is open, as the next one can count from here.
+    if (presses == Interrupts::Presses::Forgotten)
+        hostSide->interrupts.startProgram();
     auto const found = open.find(name);
     if (found == open.end())
         return Completed {};
     // Whatever happens, nothing is closed twice.
     auto const closing = open.extract(found);
+    if (presses == Interrupts::Presses::Counted && hostSide->interrupts.isCleanupAbandoned())
+        return Abandoned { .reason = std::string { AbandonedByPress } };
     auto const running = Setting { isRunning };
-    if (auto const ready = prepare(); !ready)
+    if (auto const ready = prepare(std::nullopt, presses); !ready)
         return std::unexpected { ready.error() };
     return enterProgram(closing.mapped().close, Messages::Kept);
 }
 
-std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit)
+std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit,
+                                                         Interrupts::Presses presses)
 {
     // Faulty code can have left a cleanup open, although its program ended without a trap.
-    return resetRuntime().transform([this, limit] {
-        hostSide->interrupts.startProgram(limit);
+    return resetRuntime().transform([this, limit, presses] {
+        hostSide->interrupts.startProgram(limit, presses);
         hostSide->complaint.clear();
         hostSide->spokenError.clear();
         hostSide->defined.clear();
@@ -800,6 +821,31 @@ std::expected<Ending, std::string> Session::State::callKept(
     }
 }
 
+namespace
+{
+    /// Whether the text of an `Error` only repeats what a command has written already.
+    /// @param message The text, as the runtime module makes it: the place, if it is in a file, and the
+    /// message.
+    /// @param file The file; empty for a typed line.
+    /// @param spoken What the command has written; empty if nothing.
+    bool isTold(std::string_view message, std::string_view file, std::string_view spoken)
+    {
+        if (spoken.empty() || !message.ends_with(spoken))
+            return false;
+        auto place = message.substr(0, message.size() - spoken.size());
+        if (file.empty())
+            return place.empty();
+        // The file, a line and a column. Anything more is what the user has put in front.
+        constexpr auto End = std::string_view { ": " };
+        if (!place.starts_with(file) || !place.ends_with(End))
+            return false;
+        place.remove_prefix(file.size());
+        place.remove_suffix(std::min(place.size(), End.size()));
+        return std::ranges::count(place, ':') == 2
+               && place.find_first_not_of(":0123456789") == std::string_view::npos;
+    }
+} // namespace
+
 std::expected<Ending, std::string> Session::State::endingOf(
     std::tuple<int32_t, int32_t, int32_t> const& results)
 {
@@ -825,7 +871,7 @@ std::expected<Ending, std::string> Session::State::endingOf(
         }
         case EndingKind::Failed: {
             auto const& spoken = hostSide->spokenError;
-            auto const hasSpoken = !spoken.empty() && message.ends_with(spoken);
+            auto const hasSpoken = isTold(message, runningFile, spoken);
             return Failed { .code = first, .message = std::exchange(message, {}), .hasSpoken = hasSpoken };
         }
         case EndingKind::Exit: return Exited { .code = first };
@@ -877,7 +923,7 @@ std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError co
                                   && hostSide->interrupts.reason() == Interrupts::Reason::Limit)
                                   return LimitReached {};
                               if (hostSide->interrupts.isCleanupAbandoned())
-                                  return Abandoned { .reason = "the cleanup was abandoned after Ctrl-C" };
+                                  return Abandoned { .reason = std::string { AbandonedByPress } };
                               return Abandoned { .reason = describeTrap(trap) };
                           },
                           [&](api::HostFailure const&) -> std::expected<Ending, std::string> {
@@ -922,7 +968,7 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
 std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
 {
     auto const file = module.file;
-    return _state->run(std::move(module)).transform_error([&](std::string const& error) {
+    return _state->run(std::move(module), nullptr).transform_error([&](std::string const& error) {
         // A command typed at the prompt is in no file.
         return file.empty() ? error : std::format("{}: {}", file, error);
     });
@@ -965,9 +1011,9 @@ bool Session::isLoaded(std::string_view name) const
     return _state->named.contains(name);
 }
 
-std::expected<Ending, std::string> Session::close(std::string_view name)
+std::expected<Ending, std::string> Session::close(std::string_view name, Interrupts::Presses presses)
 {
-    return _state->close(name);
+    return _state->close(name, presses);
 }
 
 ShellFunctions const& Session::shellFunctions() const noexcept
@@ -980,11 +1026,42 @@ void Session::setShellFunctions(ShellFunctions functions) noexcept
     _state->hostSide->shellFunctions = std::move(functions);
 }
 
+std::expected<Ending, std::string> Session::run(SharedModule const& module)
+{
+    auto const& compiled = module.compiled();
+    // All but the bytes.
+    auto description = codegen::CompiledModule {
+        .name = compiled.name,
+        .file = compiled.file,
+        .imports = compiled.imports,
+        .bytes = {},
+        .positions = {},
+        .localNames = {},
+        .marks = compiled.marks,
+        .commands = compiled.commands,
+        .tables = compiled.tables,
+        .session = std::nullopt,
+    };
+    return _state->run(std::move(description), &module).transform_error([&](std::string const& error) {
+        return std::format("{}: {}", compiled.file, error);
+    });
+}
+
+ShellFunctions const& Session::completers() const noexcept
+{
+    return _state->hostSide->completers;
+}
+
+void Session::setCompleters(ShellFunctions functions) noexcept
+{
+    _state->hostSide->completers = std::move(functions);
+}
+
 api::OwnedRoot const* Session::completer(std::string_view command) const
 {
     auto const& completers = _state->hostSide->completers;
     auto const found = completers.find(command);
-    return found != completers.end() ? &found->second : nullptr;
+    return found != completers.end() ? found->second.get() : nullptr;
 }
 
 std::expected<Session::KeptEnding, std::string> Session::callKept(

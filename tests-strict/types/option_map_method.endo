@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Method-style: opt.map f
+# expect: 42
+# mode: check
+
+uses console
+
+let x: option<bigint> = Some 21
+let r = x.map (_ * 2)
+
+print (r ?| 0)

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 0644 = 420 — has write bits
+# expect: true
+# mode: check
+
+uses console
+
+print (isWritable (FileMode.fromBits 420))

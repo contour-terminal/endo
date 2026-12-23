@@ -1,0 +1,1 @@
+let_in_statement_level: an earlier twin: `f64` for the lambda with `_`, and a float prints with its fraction

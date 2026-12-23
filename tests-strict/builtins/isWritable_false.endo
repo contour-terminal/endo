@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 0444 = 292 — read-only
+# expect: false
+# mode: check
+
+uses console
+
+print (isWritable (FileMode.fromBits 292))

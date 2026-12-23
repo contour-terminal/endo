@@ -127,7 +127,7 @@ void Inferrer::checkSplat(syntax::Expr const& list)
     {
         auto write = TermWriter { _unifier };
         _errors.report(valueOf(list).range,
-                       std::format("expected {}, got {}", write(needed), write(actual)),
+                       write.format("expected {}, got {}", needed, actual),
                        "convert the elements with 'map toText'");
     }
     else
@@ -309,8 +309,8 @@ void Inferrer::giveResult(syntax::Expr const& expr, TermId expected, TermId prin
     if (_aliases.fit(expected, printed))
         return;
     auto write = TermWriter { _unifier };
-    auto message = std::format(
-        "a command that ends a function gives {}, but {} is needed", write(printed), write(expected));
+    auto message =
+        write.format("a command that ends a function gives {}, but {} is needed", printed, expected);
     auto const isCaptureNeeded = _aliases.fit(expected, captured).has_value();
     auto hint = std::string { MatchInstead };
     if (isCaptureNeeded)

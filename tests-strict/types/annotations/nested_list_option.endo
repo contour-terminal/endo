@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Nested list of option type annotation (uses space to separate >>)
+# expect: [Some 1; None]
+# mode: check
+
+uses console
+
+let xs: list<option<i64> > = [Some 1; None]
+
+print xs

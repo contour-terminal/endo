@@ -2,6 +2,7 @@
 #pragma once
 
 #include <shell/engine/Engine.hpp>
+#include <shell/engine/SourceRequests.hpp>
 
 #include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
@@ -22,7 +23,9 @@
 #include <string_view>
 #include <utility>
 
+#include <commands/CommandError.hpp>
 #include <commands/Jobs.hpp>
+#include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
 #include <commands/TestServices.hpp>
 #include <platform/PosixCompat.hpp>
@@ -80,21 +83,47 @@ class TestHost final: public runtime::Host
 
     [[nodiscard]] platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
+        isFlushed = false;
         return platform::writeAll((stream == runtime::Stream::Output ? _output : _errors)->handle(), text);
     }
 
-    [[nodiscard]] platform::WriteResult flush() noexcept override { return platform::WriteResult::Complete; }
+    [[nodiscard]] platform::WriteResult flush() noexcept override
+    {
+        isFlushed = true;
+        return platform::WriteResult::Complete;
+    }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
     {
         return isPressed && isPressed() ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
     }
 
+    bool isFlushed = true;           ///< Whether flush() was called after the last write().
     std::function<bool()> isPressed; ///< Whether Ctrl-C is pressed when somebody asks.
 
   private:
     WrittenFile* _output;
     WrittenFile* _errors;
+};
+
+/// The part of a shell that commands of the prompt need: only `source` works.
+class TestShell final: public commands::PromptCommands
+{
+  public:
+    explicit TestShell(SourceRequests& requests) noexcept: _requests { &requests } {}
+
+    [[nodiscard]] std::expected<std::string, commands::CommandError> run(
+        commands::PromptRequest request, std::span<std::string const> arguments) override
+    {
+        if (request == commands::PromptRequest::Source)
+            return _requests->add(arguments.front());
+        return std::unexpected { commands::CommandError { .code = 1, .message = "no shell" } };
+    }
+
+    void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override {}
+
+  private:
+    SourceRequests* _requests;
 };
 
 /// The system of a test: variables of its own, real files and real programs, of which it finds only
@@ -113,7 +142,7 @@ struct TestSurroundings
         return { .host = host,
                  .library = system.library,
                  .services = {
-                     .files = _files,
+                     .files = files,
                      .workingDirectory = system.directory,
                      .environment = system.variables,
                      .processes = commands::testing::nativeProcesses(),
@@ -135,6 +164,7 @@ struct TestSurroundings
                                    .errors = errors.handle() },
                      .takeInterrupt = {},
                      .jobs = &jobs,
+                     .promptCommands = &shell,
                  } };
     }
 
@@ -143,11 +173,13 @@ struct TestSurroundings
     WrittenFile output { directory / "output" };
     WrittenFile errors { directory / "errors" };
     TestHost host { output, errors };
+    core::platform::NativeFileSystem files;
+    SourceRequests requests { files, system.directory };
+    TestShell shell { requests };
     commands::Jobs jobs { commands::testing::nativeProcesses(), nullptr };
 
   private:
     WrittenFile _input { directory / "input" };
-    core::platform::NativeFileSystem _files;
     platform::testing::MockProcessProvider _processList;
     commands::testing::FixedSystem _names;
     core::tui::SyntaxHighlighterRegistry _highlighters;
@@ -196,7 +228,7 @@ inline typedtree::Tree sessionTree(SessionText const& text)
     (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (named "builtin" "Completion")) (11 (list 10))
     (12 (fun 2 11)) (13 (list 2)) (14 (fun 13 12)) (15 (fun 14 0)) (16 (fun 2 15)) (17 (fun 2 10))
     (18 (named "session:{}" "Door")) (19 (fun 18 0))
-    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)))
+    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)) (23 (fun 2 2)) (24 (fun 2 23)) (25 (fun 1 23)))
   (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2)) {}
     (builtin "println" (type 5) (arity 1) (generics ())) {} {})
   {}
@@ -211,6 +243,34 @@ inline typedtree::Tree sessionTree(SessionText const& text)
                               text.declarations,
                               text.cleanup,
                               text.statements));
+}
+
+/// Makes a tree of a module, whose types have the numbers of sessionTree() up to 9.
+/// @param imports The modules it imports, as `module` entries.
+inline typedtree::Tree moduleTree(std::string_view name,
+                                  std::string_view statements,
+                                  std::string_view imports = {})
+{
+    return treeOf(std::format(R"((tree 3 "{}.endo" module
+  (types (0 unit) (1 i64) (2 str) (3 bool) (4 (var 0)) (5 (fun 4 0)) (6 (named "builtin" "Error"))
+    (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (fun 1 4)))
+  (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2))
+    (builtin "Env.set" (type 9) (arity 2) (generics))
+    (builtin "exit" (type 10) (arity 1) (generics ()))
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (main (notChecked) (cleanup) {})))",
+                              name,
+                              imports,
+                              statements));
+}
+
+/// A statement that sets a variable; the tree must use `Env.set`.
+inline std::string setVariable(std::string_view name, std::string_view value)
+{
+    return std::format(R"((callDirect (builtin "Env.set") 0 @1:1-1:9 (typeArgs)
+    (string "{}" 2 @1:1-1:9) (string "{}" 2 @1:1-1:9)))",
+                       name,
+                       value);
 }
 
 /// A statement that prints a text.
@@ -235,26 +295,104 @@ inline typedtree::Tree printingLastExitCode(std::string const& name)
                              (builtin "Prompt.lastExitCode" 1 @1:1-1:9 (typeArgs))))" });
 }
 
-/// A statement that runs `endo-test-program` and leaves with its `Error`, as a command line does.
-/// @param arguments Its arguments, divided by blanks.
+/// A statement that runs one command and leaves with its `Error`, as a command line does.
+/// @param stage The stage of the command.
 /// @param local The first of two free numbers of locals.
 /// @param placement `background`, or empty.
-inline std::string runProgram(std::string_view arguments, int local = 0, std::string_view placement = "")
+inline std::string runStage(std::string_view stage, int local = 0, std::string_view placement = "")
 {
-    auto texts = std::string { R"((string "endo-test-program" 2 @1:1-1:9))" };
-    for (auto const word: arguments | std::views::split(' '))
-        texts += std::format(R"((string "{}" 2 @1:1-1:9))", std::string_view { word });
-    return std::format(R"((match 0 @1:1-1:9 (command print {} 7 @1:1-1:9 (program @1:1-1:9 {}))
+    return std::format(R"((match 0 @1:1-1:9 (command print {} 7 @1:1-1:9 {})
         (arm (case "Ok" 7 @1:1-1:9 (bind {} "" 0 @1:1-1:9)) (local {} 0 @1:1-1:9))
         (arm (case "Error" 7 @1:1-1:9 (bind {} "" 6 @1:1-1:9))
           (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9 (local {} 6 @1:1-1:9))))))",
                        placement,
-                       texts,
+                       stage,
                        local,
                        local,
                        local + 1,
                        local + 1);
 }
+
+/// The arguments of a stage.
+/// @param words Them, divided by blanks.
+inline std::string argumentsOf(std::string_view words)
+{
+    auto texts = std::string {};
+    if (!words.empty())
+        for (auto const word: words | std::views::split(' '))
+            texts += std::format(R"((string "{}" 2 @1:1-1:9))", std::string_view { word });
+    return texts;
+}
+
+/// A statement that runs `endo-test-program`; see runStage().
+/// @param arguments Its arguments, divided by blanks.
+inline std::string runProgram(std::string_view arguments, int local = 0, std::string_view placement = "")
+{
+    return runStage(std::format(R"((program @1:1-1:9 (string "endo-test-program" 2 @1:1-1:9) {}))",
+                                argumentsOf(arguments)),
+                    local,
+                    placement);
+}
+
+/// A tree that runs a built-in command.
+/// @param arguments Its arguments, divided by blanks.
+inline typedtree::Tree runningBuiltin(std::string const& name,
+                                      std::string_view command,
+                                      std::string_view arguments = {})
+{
+    return sessionTree({ .name = name,
+                         .commands = std::format(R"((command "{}"))", command),
+                         .statements = runStage(std::format(
+                             R"((builtinCommand "{}" @1:1-1:9 {}))", command, argumentsOf(arguments))) });
+}
+
+/// A file that sets the variable OF_CONFIG and opens something, whose closing function prints `close` and the
+/// name.
+inline SessionText opening(std::string const& name)
+{
+    auto declarations = std::format(R"((record "session:{}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
+  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
+    (callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 2) (field "name" 2 @1:1-1:9 (local 0 18 @1:1-1:9))))
+  (value 1 "door" outlivesCommand (type 18) (generics)))",
+                                    name);
+    auto statements = std::format(R"((callDirect (builtin "Env.set") 0 @1:1-1:9 (typeArgs)
+    (string "OF_CONFIG" 2 @1:1-1:9) (string "1" 2 @1:1-1:9))
+  (initTopLevel 1 0 @1:1-1:9 (record ("name") 18 @1:1-1:9 (string "close {}" 2 @1:1-1:9))))",
+                                  name);
+    return { .name = name,
+             .file = ".local-env.endo",
+             .modules = {},
+             .records = {},
+             .uses = R"((builtin "Env.set" (type 9) (arity 2) (generics)))",
+             .declarations = std::move(declarations),
+             .cleanup = "(1 (topLevel 0))",
+             .statements = std::move(statements) };
+}
+
+/// The same, but the closing function prints the name and then does something.
+/// @param closing What it does: an expression of the type `unit`, in the place of a tail call.
+inline SessionText leavingOpenText(std::string const& name, std::string_view closing)
+{
+    auto text = opening(name);
+    text.declarations =
+        std::format(R"((record "session:{0}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
+  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
+    (block 0 @1:1-1:9 (cleanup) (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2) (string "{0}" 2 @1:1-1:9)) {1}))
+  (value 1 "door" outlivesCommand (type 18) (generics)))",
+                    name,
+                    closing);
+    return text;
+}
+
+inline typedtree::Tree leavingOpen(std::string const& name, std::string_view closing)
+{
+    return sessionTree(leavingOpenText(name, closing));
+}
+
+/// Fails a check, for leavingOpenText().
+constexpr auto BrokenClosing =
+    std::string_view { R"((callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 1)
+        (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9))))" };
 
 /// A statement that never ends.
 constexpr auto EndlessLoop =

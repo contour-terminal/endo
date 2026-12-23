@@ -48,13 +48,22 @@ class Interrupts
         NobodyReads, ///< Nobody reads its output any more.
     };
 
+    /// What the presses during the cleanup of the program before count for the next one.
+    enum class Presses : uint8_t
+    {
+        Forgotten, ///< Nothing.
+        Counted,   ///< As much as its own: both clean up after the same thing.
+    };
+
     /// @param host Knows about Ctrl-C and prints the warning; must outlive this object.
     /// @param clock Measures the time limit; must outlive this object.
     Interrupts(Host& host, core::IClock const& clock) noexcept: _host { &host }, _clock { &clock } {}
 
-    /// Forgets the presses of the program before. To be called before a program starts.
+    /// Forgets the program before. To be called before a program starts.
+    /// @param presses Whether that includes its presses.
     /// @param limit How long it may run; nothing for as long as it wants.
-    void startProgram(std::optional<std::chrono::milliseconds> limit = std::nullopt) noexcept;
+    void startProgram(std::optional<std::chrono::milliseconds> limit = std::nullopt,
+                      Presses presses = Presses::Forgotten) noexcept;
 
     /// Notes how writing the output of a program ended.
     /// @param result What the host said.

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -14,7 +15,10 @@ namespace endo::frontend
 /// What a part of a program is inside of, as far as a rule depends on it.
 enum class Surrounding : uint8_t
 {
-    Function,  ///< A function with parameters, a lambda, or the `get` or `set` of a property.
+    Function, ///< A function with parameters, a lambda, or the `get` or `set` of a property.
+    /// Everything in a comprehension but its first source. It is no function: it turns into a loop, but not
+    /// into one that `break` can leave.
+    Comprehension,
     Lazy,      ///< The body of a `lazy`.
     Seq,       ///< The body of a `seq`.
     Loop,      ///< The body of a loop.
@@ -86,6 +90,23 @@ class RuleWalk
     void visitParts(this Self& self, syntax::PlaceholderLambda const& node)
     {
         self.visitInside(Surrounding::Function, node);
+    }
+
+    template <typename Self>
+    void visitParts(this Self& self, syntax::Comprehension const& node)
+    {
+        auto const generators = std::span { node.generators };
+        self.visit(*generators.front().source);
+        self._around.push_back(Surrounding::Comprehension);
+        for (auto const& generator: generators)
+        {
+            if (&generator != &generators.front())
+                self.visit(*generator.source);
+            self.visit(*generator.pattern);
+            self.visitChildren(generator.guard);
+        }
+        self.visit(*node.body);
+        self._around.pop_back();
     }
 
     template <typename Self>

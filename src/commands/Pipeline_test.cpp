@@ -947,6 +947,19 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         CHECK(fixture.run(Pipeline { .stages = { command("jobs") }, .placement = Placement::Background })
               == "126: 'jobs' cannot run in the background");
     }
+    SECTION("they have no effect if the rest cannot start")
+    {
+        REQUIRE(fixture.environment.set("A", "1"));
+        CHECK(fixture
+                  .run({ command(
+                           "unset",
+                           { "A" },
+                           { { .kind = RedirectKind::Output, .target = fixture.path("no/such/file") } }) },
+                       OutputMode::Print)
+                  .starts_with("126: cannot open "));
+        CHECK(fixture.run({ command("unset", { "A" }), programNamed("nosuchprogram") }).starts_with("127: "));
+        CHECK(fixture.environment.get("A") == "1");
+    }
     SECTION("variables")
     {
         REQUIRE(fixture.environment.set("A", "1"));
@@ -969,9 +982,16 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         background.text = "first";
         CHECK(fixture.run(background) == "ok: ");
         background.text = "second";
-        background.stages = { program({ "wait", "300" }) };
+        background.stages = { program({ "wait", "3000" }) };
         CHECK(fixture.run(background) == "ok: ");
         CHECK(fixture.run({ command("wait", { "%1" }) }) == "3: 'P' failed with exit code 3");
+        CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
+        CHECK(fixture.run({ command("fg", { "9" }) }).starts_with("1: "));
+        // One that does not exist is not passed over, but the others are waited for.
+        background.text = "third";
+        background.stages = { program({ "exit", "0" }) };
+        CHECK(fixture.run(background) == "ok: ");
+        CHECK(fixture.run({ command("wait", { "9", "3", "8" }) }) == "1: there is no job 9");
         CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
         CHECK(fixture.run({ command("bg") }) == "1: job 2 is not stopped");
         CHECK(fixture.run({ command("wait") }) == "ok: ");

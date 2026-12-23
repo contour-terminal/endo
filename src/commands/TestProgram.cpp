@@ -64,6 +64,8 @@ int main(int argc, char const* argv[])
     {
         if (action == "ready-wait")
             std::cout << "ready\n" << std::flush;
+        if (arguments.size() > 2)
+            std::ofstream { arguments[2] } << "ready\n"; // Says to a test that it runs.
         std::this_thread::sleep_for(std::chrono::milliseconds { toNumber(value) });
         std::cout << "done\n";
         return 0;

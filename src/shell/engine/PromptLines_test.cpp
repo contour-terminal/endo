@@ -3,11 +3,16 @@
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/TestSurroundings.hpp>
 
+#include <core/platform/Types.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
@@ -54,8 +60,13 @@ struct FakePart
     {
     }
 
-    std::shared_ptr<Tree> tree; ///< Is given out once.
+    /// @param theMaker Makes a new tree each time.
+    explicit FakePart(std::function<Tree()> theMaker): maker { std::move(theMaker) } {}
+
+    std::shared_ptr<Tree> tree;  ///< Is given out once.
+    std::function<Tree()> maker; ///< Used instead, if there is one.
     std::optional<PartEnd> after;
+    Layer layer = Layer::Prompt;
 };
 
 struct FakeLine
@@ -120,6 +131,13 @@ class FakeTrees final: public PromptTrees
 
         [[nodiscard]] std::span<Diagnostic const> diagnostics() const override { return _diagnostics; }
 
+        [[nodiscard]] std::span<endo::frontend::LeftOutStatement const> leftOut() const override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::span<endo::frontend::NeededFile const> neededFiles() const override { return {}; }
+
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -129,19 +147,27 @@ class FakeTrees final: public PromptTrees
                 auto const& part = _line->parts[_position++];
                 if (part.after && part.after != previous)
                     continue;
+                if (part.maker)
+                    return partOf(part.maker(), part.layer);
                 if (!part.tree)
                     return std::unexpected { std::vector { mistake("a late mistake") } };
-                return PromptPart { .session = std::string { part.tree->moduleName() },
-                                    .layer = Layer::Prompt,
-                                    .range = {},
-                                    .tree = std::move(*part.tree),
-                                    .modules = {},
-                                    .notices = {} };
+                return partOf(std::move(*part.tree), part.layer);
             }
             return std::nullopt;
         }
 
       private:
+        [[nodiscard]] static PromptPart partOf(Tree tree, Layer layer)
+        {
+            auto session = std::string { tree.moduleName() };
+            return { .session = std::move(session),
+                     .layer = layer,
+                     .range = {},
+                     .tree = std::move(tree),
+                     .modules = {},
+                     .notices = {} };
+        }
+
         FakeTrees* _all;
         FakeLine const* _line;
         std::vector<Diagnostic> _diagnostics;
@@ -173,13 +199,30 @@ struct Fixture
     Engine engine = Engine::create(around.get()).value();
     FakeTrees trees;
     KeptMessages messages;
-    PromptLines lines { engine, trees, around.system.directory, messages };
+    PromptLines lines { engine, trees, around.system.directory, messages, around.requests };
 
     /// Runs a line that is made of these parts.
     PromptLines::Result run(std::vector<FakePart> parts)
     {
         trees.lines.insert_or_assign("line", FakeLine { .parts = std::move(parts) });
         return lines.runLine("line");
+    }
+
+    /// Runs an input of these lines, whose end or failure follows.
+    int runInput(std::vector<std::string> input, bool isReadable = true)
+    {
+        auto next = input.begin();
+        return lines.runInput(
+            [&]() -> std::expected<std::string, endo::commands::ReadError> {
+                // Nothing that a line has written waits for the next one.
+                CHECK(around.host.isFlushed);
+                if (next != input.end())
+                    return *next++;
+                if (!isReadable)
+                    return std::unexpected { endo::commands::ReadError::Failed };
+                return std::string {};
+            },
+            around.host);
     }
 };
 
@@ -264,6 +307,127 @@ TEST_CASE("PromptLines.what_does_not_run")
     CHECK(around.output.take() == "1\n");
 }
 
+TEST_CASE("PromptLines.without_a_working_directory")
+{
+    /// A directory that is deleted while it is the working directory.
+    class Deleted final: public core::platform::WorkingDirectory
+    {
+      public:
+        [[nodiscard]] std::expected<void, core::platform::PlatformError> changeDirectory(
+            std::filesystem::path const& /*path*/) override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::filesystem::path currentDirectory() const override
+        {
+            throw std::filesystem::filesystem_error {
+                "deleted", std::make_error_code(std::errc::no_such_file_or_directory)
+            };
+        }
+    };
+
+    auto fixture = Fixture {};
+    auto const deleted = Deleted {};
+    auto lines =
+        PromptLines { fixture.engine, fixture.trees, deleted, fixture.messages, fixture.around.requests };
+    fixture.trees.lines.insert_or_assign("line", FakeLine { .parts = { { printing("a", "a") } } });
+    CHECK(lines.runLine("line").exitCode == 0);
+    CHECK(fixture.around.output.take() == "a\n");
+    REQUIRE_FALSE(fixture.trees.folders.empty());
+    CHECK(fixture.trees.folders.front().empty());
+}
+
+TEST_CASE("PromptLines.folders")
+{
+    // Each part is asked for with the working directory that the part before has left.
+    auto fixture = Fixture {};
+    auto const& directory = fixture.around.directory;
+    std::filesystem::create_directory(directory / "inner");
+    REQUIRE(fixture.around.system.directory.changeDirectory(directory.path()));
+    auto const before = fixture.around.system.directory.currentDirectory();
+    auto change =
+        sessionTree({ .name = "cd", .commands = R"((command "cd"))", .statements = R"((match 0 @1:1-1:9
+      (command print 7 @1:1-1:9 (builtinCommand "cd" @1:1-1:9 (string "inner" 2 @1:1-1:9)))
+      (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))" });
+    auto const result = fixture.run({ { std::move(change) }, { printing("a", "a") } });
+    CHECK(result.exitCode == 0);
+    CHECK(fixture.trees.folders == std::vector { before, before / "inner", before / "inner" });
+}
+
+TEST_CASE("PromptLines.input")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    trees.lines = { { "", { .status = InputStatus::Empty, .parts = {} } },
+                    { "if x", { .status = InputStatus::Incomplete, .parts = {} } } };
+    trees.lines["if x\ny"].parts.emplace_back(printing("joined", "joined"));
+    trees.lines["last"].parts.emplace_back(
+        sessionTree({ .name = "last", .statements = runProgram("exit 3") }));
+    trees.lines["leave"].parts.emplace_back(treeFile("prompt-commands-that-fail/exit"));
+
+    CHECK(fixture.runInput({ "\n", "if x\n", "y\r\n", "last" }) == 3);
+    CHECK(around.host.isFlushed);
+    CHECK(around.output.take() == "joined\n");
+    CHECK(messages.take().empty());
+
+    CHECK(fixture.runInput({ "if x\n" }) == 1);
+    CHECK(messages.take() == Texts { "a mistake in 'if x'" });
+    CHECK(fixture.runInput({ "\n" }, false) == 1);
+    CHECK(messages.take() == Texts { "endo: the input cannot be read" });
+    CHECK(fixture.runInput({ "leave\n", "never\n" }) == 1);
+}
+
+TEST_CASE("PromptLines.source")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    auto const& folder = around.directory;
+    REQUIRE(around.system.directory.changeDirectory(folder.path()));
+    // The text of each file is the line that FakeTrees knows.
+    auto const file = [&](std::string const& name) -> FakeLine& {
+        std::ofstream { folder / (name + ".endo") } << name;
+        return trees.lines[name];
+    };
+    file("outer").parts.emplace_back(printing("outer", "outer"));
+    file("outer").parts.emplace_back(runningBuiltin("nested", "source", "inner.endo"));
+    file("outer").parts.emplace_back(printingLastExitCode("after-inner"));
+    file("inner").parts.emplace_back(sessionTree({ .name = "inner", .statements = runProgram("exit 3") }));
+
+    // A file runs right after the part that asks for it, and decides how that has ended.
+    auto const nested = fixture.run({ { runningBuiltin("a", "source", "outer.endo") },
+                                      { runningBuiltin("b", ".", "inner.endo"), PartEnd::Failed },
+                                      { printing("c", "c"), PartEnd::Succeeded } });
+    CHECK(nested.exitCode == 0);
+    CHECK(around.output.take() == "outer\n3\nc\n");
+    file("inner").parts.clear();
+    file("inner").parts.emplace_back(sessionTree({ .name = "inner-2", .statements = runProgram("exit 3") }));
+    CHECK(fixture
+              .run({ { runningBuiltin("d", "source", "inner.endo") },
+                     { printingLastExitCode("e"), PartEnd::Failed } })
+              .exitCode
+          == 0);
+    CHECK(around.output.take() == "3\n");
+    CHECK(messages.take().empty());
+
+    CHECK(fixture.run({ { runningBuiltin("f", "source", "missing.endo") } }).exitCode == 1);
+    CHECK(messages.take().front().starts_with("source: cannot read 'missing.endo': "));
+
+    file("leave").parts.emplace_back(treeFile("prompt-commands-that-fail/exit"));
+    CHECK(fixture.run({ { runningBuiltin("g", "source", "leave.endo") }, { printing("never", "never") } })
+              .shellExit
+          == 1);
+    CHECK(around.output.take().empty());
+
+    // One that runs itself comes to an end.
+    auto count = 0;
+    file("loop").parts.emplace_back(std::function<Tree()> {
+        [&] { return runningBuiltin(std::format("loop-{}", ++count), "source", "loop.endo"); } });
+    CHECK(fixture.run({ { runningBuiltin("h", "source", "loop.endo") } }).exitCode == 1);
+    CHECK(count == 50);
+    CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
+}
+
 TEST_CASE("PromptLines.source_of_a_mistake")
 {
     auto fixture = Fixture {};
@@ -292,4 +456,127 @@ TEST_CASE("PromptLines.source_of_a_mistake")
           == 1);
     CHECK(messages.take()
           == Texts { "in folder/a.endo in 'text'", "in folder/module.endo in ''", "a mistake in 'text'" });
+}
+
+TEST_CASE("PromptLines.failures_while_closing")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    // Those of a config that did not run to its end, and those at the end of the shell.
+    auto config = leavingOpenText("config", BrokenClosing);
+    config.statements += runProgram("exit 2");
+    auto part = FakePart { sessionTree(config) };
+    part.layer = Layer { 1 };
+    CHECK(fixture.run({ part }).exitCode == 2);
+    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:config'" });
+    CHECK(fixture.run({ { leavingOpen("line", BrokenClosing) } }).exitCode == 0);
+    CHECK(messages.take().empty());
+    lines.leaveAll();
+    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:line'" });
+}
+
+TEST_CASE("PromptLines.read_and_run")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    trees.lines["config"].parts.emplace_back(printing("config", "config"));
+    trees.lines["incomplete"].status = InputStatus::Incomplete;
+    auto const read = [&](std::string const& text) {
+        return lines.readFile(
+            text, "/config.endo", endo::frontend::SessionFile::DirectoryConfig, Layer { 1 });
+    };
+    auto const input = read("config");
+    CHECK(around.output.take().empty());
+    CHECK(lines.runRead(*input, { .file = "/config.endo", .text = "config" }).exitCode == 0);
+    CHECK(around.output.take() == "config\n");
+    CHECK(lines.runRead(*read("incomplete"), { .file = "/config.endo", .text = "incomplete" }).exitCode == 1);
+    CHECK(messages.take() == Texts { "a mistake in 'incomplete'" });
+}
+
+TEST_CASE("PromptLines.follower")
+{
+    /// Runs a file after each part, and counts the parts.
+    class Follower final: public PartFollower
+    {
+      public:
+        void follow(PromptLines& lines, PromptLines::Result& result) override
+        {
+            ++count;
+            if (action)
+                action(lines, result);
+        }
+
+        int count = 0;
+        std::function<void(PromptLines&, PromptLines::Result&)> action;
+    };
+
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, unused] = fixture;
+    REQUIRE(around.system.directory.changeDirectory(around.directory.path()));
+    auto follower = Follower {};
+    auto lines = PromptLines { engine, trees, around.system.directory, messages, around.requests, &follower };
+    auto names = 0;
+    auto const run = [&](std::vector<FakePart> parts) {
+        trees.lines.insert_or_assign("line", FakeLine { .parts = std::move(parts) });
+        return lines.runLine("line");
+    };
+    auto const next = [&](std::string_view text) {
+        return FakePart { printing(std::format("part-{}", ++names), text) };
+    };
+    trees.lines["config"].parts.emplace_back(
+        std::function<Tree()> { [&] { return printing(std::format("config-{}", ++names), "config"); } });
+    auto const runConfig = [](PromptLines& all) {
+        return all.runFile(
+            "config", "/config.endo", endo::frontend::SessionFile::DirectoryConfig, Layer { 1 });
+    };
+
+    // Also after a failure. What it runs has no follower, and the line goes on as the part has ended.
+    follower.action = [&](PromptLines& all, PromptLines::Result&) {
+        auto const code = engine.lastExitCode();
+        CHECK(runConfig(all).exitCode == 0);
+        engine.setLastExitCode(code);
+    };
+    CHECK(run({ { sessionTree({ .name = "fails", .statements = runProgram("exit 3") }) },
+                { printingLastExitCode("code"), PartEnd::Failed } })
+              .exitCode
+          == 0);
+    CHECK(follower.count == 2);
+    CHECK(around.output.take() == "config\n3\nconfig\n");
+
+    // After the files of `source`, and after their parts.
+    std::ofstream { around.directory / "file.endo" } << "file";
+    trees.lines["file"].parts.push_back(next("file"));
+    follower.count = 0;
+    CHECK(run({ { runningBuiltin("source", "source", "file.endo") } }).exitCode == 0);
+    CHECK(follower.count == 2);
+    CHECK(around.output.take() == "file\nconfig\nconfig\n");
+
+    // It can end the line or the shell, and does not run once the shell ends.
+    follower.action = [](PromptLines&, PromptLines::Result& result) {
+        result.end = PartEnd::Stopped;
+    };
+    CHECK_FALSE(run({ next("one"), next("never") }).shellExit);
+    follower.action = [](PromptLines&, PromptLines::Result& result) {
+        result.shellExit = 7;
+    };
+    CHECK(run({ next("two"), next("never") }).shellExit == 7);
+    CHECK(around.output.take() == "one\ntwo\n");
+    follower.count = 0;
+    CHECK(run({ { treeFile("prompt-commands-that-fail/exit") } }).shellExit == 1);
+    CHECK(follower.count == 0);
+
+    // A Ctrl-C between the part and what the follower runs is meant for that.
+    auto isPressed = false;
+    around.host.isPressed = [&] {
+        return std::exchange(isPressed, false);
+    };
+    trees.lines["endless"].parts.emplace_back(
+        sessionTree({ .name = "endless", .statements = std::string { EndlessLoop } }));
+    follower.action = [&](PromptLines& all, PromptLines::Result& result) {
+        isPressed = true;
+        result.end =
+            all.runFile("endless", "/e.endo", endo::frontend::SessionFile::DirectoryConfig, Layer { 1 }).end;
+    };
+    CHECK(run({ next("three"), next("never") }).end == PartEnd::Stopped);
+    CHECK(around.output.take() == "three\n");
 }

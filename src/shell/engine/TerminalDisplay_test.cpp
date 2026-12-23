@@ -201,7 +201,7 @@ std::string shownByEngine(Output output, std::string const& tree)
     auto const directory = core::testing::ScopedTempDir { "endo_tree" };
     std::ofstream { directory / "show.tree" } << tree;
     return outputOf(output, "", [&](TTY& tty) {
-        CHECK(engine::runTreeFile(tty, (directory / "show.tree").string(), {}) == 0);
+        CHECK(engine::runFile(tty, (directory / "show.tree").string(), {}) == 0);
     });
 }
 

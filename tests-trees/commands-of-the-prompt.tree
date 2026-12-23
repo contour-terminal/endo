@@ -4,7 +4,8 @@
 ; expect: Ok ()
 ; expect: Ok ()
 ; expect: ~
-; expect: Error { code = 126; message = "history: only the prompt has this command" }
+; expect: request 0
+; expect: Ok ()
 (tree 4 "" session "session:commands"
   (types
     (0 str)

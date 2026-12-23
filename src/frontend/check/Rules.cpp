@@ -11,9 +11,10 @@ namespace endo::frontend
 
 namespace
 {
+    /// Of several errors at one place, the first one stays; so the rule that says more stands first.
     constexpr auto Rules = std::array {
-        &checkUnusedValues,   &checkCapturedVariables, &checkPlaces, &checkYields, &checkClosedValues,
-        &checkRecursiveTypes, &checkExportedFunctions,
+        &checkClosedValues, &checkUnusedValues, &checkLostResults,    &checkCapturedVariables,
+        &checkPlaces,       &checkYields,       &checkRecursiveTypes, &checkExportedFunctions,
     };
 } // namespace
 
@@ -32,9 +33,12 @@ bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type)
     return known != nullptr && !known->closedBy.empty();
 }
 
-void checkRules(TypedFile const& file, Catalogue const& catalogue, Diagnostics& diagnostics)
+void checkRules(TypedFile const& file,
+                Catalogue const& catalogue,
+                ModuleExports const& imported,
+                Diagnostics& diagnostics)
 {
-    auto const input = RuleInput { .file = file, .catalogue = catalogue };
+    auto const input = RuleInput { .file = file, .catalogue = catalogue, .imported = imported };
     auto reports = Reports {};
     for (auto const rule: Rules)
         rule(input, reports);

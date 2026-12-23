@@ -84,6 +84,9 @@ namespace
                                definitions);
         }
 
+        /// @return The marks in the order in which run() has written them.
+        [[nodiscard]] std::span<MarkId const> marks() const noexcept { return _marks; }
+
       private:
         // {{{ layout
 
@@ -379,7 +382,8 @@ namespace
             for (auto const mark: marks)
             {
                 open();
-                write(_nextMark++);
+                write(static_cast<uint32_t>(_marks.size()));
+                _marks.push_back(mark);
                 write(_tree.mark(mark).kind);
                 close();
             }
@@ -535,10 +539,10 @@ namespace
         {
             _locals.clear();
             auto const size = _out.size();
-            auto const mark = _nextMark;
+            auto const marks = _marks.size();
             writeAll();
             _out.resize(size);
-            _nextMark = mark;
+            _marks.resize(marks);
             writeAll();
         }
 
@@ -736,13 +740,21 @@ namespace
         std::unordered_map<LocalId, uint32_t> _locals; ///< The new numbers in this function or `main`.
         std::unordered_map<TypeId, uint32_t> _typeNumbers;
         std::vector<TypeId> _typesInOrder;
-        uint32_t _nextMark = 0;
+        std::vector<MarkId> _marks; ///< Those that were written; the position of each is its new number.
     };
 } // namespace
 
 std::string toText(Tree const& tree)
 {
     return Writer { tree }.run();
+}
+
+void numberMarks(Tree& tree)
+{
+    // The text itself is of no use here, but so there is only one place that knows the order.
+    auto writer = Writer { tree };
+    std::ignore = writer.run();
+    tree.reorderMarks(writer.marks());
 }
 
 } // namespace endo::typedtree

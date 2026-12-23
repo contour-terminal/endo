@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unwrapping Some with a string value should print the string, not a raw pointer
+# expect: hello
+# mode: check
+
+uses console
+
+let x = (Some "hello")?
+
+print x

@@ -278,8 +278,12 @@ The runtime session implements against this. It changes only by agreement.
 namespace endo::frontend
 {
 
-/// Where definitions belong. The front end gives out all values but Prompt.
-enum class Layer : uint32_t { Prompt = 0 };
+/// Where definitions belong. The front end gives out all values but Prompt and Limit.
+enum class Layer : uint32_t
+{
+    Prompt = 0,         ///< What is typed, `init.endo` and sourced files.
+    Limit = UINT32_MAX, ///< No layer has it; it says how many there can be.
+};
 
 /// The files that run in the prompt's session.
 enum class SessionFile : uint8_t { Init, DirectoryConfig, Completer, Sourced };
@@ -535,13 +539,13 @@ while (true)
 
 ### Task 1: The interface, and the agreement on it
 
-**Files:** Create `src/frontend/prompt/PromptTypes.hpp`, `src/frontend/prompt/{Prompt,PromptScope,PromptView}.{hpp,cpp}`, `src/frontend/syntax/WordScope.hpp` (its content stands in Task 2), `src/frontend/prompt/Prompt_test.cpp`, `docs/internals/prompt.md`. Modify `mkdocs.yml`, `src/frontend/CMakeLists.txt`.
+**Files:** Create `src/frontend/prompt/PromptTypes.hpp`, `src/frontend/prompt/{Prompt,PromptScope,PromptView}.{hpp,cpp}`, `src/frontend/prompt/PromptViewContents.hpp`, `src/frontend/syntax/WordScope.hpp` (its content stands in Task 2), `src/frontend/prompt/Prompt_test.cpp`, `docs/internals/prompt.md`. Modify `mkdocs.yml`, `src/frontend/CMakeLists.txt`.
 
 **Interfaces:** Produces the headers above, exactly as written there, with bodies that know nothing yet: `readLine("")` is `Empty`, any other input is `Faulty` with the diagnostic `not supported yet`.
 
 - [ ] **Step 1: Write the failing test** `[prompt][interface]`: `readLine("", "/")`, `"  "` and `"# a"` give `Empty`; `next(PartEnd::Succeeded, "/")` on them gives an empty optional; `neededFiles()` and `leftOut()` are empty; `configFiles` and `definedNames` of a file that does not exist give an error; `finished` and `closeLayer` release nothing; `openLayer()` twice gives two values, neither `Layer::Prompt`; `sourceOf("session:1")` is empty.
 - [ ] **Step 2: Run `[interface]`.** Expected: does not compile.
-- [ ] **Step 3: Implement the headers and stubs.** The headers come first, in a commit of their own. `PromptInput` and `PromptFrontEnd` keep their contents behind a `std::unique_ptr` to a private struct, so that later tasks do not change the headers. Write `docs/internals/prompt.md`: the section "Interface between the front end and the shell" and the decisions D1 to D9, as a document of its own.
+- [ ] **Step 3: Implement the headers and stubs.** The headers come first, in a commit of their own. `PromptInput`, `PromptView` and `PromptFrontEnd` keep their contents behind a `std::unique_ptr` to a private struct, so that later tasks do not change the headers. Write `docs/internals/prompt.md`: the section "Interface between the front end and the shell" and the decisions D1 to D9, as a document of its own. For the signatures it refers to the headers, so that there is no copy that can become wrong.
 - [ ] **Step 4: Run `[interface]`.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(frontend): the interface of the prompt's front end`. Push at once: the runtime session builds against these headers.
 
@@ -1117,6 +1121,7 @@ The names in the table are no functions of the catalogue: `findFunction("Prompt.
 | `prompt_color_background` | `Prompt.colorBackground` | `str` | Plain |
 | `prompt_color_X` for `path git_clean git_dirty git_staged indicator indicator_error exit_code duration hostname username separator badge badge_text clock` | `Prompt.colorPath`, `Prompt.colorGitClean`, … | `unit -> str` | Function |
 
+<!-- endo-no-check -->
 ```endo
 type Prompt.Preset = MinimalArrow | LambdaClean | OpencodeBar | Powerline | Transient | Dashboard | BoxedModule | GradientGlow | ContextAdaptive | EndoSignature
 type Prompt.Layout = SingleLine | TwoLine | Boxed | Powerline
@@ -1126,6 +1131,7 @@ type Prompt.Transient = Off | Minimal | Arrow
 
 The order of the cases is part of the agreement, since the engine hands over their numbers. A new case comes last.
 
+<!-- endo-no-check -->
 ```endo
 val Shell.bind : str -> str -> result<unit, Error> uses state
 val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read

@@ -462,7 +462,8 @@ TEST_CASE("Session.a_trap_while_a_module_is_linked_is_an_ending")
               (global (ref $string) (array.new_default $string (i32.const 4000000))))");
     typed.name = "session:1";
     typed.session.emplace();
-    CHECK(text(session.run(std::move(typed))) == "abandoned: out of memory");
+    auto const ended = session.run(std::move(typed));
+    CHECK(text(ended) == "abandoned: out of memory");
     CHECK(!session.definitions().has_value());
     CHECK(!session.isLoaded("session:1"));
     CHECK(text(session.run(compiled(R"((func (export "main"))

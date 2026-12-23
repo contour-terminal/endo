@@ -31,11 +31,18 @@ struct ArmPattern
     ArmGuard guard {};                        ///< Whether there is a `when`.
 };
 
+/// A pattern for values that no arm takes.
+struct MissingPattern
+{
+    std::string text; ///< What is missing; `_` if it can be described no better.
+    /// The pattern for a new arm. A case whose name means one of another type here is `_`.
+    std::string arm;
+};
+
 /// What is wrong with the arms of a `match`.
 struct Coverage
 {
-    /// A pattern for values that no arm takes; `_` if it can be described no better, none if all are taken.
-    std::optional<std::string> missing;
+    std::optional<MissingPattern> missing; ///< None if all values are taken.
     /// The patterns of arms, and the alternatives in the others, that no value gets to, in the order of
     /// their places.
     std::vector<syntax::Pattern const*> unreachable;

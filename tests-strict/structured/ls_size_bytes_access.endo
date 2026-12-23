@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Access bytes field on ls file size
+# expect: [4096; 42; 256]
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> map (_.size.bytes))

@@ -2,8 +2,11 @@
 #include <shell/engine/PromptLines.hpp>
 
 #include <cstdlib>
+#include <format>
+#include <tuple>
 #include <utility>
 
+#include <commands/SystemText.hpp>
 #include <frontend/prompt/Prompt.hpp>
 
 namespace endo::engine
@@ -25,6 +28,16 @@ namespace
         [[nodiscard]] std::span<frontend::Diagnostic const> diagnostics() const override
         {
             return _input.diagnostics();
+        }
+
+        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override
+        {
+            return _input.leftOut();
+        }
+
+        [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override
+        {
+            return _input.neededFiles();
         }
 
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
@@ -94,25 +107,37 @@ std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd)
     return std::make_unique<FrontEndTrees>(frontEnd);
 }
 
-PromptLines::Result PromptLines::runLine(std::string source)
+PromptLines::Result PromptLines::runLine(std::string const& source)
 {
     auto const input = _trees->readLine(source, folder());
-    return run(*input, { .file = {}, .text = std::move(source) }, Ending::CanFollow);
+    return run(*input, { .file = {}, .text = source }, Ending::CanFollow);
 }
 
-PromptLines::Result PromptLines::runFile(std::string source,
+PromptLines::Result PromptLines::runFile(std::string const& source,
                                          std::filesystem::path const& path,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
 {
-    auto const input = _trees->readFile(source, path, kind, layer);
-    return run(*input, { .file = path.generic_string(), .text = std::move(source) }, Ending::IsMissing);
+    return runRead(*readFile(source, path, kind, layer), { .file = path.generic_string(), .text = source });
 }
 
-void PromptLines::refuseIncomplete(std::string source)
+std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
+                                                  std::filesystem::path const& path,
+                                                  frontend::SessionFile kind,
+                                                  frontend::Layer layer)
+{
+    return _trees->readFile(source, path, kind, layer);
+}
+
+PromptLines::Result PromptLines::runRead(InputTrees& input, frontend::PromptSource const& source)
+{
+    return run(input, source, Ending::IsMissing);
+}
+
+void PromptLines::refuseIncomplete(std::string const& source)
 {
     auto const input = _trees->readLine(source, folder());
-    show(input->diagnostics(), { .file = {}, .text = std::move(source) });
+    show(input->diagnostics(), { .file = {}, .text = source });
     _engine->setLastExitCode(EXIT_FAILURE);
 }
 
@@ -131,7 +156,8 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
     }
 
     // One from before was not meant for this line. One between two parts is meant for the second.
-    _engine->forgetInterrupt();
+    if (_depth == 0 && !_isFollowing)
+        _engine->forgetInterrupt();
     auto result = Result { .status = status };
     while (true)
     {
@@ -150,12 +176,53 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         auto const& [session, layer, range, tree, modules, notices] = **part;
         show(notices, source);
         auto const outcome = _engine->run(tree, modules, layer);
-        show(outcome);
+        show(outcome.message, outcome.place);
+        show(outcome.closing);
         result.exitCode = outcome.exitCode;
         result.end = partEndOf(outcome.kind);
         if (outcome.kind == Outcome::Kind::Exited)
             result.shellExit = outcome.exitCode;
         _engine->release(_trees->finished(session, outcome.counted, result.end));
+        runRequested(result);
+        follow(result);
+    }
+}
+
+void PromptLines::follow(Result& result)
+{
+    if (_follower == nullptr || _isFollowing || result.shellExit)
+        return;
+    _isFollowing = true;
+    _follower->follow(*this, result);
+    _isFollowing = false;
+    if (result.shellExit)
+        result.end = PartEnd::Stopped;
+}
+
+void PromptLines::runRequested(Result& result)
+{
+    // Taken before any runs, as they can ask for more.
+    auto const files = _requests->take();
+    if (result.end != PartEnd::Succeeded)
+        return;
+    for (auto const& [path, text]: files)
+    {
+        if (_depth == DeepestSource)
+        {
+            _messages->show(std::format("source: more than {} files run each other", DeepestSource));
+            _engine->setLastExitCode(EXIT_FAILURE);
+            result.exitCode = EXIT_FAILURE;
+            result.end = PartEnd::Failed;
+            return;
+        }
+        ++_depth;
+        auto const ended = runFile(text, path, frontend::SessionFile::Sourced, frontend::Layer::Prompt);
+        --_depth;
+        result.exitCode = ended.exitCode;
+        result.end = ended.end;
+        result.shellExit = ended.shellExit;
+        if (result.end == PartEnd::Stopped)
+            return;
     }
 }
 
@@ -170,28 +237,84 @@ void PromptLines::show(std::span<frontend::Diagnostic const> diagnostics,
     }
 }
 
-void PromptLines::show(Outcome const& outcome)
+void PromptLines::show(std::string const& message, std::optional<FailurePlace> const& place)
 {
-    if (outcome.message.empty())
+    if (message.empty())
         return;
-    if (!outcome.place)
+    if (!place)
     {
-        _messages->show(outcome.message);
+        _messages->show(message);
         return;
     }
-    auto const& place = *outcome.place;
-    auto const source = _trees->sourceOf(place.session);
+    auto const source = _trees->sourceOf(place->session);
     _messages->show({ .severity = frontend::Severity::Error,
-                      .message = outcome.message,
-                      .file = place.file,
-                      .range = place.range,
+                      .message = message,
+                      .file = place->file,
+                      .range = place->range,
                       .hint = {} },
                     source ? source->text : std::string {});
 }
 
+void PromptLines::show(std::span<ClosingFailure const> failures)
+{
+    for (auto const& [message, place]: failures)
+        show(message, place);
+}
+
+void PromptLines::leaveAll()
+{
+    show(_engine->leaveAll());
+}
+
+int PromptLines::runInput(LineReader const& readLine, runtime::Host& host)
+{
+    auto exitCode = EXIT_SUCCESS;
+    auto shellExit = std::optional<int> {};
+    // The lines that belong together, without the last line break.
+    auto text = std::string {};
+    auto isIncomplete = false;
+    while (!shellExit)
+    {
+        auto const line = readLine();
+        if (!line)
+        {
+            _messages->show("endo: the input cannot be read");
+            shellExit = EXIT_FAILURE;
+            break;
+        }
+        if (line->empty())
+            break;
+        if (isIncomplete)
+            text += '\n';
+        text += *line;
+        for (auto const end: { '\n', '\r' })
+            if (text.ends_with(end))
+                text.pop_back();
+
+        auto const result = runLine(text);
+        // Also for what follows outside of the shell, such as somebody who reads along.
+        std::ignore = host.flush();
+        isIncomplete = result.status == InputStatus::Incomplete;
+        if (isIncomplete)
+            continue;
+        text.clear();
+        if (result.status != InputStatus::Empty)
+            exitCode = result.exitCode;
+        shellExit = result.shellExit;
+    }
+    if (isIncomplete && !shellExit)
+    {
+        refuseIncomplete(text);
+        exitCode = EXIT_FAILURE;
+    }
+    leaveAll();
+    std::ignore = host.flush();
+    return shellExit.value_or(exitCode);
+}
+
 std::filesystem::path PromptLines::folder() const
 {
-    return _directory->currentDirectory();
+    return commands::currentDirectory(*_directory).value_or(std::filesystem::path {});
 }
 
 } // namespace endo::engine

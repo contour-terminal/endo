@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Env match none
+# expect: fallback
+# mode: check
+
+uses console, env
+
+let r =
+    match env "MISSING" with
+    | Some v -> "found"
+    | None -> "fallback"
+
+print r

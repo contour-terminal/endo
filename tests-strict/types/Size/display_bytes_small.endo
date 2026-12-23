@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Size display for sub-KB values shows bytes
+# expect: 500 B
+# mode: check
+
+uses console
+
+print (Size.fromBytes 500)

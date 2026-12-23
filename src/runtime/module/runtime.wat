@@ -17,8 +17,8 @@
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
 ;;   An `exitWith` leaves `main`:  `leaving_main` with its value, or `leaving_main_from` for an `Error` with
 ;;                                 the built-in record; then for each cleanup the same as if the body
-;;                                 had ended normally, and last `leave_main`, or `leave_session` in a
-;;                                 session, whose shell goes on.
+;;                                 had ended normally, and last `leave_main`, or `leave_loaded` in a
+;;                                 module or session, whose shell goes on.
 ;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
 ;;                                 exception is thrown on.
@@ -191,11 +191,19 @@
   ;; Asks the host whether Ctrl-C was pressed. Parameter: InterruptPhase; result: InterruptAnswer.
   (import "host" "poll" (func $poll (param $phase i32) (result i32)))
 
-  ;; Writes text, an array of i8, to a Stream.
   ;; Shows a value of the prompt, given as text.
   (import "host" "prompt_show_text" (func $show_text (param $text (ref array))))
   ;; A float as a cell of a table has it: with one digit behind the point.
   (import "host" "prompt_format_cell" (func $format_cell (param f64) (result (ref array))))
+  ;; Whether somebody shows tables: 1 or 0.
+  (import "host" "prompt_shows_tables" (func $shows_tables (result i32)))
+  ;; Shows a table by the numbers of the module and of the table there. $files is null, or the list if it is one
+  ;; of files. Result: InterruptAnswer.
+  (import "host" "prompt_show_table"
+    (func $host_show_table
+      (param $module i32) (param $table i32) (param $cells (ref array)) (param $files (ref null struct))
+      (param $phase i32) (result i32)))
+  ;; Writes text, an array of i8, to a Stream.
   (import "host" "write" (func $write (param $stream i32) (param $text (ref array))))
   ;; Prints, to standard error, the check of a module and mark that failed during cleanup.
   (import "host" "report_failure" (func $report_failure (param $module i32) (param $mark i32)))
@@ -384,8 +392,8 @@
     (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
   (func (export "leave_main") (throw $exit (global.get $last_code)))
-  ;; The same for a session.
-  (func (export "leave_session") (throw $failed (global.get $last_code)))
+  ;; The same for a module or a session: whoever has loaded it decides what follows.
+  (func (export "leave_loaded") (throw $failed (global.get $last_code)))
   ;; For the host, after each `enter` that returned: the text, with a line feed at its end, or null.
   (func (export "take_last_words") (result (ref null $string))
     (global.get $last_words)
@@ -1429,7 +1437,7 @@
   ;; ---- Values shown by the prompt
 
   ;; Shows any value as text: as println, but a string in quotes.
-  (func (export "show") (param $value eqref)
+  (func $show (export "show") (param $value eqref)
     (call $show_text
       (if (result (ref $string)) (ref.test (ref $string) (local.get $value))
         (then (call $quoted (ref.cast (ref $string) (local.get $value))))
@@ -1445,7 +1453,7 @@
           (f64.promote_f32 (struct.get $box_f32 0 (ref.cast (ref $box_f32) (local.get $value)))))))))
     (call $to_text (local.get $value)))
   ;; The cells of a table, row by row: the first $columns fields of each object in $list.
-  (func (export "table_cells") (param $list (ref null $cell)) (param $columns i32) (result (ref $arguments))
+  (func $table_cells (param $list (ref null $cell)) (param $columns i32) (result (ref $arguments))
     (local $cells (ref $arguments)) (local $cell (ref null $cell)) (local $next i32)
     (local $fields (ref $values)) (local $column i32)
     (local.set $cell (local.get $list))
@@ -1475,6 +1483,23 @@
         (local.set $cell (struct.get $cell $tail (local.get $cell)))
         (br $row)))
     (local.get $cells))
+
+  ;; Shows a list of objects as a table, or as text if nobody shows tables.
+  (func (export "show_table")
+    (param $list (ref null $cell)) (param $module i32) (param $table i32) (param $columns i32) (param $has_files i32)
+    (local $phase i32)
+    (if (i32.eqz (call $shows_tables))
+      (then
+        (call $show (local.get $list))
+        (return)))
+    (local.set $phase (call $phase))
+    (call $obey
+      (call $host_show_table
+        (local.get $module) (local.get $table)
+        (call $table_cells (local.get $list) (local.get $columns))
+        (select (result (ref null $cell)) (local.get $list) (ref.null $cell) (local.get $has_files))
+        (local.get $phase))
+      (local.get $phase)))
 
   ;; The built-in println: writes any value as text, and a line end, to standard output, in one go.
   (func (export "println") (param $value eqref)
@@ -2331,7 +2356,7 @@
   ;;   2 Exit        exit code       0
   ;;   3 Cancelled   0               0
   ;;   4 Foreign     0               0             an exception this module does not define
-  ;;   5 Failed      exit code       0             see `leave_session` and `take_last_words`
+  ;;   5 Failed      exit code       0             see `leave_loaded` and `take_last_words`
   ;;
   ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
   ;;
