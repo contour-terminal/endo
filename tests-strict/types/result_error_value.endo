@@ -6,3 +6,5 @@
 let code = 404
 
 let x: result<str, i64> = Error code
+
+ignore x

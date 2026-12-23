@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <frontend/check/Checker.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -38,7 +39,7 @@ class Workspace
     explicit Workspace(std::vector<FileEntry> const& entries)
     {
         for (auto const& entry: entries)
-            write(entry.path, entry.content);
+            write(entry.path.generic_string(), entry.content);
     }
 
     void write(std::string const& path, std::string const& content)
@@ -51,12 +52,17 @@ class Workspace
         return _checker.check(_files.readFile(path).value(), path);
     }
 
+    [[nodiscard]] ExaminedFile examine(std::string const& path)
+    {
+        return _checker.examine(_files.readFile(path).value(), path);
+    }
+
     [[nodiscard]] Checker const& checker() const noexcept { return _checker; }
 
   private:
     InMemoryFileSystem _files;
     FileModuleSource _source { _files, { "/lib" } };
-    Checker _checker { Catalogue::builtIn(), _source };
+    Checker _checker { builtInLibrary().catalogue, _source };
 };
 
 /// @return Each result on a line: the file, whether it has a tree, and its messages with their lines.
@@ -327,7 +333,7 @@ TEST_CASE("Checker: circular imports")
 TEST_CASE("Checker: a module that cannot be read")
 {
     auto source = BrokenSource {};
-    auto checker = Checker { Catalogue::builtIn(), source };
+    auto checker = Checker { builtInLibrary().catalogue, source };
     auto const text = std::string { "import Lib\nlet x: Lib.T = Lib.make 1\nprintln (Lib.f x)\n" };
     CHECK(summaryOf(checker.check(text, "a.endo")) == "a.endo\n  1: cannot read 'Lib'\n");
     // At the prompt there is no file.
@@ -453,6 +459,103 @@ TEST_CASE("Checker: resources that the program closes itself")
     CHECK(result.manualResources.front().column == 5);
 }
 
+TEST_CASE("Checker: a file is examined without lowering")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Lib\nimport Mid\nlet x = Lib.good\nlet y: i64 = \"a\"\n" },
+        { .path = "/Mid.endo", .content = "import Lib\nlet n = Lib.good\n" },
+        { .path = "/Lib.endo", .content = "let good = 1\nlet wrong: i64 = \"a\"\n" },
+    } };
+    auto const linesOf = [](std::vector<Diagnostic> const& diagnostics) {
+        return diagnostics | std::views::transform([](Diagnostic const& each) { return each.range.line; })
+               | std::ranges::to<std::vector>();
+    };
+    auto const typeOfX = [](ExaminedFile const& file) {
+        auto const type = file.typed.exports.find("x");
+        return type == file.typed.exports.end() ? std::string {} : toString(type->second);
+    };
+    auto const checkModules = [&](ExaminedFile const& file) {
+        REQUIRE(file.modules.modules.size() == 2);
+        CHECK(file.imported.size() == 2);
+        CHECK(file.faultyModules == std::vector<std::string> { "/Lib.endo" });
+        auto const& lib = file.modules.modules.front();
+        CHECK(lib.path == "/Lib.endo");
+        CHECK(lib.source.starts_with("let good"));
+        CHECK(lib.file.statements.size() == 2);
+        auto const found = lib.diagnostics.all() | std::ranges::to<std::vector>();
+        CHECK(linesOf(found) == std::vector<uint32_t> { 2 });
+        CHECK(file.modules.modules.back().file.statements.size() == 2);
+        CHECK(file.modules.modules.back().diagnostics.all().empty());
+    };
+
+    auto const first = workspace.examine("/a.endo");
+    CHECK(linesOf(first.diagnostics) == std::vector<uint32_t> { 4 });
+    CHECK(first.name == "/a.endo");
+    CHECK(first.typed.resolved.file.statements.size() == 4);
+    CHECK(typeOfX(first) == "i64");
+    checkModules(first);
+    CHECK(workspace.checker().checkedModules() == 2);
+
+    // Only the file has changed, and only that is checked.
+    workspace.write("/a.endo", "import Lib\nimport Mid\nlet x = \"b\"\nlet z = (\n");
+    auto const second = workspace.examine("/a.endo");
+    CHECK(linesOf(second.diagnostics).size() == 1);
+    CHECK(typeOfX(second) == "str");
+    checkModules(second);
+    CHECK(workspace.checker().checkedModules() == 2);
+    CHECK(first.imported == second.imported);
+
+    // One module has changed, and what imports it is checked again too.
+    workspace.write("/Lib.endo", "let good = 2\n");
+    CHECK(workspace.examine("/a.endo").faultyModules.empty());
+    CHECK(workspace.checker().checkedModules() == 4);
+}
+
+TEST_CASE("Checker: to examine a file changes nothing for the results")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Lib\nimport Bad\nprintln Lib.n\n" },
+        { .path = "/b.endo", .content = "import Lib\nprintln Lib.n\n" },
+        { .path = "/Lib.endo", .content = "let n = 1\n" },
+        { .path = "/Bad.endo", .content = "let n: i64 = \"a\"\n" },
+    } };
+    CHECK(workspace.examine("/a.endo").faultyModules.size() == 1);
+    CHECK(summaryOf(workspace.check("/b.endo")) == "/b.endo tree\n/Lib.endo tree\n");
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo\n/Bad.endo\n  1: expected i64, got str\n");
+    // Each was examined, and checked once more for its tree; nothing after that.
+    CHECK(workspace.checker().checkedModules() == 4);
+    CHECK(workspace.examine("/a.endo").faultyModules.size() == 1);
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo again\n");
+    CHECK(workspace.checker().checkedModules() == 4);
+}
+
+TEST_CASE("Checker: only the latest text of a file is kept")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Top\nimport Other\nprintln (Top.n + Other.n)\n" },
+        { .path = "/Top.endo", .content = "import Mid\nlet n = Mid.n\n" },
+        { .path = "/Mid.endo", .content = "import Lib\nlet n = Lib.n\n" },
+        { .path = "/Lib.endo", .content = "let n = 0\n" },
+        { .path = "/Other.endo", .content = "let n = 1\n" },
+    } };
+    CHECK(summaryOf(workspace.check("/a.endo"))
+          == "/a.endo tree\n/Lib.endo tree\n/Mid.endo tree\n/Top.endo tree\n/Other.endo tree\n");
+    for (auto const round: std::views::iota(1, 6))
+    {
+        CAPTURE(round);
+        workspace.write("/Lib.endo", std::format("let n = {}\n", round));
+        CHECK(workspace.examine("/a.endo").diagnostics.empty());
+        // Those that import it, directly or not, are replaced with it. The fourth module is checked once.
+        CHECK(workspace.checker().keptModules() == 4);
+        CHECK(workspace.checker().checkedModules() == 4 + (3 * static_cast<std::size_t>(round)));
+    }
+    // The same for what was reported: a text that comes back is new again, with its tree.
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree again\n/Lib.endo tree\n");
+    workspace.write("/Lib.endo", "let n = 0\n");
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree again\n/Lib.endo tree\n");
+    CHECK(workspace.checker().keptModules() == 4);
+}
+
 TEST_CASE("Checker: every program of the corpus")
 {
     auto const programs = syntax::testing::corpus(ENDO_STRICT_TESTS_DIR);
@@ -460,7 +563,7 @@ TEST_CASE("Checker: every program of the corpus")
     for (auto const& program: programs)
         REQUIRE(files.writeFile("/" + program.name, program.source).has_value());
     auto source = FileModuleSource { files, {} };
-    auto checker = Checker { Catalogue::builtIn(), source };
+    auto checker = Checker { builtInLibrary().catalogue, source };
     auto trees = std::size_t { 0 };
     auto total = Counter {};
     for (auto const& program: programs)
@@ -472,6 +575,17 @@ TEST_CASE("Checker: every program of the corpus")
         auto const hasMistake =
             program.source.contains("# expect-error:") || program.source.contains("# expect-parse-error:");
         CHECK(result.isCorrect() != hasMistake);
+
+        // The mistake is in the program itself, and nothing else is reported.
+        auto const found = testing::messages(result.diagnostics);
+        CAPTURE(found);
+        for (auto const* const directive: { "# expect-error:", "# expect-parse-error:" })
+            for (auto const& message: syntax::testing::valuesOf(program, directive))
+                CHECK(found.contains(message));
+        if (!hasMistake)
+            CHECK(found.empty());
+        CHECK(std::ranges::all_of(results | std::views::drop(1),
+                                  [](CheckResult const& module) { return module.diagnostics.empty(); }));
 
         // What is listed is all that is in the syntax tree.
         auto diagnostics = Diagnostics { program.name };
@@ -500,6 +614,13 @@ TEST_CASE("Checker: every program of the corpus")
         {
             CHECK(testing::mistakesOf(*result.tree).empty());
             ++trees;
+            // Who stores proofs by the numbers of the marks can take them from the tree or from its text.
+            auto const read = typedtree::fromText(typedtree::toText(*result.tree));
+            REQUIRE(read);
+            CHECK(std::ranges::equal(
+                result.tree->marks(), read->marks(), [](auto const& left, auto const& right) {
+                    return left.kind == right.kind && left.range == right.range;
+                }));
         }
         auto const isReason = [](NotChecked const& entry) {
             return entry.what.starts_with(NotLoweredPrefix);

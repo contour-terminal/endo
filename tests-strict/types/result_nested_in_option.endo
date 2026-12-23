@@ -3,4 +3,6 @@
 # description: Option containing Result
 # mode: check
 
-let x = Some (Ok 42)
+let x: option<result<i64, str>> = Some (Ok 42)
+
+ignore x

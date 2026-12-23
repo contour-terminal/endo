@@ -31,15 +31,6 @@ namespace
                   });
     }
 
-    /// @return Whether a word is a path of Windows from its root, in which a backslash can only be a
-    ///         separator.
-    [[nodiscard]] constexpr bool isWindowsPath(std::string_view text) noexcept
-    {
-        if (text.starts_with(R"(\\)"))
-            return text.size() > 2 && (isLetter(text[2]) || isDigit(text[2]));
-        return text.size() > 2 && isLetter(text.front()) && text.substr(1).starts_with(R"(:\)");
-    }
-
     /// Whether a shell finds the same pairs of brackets in a word.
     enum class BracketReading : uint8_t
     {
@@ -289,6 +280,13 @@ namespace
         std::size_t _position = 0; ///< What has been looked at.
     };
 } // namespace
+
+bool isWindowsPath(std::string_view text) noexcept
+{
+    if (text.starts_with(R"(\\)"))
+        return text.size() > 2 && (isLetter(text[2]) || isDigit(text[2]));
+    return text.size() > 2 && isLetter(text.front()) && text.substr(1).starts_with(R"(:\)");
+}
 
 bool isVariableName(std::string_view text) noexcept
 {

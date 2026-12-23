@@ -1,5 +1,0 @@
-lazy_basic.endo  not supported yet: 'lazy'
-lazy_captures.endo  not supported yet: 'lazy'
-lazy_computation.endo  not supported yet: 'lazy'
-lazy_memoization.endo  not supported yet: 'lazy'
-lazy_pipeline_force.endo  not supported yet: 'lazy'

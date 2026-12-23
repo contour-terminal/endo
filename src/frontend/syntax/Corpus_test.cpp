@@ -84,6 +84,12 @@ TEST_CASE("Corpus: every strict program parses, unless it expects an error of th
     }
 }
 
+TEST_CASE("Corpus: most programs are looked at", "[frontend][corpus]")
+{
+    // Those that only endo-test can put together are left out, which must not become the rule.
+    CHECK(corpus().size() > 1500);
+}
+
 TEST_CASE("Corpus: every program in the folder for errors states one", "[frontend][corpus]")
 {
     auto const statesNoError = [](Program const& program) {

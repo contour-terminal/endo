@@ -5,14 +5,14 @@ A first set of programs in the strict language, most of them converted from `tes
 [design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The language".
 How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
 
-`endo-test --dir tests-strict` runs them on Isoline, and the test `endo-test-strict` does so in CI. A program that uses
-what cannot be compiled yet is skipped, and counted by reason at the end; see
-[the runtime](../docs/internals/runtime.md), section "Tests".
+`endo-test --dir tests-strict` runs them on Isoline, and CTest does so in CI. A program that uses what cannot be compiled
+yet is skipped, and counted by reason at the end; see [the runtime](../docs/internals/runtime.md), section "Tests".
 
-The tests `syntax/Corpus_test.cpp`, `check/Resolver_test.cpp` and `check/Inference_test.cpp` in `src/frontend/` read these
-files too: each must parse, its names must refer to something, and its types must fit, unless it states an error. A new
-program with a mistake in a name also goes into the list in `Resolver_test.cpp`, and one with a mistake in a type into that
-in `Inference_test.cpp`. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
+The tests `syntax/Corpus_test.cpp`, `check/Resolver_test.cpp` and `check/Program_test.cpp` in `src/frontend/` read these
+files too, but not those that only endo-test can put together (see `syntax/TestCorpus.hpp`): each must parse, its names
+must refer to something, and its types must fit, also those of the modules that it imports, unless it states an error. A
+new program with a mistake in a name also goes into the list in `Resolver_test.cpp`. Today's `endo` cannot read these
+files, so `endo format` skips the folder in CI.
 
 ## Adding a file
 

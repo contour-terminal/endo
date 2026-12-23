@@ -56,12 +56,18 @@ namespace
 
     constexpr auto MatchInstead = std::string_view { "put the command in parentheses and use 'match'" };
 
-    /// @return The text of a word without anything special in it; nothing for other arguments.
+    /// @return The text of a word without anything special in it, also in quotes; nothing for other
+    /// arguments.
     [[nodiscard]] std::optional<std::string_view> plainWord(syntax::CommandArgument const& argument)
     {
-        if (argument.parts.size() != 1 || argument.parts.front().kind != syntax::WordPartKind::Text)
+        if (argument.parts.size() != 1)
             return std::nullopt;
-        return argument.parts.front().text;
+        auto const& part = argument.parts.front();
+        if (part.kind == syntax::WordPartKind::Text)
+            return part.text;
+        // Only a quoted part has a literal, without its quotes.
+        auto const* const quoted = part.value ? std::get_if<syntax::StringLit>(&part.value->node) : nullptr;
+        return quoted == nullptr ? std::nullopt : std::optional<std::string_view> { quoted->value };
     }
 
     /// @return The first argument of `read` that is the name of a variable, or null if there is none.
@@ -306,11 +312,12 @@ void Inferrer::giveResult(syntax::Expr const& expr, TermId expected, TermId prin
     auto message = std::format(
         "a command that ends a function gives {}, but {} is needed", write(printed), write(expected));
     auto const isCaptureNeeded = _aliases.fit(expected, captured).has_value();
-    _errors.report(expr.range,
-                   std::move(message),
-                   isCaptureNeeded
-                       ? std::string { "put the command in parentheses to get what it prints" }
-                       : std::format("let the function give {}, or {}", write(printed), MatchInstead));
+    auto hint = std::string { MatchInstead };
+    if (isCaptureNeeded)
+        hint = "put the command in parentheses to get what it prints";
+    else if (canGiveResult())
+        hint = std::format("let the function give {}, or {}", write(printed), MatchInstead);
+    _errors.report(expr.range, std::move(message), std::move(hint));
     giveUp(expr, expected);
 }
 
@@ -325,10 +332,8 @@ void Inferrer::leaveOnFailure(syntax::Expr const& expr, TermId expected, TermId 
         giveUp(expr, expected);
         return;
     }
-    auto const hint = exit.kind == ExitKind::Try
-                          ? std::string { MatchInstead }
-                          : std::format("let the function give a result, or {}", MatchInstead);
-    if (leaveWith(expr, printed, exit, { .what = "a failing command", .hint = hint }))
+    if (leaveWith(
+            expr, printed, exit, { .what = "a failing command", .hint = MatchInstead, .result = "a result" }))
         give(expr, expected, primitive(Primitive::Unit));
     else
         giveUp(expr, expected);

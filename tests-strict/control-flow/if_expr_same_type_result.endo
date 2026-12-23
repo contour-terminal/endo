@@ -6,3 +6,5 @@
 let x =
     if true then Ok 1
     else Error "fail"
+
+ignore x

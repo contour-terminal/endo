@@ -6,3 +6,5 @@
 let a = 10
 
 let r: result<i64, str> = Ok (a * 2)
+
+ignore r

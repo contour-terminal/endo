@@ -6,3 +6,5 @@
 let unwrap (res: result<i64, str>) = Ok (res?)
 
 let r = unwrap (Ok 100)
+
+ignore r

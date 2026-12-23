@@ -8,7 +8,6 @@
 # expect: true
 # expect:
 # mode: check
-# skip: the front end does not know the escape \u{...} yet; being fixed
 
 uses console
 

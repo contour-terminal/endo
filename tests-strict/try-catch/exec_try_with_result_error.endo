@@ -6,3 +6,5 @@
 let unwrap (res: result<i64, i64>) = Ok (res?)
 
 let r = unwrap (Error 404)
+
+ignore r

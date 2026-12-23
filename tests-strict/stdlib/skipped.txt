@@ -1,2 +1,0 @@
-seq_take_list.endo  not supported yet: 'seq'
-text_case_and_trim.endo  the front end does not know the escape \u{...} yet; being fixed

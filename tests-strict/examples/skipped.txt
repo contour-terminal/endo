@@ -1,7 +1,5 @@
 calculator.endo  not supported yet: the clauses requires
 fetch.endo  requires network access
-lazy_evaluation.endo  not supported yet: 'lazy'
-lazy_sequences.endo  not supported yet: 'seq'
 recursion.endo  not supported yet: the clauses requires
 temperature.endo  not supported yet: the clauses requires
 type_annotations.endo  not supported yet: the clauses where

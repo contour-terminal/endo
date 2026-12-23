@@ -7,3 +7,5 @@
 uses net
 
 let r = fetch 42
+
+ignore r

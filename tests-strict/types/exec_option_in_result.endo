@@ -3,4 +3,6 @@
 # description: Option inside Result - tests ORELEASE at scope exit
 # mode: check
 
-let x = Ok (Some 42)
+let x: result<option<i64>, str> = Ok (Some 42)
+
+ignore x

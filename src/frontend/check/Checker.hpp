@@ -4,11 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -55,11 +57,29 @@ struct CheckResult
     [[nodiscard]] bool isCorrect() const;
 };
 
+/// What is known about a file before it is lowered, also if it has errors. It can be moved; nothing in it
+/// refers to the Checker.
+struct ExaminedFile
+{
+    std::string name;       ///< Its name, as it was given.
+    std::string source;     ///< Its text.
+    TypedFile typed;        ///< The file with its syntax tree, targets and types.
+    ModuleExports imported; ///< What the modules offer that it imports, by their names in this file.
+    /// The modules that it needs, directly or not, with their paths, sources and syntax trees. Their
+    /// diagnostics are all that was found in them.
+    ImportGraph modules;
+    std::vector<Diagnostic> diagnostics; ///< What was found in the file itself.
+    /// The names of the modules with errors, see CheckResult::faultyModules. An error that only the lowering
+    /// finds counts if check() has found it before.
+    std::vector<std::string> faultyModules;
+};
+
 /// Checks files of the strict language, from their text to the typed tree.
 ///
 /// It keeps what other files can know about a module, so that a module is checked once for all files that
 /// import it. If its text, its name in the program or a module that it imports differs, it is checked again:
-/// types are told apart by the names of their modules, and these belong to one program.
+/// types are told apart by the names of their modules, and these belong to one program. Of each file, only
+/// what belongs to its latest text is kept.
 class Checker
 {
   public:
@@ -84,8 +104,18 @@ class Checker
     ///         who needs the trees of all modules of a program uses a new Checker for it.
     [[nodiscard]] std::vector<CheckResult> check(std::string source, std::filesystem::path const& path);
 
+    /// Does the same up to the rules, without lowering, for tools that show what is known about a file. It
+    /// reports nothing: what check() returns later is the same as without this call.
+    /// @param source The text of the file.
+    /// @param path Its path as the user gave it. An empty one stands for the prompt.
+    /// @return What is known. Only the file itself and modules that are new or different are checked.
+    [[nodiscard]] ExaminedFile examine(std::string source, std::filesystem::path const& path);
+
     /// @return How many times a module was checked, without the files that were asked for.
     [[nodiscard]] std::size_t checkedModules() const noexcept { return _checkedModules; }
+
+    /// @return How many modules are kept, each one counted for every way in which programs see it.
+    [[nodiscard]] std::size_t keptModules() const noexcept { return _interfaces.size(); }
 
   private:
     /// A module as one program sees it, and what came out.
@@ -98,7 +128,10 @@ class Checker
         /// The modules that it imports. Those that are the same for two programs are the same objects.
         ModuleExports imports;
         std::shared_ptr<ModuleInterface const> interface; ///< What other files can know about it.
-        bool isFaulty {};                                 ///< Whether it has errors itself.
+        /// Everything that was found before the lowering.
+        Diagnostics diagnostics;
+        bool isFaulty {};   ///< Whether it has errors itself.
+        bool isReported {}; ///< Whether check() has seen it. Otherwise nobody has looked at its tree.
     };
 
     /// A module of the program at hand.
@@ -117,37 +150,63 @@ class Checker
         std::set<std::string> faulty; ///< The names of the files with errors among them and what they need.
     };
 
-    /// A text of a file, by its canonical path.
-    using FileText = std::pair<std::filesystem::path, std::string>;
+    /// What check() has reported for the latest text of a file.
+    struct Report
+    {
+        std::string source; ///< The text.
+        /// The places. The messages do not count: the names of types in them can differ.
+        std::set<std::pair<Severity, SourceRange>> places;
+    };
 
     /// @param names The imports of a file, as in ImportGraph.
     /// @param modules The modules of the program so far.
     [[nodiscard]] static Imports importsOf(ModuleImports const& names,
                                            std::vector<ProgramModule> const& modules);
 
-    /// Runs the steps that follow after the imports have been loaded.
-    /// @param file The file.
-    /// @param kind What kind of file it is.
-    /// @param imports What it imports.
-    /// @param diagnostics What has been reported for it so far.
-    /// @param result Receives what comes out.
-    /// @return The file with its types.
-    TypedFile runSteps(syntax::File file,
-                       typedtree::FileKind kind,
-                       Imports const& imports,
-                       Diagnostics diagnostics,
-                       CheckResult& result) const;
+    /// Gets a module after it was checked, with its diagnostics but without its syntax tree, which is in the
+    /// TypedFile. Returns whether it has errors.
+    using ModuleVisitor = std::function<bool(ImportedModule const&, TypedFile const&, Imports const&)>;
 
-    /// Adds the tree to a result without errors, or the reason why there is none.
-    void addTree(TypedFile const& file, ModuleExports const& imported, CheckResult& result) const;
+    /// Checks a file and the modules that it needs, without lowering.
+    /// @param visit Called for each module that check() has not seen; empty for examine().
+    [[nodiscard]] ExaminedFile examineWith(std::string source,
+                                           std::filesystem::path const& path,
+                                           ModuleVisitor const& visit);
+
+    /// Runs the steps between the loading of the imports and the lowering.
+    /// @param file The file.
+    /// @param source Its text.
+    /// @param kind What kind of file it is.
+    /// @param imported What it imports.
+    /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
+    /// @return The file with its types.
+    [[nodiscard]] TypedFile runSteps(syntax::File file,
+                                     std::string_view source,
+                                     typedtree::FileKind kind,
+                                     ModuleExports const& imported,
+                                     Diagnostics& diagnostics) const;
+
+    /// Fills in the result for a file: what is not checked, and the tree or the reason why there is none.
+    /// @param result Has the names, the diagnostics and the faulty modules.
+    void complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const;
 
     /// Checks a module, unless that has been done.
-    /// @param module The module.
+    /// @param module The module. Gets all its diagnostics, and keeps its syntax tree.
     /// @param modules Those in front of it.
-    /// @param results Receives its result if there is something new to report.
-    [[nodiscard]] ProgramModule checkModule(ImportedModule module,
+    /// @param visit See examineWith().
+    [[nodiscard]] ProgramModule checkModule(ImportedModule& module,
                                             std::vector<ProgramModule> const& modules,
-                                            std::vector<CheckResult>& results);
+                                            ModuleVisitor const& visit);
+
+    /// Forgets a module with another text than the latest one, and all that was checked with it.
+    /// @param path The canonical path of the module.
+    /// @param source The latest text.
+    void forgetOldTexts(std::filesystem::path const& path, std::string_view source);
+
+    /// Takes interfaces apart, the last one first. An interface owns those that it refers to, and a chain of
+    /// imports can be longer than the calls of destructors that fit on the stack.
+    /// @param interfaces Each one is behind those that it refers to.
+    static void release(std::vector<std::shared_ptr<ModuleInterface const>> interfaces);
 
     /// Remembers that a result is reported, and sets CheckResult::reported.
     /// @param path The canonical path of the file; empty for the prompt, which is always new.
@@ -157,8 +216,7 @@ class Checker
     Catalogue const& _catalogue;
     ModuleSource& _modules;
     std::map<std::filesystem::path, std::vector<KnownModule>> _known; ///< By the canonical path.
-    /// The places that were reported. The messages do not count: the names of types in them can differ.
-    std::map<FileText, std::set<std::pair<Severity, SourceRange>>> _reports;
+    std::map<std::filesystem::path, Report> _reports;                 ///< By the canonical path.
     /// The interfaces of all known modules, each behind those that it refers to. The destructor needs this.
     std::vector<std::shared_ptr<ModuleInterface const>> _interfaces;
     std::size_t _checkedModules = 0;

@@ -6,3 +6,5 @@
 let x: result<i64, str> = Ok 100
 
 let y = x
+
+ignore y
