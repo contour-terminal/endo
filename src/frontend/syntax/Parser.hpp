@@ -710,6 +710,12 @@ class Parser
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void parseWords(ProgramStage& stage);
     void checkProgramName();
+    [[nodiscard]] bool failForeignCommand();
+    void failRedirect(SourceRange const& start,
+                      std::string const& written,
+                      std::string_view source,
+                      Token symbol);
+    [[nodiscard]] std::string forDialect(std::string message) const;
     void checkProgramParts(CommandArgument const& program);
     void checkComma(CommandArgument const& word);
     [[nodiscard]] FunctionStage parseFunctionStage();

@@ -15,8 +15,10 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -66,14 +68,14 @@ namespace
 
     constexpr auto ForeignPrograms = std::array {
         ForeignProgram { .name = "!",
-                         .message = "'!' in front of a command is only available at the prompt",
+                         .message = "'!' does not negate a command",
                          .hint = "compare the result of (& command) instead" },
         ForeignProgram { .name = "[",
                          .message = "'[' is not available in files",
-                         .hint = "write a condition, such as: if exists path then" },
+                         .hint = "write a condition, such as: if File.exists path then" },
         ForeignProgram { .name = "[[",
                          .message = "'[[' is not available in files",
-                         .hint = "write a condition, such as: if exists path then" },
+                         .hint = "write a condition, such as: if File.exists path then" },
     };
 
     /// The words that end a branch, but would be read as arguments.
@@ -348,12 +350,47 @@ void Parser::checkProgramName()
         return;
     auto const text = std::string_view { token.text };
     auto const variable = text.substr(0, std::min(text.find('='), text.size()));
+    if (failForeignCommand())
+        return;
     if (auto const* const foreign = findRow(ForeignPrograms, text, &ForeignProgram::name))
-        fail(token.range, std::string { foreign->message }, std::string { foreign->hint });
+        fail(token.range, forDialect(std::string { foreign->message }), std::string { foreign->hint });
     else if (variable.size() != text.size() && isVariableName(variable))
         fail(token.range,
              "a variable for a command stands in braces",
              assignmentHint(variable, _cursor.restOfLine(token.range).substr(variable.size() + 1)));
+}
+
+/// Fails if the current token is a built-in command of another shell, at the prompt. A name of the user
+/// comes first; in a file, the program of this name runs.
+/// @return Whether it did.
+bool Parser::failForeignCommand()
+{
+    if (_dialect != Dialect::Prompt)
+        return false;
+    auto const& token = peek();
+    auto const* const foreign = findForeignCommand(token.text);
+    if (foreign == nullptr || _scope->meaningOf(token.text).origin == WordOrigin::User)
+        return false;
+    auto rest = _cursor.restOfLine(token.range).substr(token.text.size());
+    // The first argument that is no option is what the hint talks about.
+    auto argument = std::string_view {};
+    while (argument.empty() && !(rest = withoutBlanks(rest)).empty() && !endsPart(rest))
+    {
+        auto const word = wordOf(rest);
+        if (word.empty())
+            break;
+        if (!word.starts_with('-'))
+            argument = word;
+        rest.remove_prefix(word.size());
+    }
+    // `exec` alone replaces nothing.
+    if (foreign->name == "exec" && argument.empty())
+        return false;
+    auto const fallback = foreign->name == "help" ? std::string_view { "cmd" } : std::string_view { "x" };
+    fail(token.range,
+         std::format("'{}' is a command of other shells, which Endo does not have", foreign->name),
+         filled(foreign->hint, argument.empty() ? fallback : shownCode(argument)));
+    return true;
 }
 
 /// Fails if the name of a program can stand for several files, or for a home directory.
@@ -600,8 +637,9 @@ void Parser::checkProcessSubstitution()
     if (std::ranges::contains(RedirectOperators, peek().kind) && _cursor.next().kind == Token::RndOpen
         && !_cursor.next().hasSpaceBefore)
         fail(peek().range,
-             std::format("'{}(…)' is only available at the prompt", shownText(peek())),
-             "put a space before the '(' if its value is the name of a file");
+             std::format("'{}(…)' is not available yet", shownText(peek())),
+             "write the text to a file and name it; put a space before the '(' if its value is the name of "
+             "a file");
 }
 
 /// Reads a redirect.
@@ -621,9 +659,7 @@ Redirect Parser::parseRedirect()
     });
     checkProcessSubstitution();
     if (info == nullptr)
-        fail(start,
-             std::format("'{}' is only available at the prompt", written),
-             "files have '<', '>', '>>', '2>', '2>>', '&>', '&>>' and '2>&1'");
+        failRedirect(start, written, source, symbol.kind);
     take();
     checkProcessSubstitution();
     auto redirect = Redirect { .kind = info != nullptr ? info->redirect : RedirectKind::Output,
@@ -633,8 +669,8 @@ Redirect Parser::parseRedirect()
     {
         if (!at(Token::Identifier) || peek().hasSpaceBefore || peek().text != "1")
             fail(start,
-                 std::format("'{}' without a '1' behind it is only available at the prompt", written),
-                 "write 2>&1");
+                 std::format("'{}' is not available: there are no other channels", written),
+                 "write 2>&1, or 2>/dev/null to drop the errors");
         take();
     }
     else
@@ -650,6 +686,28 @@ Redirect Parser::parseRedirect()
     }
     redirect.range = spanFrom(start);
     return redirect;
+}
+
+/// Fails because of a redirect that files do not have. `>&2` is the one that the prompt has; other channels
+/// do not exist.
+/// @param start Where the redirect starts.
+/// @param written How it is written.
+/// @param source What touches the operator on the left.
+/// @param symbol The operator.
+void Parser::failRedirect(SourceRange const& start,
+                          std::string const& written,
+                          std::string_view source,
+                          Token symbol)
+{
+    auto const& behind = _cursor.next();
+    if (symbol == Token::GreaterAmp && (source.empty() || source == "1") && behind.text == "2")
+        fail(start,
+             std::format("'{}' is only available at the prompt", written),
+             "files have '<', '>', '>>', '2>', '2>>', '&>', '&>>' and '2>&1'");
+    else
+        fail(start,
+             std::format("'{}' is not available: there are no other channels", written),
+             "write 2>/dev/null to drop the errors; files have '<', '>', '>>', '2>', '&>' and '2>&1'");
 }
 
 /// Fails if a word in the command that a name gets as its value was probably meant to end it.

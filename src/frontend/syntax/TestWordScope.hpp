@@ -34,7 +34,6 @@ class TestWordScope final: public WordScope
     {
         if (auto const own = _names.find(name); own != _names.end())
             return own->second;
-        // Nobody defines an unknown name, and PromptScope says nothing about its origin either.
         auto const kind = libraryKindOf(name);
         return kind == WordKind::Unknown ? WordMeaning {}
                                          : WordMeaning { .kind = kind, .origin = WordOrigin::Library };

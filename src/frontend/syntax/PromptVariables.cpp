@@ -364,7 +364,7 @@ void Parser::checkVariable(std::string_view name, SourceRange const& range)
     auto const environment = std::format("(env \"{}\" ?| \"\")", shownCode(name));
     auto const meaning = _scope->meaningOf(name);
     auto const isOwn = std::ranges::contains(_ownNames, name);
-    auto const isUser = meaning.kind != WordKind::Unknown && meaning.origin == WordOrigin::User;
+    auto const isUser = meaning.origin == WordOrigin::User;
     // What a name of the current part is has not been found out yet.
     auto const* const named = findRow(NamedValues, isOwn ? WordKind::Value : meaning.kind, &NamedValue::kind);
     if (named != nullptr && (isOwn || (isUser && meaning.exported == WordExport::No)))

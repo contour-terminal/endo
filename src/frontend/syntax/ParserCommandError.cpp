@@ -14,6 +14,7 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -338,6 +339,8 @@ bool Parser::failForeignPart(CommandPart part, SourceRange const& start)
     auto const offset = argument.size() - (start.line == token.range.line ? source.size() : 0);
     if (at(Token::DollarName) || at(Token::DollarBraceName))
         return failInvalidToken(variableHint(token, argument, offset, part, _layout.closer));
+    if (at(Token::Backtick) && _dialect == Dialect::Prompt)
+        return failInvalidToken(backtickHint(source));
     if (at(Token::DollarRndOpen) || at(Token::Backtick))
         return failInvalidToken(substitutionHint(source, offset, part));
     if (auto const string = readDollarString(source))
