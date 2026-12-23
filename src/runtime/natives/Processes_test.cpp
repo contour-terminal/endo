@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
 #include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -128,6 +133,40 @@ TEST_CASE("natives.Processes.exec.errors")
     fixture.manager.onSpawn([](auto const&) { return std::unexpected(PlatformError::ForkFailed); });
     CHECK(fixture.run("tool") == 126);
 }
+
+#if !defined(_WIN32)
+
+TEST_CASE("natives.Processes.exec.realProgram")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_natives_exec" };
+    auto const script = directory / "script";
+    std::ofstream { script } << "#!/nonexistent/interpreter\n";
+    std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+
+    auto variables = core::platform::testing::TestProcessEnvironment {};
+    auto const files = core::platform::NativeFileSystem {};
+    auto const environment = natives::Environment { variables, files, {} };
+    auto const provider = endo::platform::testing::MockProcessProvider {};
+    auto control = FakeControl {};
+    auto pauser = natives::ThreadPauser {};
+    auto processes = natives::Processes { { .environment = environment,
+                                            .files = files,
+                                            .manager = endo::platform::PosixProcessManager::instance(),
+                                            .provider = provider,
+                                            .control = control,
+                                            .pauser = pauser } };
+    auto const refused = processes.exec(script.string(), {}, goOn);
+    REQUIRE(refused);
+    REQUIRE_FALSE(*refused);
+    CHECK(refused->error().code == 126);
+
+    auto const started = processes.exec("/bin/sh", std::array { "-c"s, "exit 7"s }, goOn);
+    REQUIRE(started);
+    REQUIRE_FALSE(*started);
+    CHECK(started->error().code == 7);
+}
+
+#endif
 
 TEST_CASE("natives.Processes.exec.stop")
 {
