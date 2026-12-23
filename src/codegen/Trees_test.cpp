@@ -614,6 +614,8 @@ std::vector<Word> wordsOf(std::string const& text)
 struct Expectations
 {
     std::string output;                           ///< `expect`: a line of output each.
+    std::string errors;                           ///< `expect-error-output`: a line of errors each.
+    std::optional<int> exitCode;                  ///< `expect-exit`: the code the program ends itself with.
     std::optional<std::string> failure;           ///< `expect-failure`: file, kind of mark and range.
     std::optional<std::string> abandoned;         ///< `expect-abandoned`: the reason, a trap.
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
@@ -634,6 +636,10 @@ struct Directive
 constexpr auto Directives = std::to_array<Directive>({
     { .name = "expect",
       .apply = [](Expectations& all, std::string const& text) { all.output += text + "\n"; } },
+    { .name = "expect-error-output",
+      .apply = [](Expectations& all, std::string const& text) { all.errors += text + "\n"; } },
+    { .name = "expect-exit",
+      .apply = [](Expectations& all, std::string const& text) { all.exitCode = wordsOf<int>(text).at(0); } },
     { .name = "expect-failure",
       .apply = [](Expectations& all, std::string const& text) { all.failure = text; } },
     { .name = "expect-abandoned",
@@ -765,7 +771,7 @@ void runTreeFiles(fs::path const& path)
             INFO((ending ? describe(*ending) : ending.error()));
             REQUIRE(ending.has_value());
             CHECK(machine.host.output == expected.output);
-            CHECK(machine.host.errors.empty());
+            CHECK(machine.host.errors == expected.errors);
 
             auto failure = std::optional<std::string> {};
             if (auto const* const failed = std::get_if<Failure>(&*ending))
@@ -776,10 +782,14 @@ void runTreeFiles(fs::path const& path)
             if (auto const* const stopped = std::get_if<runtime::Abandoned>(&*ending))
                 abandoned = stopped->reason;
             CHECK(abandoned == expected.abandoned);
+            auto exitCode = std::optional<int> {};
+            if (auto const* const exited = std::get_if<runtime::Exited>(&*ending))
+                exitCode = exited->code;
+            CHECK(exitCode == expected.exitCode);
             auto const isCancelled = std::holds_alternative<runtime::Cancelled>(*ending);
             CHECK(isCancelled == (expected.cancellation == Cancellation::Yes));
             CHECK(std::holds_alternative<Completed>(*ending)
-                  == (!expected.failure && !expected.abandoned && !isCancelled));
+                  == (!expected.failure && !expected.abandoned && !exitCode && !isCancelled));
             if (expected.questions)
                 CHECK(machine.host.questions == *expected.questions);
         }

@@ -28,8 +28,8 @@ namespace
     constexpr auto FirstInvented = uint32_t { 1 } << 31;
 
     /// The rules of all groups of nodes.
-    constexpr auto RuleGroups =
-        std::array { numberRules, stringRules, dataRules, patternRules, controlRules, functionRules };
+    constexpr auto RuleGroups = std::array { numberRules,  stringRules,  dataRules,    patternRules,
+                                             cleanupRules, controlRules, functionRules };
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins, dataBuiltins };
@@ -292,6 +292,16 @@ void LocalStorage::read(FunctionBuilder& code) const
                _place);
 }
 
+void LocalStorage::readIsSet(FunctionBuilder& code) const
+{
+    auto const* const global = std::get_if<GlobalRef>(&_place);
+    if (global == nullptr || _representation.value.kind != wasm::ValueKind::Ref)
+        throw BuilderMisuse { "only a global with a reference tells whether it was written" };
+    code.emit(wasm::Opcode::GlobalGet, *global);
+    code.emit(wasm::Opcode::RefIsNull);
+    code.emit(wasm::Opcode::I32Eqz);
+}
+
 Lowered LocalStorage::write(FunctionBuilder& code, std::function<Lowered()> const& pushValue) const
 {
     if (auto const* const slot = std::get_if<FrameSlot>(&_place))
@@ -310,8 +320,16 @@ Lowered LocalStorage::write(FunctionBuilder& code, std::function<Lowered()> cons
 
 // ---- Lowering
 
-Lowering::Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept:
-    _module { module }, _code { code }, _result { result }, _countdown { module, code }
+Lowering::Lowering(ModuleContext& module,
+                   FunctionBuilder& code,
+                   Representation const& result,
+                   BodyKind kind) noexcept:
+    _module { module },
+    _code { code },
+    _result { result },
+    _kind { kind },
+    _countdown { module, code },
+    _exits { *this }
 {
 }
 
@@ -392,13 +410,16 @@ void Lowering::call(FunctionRef function, typedtree::CallPosition position)
 
 Lowered Lowering::lowerLoopBody(LoopLabels const& labels, typedtree::ExprId body)
 {
-    _loops.push_back(labels);
+    auto const to = [this](Label label) {
+        return _exits.target([this, label] { _code.branch(label); });
+    };
+    _loops.push_back({ .end = to(labels.end), .next = to(labels.next) });
     auto lowered = lower(body);
     _loops.pop_back();
     return lowered;
 }
 
-LoopLabels const& Lowering::innermostLoop() const
+LoopTargets const& Lowering::innermostLoop() const
 {
     if (_loops.empty())
         throw BuilderMisuse { "a break or continue is in no loop" };

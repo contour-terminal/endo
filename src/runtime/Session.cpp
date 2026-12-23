@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <functional>
 #include <map>
 #include <span>
 #include <string_view>
@@ -70,6 +72,8 @@ namespace
     {
         Interrupts interrupts;
         std::string complaint; ///< Why a host function failed; empty if none did.
+        /// See HostServices.
+        std::function<std::string(int32_t module, int32_t mark)> describeFailure;
     };
 
     /// What a session keeps of a module, for failure messages. There is one for each command ever typed at a
@@ -79,6 +83,16 @@ namespace
         std::string file;
         std::vector<typedtree::Mark> marks;
     };
+
+    /// The mark @p mark of the module @p module among @p records; null if there is none.
+    typedtree::Mark const* findMark(std::vector<ModuleRecord> const& records, int32_t module, int32_t mark)
+    {
+        auto const number = static_cast<uint32_t>(module);
+        auto const position = static_cast<uint32_t>(mark);
+        return number < records.size() && position < records[number].marks.size()
+                   ? &records[number].marks[position]
+                   : nullptr;
+    }
 
     /// The export @p name of @p instance if it is of the same kind as @p type, the type of an import.
     std::optional<api::Extern> exportOf(api::Instance const& instance,
@@ -228,8 +242,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
-        .hostSide =
-            std::make_unique<HostSide>(HostSide { .interrupts = Interrupts { host }, .complaint = {} }),
+        .hostSide = std::make_unique<HostSide>(
+            HostSide { .interrupts = Interrupts { host }, .complaint = {}, .describeFailure = {} }),
         .store = *std::move(store),
         .hostFunctions = {},
         .runtime = std::nullopt,
@@ -237,11 +251,24 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .recover = std::nullopt,
     });
 
+    // The state does not move, and outlives its store and with it the host functions.
+    state->hostSide->describeFailure = [records = &state->records](int32_t number, int32_t mark) {
+        // A check that does not exist becomes an error only if it ends the program: see endingOf().
+        auto const* const failed = findMark(*records, number, mark);
+        if (failed == nullptr)
+            return std::string { "a check failed during cleanup\n" };
+        return std::format("{}:{}:{}: check failed during cleanup: {}\n",
+                           records->at(static_cast<uint32_t>(number)).file,
+                           failed->range.line,
+                           failed->range.column,
+                           toString(failed->kind));
+    };
     auto const services = HostServices {
         .store = *state->store,
         .host = host,
         .interrupts = state->hostSide->interrupts,
         .complaint = state->hostSide->complaint,
+        .describeFailure = state->hostSide->describeFailure,
     };
     auto functions = endo::runtime::hostFunctions();
     functions.insert(functions.end(), options.moreHostFunctions.begin(), options.moreHostFunctions.end());
@@ -375,16 +402,16 @@ std::expected<Ending, std::string> Session::State::endingOf(
     {
         case EndingKind::Returned: return Completed {};
         case EndingKind::Failure: {
-            auto const number = static_cast<uint32_t>(first);
-            auto const mark = static_cast<uint32_t>(second);
-            if (number >= records.size() || mark >= records[number].marks.size())
+            auto const* const mark = findMark(records, first, second);
+            if (mark == nullptr)
                 return std::unexpected { std::format(
-                    "the program failed at mark {} of module {}, which does not exist", mark, number) };
-            auto const& record = records[number];
+                    "the program failed at mark {} of module {}, which does not exist",
+                    static_cast<uint32_t>(second),
+                    static_cast<uint32_t>(first)) };
             return Failure {
-                .file = record.file,
-                .kind = record.marks[mark].kind,
-                .range = record.marks[mark].range,
+                .file = records[static_cast<uint32_t>(first)].file,
+                .kind = mark->kind,
+                .range = mark->range,
             };
         }
         case EndingKind::Exit: return Exited { .code = first };

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <exception>
 #include <format>
+#include <functional>
 #include <new>
 #include <optional>
 #include <ranges>
@@ -171,14 +172,31 @@ namespace
     Lowered defineMain(ModuleContext& module)
     {
         auto const& main = module.tree().main();
-        if (!main.cleanup.empty())
-            return notSupported("cleanup of top-level values");
         auto& builder = module.builder();
         auto& code = builder.addFunction(module.runtimeType("program"), "main");
         builder.exportAs("main", code.ref());
         if (!main.statements.empty())
             code.at(module.tree().expr(main.statements.back()).range);
-        return Lowering { module, code, Representation {} }.lowerAll(main.statements).transform([&] {
+        auto lowering = Lowering { module, code, Representation {}, BodyKind::Main };
+        // A value can get its value deep in a statement, so each scope starts at the first one and asks at
+        // its end whether there is something to close. The last value is closed first.
+        auto body = std::function<Lowered()> { [&] { return lowering.lowerAll(main.statements); } };
+        for (auto const& resource: main.cleanup | std::views::reverse)
+            body = [&, inner = std::move(body)] {
+                return lowering.exits().withCleanup(
+                    Representation {},
+                    inner,
+                    { .run =
+                          [&] {
+                              return closeResource(lowering,
+                                                   resource.close,
+                                                   typedtree::TopLevelExpr { .target = { resource.binding },
+                                                                             .typeArguments = {} },
+                                                   module.tree().expr(main.statements.back()).range);
+                          },
+                      .pushIsNeeded = [&] { module.value(resource.binding).readIsSet(code); } });
+            };
+        return body().transform([&] {
             if (code.ranges().empty())
                 code.leaveEmpty();
         });
