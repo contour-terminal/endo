@@ -44,6 +44,14 @@ namespace
             parent = parent.parent_path();
         return files.exists(parent) && !files.isDirectory(parent);
     }
+
+    /// Whether @p directory still has the entry @p path, as far as the system tells.
+    bool isListed(core::platform::FileSystem const& files, fs::path const& directory, fs::path const& path)
+    {
+        auto const entries = files.listDirectory(directory);
+        return !entries
+               || std::ranges::contains(*entries, path, &core::platform::FileSystem::DirectoryEntry::path);
+    }
 } // namespace
 
 std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view path) const
@@ -88,7 +96,9 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
         auto info = describe(entry.path, std::move(name), std::move(absolutePath));
         if (info)
             result.push_back(*std::move(info));
-        else if (info.error() != std::errc::no_such_file_or_directory)
+        // Windows denies access to an entry that is being removed, so the error alone does not tell.
+        else if (info.error() != std::errc::no_such_file_or_directory
+                 && isListed(_dependencies.files, directory, entry.path))
             return std::unexpected(failure(Action, fromSystemPath(entry.path), info.error().message()));
     }
     std::ranges::sort(result, {}, &FileInfo::name);
@@ -204,7 +214,12 @@ std::expected<void, std::string> Files::remove(std::string_view path) const
     auto const place = toSystemPath(path);
     if (!place)
         return {};
-    auto const removed = _dependencies.files.remove(*place);
+    // With a separator at its end, a link stands for the directory it leads to, which some systems then
+    // remove.
+    auto const withoutEnd = place->parent_path();
+    auto const isLink = !place->has_filename() && _dependencies.files.isSymlink(withoutEnd)
+                        && _dependencies.files.isDirectory(withoutEnd);
+    auto const removed = _dependencies.files.remove(isLink ? withoutEnd : *place);
     if (removed || leadsThroughFile(_dependencies.files, *place))
         return {};
     return std::unexpected(toValidUtf8(removed.error()));

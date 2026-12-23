@@ -8,11 +8,16 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <istream>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <ostream>
+#include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -70,6 +75,162 @@ struct Fixture
 
 using Names = std::vector<std::string>;
 
+/// Describes entries by their names.
+class FakeEntries final: public natives::EntryReader
+{
+  public:
+    [[nodiscard]] std::expected<natives::EntryStatus, std::error_code> read(
+        std::filesystem::path const& path) const override
+    {
+        if (path.filename() == "gone")
+            return std::unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
+        if (path.filename() == "locked")
+            return std::unexpected(std::make_error_code(std::errc::permission_denied));
+        return natives::EntryStatus {};
+    }
+};
+
+/// The text `part`, after which reading fails.
+class BrokenText final: public std::streambuf
+{
+  protected:
+    int_type underflow() override
+    {
+        if (_wasRead)
+            throw std::runtime_error("the disk is broken");
+        _wasRead = true;
+        setg(_text.data(), _text.data(), _text.data() + _text.size());
+        return traits_type::to_int_type(_text.front());
+    }
+
+  private:
+    std::string _text = "part";
+    bool _wasRead = false;
+};
+
+/// A stream with BrokenText.
+class BrokenStream final: public std::istream
+{
+  public:
+    BrokenStream(): std::istream { nullptr } { rdbuf(&_text); }
+
+  private:
+    BrokenText _text;
+};
+
+/// Has only files that cannot be read to their end.
+class BrokenFileSystem final: public core::platform::FileSystem
+{
+  public:
+    using Path = std::filesystem::path;
+    template <typename T>
+    using Result = std::expected<T, std::string>;
+
+    [[nodiscard]] Result<std::unique_ptr<std::istream>> openRead(Path const& /*path*/) const override
+    {
+        return std::make_unique<BrokenStream>();
+    }
+
+    // The tests need none of these.
+    [[nodiscard]] bool exists(Path const& /*path*/) const override { return true; }
+
+    [[nodiscard]] bool isDirectory(Path const& /*path*/) const override { return false; }
+
+    [[nodiscard]] bool isRegularFile(Path const& /*path*/) const override { return true; }
+
+    [[nodiscard]] bool isSymlink(Path const& /*path*/) const override { return false; }
+
+    [[nodiscard]] bool isExecutableFile(Path const& /*path*/) const override { return false; }
+
+    [[nodiscard]] Path weaklyCanonical(Path const& path) const override { return path; }
+
+    [[nodiscard]] Path currentPath() const override { return {}; }
+
+    [[nodiscard]] Result<std::string> readFile(Path const& /*path*/) const override { return refused(); }
+
+    [[nodiscard]] Result<void> writeFile(Path const& /*path*/, std::string_view /*content*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<void> appendFile(Path const& /*path*/, std::string_view /*content*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<std::unique_ptr<std::ostream>> openWrite(
+        Path const& /*path*/, core::platform::WriteMode /*mode*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<std::unique_ptr<std::iostream>> openReadWrite(Path const& /*path*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<void> createDirectory(Path const& /*path*/) const override { return refused(); }
+
+    [[nodiscard]] Result<void> createDirectories(Path const& /*path*/) const override { return refused(); }
+
+    [[nodiscard]] Result<bool> remove(Path const& /*path*/) const override { return refused(); }
+
+    [[nodiscard]] Result<std::uintmax_t> removeAll(Path const& /*path*/) const override { return refused(); }
+
+    [[nodiscard]] Result<void> copyFile(Path const& /*from*/,
+                                        Path const& /*to*/,
+                                        core::platform::OverwritePolicy /*policy*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<void> rename(Path const& /*from*/, Path const& /*to*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<std::vector<DirectoryEntry>> listDirectory(Path const& /*path*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] core::Generator<DirectoryEntry> walkDirectoryRecursive(
+        Path /*path*/, std::error_code* /*outError*/) const override
+    {
+        co_return;
+    }
+
+    [[nodiscard]] Result<std::uintmax_t> fileSize(Path const& /*path*/) const override { return refused(); }
+
+    [[nodiscard]] Result<std::filesystem::file_time_type> lastWriteTime(Path const& /*path*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<std::filesystem::perms> permissions(Path const& /*path*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<void> setPermissions(Path const& /*path*/,
+                                              std::filesystem::perms /*perms*/) const override
+    {
+        return refused();
+    }
+
+    [[nodiscard]] Result<Path> createTempFile(std::string_view /*prefix*/) const override
+    {
+        return refused();
+    }
+
+  private:
+    /// The answer of everything else.
+    static std::unexpected<std::string> refused()
+    {
+        return std::unexpected<std::string> { "not in this test" };
+    }
+};
+
 } // namespace
 
 TEST_CASE("natives.Files.list")
@@ -114,19 +275,9 @@ TEST_CASE("natives.Files.list")
 TEST_CASE("natives.Files.list.relativePath")
 {
     // The files are in memory, so that the working directory of the test itself does not matter.
-    class Entries final: public natives::EntryReader
-    {
-      public:
-        [[nodiscard]] std::expected<natives::EntryStatus, std::error_code> read(
-            std::filesystem::path const& /*path*/) const override
-        {
-            return natives::EntryStatus {};
-        }
-    };
-
     auto const system = core::platform::testing::InMemoryFileSystem {};
     auto const workingDirectory = core::platform::testing::TestWorkingDirectory { "/work" };
-    auto const entries = Entries {};
+    auto const entries = FakeEntries {};
     auto const files =
         natives::Files { { .files = system, .directory = workingDirectory, .entries = entries } };
     for (auto const& [path, expected]: { std::pair { "./a//b"sv, "/work/a/b"sv },
@@ -138,6 +289,39 @@ TEST_CASE("natives.Files.list.relativePath")
         REQUIRE(list);
         CHECK(list->front().path == expected);
     }
+}
+
+TEST_CASE("natives.Files.list.troublesomeEntries")
+{
+    auto const system = core::platform::testing::InMemoryFileSystem {};
+    auto const workingDirectory = core::platform::testing::TestWorkingDirectory { "/" };
+    auto const entries = FakeEntries {};
+    auto const files =
+        natives::Files { { .files = system, .directory = workingDirectory, .entries = entries } };
+    REQUIRE(system.writeFile("/d/gone", ""));
+#if !defined(_WIN32)
+    // Windows has no names in bytes.
+    REQUIRE(system.writeFile("/d/x\xFF", ""));
+    auto const list = files.list("/d");
+    REQUIRE(list);
+    REQUIRE(list->size() == 1);
+    CHECK(list->front().name == "x\uFFFD");
+#endif
+
+    REQUIRE(system.writeFile("/d/locked", ""));
+    auto const refused = files.list("/d");
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().contains("locked"));
+}
+
+TEST_CASE("natives.Files.readAll.brokenFile")
+{
+    auto const system = BrokenFileSystem {};
+    auto const workingDirectory = core::platform::testing::TestWorkingDirectory { "/" };
+    auto const entries = FakeEntries {};
+    auto const files =
+        natives::Files { { .files = system, .directory = workingDirectory, .entries = entries } };
+    CHECK_FALSE(files.readAll("/file"));
 }
 
 TEST_CASE("natives.Files.open")
@@ -258,7 +442,7 @@ TEST_CASE("natives.Files.symbolicLinks")
     CHECK((*list)[1].isDir);
 
     CHECK_FALSE(files.exists(fixture.path("dangling")));
-    CHECK(files.remove(fixture.path("link")));
+    CHECK(files.remove(fixture.path("link/")));
     CHECK(files.exists(fixture.path("directory")));
     CHECK(files.remove(fixture.path("dangling")));
     CHECK(fixture.names("") == Names { "directory" });

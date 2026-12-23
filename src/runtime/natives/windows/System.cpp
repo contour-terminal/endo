@@ -43,17 +43,44 @@ namespace
         return static_cast<int64_t>(ticks / TicksPerSecond) - SecondsFrom1601To1970;
     }
 
+    /// What Windows knows about an entry. Does not follow links.
+    std::expected<WIN32_FILE_ATTRIBUTE_DATA, std::error_code> attributesOf(std::filesystem::path const& path)
+    {
+        auto const lastError = [] {
+            return std::error_code { static_cast<int>(GetLastError()), std::system_category() };
+        };
+        auto data = WIN32_FILE_ATTRIBUTE_DATA {};
+        if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0)
+            return data;
+        if (GetLastError() != ERROR_SHARING_VIOLATION)
+            return std::unexpected(lastError());
+
+        // A file that the system keeps to itself, such as pagefile.sys. Its directory knows as much.
+        auto entry = WIN32_FIND_DATAW {};
+        auto* const search = FindFirstFileW(path.c_str(), &entry);
+        if (search == INVALID_HANDLE_VALUE)
+            return std::unexpected(lastError());
+        FindClose(search);
+        return WIN32_FILE_ATTRIBUTE_DATA {
+            .dwFileAttributes = entry.dwFileAttributes,
+            .ftCreationTime = entry.ftCreationTime,
+            .ftLastAccessTime = entry.ftLastAccessTime,
+            .ftLastWriteTime = entry.ftLastWriteTime,
+            .nFileSizeHigh = entry.nFileSizeHigh,
+            .nFileSizeLow = entry.nFileSizeLow,
+        };
+    }
+
     class WindowsEntryReader final: public EntryReader
     {
       public:
         [[nodiscard]] std::expected<EntryStatus, std::error_code> read(
             std::filesystem::path const& path) const override
         {
-            // This call does not follow links, and also describes files that cannot be opened.
-            auto data = WIN32_FILE_ATTRIBUTE_DATA {};
-            if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) == 0)
-                return std::unexpected(
-                    std::error_code { static_cast<int>(GetLastError()), std::system_category() });
+            auto const found = attributesOf(path);
+            if (!found)
+                return std::unexpected(found.error());
+            auto const& data = *found;
             auto ignored = std::error_code {};
             auto const isSymlink =
                 std::filesystem::is_symlink(std::filesystem::symlink_status(path, ignored));
