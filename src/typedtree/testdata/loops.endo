@@ -1,0 +1,46 @@
+let mut calls = 0
+let private limit = 3
+
+let countdown (start: i64): i64 =
+    let mut n = start
+    while n >= limit do
+        if n == 100 then break
+        n <- n - 1
+    n
+
+let total (numbers: list<i64>): i64 =
+    let sum = ref 0
+    for n in numbers do
+        if n < 0 then continue
+        sum.value <- sum.value + n
+    for i in 10..-1..1 do
+        sum.value <- sum.value + i
+    each (fun n -> sum.value <- sum.value + n) numbers
+    sum.value
+
+let evens (last: i64): seq<i64> = seq {
+    yield 0
+    for i in 1..1..last do
+        if i % 2 == 0 then yield i
+    yield! [100; 200]
+}
+
+let printAll (last: i64): unit =
+    for n in evens last do
+        println n
+
+let later (n: i64): lazy<i64> = lazy (n * n)
+
+let parity (n: i64): str =
+    let rec even (k: i64): bool = if k <= 0 then true else odd (k - 1)
+    and odd (k: i64): bool = if k <= 0 then false else even (k - 1)
+    if even n then "even" else "odd"
+
+let rec ping (n: i64): i64 = if n <= 0 then 0 else pong (n - 1)
+and pong (n: i64): i64 = if n <= 0 then 1 else ping (n - 1)
+
+let adder (x: i64): i64 -> i64 -> i64 = fun y -> fun z -> x + y + z
+
+calls <- calls + 1
+printAll (countdown 5)
+println (force (later 4))

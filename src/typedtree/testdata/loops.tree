@@ -1,0 +1,203 @@
+(tree 1 "loops.endo" script
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 unit)
+    (3 bool)
+    (4 (list 0))
+    (5 (fun 4 0))
+    (6 (ref 0))
+    (7 (fun 0 2))
+    (8 (seq 0))
+    (9 (fun 0 8))
+    (10 (lazy 0))
+    (11 (fun 0 10))
+    (12 str)
+    (13 (fun 0 12))
+    (14 (fun 0 3))
+    (15 (fun 0 1))
+    (16 (fun 0 15))
+    (17 (var 0))
+    (18 (fun 17 2))
+    (19 (list 17))
+    (20 (fun 19 2))
+    (21 (fun 18 20))
+    (22 (lazy 17))
+    (23 (fun 22 17)))
+  (uses
+    (builtin "each" (type 21) (arity 2) (generics ()))
+    (builtin "force" (type 23) (arity 1) (generics ()))
+    (builtin "println" (type 18) (arity 1) (generics ())))
+  (value 0 "calls" mutable (type 0) (generics))
+  (value 1 "limit" private (type 0) (generics))
+  (function 2 "countdown" (type 1) (arity 1) (generics) (params (0 "start" 0)) (captures) (notChecked)
+    (block 0 @5:5-9:6 (cleanup)
+      (let 1 "n" mutable 2 @5:5-5:22
+        (local 0 0 @5:17-5:22))
+      (while 2 @6:5-8:19
+        (compare ge 3 @6:11-6:21
+          (local 1 0 @6:11-6:12)
+          (topLevel 1 0 @6:16-6:21 (typeArgs)))
+        (block 2 @7:9-8:19 (cleanup)
+          (if 2 @7:9-7:31
+            (compare eq 3 @7:12-7:20
+              (local 1 0 @7:12-7:13)
+              (int 100 0 @7:17-7:20))
+            (break 2 @7:26-7:31)
+            (unit 2 @7:9-7:31))
+          (assign (local 1) 2 @8:9-8:19
+            (arith sub 0 @8:14-8:19 (marks (0 overflow))
+              (local 1 0 @8:14-8:15)
+              (int 1 0 @8:18-8:19)))))
+      (local 1 0 @9:5-9:6)))
+  (function 3 "total" (type 5) (arity 1) (generics) (params (0 "numbers" 4)) (captures) (notChecked)
+    (block 0 @12:5-19:14 (cleanup)
+      (let 1 "sum" 2 @12:5-12:20
+        (newRef 6 @12:15-12:20
+          (int 0 0 @12:19-12:20)))
+      (forList 2 "n" 2 @13:5-15:35
+        (local 0 4 @13:14-13:21)
+        (block 2 @14:9-15:35 (cleanup)
+          (if 2 @14:9-14:31
+            (compare lt 3 @14:12-14:17
+              (local 2 0 @14:12-14:13)
+              (int 0 0 @14:16-14:17))
+            (continue 2 @14:23-14:31)
+            (unit 2 @14:9-14:31))
+          (writeRef 2 @15:9-15:35
+            (local 1 6 @15:9-15:12)
+            (arith add 0 @15:22-15:35 (marks (1 overflow))
+              (readRef 0 @15:22-15:31
+                (local 1 6 @15:22-15:25))
+              (local 2 0 @15:34-15:35)))))
+      (forRange 3 "i" 2 @16:5-17:35
+        (int 10 0 @16:14-16:16)
+        (int -1 0 @16:18-16:20)
+        (int 1 0 @16:22-16:23)
+        (writeRef 2 @17:9-17:35
+          (local 1 6 @17:9-17:12)
+          (arith add 0 @17:22-17:35 (marks (2 overflow))
+            (readRef 0 @17:22-17:31
+              (local 1 6 @17:22-17:25))
+            (local 3 0 @17:34-17:35))))
+      (callDirect (builtin "each") 2 @18:5-18:55 (typeArgs 0)
+        (lambda 7 @18:11-18:46 (params (4 "n" 0)) (captures 1) (notChecked)
+          (writeRef 2 @18:20-18:46
+            (local 1 6 @18:20-18:23)
+            (arith add 0 @18:33-18:46 (marks (3 overflow))
+              (readRef 0 @18:33-18:42
+                (local 1 6 @18:33-18:36))
+              (local 4 0 @18:45-18:46))))
+        (local 0 4 @18:48-18:55))
+      (readRef 0 @19:5-19:14
+        (local 1 6 @19:5-19:8))))
+  (function 4 "evens" (type 9) (arity 1) (generics) (params (0 "last" 0)) (captures) (notChecked)
+    (seq 8 @21:35-26:2 (captures 0)
+      (block 2 @22:5-25:22 (cleanup)
+        (yield 2 @22:5-22:12
+          (int 0 0 @22:11-22:12))
+        (forRange 1 "i" 2 @23:5-24:35
+          (int 1 0 @23:14-23:15)
+          (int 1 0 @23:17-23:18)
+          (local 0 0 @23:20-23:24)
+          (if 2 @24:9-24:35
+            (compare eq 3 @24:12-24:22
+              (arith mod 0 @24:12-24:17 (marks (4 divisionByZero))
+                (local 1 0 @24:12-24:13)
+                (int 2 0 @24:16-24:17))
+              (int 0 0 @24:21-24:22))
+            (yield 2 @24:28-24:35
+              (local 1 0 @24:34-24:35))
+            (unit 2 @24:9-24:35)))
+        (yieldAll 2 @25:5-25:22
+          (list 4 @25:12-25:22
+            (int 100 0 @25:13-25:16)
+            (int 200 0 @25:18-25:21))))))
+  (function 5 "printAll" (type 7) (arity 1) (generics) (params (0 "last" 0)) (captures) (notChecked)
+    (forSeq 1 "n" 2 @29:5-30:18
+      (callDirect (topLevel 4) 8 @29:14-29:24 (typeArgs)
+        (local 0 0 @29:20-29:24))
+      (callDirect (builtin "println") 2 @30:9-30:18 (typeArgs 0)
+        (local 1 0 @30:17-30:18))))
+  (function 6 "later" (type 11) (arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked)
+    (lazy 10 @32:33-32:45 (captures 0)
+      (arith mul 0 @32:39-32:44 (marks (5 overflow))
+        (local 0 0 @32:39-32:40)
+        (local 0 0 @32:43-32:44))))
+  (function 7 "parity" (type 13) (arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked)
+    (block 12 @35:5-37:37 (cleanup)
+      (letRec 2 @35:5-36:68
+        (rec 1 "even"
+          (lambda 14 @35:18-35:71 (params (2 "k" 0)) (captures 3) (notChecked)
+            (if 3 @35:35-35:71
+              (compare le 3 @35:38-35:44
+                (local 2 0 @35:38-35:39)
+                (int 0 0 @35:43-35:44))
+              (bool true 3 @35:50-35:54)
+              (callIndirect 3 @35:60-35:71 tail
+                (local 3 14 @35:60-35:63)
+                (arith sub 0 @35:65-35:70 (marks (6 overflow))
+                  (local 2 0 @35:65-35:66)
+                  (int 1 0 @35:69-35:70))))))
+        (rec 3 "odd"
+          (lambda 14 @36:13-36:68 (params (4 "k" 0)) (captures 1) (notChecked)
+            (if 3 @36:30-36:68
+              (compare le 3 @36:33-36:39
+                (local 4 0 @36:33-36:34)
+                (int 0 0 @36:38-36:39))
+              (bool false 3 @36:45-36:50)
+              (callIndirect 3 @36:56-36:68 tail
+                (local 1 14 @36:56-36:60)
+                (arith sub 0 @36:62-36:67 (marks (7 overflow))
+                  (local 4 0 @36:62-36:63)
+                  (int 1 0 @36:66-36:67)))))))
+      (if 12 @37:5-37:37
+        (callIndirect 3 @37:8-37:14
+          (local 1 14 @37:8-37:12)
+          (local 0 0 @37:13-37:14))
+        (string "even" 12 @37:20-37:26)
+        (string "odd" 12 @37:32-37:37))))
+  (function 8 "ping" (type 1) (arity 1) (generics) (params (0 "n" 0)) (captures) (group 8) (notChecked)
+    (if 0 @39:30-39:64
+      (compare le 3 @39:33-39:39
+        (local 0 0 @39:33-39:34)
+        (int 0 0 @39:38-39:39))
+      (int 0 0 @39:45-39:46)
+      (callDirect (topLevel 9) 0 @39:52-39:64 tail (typeArgs)
+        (arith sub 0 @39:58-39:63 (marks (8 overflow))
+          (local 0 0 @39:58-39:59)
+          (int 1 0 @39:62-39:63)))))
+  (function 9 "pong" (type 1) (arity 1) (generics) (params (0 "n" 0)) (captures) (group 8) (notChecked)
+    (if 0 @40:26-40:60
+      (compare le 3 @40:29-40:35
+        (local 0 0 @40:29-40:30)
+        (int 0 0 @40:34-40:35))
+      (int 1 0 @40:41-40:42)
+      (callDirect (topLevel 8) 0 @40:48-40:60 tail (typeArgs)
+        (arith sub 0 @40:54-40:59 (marks (9 overflow))
+          (local 0 0 @40:54-40:55)
+          (int 1 0 @40:58-40:59)))))
+  (function 10 "adder" (type 16) (arity 1) (generics) (params (0 "x" 0)) (captures) (notChecked)
+    (lambda 15 @42:41-42:68 (params (1 "y" 0)) (captures 0) (notChecked)
+      (lambda 1 @42:50-42:68 (params (2 "z" 0)) (captures 0 1) (notChecked)
+        (arith add 0 @42:59-42:68 (marks (10 overflow))
+          (arith add 0 @42:59-42:64 (marks (11 overflow))
+            (local 0 0 @42:59-42:60)
+            (local 1 0 @42:63-42:64))
+          (local 2 0 @42:67-42:68)))))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 2 @1:1-1:18
+      (int 0 0 @1:17-1:18))
+    (initTopLevel 1 2 @2:1-2:22
+      (int 3 0 @2:21-2:22))
+    (assign (topLevel 0) 2 @44:1-44:19
+      (arith add 0 @44:10-44:19 (marks (12 overflow))
+        (topLevel 0 0 @44:10-44:15 (typeArgs))
+        (int 1 0 @44:18-44:19)))
+    (callDirect (topLevel 5) 2 @45:1-45:23 (typeArgs)
+      (callDirect (topLevel 2) 0 @45:11-45:22 (typeArgs)
+        (int 5 0 @45:21-45:22)))
+    (callDirect (builtin "println") 2 @46:1-46:26 (typeArgs 0)
+      (callDirect (builtin "force") 0 @46:10-46:25 (typeArgs 0)
+        (callDirect (topLevel 6) 10 @46:17-46:24 (typeArgs)
+          (int 4 0 @46:23-46:24))))))

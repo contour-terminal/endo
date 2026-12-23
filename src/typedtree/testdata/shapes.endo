@@ -1,0 +1,60 @@
+import Geometry
+
+type Point = { x: i64; y: i64 }
+
+type Shape =
+    | Circle of radius: f64
+    | Rect of width: f64 * height: f64
+
+type Tree<'a> =
+    | Leaf
+    | Node of Tree<'a> * 'a * Tree<'a>
+
+let area (shape: Shape): f64 =
+    match shape with
+    | Circle r when r > 0.0 -> 3.25 * r * r
+    | Circle _ -> 0.0
+    | Rect (w, h) -> w * h
+
+let rec total (tree: Tree<i64>): i64 =
+    match tree with
+    | Leaf -> 0
+    | Node (left, value, right) -> total left + value + total right
+
+let describe (points: list<Point>) (name: str): str =
+    match (points, name) with
+    | ([], "") -> "nothing"
+    | ([{ x = 0; y = 0 }], _) -> "the origin"
+    | ({ x = px } :: _, _) -> $"{name}: {px}"
+    | (_, other) -> other
+
+let classify (numbers: list<i64>): i64 =
+    match numbers with
+    | [] -> 0
+    | [1] | [-1] -> 1
+    | (first :: _) as all -> all[0] - first
+
+let moved (p: Point): Point = { p with x = Geometry.double p.x }
+
+let same (a: 'a) (b: 'a): bool = a == b
+
+let swap (a: 'a) (b: 'b): ('b, 'a) = (b, a)
+
+let isOdd (n: i64): bool = !(n % 2 == 0) || n != 7 && n < 0
+
+let ratio (a: i64) (b: i64): i64
+    requires b > 0
+  = -a / b ** 2
+
+let small (n: i64): u8 = u8 (n % 100)
+
+let private bit (n: i64): i64 = shiftLeft 1 n
+
+let start = { x = Geometry.origin; y = 0 }
+let doubleAll = map Geometry.double
+let huge: bigint = 123456789012345678901234567890
+let tenth: f32 = 0.1
+let label = "süß\t\"1\""
+let arguments = args
+println (area (Circle 1e16))
+println (doubleAll [1; 2])
