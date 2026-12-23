@@ -85,6 +85,7 @@ Test File Format:
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)
     # expect-clipboard-type: <t> Expected MIME type of the last copy (empty for OSC 52)
     # expect-clipboard-target: <s> Expected selection of the last copy: clipboard or primary
+    # needs-endo:                The test starts endo, the one of this build (strict tests)
     # expect-nonempty            Assert output is non-empty
     # expect-expr: <endo-expr>   Endo expression that must evaluate to true against the
                                  trimmed actual output bound to `_` (repeatable — every

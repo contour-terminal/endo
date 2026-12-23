@@ -1,0 +1,1 @@
+env_block_script: a script is a process of its own, so an environment block applies to it; the old test expected a refusal
