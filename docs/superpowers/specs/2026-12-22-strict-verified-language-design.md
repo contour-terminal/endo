@@ -232,8 +232,9 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
 - A literal takes the type expected at that spot: an annotation, a parameter, or the other operand, as in
   `x + 5` with `x: u8`. One that does not fit its type is a compile error. If there is
   none, a whole number is `i64` and a fractional one `f64`. Later uses do not count: after
-  `let x = 5`, `x` is an `i64`, and passing it to a `u8` parameter is an error. **(call: the last
-  sentence)**
+  `let x = 5`, `x` is an `i64`, and passing it to a `u8` parameter is an error. Within one statement a
+  number stays open until its end, so `5 |> double` works for a `double` that takes a `bigint`. **(call:
+  the last two sentences)**
 - An arithmetic operator whose operands stay undetermined, as in `let add x y = x + y`, uses `i64`.
   `+` on strings needs a type that is known to be `str`. **(call)**
 - Conversions between number types are always explicit. Widening always succeeds; converting a whole
@@ -268,8 +269,12 @@ stays as it is. `docs/language/` alone is no guide, since it also describes thin
   numbers, on `str` by its bytes, and on `Size`, `TimeSpan` and `DateTime`. Where a generic function
   compares its arguments, or puts them into a `ref`, its type variable carries that restriction and it is
   checked at each call. **(call)**
-- If a field is read from a value of unknown type, and exactly one visible record type has that field, that
-  type is taken. Otherwise an annotation is needed. **(call)**
+- A type that is still unknown at the end of a statement and is no number, as in `println []`, needs an
+  annotation. **(call)**
+- `try e with` whose body gives a `result` or `option` unwraps `Ok` and `Some`, and hands `Error` and `None`
+  to the handler, as today.
+- If a field is read from a value of unknown type, and exactly one record type that the file declares or
+  imports has that field, that type is taken. Otherwise an annotation is needed. **(call)**
 - `unreachable` is an expression of any type for places that cannot be reached, such as the `None`
   arm when a condition rules out `None`. That it cannot be reached must be proven. **(call)**
 - Only functions and literals become generic by inference. `let r = ref []` has one element type, so
@@ -438,6 +443,9 @@ let loadConfig (path: str): result<Config, Error>
   that is itself only passed on. To store, return or keep `f`, its type must state its effects:
   `(f: unit -> unit uses net)`, or `uses none`. So the signature always shows which case applies.
 - Everywhere except parameters, a function type without `uses` means pure. **(call)**
+- **Variadic functions:** calling a known function `let f a ...rest` with its fixed arguments only passes an
+  empty list; with fewer it is a partial application. As a function value it takes the list as its last
+  argument. **(call)**
 - **Partial application. (call)** `a -> b -> c` and `a -> (b -> c)` are the same type, and a function value
   remembers how many arguments its definition takes. So:
   - Giving a known function fewer arguments than its definition has runs nothing. The resulting
