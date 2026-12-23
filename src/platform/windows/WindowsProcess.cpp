@@ -330,8 +330,12 @@ std::expected<core::platform::NativeHandle, core::platform::PlatformError> Windo
     auto const isWriteOnly = (flags & (O_WRONLY | O_RDWR)) == O_WRONLY;
     if (!isWriteOnly)
         access |= GENERIC_READ;
+    // Without the right to write anywhere else, every write goes to the end of the file, also after another
+    // process has written there.
+    constexpr auto AppendOnly = DWORD { FILE_READ_ATTRIBUTES | (FILE_GENERIC_WRITE & ~FILE_WRITE_DATA) };
+    auto const isAppending = (flags & O_APPEND) != 0;
     if ((flags & O_WRONLY) == O_WRONLY || (flags & O_RDWR) == O_RDWR)
-        access |= GENERIC_WRITE;
+        access |= isAppending ? AppendOnly : DWORD { GENERIC_WRITE };
 
     if (flags & O_CREAT)
     {
@@ -355,19 +359,22 @@ std::expected<core::platform::NativeHandle, core::platform::PlatformError> Windo
     // can lose non-ASCII characters for arbitrary Windows paths).
     auto const widePath = path.wstring();
     auto const* pathToOpen = (widePath == L"/dev/null") ? L"NUL" : widePath.c_str();
-    auto const handle = CreateFileW(pathToOpen,
-                                    access,
-                                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                    &sa,
-                                    creation,
-                                    FILE_ATTRIBUTE_NORMAL,
-                                    nullptr);
-
+    auto const open = [&](DWORD rights, DWORD how) {
+        return CreateFileW(
+            pathToOpen, rights, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, how, FILE_ATTRIBUTE_NORMAL, nullptr);
+    };
+    if (isAppending && creation == TRUNCATE_EXISTING)
+    {
+        // Windows truncates an existing file only for somebody who may write anywhere.
+        auto const truncated = open(GENERIC_WRITE, TRUNCATE_EXISTING);
+        if (truncated == INVALID_HANDLE_VALUE)
+            return std::unexpected(openErrorOf(GetLastError()));
+        CloseHandle(truncated);
+        creation = OPEN_EXISTING;
+    }
+    auto const handle = open(access, creation);
     if (handle == INVALID_HANDLE_VALUE)
         return std::unexpected(openErrorOf(GetLastError()));
-
-    if (flags & O_APPEND)
-        SetFilePointer(handle, 0, nullptr, FILE_END);
 
     return handle;
 }
