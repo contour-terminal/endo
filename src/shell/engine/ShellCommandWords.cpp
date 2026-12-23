@@ -56,10 +56,11 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
 
 std::vector<CompletionItem> ShellCommandWords::complete(ide::CompletionSpot const& spot,
                                                         std::string_view text,
-                                                        std::size_t cursor)
+                                                        std::size_t cursor,
+                                                        Purpose purpose)
 {
     auto items = std::vector<CompletionItem> {};
-    if (spot.place == CompletionPlace::Argument)
+    if (spot.place == CompletionPlace::Argument && purpose == Purpose::List)
     {
         auto shown = std::vector<CompletionCandidate> {};
         for (auto const& each: offeredFor(spot))

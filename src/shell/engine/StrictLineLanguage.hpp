@@ -65,6 +65,13 @@ class LineReader
     [[nodiscard]] virtual std::vector<std::string> modulesIn(std::string_view folder) = 0;
 };
 
+/// What candidates are looked for.
+enum class Purpose : uint8_t
+{
+    List,       ///< The user has asked for them.
+    Suggestion, ///< The grey text, while the user types on. No function of the user runs for it.
+};
+
 /// What the shell knows about commands, and no source does.
 class CommandWords
 {
@@ -79,9 +86,10 @@ class CommandWords
     /// @param spot A place of the kind Program, Argument or Path.
     /// @param text The line.
     /// @param cursor The byte offset of the place.
+    /// @param purpose What they are for.
     /// @return Programs, files, options and what functions of the user offer; each replaces the whole word.
     [[nodiscard]] virtual std::vector<core::tui::completer::CompletionItem> complete(
-        ide::CompletionSpot const& spot, std::string_view text, std::size_t cursor) = 0;
+        ide::CompletionSpot const& spot, std::string_view text, std::size_t cursor, Purpose purpose) = 0;
 
     /// @param text The start of a line.
     /// @return An earlier line that starts with it and is longer, or nothing.
@@ -134,6 +142,10 @@ class StrictLineLanguage final: public LineLanguage
         std::size_t cursor = 0;   ///< The place in it.
         ide::CompletionSpot spot; ///< What it is.
     };
+
+    [[nodiscard]] std::vector<core::tui::completer::CompletionItem> candidatesFor(std::string_view text,
+                                                                                  std::size_t cursor,
+                                                                                  Purpose purpose);
 
     /// Finds out what a place is, and remembers it.
     /// @return What the place was found in.

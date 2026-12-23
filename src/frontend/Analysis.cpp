@@ -425,14 +425,19 @@ Analyzer::Analyzer(Catalogue const& catalogue, ModuleSource& modules):
 {
 }
 
-Analysis Analyzer::analyze(std::filesystem::path path, std::string source)
+Analysis analysisOf(ExaminedFile examined, std::filesystem::path path, Catalogue const& catalogue)
 {
-    auto examined = _checker.examine(std::move(source), path);
     auto interfaces = interfacesOf(examined);
     return Analysis { std::make_unique<Analysis::Data const>(
         AnalysedFile {
             .path = std::move(path), .examined = std::move(examined), .interfaces = std::move(interfaces) },
-        _catalogue) };
+        catalogue) };
+}
+
+Analysis Analyzer::analyze(std::filesystem::path path, std::string source)
+{
+    auto examined = _checker.examine(std::move(source), path);
+    return analysisOf(std::move(examined), std::move(path), _catalogue);
 }
 
 } // namespace endo::frontend

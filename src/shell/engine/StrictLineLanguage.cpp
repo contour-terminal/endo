@@ -246,6 +246,13 @@ std::optional<std::string> StrictLineLanguage::describe(std::string const& text,
 
 std::vector<CompletionItem> StrictLineLanguage::complete(std::string_view text, std::size_t cursor)
 {
+    return candidatesFor(text, cursor, Purpose::List);
+}
+
+std::vector<CompletionItem> StrictLineLanguage::candidatesFor(std::string_view text,
+                                                              std::size_t cursor,
+                                                              Purpose purpose)
+{
     auto const analysis = find(text, cursor);
     if (!analysis)
         return {};
@@ -263,19 +270,27 @@ std::vector<CompletionItem> StrictLineLanguage::complete(std::string_view text, 
                                          [&](std::string_view folder) { return _reader.modulesIn(folder); }),
                        spot.prefix));
     };
+    auto const with = [&](CompletionPlace place) {
+        auto other = spot;
+        other.place = place;
+        return other;
+    };
     if (spot.place == CompletionPlace::Program)
     {
         // A word that nothing is known about is read as a program, but it can become any name.
-        auto value = spot;
-        value.place = CompletionPlace::Value;
         if (spot.quotes == WordQuotes::None)
-            addNames(value);
+            addNames(with(CompletionPlace::Value));
         append(items, builtinCommands(spot.prefix));
     }
+    // `open Tools` opens a module if there is one of that name, and otherwise runs the program `open`.
+    if (spot.place == CompletionPlace::Argument && spot.command == "open" && spot.arguments.empty())
+        addNames(with(CompletionPlace::Open));
     if (isInCommand(spot.place))
-        append(items, _words.complete(spot, text, cursor));
+        append(items, _words.complete(spot, text, cursor, purpose));
     else
         addNames(spot);
+    if (spot.fileNames == ide::FileNames::Possible)
+        append(items, _words.complete(with(CompletionPlace::Path), text, cursor, purpose));
 
     std::ranges::sort(items, [](CompletionItem const& a, CompletionItem const& b) {
         return a.score != b.score ? a.score > b.score : a.text < b.text;
@@ -290,7 +305,7 @@ std::optional<std::string> StrictLineLanguage::suggest(std::string_view text, st
     if (auto const line = _words.earlierLine(text))
         return line->substr(text.size());
 
-    auto const items = complete(text, cursor);
+    auto const items = candidatesFor(text, cursor, Purpose::Suggestion);
     auto const& spot = spotAt(text, cursor);
     if (spot.prefix.empty())
         return std::nullopt;
@@ -332,9 +347,11 @@ std::optional<frontend::Analysis> StrictLineLanguage::find(std::string_view text
 {
     auto const lines = SourceLines { std::string { text } };
     auto const position = lines.positionAt(cursor);
-    auto [spot, analysis] = ide::completionSpotAt(lines, position, [&](std::string withName) {
-        return _reader.examine(std::move(withName), position);
-    });
+    auto [spot, analysis] = ide::completionSpotAt(
+        lines,
+        position,
+        [&](std::string withName) { return _reader.examine(std::move(withName), position); },
+        frontend::syntax::Dialect::Prompt);
     _found = Found { .text = std::string { text }, .cursor = cursor, .spot = std::move(spot) };
     return std::move(analysis);
 }

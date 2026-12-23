@@ -10,6 +10,7 @@
 
 #include <frontend/Analysis.hpp>
 #include <frontend/check/Scheme.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 
 namespace endo::ide
 {
@@ -48,6 +49,13 @@ enum class FieldNames : uint8_t
     Possible,
 };
 
+/// Whether the name of a file fits beside a value.
+enum class FileNames : uint8_t
+{
+    No,
+    Possible, ///< Behind a `>` or `<` of the prompt, which can compare values or name a file.
+};
+
 /// What a completion at one place has to know.
 struct CompletionSpot
 {
@@ -58,6 +66,7 @@ struct CompletionSpot
     std::string prefix;       ///< The same without quotes and backslashes; `~` stays.
     WordQuotes quotes {};     ///< For Program, Argument and Path: the quotes that are open at the place.
     FieldNames fieldNames {}; ///< For Value.
+    FileNames fileNames {};   ///< For Value.
 
     std::string command; ///< For Argument and Path: the name of the program.
     /// For Argument: those in front of it, without quotes. One that is not plain text, such as `(f x)`, is as
@@ -94,9 +103,13 @@ struct FoundSpot
 /// @param source The text.
 /// @param position The place.
 /// @param examine Reads the text with the name.
+/// @param dialect Whether it is a file or a line of the prompt. There, the first word of a part is always a
+///                Program: with the name in it, it is another word, so what stands behind it was read in
+///                another way and says nothing.
 /// @return What the place is.
 [[nodiscard]] FoundSpot completionSpotAt(frontend::SourceLines const& source,
                                          frontend::SourcePosition position,
-                                         Examine const& examine);
+                                         Examine const& examine,
+                                         frontend::syntax::Dialect dialect = frontend::syntax::Dialect::File);
 
 } // namespace endo::ide

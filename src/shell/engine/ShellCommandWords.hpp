@@ -47,7 +47,8 @@ class ShellCommandWords final: public CommandWords
 
     [[nodiscard]] std::vector<CompletionItem> complete(ide::CompletionSpot const& spot,
                                                        std::string_view text,
-                                                       std::size_t cursor) override;
+                                                       std::size_t cursor,
+                                                       Purpose purpose) override;
     [[nodiscard]] std::optional<std::string> earlierLine(std::string_view text) override;
 
     [[nodiscard]] std::vector<std::string> takeErrors() override { return std::exchange(_errors, {}); }

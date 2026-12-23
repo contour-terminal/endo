@@ -11,6 +11,10 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Inference.hpp>
+#include <frontend/check/Resolver.hpp>
+#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/TestWordScope.hpp>
 #include <ide/TestAnalysis.hpp>
 
 using namespace endo;
@@ -24,19 +28,44 @@ using ide::testing::marked;
 namespace
 {
 
-/// Reads lines as files are read, so a command starts with `&`.
+/// Reads the parts of a line with the rules of the prompt. Values of earlier commands decide what a line is,
+/// but their types are not known.
 class TestReader final: public LineReader
 {
   public:
     [[nodiscard]] LineLook look(std::string_view /*text*/) override { return seen; }
 
     [[nodiscard]] std::optional<frontend::Analysis> examine(std::string text,
-                                                            frontend::SourcePosition /*position*/) override
+                                                            frontend::SourcePosition position) override
     {
         ++examined;
-        if (text.starts_with('#'))
+        auto diagnostics = frontend::Diagnostics { "" };
+        auto line = parseLine(text, frontend::syntax::testing::TestWordScope { scope }, diagnostics);
+        auto const part = std::ranges::find_if(line.parts, [&](frontend::syntax::LinePart const& each) {
+            return position < frontend::endOf(each.range);
+        });
+        // Behind an error, the last part is the one with it.
+        auto const isBehindError = part == line.parts.end() && diagnostics.hasErrors() && !line.parts.empty();
+        if (part == line.parts.end() && !isBehindError)
             return std::nullopt;
-        return _workspace.analyzer().analyze("/p/line.endo", std::move(text));
+        auto const& catalogue = frontend::Catalogue::builtIn();
+        auto typed = infer(resolve(std::move((isBehindError ? line.parts.back() : *part).file),
+                                   typedtree::FileKind::Session,
+                                   catalogue,
+                                   {},
+                                   diagnostics),
+                           catalogue,
+                           {},
+                           diagnostics);
+        return analysisOf({ .name = {},
+                            .source = std::move(text),
+                            .typed = std::move(typed),
+                            .imported = {},
+                            .modules = {},
+                            .diagnostics = {},
+                            .faultyModules = {} },
+                          {},
+                          catalogue);
     }
 
     [[nodiscard]] std::vector<frontend::VisibleName> names() override { return earlier; }
@@ -46,9 +75,10 @@ class TestReader final: public LineReader
         return _workspace.analyzer().modulesIn(folder, "/p/line.endo");
     }
 
-    LineLook seen;                              ///< What look() returns.
-    std::vector<frontend::VisibleName> earlier; ///< What names() returns.
-    int examined = 0;                           ///< How many times a line was read.
+    LineLook seen;                                        ///< What look() returns.
+    std::vector<frontend::VisibleName> earlier;           ///< What names() returns.
+    std::string scope = "let earlier = 1 ; let xs = [1]"; ///< What earlier commands have defined.
+    int examined = 0;                                     ///< How many times a line was read.
 
   private:
     ide::testing::Workspace _workspace { { { .path = "/lib/Tools.endo",
@@ -60,7 +90,8 @@ class TestWords final: public CommandWords
   public:
     [[nodiscard]] std::vector<CompletionItem> complete(ide::CompletionSpot const& /*spot*/,
                                                        std::string_view /*text*/,
-                                                       std::size_t /*cursor*/) override
+                                                       std::size_t /*cursor*/,
+                                                       Purpose /*purpose*/) override
     {
         return offered;
     }
@@ -154,12 +185,12 @@ TEST_CASE("StrictLineLanguage: names in an expression", "[strict-line]")
         { .name = "Shape", .kind = frontend::NameKind::Type, .type = "" },
     };
     CHECK(prompt.offers("let a = ear^", "earlier"));
-    CHECK(prompt.offers("let abc = 1\nab^", "abc"));
+    CHECK(prompt.offers("let abc = 1 in ab^", "abc"));
     CHECK(prompt.offers("1 |> dou^", "double"));
     CHECK_FALSE(prompt.offers("1 |> ear^", "earlier"));
     CHECK(prompt.offers("let a: Sha^", "Shape"));
     CHECK_FALSE(prompt.offers("let a = Sha^", "Shape"));
-    CHECK(prompt.offers("let a = [1]\na.^", "length"));
+    CHECK(prompt.offers("let a = [1].^", "length"));
     CHECK(prompt.offers("import To^", "Tools"));
     CHECK_FALSE(prompt.offers("let a = ear^", "abc"));
     CHECK_FALSE(prompt.offers("# ear^", "earlier"));
@@ -171,25 +202,91 @@ TEST_CASE("StrictLineLanguage: words of a command", "[strict-line]")
     prompt.reader.earlier = { { .name = "earlier", .kind = frontend::NameKind::Value, .type = "i64" } };
     prompt.words.offered = { { .text = "eager", .score = 50 } };
     // The first word can be a program, a command of Endo, or a name.
-    CHECK(prompt.offers("& ea^", "eager"));
-    CHECK(prompt.offers("& ea^", "earlier"));
-    CHECK(prompt.offers("& c^", "cd"));
-    CHECK(prompt.offers("& ls ea^", "eager"));
-    CHECK_FALSE(prompt.offers("& ls ea^", "earlier"));
+    CHECK(prompt.offers("ea^", "eager"));
+    CHECK(prompt.offers("ea^", "earlier"));
+    CHECK(prompt.offers("c^", "cd"));
+    CHECK(prompt.offers("ls ea^", "eager"));
+    CHECK_FALSE(prompt.offers("ls ea^", "earlier"));
     CHECK_FALSE(prompt.offers("let a = ea^", "eager"));
+}
+
+TEST_CASE("StrictLineLanguage: the first word can become anything", "[strict-line]")
+{
+    auto prompt = Prompt {};
+    prompt.reader.earlier = {
+        { .name = "xsum", .kind = frontend::NameKind::Value, .type = "list<i64> -> i64" }
+    };
+    prompt.words.offered = { { .text = "xsltproc", .score = 50 }, { .text = "iftop", .score = 50 } };
+    // What stands behind it was read for another word, and in front stands another part.
+    for (auto const* const line:
+         { "xs^", "xs^ |> map f", "xs^ <- 3", "xs^ + 1", "echo a && xs^", "let a = 1 ; xs^", "xs^ -l" })
+    {
+        CAPTURE(line);
+        CHECK(prompt.offers(line, "xsum"));
+        CHECK(prompt.offers(line, "xsltproc"));
+    }
+    CHECK(prompt.offers("if^", "if"));
+    CHECK(prompt.offers("if^", "iftop"));
+    CHECK(prompt.offers("so^", "sort"));
+    // In an expression that has started, only names fit.
+    CHECK_FALSE(prompt.offers("earlier + xs^", "xsltproc"));
+    CHECK_FALSE(prompt.offers("(xs^", "xsltproc"));
+    CHECK_FALSE(prompt.offers("xs.le^", "xsltproc"));
+}
+
+TEST_CASE("StrictLineLanguage: the folder of ls", "[strict-line]")
+{
+    // `ls src` is read as a call of the function with a string.
+    auto prompt = Prompt {};
+    prompt.words.offered = { { .text = "my dir/", .score = 50 }, { .text = "~/my dir/", .score = 50 } };
+    for (auto const* const line: { "ls my^",
+                                   "ls ^",
+                                   "ls 'my^",
+                                   "ls 'my^'",
+                                   "ls my^ |> map f",
+                                   "echo a && ls my^",
+                                   "ls -a my^",
+                                   "ls a my^" })
+    {
+        CAPTURE(line);
+        CHECK(prompt.offers(line, "my dir/"));
+    }
+    CHECK(prompt.offers("ls ~/my^", "~/my dir/"));
+    CHECK(prompt.inserted("ls 'my^", "my dir/") == "ls 'my dir/");
+    CHECK(prompt.inserted("ls my^", "my dir/") == "ls \"my dir/");
+    CHECK_FALSE(prompt.offers("println (ls \"my^\")", "my dir/"));
+}
+
+TEST_CASE("StrictLineLanguage: words with two readings", "[strict-line]")
+{
+    auto prompt = Prompt {};
+    prompt.reader.earlier = { { .name = "earlier", .kind = frontend::NameKind::Value, .type = "i64" },
+                              { .name = "Early", .kind = frontend::NameKind::Module, .type = "" } };
+    prompt.words.offered = { { .text = "ear.txt", .score = 50 } };
+    // `open` opens a module, or a file with the program of that name.
+    CHECK(prompt.offers("open Ear^", "Early"));
+    CHECK(prompt.offers("open ear^", "ear.txt"));
+    CHECK_FALSE(prompt.offers("cat Ear^", "Early"));
+    // It compares, or names a file.
+    CHECK(prompt.offers("earlier > ear^", "earlier"));
+    CHECK(prompt.offers("earlier > ear^", "ear.txt"));
+    CHECK_FALSE(prompt.offers("earlier |> ear^", "ear.txt"));
+    CHECK_FALSE(prompt.offers("ls > ear^", "earlier"));
+    // An unknown word behind such a function is a file.
+    CHECK(prompt.offers("sort ear^", "ear.txt"));
 }
 
 TEST_CASE("StrictLineLanguage: a candidate gets the quotes that it needs", "[strict-line]")
 {
     auto prompt = Prompt {};
-    CHECK(prompt.inserted("& cat my^", "myfile") == "& cat myfile");
-    CHECK(prompt.inserted("& cat my^", "my file") == "& cat \"my file\"");
-    CHECK(prompt.inserted("& cat my^", "my dir/") == "& cat \"my dir/");
-    CHECK(prompt.inserted("& cat 'my^", "my file") == "& cat 'my file'");
-    CHECK(prompt.inserted("& cat 'my^'", "my dir/") == "& cat 'my dir/'");
-    CHECK(prompt.inserted("& cat 'my^' b", "my file") == "& cat 'my file' b");
-    CHECK(prompt.inserted("& cat ~/my^", "~/my file") == "& cat ~/\"my file\"");
-    CHECK(prompt.inserted("& cat a^ b", "abc") == "& cat abc b");
+    CHECK(prompt.inserted("cat my^", "myfile") == "cat myfile");
+    CHECK(prompt.inserted("cat my^", "my file") == "cat \"my file\"");
+    CHECK(prompt.inserted("cat my^", "my dir/") == "cat \"my dir/");
+    CHECK(prompt.inserted("cat 'my^", "my file") == "cat 'my file'");
+    CHECK(prompt.inserted("cat 'my^'", "my dir/") == "cat 'my dir/'");
+    CHECK(prompt.inserted("cat 'my^' b", "my file") == "cat 'my file' b");
+    CHECK(prompt.inserted("cat ~/my^", "~/my file") == "cat ~/\"my file\"");
+    CHECK(prompt.inserted("cat a^ b", "abc") == "cat abc b");
     CHECK(prompt.inserted("let a = ear^", "earlier") == "let a = earlier");
 }
 
@@ -202,7 +299,7 @@ TEST_CASE("StrictLineLanguage: the grey suggestion", "[strict-line]")
     CHECK(prompt.suggested("^") == std::nullopt);
 
     prompt.words.offered = { { .text = "my file", .score = 50 } };
-    CHECK(prompt.suggested("& cat my^") == std::nullopt);
+    CHECK(prompt.suggested("cat my^") == std::nullopt);
 
     prompt.words.line = "let a = early + 1";
     CHECK(prompt.suggested("let a = ear^") == "ly + 1");
@@ -211,7 +308,7 @@ TEST_CASE("StrictLineLanguage: the grey suggestion", "[strict-line]")
 TEST_CASE("StrictLineLanguage: a line is read once for one completion", "[strict-line]")
 {
     auto prompt = Prompt {};
-    auto const line = std::string { "& cat my" };
+    auto const line = std::string { "cat my" };
     std::ignore = prompt.language.complete(line, line.size());
     CHECK(prompt.language.wordBefore(line, line.size()) == "my");
     std::ignore = prompt.language.inserted(line, line.size(), "myfile");
@@ -221,7 +318,7 @@ TEST_CASE("StrictLineLanguage: a line is read once for one completion", "[strict
 TEST_CASE("StrictLineLanguage: what the mouse is on", "[strict-line]")
 {
     auto prompt = Prompt {};
-    auto const text = prompt.language.describe("let abc = 1\nabc", { .line = 1, .character = 1 });
+    auto const text = prompt.language.describe("let d = let abc = 1 in abc", { .line = 0, .character = 24 });
     REQUIRE(text);
     CHECK(text->contains("abc: i64"));
     CHECK_FALSE(prompt.language.describe("# abc", { .line = 0, .character = 3 }));

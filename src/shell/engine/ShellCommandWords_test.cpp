@@ -30,10 +30,12 @@ struct TestShell
     }
 
     /// @return The texts that are offered for the last word of a line.
-    [[nodiscard]] std::vector<std::string> offered(ide::CompletionSpot const& spot, std::string_view text)
+    [[nodiscard]] std::vector<std::string> offered(ide::CompletionSpot const& spot,
+                                                   std::string_view text,
+                                                   Purpose purpose = Purpose::List)
     {
         auto texts = std::vector<std::string> {};
-        for (auto& item: words.complete(spot, text, text.size()))
+        for (auto& item: words.complete(spot, text, text.size(), purpose))
             texts.push_back(std::move(item.text));
         std::ranges::sort(texts);
         return texts;
@@ -92,6 +94,9 @@ TEST_CASE("ShellCommandWords: the function of the user comes first", "[strict-li
     auto shell = TestShell {};
     shell.answer = std::vector<Completion> { { .text = "release", .description = "", .detail = "" },
                                              { .text = "debug", .description = "", .detail = "" } };
+    // Never for the grey text.
+    std::ignore = shell.offered(argument("make", { "all" }, "re"), "make all re", Purpose::Suggestion);
+    CHECK(shell.asked.empty());
     CHECK(shell.offered(argument("make", { "all" }, "re"), "make all re")
           == std::vector<std::string> { "release" });
     CHECK(shell.asked == std::vector<std::string> { "make all re" });

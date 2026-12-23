@@ -122,6 +122,7 @@ namespace
             _lines { lines },
             _position { position },
             _closing { closing },
+
             _nodes { analysis.nodesAt(position) }
         {
         }
@@ -131,6 +132,12 @@ namespace
             if (auto const* const command = commandAround())
             {
                 findInCommand(*command);
+                return std::move(_spot);
+            }
+            if (auto const* const folder = folderOfList())
+            {
+                write(CompletionPlace::Argument, *folder);
+                _spot.command = "ls";
                 return std::move(_spot);
             }
             auto const word = wordAt(_lines, _position);
@@ -179,6 +186,28 @@ namespace
             if (parentAs<syntax::StringLit>(0) == nullptr)
                 return nullptr;
             return parentAs<syntax::CommandExpr>(parentAs<syntax::Interpolation>(1) == nullptr ? 1 : 2);
+        }
+
+        /// The prompt reads `ls src` as a call of the built-in function with a string, but it is written as a
+        /// command. No other call has a BuiltinName.
+        /// @return The word behind such an `ls` if the place is in it, or null.
+        [[nodiscard]] SourceRange const* folderOfList() const
+        {
+            for (auto const& node: _nodes)
+            {
+                auto const* const expr = std::get_if<syntax::Expr const*>(&node);
+                auto const* const call =
+                    expr == nullptr ? nullptr : std::get_if<syntax::Call>(&(*expr)->node);
+                auto const* const name =
+                    call == nullptr ? nullptr : std::get_if<syntax::BuiltinName>(&call->callee->node);
+                if (name == nullptr || name->name != "ls")
+                    continue;
+                // `ls` alone has the `.` that it stands for, in its own place.
+                auto const& word = call->arguments.front()->range;
+                if (isAround(word) && endOf(call->callee->range) < startOf(word))
+                    return &word;
+            }
+            return nullptr;
         }
 
         /// @return An argument in front of the place, see CompletionSpot::arguments.
@@ -497,6 +526,30 @@ namespace
         CompletionSpot _spot;
     };
 
+    /// Adds what the name at the place hides in a line of the prompt.
+    /// @param spot What the place is with the name.
+    /// @param analysis The part of the line with it.
+    /// @param source The line without it.
+    void openForPrompt(CompletionSpot& spot, Analysis const& analysis, SourceLines const& source)
+    {
+        if (spot.place != CompletionPlace::Value)
+            return;
+        auto const start = startOf(spot.replaced);
+        auto const& statements = analysis.tree().statements;
+        if (!statements.empty() && startOf(statements.front()->range) == start)
+        {
+            spot.place = CompletionPlace::Program;
+            return;
+        }
+        auto front = std::string_view { source.source() }.substr(0, source.offsetOf(start));
+        front = front.substr(0, front.find_last_not_of(" \t") + 1);
+        // `->`, `|>` and the like are other signs.
+        constexpr auto Signs = std::string_view { "<>=|-" };
+        if ((front.ends_with('>') || front.ends_with('<'))
+            && (front.size() == 1 || !Signs.contains(front[front.size() - 2])))
+            spot.fileNames = FileNames::Possible;
+    }
+
     /// @param quotes Quotes that are open.
     /// @return What closes them; empty for none.
     [[nodiscard]] std::string_view closingOf(WordQuotes quotes)
@@ -512,7 +565,10 @@ namespace
     }
 } // namespace
 
-FoundSpot completionSpotAt(SourceLines const& source, SourcePosition position, Examine const& examine)
+FoundSpot completionSpotAt(SourceLines const& source,
+                           SourcePosition position,
+                           Examine const& examine,
+                           syntax::Dialect dialect)
 {
     auto const at = source.offsetOf(position);
     auto const findWith = [&](std::string_view closing) {
@@ -521,7 +577,11 @@ FoundSpot completionSpotAt(SourceLines const& source, SourcePosition position, E
         text.insert(at, CompletionName);
         auto result = FoundSpot { .spot = {}, .analysis = examine(std::move(text)) };
         if (result.analysis)
+        {
             result.spot = SpotFinder { *result.analysis, source, position, closing }.run();
+            if (dialect == syntax::Dialect::Prompt)
+                openForPrompt(result.spot, *result.analysis, source);
+        }
         return result;
     };
     auto found = findWith({});
