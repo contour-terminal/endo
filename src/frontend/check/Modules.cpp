@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
 #include <iterator>
 #include <ranges>
@@ -15,6 +16,7 @@
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
+#include <libunicode/normalization.h>
 
 namespace endo::frontend
 {
@@ -54,14 +56,44 @@ namespace
                  .hint = "put what both files need into a module, a file with a name such as 'Tools.endo'" };
     }
 
-    /// @return What to do if a file has the wrong spelling in the import or on the disk.
+    [[nodiscard]] bool isAscii(std::string_view text) noexcept
+    {
+        return std::ranges::all_of(
+            text, [](char character) { return static_cast<unsigned char>(character) < 0b1000'0000; });
+    }
+
+    /// @param text The name of a file.
+    /// @return The name with accents joined to their letters, as far as Unicode has such characters. File
+    ///         systems store either form, and the user sees no difference.
+    [[nodiscard]] std::string composed(std::string_view text)
+    {
+        // The names of files are shorter, and the time grows faster than the length.
+        constexpr auto MaxLength = std::size_t { 1024 };
+        if (isAscii(text) || text.size() > MaxLength)
+            return std::string { text };
+        return unicode::to_nfc(text);
+    }
+
+    /// @return The path of a file with the extension of modules in place of its own.
+    [[nodiscard]] std::filesystem::path withEndoExtension(std::filesystem::path file)
+    {
+        file.replace_extension(EndoExtension);
+        return file;
+    }
+
+    /// @param actual A file with a name like that of a module, but in another spelling.
+    /// @param wanted The file that the import asks for.
+    /// @return What to write in the program, or how to rename the file if no program can import it.
     [[nodiscard]] std::string spellingHint(std::filesystem::path const& actual,
                                            std::filesystem::path const& wanted)
     {
-        auto const name = moduleNameOf(actual);
-        if (syntax::isCapitalized(name))
+        auto const renamed = withEndoExtension(actual);
+        auto const name = moduleNameOf(renamed);
+        auto const canBeImported = syntax::isCapitalized(name);
+        if (canBeImported && renamed == actual)
             return std::format("there is '{}', write: import {}", pathForMessage(actual), name);
-        return std::format("rename '{}' to '{}'", pathForMessage(actual), pathForMessage(wanted));
+        return std::format(
+            "rename '{}' to '{}'", pathForMessage(actual), pathForMessage(canBeImported ? renamed : wanted));
     }
 } // namespace
 
@@ -88,54 +120,52 @@ std::expected<LoadedModule, ImportError> FileModuleSource::load(std::string_view
 {
     auto relative = std::string { moduleName };
     std::ranges::replace(relative, '.', '/');
-    auto const stem = core::pathFromUtf8(relative);
-    auto const file = core::pathFromUtf8(relative + std::string { EndoExtension });
-    if (!stem || !file)
+    relative += EndoExtension;
+    auto const file = core::pathFromUtf8(relative);
+    if (!file)
         return std::unexpected { ImportError {
             .message = std::format("there is no module '{}'", moduleName), .searched = {}, .hint = {} } };
 
     auto const bases = basesFor(importer);
     for (auto const& base: bases)
     {
-        auto const presence = look(base.folder, *file);
-        if (!presence)
-            return std::unexpected { presence.error() };
-        if (*presence == Presence::Missing)
+        auto const found = look(base.folder, *file);
+        if (!found)
+            return std::unexpected { found.error() };
+        if (!*found)
             continue;
 
-        auto const path = base.folder / *file;
-        if (auto const kind = fileKindOf(path); kind != typedtree::FileKind::Module)
+        auto location = base.folder / **found;
+        if (auto const kind = fileKindOf(location); kind != typedtree::FileKind::Module)
             return std::unexpected { noModule(*file, kind) };
-        auto source = _fs.readFile(path);
+        auto source = _fs.readFile(location);
         if (!source)
             return std::unexpected { ImportError {
-                .message = std::format("cannot read '{}': {}", pathForMessage(path), source.error()),
+                .message = std::format("cannot read '{}': {}", pathForMessage(location), source.error()),
                 .searched = {},
                 .hint = {} } };
         return LoadedModule { .name = std::string { moduleName },
-                              .path = canonical(path),
+                              .path = canonical(location),
                               .place = base.place,
-                              .source = *std::move(source) };
+                              .source = *std::move(source),
+                              .location = std::move(location) };
     }
-
-    // A script can have a name without an extension.
-    for (auto const& base: bases)
-        if (look(base.folder, *stem) == Presence::Present)
-            return std::unexpected { noModule(*stem, fileKindOf(base.folder / *stem)) };
     return std::unexpected { missing(moduleName, bases, *file) };
 }
 
 /// @return The folders to look in, each one once.
 std::vector<FileModuleSource::Base> FileModuleSource::basesFor(std::filesystem::path const& importer) const
 {
-    // The prompt has no file; it stands for the current folder.
-    auto const file = canonical(importer);
     auto bases = std::vector<Base> {};
-    bases.push_back({ .folder = importer.has_filename() ? file.parent_path() : file,
-                      .place = ModulePlace::NextToImporter });
-    for (auto const& folder: _searchPaths)
+    auto const add = [&](std::filesystem::path folder, ModulePlace place) {
         if (!std::ranges::contains(bases, folder, &Base::folder))
-            bases.push_back({ .folder = folder, .place = ModulePlace::SearchPath });
+            bases.push_back({ .folder = std::move(folder), .place = place });
+    };
+    add(canonical(importer.parent_path()), ModulePlace::NextToImporter);
+    if (importer.has_filename())
+        add(canonical(importer).parent_path(), ModulePlace::NextToRealFile);
+    for (auto const& folder: _searchPaths)
+        add(folder, ModulePlace::SearchPath);
     return bases;
 }
 
@@ -146,39 +176,59 @@ FileModuleSource::Listing const& FileModuleSource::listingOf(std::filesystem::pa
         return known->second;
     auto listing = _fs.listDirectory(folder).transform(
         [](std::vector<core::platform::FileSystem::DirectoryEntry> const& entries) {
-            auto names = std::set<std::string, std::less<>> {};
+            auto names = Names {};
             for (auto const& entry: entries)
-                names.insert(core::pathToUtf8(entry.path.filename()));
+            {
+                auto name = core::pathToUtf8(entry.path.filename());
+                if (!isAscii(name))
+                    names.composed.emplace(composed(name), name);
+                names.exact.insert(std::move(name));
+            }
             return names;
         });
     return _listings.emplace(folder, std::move(listing)).first->second;
 }
 
-/// Looks for a file by its exact name.
+/// Looks for a file by its name. Only the form in which accents are stored makes no difference.
 /// @param folder A folder to look in.
 /// @param file The path of the file from there.
-/// @return Whether it is there, or why that is not known.
-std::expected<FileModuleSource::Presence, ImportError> FileModuleSource::look(
+/// @return The path from there as it is stored, nothing if it is not there, or why that is not known.
+std::expected<std::optional<std::filesystem::path>, ImportError> FileModuleSource::look(
     std::filesystem::path const& folder, std::filesystem::path const& file)
 {
-    if (!_fs.isRegularFile(folder / file))
-        return Presence::Missing;
+    auto const isThere = _fs.isRegularFile(folder / file);
+    if (!isThere && isAscii(core::pathToUtf8(file)))
+        return std::nullopt;
+
     // The file system may ignore case, so each part has to be among the names that a listing shows.
-    auto current = folder;
+    auto stored = std::filesystem::path {};
     for (auto const& part: file)
     {
+        auto const current = stored.empty() ? folder : folder / stored;
         auto const& listing = listingOf(current);
-        if (!listing)
+        if (!listing && isThere)
             return std::unexpected { ImportError {
                 .message =
                     std::format("cannot read the folder '{}': {}", pathForMessage(current), listing.error()),
                 .searched = {},
                 .hint = {} } };
-        if (!listing->contains(core::pathToUtf8(part)))
-            return Presence::Missing;
-        current /= part;
+        if (!listing)
+            return std::nullopt;
+
+        auto const name = core::pathToUtf8(part);
+        if (listing->exact.contains(name))
+        {
+            stored /= part;
+            continue;
+        }
+        auto const other = listing->composed.find(composed(name));
+        if (other == listing->composed.end())
+            return std::nullopt;
+        stored /= core::pathFromTrustedUtf8(other->second);
     }
-    return Presence::Present;
+    if (!_fs.isRegularFile(folder / stored))
+        return std::nullopt;
+    return stored;
 }
 
 /// Looks for a file without regard to case.
@@ -191,12 +241,12 @@ std::vector<std::filesystem::path> FileModuleSource::otherSpellings(std::filesys
     auto found = std::vector<std::filesystem::path> { {} };
     for (auto const& part: file)
     {
-        auto const wanted = core::pathToUtf8(part);
+        auto const wanted = composed(core::pathToUtf8(part));
         auto next = std::vector<std::filesystem::path> {};
         for (auto const& parent: found)
             if (auto const& listing = listingOf(parent.empty() ? folder : folder / parent); listing)
-                for (auto const& name: *listing)
-                    if (core::platform::equalsCaseInsensitive(name, wanted))
+                for (auto const& name: listing->exact)
+                    if (core::platform::equalsCaseInsensitive(composed(name), wanted))
                         next.push_back(parent / core::pathFromTrustedUtf8(name));
         found = std::move(next);
     }
@@ -218,9 +268,19 @@ ImportError FileModuleSource::missing(std::string_view moduleName,
     for (auto const& base: bases)
         for (auto const& actual: otherSpellings(base.folder, file))
         {
-            if (auto const kind = fileKindOf(base.folder / actual); kind != typedtree::FileKind::Module)
-                return noModule(actual, kind);
+            auto const renamed = withEndoExtension(actual);
+            if (auto const kind = fileKindOf(base.folder / renamed); kind != typedtree::FileKind::Module)
+                return noModule(renamed, kind);
             error.hint = spellingHint(actual, file);
+            return error;
+        }
+
+    auto const stem = std::filesystem::path { file }.replace_extension();
+    for (auto const& base: bases)
+        if (look(base.folder, stem).value_or(std::nullopt))
+        {
+            error.message = std::format("'{}' is no '.endo' file and cannot be imported", moduleName);
+            error.hint = "a module is a file with a name such as 'Tools.endo'";
             return error;
         }
     if (!syntax::isCapitalized(moduleName))

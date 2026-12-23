@@ -3,19 +3,25 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <format>
+#include <initializer_list>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/check/ImportGraph.hpp>
+#include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/syntax/Parser.hpp>
 
 using namespace endo::frontend;
 using core::platform::testing::InMemoryFileSystem;
+using endo::frontend::testing::LinkedFileSystem;
 
 namespace
 {
@@ -28,13 +34,20 @@ struct Program
 };
 
 /// Loads what a file of a file system imports. Modules are also looked for in `/lib`.
-[[nodiscard]] Program load(InMemoryFileSystem const& files, std::string const& path)
+[[nodiscard]] Program load(core::platform::FileSystem const& files, std::string const& path)
 {
     auto program = Program { .diagnostics = Diagnostics { path }, .graph = {} };
     auto source = FileModuleSource { files, { "/lib" } };
     auto const file = syntax::parse(files.readFile(path).value(), path, program.diagnostics);
     program.graph = loadImports(file, path, source, program.diagnostics);
     return program;
+}
+
+/// Does the same with files in memory.
+[[nodiscard]] Program load(std::initializer_list<core::platform::testing::FileEntry> files,
+                           std::string const& path)
+{
+    return load(InMemoryFileSystem { files }, path);
 }
 
 /// The names of the modules in their order.
@@ -245,4 +258,151 @@ TEST_CASE("ImportGraph: imports can be deep and many", "[frontend][modules]")
     auto const circular = load(files, "/p/a.endo");
     REQUIRE(circular.graph.modules.size() == static_cast<std::size_t>(Count));
     CHECK(circular.graph.modules.front().diagnostics.all().size() == 1);
+}
+
+TEST_CASE("ImportGraph: the file itself does not take the name of a module", "[frontend][modules]")
+{
+    struct Sample
+    {
+        std::string_view path;
+        std::string_view name;
+        std::string_view order;
+    };
+
+    auto const files = InMemoryFileSystem {
+        { .path = "/p/Deploy", .content = "import Deploy" },
+        { .path = "/p/Deploy.sh", .content = "import Deploy" },
+        { .path = "/p/Deploy.old.endo", .content = "import Deploy" },
+        { .path = "/p/init.endo", .content = "import Deploy" },
+        { .path = "/p/Deploy.endo", .content = "let d = 1" },
+        { .path = "/p/main.endo", .content = "import Tools.A" },
+        { .path = "/p/Tools/A.endo", .content = "import L" },
+        { .path = "/lib/L.endo", .content = "import A" },
+        { .path = "/lib/A.endo", .content = "let a = 1" },
+    };
+    auto const samples = std::to_array<Sample>({
+        { .path = "/p/Deploy", .name = "", .order = "Deploy" },
+        { .path = "/p/Deploy.sh", .name = "", .order = "Deploy" },
+        { .path = "/p/Deploy.old.endo", .name = "", .order = "Deploy" },
+        { .path = "/p/init.endo", .name = "", .order = "Deploy" },
+        { .path = "/p/Deploy.endo", .name = "Deploy", .order = "" },
+        { .path = "/p/main.endo", .name = "", .order = "A L Tools.A" },
+        { .path = "/p/Tools/A.endo", .name = "./A", .order = "A L" },
+    });
+    for (auto const& sample: samples)
+    {
+        INFO(sample.path);
+        auto const program = load(files, std::string { sample.path });
+        CHECK(reported(program).empty());
+        CHECK(program.graph.name == sample.name);
+        CHECK(orderOf(program) == sample.order);
+    }
+}
+
+TEST_CASE("ImportGraph: the prompt imports from the current folder", "[frontend][modules]")
+{
+    auto files = InMemoryFileSystem { { .path = "/p/A.endo", .content = "let a = 1" },
+                                      { .path = "/Up.endo", .content = "let u = 1" } };
+    files.setCurrentPath("/p");
+    for (auto const* const path: { "", "./" })
+    {
+        INFO(path);
+        auto diagnostics = Diagnostics { "prompt" };
+        auto source = FileModuleSource { files, {} };
+        auto const file = syntax::parse("import A\nimport Up", "prompt", diagnostics);
+        auto const graph = loadImports(file, path, source, diagnostics);
+        CHECK(graph.imports.contains("A"));
+        CHECK_FALSE(graph.imports.contains("Up"));
+        CHECK(graph.name.empty());
+    }
+}
+
+TEST_CASE("ImportGraph: modules around links", "[frontend][modules]")
+{
+    SECTION("each file is linked on its own")
+    {
+        auto const program =
+            load(LinkedFileSystem { { { .path = "/store1/init.endo", .content = "import Hosts" },
+                                      { .path = "/store2/Hosts.endo", .content = "import Names" },
+                                      { .path = "/store3/Names.endo", .content = "let n = 1" } },
+                                    { { .path = "/conf/init.endo", .target = "/store1/init.endo" },
+                                      { .path = "/conf/Hosts.endo", .target = "/store2/Hosts.endo" },
+                                      { .path = "/conf/Names.endo", .target = "/store3/Names.endo" } } },
+                 "/conf/init.endo");
+        CHECK(reported(program).empty());
+        CHECK(orderOf(program) == "Names Hosts");
+    }
+    SECTION("a linked script finds what is next to the real one")
+    {
+        auto const program =
+            load(LinkedFileSystem { { { .path = "/p/deploy.endo", .content = "import A" },
+                                      { .path = "/p/A.endo", .content = "import B" },
+                                      { .path = "/p/B.endo", .content = "let b = 1" } },
+                                    { { .path = "/bin/deploy", .target = "/p/deploy.endo" } } },
+                 "/bin/deploy");
+        CHECK(reported(program).empty());
+        CHECK(orderOf(program) == "B A");
+    }
+    SECTION("a file in both places is one module")
+    {
+        auto const program = load(
+            LinkedFileSystem { { { .path = "/p/a.endo", .content = "import Real\nimport Link\nimport Text" },
+                                 { .path = "/p/real/Real.endo", .content = "import Text" },
+                                 { .path = "/p/real/Text.endo", .content = "let t = 1" } },
+                               { { .path = "/p/Real.endo", .target = "/p/real/Real.endo" },
+                                 { .path = "/p/Link.endo", .target = "/p/real/Real.endo" },
+                                 { .path = "/p/Text.endo", .target = "/p/real/Text.endo" } } },
+            "/p/a.endo");
+        CHECK(reported(program).empty());
+        CHECK(orderOf(program) == "Text Real");
+        CHECK(importsOf(program, program.graph.imports) == "Link=Real Real=Real Text=Text");
+    }
+    SECTION("the neighbours of a linked module do not take a name")
+    {
+        // The two Text.endo are different files. Which one comes first makes no difference.
+        for (auto const& [source, order]: std::to_array<std::pair<std::string_view, std::string_view>>(
+                 { { "import Link\nimport Text", "C Text Link ./C ./Text" },
+                   { "import Text\nimport Link", "C Text ./C ./Text Link" } }))
+        {
+            INFO(source);
+            auto const program =
+                load(LinkedFileSystem { { { .path = "/p/a.endo", .content = std::string { source } },
+                                          { .path = "/lib/Text.endo", .content = "import C" },
+                                          { .path = "/lib/C.endo", .content = "let c = 1" },
+                                          { .path = "/real/Real.endo", .content = "import Text" },
+                                          { .path = "/real/Text.endo", .content = "import C" },
+                                          { .path = "/real/C.endo", .content = "let c = 2" } },
+                                        { { .path = "/p/Link.endo", .target = "/real/Real.endo" } } },
+                     "/p/a.endo");
+            CHECK(reported(program).empty());
+            CHECK(orderOf(program) == order);
+        }
+    }
+}
+
+TEST_CASE("ImportGraph: a long circle is shortened", "[frontend][modules]")
+{
+    auto const circleOf = [](int count) {
+        auto files = InMemoryFileSystem { { .path = "/p/a.endo", .content = "import M1" } };
+        for (auto const number: std::views::iota(1, count + 1))
+            files.addFile(std::format("/p/M{}.endo", number),
+                          std::format("import M{}", number < count ? number + 1 : 1));
+        return reported(load(files, "/p/a.endo"));
+    };
+    CHECK(
+        circleOf(11).contains(": circular import: M1 -> M2 -> M3 -> M4 -> M5 -> M6 -> M7 -> M8 -> M9 -> M10 "
+                              "-> M11 -> M1; "));
+    CHECK(
+        circleOf(12).contains(": circular import: M1 -> M2 -> M3 -> M4 -> M5 -> M6 -> M7 -> M8 -> M9 -> M10 "
+                              "-> \u2026 -> M12 -> M1; "));
+
+    // Many circles, all through the first module.
+    constexpr auto Count = 4'000;
+    auto files = InMemoryFileSystem { { .path = "/p/a.endo", .content = "import M1" } };
+    for (auto const number: std::views::iota(1, Count + 1))
+        files.addFile(std::format("/p/M{}.endo", number),
+                      std::format("import M1\nimport M{}", number < Count ? number + 1 : 1));
+    auto const text = reported(load(files, "/p/a.endo"));
+    CHECK(std::ranges::count(text, '\n') == Count + 1);
+    CHECK(text.size() < std::size_t { Count } * 300);
 }

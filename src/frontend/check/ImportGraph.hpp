@@ -23,7 +23,8 @@ using ModuleImports = std::map<std::string, std::size_t, std::less<>>;
 struct ImportedModule
 {
     /// Its name in the whole program; no two modules have the same. A module next to `Tools.A` that this
-    /// imports as `Text` is `Tools.Text`.
+    /// imports as `Text` is `Tools.Text`. If a link leads to a module whose name is taken, it gets one that
+    /// no import can have, such as `./Text`.
     std::string name;
     std::filesystem::path path; ///< The file, as ModuleSource::canonical() gives it.
     std::string source;         ///< Its text.
@@ -39,11 +40,14 @@ struct ImportGraph
     /// the order of the import lines. A module is there once, however often it is imported.
     std::vector<ImportedModule> modules;
     ModuleImports imports; ///< What the file itself imports.
+    /// The module of the file's own types. A script or session file has none, so it is empty. That of a
+    /// module is the name of the file, or `./` and that if the program has another module with this name.
+    std::string name;
 };
 
 /// Loads and parses the modules that a file imports, and those that they import.
 /// @param file The file. Its imports at the top level and in inline modules count, not those in functions.
-/// @param path Its path.
+/// @param path Its path as the user gave it, with links. An empty one stands for the prompt.
 /// @param source Finds the modules.
 /// @param diagnostics Receives the errors for the import lines of the file; those of a module are in
 ///                    ImportedModule::diagnostics.
