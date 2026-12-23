@@ -5,6 +5,8 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include <algorithm>
 #include <array>
@@ -17,9 +19,10 @@
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <list>
+#include <map>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -231,8 +234,7 @@ CompiledModule compiled(Program& program)
     return *std::move(module);
 }
 
-/// One way to run every tree: on both engines, and once more collecting garbage, where compiled code has to
-/// say which of its registers hold references.
+/// One way to run trees.
 struct Setup
 {
     std::string_view name;
@@ -252,10 +254,13 @@ constexpr auto Setups = std::to_array<Setup>({
       .collectGarbage = runtime::GarbageCollection::AtHostCalls },
 });
 
+/// Both engines: the first two setups. Enough for trees that only compute.
+constexpr auto Engines = std::span { Setups }.first<2>();
+
 /// A session with a host of its own.
 struct Machine
 {
-    explicit Machine(Setup const& setup): name { setup.name }
+    explicit Machine(Setup const& setup)
     {
         auto created = runtime::Session::create(
             { .engine = setup.engine, .collectGarbage = setup.collectGarbage }, host);
@@ -277,12 +282,36 @@ struct Machine
         CHECK(*ending == expected.ending);
     }
 
-    std::string_view name; ///< The name of the setup.
     TestHost host;
     std::optional<runtime::Session> session;
 };
 
-/// Compiles and runs trees in every setup, each time all in one session.
+/// The sessions created so far, by the name of their setup.
+std::map<std::string_view, Machine>& machines()
+{
+    static auto all = std::map<std::string_view, Machine> {};
+    return all;
+}
+
+/// The session of a setup. All tests share it, as creating a compiled one takes longer than running most
+/// trees; so modules that have a name need one that no other tree uses.
+Machine& machineFor(Setup const& setup)
+{
+    return machines().try_emplace(setup.name, setup).first->second;
+}
+
+/// Destroys the sessions after the last test. At the exit of the process it would be too late: Isoline's own
+/// static objects, which they need, are gone by then.
+class DestroyMachines final: public Catch::EventListenerBase
+{
+  public:
+    using EventListenerBase::EventListenerBase;
+
+    void testRunEnded(Catch::TestRunStats const& /*stats*/) override { machines().clear(); }
+};
+CATCH_REGISTER_LISTENER(DestroyMachines)
+
+/// Compiles and runs trees that only compute, on both engines.
 void runTrees(std::vector<TreeCase> const& cases)
 {
     struct Prepared
@@ -300,9 +329,9 @@ void runTrees(std::vector<TreeCase> const& cases)
         auto expected = build(program);
         prepared.push_back({ .name = name, .module = compiled(program), .expected = std::move(expected) });
     }
-    for (auto const& setup: Setups)
+    for (auto const& setup: Engines)
     {
-        auto machine = Machine { setup };
+        auto& machine = machineFor(setup);
         for (auto const& [name, module, expected]: prepared)
         {
             INFO(setup.name << ": " << name);
@@ -320,7 +349,9 @@ struct Printed
 };
 
 /// Prints the values of many expressions in one program.
-void runPrinted(std::vector<Printed> const& rows)
+/// @param rows The expressions.
+/// @param setups Where to run it: all Setups if the expressions themselves allocate.
+void runPrinted(std::vector<Printed> const& rows, std::span<Setup const> setups = Engines)
 {
     auto program = Program {};
     auto expected = Expected {};
@@ -330,10 +361,11 @@ void runPrinted(std::vector<Printed> const& rows)
         expected.output += text + "\n";
     }
     auto const module = compiled(program);
-    for (auto const& setup: Setups)
+    for (auto const& setup: setups)
     {
         INFO(setup.name);
-        auto machine = Machine { setup };
+        auto& machine = machineFor(setup);
+        machine.host.output.clear();
         auto const ending = machine.session->run(module);
         INFO((ending ? describe(*ending) : ending.error()));
         CHECK((ending && std::holds_alternative<Completed>(*ending)));
@@ -523,18 +555,8 @@ TreeFile readTreeFile(fs::path const& path)
     return { .name = path.stem().string(), .tree = *std::move(tree), .expected = readExpectations(text) };
 }
 
-/// Creates a session for each setup.
-std::list<Machine> makeMachines()
-{
-    auto machines = std::list<Machine> {};
-    for (auto const& setup: Setups)
-        machines.emplace_back(setup);
-    return machines;
-}
-
-/// Compiles the trees at @p path, a file or a folder, and runs them in every setup. Creating a session takes
-/// longer than running most trees, so files share @p machines; a folder gets sessions of its own.
-void runTreeFiles(fs::path const& path, std::list<Machine>& machines)
+/// Compiles the trees at @p path, a file or a folder, and runs them in every setup.
+void runTreeFiles(fs::path const& path)
 {
     auto files = std::vector<TreeFile> {};
     if (!fs::is_directory(path))
@@ -567,12 +589,12 @@ void runTreeFiles(fs::path const& path, std::list<Machine>& machines)
     }
     if (modules.empty())
         return;
-    auto own = fs::is_directory(path) ? makeMachines() : std::list<Machine> {};
-    for (auto& machine: own.empty() ? machines : own)
+    for (auto const& setup: Setups)
     {
+        auto& machine = machineFor(setup);
         for (auto const& [module, expected]: modules)
         {
-            INFO(machine.name << ": " << module.file);
+            INFO(setup.name << ": " << module.file);
             machine.host.output.clear();
             auto const ending = machine.session->run(module);
             INFO((ending ? describe(*ending) : ending.error()));
@@ -603,11 +625,10 @@ TEST_CASE("Trees.files")
         paths.push_back(entry.path());
     std::ranges::sort(paths);
     REQUIRE(!paths.empty());
-    auto machines = makeMachines();
     for (auto const& path: paths)
     {
         INFO(path.stem().string());
-        runTreeFiles(path, machines);
+        runTreeFiles(path);
     }
 }
 
@@ -748,7 +769,7 @@ TEST_CASE("Trees.toText_of_every_simple_type")
         rows.push_back({ .name = text,
                          .build = [=](Program& p) { return p.toText(p.literal(type, text)); },
                          .text = text });
-    runPrinted(rows);
+    runPrinted(rows, Setups);
 }
 
 // ---- Arithmetic
@@ -1455,6 +1476,6 @@ TEST_CASE("LocalStorage.every_place")
     for (auto const& setup: Setups)
     {
         INFO(setup.name);
-        Machine { setup }.run(compiledModule, { .output = "2\n4\n6\n7\n8\n9\n" });
+        machineFor(setup).run(compiledModule, { .output = "2\n4\n6\n7\n8\n9\n" });
     }
 }
