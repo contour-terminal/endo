@@ -151,6 +151,29 @@ TEST_CASE("Lowering: recursion that needs stack is found")
           .expected = "f calls f in line 1\n" },
         { .source = "let rec f (a: i64) (n: i64): i64 = if n < 1 then a else length (map (f a) [n - 1])",
           .expected = "f calls f in line 1\n" },
+        // In an arm of a match, in the value of a `let` and in a guard.
+        { .source = "let rec f (xs: list<i64>): i64 =\n"
+                    "    match xs with\n"
+                    "    | [] -> 0\n"
+                    "    | _ :: rest -> 1 + f rest",
+          .expected = "f calls f in line 4\n" },
+        { .source = "let rec f (xs: list<i64>): i64 =\n"
+                    "    match xs with\n"
+                    "    | [] -> 0\n"
+                    "    | _ :: rest ->\n"
+                    "        let n = f rest\n"
+                    "        n + 1",
+          .expected = "f calls f in line 5\n" },
+        { .source = "let rec f (xs: list<i64>): i64 =\n"
+                    "    match xs with\n"
+                    "    | _ :: rest when f rest > 0 -> 1\n"
+                    "    | _ -> 0",
+          .expected = "f calls f in line 3\n" },
+        { .source = "let rec f (xs: list<i64>): i64 =\n"
+                    "    match xs with\n"
+                    "    | [] -> 0\n"
+                    "    | _ :: rest -> f rest",
+          .expected = "" },
         // Without recursion, a call in the middle does no harm.
         { .source = "let f (n: i64): i64 = n\nlet g (n: i64): i64 = 1 + f n", .expected = "" },
     });
@@ -161,6 +184,8 @@ TEST_CASE("Lowering: recursion that needs stack is found")
     }
 }
 
+/// Does not find a chain of function values, which grows with the list although each recursive call is a tail
+/// call: `sumWith (fun sum -> first + next sum) rest`, where `next` is a parameter of `sumWith`.
 TEST_CASE("Lowering: the library needs no more stack for a longer list")
 {
     auto const trees = lowerLibrary(builtInLibrary());

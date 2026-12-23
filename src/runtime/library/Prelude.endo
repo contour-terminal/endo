@@ -4,14 +4,15 @@
 # of an inline module.
 #
 # This file defines what the functions do, and the verifier proves things about them. So it is written to
-# be proven, not to be fast: with recursion over the list, one element at a time. The runtime may replace
-# a function by a faster one that gives the same results and calls the functions passed to it in the same
-# order and equally often.
+# be proven, not to be fast: with recursion over the list, one element at a time. Only sorting goes over
+# lists of sorted lists, and merges two of them at a time. The runtime may replace a function by a faster one
+# that gives the same results and calls the functions passed to it in the same order and equally often.
 #
 # A list can be long, but the stack is short. So every recursive call is the last thing that its function
-# does. What was found so far is passed on in a parameter: `taken` has its elements in the opposite order,
-# since only the front of a list can grow, and is turned around at the end. So `mapOnto taken convert xs` is
-# `reverse taken @ map convert xs`, and the same holds for the other private functions with `taken`.
+# does. What was found so far is passed on in a parameter. In many functions this is `taken`: it has the
+# elements in the opposite order, since only the front of a list can grow, and is turned around at the end. So
+# `mapOnto taken convert xs` is `reverse taken @ map convert xs`. Other functions, such as `lengthFrom`, pass on
+# a result that is finished at the end.
 
 # --- Any value ---
 
