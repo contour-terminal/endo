@@ -576,7 +576,7 @@ TEST_CASE("Mistakes in definitions and clauses", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
         { "let global x = 1", 1, 5, "'let global' is not available in files", "'let export'" },
-        { "let passthrough x = 1", 1, 5, "'let passthrough' is not available in files", "remove" },
+        { "let passthrough x = 1", 1, 5, "'let passthrough' is no longer needed", "remove" },
         { "let mut use x = 1", 1, 9, "'use' cannot follow the words before it", "" },
         { "let export private x = 1", 1, 12, "'private' cannot follow the words before it", "" },
         { "let f (x: i64)\n    requires x > 0\n    uses net\n  = 1",

@@ -47,7 +47,7 @@ namespace
                           .hint =
                               "use 'let export' for an environment variable, and a module to share code" },
         RemovedModifier { .word = Word::Passthrough,
-                          .message = "'let passthrough' is not available in files",
+                          .message = "'let passthrough' is no longer needed",
                           .hint = "remove 'passthrough'; a command in the last line of a function prints" },
     };
 

@@ -26,6 +26,9 @@ namespace
         RemovedType { .name = "string", .replacement = "str" },
     };
 
+    /// The words that are the name of a type although they are no names elsewhere.
+    constexpr auto TypeKeywords = std::array { Word::Lazy, Word::Seq };
+
     /// What can follow a type, but needs parentheses around both inside of another type.
     struct TypeRest
     {
@@ -144,7 +147,7 @@ TypePtr Parser::parseTypePrimary()
     auto const range = peek().range;
     if (!isBoundary(peek()))
     {
-        if (peek().isName())
+        if (peek().isName() || std::ranges::contains(TypeKeywords, peek().word))
             return parseNamedType();
         if (at(Token::RndOpen))
             return parseParenType();

@@ -94,6 +94,7 @@ TEST_CASE("Types", "[frontend][parser]")
         { "let x: list<(i64 -> str)> = 1", "(let x : (list (-> i64 str)) 1)" },
         { "let x: list<\n  i64\n> = 1", "(let x : (list i64) 1)" },
         { "let x: (i64, str) = 1", "(let x : (tuple i64 str) 1)" },
+        { "let f (x: lazy<i64>): seq<seq<str>> = 1", "(let f ((: x (lazy i64))) : (seq (seq str)) 1)" },
         { "let x: () = 1", "(let x : () 1)" },
         { "let x: Math.Shape = 1", "(let x : Math.Shape 1)" },
         { "let f (g: a -> b -> c) = 1", "(let f ((: g (-> a b c))) 1)" },
