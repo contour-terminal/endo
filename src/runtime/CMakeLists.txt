@@ -91,17 +91,35 @@ if(ENDO_TESTING)
         Session.hpp
         natives/Calendar.cpp
         natives/Calendar.hpp
+        natives/Clock.cpp
+        natives/Clock.hpp
+        natives/Environment.cpp
+        natives/Environment.hpp
+        natives/Fetch.cpp
+        natives/Fetch.hpp
+        natives/Files.cpp
+        natives/Files.hpp
         natives/Json.cpp
         natives/Json.hpp
         natives/Markdown.cpp
         natives/Markdown.hpp
         natives/Paths.cpp
         natives/Paths.hpp
+        natives/Processes.cpp
+        natives/Processes.hpp
+        natives/System.hpp
+        natives/SystemText.cpp
+        natives/SystemText.hpp
         natives/Text.cpp
         natives/Text.hpp
     )
+    if(WIN32)
+        target_sources(endo-runtime PRIVATE natives/windows/System.cpp)
+    else()
+        target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
+    endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-typedtree isoline::core
+    target_link_libraries(endo-runtime PUBLIC endo-http endo-platform endo-typedtree isoline::core
         PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
     enable_sanitizers(endo-runtime)
@@ -116,9 +134,14 @@ if(ENDO_TESTING)
         Session_test.cpp
         TestEngine.hpp
         natives/Calendar_test.cpp
+        natives/Clock_test.cpp
+        natives/Environment_test.cpp
+        natives/Fetch_test.cpp
+        natives/Files_test.cpp
         natives/Json_test.cpp
         natives/Markdown_test.cpp
         natives/Paths_test.cpp
+        natives/Processes_test.cpp
         natives/Text_test.cpp
     )
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)

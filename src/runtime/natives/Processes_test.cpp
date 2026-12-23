@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <platform/testing/MockProcessManager.hpp>
+#include <platform/testing/MockProcessProvider.hpp>
+#include <runtime/natives/Processes.hpp>
+
+using namespace endo::runtime;
+using namespace std::string_literals;
+using core::platform::PlatformError;
+using endo::platform::ProcessEntry;
+using endo::platform::WaitResult;
+
+namespace
+{
+
+/// The number of the own process in these tests.
+constexpr auto OwnProcess = int64_t { 50 };
+
+/// What a manager says about a process that has not ended.
+constexpr auto StillRuns = WaitResult { .exitCode = -1 };
+
+/// Notes the signals instead of sending them.
+class FakeControl final: public natives::ProcessControl
+{
+  public:
+    [[nodiscard]] int64_t ownProcess() const override { return OwnProcess; }
+
+    [[nodiscard]] std::expected<void, std::string> send(int64_t process, int64_t signal) override
+    {
+        sent.emplace_back(process, signal);
+        return {};
+    }
+
+    std::vector<std::pair<int64_t, int64_t>> sent; ///< The processes and their signals.
+};
+
+/// Does not wait.
+class NoPauser final: public natives::Pauser
+{
+  public:
+    void pause(std::chrono::milliseconds /*duration*/) override {}
+};
+
+bool goOn()
+{
+    return false;
+}
+
+/// Processes that only the test sees, and the programs `/bin/tool` and `/bin/text`, which cannot be executed.
+struct Fixture
+{
+    core::platform::testing::TestProcessEnvironment variables;
+    core::platform::testing::InMemoryFileSystem files;
+    natives::Environment environment { variables, files, {} };
+    endo::platform::testing::MockProcessManager manager;
+    endo::platform::testing::MockProcessProvider provider;
+    FakeControl control;
+    NoPauser pauser;
+    natives::Processes processes { { .environment = environment,
+                                     .files = files,
+                                     .manager = manager,
+                                     .provider = provider,
+                                     .control = control,
+                                     .pauser = pauser } };
+
+    Fixture()
+    {
+        REQUIRE(variables.set("PATH", "/bin"));
+        REQUIRE(files.writeFile("/bin/tool", ""));
+        REQUIRE(files.setPermissions("/bin/tool", std::filesystem::perms { 0755 }));
+        REQUIRE(files.writeFile("/bin/text", ""));
+        REQUIRE(files.setPermissions("/bin/text", std::filesystem::perms { 0644 }));
+    }
+
+    /// The code of the error of a program, or 0 if there is none.
+    int64_t run(std::string_view program, std::vector<std::string> const& arguments = {})
+    {
+        auto const result = processes.exec(program, arguments, goOn);
+        REQUIRE(result);
+        return *result ? 0 : result->error().code;
+    }
+};
+
+} // namespace
+
+TEST_CASE("natives.Processes.exec")
+{
+    auto fixture = Fixture {};
+    auto looks = 0;
+    fixture.manager.onWait([&](auto, auto) { return ++looks < 3 ? StillRuns : WaitResult {}; });
+    CHECK(fixture.run("tool", { "a", "b c" }) == 0);
+    CHECK(looks == 3);
+    REQUIRE(fixture.manager.spawnedConfigs().size() == 1);
+    CHECK(fixture.manager.spawnedConfigs().front().program == "/bin/tool");
+    CHECK(fixture.manager.spawnedConfigs().front().arguments == std::vector { "a"s, "b c"s });
+}
+
+TEST_CASE("natives.Processes.exec.errors")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.run("missing") == 127);
+    CHECK(fixture.run("/bin/missing") == 127);
+    CHECK(fixture.run("/bin/text") == 126);
+    CHECK(fixture.run("tool", { "a\0b"s }) == 126);
+    CHECK(fixture.manager.spawnedConfigs().empty());
+
+    fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
+    CHECK(fixture.run("tool") == 3);
+    fixture.manager.onWait(
+        [](auto, auto) { return WaitResult { .exitCode = 137, .signaled = true, .signal = 9 }; });
+    CHECK(fixture.run("tool") == 137);
+    fixture.manager.onSpawn([](auto const&) { return std::unexpected(PlatformError::ForkFailed); });
+    CHECK(fixture.run("tool") == 126);
+}
+
+TEST_CASE("natives.Processes.exec.stop")
+{
+    auto fixture = Fixture {};
+    // This one ends only when it is forced to.
+    fixture.manager.onWait([&](auto, auto) {
+        auto const& sent = fixture.manager.sentSignals();
+        return !sent.empty() && sent.back().second == 9 ? WaitResult { .signaled = true, .signal = 9 }
+                                                        : StillRuns;
+    });
+    CHECK_FALSE(fixture.processes.exec("tool", {}, [] { return true; }));
+    REQUIRE(fixture.manager.sentSignals().size() == 2);
+    CHECK(fixture.manager.sentSignals().front().second == 15);
+}
+
+TEST_CASE("natives.Processes.list")
+{
+    auto fixture = Fixture {};
+    fixture.provider.setProcesses({
+        ProcessEntry {
+            .pid = 70, .ppid = 1, .user = "me", .cpuPercent = 1.5, .memKb = 2, .command = "tool\xFF" },
+        ProcessEntry { .pid = 3, .ppid = 1, .user = "", .cpuPercent = 0, .memKb = 0, .command = "" },
+    });
+    auto const list = fixture.processes.list();
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].pid == 3);
+    CHECK(list[1].pid == OwnProcess);
+    CHECK(list[2].pid == 70);
+    CHECK(list[2].ppid == 1);
+    CHECK(list[2].user == "me");
+    CHECK(list[2].cpu == 1.5);
+    CHECK(list[2].mem == 2048);
+    CHECK(list[2].command == "tool\uFFFD");
+}
+
+TEST_CASE("natives.Processes.signal")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.processes.kill(70));
+    CHECK(fixture.processes.signal(2, 71));
+    CHECK_FALSE(fixture.processes.kill(0));
+    CHECK_FALSE(fixture.processes.signal(0, -1));
+    CHECK(fixture.control.sent == std::vector<std::pair<int64_t, int64_t>> { { 70, 15 }, { 71, 2 } });
+}
+
+TEST_CASE("natives.Processes.nativeControl")
+{
+    // Signal 0 only asks, and the other numbers reach nobody.
+    auto const control = natives::nativeProcessControl();
+    CHECK(control->send(control->ownProcess(), 0));
+    CHECK_FALSE(control->send(control->ownProcess(), 1'000));
+    CHECK_FALSE(control->send(std::numeric_limits<int64_t>::max(), 0));
+}

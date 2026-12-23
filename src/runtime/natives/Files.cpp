@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/GlobMatch.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <format>
+#include <span>
+#include <system_error>
+#include <utility>
+
+#include <runtime/natives/Files.hpp>
+#include <runtime/natives/SystemText.hpp>
+
+namespace endo::runtime::natives
+{
+
+namespace
+{
+    namespace fs = std::filesystem;
+
+    /// How much readAll() reads at once.
+    constexpr auto ChunkSize = std::size_t { 64 * 1024 };
+
+    /// The message for something that failed at a path.
+    std::string failure(std::string_view action, std::string_view path, std::string_view reason)
+    {
+        return toValidUtf8(std::format("cannot {} '{}': {}", action, path, reason));
+    }
+
+    /// A path for the system, or the message why there is none.
+    std::expected<fs::path, std::string> systemPath(std::string_view action, std::string_view path)
+    {
+        if (auto result = toSystemPath(path))
+            return *std::move(result);
+        return std::unexpected(failure(action, path, "no path can contain the code point 0"));
+    }
+
+    /// Whether nothing can be at @p path since a part in front of the last one is a file.
+    bool leadsThroughFile(core::platform::FileSystem const& files, fs::path const& path)
+    {
+        auto parent = path.parent_path();
+        while (!files.exists(parent) && parent != parent.parent_path())
+            parent = parent.parent_path();
+        return files.exists(parent) && !files.isDirectory(parent);
+    }
+} // namespace
+
+std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view path) const
+{
+    constexpr auto Action = std::string_view { "list" };
+    auto const place = systemPath(Action, path);
+    if (!place)
+        return std::unexpected(place.error());
+
+    auto const lastPart = fromSystemPath(place->filename());
+    auto const isPattern = core::platform::containsGlobChars(lastPart);
+    if (!isPattern && !_dependencies.files.isDirectory(*place))
+    {
+        auto const absolutePath = absolute(*place);
+        if (!absolutePath)
+            return std::unexpected(absolutePath.error());
+        auto file = describe(*place, lastPart, *absolutePath);
+        if (!file)
+            return std::unexpected(failure(Action, path, file.error().message()));
+        auto result = std::vector<FileInfo> {};
+        result.push_back(*std::move(file));
+        return result;
+    }
+
+    auto directory = isPattern ? place->parent_path() : *place;
+    if (directory.empty())
+        directory = ".";
+    auto const absoluteDirectory = absolute(directory);
+    if (!absoluteDirectory)
+        return std::unexpected(absoluteDirectory.error());
+    auto const entries = _dependencies.files.listDirectory(directory);
+    if (!entries)
+        return std::unexpected(toValidUtf8(entries.error()));
+
+    auto result = std::vector<FileInfo> {};
+    for (auto const& entry: *entries)
+    {
+        auto name = fromSystemPath(entry.path.filename());
+        if (isPattern && !core::platform::globMatchFilename(name, lastPart))
+            continue;
+        auto absolutePath = pathJoin(_dependencies.pathStyle, *absoluteDirectory, name);
+        auto info = describe(entry.path, std::move(name), std::move(absolutePath));
+        if (info)
+            result.push_back(*std::move(info));
+        else if (info.error() != std::errc::no_such_file_or_directory)
+            return std::unexpected(failure(Action, fromSystemPath(entry.path), info.error().message()));
+    }
+    std::ranges::sort(result, {}, &FileInfo::name);
+    return result;
+}
+
+std::expected<Files::Handle, std::string> Files::open(std::string_view path, std::string_view mode)
+{
+    constexpr auto Action = std::string_view { "open" };
+    auto const known = modes();
+    auto const found = std::ranges::find(known, mode, &Mode::name);
+    if (found == known.end())
+        return std::unexpected(failure(Action, path, std::format("there is no mode '{}'", mode)));
+    return systemPath(Action, path).and_then([&](fs::path const& place) {
+        return found->open(_dependencies.files, place)
+            .transform([&](OpenFile file) {
+                auto const handle = _nextHandle++;
+                _open.emplace(handle, std::move(file));
+                return handle;
+            })
+            .transform_error([&](std::string const& reason) { return failure(Action, path, reason); });
+    });
+}
+
+void Files::close(Handle handle)
+{
+    _open.erase(handle);
+}
+
+std::expected<std::optional<std::string>, std::string> Files::readLine(Handle handle)
+{
+    auto const found = _open.find(handle);
+    if (found == _open.end())
+        return std::unexpected("cannot read a line: the file is closed");
+    auto* const reader = found->second.reader.get();
+    if (reader == nullptr)
+        return std::unexpected("cannot read a line: the file was not opened to be read");
+
+    // A file can have grown since its end was reached.
+    reader->clear();
+    auto line = std::string {};
+    std::getline(*reader, line);
+    if (reader->bad())
+        return std::unexpected("cannot read a line: the system reports an error");
+    if (reader->fail())
+        return std::nullopt;
+    if (!isValidUtf8(line))
+        return std::unexpected("cannot read a line: it is not UTF-8");
+    return line;
+}
+
+std::expected<std::string, std::string> Files::readAll(std::string_view path) const
+{
+    constexpr auto Action = std::string_view { "read" };
+    auto const place = systemPath(Action, path);
+    if (!place)
+        return std::unexpected(place.error());
+    // FileSystem::readFile() takes a directory for an empty file.
+    auto const reader = _dependencies.files.openRead(*place);
+    if (!reader)
+        return std::unexpected(failure(Action, path, reader.error()));
+
+    auto content = std::string {};
+    while (**reader)
+    {
+        auto const size = content.size();
+        content.resize(size + ChunkSize);
+        (*reader)->read(&content[size], static_cast<std::streamsize>(ChunkSize));
+        content.resize(size + static_cast<std::size_t>((*reader)->gcount()));
+    }
+    if ((*reader)->bad())
+        return std::unexpected(failure(Action, path, "the system reports an error"));
+    if (!isValidUtf8(content))
+        return std::unexpected(failure(Action, path, "it is not UTF-8"));
+    return content;
+}
+
+std::expected<void, std::string> Files::writeAll(std::string_view path, std::string_view content) const
+{
+    return systemPath("write", path)
+        .and_then([&](fs::path const& place) { return _dependencies.files.writeFile(place, content); })
+        .transform_error(toValidUtf8);
+}
+
+std::expected<void, std::string> Files::appendAll(std::string_view path, std::string_view content) const
+{
+    return systemPath("write", path)
+        .and_then([&](fs::path const& place) { return _dependencies.files.appendFile(place, content); })
+        .transform_error(toValidUtf8);
+}
+
+std::expected<int64_t, std::string> Files::size(std::string_view path) const
+{
+    constexpr auto Action = std::string_view { "get the size of" };
+    auto const place = systemPath(Action, path);
+    if (!place)
+        return std::unexpected(place.error());
+    if (_dependencies.files.isDirectory(*place))
+        return std::unexpected(failure(Action, path, "it is a directory"));
+    return _dependencies.files.fileSize(*place)
+        .transform([](std::uintmax_t size) { return static_cast<int64_t>(size); })
+        .transform_error(toValidUtf8);
+}
+
+bool Files::exists(std::string_view path) const
+{
+    auto const place = toSystemPath(path);
+    return place && _dependencies.files.exists(*place);
+}
+
+std::expected<void, std::string> Files::remove(std::string_view path) const
+{
+    auto const place = toSystemPath(path);
+    if (!place)
+        return {};
+    auto const removed = _dependencies.files.remove(*place);
+    if (removed || leadsThroughFile(_dependencies.files, *place))
+        return {};
+    return std::unexpected(toValidUtf8(removed.error()));
+}
+
+std::span<Files::Mode const> Files::modes()
+{
+    using core::platform::FileSystem;
+    using core::platform::WriteMode;
+
+    static constexpr auto ToRead = [](auto stream) {
+        return OpenFile { .reader = std::move(stream), .writer = nullptr };
+    };
+    static constexpr auto ToWrite = [](auto stream) {
+        return OpenFile { .reader = nullptr, .writer = std::move(stream) };
+    };
+    static constexpr auto All = std::array {
+        Mode { .name = "r",
+               .open = [](FileSystem const& files,
+                          fs::path const& path) { return files.openRead(path).transform(ToRead); } },
+        Mode { .name = "w",
+               .open =
+                   [](FileSystem const& files, fs::path const& path) {
+                       return files.openWrite(path, WriteMode::Truncate).transform(ToWrite);
+                   } },
+        Mode { .name = "a",
+               .open =
+                   [](FileSystem const& files, fs::path const& path) {
+                       return files.openWrite(path, WriteMode::Append).transform(ToWrite);
+                   } },
+        Mode { .name = "rw",
+               .open = [](FileSystem const& files,
+                          fs::path const& path) { return files.openReadWrite(path).transform(ToRead); } },
+    };
+    return All;
+}
+
+std::expected<FileInfo, std::error_code> Files::describe(fs::path const& path,
+                                                         std::string name,
+                                                         std::string absolutePath) const
+{
+    return _dependencies.entries.read(path).transform([&](EntryStatus const& status) {
+        return FileInfo {
+            .name = std::move(name),
+            .size = status.size,
+            .mode = status.mode,
+            .mtime = dateTimeFromEpoch(status.mtime),
+            .isDir = status.isDir,
+            .isSymlink = status.isSymlink,
+            .target = fromSystemPath(status.target),
+            .path = std::move(absolutePath),
+        };
+    });
+}
+
+std::expected<std::string, std::string> Files::absolute(fs::path const& path) const
+{
+    auto const style = _dependencies.pathStyle;
+    auto result = fromSystemPath(path);
+    if (!pathIsAbsolute(style, result))
+    {
+        auto const start = currentDirectory(_dependencies.directory);
+        if (!start)
+            return std::unexpected(start.error());
+        result = pathJoin(style, fromSystemPath(*start), result);
+    }
+    // Behind a symbolic link, `..` leads elsewhere than the text says. Windows goes by the text itself.
+    if (style == PathStyle::Posix && result.contains(".."))
+        return result;
+    return pathNormalize(style, result);
+}
+
+} // namespace endo::runtime::natives
