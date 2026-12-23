@@ -35,15 +35,6 @@ struct Parser::DeclarationRule
     Item (Parser::*parse)(); ///< Reads the declaration.
 };
 
-/// A word that starts no statement of its own in a file.
-struct Parser::MisplacedWord
-{
-    Word word;                ///< The word.
-    Follower follower;        ///< What has to follow; else the word is an ordinary name.
-    std::string_view message; ///< What is wrong.
-    std::string_view hint;    ///< What to do.
-};
-
 /// @return How the declaration at the current token is read, or null if there is none. Those that start
 ///         with `let` are not in the table.
 Parser::DeclarationRule const* Parser::findDeclaration()
@@ -81,38 +72,12 @@ bool Parser::isFollowedBy(Follower follower)
 /// Fails if the current token starts something that cannot stand where a statement starts.
 void Parser::inspectStatementStart()
 {
-    static constexpr auto Words = std::array {
-        MisplacedWord { .word = Word::Export,
-                        .follower = Follower::Name,
-                        .message = "'export' is not available in files",
-                        .hint = "write: let export NAME = value" },
-        MisplacedWord { .word = Word::Uses,
-                        .follower = Follower::Name,
-                        .message = "the 'uses' line of a script stands before its first statement, in the "
-                                   "first column",
-                        .hint = "in a function, it stands in front of the '='" },
-        MisplacedWord { .word = Word::Requires,
-                        .follower = Follower::Operand,
-                        .message = "'requires' stands between the head of a function and its '='",
-                        .hint = "inside of a function, write: assert condition" },
-        MisplacedWord { .word = Word::Ensures,
-                        .follower = Follower::Operand,
-                        .message = "'ensures' stands between the head of a function and its '='",
-                        .hint = "inside of a function, write: assert condition" },
-        MisplacedWord { .word = Word::Invariant,
-                        .follower = Follower::Operand,
-                        .message = "'invariant' stands at the start of the body of a loop",
-                        .hint = "elsewhere, write: assert condition" },
-        MisplacedWord { .word = Word::Decreases,
-                        .follower = Follower::Operand,
-                        .message = "'decreases' stands in front of the '=' of a function, or at the start of "
-                                   "the body of a loop",
-                        .hint = {} },
-    };
-
-    auto const* const misplaced = findRow(Words, peek().word, &MisplacedWord::word);
-    if (misplaced != nullptr && isFollowedBy(misplaced->follower))
-        fail(peek().range, std::string { misplaced->message }, std::string { misplaced->hint });
+    auto const& token = peek();
+    if (token.word == Word::Export && isFollowedBy(Follower::Name))
+        fail(token.range, "'export' is not available in files", "write: let export NAME = value");
+    // Here also a word in the middle of a line would not be a name.
+    if (isClauseWord(token) && (startsClause(token) || hasOperandBehind()))
+        failClause(ClausePlace::Elsewhere);
 }
 
 Parser::Item Parser::parseDeclaration(DeclarationRule const& rule)
@@ -160,29 +125,72 @@ Parser::Item Parser::parseModuleDecl()
     take();
     auto name = parseIdentifier("the name of the module");
     expect(Token::Equal, "after the name in", opening);
-    auto body = parseBody("=", opening);
-    failOtherStatements(*body);
+    auto body = parseModuleBody(opening);
     return itemOf(
         make<Stmt>(spanFrom(opening.range), ModuleDecl { .name = std::move(name), .body = std::move(body) }));
 }
 
-/// Fails if something else than a definition stands in a module.
-/// @param body What stands in it.
-void Parser::failOtherStatements(Expr const& body)
+/// Reads the definitions in a module.
+/// @param opening The `module`.
+ExprPtr Parser::parseModuleBody(Opening const& opening)
 {
-    constexpr auto IsDefinition = [](StmtPtr const& statement) {
-        return std::visit([]<typename Node>(Node const& /*node*/) { return IsModuleMember<Node>; },
-                          statement->node);
-    };
-    auto const* const block = std::get_if<Block>(&body.node);
-    auto range = std::optional { body.range };
-    if (block != nullptr)
+    // If the module is a member of the file or of another module, a mistake in it ends only one of its own.
+    auto const isMember = _layout.column == _memberColumns.back();
+    if (isMember && peek().isFirstOnLine && !at(Token::EndOfInput)
+        && peek().layoutColumn > _layout.blockColumn)
+        return parseMembers();
+
+    auto body = parseBody("=", opening);
+    if (auto const* const block = std::get_if<Block>(&body->node))
+        for (auto const& statement: block->statements)
+            failOtherStatement(*statement);
+    else
+        failNoDefinition(body->range);
+    return body;
+}
+
+/// Reads definitions that begin a line in the column of the current token, and goes on behind mistakes.
+ExprPtr Parser::parseMembers()
+{
+    auto const scope = LayoutScope { *this, blockLayout() };
+    auto const placeholders = _placeholders;
+    auto const start = peek().range;
+    auto statements = std::vector<StmtPtr> {};
+    _memberColumns.push_back(_layout.column);
+    do
     {
-        auto const other = std::ranges::find_if_not(block->statements, IsDefinition);
-        range = other != block->statements.end() ? std::optional { (*other)->range } : std::nullopt;
-    }
-    if (range)
-        fail(*range, "a module contains only definitions", "give the value a name with 'let'");
+        auto const statement = peek().serial;
+        statements.push_back(toStatement(parseItem()));
+        failOtherStatement(*statements.back());
+        endStatement();
+        if (_failed)
+            recover(statement);
+        _placeholders = placeholders;
+    } while (!at(Token::EndOfInput) && !isBehindModule());
+    _memberColumns.pop_back();
+    return make<Expr>(spanFrom(start),
+                      Block { .style = BlockStyle::Layout, .statements = std::move(statements) });
+}
+
+/// @return Whether the current token begins a line further left than the members of the current module.
+bool Parser::isBehindModule() const noexcept
+{
+    return _memberColumns.size() > 1 && peek().isFirstOnLine && peek().layoutColumn < _memberColumns.back();
+}
+
+/// Reports a statement in a module that is no definition.
+void Parser::failOtherStatement(Stmt const& statement)
+{
+    auto const isDefinition =
+        std::visit([]<typename Node>(Node const& /*node*/) { return IsModuleMember<Node>; }, statement.node);
+    if (!isDefinition)
+        failNoDefinition(statement.range);
+}
+
+/// Fails because something in a module is no definition.
+void Parser::failNoDefinition(SourceRange range)
+{
+    fail(range, "a module contains only definitions", "give the value a name with 'let'");
 }
 
 /// `assert condition`
@@ -255,8 +263,8 @@ Parser::Item Parser::parseTypeDecl()
         declaration.definition = parseAliasDecl();
     if (peek().word == Word::Where && !isBoundary(peek()))
     {
-        take();
-        declaration.condition = parseCondition();
+        auto const* const alias = std::get_if<AliasDecl>(&declaration.definition);
+        declaration.condition = parseTypeCondition(alias != nullptr ? alias->type.get() : nullptr);
     }
     if (auto const* const alias = std::get_if<AliasDecl>(&declaration.definition);
         alias != nullptr && !declaration.condition)

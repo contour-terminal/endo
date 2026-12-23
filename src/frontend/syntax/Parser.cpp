@@ -36,10 +36,9 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
 File Parser::parseFile()
 {
     auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
-    inspectToken();
+    readFirst();
     _layout = blockLayout();
-    if (peek().word == Word::Uses && peek().range.column == 1 && _cursor.next().isName()
-        && !_cursor.next().isFirstOnLine)
+    if (peek().word == Word::Uses && peek().range.column == 1 && startsClause(peek()))
     {
         auto const line = peek().serial;
         file.uses = parseEffects();
@@ -64,16 +63,77 @@ void Parser::take()
 {
     if (_failed)
         return;
+    auto const wasPeeked = _peekedWord == _cursor.current().serial;
     _cursor.advance();
+    // behindWord() may have read the start of the next line for a clause that there is not.
+    if (wasPeeked && _ticks == TickMeaning::String)
+        _cursor.rereadTick();
+    readFirst();
+}
+
+/// Looks at a token that has just become the current one.
+void Parser::readFirst()
+{
     inspectToken();
+    findClause();
+}
+
+/// Finds out whether the current token begins a line and starts a clause. It does if an operand follows on
+/// that line, or on the next one and further right. Otherwise the word is a name.
+void Parser::findClause()
+{
+    auto const& token = peek();
+    if (token.isFirstOnLine && isClauseWord(token) && hasOperandBehind())
+        _clause = token.serial;
+}
+
+/// @return The token behind the current one, a word that could start a clause. A tick in it starts a type
+/// name.
+SyntaxToken const& Parser::behindWord()
+{
+    auto const ticks = TickScope { *this, TickMeaning::TypeName };
+    _peekedWord = peek().serial;
+    return _cursor.next();
+}
+
+/// @return Whether an operand follows the current token, a word that could start a clause.
+bool Parser::hasOperandBehind()
+{
+    auto const& next = behindWord();
+    auto const& word = peek();
+    auto const isBelow = word.isFirstOnLine && next.isFirstOnLine && next.layoutColumn > word.layoutColumn;
+    return startsOperand(next) || (isBelow && canStartOperand(next));
+}
+
+/// @return Whether a token starts a clause for certain. Only the current token can.
+bool Parser::startsClause(SyntaxToken const& token) const noexcept
+{
+    return _clause != 0 && token.serial == _clause;
+}
+
+/// @return Whether the current token starts a definition in the column of the statements of the file or of a
+/// module.
+///         Such a token is never part of what stands above it, not even in brackets, so a missing bracket
+///         does not swallow the rest.
+bool Parser::startsDefinition(SyntaxToken const& token) const noexcept
+{
+    return token.isFirstOnLine && (token.word == Word::Let || token.word == Word::Type)
+           && std::ranges::contains(_memberColumns, token.layoutColumn) && _cursor.isAtLineStart();
 }
 
 /// @return Whether a token is on a new line that ends the expression before it.
 bool Parser::isBoundary(SyntaxToken const& token) const noexcept
 {
+    auto const isClause = token.isFirstOnLine && token.serial != _layout.anchor && startsClause(token);
+    return isClause || isLayoutBoundary(token);
+}
+
+/// @return The same, but without regard to clauses that cannot stand there.
+bool Parser::isLayoutBoundary(SyntaxToken const& token) const noexcept
+{
     if (!token.isFirstOnLine || token.serial == _layout.anchor)
         return false;
-    if (token.startsDefinition() || isTerminator(token))
+    if (startsDefinition(token) || isTerminator(token))
         return true;
     if (token.kind == Token::Pipe || isOperatorOnNewLine(token))
         return token.layoutColumn < _layout.operators.leastColumn
@@ -87,9 +147,12 @@ bool Parser::isTerminator(SyntaxToken const& token) const noexcept
 {
     switch (_layout.terminator)
     {
-        case Terminator::None: return false;
         case Terminator::Clause: return findClauseRule(token, ClauseOwner::Function) != nullptr;
         case Terminator::Because: return token.word == Word::Because;
+        case Terminator::None:
+        case Terminator::Enclosed:
+        case Terminator::LoopHead:
+        case Terminator::Condition: return false; // see startsArgument()
     }
     return false;
 }
@@ -157,11 +220,13 @@ Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
     return layout;
 }
 
-/// @return The layout inside of a condition. It is not complete, so every line that can continue it does.
+/// @return The layout inside of a condition. It is not complete, so every line that can continue it does. A
+///         line that begins with an operator applies to all of it, as if it were the value of a definition.
 Parser::Layout Parser::headLayout(Place place) const noexcept
 {
     auto layout = _layout;
-    layout.operators = { .leastColumn = std::min(_layout.column, _layout.operators.leastColumn) };
+    layout.operators = { .leastColumn = std::min(_layout.column, _layout.operators.leastColumn),
+                         .line = peek().lineSerial };
     layout.place = place;
     return layout;
 }
@@ -174,7 +239,8 @@ Parser::Layout Parser::bracketLayout(Semicolon semicolon) const noexcept
              .exprColumn = 0,
              .anchor = peek().serial,
              .semicolon = semicolon,
-             .firstArms = static_cast<uint32_t>(_armColumns.size()) };
+             .firstArms = static_cast<uint32_t>(_armColumns.size()),
+             .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None };
 }
 
 /// @return The layout inside of braces: lines in the column of the current token or further left start
@@ -188,7 +254,8 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
              .anchor = token.serial,
              .semicolon = semicolon,
              .operators = { .leastColumn = token.layoutColumn },
-             .firstArms = static_cast<uint32_t>(_armColumns.size()) };
+             .firstArms = static_cast<uint32_t>(_armColumns.size()),
+             .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None };
 }
 
 Parser::TickScope::~TickScope()

@@ -31,13 +31,19 @@ void Parser::endStatement()
     auto const& token = peek();
     auto const isMisplacedOperator =
         token.isFirstOnLine && findOperator(token) != nullptr && !token.startsStatement();
-    if (at(Token::EndOfInput) || (isSeparated && !token.isFirstOnLine)
+    if (at(Token::EndOfInput) || isBehindModule() || (isSeparated && !token.isFirstOnLine)
         || (token.isFirstOnLine && token.layoutColumn == _layout.column && !isMisplacedOperator))
+        return;
+    if (failMisplacedClause())
         return;
     if (isMisplacedOperator)
         fail(token.range,
              std::format("a line that starts with {} in this column continues nothing", describe(token)),
              "indent it to continue the line above");
+    else if (at(Token::Pipe) && !token.isFirstOnLine)
+        fail(token.range,
+             "a '|' between commands is only available at the prompt",
+             "to pass a value to a function, write '|>'");
     else if (!token.isFirstOnLine || !token.startsStatement())
         failExpected("the end of the statement");
     else
@@ -102,11 +108,11 @@ bool Parser::hasNextStatement(BlockStyle style)
         return false;
     if (!token.isFirstOnLine)
         return isSeparated;
-    if (token.startsDefinition())
+    if (startsDefinition(token))
         return false;
     if (style == BlockStyle::Braces)
         return isSeparated || isBoundary(token);
-    if (token.layoutColumn > _layout.column)
+    if (token.layoutColumn > _layout.column && !failMisplacedClause())
         fail(token.range,
              "this line is indented further than the statement above it, which cannot go on here",
              "start it in the same column");
@@ -239,8 +245,19 @@ Parser::Item Parser::parseYield()
 /// @param clauses Receives them.
 ExprPtr Parser::parseLoopBody(Opening const& opening, Clauses& clauses)
 {
+    auto const isClauseOnLine =
+        !peek().isFirstOnLine && findClauseRule(peek(), ClauseOwner::Loop) != nullptr && hasOperandBehind();
+    if (isClauseOnLine)
+        failClause(ClausePlace::OnSameLine);
     if (!startsLoopClause())
-        return parseBody("do", opening);
+    {
+        auto body = parseBody("do", opening);
+        auto const isBehind = startsClause(peek()) && peek().layoutColumn > _layout.column
+                              && findClauseRule(peek(), ClauseOwner::Loop) != nullptr;
+        if (isBehind)
+            failClause(ClausePlace::AtLoop);
+        return body;
+    }
 
     auto const scope = LayoutScope { *this, blockLayout() };
     clauses = parseClauses(ClauseOwner::Loop);

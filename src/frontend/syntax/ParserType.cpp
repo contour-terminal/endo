@@ -81,8 +81,7 @@ TypePtr Parser::parseType(ArrowMeaning arrow)
     auto type = parseUnconditionedType(arrow);
     if (peek().word != Word::Where || isBoundary(peek()))
         return type;
-    take();
-    auto condition = parseCondition();
+    auto condition = parseTypeCondition(type.get());
     return make<TypeExpr>(spanFrom(start),
                           ConditionedType { .base = std::move(type), .condition = std::move(condition) });
 }
@@ -116,7 +115,8 @@ TypePtr Parser::parseFunctionType(SourceRange const& start, FunctionTypeParamete
              "only the parameters of a function type can have names",
              "write the type alone, or as in (x: i64) -> str");
     type.result = std::move(last.type);
-    if (peek().word == Word::Uses && !isBoundary(peek()))
+    // In brackets, the effects may stand on a line of their own.
+    if (peek().word == Word::Uses && !isLayoutBoundary(peek()))
         type.uses = parseEffects();
     return make<TypeExpr>(spanFrom(start), std::move(type));
 }
@@ -243,6 +243,10 @@ bool Parser::startsValueArgument()
         return false;
     // Looking further ahead can move the tokens that have been read.
     auto const isField = first.isName() && !isCapitalized(first.text);
+    // In front of both a type and a value there can be the names of modules.
+    while (!isField && distance < MaxDepth && _cursor.ahead(distance + 1).kind == Token::Dot
+           && _cursor.ahead(distance + 2).isName())
+        distance += 2;
     auto const& follower = _cursor.ahead(distance + 1);
     if (follower.kind == Token::Dot)
         return isField;
@@ -284,9 +288,32 @@ ExprPtr Parser::parseCondition()
 {
     // A `_` in it has nothing to do with the expression around the type.
     auto const outside = std::exchange(_placeholders, {});
-    auto const scope = LayoutScope { *this, headLayout(Place::Anywhere) };
+    auto layout = headLayout(Place::Anywhere);
+    if (layout.terminator != Terminator::Clause && layout.terminator != Terminator::Because)
+        layout.terminator = Terminator::Condition;
+    auto const scope = LayoutScope { *this, layout };
     auto condition = parseOperators(Precedence::Pipe);
     _placeholders = outside;
+    return condition;
+}
+
+/// Reads the `where` behind a type and the condition behind that.
+/// @param type The type; null for a record or union that is being declared.
+ExprPtr Parser::parseTypeCondition(TypeExpr const* type)
+{
+    take();
+    auto condition = parseCondition();
+    if (!startsClause(peek()))
+        return condition;
+    // On a line of its own, `uses` belongs to the definition if there is one around the type.
+    auto const isDefinition = peek().isFirstOnLine && _layout.terminator == Terminator::Clause;
+    auto const isFunction = type != nullptr && std::holds_alternative<FunctionType>(type->node);
+    if (peek().word == Word::Where)
+        fail(peek().range,
+             "there is already a condition in front of this 'where'",
+             "join conditions with '&&'");
+    else if (peek().word == Word::Uses && isFunction && !isDefinition)
+        failClause(ClausePlace::BehindCondition);
     return condition;
 }
 
@@ -302,7 +329,7 @@ EffectList Parser::parseEffects()
         take(); // the `uses` or `,`
         auto const range = peek().range;
         if (!peek().isName() || isBoundary(peek()))
-            failExpected("an effect such as 'fs.read', or 'none',");
+            failExpected("an effect such as 'fs.read', or 'none'");
         auto name = parseDottedName();
         hasNone = hasNone || name == NoEffects;
         if (hasNone && (at(Token::Comma) || !uses.effects.empty()))

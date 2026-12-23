@@ -66,7 +66,7 @@ ExprPtr Parser::parseBracedBlock(SourceRange const& start)
 bool Parser::endField()
 {
     if (!at(Token::Semicolon))
-        return isBoundary(peek()) && !peek().startsDefinition();
+        return isBoundary(peek()) && !startsDefinition(peek()) && !startsClause(peek());
     take();
     return true;
 }

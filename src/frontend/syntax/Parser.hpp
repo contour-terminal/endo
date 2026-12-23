@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -61,7 +62,8 @@ struct OperatorInfo;
 /// **Errors.** The first error in a statement at the top level is reported and sets the parser to
 /// failed. From then on peek() returns the end of the file and fail() does nothing, so every function
 /// returns soon, with error nodes in place of what is missing. parseFile() then goes on at the next line
-/// that starts a statement in the first column. No function needs to check the results of another.
+/// that starts a statement in the first column, and parseMembers() at one in the column of its module. No
+/// function needs to check the results of another.
 ///
 /// **Layout.** isBoundary() tells whether a token on a new line ends the expression before it; it
 /// compares the column with that of the block around it (see Layout). Three kinds of lines can belong to
@@ -71,6 +73,10 @@ struct OperatorInfo;
 /// - An arm belongs to the `match` or `try` whose arms begin in its column (see startsArm()).
 /// - An `else` or `elif` belongs to the innermost `if` that is not further right (see startsBranch()).
 /// In brackets, only what has been opened in them counts.
+///
+/// **Clauses.** The words that start a clause can also be names, but a contract must not get lost because
+/// of that: a line that begins with such a word and an operand is always a clause (see findClause()). It
+/// ends every expression, and where no clause can stand, it is an error.
 ///
 /// **Depth.** make() counts the levels of the tree, and Nesting those of the recursion.
 class Parser
@@ -116,8 +122,11 @@ class Parser
     enum class Terminator : uint8_t
     {
         None,
-        Clause,  ///< Those that start a clause, between the head and the body of a function.
-        Because, ///< The `because` of an `assume`.
+        Enclosed,  ///< None, in brackets inside of a clause or of the condition of a type.
+        Clause,    ///< Those that start a clause, between the head and the body of a function.
+        Because,   ///< The `because` of an `assume`.
+        LoopHead,  ///< Those that start a clause, if an operand follows, behind a `while` or `for`.
+        Condition, ///< The same and `where`, in the condition of a type or loop.
     };
 
     /// Further right than every column.
@@ -294,8 +303,23 @@ class Parser
     /// How the word that starts a statement is read.
     struct StatementRule;
 
-    /// How a clause is read.
+    /// How a clause is read, and what is wrong with one that stands where it cannot.
     struct ClauseRule;
+
+    /// Where a clause stands that cannot stand there.
+    enum class ClausePlace : uint8_t
+    {
+        Elsewhere,        ///< In a place that has nothing to do with it.
+        AtLoop,           ///< Between the condition of a loop and its `do`, or behind its body.
+        OnSameLine,       ///< In a loop, behind something else on the line.
+        BesideOthers,     ///< In a loop, further left than the clause above it.
+        BesideDefinition, ///< Between a head and its `=`, but not further right than the definition.
+        BehindValue,      ///< Behind the value of a definition.
+        BehindCondition,  ///< Behind the condition of a function type.
+    };
+
+    /// What is wrong with a clause in such a place.
+    struct ClauseMistake;
 
     /// What clauses belong to.
     enum class ClauseOwner : uint8_t
@@ -313,9 +337,6 @@ class Parser
         Operand, ///< An expression, see startsOperand().
     };
 
-    /// A word that starts no statement of its own in a file.
-    struct MisplacedWord;
-
     /// How the word that starts a declaration, or another statement whose word is also a name, is read,
     /// and what has to follow it.
     struct DeclarationRule;
@@ -328,7 +349,14 @@ class Parser
     [[nodiscard]] bool at(Token kind) const noexcept { return peek().kind == kind; }
 
     void take();
+    void readFirst();
+    void findClause();
+    [[nodiscard]] SyntaxToken const& behindWord();
+    [[nodiscard]] bool hasOperandBehind();
+    [[nodiscard]] bool startsClause(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] bool startsDefinition(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool isBoundary(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] bool isLayoutBoundary(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool isTerminator(SyntaxToken const& token) const noexcept;
     [[nodiscard]] static bool isOperatorOnNewLine(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool continuesConstruct(SyntaxToken const& token) const noexcept;
@@ -374,6 +402,9 @@ class Parser
     void inspectToken();
     void reportUnclosedComment();
     void recover(uint32_t statement);
+    void failClause(ClausePlace place);
+    [[nodiscard]] bool failMisplacedClause();
+    [[nodiscard]] bool canClauseFollow() const noexcept;
     void failSplitIf(SyntaxToken const& token, SourceRange const& operatorRange);
     void failOperatorBehindLoop(Opening const& opening);
 
@@ -464,6 +495,7 @@ class Parser
     [[nodiscard]] bool startsValueArgument();
     [[nodiscard]] TypePtr parseParenType();
     [[nodiscard]] ExprPtr parseCondition();
+    [[nodiscard]] ExprPtr parseTypeCondition(TypeExpr const* type);
     [[nodiscard]] EffectList parseEffects();
     void failInnerType(std::string_view place);
 
@@ -478,6 +510,8 @@ class Parser
     [[nodiscard]] StmtPtr parseProperty(Opening const& opening, Let const& modifiers);
     [[nodiscard]] std::vector<Parameter> parseParameters();
     [[nodiscard]] Parameter parseParameter();
+    [[nodiscard]] static std::span<ClauseRule const> clauseRules() noexcept;
+    [[nodiscard]] static bool isClauseWord(SyntaxToken const& token) noexcept;
     [[nodiscard]] static ClauseRule const* findClauseRule(SyntaxToken const& token,
                                                           ClauseOwner owner) noexcept;
     [[nodiscard]] bool startsClauseBehindParameters();
@@ -492,7 +526,11 @@ class Parser
     [[nodiscard]] bool isFollowedBy(Follower follower);
     void inspectStatementStart();
     [[nodiscard]] Identifier parseModuleName();
-    void failOtherStatements(Expr const& body);
+    void failOtherStatement(Stmt const& statement);
+    void failNoDefinition(SourceRange range);
+    [[nodiscard]] bool isBehindModule() const noexcept;
+    [[nodiscard]] ExprPtr parseModuleBody(Opening const& opening);
+    [[nodiscard]] ExprPtr parseMembers();
     [[nodiscard]] Item parseModuleDecl();
     [[nodiscard]] Item parseImport();
     [[nodiscard]] Item parseOpen();
@@ -532,8 +570,11 @@ class Parser
     [[nodiscard]] ExprPtr parseApplication();
     [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
-    [[nodiscard]] bool startsArgument() const noexcept;
-    [[nodiscard]] static bool startsOperand(SyntaxToken const& token) noexcept;
+    [[nodiscard]] bool startsArgument();
+    [[nodiscard]] bool canEndCondition(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] bool isSign(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] bool canStartOperand(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] bool startsOperand(SyntaxToken const& token) const noexcept;
     [[nodiscard]] ExprPtr parseArgument(PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parsePostfix();
     [[nodiscard]] ExprPtr parseField(SourceRange const& start, ExprPtr base);
@@ -593,7 +634,11 @@ class Parser
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
     OpenString _openString = OpenString::None;       ///< The string that is being read.
     TickMeaning _ticks = TickMeaning::String;        ///< What a `'` starts at the current place.
+    uint32_t _clause = 0;     ///< The last word that was found to start a clause, or a second `where`.
+    uint32_t _peekedWord = 0; ///< The last word behind which behindWord() has looked.
     Layout _layout;
+    std::vector<uint32_t> _memberColumns { 1 }; ///< Where the statements of the file and of the modules
+                                                ///< around the current place start.
     std::vector<uint32_t> _armColumns;    ///< For each open `match` and `try`, the column of the first arm
                                           ///< that begins a line; 0 if there is none yet.
     std::optional<SourceRange> _headLine; ///< The last token of the first line of the current condition,

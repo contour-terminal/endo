@@ -120,6 +120,15 @@ TEST_CASE("Types", "[frontend][parser]")
         { "(f (fun (x: i64 where g _.a) -> x) _)",
           "(lambda _ (call f (lambda (: x (where i64 (call g (lambda _ (. _ a))))) x) _))" },
         { "let where = 1\nwhere", "(let where 1)\nwhere" },
+        { "let x: i64 where p where = 1", "(let x : (where i64 (call p where)) 1)" },
+        // The name of a module in front of a value.
+        { "let x: Vec<'a, (Limits.max + 1)> = 1", "(let x : (Vec 'a (+ (. Limits max) 1)) 1)" },
+        { "let x: Vec<'a, (A.B.max * 2)> = 1", "(let x : (Vec 'a (* (. (. A B) max) 2)) 1)" },
+        { "let x: Vec<'a, ((Limits.max + 1) * 2)> = 1", "(let x : (Vec 'a (* (+ (. Limits max) 1) 2)) 1)" },
+        { "let x: Vec<(A.B.T, b), (A.B.T)> = 1", "(let x : (Vec (tuple A.B.T b) A.B.T) 1)" },
+        { "let x: Vec<(A.T<b>), (A.T -> b)> = 1", "(let x : (Vec (A.T b) (-> A.T b)) 1)" },
+        // In brackets, effects may stand on a line of their own.
+        { "let f (g: a -> b\n         uses net) = 1", "(let f ((: g (-> a b (uses net)))) 1)" },
     })));
 }
 
@@ -198,6 +207,77 @@ TEST_CASE("Definitions with clauses", "[frontend][parser]")
         { "while a do\n    invariant <- 3\n    b", "(while a (block (<- invariant 3) b))" },
         { "uses <- 1", "(<- uses 1)" },
     })));
+}
+
+TEST_CASE("A clause can start with a minus", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "let f x\n    requires -1 < x\n    ensures -x < 1\n    decreases -x\n  = 1",
+          "(let f (x) (requires (< -1 x)) (ensures (< (- x) 1)) (decreases (- x)) 1)" },
+        { "let f x requires -x > 0 = 1", "(let f (x) (requires (> (- x) 0)) 1)" },
+        { "while a do\n    invariant -x > 0\n    invariant -1 < x\n    decreases -x\n    b",
+          "(while a (invariant (> (- x) 0)) (invariant (< -1 x)) (decreases (- x)) b)" },
+        { "while a do\n    decreases -x\n    b", "(while a (decreases (- x)) b)" },
+        { "for x in xs do\n    decreases -(x)\n    b", "(for x xs (decreases (- x)) b)" },
+        { "while a do\n    decreases - x\n    b", "(while a (block (- decreases x) b))" },
+        { "while a do\n    decreases-1\n    b", "(while a (block (- decreases 1) b))" },
+    })));
+}
+
+TEST_CASE("A clause that begins a line is one at every indentation", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "while a do\n    invariant p x\n      decreases y\n    b",
+          "(while a (invariant (call p x)) (decreases y) b)" },
+        { "while a do\n    invariant p x\n            invariant q\n        decreases y\n    b",
+          "(while a (invariant (call p x)) (invariant q) (decreases y) b)" },
+        { "while a do\n    invariant\n        p x\n    b", "(while a (invariant (call p x)) b)" },
+        { "let f x\n    requires p x\n        requires q\n      ensures r\n  = 1",
+          "(let f (x) (requires (call p x)) (requires q) (ensures r) 1)" },
+        { "let f x\n    requires\n        p x\n    ensures r\n  = 1",
+          "(let f (x) (requires (call p x)) (ensures r) 1)" },
+    })));
+}
+
+TEST_CASE("The words of clauses are names where no operand follows", "[frontend][parser]")
+{
+    auto const* const word = GENERATE("uses", "requires", "ensures", "decreases", "invariant");
+    // `@` stands for the word.
+    auto const& [pattern, printedPattern] = GENERATE(values<Sample>({
+        { "let @ = 1", "(let @ 1)" },
+        { "print @", "(call print @)" },
+        { "print @ x", "(call print @ x)" },
+        { "let f x = g @ x", "(let f (x) (call g @ x))" },
+        { "@", "@" },
+        { "@\n'a b' |> f", "@\n(|> \"a b\" f)" },
+        { "@ + 1", "(+ @ 1)" },
+        { "@ - x", "(- @ x)" },
+        { "@.a", "(. @ a)" },
+        { "@[0]", "(index @ 0)" },
+        { "@ <- 1", "(<- @ 1)" },
+        { "@ |> f", "(|> @ f)" },
+        { "f\n    @", "(call f @)" },
+        { "f\n    @\n    x", "(call f @ x)" },
+        { "f\n    @ + 1", "(+ (call f @) 1)" },
+        { "[a;\n @]", "(list a @)" },
+        { "f (a,\n   @)", "(call f (tuple a @))" },
+        { "{ @ = 2 }", "(record (@ 2))" },
+        { "{ a = 1\n  @ = 2 }", "(record (a 1) (@ 2))" },
+        { "type T = { a: i64\n           @: i64 }", "(type T (record (: a i64) (: @ i64)))" },
+        { "if a then\n    @\nelse\n    @", "(if a @ @)" },
+        { "while a do\n    @\n    'a b' |> f", "(while a (block @ (|> \"a b\" f)))" },
+        { "while a do\n    @ + 1", "(while a (+ @ 1))" },
+        { "module M =\n    let @ = 1\n    let b =\n        @", "(module M (block (let @ 1) (let b @)))" },
+    }));
+    auto const filled = [&](std::string_view text) {
+        auto result = std::string {};
+        for (auto const character: text)
+            result += character == '@' ? std::string { word } : std::string { character };
+        return result;
+    };
+    auto const source = filled(pattern);
+    CAPTURE(source);
+    CHECK(outcome(source) == filled(printedPattern));
 }
 
 TEST_CASE("Modules, imports and properties", "[frontend][parser]")

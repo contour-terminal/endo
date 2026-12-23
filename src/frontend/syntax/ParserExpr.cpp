@@ -214,7 +214,10 @@ ExprPtr Parser::parseHead(HeadRule const& rule, Opening const& opening)
     auto const start = peek().range;
     auto expr = ExprPtr {};
     {
-        auto const scope = LayoutScope { *this, headLayout(Place::Head) };
+        auto layout = headLayout(Place::Head);
+        if (rule.closer == Word::Do)
+            layout.terminator = Terminator::LoopHead;
+        auto const scope = LayoutScope { *this, layout };
         expr = parseOperators(Precedence::Pipe);
         if (rule.closer == Word::With && at(Token::Comma))
             expr = parseTupleRest(start, std::move(expr), Precedence::Pipe);
@@ -297,7 +300,7 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     auto const isOnNewLine = isOperatorOnNewLine(peek());
     take();
     // The function behind a `|>` at the end of a line may stand in the column of the block.
-    if (info.op == BinaryOp::Pipe && continuesConstruct(peek()) && !peek().startsDefinition())
+    if (info.op == BinaryOp::Pipe && continuesConstruct(peek()) && !startsDefinition(peek()))
         _layout.anchor = peek().serial;
     if (!info.op)
         return parseRange(start, std::move(left));
@@ -384,21 +387,52 @@ ExprPtr Parser::parseFallback(SourceRange const& start, ExprPtr expr)
         Binary { .op = BinaryOp::Default, .left = std::move(expr), .right = std::move(fallback) });
 }
 
-bool Parser::startsArgument() const noexcept
+/// @return Whether an argument starts at the current token, and not a clause or a second `where`.
+bool Parser::startsArgument()
 {
     auto const& token = peek();
-    return !isBoundary(token) && !isTerminator(token) && token.word != Word::Let && !isSubtraction(token)
-           && findPrimaryRule(token) != nullptr;
+    if (isBoundary(token) || token.word == Word::Let || isSubtraction(token)
+        || findPrimaryRule(token) == nullptr)
+        return false;
+    if (canEndCondition(token) && hasOperandBehind())
+        _clause = token.serial;
+    return !startsClause(token) && !isTerminator(token);
+}
+
+/// @return Whether a token is a word that ends the current condition if an operand follows it. Otherwise it
+///         is an argument.
+bool Parser::canEndCondition(SyntaxToken const& token) const noexcept
+{
+    auto const isType = canClauseFollow() && _layout.terminator != Terminator::Enclosed;
+    if (token.word == Word::Where)
+        return isType;
+    return (isType || _layout.terminator == Terminator::LoopHead) && isClauseWord(token);
 }
 
 /// @param token The token behind a word that can start a statement but is also a name, such as `assert`.
 /// @return Whether an expression starts with it on the line of the word, and it does not continue one that
 ///         starts with the name.
-bool Parser::startsOperand(SyntaxToken const& token) noexcept
+bool Parser::startsOperand(SyntaxToken const& token) const noexcept
 {
     auto const isIndex = token.kind == Token::BracketOpen && !token.hasSpaceBefore;
-    return !token.isFirstOnLine && !isIndex && !isSubtraction(token)
-           && (token.kind == Token::Not || findPrimaryRule(token) != nullptr);
+    return !token.isFirstOnLine && !isIndex && !isSubtraction(token) && canStartOperand(token);
+}
+
+/// @return Whether an operand can start with a token, whatever stands in front of it.
+bool Parser::canStartOperand(SyntaxToken const& token) const noexcept
+{
+    return token.kind == Token::Not || isSign(token) || findPrimaryRule(token) != nullptr;
+}
+
+/// @return Whether a token is a minus with a space before it and none behind it, as in `f -x`.
+bool Parser::isSign(SyntaxToken const& token) const noexcept
+{
+    auto const& range = token.range;
+    return token.kind == Token::Minus && token.hasSpaceBefore
+           && !_cursor.isSpaceAt({ .line = range.endLine,
+                                   .column = range.endColumn,
+                                   .endLine = range.endLine,
+                                   .endColumn = range.endColumn });
 }
 
 /// Reads an argument. `_.name` is a function of its own there, as in `map _.name xs`.

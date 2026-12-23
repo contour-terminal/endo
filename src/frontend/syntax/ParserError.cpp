@@ -31,6 +31,10 @@ namespace
                        .word = Word::Return,
                        .message = "'return' is not available in files",
                        .hint = "the last expression of a function is its result" },
+        ForeignToken { .kind = Token::Identifier,
+                       .word = Word::As,
+                       .message = "reading data with 'as' and a type is only available at the prompt",
+                       .hint = "in a file, 'as' only stands in patterns, where it names the whole value" },
         ForeignToken { .kind = Token::DollarName,
                        .word = Word::None,
                        .message = "'${}' is not available in files",
@@ -238,6 +242,10 @@ void Parser::failExpected(std::string_view what,
 {
     if (_failed)
         return;
+    // A clause on the next line may stand right, and only this part is missing.
+    auto const isRight = canClauseFollow() && peek().isFirstOnLine;
+    if (!isRight && failMisplacedClause())
+        return;
     failExpected(partOf(what, relation, opening), hint);
 }
 
@@ -247,6 +255,12 @@ void Parser::failMissingCloser(HeadRule const& rule, Opening const& opening)
 {
     if (_failed)
         return;
+    if (startsClause(peek()))
+    {
+        auto const isLoop = rule.closer == Word::Do && findClauseRule(peek(), ClauseOwner::Loop) != nullptr;
+        failClause(isLoop ? ClausePlace::AtLoop : ClausePlace::Elsewhere);
+        return;
+    }
     auto const hint = at(Token::Equal) ? std::string_view { "'==' compares two values" } : rule.hint;
     auto const isLineEnd = _headLine || (peek().isFirstOnLine && !at(Token::EndOfInput));
     if (isLineEnd)
@@ -261,6 +275,8 @@ void Parser::failMissingCloser(HeadRule const& rule, Opening const& opening)
 /// Fails because no expression starts at the current token.
 void Parser::failMissingExpr()
 {
+    if (!canClauseFollow() && failMisplacedClause())
+        return;
     // What stands on the line above belongs to another statement, unless it lacks this expression.
     auto const isAtLineStart = peek().isFirstOnLine && !isBoundary(peek());
     if (isAtLineStart || _cursor.previousText().empty())
@@ -461,23 +477,35 @@ void Parser::reportUnclosedComment()
         report(*comment, "the comment that starts here is not closed", "add '*)' at its end");
 }
 
-/// Goes on after an error, at the next line that starts a statement in the first column. It continues
-/// with a fresh lexer, since the error may have left the old one inside of a string.
+/// @return Whether a clause may stand behind the current expression or the brackets around it, so that
+///         something else is wrong if the clause comes too early.
+bool Parser::canClauseFollow() const noexcept
+{
+    constexpr auto Terminators =
+        std::array { Terminator::Enclosed, Terminator::Clause, Terminator::Condition };
+    return std::ranges::contains(Terminators, _layout.terminator);
+}
+
+/// Goes on after an error, at the next line that starts a statement of the file, or of a module around the
+/// current place. It continues with a fresh lexer, since the error may have left the old one inside of a
+/// string.
 /// @param statement The first token of the statement with the error.
 void Parser::recover(uint32_t statement)
 {
     auto const& token = _cursor.current();
-    auto const isNextStatement = token.isFirstOnLine && token.range.column == 1 && token.serial != statement;
+    auto const isNextStatement = _cursor.isAtLineStart() && token.serial != statement
+                                 && std::ranges::contains(_memberColumns, token.layoutColumn);
     auto line = _unclosedLine.value_or(isNextStatement ? token.range.line - 1 : token.range.line);
     _failed = false;
     _unclosedLine.reset();
     _placeholders = {};
     do
     {
-        _cursor.restartBelow(line);
+        _cursor.restartBelow(line, _memberColumns);
         line = _cursor.current().range.line;
-    } while (!at(Token::EndOfInput) && !peek().startsStatement());
-    inspectToken();
+    } while (!at(Token::EndOfInput)
+             && (!peek().startsStatement() || !std::ranges::contains(_memberColumns, peek().layoutColumn)));
+    readFirst();
 }
 
 } // namespace endo::frontend::syntax

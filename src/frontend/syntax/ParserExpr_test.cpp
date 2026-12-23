@@ -113,6 +113,14 @@ TEST_CASE("A minus is a sign or a subtraction", "[frontend][parser]")
         // The lexer takes a hyphen before a letter as part of the name.
         { "n-a", "n-a" },
         { "open-json x", "(call open-json x)" },
+        // Behind a word that can start a statement, a minus that touches what follows is a sign.
+        { "assert -x > 0", "(assert (> (- x) 0))" },
+        { "assert -(x) > 0", "(assert (> (- x) 0))" },
+        { "assert -1 < x", "(assert (< -1 x))" },
+        { "assume -x > 0 because \"a\"", "(assume (> (- x) 0) \"a\")" },
+        { "assert - x", "(- assert x)" },
+        { "assert-1", "(- assert 1)" },
+        { "assert -\n  x", "(- assert x)" },
     })));
 }
 

@@ -4,6 +4,7 @@
 #include <format>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include <frontend/Utf8.hpp>
@@ -45,6 +46,7 @@ namespace
         WordInfo { .text = "match", .word = Word::Match, .role = WordRole::Keyword },
         WordInfo { .text = "module", .word = Word::Module, .role = WordRole::Contextual },
         WordInfo { .text = "mut", .word = Word::Mut, .role = WordRole::Keyword },
+        WordInfo { .text = "mutable", .word = Word::Mutable, .role = WordRole::Contextual },
         WordInfo { .text = "of", .word = Word::Of, .role = WordRole::Continuation },
         WordInfo { .text = "open", .word = Word::Open, .role = WordRole::Contextual },
         WordInfo { .text = "passthrough", .word = Word::Passthrough, .role = WordRole::Keyword },
@@ -76,6 +78,19 @@ namespace
     constexpr auto MaxShownText = std::size_t { 40 };
 
     constexpr auto EndOfText = static_cast<char32_t>(-1);
+
+    /// The characters that indentation consists of.
+    constexpr auto Blanks = std::string_view { " \t" };
+
+    /// @param line The text of a line.
+    /// @return How far its first other character is indented.
+    [[nodiscard]] uint32_t widthOfIndentation(std::string_view line) noexcept
+    {
+        auto width = uint32_t { 0 };
+        for (auto const character: line.substr(0, line.find_first_not_of(Blanks)))
+            width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
+        return width;
+    }
 
     /// Reads a text from a given line on, without copying it.
     class TextSource final: public Source
@@ -278,11 +293,6 @@ bool SyntaxToken::startsStatement() const noexcept
     return info == nullptr || info->role != WordRole::Continuation;
 }
 
-bool SyntaxToken::startsDefinition() const noexcept
-{
-    return isFirstOnLine && range.column == 1 && (word == Word::Let || word == Word::Type);
-}
-
 TokenCursor::TokenCursor(std::string source):
     _text { normalized(std::move(source)) },
     _lines { linesOf(_text) },
@@ -339,13 +349,9 @@ void TokenCursor::splitAngle()
 
 void TokenCursor::rereadTick()
 {
-    if (!_current.isFirstOnLine || characterAt(_current.range) != U'\'' || !_pending.empty())
+    if (!isAtLineStart() || characterAt(_current.range) != U'\'' || !_pending.empty())
         return;
-    auto const line = std::size_t { _current.range.line } - 1;
-    // The lexer can only start at a line, and must not start in a comment.
-    if (textOf(line).find_first_not_of(" \t") != _current.range.column - std::size_t { 1 })
-        return;
-    _lexer = lexerAt(line);
+    _lexer = lexerAt(std::size_t { _current.range.line } - 1);
     _comments = {};
     _isAtStart = true;
     _lastRead = {};
@@ -353,13 +359,21 @@ void TokenCursor::rereadTick()
     _current = read();
 }
 
-void TokenCursor::restartBelow(uint32_t line)
+bool TokenCursor::isAtLineStart() const noexcept
+{
+    auto const indentation = textOf(_current.range.line - 1).find_first_not_of(Blanks);
+    return _current.isFirstOnLine && indentation == _current.range.column - std::size_t { 1 };
+}
+
+void TokenCursor::restartBelow(uint32_t line, std::span<uint32_t const> columns)
 {
     // Lines count from 1 outside and from 0 here, so `line` is the index of the line below.
-    auto const startsStatement = [this](std::size_t index) {
-        auto const text = textOf(index);
-        return !text.empty() && !std::string_view { " \t#)]}" }.contains(text.front())
-               && !text.starts_with("//");
+    auto const startsStatement = [&](std::size_t index) {
+        auto text = textOf(index);
+        auto const column = widthOfIndentation(text) + 1;
+        text.remove_prefix(std::min(text.find_first_not_of(Blanks), text.size()));
+        return !text.empty() && !std::string_view { "#)]}" }.contains(text.front()) && !text.starts_with("//")
+               && std::ranges::contains(columns, column);
     };
     auto const below = std::views::iota(std::min<std::size_t>(line, _lines.size()), _lines.size());
     auto const found = std::ranges::find_if(below, startsStatement);
@@ -424,6 +438,12 @@ char32_t TokenCursor::characterAt(SourceRange const& range) const noexcept
         line.remove_prefix(firstCharacterOf(line).length);
     }
     return line.empty() ? EndOfText : firstCharacterOf(line).value;
+}
+
+bool TokenCursor::isSpaceAt(SourceRange const& range) const noexcept
+{
+    auto const character = characterAt(range);
+    return character == EndOfText || character == U' ' || character == U'\t';
 }
 
 std::string TokenCursor::normalized(std::string source)
@@ -582,13 +602,8 @@ void TokenCursor::place(SyntaxToken& token) noexcept
 
     token.hasSpaceBefore = true;
     auto const text = textOf(line - 1);
-    auto width = uint32_t { 0 };
-    for (auto const character: text.substr(0, text.find_first_not_of(" \t")))
-    {
-        width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
-        token.hasTabInIndent = token.hasTabInIndent || character == '\t';
-    }
-    token.layoutColumn = width + 1;
+    token.hasTabInIndent = text.substr(0, text.find_first_not_of(Blanks)).contains('\t');
+    token.layoutColumn = widthOfIndentation(text) + 1;
     token.lineColumn = _lineColumn = token.layoutColumn;
     token.lineSerial = _lineSerial = token.serial;
 }

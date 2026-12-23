@@ -4,6 +4,7 @@
 #include <array>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,7 +37,7 @@ namespace
         LetModifier { .word = Word::Export, .visibility = Visibility::Exported },
     };
 
-    /// A word that could stand there at the prompt.
+    /// A word that stands there at the prompt or in F#.
     struct RemovedModifier
     {
         Word word;                ///< The word.
@@ -49,6 +50,8 @@ namespace
                           .message = "'let global' is not available in files",
                           .hint =
                               "use 'let export' for an environment variable, and a module to share code" },
+        RemovedModifier {
+            .word = Word::Mutable, .message = "'mutable' is written 'mut'", .hint = "write 'let mut'" },
         RemovedModifier { .word = Word::Passthrough,
                           .message = "'let passthrough' is no longer needed",
                           .hint = "remove 'passthrough'; a command in the last line of a function prints" },
@@ -100,6 +103,16 @@ struct Parser::ClauseRule
     Occurrence occurrence;                ///< How often it can stand.
     std::string_view hint;                ///< What to do instead of repeating it.
     std::optional<ClauseOwner> onlyOwner; ///< The only thing it can belong to, if there is one.
+    std::string_view misplaced;           ///< What is wrong with it in any other place.
+    std::string_view misplacedHint;       ///< What to do then.
+};
+
+/// What is wrong with a clause that stands in a certain place.
+struct Parser::ClauseMistake
+{
+    ClausePlace place;        ///< The place.
+    std::string_view message; ///< What is wrong, behind the word.
+    std::string_view hint;    ///< What to do.
 };
 
 /// `let …`, with `in` an expression.
@@ -230,6 +243,11 @@ Binding Parser::parseBinding(Opening const& opening)
     auto const equal = peek().range;
     expect(Token::Equal, "after the name in", opening);
     binding.body = parseBody("=", opening, BodyRole::Value);
+    auto const isClauseBehind = !canClauseFollow() && startsClause(peek())
+                                && peek().layoutColumn > _layout.column
+                                && findClauseRule(peek(), ClauseOwner::Function) != nullptr;
+    if (isClauseBehind)
+        failClause(ClausePlace::BehindValue);
     if (at(Token::Equal) && !binding.clauses.conditions.empty())
         fail(equal, "this '=' ends the clauses, but there is another one below", "'==' compares two values");
     binding.range = spanFrom(start);
@@ -264,10 +282,8 @@ Parameter Parser::parseParameter()
     return { .range = spanFrom(start), .kind = kind, .pattern = std::move(pattern), .type = nullptr };
 }
 
-/// @return How the clause is read that a token starts, or null if it starts none.
-/// @param token The token.
-/// @param owner What the clause belongs to.
-Parser::ClauseRule const* Parser::findClauseRule(SyntaxToken const& token, ClauseOwner owner) noexcept
+/// @return How each clause is read, in the order in which they have to stand.
+std::span<Parser::ClauseRule const> Parser::clauseRules() noexcept
 {
     static constexpr auto Rules = std::array {
         ClauseRule { .word = Word::Uses,
@@ -275,37 +291,113 @@ Parser::ClauseRule const* Parser::findClauseRule(SyntaxToken const& token, Claus
                      .kind = std::nullopt,
                      .occurrence = Occurrence::Once,
                      .hint = "separate the effects by commas: uses fs.read, net",
-                     .onlyOwner = ClauseOwner::Function },
+                     .onlyOwner = ClauseOwner::Function,
+                     .misplaced = "the 'uses' line of a script stands before its first statement, in the "
+                                  "first column",
+                     .misplacedHint = "in a function, it stands in front of the '='" },
         ClauseRule { .word = Word::Requires,
                      .text = "requires",
                      .kind = ClauseKind::Requires,
                      .occurrence = Occurrence::Repeated,
                      .hint = {},
-                     .onlyOwner = ClauseOwner::Function },
+                     .onlyOwner = ClauseOwner::Function,
+                     .misplaced = "'requires' stands between the head of a function and its '='",
+                     .misplacedHint = "inside of a function, write: assert condition" },
         ClauseRule { .word = Word::Ensures,
                      .text = "ensures",
                      .kind = ClauseKind::Ensures,
                      .occurrence = Occurrence::Repeated,
                      .hint = {},
-                     .onlyOwner = ClauseOwner::Function },
+                     .onlyOwner = ClauseOwner::Function,
+                     .misplaced = "'ensures' stands between the head of a function and its '='",
+                     .misplacedHint = "inside of a function, write: assert condition" },
         ClauseRule { .word = Word::Invariant,
                      .text = "invariant",
                      .kind = ClauseKind::Invariant,
                      .occurrence = Occurrence::Repeated,
                      .hint = {},
-                     .onlyOwner = ClauseOwner::Loop },
+                     .onlyOwner = ClauseOwner::Loop,
+                     .misplaced = "'invariant' stands at the start of the body of a loop",
+                     .misplacedHint = "elsewhere, write: assert condition" },
         ClauseRule { .word = Word::Decreases,
                      .text = "decreases",
                      .kind = ClauseKind::Decreases,
                      .occurrence = Occurrence::Once,
                      .hint = "put the measures in a tuple: decreases (a, b)",
-                     .onlyOwner = std::nullopt },
+                     .onlyOwner = std::nullopt,
+                     .misplaced = "'decreases' stands in front of the '=' of a function, or at the start of "
+                                  "the body of a loop",
+                     .misplacedHint = {} },
     };
+    return Rules;
+}
 
+/// @return Whether a token is a word that can start a clause. It can also be a name.
+bool Parser::isClauseWord(SyntaxToken const& token) noexcept
+{
+    return token.word != Word::None && std::ranges::contains(clauseRules(), token.word, &ClauseRule::word);
+}
+
+/// @return How the clause is read that a token starts, or null if it starts none.
+/// @param token The token.
+/// @param owner What the clause belongs to.
+Parser::ClauseRule const* Parser::findClauseRule(SyntaxToken const& token, ClauseOwner owner) noexcept
+{
     if (token.word == Word::None)
         return nullptr;
-    auto const* const rule = findRow(Rules, token.word, &ClauseRule::word);
+    auto const rules = clauseRules();
+    auto const* const rule = findRow(rules, token.word, &ClauseRule::word);
     return rule != nullptr && rule->onlyOwner.value_or(owner) == owner ? rule : nullptr;
+}
+
+/// Fails because a clause starts at the current token, where none can stand.
+/// @param place Where that is.
+void Parser::failClause(ClausePlace place)
+{
+    static constexpr auto Mistakes = std::array {
+        ClauseMistake { .place = ClausePlace::AtLoop,
+                        .message = "comes first in the body of the loop",
+                        .hint =
+                            "write 'do' behind the condition, and the clause on a line of its own below" },
+        ClauseMistake { .place = ClausePlace::OnSameLine,
+                        .message = "needs a line of its own",
+                        .hint = "each clause of a loop starts a line at the start of the body" },
+        ClauseMistake { .place = ClausePlace::BesideOthers,
+                        .message = "starts in the column of the clause above it",
+                        .hint = "indent both alike" },
+        ClauseMistake { .place = ClausePlace::BesideDefinition,
+                        .message = "is not further right than its 'let'",
+                        .hint = "indent it" },
+        ClauseMistake { .place = ClausePlace::BehindValue,
+                        .message = "stands before '='",
+                        .hint = "move it between the head of the definition and its '='" },
+        ClauseMistake { .place = ClausePlace::BehindCondition,
+                        .message = "comes before 'where'",
+                        .hint =
+                            "write: a -> b uses net where condition; the effects of a definition stand on "
+                            "a line of their own" },
+    };
+
+    auto const rules = clauseRules();
+    auto const* const rule = findRow(rules, peek().word, &ClauseRule::word);
+    if (rule == nullptr)
+        return;
+    if (auto const* const mistake = findRow(Mistakes, place, &ClauseMistake::place))
+        fail(peek().range,
+             std::format("'{}' {}", rule->text, mistake->message),
+             std::string { mistake->hint });
+    else
+        fail(peek().range, std::string { rule->misplaced }, std::string { rule->misplacedHint });
+}
+
+/// Fails if a clause starts at the current token, where something else has to follow.
+/// @return Whether it did.
+bool Parser::failMisplacedClause()
+{
+    if (!startsClause(peek()) || !isClauseWord(peek()))
+        return false;
+    failClause(ClausePlace::Elsewhere);
+    return true;
 }
 
 /// @return Whether a clause starts at the current token, where a parameter could stand. On the line of the
@@ -316,31 +408,28 @@ bool Parser::startsClauseBehindParameters()
         return false;
     if (peek().isFirstOnLine)
         return peek().layoutColumn > _layout.column;
-    auto const ticks = TickScope { *this, TickMeaning::TypeName };
-    return !std::ranges::contains(SignatureEnds, _cursor.next().kind);
+    return !std::ranges::contains(SignatureEnds, behindWord().kind);
 }
 
-/// @return Whether the body of a loop starts at the current token, and with a clause. Then an operand
-///         follows the word on the same line.
+/// @return Whether the body of a loop starts at the current token, and with a clause.
 bool Parser::startsLoopClause()
 {
     auto const& token = peek();
-    if (!token.isFirstOnLine || token.layoutColumn <= _layout.blockColumn
-        || findClauseRule(token, ClauseOwner::Loop) == nullptr)
-        return false;
-    auto const ticks = TickScope { *this, TickMeaning::TypeName };
-    return startsOperand(_cursor.next());
+    return token.isFirstOnLine && startsClause(token) && token.layoutColumn > _layout.blockColumn
+           && findClauseRule(token, ClauseOwner::Loop) != nullptr;
 }
 
 /// Reads clauses until something else follows.
-/// @param owner What they belong to. In a loop, each starts a line in the column of the body.
+/// @param owner What they belong to. In a loop, each starts a line, the first one in the column of the body.
 Clauses Parser::parseClauses(ClauseOwner owner)
 {
     auto clauses = Clauses {};
+    // In a loop, a word that no operand follows is a name in the first statement.
     auto const isHere = [&] {
-        return !peek().isFirstOnLine
-               || (owner == ClauseOwner::Loop ? peek().layoutColumn == _layout.column
-                                              : peek().layoutColumn > _layout.column);
+        auto const& token = peek();
+        if (owner == ClauseOwner::Loop)
+            return startsClause(token) && token.isFirstOnLine && token.layoutColumn >= _layout.column;
+        return !token.isFirstOnLine || token.layoutColumn > _layout.column;
     };
     auto const* last = static_cast<ClauseRule const*>(nullptr);
     auto const* rule = findClauseRule(peek(), owner);
@@ -368,6 +457,11 @@ Clauses Parser::parseClauses(ClauseOwner owner)
         }
         last = rule;
         rule = findClauseRule(peek(), owner);
+    }
+    if (rule != nullptr && startsClause(peek()))
+    {
+        auto const inLoop = peek().isFirstOnLine ? ClausePlace::BesideOthers : ClausePlace::OnSameLine;
+        failClause(owner == ClauseOwner::Loop ? inLoop : ClausePlace::BesideDefinition);
     }
     return clauses;
 }

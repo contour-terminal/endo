@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +51,7 @@ enum class Word : uint8_t
     Match,
     Module,
     Mut,
+    Mutable,
     Of,
     Open,
     Passthrough,
@@ -133,10 +135,6 @@ struct SyntaxToken
     /// @return Whether a statement can start with it, also a wrong one. False for what only continues
     ///         something, like `else`, `|>` and `)`.
     [[nodiscard]] bool startsStatement() const noexcept;
-
-    /// @return Whether it starts a definition in the first column. Such a token is never part of what
-    ///         stands above it, not even in brackets, so a missing bracket does not swallow the file.
-    [[nodiscard]] bool startsDefinition() const noexcept;
 };
 
 /// Reads the tokens of a file in expression mode, one at a time.
@@ -187,10 +185,15 @@ class TokenCursor
     /// starts with a `'`. No token behind it must have been read.
     void rereadTick();
 
-    /// Continues at the next line below the given one that has a token in its first column, whatever
-    /// state the lexer is in.
+    /// @return Whether the current token is the first on its line, with nothing but indentation before it.
+    ///         If a comment stands there, the lexer cannot start again at the token.
+    [[nodiscard]] bool isAtLineStart() const noexcept;
+
+    /// Continues at the next line below the given one that has a token in one of the given columns,
+    /// whatever state the lexer is in.
     /// @param line A line, counted from 1.
-    void restartBelow(uint32_t line);
+    /// @param columns The columns, as in SyntaxToken::layoutColumn.
+    void restartBelow(uint32_t line, std::span<uint32_t const> columns);
 
     /// @return The start of a comment that is not closed, once the end of the file has been reached.
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
@@ -203,6 +206,10 @@ class TokenCursor
     /// @param range Where a token stands.
     /// @return The character it starts with, or -1 at the end of its line.
     [[nodiscard]] char32_t characterAt(SourceRange const& range) const noexcept;
+
+    /// @param range Where a token could stand.
+    /// @return Whether a space or the end of the line stands at its start.
+    [[nodiscard]] bool isSpaceAt(SourceRange const& range) const noexcept;
 
     /// Gives access to the modes of the lexer. A change holds from the next token that is read, so
     /// next() must not have been called for the current token.

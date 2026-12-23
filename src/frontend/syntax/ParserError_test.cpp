@@ -9,9 +9,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/syntax/TestParser.hpp>
@@ -198,6 +200,10 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
         { "f a\u00A0b", 1, 3, "the character U+00A0", "" },
         { "f 1 = 2", 1, 5, "expected the end of the statement, but found '='", "'x == …' compares" },
         { "f x <- 1", 1, 1, "the left side of '<-' cannot be changed", "let mut" },
+        { "let mutable x = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let mutable x: i64 = 1", 1, 5, "'mutable'", "write 'let mut'" },
+        { "let export mutable X = 1", 1, 12, "'mutable'", "write 'let mut'" },
+        { "let private mutable x = 1", 1, 13, "'mutable'", "write 'let mut'" },
         { "let mut use x = 1", 1, 9, "'use' cannot follow", "" },
         { "xs.[0]", 1, 4, "expected the name of a field, but found '['", "xs[i]" },
         { "x ^ 2", 1, 3, "but found '^'", "'**'" },
@@ -539,7 +545,11 @@ TEST_CASE("Mistakes in types", "[frontend][parser]")
           "a string in a type or clause cannot have single quotes",
           "write \"Abc\"" },
         { "let x: i64 != 3", 1, 12, "expected '=' after the name in the 'let' at 1:1, but found '!='", "" },
-        { "let f (g: a -> b uses) = 1", 1, 22, "expected an effect such as 'fs.read'", "" },
+        { "let f (g: a -> b uses) = 1",
+          1,
+          22,
+          "expected an effect such as 'fs.read', or 'none', but found ')'",
+          "" },
         { "let f (g: a -> b uses net, none) = 1", 1, 28, "'none' stands alone", "" },
         { "let f (g: a -> b uses none, net) = 1", 1, 23, "'none' stands alone", "" },
     })));
@@ -617,6 +627,134 @@ TEST_CASE("Mistakes in definitions and clauses", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("A clause where none may stand is an error", "[frontend][parser]")
+{
+    constexpr auto InLoop = std::string_view { "'invariant' comes first in the body of the loop" };
+    constexpr auto BeforeEqual = std::string_view { "'ensures' stands before '='" };
+    constexpr auto BetweenHead = std::string_view { "'requires' stands between the head of a function" };
+    constexpr auto OwnLine = std::string_view { "'decreases' needs a line of its own" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        // Behind the condition of a loop.
+        { "while p x\n    invariant q\n  do\n    b", 2, 5, InLoop, "'do'" },
+        { "while x > 0\n    invariant x > 0 do\n    b", 2, 5, InLoop, "" },
+        { "while x > 0\n    invariant x > 0\n    b", 2, 5, InLoop, "" },
+        { "while p x invariant q do\n    b", 1, 11, InLoop, "" },
+        { "for x in f xs\n    invariant q do\n    b", 2, 5, InLoop, "" },
+        { "while p x\n    requires q do\n    b", 2, 5, BetweenHead, "" },
+        // In and behind the body of a loop.
+        { "while a do invariant q\n    b", 1, 12, "'invariant' needs a line of its own", "" },
+        { "while a do\n    invariant p x decreases y\n    b", 2, 19, OwnLine, "" },
+        { "while a do\n    invariant x > 0 decreases y\n    b", 2, 21, OwnLine, "" },
+        { "while a do\n    invariant p x requires y\n    b", 2, 19, BetweenHead, "" },
+        { "while a do\n    invariant p\n  decreases x\n    b",
+          3,
+          3,
+          "'decreases' starts in the column of the clause above it",
+          "" },
+        { "while a do b\n    invariant q", 2, 5, InLoop, "" },
+        { "while a do\n    b\n      invariant q", 3, 7, "'invariant' stands at the start of the body", "" },
+        // Behind the `=` of a definition.
+        { "let f x = g x\n  ensures result > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = if x then a else b\n  ensures result > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = match x with | _ -> b\n  ensures result > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = fun y -> y\n  ensures result > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = a ?| b\n  ensures result > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = let y = 1 in y\n  ensures result > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = 1 +\n  ensures result > 0", 2, 3, "'ensures' stands between", "" },
+        { "let f x =\n    g x\n  ensures result > 0", 3, 3, BeforeEqual, "" },
+        { "let f x =\n    g x\n    ensures result > 0", 3, 5, "'ensures' stands between", "assert" },
+        { "let f x =\n    g x\n      ensures result > 0", 3, 7, "'ensures' stands between", "assert" },
+        { "let f x = g x\n  ensures -x > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = g x\n  ensures\n    x > 0", 2, 3, BeforeEqual, "" },
+        { "let f x = g x\n  uses net", 2, 3, "'uses' stands before '='", "" },
+        { "let f x = g x\nensures result > 0", 2, 1, "'ensures' stands between", "" },
+        { "let X with get () = a\n  ensures p", 2, 3, BeforeEqual, "" },
+        // In front of it, but not further right than the definition, or of the wrong kind.
+        { "let f x\nrequires x\n  = 1", 2, 1, "'requires' is not further right than its 'let'", "" },
+        { "let f x\n    invariant p x\n  = 1", 2, 5, "'invariant' stands at the start of the body", "" },
+        { "let f x\n    requires p x invariant y\n  = 1",
+          2,
+          18,
+          "'invariant' stands at the start of the body",
+          "" },
+        // Behind other statements and in their conditions.
+        { "f x\n  requires y", 2, 3, BetweenHead, "assert" },
+        { "f x\n  requires\n    y", 2, 3, BetweenHead, "" },
+        { "if p a\n  requires b then c", 2, 3, BetweenHead, "" },
+        { "if a then f x\n  requires b\nelse c", 2, 3, BetweenHead, "" },
+        { "if a then b\nelse f x\n  requires b", 3, 3, BetweenHead, "" },
+        { "match f x\n  requires b with | _ -> 1", 2, 3, BetweenHead, "" },
+        { "match x with\n| A -> f x\n    requires b", 3, 5, BetweenHead, "" },
+        { "match x with\n| A when p x\n    requires b -> 1", 3, 5, BetweenHead, "" },
+        { "try f x\n  requires b\nwith | _ -> 1", 2, 3, BetweenHead, "" },
+        { "fun x\n  requires b -> 1", 2, 3, BetweenHead, "" },
+        { "x <- f y\n  requires b", 2, 3, BetweenHead, "" },
+        { "assert p x\n  requires b", 2, 3, BetweenHead, "" },
+        { "assume p x\n  requires b\n  because \"a\"", 2, 3, BetweenHead, "" },
+        { "f x; requires y", 1, 6, BetweenHead, "" },
+        { "open Math\n  requires b", 2, 3, BetweenHead, "" },
+        { "uses net\n  requires b", 2, 3, BetweenHead, "" },
+        { "f x\n  uses net", 2, 3, "'uses' line of a script stands before its first statement", "" },
+        // In brackets.
+        { "f (g x\n   requires b)", 2, 4, BetweenHead, "" },
+        { "f (\n  requires b)", 2, 3, BetweenHead, "" },
+        { "f (fun x -> g x\n   requires b)", 2, 4, BetweenHead, "" },
+        { "[f a\n requires b]", 2, 2, BetweenHead, "" },
+        { "xs[f a\n requires b]", 2, 2, BetweenHead, "" },
+        { "{ a = f 1\n    requires b }", 2, 5, BetweenHead, "" },
+        { "{ a = f 1\n  requires b }", 2, 3, BetweenHead, "" },
+        { "{ f a\n  requires b }", 2, 3, BetweenHead, "" },
+        { "$\"{f a\n requires b}\"", 2, 2, BetweenHead, "" },
+        // In and behind types.
+        { "let f (g: a -> b where p self uses net) = 1",
+          1,
+          31,
+          "'uses' comes before 'where'",
+          "uses net where" },
+        { "let f (g: a -> b where p self\n  uses net) = 1", 2, 3, "'uses' comes before 'where'", "" },
+        { "let f x: a -> b where p self uses net = 1", 1, 30, "'uses' comes before 'where'", "" },
+        { "type T = a -> b where p self uses net", 1, 30, "'uses' comes before 'where'", "" },
+        { "let f (x: i64 where p x requires y) = 1", 1, 25, BetweenHead, "" },
+        { "let f (x: i64\n  requires y) = 1", 1, 14, "expected ')' to close the '(' at 1:7", "" },
+        { "type T = i64 where p self\n  requires y", 2, 3, BetweenHead, "" },
+        { "type T = { a: i64\n           requires y }", 2, 12, BetweenHead, "" },
+        { "type T = { a: i64 where p a\n             requires y }", 2, 14, BetweenHead, "" },
+        { "type T =\n    | A of i64\n    requires y", 3, 5, BetweenHead, "" },
+        // In modules.
+        { "module M =\n    let a = f 1\n      ensures b\n    let c = 1", 3, 7, BeforeEqual, "" },
+        { "module M =\n    let a = f 1\n    ensures b\n    let c = 1", 3, 5, "'ensures' stands between", "" },
+        { "module M\n    requires b\n  =\n    let c = 1", 2, 5, BetweenHead, "" },
+        // Something else is missing in front of a clause that stands right.
+        { "let f x\n    requires (x > 0\n    ensures y\n  = 1",
+          2,
+          20,
+          "expected ')' to close the '(' at 2:14, but found the end of the line",
+          "" },
+        { "let f x\n    requires\n    ensures y\n  = 1",
+          2,
+          13,
+          "expected an expression after 'requires'",
+          "" },
+        { "let f x\n    requires x >\n    ensures y\n  = 1", 2, 17, "expected an expression after '>'", "" },
+        { "while a do\n    invariant x >\n    decreases y\n    b",
+          2,
+          18,
+          "expected an expression after '>'",
+          "" },
+        { "let f x:\n    requires y\n  = 1", 1, 9, "expected a type, but found the end of the line", "" },
+        // Two conditions.
+        { "type T = i64 where a > 0 where b",
+          1,
+          26,
+          "there is already a condition",
+          "join conditions with '&&'" },
+        { "type T = i64\n  where a\n  where b", 3, 3, "there is already a condition", "'&&'" },
+        { "let f (x: i64 where p x where -x < 1) = 1", 1, 25, "there is already a condition", "'&&'" },
+        { "let f x: i64 where p x where b = 1", 1, 24, "there is already a condition", "'&&'" },
+        { "type T = { a: i64 } where p a where b", 1, 31, "there is already a condition", "'&&'" },
+    })));
+}
+
 TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
@@ -641,6 +779,11 @@ TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][
         { "let mut X with get () = 1", 1, 9, "a property cannot be 'mut'", "" },
         { "assume x > 0", 1, 13, "expected 'because' after the condition of the 'assume' at 1:1", "reason" },
         { "assume x because y", 1, 18, "expected a reason in quotes after 'because'", "" },
+        { "open-json \"f\" as { name: str }", 1, 15, "only available at the prompt", "" },
+        { "let r = open-json \"f\" as Row", 1, 23, "only available at the prompt", "" },
+        { "f x |> g as Row |> h", 1, 10, "only available at the prompt", "" },
+        { "x | from-json as Row", 1, 3, "only available at the prompt", "'|>'" },
+        { "f (open-csv \"f\" as Row)", 1, 17, "only available at the prompt", "" },
         { "assert x = 1", 1, 10, "expected the end of the statement, but found '='", "" },
     })));
 }
@@ -670,6 +813,64 @@ TEST_CASE("The parser goes on after an error", "[frontend][parser]")
     auto const& function = std::get<Let>(result.file.statements.front()->node).bindings.front();
     CHECK(std::get<NamePattern>(function.target->node).name == "f");
     CHECK_THAT(print(result.file), Catch::Matchers::EndsWith("(let g (y) (+ y 1))\n(call g 2)"));
+}
+
+TEST_CASE("The parser goes on after an error in a module", "[frontend][parser]")
+{
+    auto const* const broken =
+        GENERATE("let f x = (x + 1",
+                 "let f x =",
+                 "let f x = x +",
+                 "let f x =\n            if x then\n            2",
+                 "let f x = [1; 2",
+                 "let f x = { a = 1",
+                 "let f x = $\"a{x \"",
+                 "let f x = 'a",
+                 "let f x = \"a",
+                 "let f x = 1 )",
+                 "let f x = 1\n          ensures x",
+                 "let f x =\n            match x with\n            | 1 = 2\n            | 3 -> 4",
+                 "type T = i64",
+                 "print 1",
+                 "import Math )",
+                 "module C =\n            let = 1");
+    // At the start, in the middle and at the end of the inner module.
+    auto const [before, after] = GENERATE(values<std::pair<std::string_view, std::string_view>>({
+        { "", "        let g = 1\n        let h = 2\n" },
+        { "        let g = 1\n", "        (* a\n comment *)\n\n        let h = 2\n" },
+        { "        let g = 1\n        let h = 2\n", "" },
+    }));
+    auto const source = std::format(
+        "module A =\n    module B =\n{}        {}\n{}    let i = 3\nlet j = 4\n", before, broken, after);
+    auto const result = parsed(source);
+    CAPTURE(source, shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK(isSound(result.file));
+    CHECK(result.file.statements.size() == 2);
+    auto const printed = print(result.file);
+    CHECK_THAT(printed, Catch::Matchers::StartsWith("(module A (block (module B (block "));
+    CHECK_THAT(printed, ContainsSubstring("(let g 1)"));
+    CHECK_THAT(printed, ContainsSubstring("(let h 2)"));
+    CHECK_THAT(printed, Catch::Matchers::EndsWith(")) (let i 3)))\n(let j 4)"));
+}
+
+TEST_CASE("Each mistake in a module is reported", "[frontend][parser]")
+{
+    auto const* const source = "module A =\n"
+                               "    let a = )\n"
+                               "    let b = 1\n"
+                               "    print b\n"
+                               "    module B =\n"
+                               "        let c = 1 1 )\n"
+                               "        let d = (\n"
+                               "    let e = return 1\n"
+                               "f )\n";
+    auto const result = parsed(source);
+    auto lines = std::vector<uint32_t> {};
+    for (auto const& diagnostic: result.diagnostics)
+        lines.push_back(diagnostic.range.line);
+    CAPTURE(shown(result, source));
+    CHECK(lines == std::vector<uint32_t> { 2, 4, 6, 7, 8, 9 });
 }
 
 TEST_CASE("Each mistake is reported once", "[frontend][parser]")

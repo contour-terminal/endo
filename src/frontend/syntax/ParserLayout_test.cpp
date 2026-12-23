@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <array>
 #include <format>
 #include <string>
 #include <string_view>
@@ -16,6 +17,23 @@ using testing::Sample;
 
 namespace
 {
+
+/// An expression whose last part could go on in the next line, and how it prints when it does, with `{}`
+/// for the line.
+struct Form
+{
+    std::string_view source;
+    std::string_view printed;
+};
+
+/// Where an expression stands: what is around it in the source and in what is printed.
+struct Context
+{
+    std::string_view before;
+    std::string_view after;
+    std::string_view printedBefore;
+    std::string_view printedAfter;
+};
 
 /// Checks that a source has no errors and prints as expected.
 void checkSample(Sample const& sample)
@@ -630,6 +648,67 @@ TEST_CASE("A line that begins with an operator means the same at every indentati
     source += value.substr(lineBreak + 1);
     CAPTURE(source);
     CHECK(outcome(source) == std::format("(let r {})", printed));
+}
+
+TEST_CASE("A line that begins with an operator applies to a whole condition", "[frontend][parser]")
+{
+    // Behind the operator stands `z`. Each form is one value, to which the whole line applies; only behind
+    // `in` the line can use the name, so there it is a part of the body, also at every indentation.
+    constexpr auto Forms = std::to_array<Form>({
+        { "f a", "(OP (call f a) z)" },
+        { "a > 0", "(OP (> a 0) z)" },
+        { "a ?| b", "(OP (?| a b) z)" },
+        { "if a then b", "(OP (if a b) z)" },
+        { "if a then b else c", "(OP (if a b c) z)" },
+        { "if a then b > 0 else c == 0", "(OP (if a (> b 0) (== c 0)) z)" },
+        { "if a then b elif c then d else e", "(OP (if a b (if c d e)) z)" },
+        { "match a with | _ -> c", "(OP (match a (arm _ c)) z)" },
+        { "try a with | _ -> c", "(OP (try a with (arm _ c)) z)" },
+        { "try a finally c", "(OP (try a finally c) z)" },
+        { "fun x -> x", "(OP (lambda x x) z)" },
+        { "lazy a", "(OP (lazy a) z)" },
+        { "g (fun x -> x)", "(OP (call g (lambda x x)) z)" },
+        { "let x = a in b", "(in (let x a) (OP b z))" },
+    });
+    constexpr auto Contexts = std::to_array<Context>({
+        { "", "", "", "" },
+        { "let r = ", "", "(let r ", ")" },
+        { "assert ", "", "(assert ", ")" },
+        { "assume ", " because \"q\"", "(assume ", " \"q\")" },
+        { "let h y\n  requires ", "\n  = 1", "(let h (y) (requires ", ") 1)" },
+        { "let h y\n  requires\n    ", "\n  = 1", "(let h (y) (requires ", ") 1)" },
+        { "let h y requires ", " = 1", "(let h (y) (requires ", ") 1)" },
+        { "let h y\n  ensures ", "\n  ensures p\n  = 1", "(let h (y) (ensures ", ") (ensures p) 1)" },
+        { "let h y\n  decreases ", "\n  = 1", "(let h (y) (decreases ", ") 1)" },
+        { "while q do\n  invariant ", "\n  p", "(while q (invariant ", ") p)" },
+        { "while q do\n  invariant ", "\n  decreases p\n  p", "(while q (invariant ", ") (decreases p) p)" },
+        { "for y in q do\n  decreases ", "\n  p", "(for y q (decreases ", ") p)" },
+        { "type T = i64 where ", "", "(type T i64 where ", ")" },
+        { "type T = i64\n  where ", "", "(type T i64 where ", ")" },
+        { "type T = { a: i64 } where ", "", "(type T (record (: a i64)) where ", ")" },
+        { "let h (y: i64 where ", ") = 1", "(let h ((: y (where i64 ", "))) 1)" },
+        { "let h y: i64 where ", " = 1", "(let h (y) : (where i64 ", ") 1)" },
+        { "match q with\n| A when ", " -> 1", "(match q (arm A when ", " 1))" },
+        { "if ", " then p", "(if ", " p)" },
+        { "if q then 1\nelif ", " then p", "(if q 1 (if ", " p))" },
+        { "while ", " do p", "(while ", " p)" },
+        { "for y in ", " do p", "(for y ", " p)" },
+        { "match ", " with | _ -> 1", "(match ", " (arm _ 1))" },
+    });
+    auto const op = GENERATE(std::string_view { "|>" }, "&&", "||");
+    auto const indentation = GENERATE(std::string_view { "\n  " }, "\n   ", "\n    ");
+
+    for (auto const& context: Contexts)
+        for (auto const& form: Forms)
+        {
+            auto const source =
+                std::format("{}{}{}{} z{}", context.before, form.source, indentation, op, context.after);
+            auto printed = std::string { form.printed };
+            printed.replace(printed.find("OP"), 2, op);
+            CAPTURE(source);
+            CHECK(outcome(source)
+                  == std::format("{}{}{}", context.printedBefore, printed, context.printedAfter));
+        }
 }
 
 TEST_CASE("Lines that begin with an operator in brackets", "[frontend][parser]")
