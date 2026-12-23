@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unit function with mutable capture — mutations persist across explicit calls
+# expect: 1
+# expect: 2
+# expect: 3
+# mode: check
+
+uses console
+
+let mut counter: bigint = 0
+
+let next () =
+    counter <- counter + 1
+    println counter
+
+next ()
+next ()
+next ()

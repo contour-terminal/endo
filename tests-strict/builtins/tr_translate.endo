@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: tr translates characters
+# skip: inline builtin not available in test runtime
+# expect: HELLO WORLD
+# mode: check
+
+uses console, process
+
+& echo "hello world" | tr a-z A-Z

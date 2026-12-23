@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: rm -r removes a directory tree via the interruptible collect-then-delete path
+# expect: /test
+# mode: check
+
+uses console, process, fs.read, fs.write
+
+# aux-file: tree/a.txt
+alpha
+# aux-file: tree/sub/b.txt
+beta
+# main-file:
+& rm -r /test/tree
+& find /test
