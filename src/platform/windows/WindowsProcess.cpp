@@ -319,7 +319,9 @@ std::expected<core::platform::NativeHandle, core::platform::PlatformError> Windo
     DWORD access = 0;
     DWORD creation = OPEN_EXISTING;
 
-    if ((flags & O_RDONLY) == O_RDONLY || (flags & O_RDWR) == O_RDWR)
+    // O_RDONLY is 0, so it cannot be asked for like the others.
+    auto const isWriteOnly = (flags & (O_WRONLY | O_RDWR)) == O_WRONLY;
+    if (!isWriteOnly)
         access |= GENERIC_READ;
     if ((flags & O_WRONLY) == O_WRONLY || (flags & O_RDWR) == O_RDWR)
         access |= GENERIC_WRITE;

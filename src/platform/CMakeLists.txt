@@ -18,6 +18,8 @@ add_library(endo-platform STATIC
     ProjectFileTree.cpp
     DirectoryListing.hpp
     DirectoryListing.cpp
+    FileErrors.hpp
+    FileErrors.cpp
     ProgramSearch.hpp
     ProgramSearch.cpp
     Signals.hpp

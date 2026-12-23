@@ -10,7 +10,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <initializer_list>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -25,6 +24,7 @@
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/Rendering.hpp>
+#include <platform/FileErrors.hpp>
 
 namespace endo::commands
 {
@@ -872,10 +872,7 @@ namespace
         if (auto const renamed = context.files.rename(from, target); !renamed)
         {
             auto const& reason = renamed.error();
-            auto const isOtherFileSystem = std::ranges::any_of(
-                std::initializer_list<std::string_view> { "cross-device", "Cross-device", "EXDEV" },
-                [&](std::string_view text) { return reason.contains(text); });
-            if (!isOtherFileSystem)
+            if (!platform::isOtherFileSystem(reason))
                 return fail(reason);
 
             if (auto const copied = copyForMove(context, from, target); !copied)
