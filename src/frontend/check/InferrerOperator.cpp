@@ -101,6 +101,15 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Unary const& node, TermId
     }
 }
 
+void Inferrer::giveUpOperand(syntax::Expr const& operand, TermId type)
+{
+    // In its own group, a recursive function has the type of its definition, which can have a mistake too.
+    auto const* const target = targetOf(valueOf(operand).id);
+    auto const* const definition = target == nullptr ? nullptr : definitionOf(*target);
+    if (definition == nullptr || !definition->open)
+        _unifier.giveUp(type);
+}
+
 bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign)
 {
     auto const number = freshNumber(AllNumbers);
@@ -110,10 +119,13 @@ bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::stri
     if (result.error().kind == UnifyError::Kind::NoNumber)
     {
         _errors.mismatch(operand, number, type, result.error());
-        return false;
     }
-    auto write = TermWriter { _unifier };
-    _errors.report(valueOf(operand).range, std::format("'{}' needs numbers, got {}", sign, write(type)));
+    else
+    {
+        auto write = TermWriter { _unifier };
+        _errors.report(valueOf(operand).range, std::format("'{}' needs numbers, got {}", sign, write(type)));
+    }
+    giveUpOperand(operand, type);
     return false;
 }
 
@@ -154,6 +166,8 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         if (node.op != syntax::BinaryOp::Add)
         {
             wrongTextOperator(expr, node, info->sign);
+            giveUpOperand(*node.left, left);
+            giveUpOperand(*node.right, right);
             giveUp(expr, expected);
             return;
         }
@@ -195,15 +209,26 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
     auto const left = inferPlain(*node.left);
     auto const right = inferPlain(*node.right);
     if (auto const both = areMixedIntegers(left, right) ? std::optional { left } : _aliases.join(left, right))
+    {
         limit(expr,
               *both,
               node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
-    else if (auto const isSame = _unifier.unify(left, right);
-             isSame || isSame.error().kind == UnifyError::Kind::Mismatch)
-        _errors.differentSides(expr, left, right);
+    }
     else
-        _errors.mismatch(*node.right, left, right, isSame.error());
-    give(expr, expected, primitive(Primitive::Bool));
+    {
+        auto const isSame = _unifier.unify(left, right);
+        if (isSame || isSame.error().kind == UnifyError::Kind::Mismatch)
+            _errors.differentSides(expr, left, right);
+        else
+            _errors.mismatch(*node.right, left, right, isSame.error());
+        giveUpOperand(*node.left, left);
+        giveUpOperand(*node.right, right);
+    }
+    // Behind a mistake, it may not be meant as a comparison: `n requires n > 0` is a clause.
+    if (_unifier.kind(_aliases.plain(left)) == TermKind::Any)
+        giveUp(expr, expected);
+    else
+        give(expr, expected, primitive(Primitive::Bool));
 }
 
 void Inferrer::logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
@@ -268,7 +293,8 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
         give(expr, expected, unit);
         return;
     }
-    if (target != nullptr && std::holds_alternative<ImportRef>(*target))
+    auto const* const import = target == nullptr ? nullptr : std::get_if<ImportRef>(target);
+    if (import != nullptr && !isSession(import->module))
         _errors.report(node.left->range,
                        "another file cannot change this",
                        "write a function for it in the module, or make it a 'ref' there");
@@ -279,7 +305,7 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
     else
         _errors.report(
             node.left->range, "this cannot be changed", "define it with 'let mut', or make it a 'ref'");
-    std::ignore = infer(*node.right);
+    _unifier.giveUp(infer(*node.right));
     give(expr, expected, unit);
 }
 

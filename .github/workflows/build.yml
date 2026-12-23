@@ -99,6 +99,7 @@ jobs:
           -not -path './src/typedtree/testdata/*' \
           -not -path './tests-strict/*' -not -path './data/strict/*' \
           -not -path './src/runtime/library/*' \
+          -not -path './scripts/speed/*' \
           | xargs ${{ matrix.build_dir }}/src/shell/endo format --check
       timeout-minutes: 2
 
@@ -127,7 +128,17 @@ jobs:
   # really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
-    name: "Linux x86_64 (sanitizers, clang-tidy)"
+    name: "Linux x86_64 (${{ matrix.check }})"
+    # Two jobs, so that a finding of clang-tidy, which ends the build, does not keep the tests from
+    # running under the sanitizers.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - check: sanitizers
+          options: -DENABLE_CLANG_TIDY=OFF
+        - check: clang-tidy
+          options: -DENABLE_ASAN=OFF -DENABLE_UBSAN=OFF
 
     steps:
     - uses: actions/checkout@v4
@@ -147,7 +158,7 @@ jobs:
     - name: ccache
       uses: hendrikmuhs/ccache-action@v1.2
       with:
-        key: ccache-linux-no-agent
+        key: ccache-linux-no-agent-${{ matrix.check }}
         max-size: 1G
 
     - name: Install CMake
@@ -157,8 +168,9 @@ jobs:
       uses: seanmiddleditch/gha-setup-ninja@master
 
     # clang-debug brings ASAN, UBSAN and clang-tidy, so the stub path is not merely
-    # compiled but exercised and linted. ENDO_ENABLE_AGENT=OFF is the default; it is
-    # spelled out so the job's purpose survives a future change of that default.
+    # compiled but exercised and linted, each in a job of its own. ENDO_ENABLE_AGENT=OFF is
+    # the default; it is spelled out so the job's purpose survives a future change of that
+    # default.
     - name: Configure CMake
       run: >
         cmake --preset clang-debug
@@ -166,17 +178,20 @@ jobs:
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DENDO_ENABLE_AGENT=OFF
         -DENDO_ISOLINE_SHELL=ON
+        ${{ matrix.options }}
 
     - name: Build
       run: cmake --build --preset clang-debug
 
     - name: Test
+      if: matrix.check == 'sanitizers'
       run: ctest --preset clang-debug
       timeout-minutes: 30
 
     # A build that silently re-enabled the agent would pass everything above, so
     # assert the feature really is gone from the binary.
     - name: Verify AI features are absent
+      if: matrix.check == 'sanitizers'
       run: |
         set -e
         endo=build/clang-debug/src/shell/endo

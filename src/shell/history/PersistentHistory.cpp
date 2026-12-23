@@ -43,20 +43,31 @@ namespace
 } // namespace
 
 PersistentHistory::PersistentHistory(core::platform::FileSystem const& fs, size_t maxSize):
-    _fs(fs), _filePath(defaultHistoryPath()), _maxSize(maxSize)
+    PersistentHistory(fs, core::LiveEnvironment {}, maxSize)
+{
+}
+
+PersistentHistory::PersistentHistory(core::platform::FileSystem const& fs,
+                                     core::Environment const& environment,
+                                     size_t maxSize):
+    _fs(fs),
+    _filePath(defaultHistoryPath(environment)),
+    _home { environment.get("HOME") },
+    _otherFile { environment.get("HISTFILE") },
+    _maxSize(maxSize)
 {
     _richEntries.reserve(std::min(maxSize, size_t { 256 }));
 }
 
-std::filesystem::path PersistentHistory::defaultHistoryPath()
+std::filesystem::path PersistentHistory::defaultHistoryPath(core::Environment const& environment)
 {
 #if defined(_WIN32)
-    if (auto const* localAppData = std::getenv("LOCALAPPDATA"))
-        return std::filesystem::path(localAppData) / "endo" / "state" / "history.yml";
+    if (auto const localAppData = environment.get("LOCALAPPDATA"))
+        return std::filesystem::path(*localAppData) / "endo" / "state" / "history.yml";
     return std::filesystem::path("history.yml");
 #else
-    if (auto const* home = std::getenv("HOME"))
-        return std::filesystem::path(home) / ".local" / "state" / "endo" / "history.yml";
+    if (auto const home = environment.get("HOME"))
+        return std::filesystem::path(*home) / ".local" / "state" / "endo" / "history.yml";
     return std::filesystem::path("history.yml");
 #endif
 }
@@ -141,11 +152,10 @@ void PersistentHistory::autoImportIfEmpty()
 
     // Try fish first, then zsh, then bash
 #if !defined(_WIN32)
-    auto const* home = std::getenv("HOME");
-    if (!home)
+    if (!_home)
         return;
 
-    auto const homePath = std::filesystem::path(home);
+    auto const& homePath = *_home;
 
     // Fish
     auto const fishPath = homePath / ".local" / "share" / "fish" / "fish_history";
@@ -161,8 +171,8 @@ void PersistentHistory::autoImportIfEmpty()
 
     // Zsh
     auto zshPath = std::filesystem::path {};
-    if (auto const* histfile = std::getenv("HISTFILE"))
-        zshPath = histfile;
+    if (_otherFile)
+        zshPath = *_otherFile;
     else
         zshPath = homePath / ".zsh_history";
 
@@ -178,8 +188,8 @@ void PersistentHistory::autoImportIfEmpty()
 
     // Bash
     auto bashPath = std::filesystem::path {};
-    if (auto const* histfile = std::getenv("HISTFILE"))
-        bashPath = histfile;
+    if (_otherFile)
+        bashPath = *_otherFile;
     else
         bashPath = homePath / ".bash_history";
 

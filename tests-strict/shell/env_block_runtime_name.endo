@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that is only known at run time is always that of a program, never of a built-in command, so an environment block fits it
+# expect: hi
+# expect: after
+# mode: check
+# only-on: posix
+
+uses console
+
+let export CMD = "echo"
+
+& { A = "1" } $"{CMD}" hi
+println "after"

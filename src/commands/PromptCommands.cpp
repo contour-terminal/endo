@@ -14,6 +14,7 @@
 #include <commands/Jobs.hpp>
 #include <commands/PromptCommands.hpp>
 #include <commands/SourceEnvironment.hpp>
+#include <commands/Table.hpp>
 #include <platform/Streams.hpp>
 
 namespace endo::commands
@@ -36,20 +37,19 @@ namespace
     /// A command of the prompt.
     struct Row
     {
-        std::string_view name;
-        std::string_view usage; ///< Its arguments, for messages.
+        CommandDescription description;
         Count count;
         PipelineResult (*run)(Row const&, Arguments, Services&, OutputPlace);
     };
 
     CommandError failure(Row const& row, std::int64_t code, std::string_view why)
     {
-        return CommandError { .code = code, .message = std::format("{}: {}", row.name, why) };
+        return CommandError { .code = code, .message = std::format("{}: {}", row.description.name, why) };
     }
 
     CommandError wrongUsage(Row const& row, std::string_view why)
     {
-        return failure(row, WrongUsage, std::format("{}; usage: {} {}", why, row.name, row.usage));
+        return failure(row, WrongUsage, std::format("{}; usage: {}", why, row.description.usageLine));
     }
 
     /// How a job answers to Ctrl-C.
@@ -183,12 +183,15 @@ namespace
         // `=` ends the name in the sequence for the terminal, and control bytes would end that.
         constexpr auto NameCharacters =
             std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-" };
-        if (services.promptCommands == nullptr)
+        if (services.promptCommands == nullptr && !services.setUserVariable)
             return noPrompt(row);
         auto const& name = arguments[0];
         if (name.empty() || name.find_first_not_of(NameCharacters) != std::string::npos)
             return wrongUsage(row, "a NAME has only letters, digits, '_', '.' and '-', and at least one");
-        services.promptCommands->setUserVariable(name, arguments[1]);
+        if (services.promptCommands != nullptr)
+            services.promptCommands->setUserVariable(name, arguments[1]);
+        else
+            services.setUserVariable(name, arguments[1]);
         return std::string {};
     }
 
@@ -209,40 +212,99 @@ namespace
         return text ? PipelineResult { *std::move(text) } : std::move(text).error();
     }
 
+    /// Sorted by name.
     constexpr auto Rows = std::to_array<Row>({
-        { .name = ".",
-          .usage = "FILE",
+        { .description = { .name = ".",
+                           .briefDescription = "Run a file in the current shell.",
+                           .usageLine = ". FILE",
+                           .acceptsFileArgs = true },
           .count = { .least = 1, .most = 1 },
           .run = askShell<PromptRequest::Source> },
-        { .name = "bg", .usage = "[JOB]", .count = { .least = 0, .most = 1 }, .run = runBg },
-        { .name = "bind", .usage = "[ARGUMENT...]", .count = {}, .run = askShell<PromptRequest::Bind> },
-        { .name = "dirconfig",
-          .usage = "[ARGUMENT...]",
+        { .description = { .name = "bg",
+                           .briefDescription = "Let a stopped job go on in the background.",
+                           .usageLine = "bg [JOB]",
+                           .availability = Availability::StrictLanguage },
+          .count = { .least = 0, .most = 1 },
+          .run = runBg },
+        { .description = { .name = "bind",
+                           .briefDescription = "Show or change what keys do.",
+                           .usageLine = "bind [OPTIONS] [KEY ACTION]",
+                           .availability = Availability::StrictLanguage },
+          .count = {},
+          .run = askShell<PromptRequest::Bind> },
+        { .description = { .name = "dirconfig",
+                           .briefDescription = "Manage per-directory configuration.",
+                           .usageLine = "dirconfig SUBCOMMAND [PATH]" },
           .count = {},
           .run = askShell<PromptRequest::DirectoryConfig> },
-        { .name = "fg", .usage = "[JOB]", .count = { .least = 0, .most = 1 }, .run = runFg },
-        { .name = "history", .usage = "[ARGUMENT...]", .count = {}, .run = askShell<PromptRequest::History> },
-        { .name = "jobs", .usage = "", .count = { .least = 0, .most = 0 }, .run = runJobs },
-        { .name = "set-user-var",
-          .usage = "NAME VALUE",
+        { .description = { .name = "fg",
+                           .briefDescription = "Bring a job to the foreground.",
+                           .usageLine = "fg [JOB]",
+                           .availability = Availability::StrictLanguage },
+          .count = { .least = 0, .most = 1 },
+          .run = runFg },
+        { .description = { .name = "history",
+                           .briefDescription = "Display or manage command history.",
+                           .usageLine = "history [N | search PATTERN | clear]" },
+          .count = {},
+          .run = askShell<PromptRequest::History> },
+        { .description = { .name = "jobs",
+                           .briefDescription = "List the jobs of this shell.",
+                           .usageLine = "jobs",
+                           .availability = Availability::StrictLanguage },
+          .count = { .least = 0, .most = 0 },
+          .run = runJobs },
+        { .description = { .name = "set-user-var",
+                           .briefDescription =
+                               "Publish a user variable to the terminal (OSC 1337 SetUserVar).",
+                           .usageLine = "set-user-var NAME VALUE" },
           .count = { .least = 2, .most = 2 },
           .run = runSetUserVar },
-        { .name = "source",
-          .usage = "FILE",
+        { .description = { .name = "source",
+                           .briefDescription = "Run a file in the current shell.",
+                           .usageLine = "source FILE",
+                           .acceptsFileArgs = true },
           .count = { .least = 1, .most = 1 },
           .run = askShell<PromptRequest::Source> },
-        { .name = "source-env", .usage = "FILE [ARGUMENT...]", .count = { .least = 1 }, .run = runSourceEnv },
-        { .name = "unset", .usage = "NAME...", .count = { .least = 1 }, .run = runUnset },
-        { .name = "wait", .usage = "[JOB...]", .count = {}, .run = runWait },
+        { .description = { .name = "source-env",
+                           .briefDescription = "Import environment from an external script.",
+                           .usageLine = "source-env SCRIPT [ARGS...]",
+                           .acceptsFileArgs = true },
+          .count = { .least = 1 },
+          .run = runSourceEnv },
+        { .description = { .name = "unset",
+                           .briefDescription = "Remove variables from the environment.",
+                           .usageLine = "unset NAME...",
+                           .availability = Availability::StrictLanguage },
+          .count = { .least = 1 },
+          .run = runUnset },
+        { .description = { .name = "wait",
+                           .briefDescription = "Wait for background jobs.",
+                           .usageLine = "wait [JOB...]",
+                           .availability = Availability::StrictLanguage },
+          .count = {},
+          .run = runWait },
     });
+
+    constexpr auto Descriptions = [] {
+        auto all = std::array<CommandDescription, Rows.size()> {};
+        std::ranges::transform(Rows, all.begin(), &Row::description);
+        return all;
+    }();
+    static_assert(std::ranges::is_sorted(Descriptions, {}, &CommandDescription::name));
 
     Row const* findRow(std::string_view name) noexcept
     {
         auto const rows = std::span { Rows };
-        auto const row = std::ranges::find(rows, name, &Row::name);
+        auto const row = std::ranges::find(rows, name, [](Row const& each) { return each.description.name; });
         return row != rows.end() ? &*row : nullptr;
     }
 } // namespace
+
+std::span<CommandDescription const> promptCommandTable() noexcept
+{
+    return Descriptions;
+}
 
 std::string describeJob(JobInfo const& job)
 {

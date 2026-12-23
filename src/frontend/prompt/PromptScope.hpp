@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/check/NameTable.hpp>
+#include <frontend/check/Resolver.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <frontend/syntax/WordScope.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
@@ -21,14 +31,94 @@ struct VisibleName
     Layer layer {};   ///< Where it was defined.
 };
 
+/// What a tree holds on to after it has run, so that it cannot be released.
+///
+/// What only its `main` used does not count, since that has run. What counts are the uses in functions,
+/// lambdas, `lazy`, `seq` and closing functions, and the functions that `main` uses as values.
+struct SessionUses
+{
+    std::set<ReleasedDefinition> imports; ///< What of other sessions it holds on to.
+    /// The exported names that another function or lambda of the tree refers to, or that are a `let use`.
+    std::set<std::string, std::less<>> kept;
+};
+
+/// @param tree The tree of a session.
+/// @return What it holds on to.
+[[nodiscard]] SessionUses usesOf(typedtree::Tree const& tree);
+
+/// What the names of the interfaces start with that a line should have defined, but whose command did not
+/// run. No tree has such a name.
+inline constexpr auto NotRunPrefix = std::string_view { "session:not-run-" };
+
+/// @param module The name of a module or session in the whole program.
+/// @return Whether it stands for definitions that did not run. Their use is an error.
+[[nodiscard]] constexpr bool didNotRun(std::string_view module) noexcept
+{
+    return module.starts_with(NotRunPrefix);
+}
+
 /// The names that a typed line sees.
 class PromptScope final: public syntax::WordScope
 {
   public:
+    /// @param catalogue The built-in functions and types; must outlive this object.
+    explicit PromptScope(Catalogue const& catalogue);
+
     [[nodiscard]] syntax::WordMeaning meaningOf(std::string_view name) const override;
 
     /// @return The names in scope, sorted, without those of the library.
     [[nodiscard]] std::vector<VisibleName> names() const;
+
+    /// Adds what a session defines.
+    /// @param session What it exports. Its types always count.
+    /// @param counted The names that count, as ModuleInterface::values has them, such as `x:2`.
+    /// @param uses What its tree holds on to.
+    /// @param layer Where its names belong.
+    /// @return What can be released now.
+    [[nodiscard]] std::vector<ReleasedDefinition> define(
+        std::shared_ptr<ModuleInterface const> const& session,
+        std::span<std::string const> counted,
+        SessionUses uses,
+        Layer layer);
+
+    /// Takes the names of a layer out of scope. What they hid is visible again.
+    /// @param layer The layer.
+    /// @return What can be released now.
+    [[nodiscard]] std::vector<ReleasedDefinition> close(Layer layer);
+
+    /// @return The visible names, with their targets.
+    [[nodiscard]] NameTable const& table() const noexcept { return _table; }
+
+    /// @param file A file that was resolved with table().
+    /// @return The sessions that it uses, by their names.
+    [[nodiscard]] ModuleExports exportsFor(ResolvedFile const& file) const;
+
+  private:
+    /// One meaning of a name.
+    struct Meaning
+    {
+        NameEntry entry; ///< What it is.
+        std::shared_ptr<ModuleInterface const> session;
+        Layer layer {};
+        /// The values that nothing can use any more without this meaning: itself, or those of the module.
+        std::vector<std::string> exports;
+    };
+
+    [[nodiscard]] static bool isHidden(std::vector<Meaning> const& meanings, std::size_t index);
+    [[nodiscard]] static std::vector<Meaning const*> visibleOf(std::vector<Meaning> const& meanings);
+    [[nodiscard]] syntax::WordKind kindInLibrary(NameEntry const& entry) const;
+    [[nodiscard]] syntax::WordKind kindOfSession(std::string_view head, NameEntry const& entry) const;
+    void show(std::string const& name);
+    void drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released) const;
+    void release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const;
+
+    Catalogue const& _catalogue;
+    NameTable _library; ///< The names of the catalogue.
+    NameTable _table;
+    /// The meanings of each name that can be visible now or when a layer is closed, the newest last.
+    std::map<std::string, std::vector<Meaning>, std::less<>> _meanings;
+    /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
+    std::set<ReleasedDefinition> _used;
 };
 
 } // namespace endo::frontend

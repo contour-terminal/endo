@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ShellIntegrationSequences.hpp>
 #include <shell/completion/Completer.hpp>
+#include <shell/completion/CoreVmCompletion.hpp>
 #include <shell/ui/PromptPresets.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
@@ -134,7 +135,8 @@ TEST_CASE("PromptComponent.tab_inserts_common_prefix_before_popup", "[prompt]")
     // Real filesystem: these complete against directories created on disk above,
     // and assert the on-disk capitalisation that only a real lookup can supply.
     auto const& fileSystem = core::platform::NativeFileSystem::instance();
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fileSystem);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fileSystem);
+    auto& completer = *owned;
 
     // Use an absolute path so only file-path completion applies (mirrors `cd D:/last`).
     // The inserted prefix carries the directory's real on-disk capitalization, so the
@@ -175,7 +177,8 @@ TEST_CASE("PromptComponent.tab_quotes_path_with_space", "[prompt]")
     // Real filesystem: these complete against directories created on disk above,
     // and assert the on-disk capitalisation that only a real lookup can supply.
     auto const& fileSystem = core::platform::NativeFileSystem::instance();
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fileSystem);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fileSystem);
+    auto& completer = *owned;
 
     auto const typed = "cd " + core::platform::normalizePath((base / "space").string());
     auto const expected = "cd \"" + core::platform::canonicalCasePath(base) + "/space dir/";
@@ -1047,9 +1050,14 @@ class TestLanguage final: public LineLanguage
         return { .text = line.append(text.substr(cursor)), .cursor = end };
     }
 
+    [[nodiscard]] std::set<std::string> const& builtinCommandNames() const override { return _builtins; }
+
     [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return {}; }
 
     MistakeSeverity severity = MistakeSeverity::Error; ///< How bad `bad` is.
+
+  private:
+    std::set<std::string> _builtins;
 };
 
 /// Draws a prompt.

@@ -2,6 +2,8 @@
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/TestSurroundings.hpp>
 
+#include <core/platform/NativeFileSystem.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -21,10 +23,14 @@
 #include <vector>
 
 #include <codegen/Compiler.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Checker.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/ShellProperties.hpp>
+#include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
 
 using namespace endo::engine;
@@ -96,6 +102,27 @@ class PresetOnly final: public endo::runtime::ShellProperties
 };
 
 } // namespace
+
+TEST_CASE("Engine.library_modules")
+{
+    auto prompt = Prompt {};
+    auto const& files = core::platform::NativeFileSystem::instance();
+    auto modules = endo::frontend::FileModuleSource { files, {} };
+    auto checker = endo::frontend::Checker { endo::frontend::Catalogue::builtIn(), modules };
+    auto const results = checker.check("println (distinct [1; 1; 2])", "init.endo");
+    REQUIRE(results.front().tree != nullptr);
+    auto const text = endo::typedtree::toText(*results.front().tree);
+    constexpr auto Name = std::string_view { "session:file" };
+    REQUIRE(text.contains(Name));
+    // The second time, the module is loaded already.
+    for (auto const* const name: { "session:1", "session:2" })
+    {
+        auto renamed = text;
+        renamed.replace(renamed.find(Name), Name.size(), name);
+        CHECK(prompt.run(treeOf(renamed)) == "completed 0 ");
+        CHECK(prompt.around.output.take() == "[1; 2]\n");
+    }
+}
 
 TEST_CASE("Engine.outcomes")
 {

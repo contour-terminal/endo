@@ -3,6 +3,7 @@
 #include <ranges>
 #include <utility>
 
+#include <frontend/check/CommandWords.hpp>
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <typedtree/Text.hpp>
@@ -14,9 +15,12 @@ namespace endo::frontend
 std::optional<typedtree::Tree> lower(TypedFile const& file,
                                      Catalogue const& catalogue,
                                      ModuleExports const& imported,
-                                     Diagnostics& diagnostics)
+                                     Diagnostics& diagnostics,
+                                     SessionPart const* part)
 {
-    return Lowerer { file, catalogue, imported, diagnostics }.run();
+    if (!areWordsCorrect(file.resolved.file, diagnostics))
+        return std::nullopt;
+    return Lowerer { file, catalogue, imported, diagnostics, part }.run();
 }
 
 std::optional<typedtree::Tree> finishTree(typedtree::Tree tree, Diagnostics& diagnostics)

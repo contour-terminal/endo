@@ -3,7 +3,7 @@
 # description: GLab completer: incident subcommands
 # expect: list
 # expect:
-# source-file: tests-strict/completers/glab.endo
+# source-file: data/strict/completers/glab.endo
 # mode: check
 
 uses console

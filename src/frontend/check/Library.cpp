@@ -57,7 +57,9 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
         checked.push_back({ .name = file.name, .file = std::move(typed) });
     }
     return Catalogue::load(files, limits, properties).transform([&](Catalogue catalogue) {
-        return CheckedLibrary { .catalogue = std::move(catalogue), .files = std::move(checked) };
+        return CheckedLibrary { .catalogue = std::move(catalogue),
+                                .files = std::move(checked),
+                                .limits = std::move(limits) };
     });
 }
 

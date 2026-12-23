@@ -26,6 +26,7 @@
 #include <vector>
 
 #include <codegen/Compiler.hpp>
+#include <platform/Streams.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/Text.hpp>
@@ -41,9 +42,16 @@ namespace
 class SilentHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream /*stream*/, std::string_view /*text*/) noexcept override {}
+    [[nodiscard]] endo::platform::WriteResult write(runtime::Stream /*stream*/,
+                                                    std::string_view /*text*/) noexcept override
+    {
+        return endo::platform::WriteResult::Complete;
+    }
 
-    void flush() noexcept override {}
+    [[nodiscard]] endo::platform::WriteResult flush() noexcept override
+    {
+        return endo::platform::WriteResult::Complete;
+    }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
 };

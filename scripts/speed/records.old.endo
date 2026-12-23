@@ -1,0 +1,15 @@
+# Making records and reading their fields.
+type Account = { owner: string; balance: int; moves: int }
+
+let deposit (amount: int) account =
+    { owner = account.owner; balance = account.balance + amount; moves = account.moves + 1 }
+
+let work (seed: int) =
+    [1..2000]
+        |> map (fun x -> { owner = "owner"; balance = x; moves = 0 })
+        |> map (fun account -> deposit seed account)
+        |> map (fun account -> deposit 5 account)
+        |> map (fun account -> account.balance * account.moves)
+        |> fold 0 (fun a b -> a + b)
+
+println ([1..100] |> map work |> fold 0 (fun a b -> a + b))

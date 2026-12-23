@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/completion/BuiltinArgumentCompleter.hpp>
+#include <shell/completion/BuiltinSpecs.hpp>
 #include <shell/completion/CommandCompleter.hpp>
-#include <shell/completion/Completer.hpp>
 #include <shell/completion/CompletionAdapter.hpp>
 #include <shell/completion/FileCompleter.hpp>
 #include <shell/completion/HistoryCompleter.hpp>
@@ -49,10 +49,10 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
     _earlierLines { std::make_unique<HistoryCompleter>(history, environment, workingDirectory, files) },
     _registered { std::move(registered) }
 {
-    _providers.push_back(
-        std::make_unique<CommandCompleter>(_programs, environment, history, BuiltinNames::Omitted));
+    _providers.push_back(std::make_unique<CommandCompleter>(_programs, environment, history));
     _providers.push_back(std::make_unique<BuiltinArgumentCompleter>());
-    _providers.push_back(createCommandSpecCompleter(*_processes, _programs, environment));
+    _providers.push_back(createCommandSpecCompleter(
+        *_processes, _programs, environment, commands::Availability::StrictLanguage));
 }
 
 std::vector<CompletionItem> ShellCommandWords::complete(ide::CompletionSpot const& spot,

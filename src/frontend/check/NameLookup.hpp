@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <set>
 #include <span>
@@ -46,9 +47,13 @@ class NameLookup
   public:
     /// @param builtins The built-in names; must outlive this object.
     /// @param file The names of the file; must outlive this object.
-    /// @param laterLocals What the blocks around the current place define further down; must outlive this
+    /// @param laterLocals What each block around the current place defines further down; must outlive this
     ///                    object.
-    NameLookup(NameTable const& builtins, NameTable& file, NameCounts const& laterLocals);
+    /// @param earlier The names of earlier commands; null if there are none. Must outlive this object.
+    NameLookup(NameTable const& builtins,
+               NameTable& file,
+               std::deque<NameCounts> const& laterLocals,
+               NameTable const* earlier);
 
     /// Continues inside an inline module.
     /// @param module Its names; must outlive this object.
@@ -77,7 +82,8 @@ class NameLookup
     /// |---|---|
     /// | 1 | the inline modules around the current place, the innermost first, then the file |
     /// | 2 | everything that is opened there, as one place; an error if two modules define the name |
-    /// | 3 | the built-in names |
+    /// | 3 | the names of earlier commands, at the prompt |
+    /// | 4 | the built-in names |
     ///
     /// What the name must be to count, by its form:
     ///
@@ -93,13 +99,16 @@ class NameLookup
     /// | | Where the name is found | What counts |
     /// |---|---|---|
     /// | 1 | in the file or a function, above the place | what is found |
-    /// | 2 | only in what is opened | nothing, it is an error |
+    /// | 2 | only in what is opened, or in earlier commands | nothing, it is an error |
     /// | 3 | only in the built-in names | what is found |
     ///
-    /// The right side of a definition is not above it: in `let x = x`, the second `x` can be an opened one.
+    /// The right side of a definition is not above it: in `let x = x`, the second `x` can be an opened one,
+    /// also if there is one more definition of `x` further down in the same place. The names of the other
+    /// definitions in a `let … and …` without `rec` are always an error there, which the resolver finds.
     ///
     /// A type `Port` that can be called also defines the function `tryPort`, in the same place and with the
-    /// same rules as a value, unless a value of that name is there too. It is hidden wherever the type is.
+    /// same rules as a value, unless a value of that name is there too. It is hidden wherever the type is,
+    /// and an error wherever `Port` can be two types.
     ///
     /// In 1, a type that cannot be called, such as a record, does not hide a function. But it hides the types
     /// of its name further out, and is what the result is about if nothing else is found.
@@ -143,6 +152,7 @@ class NameLookup
     {
         Own,
         Opened,
+        Earlier,
         Builtin,
     };
 
@@ -159,7 +169,7 @@ class NameLookup
     [[nodiscard]] Lookup findFirst(std::span<std::string_view const> parts,
                                    std::span<NameKind const> kinds) const;
     [[nodiscard]] bool isDefinedLater(std::string_view name) const;
-    [[nodiscard]] bool isTypeHidden(NameEntry const& function) const;
+    [[nodiscard]] Lookup findTypeOf(NameEntry const& function) const;
     /// @param audience That of the place of the heads.
     [[nodiscard]] Lookup findMember(std::span<NameEntry const* const> heads,
                                     Audience audience,
@@ -173,7 +183,8 @@ class NameLookup
     [[nodiscard]] Audience audienceFor(NameTable const& table) const;
 
     NameTable const& _builtins;
-    NameCounts const& _laterLocals;
+    NameTable const* _earlier; ///< The names of earlier commands, or null.
+    std::deque<NameCounts> const& _laterLocals;
     std::vector<Frame> _frames;
 };
 

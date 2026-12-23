@@ -176,11 +176,22 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
         }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
-        return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });
+    {
+        auto const assignment =
+            add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });
+        if (_topLevel.at(std::to_underlying(topLevel->binding)).exportedAs.empty())
+            return assignment;
+        // Programs that are started from here on see the new value.
+        return behind({ assignment }, setVariable(*topLevel, typeOf(*node.left), expr.range, position));
+    }
 
     if (auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target))
         if (auto const* const shell = findShellProperty(builtin->name))
             return property(*shell, typeOf(*node.left), lower(*node.right), expr.range);
+
+    if (auto const* const import = target == nullptr ? nullptr : std::get_if<ImportRef>(target);
+        import != nullptr && isMutable(*import))
+        return assignToEarlier(expr, node, *import, position);
 
     // Anything else is a `ref`, or its `.value`.
     auto const* reference = node.left.get();
@@ -191,6 +202,31 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
     auto const cell = lower(*reference);
     auto const value = lower(*node.right);
     return add(typedtree::WriteRefExpr {}, _unit, expr.range, { cell, value });
+}
+
+bool Lowerer::isMutable(ImportRef const& target) const
+{
+    auto const* const module = _declarations.findModule(target.module);
+    return module != nullptr && module->values.at(target.name).isMutable;
+}
+
+ExprId Lowerer::assignToEarlier(syntax::Expr const& expr,
+                                syntax::Binary const& node,
+                                ImportRef const& target,
+                                Position position)
+{
+    if (_uses.import(target) == nullptr)
+        return lost(expr.range, not_lowered::LargeTypes);
+    auto const assignment = add(typedtree::AssignExpr { target }, _unit, expr.range, { lower(*node.right) });
+    auto const& known = _declarations.findModule(target.module)->values.at(target.name);
+    if (known.visibility != syntax::Visibility::Exported)
+        return assignment;
+    // Programs that are started from here on see the new value.
+    auto const name = writtenName(target.name);
+    auto const value =
+        add(typedtree::ImportExpr { .target = target, .typeArguments = {} }, typeOf(*node.left), expr.range);
+    return behind({ assignment },
+                  setVariable(std::string { name.substr(name.rfind('.') + 1) }, value, expr.range, position));
 }
 
 ExprId Lowerer::pipe(syntax::Expr const& expr, syntax::Binary const& node, Position position)

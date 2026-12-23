@@ -4,12 +4,20 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <functional>
+#include <iterator>
+#include <map>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Modules.hpp>
+#include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/PromptCheck.hpp>
 #include <frontend/prompt/PromptViewContents.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 
 namespace endo::frontend
 {
@@ -28,7 +36,17 @@ namespace
         });
     }
 
-    /// @return The error that everything but an empty input gets.
+    [[nodiscard]] bool hasErrors(std::span<Diagnostic const> diagnostics)
+    {
+        return std::ranges::contains(diagnostics, Severity::Error, &Diagnostic::severity);
+    }
+
+    [[nodiscard]] std::vector<std::string> namesOfValues(ModuleInterface const& interface)
+    {
+        return interface.values | std::views::keys | std::ranges::to<std::vector>();
+    }
+
+    /// @return The error that everything gets that cannot be read yet.
     [[nodiscard]] Diagnostic notSupportedYet(std::string file)
     {
         return { .severity = Severity::Error,
@@ -37,18 +55,385 @@ namespace
                  .range = { .line = 1, .column = 1, .endLine = 1, .endColumn = 2 },
                  .hint = {} };
     }
+
+    // {{{ Reading a line part by part
+
+    /// Where a line goes on.
+    struct NextPart
+    {
+        std::string text;                               ///< The line, with blanks for what is done.
+        syntax::Joiner joiner = syntax::Joiner::Always; ///< When the first part of the text runs.
+    };
+
+    /// The part that a line goes on with.
+    struct ReadPart
+    {
+        std::optional<syntax::LinePart> part; ///< Nothing after an error, or if there is no part any more.
+        std::optional<NextPart> next;         ///< What follows it. Nothing at the end and after an error.
+        std::vector<Diagnostic> diagnostics;  ///< What is wrong or suspicious in the part.
+        bool isIncomplete = false;            ///< Whether the error is that the text ends too early.
+    };
+
+    /// Reads one part. What is wrong behind it does not count yet, since the part can define names that
+    /// change how the next ones are read.
+    /// @param source The whole line.
+    /// @param from Where to read.
+    /// @param scope The names in scope.
+    [[nodiscard]] ReadPart readPart(std::string_view source, NextPart const& from, PromptScope const& scope)
+    {
+        auto diagnostics = Diagnostics { "" };
+        auto line = syntax::parseLine(from.text, scope, diagnostics, from.joiner);
+        auto result = ReadPart {};
+        if (line.parts.size() < 2)
+        {
+            result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
+            result.isIncomplete = line.isIncomplete;
+            if (!line.parts.empty() && !diagnostics.hasErrors())
+                result.part = std::move(line.parts.front());
+            return result;
+        }
+        auto const& behind = line.parts[1];
+        auto const isInPart = [&](Diagnostic const& diagnostic) {
+            return diagnostic.severity != Severity::Error
+                   && std::pair { diagnostic.range.line, diagnostic.range.column }
+                          < std::pair { behind.range.line, behind.range.column };
+        };
+        result.diagnostics =
+            diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
+        result.next = NextPart { .text = syntax::sourceFrom(source, behind.range), .joiner = behind.joiner };
+        result.part = std::move(line.parts.front());
+        return result;
+    }
+
+    /// What is known about a line before it runs.
+    struct ReadLine
+    {
+        InputStatus status {};               ///< What can be done with it.
+        std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious.
+    };
+
+    /// Checks a whole line, as if each of its parts runs and succeeds. Stops at the first part with an error.
+    ///
+    /// Behind a part that can change the names in scope, only the syntax counts.
+    /// @param source The line.
+    /// @param scope The names in scope; a copy, which gets those of the line.
+    /// @param catalogue The built-in functions and types.
+    [[nodiscard]] ReadLine readThrough(std::string const& source,
+                                       PromptScope scope,
+                                       Catalogue const& catalogue)
+    {
+        auto result = ReadLine {};
+        if (isEmptyInput(source))
+            return result;
+        auto next = std::optional { NextPart { .text = source } };
+        auto names = syntax::NameChange::None;
+        auto count = uint32_t { 0 };
+        while (next)
+        {
+            auto read = readPart(source, *next, scope);
+            next = std::move(read.next);
+            std::ranges::move(read.diagnostics, std::back_inserter(result.diagnostics));
+            if (!read.part)
+            {
+                if (read.isIncomplete)
+                    result.status = InputStatus::Incomplete;
+                else if (hasErrors(result.diagnostics))
+                    result.status = InputStatus::Faulty;
+                return result;
+            }
+
+            // No tree that runs has such a name.
+            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
+                                               .role = read.part->role,
+                                               .deciding = read.part->deciding };
+            auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
+            if (names == syntax::NameChange::None)
+            {
+                std::ranges::move(checked.diagnostics, std::back_inserter(result.diagnostics));
+                if (!checked.tree)
+                {
+                    result.status = InputStatus::Faulty;
+                    return result;
+                }
+            }
+            if (read.part->nameChange == syntax::NameChange::Possible)
+                names = syntax::NameChange::Possible;
+            std::ignore =
+                scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
+            result.status = InputStatus::Ready;
+        }
+        return result;
+    }
+
+    // }}}
+    // {{{ What outlives a line
+
+    /// A part that next() gave out.
+    struct GivenPart
+    {
+        std::string session;                                   ///< The name of its tree.
+        std::shared_ptr<ModuleInterface const> interface;      ///< What it defines if all of it counts.
+        SessionUses uses;                                      ///< What its tree holds on to.
+        std::vector<std::optional<std::string>> exportedNames; ///< See typedtree::exportNamesOf().
+        Layer layer {};                                        ///< Where its names belong.
+        ModuleInterface missing; ///< What it should have defined but did not, once it is finished.
+    };
+
+    /// @param exported The name of a binding, as typedtree::exportNamesOf() has it.
+    /// @param interface The interface of its tree.
+    /// @return Its name there. The half of a property that sets it has the name of the property.
+    [[nodiscard]] std::string nameInInterface(std::string const& exported, ModuleInterface const& interface)
+    {
+        constexpr auto Setter = std::string_view { ".set" };
+        if (!interface.values.contains(exported) && exported.ends_with(Setter))
+            return exported.substr(0, exported.size() - Setter.size());
+        return exported;
+    }
+
+    /// What the front end remembers from one input to the next. Its inputs share it.
+    class PromptMemory
+    {
+      public:
+        explicit PromptMemory(Catalogue const& builtIn): catalogue { builtIn }, scope { builtIn } {}
+
+        [[nodiscard]] std::string newSession() { return std::format("session:{}", ++_lastSession); }
+
+        [[nodiscard]] Layer newLayer() { return Layer { ++_lastLayer }; }
+
+        /// Notes that a part is about to run.
+        /// @param part The part.
+        /// @param source The text of its input.
+        void give(std::shared_ptr<GivenPart> part, std::shared_ptr<PromptSource const> source)
+        {
+            _sources.insert_or_assign(part->session, std::move(source));
+            _running = std::move(part);
+        }
+
+        [[nodiscard]] bool isRunning(GivenPart const& part) const noexcept { return _running.get() == &part; }
+
+        /// See PromptFrontEnd::finished().
+        std::vector<ReleasedDefinition> finish(
+            std::string_view session, std::optional<std::vector<typedtree::BindingId>> const& counted)
+        {
+            if (!_running || _running->session != session)
+                return {};
+            auto const part = std::exchange(_running, nullptr);
+            auto const& interface = *part->interface;
+            auto names = std::vector<std::string> {};
+            for (auto const binding: counted.value_or(std::vector<typedtree::BindingId> {}))
+                if (auto const& name = part->exportedNames.at(std::to_underlying(binding)))
+                    if (auto inside = nameInInterface(*name, interface);
+                        !std::ranges::contains(names, inside))
+                        names.push_back(std::move(inside));
+
+            part->missing = interface;
+            for (auto const& name: names)
+                part->missing.values.erase(name);
+            // The types of a tree that ran count, whatever else does.
+            auto defined = part->interface;
+            if (counted)
+                part->missing.types.clear();
+            else
+                defined = std::make_shared<ModuleInterface const>(ModuleInterface { .name = interface.name });
+            if (names.empty())
+                _sources.erase(part->session);
+            // Also if nothing counts: it can hold on to what others define.
+            return scope.define(defined, names, std::move(part->uses), part->layer);
+        }
+
+        [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const
+        {
+            auto const found = _sources.find(session);
+            return found == _sources.end() ? std::nullopt : std::optional { *found->second };
+        }
+
+        Catalogue const& catalogue; ///< The built-in functions and types.
+        PromptScope scope;          ///< The names in scope.
+
+      private:
+        uint32_t _lastSession = 0;           ///< The number of the newest session. None is used twice.
+        uint32_t _lastLayer = 0;             ///< The number of the newest layer.
+        std::shared_ptr<GivenPart> _running; ///< The part that is not finished; null if there is none.
+        /// The texts of the sessions that defined something, and of the one that runs.
+        std::map<std::string, std::shared_ptr<PromptSource const>, std::less<>> _sources;
+    };
+
+    /// The names that parts of a line should have defined, but did not. They hide older ones as long as the
+    /// line runs, so that a later part does not silently use an older value. They are in a layer of their
+    /// own.
+    class MissingNames
+    {
+      public:
+        explicit MissingNames(PromptMemory& memory) noexcept: _memory { &memory } {}
+
+        MissingNames(MissingNames const&) = delete;
+        MissingNames& operator=(MissingNames const&) = delete;
+        MissingNames(MissingNames&&) = delete;
+        MissingNames& operator=(MissingNames&&) = delete;
+
+        ~MissingNames() { clear(); }
+
+        /// @param interface What did not run.
+        void add(ModuleInterface interface)
+        {
+            if (interface.values.empty() && interface.types.empty())
+                return;
+            if (!_layer)
+                _layer = _memory->newLayer();
+            interface.name = std::format("{}{}", NotRunPrefix, ++_count);
+            auto const names = namesOfValues(interface);
+            std::ignore = _memory->scope.define(
+                std::make_shared<ModuleInterface const>(std::move(interface)), names, {}, *_layer);
+        }
+
+        /// Makes the older meanings visible again.
+        void clear()
+        {
+            if (_layer)
+                std::ignore = _memory->scope.close(*_layer);
+            _layer.reset();
+        }
+
+      private:
+        PromptMemory* _memory;
+        std::optional<Layer> _layer; ///< Nothing as long as no name is missing.
+        uint32_t _count = 0;         ///< How many interfaces there were.
+    };
+
+    // }}}
 } // namespace
 
 // {{{ PromptInput
 
+namespace
+{
+    /// The run of a typed line.
+    class LineRun
+    {
+      public:
+        /// @param memory What the front end remembers; must outlive this object.
+        /// @param source The line.
+        /// @param shown What was said about the line before it runs.
+        LineRun(PromptMemory& memory, std::string source, std::vector<Diagnostic> shown):
+            _memory { &memory },
+            _source { std::make_shared<PromptSource const>(
+                PromptSource { .file = {}, .text = std::move(source) }) },
+            _shown { std::move(shown) },
+            _next { NextPart { .text = _source->text } },
+            _missing { memory }
+        {
+        }
+
+        /// See PromptInput::next().
+        [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(PartEnd previous)
+        {
+            noteLast();
+            if (previous == PartEnd::Stopped)
+                _next.reset();
+            while (_next)
+            {
+                // The names can be others than when the line was read. If the part cannot be read with them,
+                // it is not known where the next one starts, and the line ends.
+                auto const joiner = _next->joiner;
+                auto read = readPart(_source->text, *_next, _memory->scope);
+                _next = std::move(read.next);
+                if (!read.part && !hasErrors(read.diagnostics))
+                    break;
+                if (!read.part)
+                    return std::unexpected { std::move(read.diagnostics) };
+
+                auto const session = SessionPart { .session = _memory->newSession(),
+                                                   .role = read.part->role,
+                                                   .deciding = read.part->deciding };
+                auto checked = checkPart(std::move(read.part->file),
+                                         _source->text,
+                                         session,
+                                         _memory->scope,
+                                         _memory->catalogue,
+                                         {});
+                if (isSkipped(joiner, previous))
+                {
+                    _missing.add(*checked.interface);
+                    continue;
+                }
+                if (!checked.tree)
+                {
+                    _missing.add(*checked.interface);
+                    return std::unexpected { std::move(checked.diagnostics) };
+                }
+                std::ranges::move(checked.diagnostics, std::back_inserter(read.diagnostics));
+                std::erase_if(read.diagnostics, [&](Diagnostic const& notice) { return wasShown(notice); });
+                return give(
+                    std::move(checked), session.session, read.part->range, std::move(read.diagnostics));
+            }
+            _missing.clear();
+            return std::nullopt;
+        }
+
+      private:
+        [[nodiscard]] static bool isSkipped(syntax::Joiner joiner, PartEnd previous) noexcept
+        {
+            return (joiner == syntax::Joiner::IfSucceeded && previous != PartEnd::Succeeded)
+                   || (joiner == syntax::Joiner::IfFailed && previous == PartEnd::Succeeded);
+        }
+
+        /// Notes which names the last part did not define.
+        void noteLast()
+        {
+            if (!_last)
+                return;
+            // Whoever does not say how it ended gets none of its names.
+            if (_memory->isRunning(*_last))
+                std::ignore = _memory->finish(_last->session, std::nullopt);
+            _missing.add(std::move(_last->missing));
+            _last.reset();
+        }
+
+        [[nodiscard]] bool wasShown(Diagnostic const& notice) const
+        {
+            return std::ranges::any_of(_shown, [&](Diagnostic const& shown) {
+                return shown.range == notice.range && shown.message == notice.message;
+            });
+        }
+
+        [[nodiscard]] PromptPart give(CheckedPart checked,
+                                      std::string session,
+                                      SourceRange range,
+                                      std::vector<Diagnostic> notices)
+        {
+            _last = std::make_shared<GivenPart>(
+                GivenPart { .session = session,
+                            .interface = std::move(checked.interface),
+                            .uses = std::move(checked.uses),
+                            .exportedNames = typedtree::exportNamesOf(*checked.tree),
+                            .layer = Layer::Prompt,
+                            .missing = {} });
+            _memory->give(_last, _source);
+            return { .session = std::move(session),
+                     .layer = Layer::Prompt,
+                     .range = range,
+                     .tree = *std::move(checked.tree),
+                     .modules = {},
+                     .notices = std::move(notices) };
+        }
+
+        PromptMemory* _memory;
+        std::shared_ptr<PromptSource const> _source; ///< The whole line.
+        std::vector<Diagnostic> _shown;              ///< What was said before the line runs.
+        std::optional<NextPart> _next;               ///< What has not run yet; nothing at the end.
+        std::shared_ptr<GivenPart> _last;            ///< The part that was given out last.
+        MissingNames _missing;                       ///< What did not run.
+    };
+} // namespace
+
 /// What was read, and how far it has run.
 struct PromptInput::Contents
 {
-    std::string source;                    ///< The whole text.
     InputStatus status {};                 ///< What can be done with it.
     std::vector<Diagnostic> diagnostics;   ///< What is wrong or suspicious.
     std::vector<LeftOutStatement> leftOut; ///< The statements that do not run.
     std::vector<NeededFile> neededFiles;   ///< What a session file runs.
+    std::optional<LineRun> run;            ///< How far it has run; nothing if nothing of it runs.
 };
 
 PromptInput::PromptInput(std::unique_ptr<Contents> contents): _contents { std::move(contents) }
@@ -80,9 +465,11 @@ std::span<NeededFile const> PromptInput::neededFiles() const noexcept
 }
 
 std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> PromptInput::next(
-    PartEnd /*previous*/, std::filesystem::path const& /*folder*/)
+    PartEnd previous, std::filesystem::path const& /*folder*/)
 {
-    return std::nullopt;
+    if (!_contents->run)
+        return std::nullopt;
+    return _contents->run->next(previous);
 }
 
 // }}}
@@ -93,8 +480,7 @@ struct PromptFrontEnd::Contents
 {
     core::platform::FileSystem const& files;          ///< Where modules are read from.
     std::vector<std::filesystem::path> moduleFolders; ///< The folders for modules that every line can use.
-    PromptScope scope;                                ///< The names in scope.
-    uint32_t lastLayer {};                            ///< The number of the newest layer.
+    PromptMemory memory;                              ///< The names in scope, and what has run.
 
     /// @return Why a config cannot be looked at.
     [[nodiscard]] std::string whyNoConfig(std::filesystem::path const& path) const
@@ -105,11 +491,11 @@ struct PromptFrontEnd::Contents
     }
 };
 
-PromptFrontEnd::PromptFrontEnd(Catalogue const& /*catalogue*/,
+PromptFrontEnd::PromptFrontEnd(Catalogue const& catalogue,
                                core::platform::FileSystem const& files,
                                std::vector<std::filesystem::path> moduleFolders):
-    _contents { std::make_unique<Contents>(
-        Contents { .files = files, .moduleFolders = std::move(moduleFolders), .scope = {} }) }
+    _contents { std::make_unique<Contents>(Contents {
+        .files = files, .moduleFolders = std::move(moduleFolders), .memory = PromptMemory { catalogue } }) }
 {
 }
 
@@ -117,7 +503,14 @@ PromptFrontEnd::~PromptFrontEnd() = default;
 
 PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path const& /*folder*/)
 {
-    return readFile(std::move(source), {}, SessionFile::Sourced, Layer::Prompt);
+    auto& memory = _contents->memory;
+    auto read = readThrough(source, memory.scope, memory.catalogue);
+    auto contents = std::make_unique<PromptInput::Contents>();
+    contents->status = read.status;
+    contents->diagnostics = std::move(read.diagnostics);
+    if (contents->status == InputStatus::Ready)
+        contents->run.emplace(memory, std::move(source), contents->diagnostics);
+    return PromptInput { std::move(contents) };
 }
 
 PromptInput PromptFrontEnd::readFile(std::string source,
@@ -126,12 +519,12 @@ PromptInput PromptFrontEnd::readFile(std::string source,
                                      Layer /*layer*/)
 {
     auto contents = std::make_unique<PromptInput::Contents>();
-    if (!isEmptyInput(source))
+    auto const text = std::move(source);
+    if (!isEmptyInput(text))
     {
         contents->status = InputStatus::Faulty;
         contents->diagnostics.push_back(notSupportedYet(path.generic_string()));
     }
-    contents->source = std::move(source);
     return PromptInput { std::move(contents) };
 }
 
@@ -151,36 +544,35 @@ std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedName
 }
 
 std::vector<ReleasedDefinition> PromptFrontEnd::finished(
-    std::string_view /*session*/,
-    std::optional<std::vector<typedtree::BindingId>> const& /*counted*/,
+    std::string_view session,
+    std::optional<std::vector<typedtree::BindingId>> const& counted,
     PartEnd /*end*/)
 {
-    return {};
+    return _contents->memory.finish(session, counted);
 }
 
 Layer PromptFrontEnd::openLayer()
 {
-    return Layer { ++_contents->lastLayer };
+    return _contents->memory.newLayer();
 }
 
-std::vector<ReleasedDefinition> PromptFrontEnd::closeLayer(Layer /*layer*/)
+std::vector<ReleasedDefinition> PromptFrontEnd::closeLayer(Layer layer)
 {
-    return {};
+    return _contents->memory.scope.close(layer);
 }
 
 PromptScope const& PromptFrontEnd::scope() const noexcept
 {
-    return _contents->scope;
+    return _contents->memory.scope;
 }
 
 PromptView PromptFrontEnd::look(std::string_view source) const
 {
+    auto const& memory = _contents->memory;
+    auto read = readThrough(std::string { source }, memory.scope, memory.catalogue);
     auto contents = std::make_unique<PromptView::Contents>();
-    if (!isEmptyInput(source))
-    {
-        contents->status = InputStatus::Faulty;
-        contents->diagnostics.push_back(notSupportedYet({}));
-    }
+    contents->status = read.status;
+    contents->diagnostics = std::move(read.diagnostics);
     return PromptView { std::move(contents) };
 }
 
@@ -192,9 +584,9 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
     return std::nullopt;
 }
 
-std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view /*session*/) const
+std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view session) const
 {
-    return std::nullopt;
+    return _contents->memory.sourceOf(session);
 }
 
 // }}}

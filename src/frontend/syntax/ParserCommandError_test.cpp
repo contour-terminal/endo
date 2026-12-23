@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -95,10 +96,10 @@ TEST_CASE("Syntax of the prompt is an error with its replacement", "[frontend][p
         { "& echo $1", 1, 8, "args" },
         { "& echo $@", 1, 8, "args" },
         { "& echo $?", 1, 8, Prompt },
-        { "& echo $$", 1, 8, Prompt },
-        { "& echo ${X:-1}", 1, 8, Prompt },
-        { "& diff <(a) b", 1, 8, Prompt },
-        { "& a > >(b)", 1, 7, Prompt },
+        { "& echo $$", 1, 8, "'jobs'" },
+        { "& echo ${X:-1}", 1, 8, "env \"X\"" },
+        { "& diff <(a) b", 1, 8, "not available yet" },
+        { "& a > >(b)", 1, 7, "not available yet" },
         { "& a && b", 1, 5, Prompt },
         { "& a&&b", 1, 4, Prompt },
         { "& a\n&& b", 2, 1, Prompt },
@@ -112,21 +113,21 @@ TEST_CASE("Syntax of the prompt is an error with its replacement", "[frontend][p
         { "& cat <<-EOF", 1, 7, Prompt },
         { "& cat <<< a", 1, 7, Prompt },
         { "& a >&2", 1, 5, Prompt },
-        { "& a 1> b", 1, 5, Prompt },
-        { "& a 3> b", 1, 5, Prompt },
-        { "& a 2>&3", 1, 5, Prompt },
-        { "& a 2>&-", 1, 5, Prompt },
+        { "& a 1> b", 1, 5, "2>/dev/null" },
+        { "& a 3> b", 1, 5, "2>/dev/null" },
+        { "& a 2>&3", 1, 5, "2>/dev/null" },
+        { "& a 2>&-", 1, 5, "2>/dev/null" },
         { "& echo a; rm b", 1, 9, "';' does not separate commands" },
         { "[& a; & b]", 1, 5, "';' does not separate commands" },
         { "& A=1 b", 1, 3, "& { A = \"1\" }" },
-        { "& ! a", 1, 3, Prompt },
+        { "& ! a", 1, 3, "does not negate" },
         { "& [ -f x ]", 1, 3, "not available in files" },
         { "if [ -f x ]; then", 1, 12, "not available in files" },
         { "while a; do", 1, 8, "not available in files" },
         { "export X=1", 1, 1, "let export NAME = value" },
         { "let passthrough f () = & vim", 1, 5, "no longer needed" },
-        { "open-json \"f\" as { name: str }", 1, 15, Prompt },
-        { "f x |> from-json as Row", 1, 18, Prompt },
+        { "open-json \"f\" as { name: str }", 1, 15, "Json.query" },
+        { "f x |> from-json as Row", 1, 18, "Json.query" },
         { "ps aux | grep x", 1, 8, Prompt },
     })));
 }
@@ -146,7 +147,7 @@ TEST_CASE("Mistakes in commands", "[frontend][parser][command]")
         { "& ...a", 1, 3, "exec" },
         { "& a | (f) b", 1, 11, "a function in a pipeline has no arguments" },
         { "& a | (f) > b", 1, 11, "a function in a pipeline has no arguments" },
-        { "& a >", 1, 6, "expected a file after '>'" },
+        { "& a >", 1, 5, "'>' has no file behind it" },
         { "& a > | b", 1, 7, "expected a file after '>'" },
         { "& a > ...x", 1, 7, "expected a file after '>'" },
         { "& a b(c)", 1, 6, "$\"…{value}…\"" },
@@ -168,6 +169,30 @@ TEST_CASE("Mistakes in commands", "[frontend][parser][command]")
         { "& rm a \\\n  b", 1, 8, "a '\\' does not change what follows" },
         { "& rm {~/a,b}", 1, 6, "'~' only stands for the home directory at the start of a word" },
         { "& rm -r /tmp //server/share", 1, 14, "'//' starts a comment" },
+        // Otherwise the argument would be missing without a word.
+        { "& git //*", 1, 7, "'//' starts a comment" },
+        { "& git //?a", 1, 7, "'//' starts a comment" },
+        { "& git ///{a,b}", 1, 7, "'//' starts a comment" },
+        { "& git //server", 1, 7, "'//' starts a comment" },
+        { "& git //\"a b\"/c", 1, 7, "'//' starts a comment" },
+        { "& git ///a/b", 1, 7, "'//' starts a comment" },
+        { "& ls //", 1, 6, "'//' starts a comment" },
+        { "& //*", 1, 3, "'//' starts a comment" },
+        { "& a > b //*", 1, 9, "'//' starts a comment" },
+        { "& a | (f) //x\n    | (g)", 1, 11, "'//' starts a comment" },
+        { "& a | //x\n    (f)", 1, 7, "'//' starts a comment" },
+        { "& //x\n    { A = \"b\" } c", 1, 3, "'//' starts a comment" },
+        { "& { //x\n    A = \"b\" } c", 1, 5, "'//' starts a comment" },
+        { "& { A = //x\n    \"b\" } c", 1, 9, "'//' starts a comment" },
+        { "& { A = //x }", 1, 9, "'//' starts a comment" },
+        { "let x = 1\n& { A = x//y\n  } c", 2, 10, "'//' starts a comment" },
+        { "& { A = \"b\"; //x\n    B = \"c\" } c", 1, 14, "'//' starts a comment" },
+        { "& { A = \"b\" } //x\n    c", 1, 15, "'//' starts a comment" },
+        { "& a (b) //x\n    c", 1, 9, "'//' starts a comment" },
+        { "& a ...b //x\n    c", 1, 10, "'//' starts a comment" },
+        { "& a <<< //x\n    c", 1, 5, "'<<<' is only available at the prompt" },
+        { "& a (* c\n   d *) //x", 2, 9, "'//' starts a comment" },
+        { "& a | (f) //*", 1, 11, "'//' starts a comment" },
         { "& echo a }", 1, 10, "'}' in quotes" },
         { "& echo a]b", 1, 9, "']' in quotes" },
         { "& echo it's", 1, 10, "is not closed" },
@@ -251,6 +276,10 @@ TEST_CASE("Words that a shell would read differently are errors", "[frontend][pa
         { "& ls a{b[c,d}e]", 1, 6, "'[…]'" },
         { "& ls [a[b]", 1, 6, "'[…]'" },
         { "& ls [[]", 1, 6, "'[…]'" },
+        { "& ls [][b]", 1, 6, "'[…]'" },
+        { "& ls []{a,b]}", 1, 6, "'[…]'" },
+        { "& ls []x/a]", 1, 11, "']' in quotes" },
+        { "& ls []x a]", 1, 11, "']' in quotes" },
         { "& ls ~+", 1, 6, "home directory" },
         { "& ls ~-/x", 1, 6, "home directory" },
         { "& ls ~:", 1, 6, "home directory" },
@@ -298,10 +327,117 @@ TEST_CASE("A comma behind a command in brackets is an error", "[frontend][parser
     CHECK(outcome("(& a b,c)") == "(command (run a b,c))");
 }
 
+TEST_CASE("A path behind a redirect is no comment", "[frontend][parser][command]")
+{
+    auto const* const operation = GENERATE("<", ">", ">>", "2>", "2>>", "&>", "&>>", "2>&1 >");
+    auto const* const below = GENERATE("\n    keep.txt", "\nkeep.txt", "");
+    auto const start = std::format("& echo a {} ", operation);
+    auto const source = std::format("{}//srv/out{}", start, below);
+    checkMistake({ .source = source,
+                   .line = 1,
+                   .column = static_cast<uint32_t>(start.size()) + 1,
+                   .message = "put a path that starts with it in quotes" });
+}
+
+TEST_CASE("A comment on a line of its own in a command needs a space", "[frontend][parser][command]")
+{
+    constexpr auto Path = std::string_view { "'//' starts a comment" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "& cp a\n    //srv/x\n    b", 2, 5, Path },
+        { "& cp a\n    //srv/x", 2, 5, Path },
+        { "& cp a\n    //srv/x\nlet y = 1", 2, 5, Path },
+        { "& cp a\n    // c\n    //*\n    b", 3, 5, Path },
+        { "& cp a\n//b\n    //c\n    d", 3, 5, Path },
+        { "& a |\n    //x\n    b", 2, 5, Path },
+        { "& a >\n    //x\n    b", 2, 5, Path },
+        { "let f () =\n    & a\n        //x\n    2", 3, 9, Path },
+        { "& { A = \"b\"\n    //x\n    B = \"c\" } d", 2, 5, Path },
+        { "(& a\n//x\n)", 2, 1, Path },
+    })));
+    auto const* const source = GENERATE("& a\n//x\n& b",
+                                        "& a\n    // x\n    b",
+                                        "& a\n    #x\n    b",
+                                        "let f () =\n    & a\n    //x\n    & b",
+                                        "let f () =\n    & a\n//x\nlet g = 1",
+                                        "match x with\n| A -> & a\n//x\n| B -> & b",
+                                        "match x with\n| A ->\n    & a\n    //x\n| B -> & b",
+                                        "if a then\n    & b\n//x\nelse\n    & c",
+                                        "& a (f\n    //x\n    1)");
+    CAPTURE(source);
+    CHECK(parsed(source).diagnostics.empty());
+}
+
+TEST_CASE("A set at the end of a command takes the bracket of the list", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "[& a x[]]", 1, 10, "the end of 'x[]]' was read as a set" },
+        { "[& a x[!]]\nlet y = 1", 1, 11, "write a space in front of the last ']'" },
+        { "[& a x[a]", 1, 10, "the elements of a list are separated by ';'" },
+    })));
+    CHECK(parsed("[& a x[] ]").diagnostics.empty());
+    CHECK(parsed("[& a \"x[]\"]").diagnostics.empty());
+}
+
+TEST_CASE("The target of a redirect stands on the line of its operator", "[frontend][parser][command]")
+{
+    auto const* const operation = GENERATE("<", ">", ">>", "2>", "2>>", "&>", "&>>");
+    auto const* const behind = GENERATE("\n    keep.txt",
+                                        " \n    \"keep.txt\"",
+                                        " #1\n    keep.txt",
+                                        " # c\n    keep.txt",
+                                        " // c\n    keep.txt",
+                                        " (* c\n    *) keep.txt",
+                                        " (* c *)\n    keep.txt",
+                                        " #1\nkeep.txt",
+                                        " #1",
+                                        "");
+    checkMistake({ .source = std::format("& echo a {}{}", operation, behind),
+                   .line = 1,
+                   .column = 10,
+                   .message = "has no file behind it" });
+    auto const result = parsed(std::format("& echo a {}{}", operation, behind));
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint
+          == "write the file on the same line, in quotes if its name starts with '#' or '//'");
+    CHECK(parsed(std::format("& echo a {} (* c *) b\n    c", operation)).diagnostics.empty());
+    CHECK(parsed(std::format("& echo a {} \"#1\"", operation)).diagnostics.empty());
+}
+
+TEST_CASE("The hint for a word in front of a backslash at the end of a line", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "& a $B\\", 1, 5, "for the environment (passed as one argument); leave the '\\' out, and indent" },
+        { "& a x$B\\",
+          1,
+          6,
+          "x{env \"B\" ?| \"default\"}\" for the environment; leave the '\\' out, and indent" },
+        { "& $B\\", 1, 3, "\" for the environment; leave the '\\' out, and indent" },
+        { "& a $(b)\\", 1, 5, "write ((& b)?) (passed as one argument); leave the '\\' out, and indent" },
+        { "& a `b`\\", 1, 5, "write ((& b)?) (passed as one argument); leave the '\\' out, and indent" },
+        { "& a it's\\", 1, 7, "write \"it's\"; leave the '\\' out, and indent" },
+    })));
+}
+
+TEST_CASE("A comma behind a command in brackets is no part of a hint", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "(& a $B, 1)", 1, 6, "write (B) for a value of this file, or (env \"B\" ?| \"default\") for" },
+        { "[& a $B, 1]", 1, 6, "write (B) for a value of this file, or (env \"B\" ?| \"default\") for" },
+        { "[& a $B,]", 1, 6, "write (B) for a value of this file" },
+        { "(& a x$B, 1)", 1, 7, "write $\"x{B}\" for a value" },
+        { "(& a $(b), 1)", 1, 6, "write ((& b)?) (passed as one argument)" },
+        { "(& a it's, 1)", 1, 8, "write \"it's\"" },
+        { "(& a $B,c)", 1, 6, "write $\"{B},c\" for a value" },
+        { "& a $B, c", 1, 5, "write $\"{B},\" for a value" },
+    })));
+}
+
 TEST_CASE("The name of a program matches no files", "[frontend][parser][command]")
 {
     checkMistake(GENERATE(values<Mistake>({
         { "& date?", 1, 3, "(& date)?" },
+        { "& ,?", 1, 3, "write the name without patterns" },
+        { "& !?", 1, 3, "write the name without patterns" },
         { "& a | b?", 1, 7, "'b?' cannot be the name of a program" },
         { "& *", 1, 3, "'*' cannot be the name of a program" },
         { "& x{a,b} c", 1, 3, "cannot be the name of a program" },
@@ -387,7 +523,7 @@ TEST_CASE("A hint can be pasted", "[frontend][parser][command]")
         { "& a $'\\x41'", 1, 5, "" },
         // Syntax without a counterpart.
         { "& find . -exec rm {} ;", 1, 22, "write \";\"" },
-        { "& kill -9 $$", 1, 11, "the number of the own process is only available at the prompt" },
+        { "& kill -9 $$", 1, 11, "'jobs' shows the jobs" },
         { "& nohup a &", 1, 11, "files have no jobs in the background" },
     })));
 }
@@ -436,6 +572,11 @@ constexpr auto QuotePart = std::string_view {
     "works on every system"
 };
 
+constexpr auto OneByOne = std::string_view {
+    "write the arguments one by one, those with special characters in single quotes; no part of '{a,b}' and "
+    "'[a-z]' can have quotes or a '\\'"
+};
+
 } // namespace
 
 TEST_CASE("Only the part of a word that needs quotes gets them", "[frontend][parser][command]")
@@ -472,6 +613,11 @@ TEST_CASE("Only the part of a word that needs quotes gets them", "[frontend][par
         { "[& rm a\\ b]", "\"a b\"" },
         { "& a --x=~\\ b", "\"--x=~ b\"" },
         { "& a b\\ \"\\$c \\\"d\"", "'b $c \"d'" },
+        { "& a {b\\ c}", "\"{b c}\"" },
+        { "& a {b\\,c}*", "\"{b,c}\"*" },
+        { "& a {b\\}c}", "\"{b}c}\"" },
+        { "(& a b\\ c, 1)", "\"b c\"" },
+        { "[& a b\\ c, 1]", "\"b c\"" },
     }));
     if (!source.contains("--x=~"))
         checkAdvice({ .source = source, .hint = "write " + word });
@@ -499,7 +645,13 @@ TEST_CASE("The general hint for a backslash never quotes what has a meaning", "[
         { "& rm ~\\x", QuotePart },
         { "& rm a\\n*", QuotePart },
         { "& rm a\\n$B", QuotePart },
-        { "& rm {a\\ b,c}", QuotePart },
+        { "& rm {a\\ b,c}", OneByOne },
+        { "& rm x{a,b\\,c}y", OneByOne },
+        { "& rm {1..\\3}", OneByOne },
+        { "& rm [a\\ ]*", OneByOne },
+        { "& rm []\\~]*", OneByOne },
+        { "& rm {a\\nb}*", QuotePart },
+        { "& rm {a\\ b,c", QuotePart },
         { "& rm a\\n b*",
           "put the whole argument in single quotes, as in 'my file'; in a path, '/' works on every system" },
         { "& rm a\\~\\n",

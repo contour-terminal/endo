@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#include <shell/completion/CoreVmCompletion.hpp>
+
 #include <core/platform/testing/InMemoryFileSystem.hpp>
 #include <core/platform/testing/TestProcessEnvironment.hpp>
 #include <core/platform/testing/TestWorkingDirectory.hpp>
@@ -24,7 +26,8 @@ TEST_CASE("Completer.suggest.empty_input_returns_nullopt")
     core::platform::testing::TestWorkingDirectory workingDirectory;
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     auto result = completer.suggest("", 0);
     CHECK_FALSE(result.has_value());
@@ -38,7 +41,8 @@ TEST_CASE("Completer.suggest.command_with_history_match")
     core::platform::testing::TestWorkingDirectory workingDirectory;
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     auto result = completer.suggest("git p", 5);
     REQUIRE(result.has_value());
@@ -54,7 +58,8 @@ TEST_CASE("Completer.suggest.variable_context_word_level")
     REQUIRE(env.set("PAGER", "less"));
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     // $PA should suggest TH (completing PATH) or GER — we get whichever sorts first
     auto result = completer.suggest("$PA", 3);
@@ -71,7 +76,8 @@ TEST_CASE("Completer.suggest.argument_context_history_match")
     core::platform::testing::TestWorkingDirectory workingDirectory;
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     // Typing "echo he" in argument position — Phase 1 should match full line from history
     auto result = completer.suggest("echo he", 7);
@@ -86,7 +92,8 @@ TEST_CASE("Completer.suggest.argument_context_no_match_returns_nullopt")
     core::platform::testing::TestWorkingDirectory workingDirectory;
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     auto result = completer.suggest("echo xyznonexistent", 19);
     CHECK_FALSE(result.has_value());
@@ -103,7 +110,8 @@ TEST_CASE("Completer.suggest.let_binding_word_level_fallback")
         .parameterTypes = { std::nullopt },
     };
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     // In command position, "myFun" should match the let binding via Phase 2
     auto result = completer.suggest("myFun", 5);
@@ -119,7 +127,8 @@ TEST_CASE("Completer.suggest.history_preferred_over_word_level")
     core::platform::testing::TestWorkingDirectory workingDirectory;
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     // Phase 1 should match the full history line "git commit -m ..." before Phase 2
     auto result = completer.suggest("git co", 6);
@@ -136,7 +145,8 @@ TEST_CASE("Completer.suggest.history_full_line_over_variable_word")
     REQUIRE(env.set("PATH", "/usr/bin"));
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     // History has a full line starting with $PATH — Phase 1 should find it
     auto result = completer.suggest("$PATH", 5);
@@ -163,7 +173,8 @@ TEST_CASE("Completer.complete.exclusive_provider_suppresses_higher_priority_resu
     };
 
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     // Register a scripted completer for "testcmd" that claims exclusivity
     endo::CompleterFunctionRegistry registry;
@@ -198,7 +209,8 @@ TEST_CASE("Completer.complete.recency_boosts_command_score")
     REQUIRE(env.set("PATH", "")); // No real PATH — only builtins will appear plus history boost
     endo::FSharpPersistentState fsharpState;
     core::platform::testing::InMemoryFileSystem fs;
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fs);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fs);
+    auto& completer = *owned;
 
     auto const results = completer.complete("g", 1);
 

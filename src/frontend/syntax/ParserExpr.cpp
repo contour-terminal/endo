@@ -8,7 +8,9 @@
 #include <string_view>
 #include <utility>
 
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
@@ -617,7 +619,7 @@ ExprPtr Parser::makePlaceholderLambda(ExprPtr expr, uint32_t countBefore)
 }
 
 /// @return How a token that starts an expression is read, or null if none starts with it.
-Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) noexcept
+Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) const noexcept
 {
     static constexpr auto NameRule =
         PrimaryRule { .kind = Token::Identifier, .word = Word::None, .parse = &Parser::parseName };
@@ -642,8 +644,21 @@ Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) noe
         PrimaryRule { .kind = Token::Identifier, .word = Word::Try, .parse = &Parser::parseTry },
     };
 
+    // What the prompt has besides, or reads differently.
+    static constexpr auto PromptRules = std::array {
+        PrimaryRule {
+            .kind = Token::DblQuoteStart, .word = Word::None, .parse = &Parser::parseExpandedString },
+        PrimaryRule { .kind = Token::DollarName, .word = Word::None, .parse = &Parser::parseVariable },
+        PrimaryRule { .kind = Token::DollarBraceName, .word = Word::None, .parse = &Parser::parseVariable },
+        PrimaryRule { .kind = Token::DollarQuestion, .word = Word::None, .parse = &Parser::parseExitCode },
+        PrimaryRule { .kind = Token::DollarRndOpen, .word = Word::None, .parse = &Parser::parseSubstitution },
+    };
+
     if (token.isName())
         return &NameRule;
+    if (_dialect == Dialect::Prompt)
+        if (auto const* const rule = findRow(PromptRules, token.kind, &PrimaryRule::kind))
+            return rule;
     return findRowIf(
         Rules, [&](PrimaryRule const& rule) { return rule.kind == token.kind && rule.word == token.word; });
 }
@@ -753,7 +768,18 @@ ExprPtr Parser::parseList()
             list.separator = ListSeparator::Comma;
         take();
     }
-    expect(Token::BracketClose, "to close", opening, "the elements of a list are separated by ';'");
+    // In a command, `[]]` is a set with a `]` in it, so the last one does not close the list.
+    auto const& word = _cursor.previousText();
+    if (!at(Token::BracketClose) && endsWithBracketSet(word))
+        expect(
+            Token::BracketClose,
+            "to close",
+            opening,
+            std::format("the end of '{}' was read as a set with a ']' in it; write a space in front of the "
+                        "last ']', or put the word in quotes",
+                        shownCode(word)));
+    else
+        expect(Token::BracketClose, "to close", opening, "the elements of a list are separated by ';'");
     return make<Expr>(spanFrom(opening.range), std::move(list));
 }
 

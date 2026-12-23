@@ -24,15 +24,16 @@ struct NotChecked
 {
     SourceRange range; ///< The place; for a `where` that of its condition.
     /// What stands there: the word of a clause, as `requires` or `uses`, or `where`, `assert`, `assume`,
-    /// `command`, `module top level`, or a text that starts with NotLoweredPrefix.
+    /// `module top level`, or a text that starts with NotLoweredPrefix.
     std::string what;
     NotCheckedKind kind {}; ///< What is missing.
 
     bool operator==(NotChecked const&) const = default;
 };
 
-/// Lists every clause, list of effects, `where`, `assert`, `assume` and command of a file, and the statements
-/// at the top level of a module that are no definitions.
+/// Lists every clause, list of effects, `where`, `assert` and `assume` of a file, and the statements at the
+/// top level of a module that are no definitions. A command is no entry, as it states nothing that could be
+/// checked.
 /// @param file The file. It can have errors.
 /// @param kind What kind of file it is.
 /// @return The places in their order.

@@ -244,7 +244,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Record const& node, TermI
     if (record == nullptr || !canBeBuilt(expr.range, *record))
     {
         for (auto const& field: node.fields)
-            std::ignore = infer(*field.value);
+            _unifier.giveUp(infer(*field.value));
         giveUp(expr, expected);
         return;
     }
@@ -272,7 +272,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Update const& node, TermI
     if (record == nullptr || !canBeBuilt(expr.range, *record))
     {
         for (auto const& field: node.fields)
-            std::ignore = infer(*field.value);
+            _unifier.giveUp(infer(*field.value));
         giveUp(expr, expected);
         return;
     }
@@ -323,6 +323,9 @@ void Inferrer::noField(SourceRange range, TermId type, std::string_view name)
                    std::format("'{}' has no field '{}'", write(type), name),
                    closest.best().empty() ? std::string {}
                                           : std::format("did you mean '{}'?", closest.best()));
+    // That a part of it is not known is no further error. It is not given up: while somebody types the name
+    // of a field, completion needs the type.
+    _result.reported.insert_range(_unifier.partsFirst(type));
 }
 
 std::optional<TermId> Inferrer::memberOf(syntax::Expr const& expr, syntax::Field const& node, TermId base)

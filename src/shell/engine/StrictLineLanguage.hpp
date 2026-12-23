@@ -132,6 +132,8 @@ class StrictLineLanguage final: public LineLanguage
                                       std::size_t cursor,
                                       std::string_view candidate) override;
 
+    [[nodiscard]] std::set<std::string> const& builtinCommandNames() const override;
+
     [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return _words.takeErrors(); }
 
   private:

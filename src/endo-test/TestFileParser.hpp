@@ -40,6 +40,8 @@ struct TestFile
     /// The only systems that the test is for: `posix` or `windows`. All if not set. Only for the isoline
     /// mode.
     std::optional<std::string> onlyOn;
+    /// Whether the test starts `endo`, which has to be the one of this build. Only for the isoline mode.
+    bool needsEndo = false;
     std::string source; ///< Source code (everything after metadata)
     /// The whole file with its directives, and an empty line for each line of an auxiliary file and its
     /// markers.

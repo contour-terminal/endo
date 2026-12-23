@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Types and functions that work for any type
+# expect: { first = "one"; second = 1 }
+# expect: ("hey!!", 20)
+# expect:
+# mode: check
+
+uses console
+
+type Pair<'a, 'b> = { first: 'a; second: 'b }
+
+let swap (pair: Pair<'a, 'b>): Pair<'b, 'a> =
+    { first = pair.second; second = pair.first }
+
+println (swap { first = 1; second = "one" })
+# => { first = "one"; second = 1 }
+
+let twice f x = f (f x)
+
+println (twice (fun s -> s + "!") "hey", twice (_ * 2) 5)
+# => ("hey!!", 20)

@@ -2,7 +2,7 @@
 #
 # description: GLab completer: empty completions for unknown context
 # expect-exit: 0
-# source-file: tests-strict/completers/glab.endo
+# source-file: data/strict/completers/glab.endo
 # mode: check
 
 uses console

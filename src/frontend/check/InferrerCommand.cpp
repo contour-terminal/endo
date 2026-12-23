@@ -36,12 +36,16 @@ namespace
     constexpr auto PromptOnlyInfos = std::to_array<PromptOnlyInfo>({
         { .name = ".", .reason = "", .hint = "write 'import' to use another file" },
         { .name = "bg", .reason = NoJobs, .hint = "" },
+        { .name = "bind", .reason = "", .hint = R"(write (Shell.bind "ctrl+t" "transpose")? in init.endo)" },
         { .name = "exit", .reason = "", .hint = "write 'exit' without '&'" },
         { .name = "export", .reason = "", .hint = "write 'let export NAME = value'" },
         { .name = "fg", .reason = NoJobs, .hint = "" },
         { .name = "jobs", .reason = NoJobs, .hint = "" },
         { .name = "set", .reason = "", .hint = "write 'let export NAME = value'" },
         { .name = "source", .reason = "", .hint = "write 'import' to use another file" },
+        { .name = "source-env",
+          .reason = "",
+          .hint = R"(write (Shell.loadEnvironment "script.sh" [])? in init.endo)" },
         { .name = "wait", .reason = NoJobs, .hint = "" },
     });
 
@@ -157,11 +161,35 @@ void Inferrer::checkRedirect(syntax::Redirect const& redirect)
 // }}}
 // {{{ Stages
 
+/// Checks what stands behind `cd`: at most one argument, and nothing that only other commands have.
+void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
+{
+    constexpr auto IsSplat = [](syntax::CommandArgument const& argument) {
+        return argument.kind == syntax::ArgumentKind::Splat;
+    };
+    auto const& arguments = stage.arguments;
+    if (auto const splat = std::ranges::find_if(arguments, IsSplat); splat != arguments.end())
+        _errors.report(
+            splat->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
+    else if (arguments.size() > 1)
+        _errors.report(
+            arguments[1].range, "'cd' takes only one directory", "if its name has spaces, put it in quotes");
+    if (!stage.redirects.empty())
+        _errors.report(stage.redirects.front().range,
+                       "'cd' reads and prints nothing, so it cannot have a redirect",
+                       "remove it");
+}
+
 void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
     {
-        if (builtin->use == CommandUse::PromptOnly)
+        auto const isTyped = _file.kind == typedtree::FileKind::Session && _file.file.name.empty();
+        if (builtin->use == CommandUse::PromptOnly && isTyped)
+        {
+            _errors.report(stage.program.range, std::format("'{}' is not supported yet", builtin->name));
+        }
+        else if (builtin->use == CommandUse::PromptOnly)
         {
             auto const* const info = syntax::findRow(PromptOnlyInfos, builtin->name, &PromptOnlyInfo::name);
             _errors.report(stage.program.range,
@@ -170,11 +198,15 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
                                        info == nullptr ? "" : info->reason),
                            std::string { info == nullptr ? "" : info->hint });
         }
+        else if (builtin->name == ChangeDirectory)
+        {
+            checkChangeDirectory(stage);
+        }
         else if (builtin->name == ReadLine)
         {
             if (auto const* const variable = variableOfRead(stage.arguments))
                 _errors.report(variable->range,
-                               "'read' does not set a variable in files",
+                               std::format("'read' does not set a variable{}", isTyped ? "" : " in files"),
                                "write 'let name = (& read)?'");
         }
     }
@@ -255,7 +287,14 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
     auto const errorsBefore = _errors.count();
     auto const place = _result.commands.at(expr.id);
     for (auto const& variable: node.env)
-        check(*variable.value, primitive(Primitive::Str));
+    {
+        auto const type = infer(*variable.value);
+        // A parameter without a type is a text here.
+        if (auto const plain = _aliases.plain(type);
+            _unifier.kind(plain) == TermKind::Variable && !_unifier.isNumber(plain))
+            expect(plain, primitive(Primitive::Str));
+        checkTextual(variable.value->range, type, { .what = "the value of a variable", .hint = "" });
+    }
     checkPipeline(node);
     // What the last stage gives.
     auto value = primitive(Primitive::Str);

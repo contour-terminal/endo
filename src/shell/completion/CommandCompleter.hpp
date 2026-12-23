@@ -5,6 +5,8 @@
 #include <shell/completion/PathCommandIndex.hpp>
 #include <shell/history/History.hpp>
 
+#include <endo-language/ide/CompletionItem.hpp>
+
 #include <core/platform/ProcessEnvironment.hpp>
 
 #include <string>
@@ -12,13 +14,6 @@
 
 namespace endo
 {
-
-/// @brief Whether CommandCompleter offers the built-in commands.
-enum class BuiltinNames : uint8_t
-{
-    Omitted, ///< Someone else does.
-    Shown,   ///< Those of the CoreVM front end.
-};
 
 /// @brief Completion provider for command names (builtins and PATH executables).
 class CommandCompleter: public CompletionProvider
@@ -28,11 +23,13 @@ class CommandCompleter: public CompletionProvider
     /// @param pathCommands Index of $PATH executables; must outlive this completer.
     /// @param env The environment to query for HOME (to shorten displayed paths).
     /// @param history The command history for recency-based scoring.
-    /// @param builtinNames Whether it offers the built-in commands beside the programs.
+    /// @param builtins What it offers beside the programs, such as the built-in commands; none if somebody
+    /// else
+    ///                 offers them.
     CommandCompleter(PathCommandIndex const& pathCommands,
                      core::platform::ProcessEnvironment const& env,
                      History const& history,
-                     BuiltinNames builtinNames = BuiltinNames::Shown);
+                     std::vector<CompletionCandidate> builtins = {});
 
     [[nodiscard]] std::vector<CompletionItem> complete(CompletionContext const& context) override;
     [[nodiscard]] bool canHandle(CompletionContextType type) const override;
@@ -43,7 +40,7 @@ class CommandCompleter: public CompletionProvider
     PathCommandIndex const& _pathCommands;
     core::platform::ProcessEnvironment const& _env;
     History const& _history;
-    BuiltinNames _builtinNames;
+    std::vector<CompletionCandidate> _builtins;
 };
 
 } // namespace endo

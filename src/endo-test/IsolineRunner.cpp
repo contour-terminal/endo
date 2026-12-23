@@ -2,6 +2,7 @@
 #include "IsolineRunner.hpp"
 
 #include <core/Environment.hpp>
+#include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
@@ -31,10 +32,12 @@
 #include <variant>
 #include <vector>
 
+#include "MockClipboard.hpp"
 #include "MockSystem.hpp"
 #include "OutputCheck.hpp"
 #include "TestProcesses.hpp"
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/StringEscape.hpp>
@@ -48,6 +51,7 @@
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 
 namespace endo::test
 {
@@ -64,14 +68,6 @@ namespace
     };
 
     constexpr auto MissingDirectives = std::array {
-        MissingDirective { .name = "expect-clipboard",
-                           .isUsed =
-                               [](TestFile const& t) {
-                                   return !t.expectedClipboard.empty() || t.expectedClipboardType.has_value()
-                                          || t.expectedClipboardTarget.has_value();
-                               } },
-        MissingDirective { .name = "mock-clipboard",
-                           .isUsed = [](TestFile const& t) { return t.mockClipboard.has_value(); } },
         // With `# source-file:`, the prompts are the parts of one program.
         MissingDirective {
             .name = "session-separator",
@@ -132,6 +128,30 @@ namespace
       private:
         fs::path _path;
         core::platform::NativeHandle _handle = core::platform::InvalidHandle;
+    };
+
+    /// Keeps the properties of the shell that a test sets. Nobody uses them but the test.
+    class KeptProperties final: public runtime::ShellProperties
+    {
+      public:
+        [[nodiscard]] runtime::PropertyChange set(std::string_view name,
+                                                  runtime::PropertyValue const& value) noexcept override
+        {
+            if (frontend::findShellProperty(name) == nullptr)
+                return runtime::PropertyChange::Refused;
+            _values.insert_or_assign(std::string { name }, value);
+            return runtime::PropertyChange::Made;
+        }
+
+        [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override
+        {
+            auto const found = _values.find(name);
+            return found != _values.end() ? std::optional { found->second } : std::nullopt;
+        }
+
+      private:
+        /// Of the values that the shell has at first, those that a test reads.
+        std::map<std::string, runtime::PropertyValue, std::less<>> _values { { "Shell.integration", true } };
     };
 
     /// Writes what programs print at once to where commands write, so everything stays in order.
@@ -359,8 +379,40 @@ namespace
         runtime::Ending ending;
         std::string output;
         std::string errors;
-        std::optional<std::string> variableMismatch; ///< See variableMismatch().
+        std::optional<std::string> variableMismatch;  ///< See variableMismatch().
+        std::optional<std::string> clipboardMismatch; ///< See checkClipboardExpectations().
     };
+
+    /// The endo of this build, which runs scripts in the strict language, for tests with `# needs-endo`.
+    /// Empty if this build has none, or if nothing can stand in for it in PATH, as on Windows.
+#if defined(ENDO_TEST_ENDO_PATH) && !defined(_WIN32)
+    constexpr auto TestedEndo = std::string_view { ENDO_TEST_ENDO_PATH };
+#else
+    constexpr auto TestedEndo = std::string_view {};
+#endif
+
+    /// Makes the folder whose `endo` runs a script with the endo of this build, not with one that happens to
+    /// be installed.
+    /// @return The folder, or why it cannot be made.
+    [[nodiscard]] std::expected<fs::path, std::string> makeEndoFolder(Workspace const& workspace)
+    {
+        auto& files = core::platform::NativeFileSystem::instance();
+        auto const folder = workspace.folder / "bin";
+        auto const script = folder / "endo";
+        // Quoted for the shell: a `'` ends the quoted text, stands for itself, and starts the next.
+        auto path = std::string {};
+        for (auto const character: TestedEndo)
+            path += character == '\'' ? std::string { "'\\''" } : std::string { character };
+        return files.createDirectories(folder)
+            .and_then([&] {
+                return files.writeFile(script,
+                                       std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
+            })
+            .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
+            .transform([&] { return folder; })
+            .transform_error(
+                [](std::string const& reason) { return "cannot make the endo of the test: " + reason; });
+    }
 
     /// The variables that name the home directory, on one system or another.
     constexpr auto HomeVariables = std::array<std::string_view, 2> { "HOME", "USERPROFILE" };
@@ -376,6 +428,8 @@ namespace
         for (auto const* const name: { "PATH", "SystemRoot" })
             if (auto const* const value = std::getenv(name))
                 variables.emplace(name, value);
+        // The program that prints a variable as a program that a test starts gets it.
+        variables.emplace("ENDO_TEST_PRINTENV", ENDO_TEST_PRINTENV_PATH);
 
         auto home =
             test.mockSystem ? std::string { MockSystem::Folder } : frontend::pathForMessage(workspace.home);
@@ -421,9 +475,19 @@ namespace
         auto const output = StreamFile { workspace.folder / "output", O_WRONLY | O_APPEND | O_TRUNC };
         auto const errors = StreamFile { workspace.folder / "errors", O_WRONLY | O_APPEND | O_TRUNC };
 
-        auto environment = core::platform::testing::TestProcessEnvironment { variablesOf(test, workspace) };
+        auto variables = variablesOf(test, workspace);
+        auto namesForPrograms = variablesForPrograms(test);
+        if (test.needsEndo)
+        {
+            auto const folder = makeEndoFolder(workspace);
+            if (!folder)
+                return std::unexpected { folder.error() };
+            variables["PATH"] = std::format("{}:{}", frontend::pathForMessage(*folder), variables["PATH"]);
+            namesForPrograms.emplace("PATH");
+        }
+        auto environment = core::platform::testing::TestProcessEnvironment { std::move(variables) };
         auto processes =
-            TestProcesses { program::nativeProcesses(), environment, variablesForPrograms(test) };
+            TestProcesses { program::nativeProcesses(), environment, std::move(namesForPrograms) };
         // As in the shell, the working directory of the session is that of the process, from where programs,
         // redirects and commands take relative paths. The tests run one after the other. One that invents its
         // working directory still has a real one, so that none of its files can end up elsewhere.
@@ -455,15 +519,27 @@ namespace
         if (!programs.empty())
             surroundings.conventions.knownPrograms = &programs;
 
+        // `clip` talks to a scripted terminal, never to the one running the tests.
+        auto const terminalName = test.mockClipboard.value_or(std::string { DefaultClipboardTerminal });
+        auto clipboard = mockClipboardTerminal(terminalName);
+        if (!clipboard)
+            return std::unexpected { std::format("Unknown mock-clipboard terminal \"{}\"", terminalName) };
+        auto clipboardClock = core::platform::ManualClock {};
+        surroundings.makeClipboard = [&clipboard, &clipboardClock] {
+            return core::tui::ClipboardWriter { clipboard->factory(clipboardClock), clipboardClock };
+        };
+
         auto system = program::System { std::move(surroundings) };
         auto host = FileHost { output, errors };
-        return system.createSession(host)
+        auto properties = KeptProperties {};
+        return system.createSession(host, nullptr, &properties)
             .and_then([&](runtime::Session session) { return program::run(session, std::move(program)); })
             .transform([&](runtime::Ending ending) {
                 return Execution { .ending = std::move(ending),
                                    .output = output.content(),
                                    .errors = errors.content(),
-                                   .variableMismatch = variableMismatch(test, environment) };
+                                   .variableMismatch = variableMismatch(test, environment),
+                                   .clipboardMismatch = checkClipboardExpectations(test, *clipboard) };
             });
     }
 
@@ -509,6 +585,7 @@ namespace
         auto const [code, message] = program::exitOf(execution->ending, test.relativePath);
         auto mismatch = mismatchOf(test, execution->output, code, execution->errors + message)
                             .or_else([&] { return execution->variableMismatch; })
+                            .or_else([&] { return execution->clipboardMismatch; })
                             .or_else([&] { return missingWarning(test, warnings); });
         for (auto const& expr: test.expectExprs)
             if (!mismatch)
@@ -613,6 +690,12 @@ namespace
                          .skipReasons = { std::format("only on {}", *test.onlyOn) },
                          .isForOtherSystem = true };
         }
+
+        // Which builds can run it differs, as which systems do: it is in no list of skipped tests.
+        if (test.needsEndo && TestedEndo.empty())
+            return { .outcome = TestOutcome::Skip,
+                     .skipReasons = { "this build cannot give a script its endo" },
+                     .isForOtherSystem = true };
 
         auto missing = std::vector<std::string> {};
         for (auto const& [name, isUsed]: MissingDirectives)

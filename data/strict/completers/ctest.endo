@@ -1,0 +1,46 @@
+// Completer for ctest, with the presets of the current folder
+
+uses process, state
+
+/// @return The names of the configure presets. Empty if cmake fails, as in a folder without presets.
+let preset_names () =
+    let output =
+        try (& cmake --list-presets=configure | (lines)) with
+        | Error _ -> []
+    output
+        |> filter (contains "\"" _)
+        |> map (fun line ->
+            match split "\"" (trim line) with
+            | _ :: name :: _ -> name
+            | _ -> "")
+        |> filter (_ != "")
+        |> map Completion.entry
+
+let ctest_complete (args: list<str>) (prefix: str) =
+    let options = [
+        Completion.described "--preset" "Use a test preset";
+        Completion.described "--list-presets" "List available presets";
+        Completion.described "--parallel" "Parallel test jobs";
+        Completion.described "-j" "Parallel test jobs";
+        Completion.described "--build-config" "Build configuration";
+        Completion.described "-C" "Build configuration";
+        Completion.described "--test-dir" "Test directory";
+        Completion.described "--output-on-failure" "Show output on failure";
+        Completion.described "--stop-on-failure" "Stop on first failure";
+        Completion.described "-R" "Include tests by regex";
+        Completion.described "-E" "Exclude tests by regex";
+        Completion.described "-L" "Include tests by label";
+        Completion.described "--verbose" "Enable verbose output";
+        Completion.described "-V" "Enable verbose output";
+        Completion.described "--timeout" "Per-test timeout";
+        Completion.described "--repeat" "Repeat tests";
+        Completion.described "--rerun-failed" "Rerun failed tests"
+    ]
+    let configs = ["Debug"; "Release"; "RelWithDebInfo"; "MinSizeRel"]
+    match args with
+    | ["--preset"] | [_; "--preset"] -> preset_names ()
+    | ["-C"] | ["--build-config"] | [_; "-C"] | [_; "--build-config"] -> configs |> map Completion.entry
+    | _ when startsWith "-" prefix -> options
+    | _ -> []
+
+Completion.register "ctest" ctest_complete

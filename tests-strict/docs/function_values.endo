@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions as values
+# expect: 6
+# expect: 16
+# expect: 16
+# expect: [1; 4; 9]
+# expect: ["tree"]
+# expect:
+# mode: check
+
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
+let double (x: bigint) = x * 2
+let addFive = add 5
+
+println (addFive 1)
+# => 6
+
+println (3 |> addFive |> double)
+# => 16
+
+let both = addFive >> double
+
+println (both 3)
+# => 16
+
+println ([1; 2; 3] |> map (fun x -> x * x))
+# => [1; 4; 9]
+
+let isLong (limit: i64) = fun (word: str) -> byte_length word > limit
+
+println (["tree"; "cat"] |> filter (isLong 3))
+# => ["tree"]

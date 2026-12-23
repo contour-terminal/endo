@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -19,6 +20,9 @@
 
 namespace endo::frontend
 {
+
+/// How the message about a type begins that nothing in the file decides.
+inline constexpr auto UnknownTypeMessage = std::string_view { "the type of this is not known" };
 
 /// The type variables of a generic function or value.
 struct Generics

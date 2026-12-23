@@ -28,6 +28,7 @@ struct CheckedLibrary
     /// The functions, with the limits that their bodies need, such as `'a: ordered` for `sort`.
     Catalogue catalogue;
     std::vector<CheckedLibraryFile> files; ///< The files with bodies, in the given order.
+    FunctionLimits limits; ///< Those of all functions that are written in Endo and not private.
 };
 
 /// Checks library files.

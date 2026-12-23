@@ -107,16 +107,38 @@ TEST_CASE("IsolineRunner.output_must_be_expected")
 
 TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
 {
-    auto const missing = resultOf("# mode: check\n# mock-clipboard: osc52\n# unused-detection:\nprintln 1");
+    auto const missing = resultOf("# mode: check\n# session-separator: ---\n# unused-detection:\nprintln 1");
     CHECK(missing.outcome == TestOutcome::Skip);
     CHECK(missing.skipReasons.size() == 2);
 
-    // Once the front end lowers commands, something else takes their place.
-    auto const source = std::string { "let f () =\n    (& ls)\nignore (f ())" };
+    // Once clauses are compiled, something else takes their place.
+    auto const source = std::string { "let f (x: i64): i64\n    requires x > 0\n    = x\nignore (f 1)" };
     auto const skipped = resultOf("# mode: check\n" + source);
     CHECK(skipped.outcome == TestOutcome::Skip);
-    CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: commands" });
+    CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: the clauses requires" });
     CHECK(resultOf("# mode: check\n# expect-error: any\n" + source).outcome == TestOutcome::Fail);
+}
+
+TEST_CASE("IsolineRunner.the_clipboard_is_a_scripted_terminal")
+{
+    auto const clip = [](std::string_view directives, std::string_view arguments) {
+        return resultOf(
+            std::format("# mode: check\n{}uses console, process\n\n& clip {}", directives, arguments));
+    };
+
+    CHECK(clip("# expect-clipboard: a b\n", "a b").outcome == TestOutcome::Pass);
+    auto const other = clip("# expect-clipboard: a\n", "b");
+    CHECK(other.outcome == TestOutcome::Fail);
+    CHECK(other.failureMessage.contains("Clipboard mismatch"));
+
+    constexpr auto Rich = "# mock-clipboard: osc5522\n# expect-clipboard-type: text/html\n"
+                          "# expect-clipboard-target: primary\n";
+    CHECK(clip(Rich, "-p -t text/html x").outcome == TestOutcome::Pass);
+    CHECK(clip(Rich, "-t text/html x").failureMessage.contains("Clipboard target mismatch"));
+    CHECK(clip(Rich, "-p x").failureMessage.contains("Clipboard MIME type mismatch"));
+
+    CHECK(clip("# mock-clipboard: none\n# expect-exit: 1\n", "x").outcome == TestOutcome::Pass);
+    CHECK(clip("# mock-clipboard: nope\n", "x").failureMessage.contains("Unknown mock-clipboard"));
 }
 
 TEST_CASE("IsolineRunner.variables_and_programs_of_a_test")
@@ -202,7 +224,7 @@ TEST_CASE("IsolineRunner.a_test_can_have_several_files")
     CHECK(mistake.failureMessage.contains("t.endo:7:14: "));
 
     // As if the test were typed behind the file.
-    auto const file = std::string { "# source-file: tests-strict/completers/claude.endo\n" };
+    auto const file = std::string { "# source-file: data/strict/completers/claude.endo\n" };
     auto const joined = resultOf("# mode: check\n" + file
                                  + "# expect-nonempty:\nuses console\nprintln (claude_complete [] \"-\")");
     CAPTURE(joined.failureMessage);
@@ -228,23 +250,19 @@ TEST_CASE("IsolineRunner.relative_paths_start_in_the_folder_of_the_test")
     passes("# expect: one\n", R"((exec "/bin/cat" ["in/a.txt"])?)");
 #endif
 
-    // Patterns, redirects and commands. These are skipped until the front end lowers commands.
-    auto const doesNotFail = [&](std::string const& expected, std::string const& program) {
-        auto const result = run(expected, program);
-        CAPTURE(program, result.failureMessage);
-        CHECK(result.outcome != TestOutcome::Fail);
-    };
-    doesNotFail("# expect: one\n", "& cat in/*.txt > copy\n& cat < copy");
-    doesNotFail("# expect: in\n# expect: in/a.txt\n# expect: in/b.txt\n",
-                "& touch in/b.txt\n& find in | sort");
-    doesNotFail("# expect: one\n# expect: true\n", "& cd in\n& cat a.txt\nprintln (File.exists \"a.txt\")");
+    // Patterns, redirects and commands.
+    passes("# expect: one\n", "& cat in/*.txt > copy\n& cat < copy");
+    passes("# expect: in\n# expect: in/a.txt\n# expect: in/b.txt\n", "& touch in/b.txt\n& find in | sort");
+    // An auxiliary file has no line break at its end.
+    passes("# expect: one\n# expect: true\n",
+           "& cd in\n& cat a.txt\nprintln \"\"\nprintln (File.exists \"a.txt\")");
     CHECK(std::filesystem::current_path() == before);
 }
 
 TEST_CASE("IsolineRunner.an_auxiliary_file_comes_first")
 {
     // `ssh.endo` imports SshHosts, which is also beside it.
-    auto const result = resultOf("# mode: check\n# source-file: tests-strict/completers/ssh.endo\n"
+    auto const result = resultOf("# mode: check\n# source-file: data/strict/completers/ssh.endo\n"
                                  "# expect: [\"mine\"]\n# aux-file: SshHosts.endo\n"
                                  "let ssh_hosts (): list<str> = [\"mine\"]\n# main-file:\nuses console\n"
                                  "println (ssh_complete [] \"\" |> map Completion.text)");
@@ -290,15 +308,13 @@ TEST_CASE("IsolineRunner.a_test_can_be_a_file_of_the_session")
         CAPTURE(kind, text, result.failureMessage);
         return result;
     };
-    // Only such a file has the properties of the shell. The types are checked before it is skipped.
+    // Only such a file has the properties of the shell.
     auto const setting = std::string_view { "Prompt.spacing <- 0" };
     for (auto const* const kind: { "init", "directory-config" })
     {
         CAPTURE(kind);
         auto const result = resultAs(kind, setting);
-        CHECK(result.outcome == TestOutcome::Skip);
-        CHECK(result.skipReasons
-              == std::vector<std::string> { "not supported yet: the built-in 'Prompt.set'" });
+        CHECK(result.outcome == TestOutcome::Pass);
         CHECK(resultAs(kind, "# expect-error: expected i64, got bool\nPrompt.spacing <- true").outcome
               == TestOutcome::Pass);
     }

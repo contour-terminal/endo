@@ -27,6 +27,8 @@
 namespace endo::frontend::syntax
 {
 
+struct ShellWordContext;
+
 /// Reads a file. Always returns what could be parsed; problems are in `diagnostics`, and an ErrorExpr
 /// or its like stands where something could not be read.
 /// @param source The text of the file.
@@ -174,6 +176,7 @@ class Parser
         Never,          ///< None: in files, and wherever names can stand that the line does not know, such as
                         ///< parameters.
         BeforeCommands, ///< Those with a command behind them.
+        BeforeParts,    ///< Also those with a function of the user that is called without `()`.
         Always,         ///< All, since a command stands in front of them.
     };
 
@@ -196,7 +199,8 @@ class Parser
         Terminator terminator = Terminator::None;         ///< Which words end an expression.
         Surrounding surrounding = Surrounding::Statement; ///< What stands around it.
         Division division = Division::Never;              ///< Which `&&` and `||` end the part of the line.
-        char closer = '\0'; ///< The `]` or `}` that ends the innermost brackets, if they are such.
+        char closer = '\0'; ///< The `]` or `}` that ends the innermost brackets, if they are such, or the `)`
+                            ///< of a `$(…)`.
     };
 
     /// Sets the layout and restores the one before.
@@ -435,6 +439,10 @@ class Parser
         std::string_view { "add the closing quote; if this one is meant to close a string, its opening quote "
                            "is missing" };
 
+    /// The same for a string in the hole of an interpolated one.
+    static constexpr auto UnclosedHoleHint =
+        std::string_view { "if this quote ends the string around it, a '}' is missing before it" };
+
     void report(SourceRange range, std::string message, std::string hint = {});
     void fail(SourceRange range, std::string message, std::string hint = {});
     void failExpected(std::string_view expected, std::string_view hint = {});
@@ -514,6 +522,7 @@ class Parser
 
     void endStatement();
     [[nodiscard]] Item parseItem();
+    [[nodiscard]] Item readItem();
     [[nodiscard]] Item itemOf(ExprPtr expr);
     [[nodiscard]] Item itemOf(StmtPtr stmt);
     [[nodiscard]] bool hasNextStatement(BlockStyle style);
@@ -598,6 +607,7 @@ class Parser
     [[nodiscard]] bool isFollowedBy(Follower follower);
     void inspectStatementStart();
     [[nodiscard]] bool startsWithCommand() const noexcept;
+    [[nodiscard]] bool failBareText();
     [[nodiscard]] Identifier parseModuleName(std::string_view statement);
     void failOtherStatement(Stmt const& statement);
     void failNoDefinition(SourceRange range);
@@ -641,6 +651,7 @@ class Parser
     [[nodiscard]] CommandExpr readBareCommand();
     [[nodiscard]] ExprPtr makeResultValue(SourceRange const& range, ExprPtr expr);
     [[nodiscard]] ExprPtr makeText(CommandArgument argument);
+    [[nodiscard]] ExprPtr makeName(CommandArgument argument);
     [[nodiscard]] ExprPtr parseBehindValue(SourceRange const& start, ExprPtr value);
     [[nodiscard]] std::string startingText(SourceRange const& place) const;
     [[nodiscard]] bool dividesLine();
@@ -648,17 +659,54 @@ class Parser
     void continueLine();
     void noteNameChange(CommandArgument const& program);
     void checkCommandAsValue(Opening const& opening, SourceRange const& name);
+    void noteName(std::string_view name);
+    void checkListFunction(Binding const& binding);
 
     // }}}
     // {{{ Words of the prompt (PromptWords.cpp)
 
     [[nodiscard]] static std::span<ExpansionRule const> expansionRules() noexcept;
     [[nodiscard]] ExprPtr expandText(RawString const& raw, ExpansionPlace place);
-    [[nodiscard]] ExprPtr parseShellQuoted();
+    [[nodiscard]] ExprPtr parseExpanded(ExpansionPlace place);
+
+    // }}}
+    // {{{ Variables and outputs at the prompt (PromptVariables.cpp)
+
+    [[nodiscard]] bool startsExpansion() const noexcept;
+    [[nodiscard]] WordPart parseExpansion();
+    void divideExpansion(CommandArgument& argument, Token kind, std::string const& name);
+    void guardPath(CommandArgument& argument);
+    [[nodiscard]] std::string rootPathMessage(SourceRange const& lead) const;
+    [[nodiscard]] ExprPtr parseVariable();
+    [[nodiscard]] ExprPtr parseExitCode();
+    [[nodiscard]] ExprPtr parseSubstitution();
+
+    [[nodiscard]] ExprPtr parseExpandedString() { return parseExpanded(ExpansionPlace::Expression); }
+
+    void checkSubstitutionEnd();
+    void checkSubstitutedFunction();
+    void checkVariable(std::string_view name, SourceRange const& range);
+    [[nodiscard]] ExprPtr makeVariable(std::string_view name, SourceRange const& range);
+    [[nodiscard]] ExprPtr makeBuiltinCall(std::string_view function,
+                                          SourceRange const& range,
+                                          ExprPtr argument);
+    [[nodiscard]] std::size_t readVariableIn(std::string_view rest,
+                                             ExpansionPlace place,
+                                             SourceRange range,
+                                             std::vector<ExprPtr>& parts);
+    [[nodiscard]] std::size_t readExitCodeIn(std::string_view rest,
+                                             ExpansionPlace place,
+                                             SourceRange range,
+                                             std::vector<ExprPtr>& parts);
+    [[nodiscard]] std::size_t readSubstitutionIn(std::string_view rest,
+                                                 ExpansionPlace place,
+                                                 SourceRange range,
+                                                 std::vector<ExprPtr>& parts);
 
     // }}}
     // {{{ Commands (ParserCommand.cpp)
 
+    [[nodiscard]] bool startsWord(SyntaxToken const& token) const noexcept;
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
@@ -666,11 +714,20 @@ class Parser
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
     [[nodiscard]] bool failForeignPart(CommandPart part, SourceRange const& start);
+    [[nodiscard]] ShellWordContext wordContext(CommandPart part) const noexcept;
+    [[nodiscard]] static std::string textHint(std::string_view function, std::string_view text);
+    [[nodiscard]] std::string addressHint() const;
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
-    void checkComment();
+    void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void checkProgramName();
+    [[nodiscard]] bool failForeignCommand();
+    void failRedirect(SourceRange const& start,
+                      std::string const& written,
+                      std::string_view source,
+                      Token symbol);
+    [[nodiscard]] std::string forDialect(std::string message) const;
     void checkProgramParts(CommandArgument const& program);
     void checkComma(CommandArgument const& word);
     [[nodiscard]] FunctionStage parseFunctionStage();
@@ -724,7 +781,7 @@ class Parser
     [[nodiscard]] ExprPtr parseIndex(SourceRange const& start, ExprPtr base);
     [[nodiscard]] ExprPtr makePlaceholderLambda(ExprPtr expr, uint32_t countBefore);
     [[nodiscard]] ExprPtr bindPlaceholders(ExprPtr expr, uint32_t countBefore);
-    [[nodiscard]] static PrimaryRule const* findPrimaryRule(SyntaxToken const& token) noexcept;
+    [[nodiscard]] PrimaryRule const* findPrimaryRule(SyntaxToken const& token) const noexcept;
     [[nodiscard]] ExprPtr parsePrimary();
     [[nodiscard]] ExprPtr parseName();
     [[nodiscard]] ExprPtr parseParen();
@@ -740,6 +797,8 @@ class Parser
     [[nodiscard]] ExprPtr parseBool();
     [[nodiscard]] ExprPtr parseSingleQuoted();
     [[nodiscard]] ExprPtr parseDoubleQuoted();
+    [[nodiscard]] ExprPtr parsePlainString();
+    [[nodiscard]] EscapeText readEscapeIn(std::string_view text, std::size_t offset, SourceRange range);
     [[nodiscard]] ExprPtr parseInterpolated();
     [[nodiscard]] ExprPtr parseHole();
     [[nodiscard]] ExprPtr parseValueParameter();
@@ -774,11 +833,15 @@ class Parser
     WordScope const* _scope;                   ///< At the prompt, the names in scope.
     Division _valueDivision = Division::Never; ///< Which `&&` and `||` end the current part if it is a value.
     NameChange _nameChange = NameChange::None; ///< Whether the current part can change them.
+    std::vector<std::string> _ownNames;        ///< What the current part has defined so far, except with
+                                               ///< `let export`; also names that are out of scope again.
+    uint32_t _listNames = 0;                   ///< How often the current part defines `ls` or `ps`.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
-    bool _failed = false;                      ///< Whether the current statement has an error.
-    bool _hasReportedTab = false;              ///< Tabs in the indentation are reported once.
-    std::optional<SourceRange> _lastError;     ///< Where the last error was reported.
+    std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
+    bool _failed = false;                            ///< Whether the current statement has an error.
+    bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.
+    std::optional<SourceRange> _lastError;           ///< Where the last error was reported.
     std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
     /// Whether the last mistake is in brackets, whose other lines can look like statements.

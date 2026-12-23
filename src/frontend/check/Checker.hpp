@@ -16,6 +16,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -91,7 +92,11 @@ class Checker
     /// @param path Its path as the user gave it. An empty one stands for the prompt.
     /// @return The result for the file, followed by those for all modules that it needs, in the order in
     ///         which they initialise.
-    [[nodiscard]] std::vector<CheckResult> check(std::string source, std::filesystem::path const& path);
+    /// @param session The name of the tree if the file is a session file. Whoever runs several gives each a
+    ///                name of its own, for which typedtree::isSessionName() is true.
+    [[nodiscard]] std::vector<CheckResult> check(std::string source,
+                                                 std::filesystem::path const& path,
+                                                 std::string session = std::string { CheckedSession });
 
     /// Does the same up to the rules, without lowering, for tools that show what is known about a file. This
     /// result does not depend on earlier calls either: it has all errors of the file and of each module.
@@ -184,7 +189,10 @@ class Checker
 
     /// Fills in the result for a file: what is not checked, and the tree or the reason why there is none.
     /// @param result Has the names, the diagnostics and the faulty modules.
-    void complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const;
+    void complete(CheckResult& result,
+                  TypedFile const& file,
+                  ModuleExports const& imported,
+                  SessionPart const* part) const;
 
     /// Checks a module, unless that has been done.
     /// @param module The module. Gets all its diagnostics, and keeps its syntax tree.

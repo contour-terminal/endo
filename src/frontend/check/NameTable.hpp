@@ -118,6 +118,11 @@ class NameTable
     /// Adds a value that hides the ones of the same name in front of it.
     void replaceValue(std::string_view name, NameEntry entry);
 
+    /// Replaces all meanings of a name.
+    /// @param name The name.
+    /// @param entries Its meanings from now on; none takes the name out.
+    void assign(std::string_view name, std::vector<NameEntry> entries);
+
     /// Finds the module `name` in this one, and adds it if it is not there. One that a file defines is
     /// another one than the file of that name, see NameEntry::isByPath.
     [[nodiscard]] NameTable& module(std::string_view name, ModuleReason reason = ModuleReason::Definition);
@@ -125,6 +130,10 @@ class NameTable
     /// Adds an imported module, or the names in it if this one has a module of that name. In a module other
     /// than a file, it is one by its path.
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
+
+    /// Puts a module in the place of all modules of that name. Nothing is known about the names that it
+    /// lacks, since they can be those of the others.
+    void replaceModule(std::string_view name);
 
     /// Adds a type and its cases, by default also as names of their own. A type `Port` that can be called has
     /// the function `tryPort`, unless there is a value of that name.
@@ -184,6 +193,9 @@ class NameTable
     bool _isOnlyPath = false;
 };
 
+/// @return Whether a meaning is the function `tryPort` of a type.
+[[nodiscard]] bool isTryFunction(NameEntry const& entry);
+
 /// @param type The name of a type.
 /// @return The name of the function that converts to it if its condition holds, `tryPort` for `Port`. Empty
 ///         if there can be none.
@@ -212,7 +224,7 @@ struct NamePlace
 /// @return Their names, and those that are part of the language.
 [[nodiscard]] NameTable namesOf(Catalogue const& catalogue);
 
-/// @param interface A module.
+/// @param interface A module or session. Of a session, there is at most one with each written name.
 /// @param path How the importing file calls it.
 /// @return Its names.
 [[nodiscard]] std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string path);

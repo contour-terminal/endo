@@ -91,6 +91,8 @@ void Parser::take()
 /// Looks at a token that has just become the current one.
 void Parser::readFirst()
 {
+    if (_environmentColumn || _cursor.mode() == ReadMode::Command)
+        checkComment(peek());
     inspectToken();
     findClause();
 }

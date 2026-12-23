@@ -1,0 +1,8 @@
+# Two calls of a function in itself.
+uses console
+
+let rec fib (n: i64): i64 =
+    if n < 2 then n
+    else fib (n - 1) + fib (n - 2)
+
+println (fib 34)

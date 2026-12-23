@@ -242,6 +242,40 @@ TEST_CASE("Prompt.transient_empty_input_ends_where_one_line_input_does")
     CHECK(finalRow("ls") == ScreenRows - regionHeight + geometry.topPad);
 }
 
+namespace
+{
+/// Remembers what was written in which colour.
+class ColourOutput final: public core::tui::MockTerminalOutput
+{
+  public:
+    using MockTerminalOutput::MockTerminalOutput;
+
+    void writeText(std::string_view text, core::tui::Style const& style) override
+    {
+        written.emplace_back(text, style.fg);
+        MockTerminalOutput::writeText(text, style);
+    }
+
+    std::vector<std::pair<std::string, core::tui::Color>> written; ///< In order.
+};
+} // namespace
+
+TEST_CASE("writeTransientLines: the colours go on in the next line", "[prompt][transient]")
+{
+    using enum core::tui::HighlightCategory;
+    auto const colours = std::vector { Keyword, Default, Number };
+    auto out = ColourOutput(80, 40);
+    CHECK(detail::writeTransientLines(out, TransientMode::Minimal, "a\nb", colours, 80) == 2);
+    auto const& theme = core::tui::currentTheme().syntaxColors;
+    auto const colourOf = [&](core::tui::HighlightCategory category) {
+        return core::tui::Color { core::tui::categoryColorFromIndex(static_cast<int>(category), theme) };
+    };
+    // The second one is that of the line break.
+    REQUIRE(out.written.size() == 2);
+    CHECK((out.written[0] == std::pair { std::string { "a" }, colourOf(Keyword) }));
+    CHECK((out.written[1] == std::pair { std::string { "b" }, colourOf(Number) }));
+}
+
 TEST_CASE("shell.partial_line_indicator.emits_when_not_at_col1")
 {
     auto pipe = endo::createPipe();
@@ -288,38 +322,4 @@ TEST_CASE("shell.partial_line_indicator.silent_on_failure")
     pipe.value()->closeReader();
 
     CHECK(output.empty());
-}
-
-namespace
-{
-/// Remembers what was written in which colour.
-class ColourOutput final: public core::tui::MockTerminalOutput
-{
-  public:
-    using MockTerminalOutput::MockTerminalOutput;
-
-    void writeText(std::string_view text, core::tui::Style const& style) override
-    {
-        written.emplace_back(text, style.fg);
-        MockTerminalOutput::writeText(text, style);
-    }
-
-    std::vector<std::pair<std::string, core::tui::Color>> written; ///< In order.
-};
-} // namespace
-
-TEST_CASE("writeTransientLines: the colours go on in the next line", "[prompt][transient]")
-{
-    using enum core::tui::HighlightCategory;
-    auto const colours = std::vector { Keyword, Default, Number };
-    auto out = ColourOutput(80, 40);
-    CHECK(detail::writeTransientLines(out, TransientMode::Minimal, "a\nb", colours, 80) == 2);
-    auto const& theme = core::tui::currentTheme().syntaxColors;
-    auto const colourOf = [&](core::tui::HighlightCategory category) {
-        return core::tui::Color { core::tui::categoryColorFromIndex(static_cast<int>(category), theme) };
-    };
-    // The second one is that of the line break.
-    REQUIRE(out.written.size() == 2);
-    CHECK((out.written[0] == std::pair { std::string { "a" }, colourOf(Keyword) }));
-    CHECK((out.written[1] == std::pair { std::string { "b" }, colourOf(Number) }));
 }

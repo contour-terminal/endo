@@ -19,6 +19,7 @@
 #include <span>
 #include <utility>
 
+#include <format/StrictFormatter.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <ide/Completion.hpp>
 #include <ide/Definition.hpp>
@@ -227,6 +228,7 @@ Json StrictLspServer::answer(Json const& id, std::string const& method, Json con
         { .method = "textDocument/definition", .answer = &StrictLspServer::definition },
         { .method = "textDocument/completion", .answer = &StrictLspServer::completion },
         { .method = "completionItem/resolve", .answer = &StrictLspServer::resolveCompletion },
+        { .method = "textDocument/formatting", .answer = &StrictLspServer::formatting },
     });
     if (_stage == Stage::Connected && method != "initialize")
         return makeErrorResponse(id, ErrorCode::ServerNotInitialized, "Server not yet initialized");
@@ -304,6 +306,7 @@ Json StrictLspServer::initialize(Json const& params)
                 Json { { "openClose", true }, { "change", WholeText }, { "save", true } } },
               { "hoverProvider", true },
               { "definitionProvider", true },
+              { "documentFormattingProvider", true },
               { "completionProvider",
                 Json { { "triggerCharacters", Json::array({ ".", " " }) }, { "resolveProvider", true } } },
           } },
@@ -332,6 +335,26 @@ void StrictLspServer::initialized(Json const& /*params*/)
                           Json { { "watchers",
                                    Json::array({ Json { { "globPattern", "**/*.endo" } } }) } } } } }) } } },
         });
+}
+
+Json StrictLspServer::formatting(Json const& params)
+{
+    auto const* const document = documentOf(params);
+    if (document == nullptr)
+        return Json::array();
+    auto const& lines = document->analysis.lines();
+    auto const result = format::formatStrict(lines.source(), core::pathToUtf8(document->path));
+    // A text with a mistake stays as it is, without an error: an editor asks on every save.
+    if (!result || result->text == lines.source())
+        return Json::array();
+    // What the formatter got wrong is for the log of the editor.
+    if (!result->faults.empty())
+        writeMessage(
+            _output,
+            makeNotification("window/logMessage", Json { { "type", 2 }, { "message", result->faults } }));
+    auto const whole = Range { .start = { .line = 0, .character = 0 },
+                               .end = toProtocol(lines, lines.positionAt(lines.source().size())) };
+    return Json::array({ TextEdit { .range = whole, .newText = result->text } });
 }
 
 Json StrictLspServer::shutdown(Json const& /*params*/)

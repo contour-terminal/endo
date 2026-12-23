@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -65,6 +66,9 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "3:5 this value is not used -> ",
       .right = "let f (x: i64) = x\nlet g () =\n    println 2\n    f 1" },
     { .wrong = "42", .message = "1:1 this value is not used", .right = "println 42" },
+    { .wrong = "let f ...(xs: list<str>) = println xs\nf",
+      .message = "2:1 this function is not called",
+      .right = "let f ...(xs: list<str>) = println xs\nf ()" },
     { .wrong = "let x = 1\nif x > 0 then 1 else 2",
       .message = "2:1 this value is not used",
       .right = "let x = 1\nif x > 0 then println 1 else println 2" },
@@ -373,6 +377,22 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "2:10 this result is not used",
       .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet p = pair 1\nlet (_, n) = "
                "p\nprintln (n, (fst p).isOk)" },
+    // What a `lazy` or `ref` with a name hands out is still in it.
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f () =\n    let (_, n) = force "
+               "(lazy (pair 1))\n    n",
+      .message = "3:10 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f () =\n    let l = lazy (pair "
+               "1)\n    let (_, n) = force l\n    n" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f () =\n    let (_, n) = (ref "
+               "(pair 1)).value\n    n",
+      .message = "3:10 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f (p: (result<i64, str>, i64)) "
+               "=\n    let (_, n) = (ref p).value\n    n" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f (l: lazy<(result<i64, str>, "
+               "i64)>) =\n    let _ = force l\n    1",
+      .message = "3:9 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f (l: lazy<(result<i64, str>, "
+               "i64)>) =\n    let (_, n) = l |> force\n    n" },
     // A property gives a new value each time.
     { .wrong = "let P with\n    get (): (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = P\nprintln n",
       .message = "3:6 this result is not used",

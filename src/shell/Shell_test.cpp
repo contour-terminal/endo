@@ -20,6 +20,7 @@ using namespace std::string_view_literals;
 
 using core::escape;
 
+#include <shell/completion/CoreVmCompletion.hpp>
 #include <shell/completion/FileCompleter.hpp>
 #include <shell/completion/LetBindingCompleter.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
@@ -4830,7 +4831,7 @@ TEST_CASE("shell.completion.loadCompleters_populates_registry")
 {
     TestShell ts;
 
-    ts.shell.completer = std::make_unique<endo::Completer>(
+    ts.shell.completer = endo::createCoreVmCompleter(
         ts.env, ts.workingDirectory, ts.shell.history, ts.shell.fsharpState(), ts.shell.fs());
     ts.shell.loadCompleters();
 

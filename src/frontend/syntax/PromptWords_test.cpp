@@ -57,6 +57,18 @@ struct Read
     return result;
 }
 
+/// @return A text in which each `from` is `to`.
+[[nodiscard]] std::string replaced(std::string text, std::string_view from, std::string_view to)
+{
+    auto position = text.find(from);
+    while (position != std::string::npos)
+    {
+        text.replace(position, from.size(), to);
+        position = text.find(from, position + to.size());
+    }
+    return text;
+}
+
 /// A typed line, and the same in a file.
 struct SameCase
 {
@@ -187,12 +199,27 @@ TEST_CASE("PromptWords: what is a comment", "[frontend][prompt][calls]")
 
 TEST_CASE("PromptWords: a path behind an expression does not disappear", "[frontend][prompt][calls]")
 {
-    for (auto const* const text: { "greet //b", "greet x //b", "x + 1 //c", "x + 1 //c\n//bin/ls a" })
+    for (auto const* const text: { "greet //b",
+                                   "greet x //b",
+                                   "x + 1 //c",
+                                   "x + 1 //c\n//bin/ls a",
+                                   "let a = greet //b",
+                                   "let a = greet x //b; x",
+                                   "x <- greet y //b",
+                                   "if b then greet x //b",
+                                   "if b then greet x //b\nelse greet y",
+                                   "let f x =\n    greet x //b\n    x" })
     {
         CAPTURE(text);
         auto const read = readText(text);
         CHECK_FALSE(read.line.isIncomplete);
         CHECK_THAT(read.messages, ContainsSubstring("'//' starts a comment"));
+    }
+    for (auto const* const text:
+         { "let a = greet x // b", "let f x =\n    //b\n    x", "let f () = & cat a //b" })
+    {
+        CAPTURE(text);
+        CHECK(readText(text).messages.empty());
     }
 }
 
@@ -290,19 +317,15 @@ TEST_CASE("PromptWords: a string in a command that is not closed", "[frontend][p
 
 TEST_CASE("PromptWords: what a string cannot replace yet is an error", "[frontend][prompt][calls]")
 {
-    for (auto const* const text: { R"(echo "$HOME")",
-                                   R"(echo "${HOME}")",
-                                   R"(echo "$?")",
-                                   R"(echo "$1")",
-                                   R"x(echo "$(git log "a b")")x",
-                                   R"(echo "`date`")" })
+    for (auto const* const text:
+         { R"(echo "${HOME:-a}")", R"(echo "$1")", R"x(echo "$((1 + 2))")x", R"(echo "`date`")" })
     {
         CAPTURE(text);
         auto const read = readText(text);
         CHECK_FALSE(read.line.isIncomplete);
         CHECK_THAT(read.messages, ContainsSubstring("in a string is not supported yet"));
     }
-    CHECK(readText("echo a | \"$(b \"c; d\")\"; echo e").line.parts.size() == 1);
+    CHECK(readText("echo a | \"$(b \"c; d\")\"; echo e").line.parts.size() == 2);
 }
 
 TEST_CASE("PromptWords: calls that nothing marks", "[frontend][prompt][calls]")
@@ -327,9 +350,6 @@ TEST_CASE("PromptWords: calls that nothing marks", "[frontend][prompt][calls]")
         { .typed = "ls # a", .inFile = "ls \".\"" },
         { .typed = "ls src", .inFile = "ls \"src\"" },
         { .typed = "ls 'my dir'", .inFile = "ls \"my dir\"" },
-        { .typed = "ls \"a*b\"", .inFile = "ls \"a*b\"" },
-        { .typed = "ls (greet \"a\")", .inFile = "ls (greet \"a\")" },
-        { .typed = "ls $\"a{x}\"", .inFile = "ls $\"a{x}\"" },
         { .typed = "ls //server/share", .inFile = "ls \"//server/share\"" },
         { .typed = "ps", .inFile = "ps ()" },
         { .typed = "ls |> length", .inFile = "(ls \".\")? |> length" },
@@ -383,6 +403,31 @@ TEST_CASE("PromptWords: 'ls' with a home directory", "[frontend][prompt][calls]"
     CHECK(typed("ls ~\"a\"") == typed("ls ~'a'"));
 }
 
+TEST_CASE("PromptWords: 'ls' takes what is quoted or a value as a name", "[frontend][prompt][calls]")
+{
+    struct Case
+    {
+        std::string_view typed;
+        std::string_view operand; ///< The same operand in a file.
+    };
+
+    // The function reads '*', '?' and '[' as a pattern.
+    for (auto const& [text, operand]: std::to_array<Case>({
+             { .typed = "ls \"a*b\"", .operand = "\"a*b\"" },
+             { .typed = "ls \"photos [2024]\"", .operand = "\"photos [2024]\"" },
+             { .typed = "ls 'a?'", .operand = "\"a?\"" },
+             { .typed = "ls (greet \"a\")", .operand = "(greet \"a\")" },
+             { .typed = "ls $\"a{x}\"", .operand = "$\"a{x}\"" },
+         }))
+    {
+        CAPTURE(text);
+        auto const expected = outcome("ls (quoteIt " + std::string { operand } + ")");
+        CHECK(replaced(typed(text), "Command.quote", "quoteIt") == expected);
+        CHECK_THAT(typed(std::string { text } + " |> length"), ContainsSubstring("Command.quote"));
+    }
+    CHECK_THAT(typed("ls ~/x"), ContainsSubstring("Command.quote"));
+}
+
 TEST_CASE("PromptWords: 'ls' in front of '|>' takes one folder", "[frontend][prompt][calls]")
 {
     for (auto const* const text:
@@ -408,6 +453,25 @@ TEST_CASE("PromptWords: a list as the value of a name", "[frontend][prompt][call
              { .text = "let files = ls; echo a", .hint = "let files = (ls \".\")?" },
              { .text = "let files = ls src", .hint = "let files = (ls \"src\")?" },
              { .text = "let files = ls 'my dir'", .hint = "let files = (ls 'my dir')?" },
+             { .text = "let files = ls \"src\"",
+               .hint =
+                   R"x(let files = (ls "src")? for the list, or let files = (ls "src") for the result)x" },
+             { .text = "let files = ls (s)",
+               .hint = "let files = (ls (s))? for the list, or let files = (ls (s)) for the result" },
+             { .text = "let files = ls \"a [1]\"", .hint = "let files = (ls (Command.quote \"a [1]\"))?" },
+             { .text = "let a = ls | wc -l", .hint = "let a = (& ls | wc -l)?" },
+             { .text = "let a = sort b | wc -l", .hint = "let a = (& sort b | wc -l)?" },
+             { .text = "let a = ls | wc -l |> length", .hint = "let a = (& ls | wc -l)? |> length" },
+             { .text = "let a =\n    ls", .hint = "(ls \".\")? for the list" },
+             { .text = "let a =\n    let b = 1\n    ls", .hint = "(ls \".\")? for the list" },
+             { .text = "let a = if b then ls else ls", .hint = "(ls \".\")? for the list" },
+             { .text = "let a =\n    ps", .hint = "ps ()" },
+             { .text = "let f () = ls", .hint = "ls \".\"" },
+             { .text = "let f () = ps", .hint = "ps ()" },
+             { .text = "let f () =\n    & cd a\n    ls", .hint = "ls \".\"" },
+             { .text = "let rec f x = ls", .hint = "ls \".\"" },
+             { .text = "let ls () = ls", .hint = "ls \".\"" },
+             { .text = "let f = fun () -> ls", .hint = "ls \".\"" },
              { .text = "let p = ps", .hint = "let p = (ps ())" },
              { .text = "let n = ls |> length", .hint = "let n = (ls \".\")? |> length" },
              { .text = "let n = ps |> length", .hint = "let n = (ps ()) |> length" },
@@ -420,4 +484,21 @@ TEST_CASE("PromptWords: a list as the value of a name", "[frontend][prompt][call
     }
     CHECK(readText("let files = (ls \"src\")?").messages.empty());
     CHECK(readText("let p = (ps ())").messages.empty());
+    for (auto const* const text: { "let f () = ls \".\"",
+                                   "let f ls = ls",
+                                   "let f = fun folder -> ls folder",
+                                   "let f () =\n    let ls = 1\n    ls",
+                                   "let rec ls x = ls",
+                                   "let a = now2",
+                                   "let f () = now2",
+                                   "let files = (ls \"src\")" })
+    {
+        CAPTURE(text);
+        CHECK(readText(text).messages.empty());
+    }
+    // A function of the user with this name is a function like any other.
+    auto diagnostics = Diagnostics { "" };
+    CHECK(parseLine("let f () = ls", TestWordScope { "let ls folder = folder" }, diagnostics).parts.size()
+          == 1);
+    CHECK(diagnostics.all().empty());
 }

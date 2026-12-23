@@ -5,38 +5,40 @@
 #include <shell/completion/CommandCompleter.hpp>
 #include <shell/completion/CommandSpecCompleter.hpp>
 #include <shell/completion/CompletionProvider.hpp>
-#include <shell/completion/FSharpCompleter.hpp>
 #include <shell/completion/FileCompleter.hpp>
 #include <shell/completion/HistoryCompleter.hpp>
-#include <shell/completion/LetBindingCompleter.hpp>
 #include <shell/completion/VariableCompleter.hpp>
 #include <shell/history/History.hpp>
 
 #include <endo-language/ide/CompletionContext.hpp>
+#include <endo-language/ide/CompletionItem.hpp>
 
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <commands/Table.hpp>
 #include <platform/ProcessProvider.hpp>
 
 namespace endo
 {
 
-/// @brief Makes the completer for the options, subcommands and arguments of the commands that Endo knows.
-/// @param processProvider Lists running programs; must outlive the result.
-/// @param pathCommands Lists the programs in the search path; must outlive the result.
-/// @param env The environment; must outlive the result.
-/// @return The completer.
-[[nodiscard]] std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
-    ProcessProvider& processProvider,
-    PathCommandIndex const& pathCommands,
-    core::platform::ProcessEnvironment const& env);
+/// @brief What the language of the prompt tells the completers of commands.
+struct CommandKnowledge
+{
+    /// Its own words that stand where a command does, and the names of its built-in commands.
+    std::vector<CompletionCandidate> names;
+    /// Whether no argument of a command is a file.
+    std::function<bool(std::string const& command)> takesNoFiles;
+    /// See createBuiltinSpecs().
+    commands::Availability language = commands::Availability::StrictLanguage;
+};
 
 /// @brief Configuration for the completion system.
 struct CompletionConfig
@@ -56,14 +58,15 @@ class Completer
     /// @param env The environment for variable and command completion.
     /// @param workingDirectory The working directory history suggestions are ranked against.
     /// @param history The history for history-based suggestions.
-    /// @param fsharpState The persistent F# state for let binding completion.
     /// @param fs Filesystem used to enumerate $PATH executables and to validate
     ///           required paths in history-based suggestions.
+    /// @param knowledge What the language knows about commands. Its other names need a provider of their own,
+    ///                  see addProvider().
     Completer(core::platform::ProcessEnvironment const& env,
               core::platform::WorkingDirectory const& workingDirectory,
               History const& history,
-              FSharpPersistentState const& fsharpState,
-              core::platform::FileSystem const& fs);
+              core::platform::FileSystem const& fs,
+              CommandKnowledge knowledge);
 
     /// @brief Registers an additional completion provider.
     /// @param provider The provider to add.

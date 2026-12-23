@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <ranges>
 
 #include <frontend/Utf8.hpp>
 #include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
+#include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/PromptOperand.hpp>
 #include <frontend/syntax/PromptStart.hpp>
 #include <frontend/syntax/PromptStartHints.hpp>
@@ -213,11 +216,22 @@ namespace
                && !(isRedirect && canBeProgram(string));
     }
 
-    /// `$HOME |> …`, `$? == 0` or `$(cmd) |> …`; `$EDITOR a.txt` is a command.
+    /// `$HOME |> …`, `$? == 0`, `$(cmd)` or `$(cmd) |> …`; `$EDITOR a.txt` is a command.
     [[nodiscard]] bool isVariableValue(Start const& start)
     {
         if (!start.text.starts_with('$') || startsWithString(start.text))
             return false;
+        // `$?` is a number, and no program has one as its name. An output alone is shown, not run.
+        constexpr auto ExitCode = std::string_view { "$?" };
+        if (start.text.starts_with(ExitCode))
+            return startsWithBlank(start.text.substr(ExitCode.size()))
+                   || endsPart(start.text.substr(ExitCode.size()));
+        if (auto const output = substitutionLength(start.text))
+        {
+            auto const behind = start.text.substr(*output);
+            if (!behind.starts_with('#') && endsPart(withoutBlanks(behind)))
+                return true;
+        }
         auto const length = findOutside(
             start.text, [](auto rest) { return WordEnds.contains(rest.front()) && rest.front() != '('; });
         return std::ranges::contains(OperatorsBehindVariable,
@@ -432,18 +446,90 @@ namespace
                || std::ranges::contains(ProgramsNamedLikeFunctions, start.word);
     }
 
-    /// `sort xs` with a list `xs` in scope, or `head [1; 2]`; `cat [ab].txt` has a pattern.
+    /// A command of another shell, which the parser of commands reports. `exec` is also a function: with a
+    /// list, or with a value of the user, it stays what it is.
+    [[nodiscard]] bool isForeignCommand(Start const& start)
+    {
+        if (findForeignCommand(start.word) == nullptr || start.meaning.origin == WordOrigin::User)
+            return false;
+        if (start.word != "exec")
+            return true;
+        auto const operand = wordOf(behindWord(start));
+        return !operand.empty() && !partOf(start.text).contains('[')
+               && start.scope.meaningOf(operand).origin != WordOrigin::User;
+    }
+
+    /// @param text An argument of a command and what follows it.
+    /// @return Whether it is a list such as `[1; 2]`; `[ab].txt` is a pattern.
+    [[nodiscard]] bool startsWithList(std::string_view text)
+    {
+        return text.starts_with("[]")
+               || (text.starts_with('[')
+                   && text.substr(0, text.find(']')).find_first_of(" ;\",") != std::string_view::npos);
+    }
+
+    /// @param name A name.
+    /// @return Whether it is a list of the user.
+    [[nodiscard]] bool isUserList(std::string_view name, WordScope const& scope)
+    {
+        auto const meaning = scope.meaningOf(name);
+        return !name.empty() && meaning.kind == WordKind::List && meaning.origin == WordOrigin::User;
+    }
+
+    /// @param inner What stands in parentheses.
+    /// @return Whether it is a function, such as `fun x -> x + 1`, `_ > 1` or its name, or a list of the
+    /// user.
+    [[nodiscard]] bool isFunctionOrList(std::string_view inner, WordScope const& scope)
+    {
+        constexpr auto Functions =
+            std::to_array({ WordKind::Function, WordKind::UnitFunction, WordKind::VariadicFunction });
+        inner = withoutBlanksBehind(withoutBlanks(inner));
+        if (inner.empty())
+            return false;
+        auto isInName = false;
+        auto const placeholder = findOutside(inner, [&](std::string_view rest) {
+            auto const isFound = !isInName && simpleName(rest) == "_";
+            isInName = isNameByte(rest.front());
+            return isFound;
+        });
+        return wordOf(inner) == "fun" || placeholder < inner.size() || startsWithList(inner)
+               || isUserList(inner, scope) || std::ranges::contains(Functions, scope.meaningOf(inner).kind);
+    }
+
+    /// @param arguments The words behind a command.
+    /// @return Whether one of them is a list or a function, which no program can take.
+    [[nodiscard]] bool hasListOrFunction(std::string_view arguments, WordScope const& scope)
+    {
+        while (!arguments.empty())
+        {
+            // The name behind a `>` is that of a file.
+            auto const isFile = arguments.starts_with('>') || arguments.starts_with('<');
+            if (isFile)
+                arguments = withoutBlanks(
+                    arguments.substr(std::min(arguments.find_first_not_of("<>&"), arguments.size())));
+            auto const length = std::max(findOutside(arguments,
+                                                     [](std::string_view rest) {
+                                                         return Blanks.contains(rest.front())
+                                                                || rest.front() == '>' || rest.front() == '<';
+                                                     }),
+                                         std::size_t { 1 });
+            auto const word = arguments.substr(0, length);
+            auto const isParen = word.starts_with('(') && word.ends_with(')');
+            if (!isFile
+                && (startsWithList(word) || isUserList(word, scope)
+                    || (isParen && isFunctionOrList(word.substr(1, word.size() - 2), scope))))
+                return true;
+            arguments = withoutBlanks(arguments.substr(word.size()));
+        }
+        return false;
+    }
+
+    /// `sort xs` with a list `xs` in scope, `head 3 [1; 2]`, or `find (_ > 1) xs`.
     [[nodiscard]] bool isCommandWithList(Start const& start)
     {
         if (!isKnownCommand(start) || start.meaning.origin != WordOrigin::Library || start.name != start.word)
             return false;
-        auto const next = behindWord(start);
-        if (next.starts_with('['))
-            return next.substr(0, next.find(']')).find_first_of(" ;\",") != std::string_view::npos
-                   || next.starts_with("[]");
-        auto const argument = wordOf(next);
-        auto const meaning = start.scope.meaningOf(argument);
-        return !argument.empty() && meaning.kind == WordKind::List && meaning.origin == WordOrigin::User;
+        return hasListOrFunction(withoutBlanks(stageOf(start.text).substr(start.word.size())), start.scope);
     }
 
     /// A function or value of the library. Types and modules alone have names of programs, such as `seq`.
@@ -452,6 +538,15 @@ namespace
         constexpr auto Others = std::to_array({ WordKind::Unknown, WordKind::Module, WordKind::Type });
         return start.meaning.origin == WordOrigin::Library
                && !std::ranges::contains(Others, start.meaning.kind) && !isPartOfWord(start);
+    }
+
+    /// `println "a" > log.txt`, where `>` would compare. A name without a dot can be a mistake in the name of
+    /// a value.
+    [[nodiscard]] bool isCallIntoFile(Start const& start)
+    {
+        auto const isCall = isUserFunction(start) ? start.meaning.kind != WordKind::VariadicFunction
+                                                  : isLibraryName(start) && !isKnownCommand(start);
+        return isCall && !fileTargetOf(start).file.empty();
     }
 
     [[nodiscard]] bool isAnything(Start const& /*start*/)
@@ -520,6 +615,10 @@ namespace
           .kind = StartKind::Ambiguous,
           .message = "'=' does not compare, and it does not change '{}'",
           .hint = equationHint },
+        { .matches = isCallIntoFile,
+          .kind = StartKind::Ambiguous,
+          .message = "'>' compares behind a function, and does not write to a file",
+          .hint = fileHint },
         rule(isUnitCall, StartKind::UnitCall),
         rule(isVariadicCall, StartKind::VariadicCall),
         rule(isUserFunction, StartKind::Value),
@@ -541,13 +640,14 @@ namespace
           .hint = envHint },
         rule(isEnvOfText, StartKind::Value),
         rule(isExecWithList, StartKind::Value),
+        rule(isForeignCommand, StartKind::Command),
         { .matches = isExecOfText,
           .kind = StartKind::Ambiguous,
           .message = "'exec' does not replace the shell",
           .hint = execHint },
         { .matches = isCommandWithList,
           .kind = StartKind::Ambiguous,
-          .message = "'{}' is a command here, and a command does not take a list",
+          .message = "'{}' is a command here, and a command does not take a list or a function",
           .hint = functionHint },
         rule(isKnownCommand, StartKind::Command),
         rule(isLibraryName, StartKind::Value),
@@ -558,6 +658,13 @@ namespace
 PromptStart classifyStart(std::string_view text, WordScope const& scope)
 {
     auto const start = readStart(withoutBlanks(text), scope);
+    if (auto const* const dropped = findDropped(start.text))
+    {
+        auto const what = droppedSubject(*dropped, start.text);
+        return { .kind = StartKind::Ambiguous,
+                 .message = filled(dropped->message, what),
+                 .hint = filled(dropped->hint, what) };
+    }
     // The last rule matches everything.
     auto const& found = *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });
     if (found.hint == nullptr)
