@@ -1,3 +1,4 @@
 closure_capture_float: prints 10.0 instead of 10, since a float prints with its fraction
 function_fallback_untyped_3: prints 7.0 instead of 7, since a float prints with its fraction
 function_typed_float: prints 7.0 instead of 7, since a float prints with its fraction
+variadic_mixed_fixed_and_variadic: an earlier twin: the program prints its value now; the old one printed nothing
