@@ -254,11 +254,13 @@ TEST_CASE("PromptView: how a line is shown", "[frontend][prompt][view]")
              { .line = "let z = ", .colours = "Keyword:let Variable:z Operator:=" },
              // One mistake does not take the colours of the rest.
              { .line = "let z: str = 1; git -a",
-               .colours = "Keyword:let Variable:z Operator:: Type:str Operator:= Error:1 Operator:; "
+               .colours = "Keyword:let Variable:z Operator:: Type:str Operator:= Number:1 Operator:; "
                           "Command:git Option:-a" },
              { .line = "let z = 1 + ) + 2",
                .colours =
                    "Keyword:let Variable:z Operator:= Number:1 Operator:+ Error:) Operator:+ Number:2" },
+             { .line = "cat a | (lines)",
+               .colours = "Command:cat Operator:| Operator:( Function:lines Operator:)" },
              { .line = "let z = unknown 1",
                .colours = "Keyword:let Variable:z Operator:= Error:unknown Number:1" },
              { .line = "", .colours = "" },

@@ -149,7 +149,8 @@ void PromptHighlighter::addErrors(std::span<Diagnostic const> diagnostics)
             return startOf(token.range) <= startOf(diagnostic.range)
                    && endOf(diagnostic.range) <= endOf(token.range);
         });
-        if (diagnostic.severity == Severity::Error && isInToken)
+        if (diagnostic.severity == Severity::Error && isInToken
+            && !std::ranges::contains(_known, diagnostic.range))
             add(diagnostic.range, HighlightKind::Error);
     }
 }
@@ -230,6 +231,11 @@ void PromptHighlighter::visit(Node const& node, TypedFile const& typed)
 void PromptHighlighter::inspect(syntax::Expr const& expr, TypedFile const& typed)
 {
     auto const text = textOf(expr.range);
+    auto const isValue = std::holds_alternative<syntax::NumberLit>(expr.node)
+                         || std::holds_alternative<syntax::StringLit>(expr.node)
+                         || std::holds_alternative<syntax::BoolLit>(expr.node);
+    if (isValue || typed.resolved.targets.contains(expr.id))
+        _known.push_back(expr.range);
     auto const addFields = [&](std::vector<syntax::FieldInit> const& fields) {
         for (auto const& field: fields)
             addName(field.range, field.name, HighlightKind::Variable);

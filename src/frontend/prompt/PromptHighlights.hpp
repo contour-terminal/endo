@@ -38,8 +38,8 @@ class PromptHighlighter
     /// @param typed The part with its names and types; null if there are none.
     void addPart(std::span<syntax::LineToken const> tokens, TypedFile const* typed);
 
-    /// Adds what is wrong. An error in a single token is shown as such; one in more than that keeps the kinds
-    /// of what stands there.
+    /// Adds what is wrong: tokens that cannot stand where they are, and names that nobody knows. Something
+    /// that only has the wrong type keeps its kind.
     void addErrors(std::span<Diagnostic const> diagnostics);
 
     /// @return The pieces that have a kind, in order, without overlaps.
@@ -68,6 +68,7 @@ class PromptHighlighter
 
     SourceLines _lines;
     std::vector<syntax::LineToken> _tokens; ///< Those of all parts.
+    std::vector<SourceRange> _known;        ///< The names whose meaning is known, and the plain values.
     std::vector<Mark> _marks;               ///< Of those with the same characters, the last one counts.
 };
 
