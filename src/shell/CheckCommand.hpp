@@ -43,13 +43,17 @@ struct CheckSettings
 /// Runs the `endo check` subcommand: checks programs in the strict language. It reads files only, and never
 /// runs a program.
 ///
+/// The name hides a script `check` in the current folder; `endo ./check` runs that.
+///
 /// Errors go to `err` and a summary to `out`. With `--json` and `--tree`, `out` gets only what they ask for.
 /// @param args The arguments behind `endo check`: files, folders and options.
 /// @param fs The file system.
 /// @param out The standard output.
 /// @param err The standard error stream.
 /// @param settings What the command takes from its surroundings.
-/// @return 0 without errors, 1 with errors in a program, 2 for wrong usage or a file that cannot be read.
+/// @return 0 without errors; 1 with errors in a program, among them an imported module that cannot be read,
+///         and if there is no tree for `--tree`; 2 for wrong usage, a file or folder among the arguments that
+///         cannot be read, or output that cannot be written.
 [[nodiscard]] int runCheckCommand(std::span<char const* const> args,
                                   core::platform::FileSystem const& fs,
                                   std::ostream& out,
