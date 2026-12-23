@@ -183,7 +183,7 @@ ExprId Lowerer::localAt(LocalId local, SourceRange range)
 void Lowerer::notSupported(SourceRange range, std::string_view what)
 {
     if (_reported.insert(what).second)
-        _diagnostics.error(range, std::format("not supported yet: {}", what));
+        _diagnostics.error(range, std::format("{}{}", NotLoweredPrefix, what));
 }
 
 ExprId Lowerer::lost(SourceRange range, std::string_view what)
