@@ -392,8 +392,9 @@ TEST_CASE("Resolver: a later definition hides an earlier one", "[frontend][resol
           "1:5 top 0, 1:7 local 0, 1:10 local 1, 2:9 local 2, 2:14 local 0, 3:19 local 1, 4:9 builtin "
           "println, "
           "4:17 local 2" },
-        { "let r = 1\nlet C with\n    get () = r\n    and set (v) = r <- v\nC.a <- 1",
-          "1:5 top 0, 3:5 top 1, 3:14 top 0, 4:9 top 2, 4:14 local 0, 4:19 top 0, 4:24 local 0, 5:1 top 1" },
+        { "let r = 1\nlet C with\n    get () = r\n    and set (v) = r <- v\nC.a <- 1\nC?.a <- 1",
+          "1:5 top 0, 3:5 top 1, 3:14 top 0, 4:9 top 2, 4:14 local 0, 4:19 top 0, 4:24 local 0, 5:1 top 1, "
+          "6:1 top 1" },
     }));
     CAPTURE(sample.source);
     CHECK_THAT(targetsIn(sample.source), Equals(std::string { sample.expected }));
@@ -440,7 +441,9 @@ TEST_CASE("Resolver: names with several parts", "[frontend][resolver]")
         TestModule { .name = "B", .source = Inner },
         TestModule { .name = "Tools", .source = "let t = 1" },
         TestModule { .name = "Tools.Text", .source = "let u = 1" },
-        TestModule { .name = "Broken", .source = "let lost = )\nmodule In =\n    let gone = )" },
+        TestModule { .name = "Broken",
+                     .source =
+                         "let rec f = )\nand lost = 1\nmodule In =\n    let rec g = )\n    and gone = 1" },
     };
     auto const targets = GENERATE(values<Sample>({
         // A module and a type of the same name.
@@ -450,9 +453,14 @@ TEST_CASE("Resolver: names with several parts", "[frontend][resolver]")
           "2:5 top 0, 2:7 local 0, 3:11 local 0, 4:7 case Geo:Shape.Dot" },
         { "import Tools\nimport Tools.Text\nlet a = Tools.t\nlet b = Tools.Text.u",
           "3:5 top 0, 3:9 import Tools:t, 4:5 top 1, 4:9 import Tools.Text:u" },
+        { "import Tools.Text\nimport Tools\nlet a = Tools.t\nlet b = Tools.Text.u",
+          "3:5 top 0, 3:9 import Tools:t, 4:5 top 1, 4:9 import Tools.Text:u" },
+        { "import Tools\nopen Tools with (t)\nlet t = t\nlet u = t",
+          "3:5 top 0, 3:9 import Tools:t, 4:5 top 1, 4:9 top 0" },
         // The same module twice is no conflict, and what an inline module opens stays in there.
         { "import A\nopen A\nopen A\nlet a = Inner.x\nlet b = One",
           "4:5 top 0, 4:9 import A:Inner.x, 5:5 top 1, 5:9 case A:T.One" },
+        { "import A\nopen A with (One, T)\nlet a = One", "3:5 top 0, 3:9 case A:T.One" },
         // One's own names count before opened ones.
         { "import A\nimport B\nopen A\nopen B\nmodule Inner =\n    let x = 1\nlet a = Inner.x",
           "6:9 top 0, 7:5 top 1, 7:9 top 0" },
@@ -474,10 +482,24 @@ TEST_CASE("Resolver: names with several parts", "[frontend][resolver]")
           "1:6 'M' is defined further down -> move its definition above this line\n" },
         { "open M.N\nlet a = b\nmodule M =\n    module N =\n        let b = 1",
           "1:6 'M.N' is defined further down -> move its definition above this line\n" },
+        { "module M =\n    let a = b\nlet b = 1",
+          "2:13 'b' is defined further down -> move its definition above this line\n" },
+        { "import Geo\nlet a = Geo.Shape 1", "2:9 'Geo.Shape' is a type, not a value\n" },
+        { "import A\nlet a = A?.T", "2:9 unknown name 'A'\n" },
         { "import Broken\nopen Broken\nlet a = Broken.lost\nlet b = lost\nlet c = Broken.In.gone", "" },
     }));
     CAPTURE(errors.source);
     CHECK_THAT(errorsIn(errors.source, modules), Equals(std::string { errors.expected }));
+}
+
+TEST_CASE("Resolver: many modules are open", "[frontend][resolver]")
+{
+    auto const source =
+        repeated("module M{0} =\n    let v{0} = 1\n    let private p{0} = 1\nopen M{0}\n", 12);
+    CHECK(errorsIn(source + "println (v0 + v11)").empty());
+    CHECK_THAT(errorsIn(source + "println p11"), ContainsSubstring("'p11' is private in the module 'M11'"));
+    CHECK_THAT(errorsIn(source + "module Last =\n    let v0 = 2\nopen Last\nprintln v0"),
+               ContainsSubstring("'v0' is in more than one opened module"));
 }
 
 TEST_CASE("Resolver: one mistake gives one error", "[frontend][resolver]")
@@ -525,6 +547,8 @@ TEST_CASE("Resolver: a module with an error gives no further errors", "[frontend
                  "import Gone\nlet f x =\n    match x with\n    | Gone.T.A -> Gone.tryT 1",
                  "import Gone\nopen Gone with (T, a)\nlet f (x: T) = a x",
                  "import Gone\nopen Gone.Inner\nlet f x = y x",
+                 "import Gone.In\nimport Gone\nlet f x = Gone.y x",
+                 "let rec f = )\nand g = 1\nlet h = g + 1",
                  "let f x =\n    let a = )\n    a + x");
     CAPTURE(source);
     auto const errors = errorsIn(source);
@@ -546,6 +570,11 @@ TEST_CASE("Resolver: hints for names from other languages", "[frontend][resolver
         { "let f () =\n    git status\n    npm install\n    git log",
           "2:5 commands in files start with '&', used 2 times -> write & in front of it\n"
           "3:5 commands in files start with '&' -> write & in front of it\n" },
+        { "let f () = println -zz", "1:21 unknown name 'zz'\n" },
+        { "let cats = 1\nlet f x = cat x",
+          "2:11 commands in files start with '&' -> write & in front of it\n" },
+        { "let f xs = list xs", "1:12 'list' is a type, not a value\n" },
+        { "let f xs = result xs", "1:12 'result' is a type, not a value\n" },
         { "let head n = n\nlet f () = head -zz", "2:18 unknown name 'zz'\n" },
         { "let f head = head -zz", "1:20 unknown name 'zz'\n" },
         // Types that cannot be called.

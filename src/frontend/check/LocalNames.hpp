@@ -3,7 +3,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <ranges>
 #include <string_view>
 #include <unordered_map>
@@ -40,13 +39,6 @@ class NameCounts
 class LocalNames
 {
   public:
-    /// A visible name.
-    struct Local
-    {
-        /// What it refers to; nothing if its definition has an error.
-        std::optional<Target> target;
-    };
-
     /// Starts a scope.
     void enter() { _scopes.push_back(_names.size()); }
 
@@ -54,16 +46,17 @@ class LocalNames
     void leave();
 
     /// Adds a name to the innermost scope. It hides all others of that name.
-    void bind(std::string_view name, std::optional<Target> target);
+    /// @param target What it refers to.
+    void bind(std::string_view name, Target target);
 
-    /// @return The innermost one of that name, or null.
-    [[nodiscard]] Local const* find(std::string_view name) const;
+    /// @return What the innermost one of that name refers to, or null.
+    [[nodiscard]] Target const* find(std::string_view name) const;
 
     /// @return All names, the innermost first. One can be there several times.
     [[nodiscard]] auto names() const { return _names | std::views::reverse; }
 
   private:
-    std::unordered_map<std::string_view, std::vector<Local>> _locals; ///< By name, the innermost last.
+    std::unordered_map<std::string_view, std::vector<Target>> _locals; ///< By name, the innermost last.
     std::vector<std::string_view> _names;                             ///< In the order of bind().
     std::vector<std::size_t> _scopes; ///< The number of names in front of each open scope.
 };

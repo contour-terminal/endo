@@ -318,6 +318,13 @@ void NameReporter::reportMissing(SourceRange range,
     if (isValue && reportSpecial(range, joined(parts)))
         return;
     auto const name = parts[lookup.used - 1];
+    if (isValue && isType(parts.first(lookup.used)))
+    {
+        _errors.add(range,
+                    parts.front(),
+                    std::format("'{}' is a type, not a value", joined(parts.first(lookup.used))));
+        return;
+    }
     if (lookup.module != nullptr)
     {
         _errors.add(range,
@@ -333,11 +340,6 @@ void NameReporter::reportMissing(SourceRange range,
                             considerNames(closest, *lookup.module, kinds, Audience::Public);
                         return didYouMean(closest.best());
                     });
-        return;
-    }
-    if (isValue && isType(parts.first(lookup.used)))
-    {
-        _errors.add(range, name, std::format("'{}' is a type, not a value", name));
         return;
     }
     if (kinds.front() == NameKind::Module || (parts.size() > 1 && syntax::isCapitalized(name)))

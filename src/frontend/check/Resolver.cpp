@@ -540,8 +540,7 @@ namespace
                 | std::ranges::to<std::vector>();
             if (auto const* const local = _locals.find(parts.front()))
             {
-                if (local->target)
-                    _result.targets.emplace(head.id, *local->target);
+                _result.targets.emplace(head.id, *local);
                 return;
             }
             auto const found = find(parts, ValueKinds);
@@ -838,12 +837,6 @@ namespace
             walkClauses(loop.clauses);
             walk(loop.body);
             _locals.leave();
-        }
-
-        void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& lost)
-        {
-            for (auto const& name: lost.names)
-                _locals.bind(name, std::nullopt);
         }
 
         // A misplaced statement is one error. What it defines counts as known, everywhere in the file.

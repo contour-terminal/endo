@@ -34,17 +34,6 @@ namespace
             return Lookup { .result = LookupResult::Lost };
         return std::nullopt;
     }
-
-    /// @return How much an unsuccessful search tells; the message is about the one that tells most.
-    [[nodiscard]] int weightOf(LookupResult result)
-    {
-        constexpr auto Order = std::array {
-            LookupResult::Missing, LookupResult::Later,     LookupResult::Private,
-            LookupResult::Lost,    LookupResult::Ambiguous, LookupResult::Found,
-        };
-        auto const results = std::span { Order };
-        return static_cast<int>(std::ranges::find(results, result) - results.begin());
-    }
 } // namespace
 
 NameLookup::NameLookup(NameTable const& builtins, NameTable& file): _builtins { builtins }
@@ -237,11 +226,12 @@ Lookup NameLookup::find(std::span<std::string_view const> parts, std::span<NameK
     std::erase_if(heads, [](NameEntry const* head) { return head == nullptr || !head->inside; });
     if (heads.empty())
         return module;
-    auto best = findBelow(*heads.front(), parts, kinds);
-    for (auto const* const head: heads | std::views::drop(1))
-        if (auto const found = findBelow(*head, parts, kinds); weightOf(found.result) > weightOf(best.result))
-            best = found;
-    return best;
+    auto const first = findBelow(*heads.front(), parts, kinds);
+    if (first.result == LookupResult::Missing)
+        for (auto const* const head: heads | std::views::drop(1))
+            if (auto const found = findBelow(*head, parts, kinds); found.result != LookupResult::Missing)
+                return found;
+    return first;
 }
 
 void NameLookup::consider(ClosestName& closest, std::span<NameKind const> kinds) const
