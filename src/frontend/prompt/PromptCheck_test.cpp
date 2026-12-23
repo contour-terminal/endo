@@ -157,7 +157,8 @@ TEST_CASE("PromptCheck: bare values with an open type", "[frontend][prompt][tree
     }
     // What is kept needs its type.
     CHECK_THAT(prompt.run("let mut xs = []"), ContainsSubstring("write its type"));
-    CHECK_THAT(prompt.run("map"), !ContainsSubstring("Prompt.show"));
+    CHECK_THAT(prompt.run("map"), ContainsSubstring("'map' needs an argument: ('a -> 'b) -> list<'a>"));
+    CHECK_THAT(prompt.run("fun x -> x"), ContainsSubstring("this function needs an argument: 'a -> 'a"));
 }
 
 TEST_CASE("PromptCheck: records of earlier lines by their fields", "[frontend][prompt][tree]")

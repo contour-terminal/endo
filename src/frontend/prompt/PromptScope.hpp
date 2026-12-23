@@ -18,6 +18,7 @@
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/WordScope.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -42,6 +43,8 @@ struct SessionUses
     std::set<ReleasedDefinition> imports; ///< What of other sessions it holds on to.
     /// The exported names that another function or lambda of the tree refers to, or that are a `let use`.
     std::set<std::string, std::less<>> kept;
+    /// Whether it has a command that can change the names in scope, or uses a function that has one.
+    syntax::NameChange nameChange {};
 };
 
 /// @param tree The tree of a session.
@@ -96,6 +99,15 @@ class PromptScope final: public syntax::WordScope
     /// @return The sessions that it uses, by their names.
     [[nodiscard]] ModuleExports exportsFor(ResolvedFile const& file) const;
 
+    /// @param name A name of the environment.
+    /// @return Whether a `let export` of it did not run, so that `$NAME` must not give an older value.
+    [[nodiscard]] bool isMissing(std::string_view name) const;
+
+    /// @param tree The tree of a part.
+    /// @return Whether it uses something of an earlier command that can change the names in scope, as `f ()`
+    ///         behind `let f () = & cd a`.
+    [[nodiscard]] syntax::NameChange nameChangeOf(typedtree::Tree const& tree) const;
+
     /// The types that a line can use, also without their names: `{ x = 1 }` finds a record by its fields.
     struct ShownTypes
     {
@@ -134,6 +146,7 @@ class PromptScope final: public syntax::WordScope
     std::map<std::string, std::vector<Meaning>, std::less<>> _meanings;
     /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
     std::set<ReleasedDefinition> _used;
+    std::set<std::string, std::less<>> _nameChangers; ///< The sessions that can change the names in scope.
 };
 
 } // namespace endo::frontend

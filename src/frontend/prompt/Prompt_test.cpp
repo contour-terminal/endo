@@ -348,6 +348,92 @@ TEST_CASE("Prompt: a name whose definition did not run is an error", "[frontend]
     CHECK(test.released.empty());
 }
 
+TEST_CASE("Prompt: a variable of the environment whose definition did not run", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    REQUIRE(test.run("let export X = \"old\"") == "1-21");
+    constexpr auto Missing = "'X' has no value, since the command that defines it did not run";
+    for (std::string const use:
+         { "echo $X", "echo ${X}", "echo \"in $X\"", "echo a$X", "let y = $X", "$X |> println" })
+    {
+        CAPTURE(use);
+        CHECK(test.run("false && let export X = \"b\"; " + use, { Failed })
+              == std::format("1-6, {}", Missing));
+        CHECK(test.run("let export X = \"b\"; " + use, { Failed }) == std::format("1-19, {}", Missing));
+        // The older value is there again.
+        CHECK_FALSE(test.run(use).contains("X"));
+    }
+    CHECK(test.run("false && let export NEW = \"b\"; echo $NEW", { Failed })
+          == "1-6, 'NEW' has no value, since the command that defines it did not run");
+    CHECK(test.run("false || let export X = \"b\"; echo $X", { Failed }) == "1-6, 10-28, 30-37");
+}
+
+TEST_CASE("Prompt: parts behind one that can change the names", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    // Behind such a part, what the checks find counts only when the line gets there.
+    REQUIRE(test.run("let f () = & cd a") == "1-18");
+    REQUIRE(test.run("let g () = f ()") == "1-16");
+    REQUIRE(test.run("let h () = 1") == "1-13");
+    for (std::string const first: { "cd a", "& cd a", "f ()", "f", "g ()", "g && f" })
+    {
+        CAPTURE(first);
+        for (std::string const joiner: { "; ", "\n", " && " })
+        {
+            auto const text = test.run(first + joiner + "echo b" + joiner + "println nosuch; echo c");
+            CHECK(text.contains(", unknown name 'nosuch', "));
+            CHECK_FALSE(text.contains("line: "));
+        }
+        CHECK(test.run(first + "; let y = (1 +)").starts_with("line: "));
+    }
+    CHECK(test.run("if true then & cd a; println nosuch") == "1-20, unknown name 'nosuch'");
+    // These change nothing.
+    for (std::string const first: { "h ()", "let k () = & cd a", "echo cd" })
+    {
+        CAPTURE(first);
+        CHECK(test.run(first + "; println nosuch") == "line: unknown name 'nosuch'");
+    }
+    // The function of the same line counts, too.
+    CHECK_FALSE(test.run("let k () = & cd a; k (); println nosuch").starts_with("line: "));
+}
+
+TEST_CASE("Prompt: each part is read from the whole line", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    // What looks like the start of a part, but is text, never becomes one.
+    CHECK(test.run("echo \"a; b\"; echo 'c && d' && echo \"e\nf\"; echo g") == "1-12, 14-27, 31-3, 5-11");
+    CHECK(test.run("echo ä; echo 😀 || echo c; echo d") == "1-7, 9-15, 27-33");
+    CHECK(test.run("\techo a;\techo b\r\necho c\r") == "2-8, 10-16, 1-7");
+    CHECK(test.run("echo a # b; c\necho d # (* e; *)\n// g\necho h") == "1-7, 1-7, 1-7");
+    CHECK(test.run("echo $(echo a) \"$(echo b)\"; echo c") == "1-27, 29-35");
+    CHECK(test.run("if true then\n  & echo a\nelse\n  & echo b\necho c; echo d") == "1-11, 1-7, 9-15");
+    CHECK(test.run("ls |\n  head -n 1\n&& echo a\n|| echo b") == "1-12, 4-10");
+    // A definition decides how the next part is read, also one that is skipped.
+    CHECK(test.run("let f a = a; f 3 && echo b").starts_with("line: a value of type i64"));
+    CHECK(test.run("let v = 1; v && echo b").starts_with("line: a value of type i64"));
+    CHECK(test.run("true || let w = 1; w", {})
+          == "1-5, 'w' has no value, since the command that defines it did not run");
+}
+
+TEST_CASE("Prompt: a function that nothing names holds on to a value", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::ignore = test.run("let t = 1; let mut f = fun () -> 0; f <- fun () -> t; let t = 2");
+    CHECK(test.released.empty());
+    std::ignore = test.run("let u = 1; let g () = u",
+                           { {}, { .end = PartEnd::Failed, .counted = {}, .isLost = true } });
+    std::ignore = test.run("let u = 2");
+    // The tree that could not run is noted as well: nothing is known about how far it came.
+    CHECK(test.released.empty());
+}
+
+TEST_CASE("Prompt: a property counts under one name", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    CHECK(test.run("let mut n = 0; let p with set v = n <- v; p <- 3; n") == "1-14, 16-41, 43-49, 51-52");
+    CHECK(test.run("let q with get () = n and set v = n <- v; q <- q + 1") == "1-41, 43-53");
+}
+
 TEST_CASE("Prompt: a type whose definition did not run is an error", "[frontend][prompt][input]")
 {
     auto test = TestFrontEnd {};

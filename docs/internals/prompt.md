@@ -79,7 +79,7 @@ The numbers are used in the code and in messages about it. Reasons stand in pare
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. (a value whose truth would have to be guessed is a trap)
 - With `endo -c` everything is the same: `endo -c '42'` shows 42, as today. `args` has the arguments behind the text. The exit code is that of the last part that ran, or of `exit`.
 - The words `true` and `false` alone as a part are the commands of every shell: they show nothing and end with 0 and 1.
-- The whole line is checked before its first part runs. A mistake anywhere means that nothing runs. (half a line that ran is worse than none) Behind a part that can change the names (`cd`, `source`, `.`, `dirconfig`), this first check looks at syntax only.
+- The whole line is checked before its first part runs. A mistake anywhere means that nothing runs. (half a line that ran is worse than none) Behind a part that can change the names (`cd`, `source`, `.`, `dirconfig`), this first check looks at syntax only. The same holds behind a call of a function that has such a command, or calls one that does.
 - Right before a part runs, it is read again if the names have changed since. So `cd project && build` finds a `build` from the config of `project`.
 - Ctrl-C, `exit` and an abandoned program end the line. A failed check counts as a failure with code 1.
 
@@ -253,7 +253,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 
 - The engine gives the numbers of the bindings that count. Types count always, `import` and `open` if the tree ran.
 - After a failure, the prompt, `init.endo` and sourced files keep what counts. A directory config keeps nothing.
-- If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`.
+- If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`. Nor does `$x` behind a `let export x` that did not run, although the environment still has the older value. Later lines see the older definition again.
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
 
 ### D8. Strict and lenient
