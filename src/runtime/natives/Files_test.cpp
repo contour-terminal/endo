@@ -351,6 +351,35 @@ TEST_CASE("natives.Files.list.quoted.onDisk")
     CHECK(missing.error().contains("none [1]"));
 }
 
+TEST_CASE("natives.Files.list.quoted.networkPaths")
+{
+    struct Row
+    {
+        std::string_view written;
+        std::string_view path;
+        bool isPattern = false;
+    };
+
+    for (auto const& [written, path, isPattern]: {
+             Row { .written = R"(\\server\share)", .path = R"(\\server\share)" },
+             Row {
+                 .written = R"(\\server\share\*.txt)", .path = R"(\\server\share\*.txt)", .isPattern = true },
+             // As Command.quote writes them.
+             Row { .written = R"(\\\\server\\share)", .path = R"(\\server\share)" },
+             Row { .written = R"(\\\\server\\share\\\*.txt)", .path = R"(\\server\share\*.txt)" },
+             Row { .written = R"(\\\\server\\share\\a\[1\])", .path = R"(\\server\share\a[1])" },
+         })
+    {
+        CAPTURE(written);
+        auto const read = endo::commands::readListedPath(written, endo::commands::PathStyle::Windows);
+        REQUIRE(read);
+        CHECK(read->path == path);
+        CHECK(static_cast<bool>(read->matches) == isPattern);
+        if (read->matches)
+            CHECK(read->matches("a.txt"));
+    }
+}
+
 TEST_CASE("natives.Files.list.relativePath")
 {
     // The files are in memory, so that the working directory of the test itself does not matter.

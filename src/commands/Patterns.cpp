@@ -107,6 +107,26 @@ namespace
         return symbols;
     }
 
+    /// Whether @p path, in the style of Windows, is a network path as it is written: two `\`, and no more,
+    /// and then a single separator behind the name of the server. quote() makes four `\` of the first two,
+    /// and doubles all others.
+    bool isNetworkPathAsWritten(std::string_view path)
+    {
+        if (!path.starts_with(R"(\\)") || path.substr(2).starts_with('\\'))
+            return false;
+        auto const next = path.find_first_of("\\/", 2);
+        return next != std::string_view::npos && !path.substr(next).starts_with(R"(\\)");
+    }
+
+    /// Reads a path in which no `\` makes a character ordinary.
+    std::vector<Symbol> readSymbolsAsWritten(std::string_view path)
+    {
+        auto symbols = std::vector<Symbol> {};
+        while (!path.empty())
+            symbols.push_back(Symbol { .character = takeCharacter(path), .isSpecial = true });
+        return symbols;
+    }
+
     /// Whether @p symbol separates parts. One with a `\` in front does so, too: no name can have it.
     bool isSeparator(Symbol const& symbol, PathStyle style)
     {
@@ -569,7 +589,9 @@ std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> exp
 
 std::expected<ListedPath, std::string> readListedPath(std::string_view path, PathStyle style)
 {
-    auto const symbols = readSymbols(path, style);
+    auto const symbols = style == PathStyle::Windows && isNetworkPathAsWritten(path)
+                             ? readSymbolsAsWritten(path)
+                             : readSymbols(path, style);
     auto result = ListedPath { .path = textOf(symbols), .matches = {} };
 
     auto name = Symbols { symbols };

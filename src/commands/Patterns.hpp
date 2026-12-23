@@ -67,6 +67,10 @@ struct ListedPath
 };
 
 /// Reads a path that is written like a pattern of expand(), for listing what it names.
+///
+/// With PathStyle::Windows, a path that starts with exactly two `\` and has a single `\` or `/` as the next
+/// separator is a network path as it is written: no `\` in it makes a character ordinary. What quote() makes
+/// of one starts with four.
 /// @param path The path, in UTF-8.
 /// @param style How it is written.
 /// @return The path, or what is wrong with the pattern in its last part.
