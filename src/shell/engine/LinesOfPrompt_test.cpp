@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+// Lines as they are typed, read by the front end and run by the engine, part by part.
+#include <shell/engine/PromptLines.hpp>
+#include <shell/engine/TestSurroundings.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <array>
+#include <expected>
+#include <format>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+#include <commands/PromptCommands.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/prompt/Prompt.hpp>
+
+using Catch::Matchers::ContainsSubstring;
+using namespace endo;
+using namespace endo::engine;
+using namespace endo::engine::testing;
+
+namespace
+{
+
+/// Keeps what is shown as one text.
+class ShownMessages final: public PromptMessages
+{
+  public:
+    void show(frontend::Diagnostic const& diagnostic, std::string_view /*source*/) override
+    {
+        all += std::format("{} [{}]\n", diagnostic.message, diagnostic.hint);
+    }
+
+    void show(std::string_view text) override { all += std::format("{}\n", text); }
+
+    std::string all;
+};
+
+/// A shell that only has jobs and variables.
+class SmallShell final: public commands::PromptCommands
+{
+  public:
+    [[nodiscard]] std::expected<std::string, commands::CommandError> run(
+        commands::PromptRequest /*request*/, std::span<std::string const> /*arguments*/) override
+    {
+        return std::unexpected { commands::CommandError { .code = 1, .message = "not in this test" } };
+    }
+
+    void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override {}
+};
+
+/// A prompt with the real front end and engine.
+struct Prompt
+{
+    TestSurroundings around;
+    SmallShell shell;
+    core::platform::NativeFileSystem files {};
+    frontend::PromptFrontEnd frontEnd { frontend::Catalogue::builtIn(), files, {} };
+    std::unique_ptr<PromptTrees> trees = treesOf(frontEnd);
+    Engine engine = Engine::create(surroundings()).value();
+    ShownMessages messages;
+    PromptLines lines { engine, *trees, around.system.directory, messages };
+    PromptLines::Result last; ///< How the last line ended.
+
+    [[nodiscard]] Surroundings surroundings()
+    {
+        auto result = around.get();
+        result.services.promptCommands = &shell;
+        return result;
+    }
+
+    /// Runs a line.
+    /// @return What it printed, and then what was reported.
+    std::string operator()(std::string const& line)
+    {
+        last = lines.runLine(line);
+        return around.output.take() + around.errors.take() + std::exchange(messages.all, {});
+    }
+};
+
+/// A part in front of another one, and whether that runs.
+struct Start
+{
+    std::string_view text;
+    bool isFollowed;
+    int exitCode;
+};
+
+/// All ways in which one part follows another.
+constexpr auto Starts = std::to_array<Start>({
+    { .text = "", .isFollowed = true, .exitCode = 0 },
+    { .text = "true; ", .isFollowed = true, .exitCode = 0 },
+    { .text = "false; ", .isFollowed = true, .exitCode = 1 },
+    { .text = "false\n", .isFollowed = true, .exitCode = 1 },
+    { .text = "true && ", .isFollowed = true, .exitCode = 0 },
+    { .text = "false && ", .isFollowed = false, .exitCode = 1 },
+    { .text = "true || ", .isFollowed = false, .exitCode = 0 },
+    { .text = "false || ", .isFollowed = true, .exitCode = 1 },
+    { .text = "false && true || ", .isFollowed = true, .exitCode = 1 },
+    { .text = "true || false && ", .isFollowed = true, .exitCode = 0 },
+    { .text = "endo-test-program exit 5; ", .isFollowed = true, .exitCode = 5 },
+    { .text = "endo-test-program exit 5 && ", .isFollowed = false, .exitCode = 5 },
+});
+
+} // namespace
+
+TEST_CASE("LinesOfPrompt.export")
+{
+    auto prompt = Prompt {};
+    for (auto const& start: Starts)
+    {
+        CAPTURE(start.text);
+        CHECK(prompt("export A=old").empty());
+        auto const line = std::format("{}export A=new B=x", start.text);
+        CHECK(prompt(std::format("{}; echo $A", line)) == (start.isFollowed ? "new\n" : "old\n"));
+    }
+    // What follows it runs only if it ran.
+    CHECK(prompt("export A=1 && echo $A || echo no") == "1\n");
+    CHECK(prompt("false && export A=2 || echo $A") == "1\n");
+
+    CHECK(prompt("export A='a  b' B=\"$A c\"; echo $A $B").contains("another value"));
+    CHECK(prompt("echo $A") == "1\n");
+    CHECK(prompt("export A='a  b'; export B=\"$A c\"; echo $A, $B") == "a  b, a  b c\n");
+    CHECK(prompt("export HOME=/h; export A=~/x:~/y:z~; echo $A") == "/h/x:/h/y:z~\n");
+    CHECK(prompt("export A=; echo \"[$A]\"") == "[]\n");
+}
+
+TEST_CASE("LinesOfPrompt.unset")
+{
+    auto prompt = Prompt {};
+    for (auto const& start: Starts)
+    {
+        CAPTURE(start.text);
+        CHECK(prompt("export A=a").empty());
+        CHECK(prompt(std::format("{}unset A; echo \"[$A]\"", start.text))
+              == (start.isFollowed ? "[]\n" : "[a]\n"));
+    }
+    CHECK(prompt("unset NOT_THERE").empty());
+    CHECK(prompt.last.exitCode == 0);
+    CHECK_THAT(prompt("unset \"A=B\" || echo failed"), ContainsSubstring("cannot unset 'A=B'"));
+}
+
+TEST_CASE("LinesOfPrompt.exit")
+{
+    auto prompt = Prompt {};
+    for (auto const& start: Starts)
+    {
+        CAPTURE(start.text);
+        std::ignore = prompt("true");
+        CHECK(prompt(std::format("{}exit 7; echo after", start.text)) == (start.isFollowed ? "" : "after\n"));
+        CHECK(prompt.last.shellExit == (start.isFollowed ? std::optional { 7 } : std::nullopt));
+
+        // Without a code it is that of what ran before.
+        std::ignore = prompt("true");
+        CHECK(prompt(std::format("{}exit", start.text)).empty());
+        CHECK(prompt.last.shellExit == (start.isFollowed ? std::optional { start.exitCode } : std::nullopt));
+    }
+    CHECK(prompt("exit (3 + 4)").empty());
+    CHECK(prompt.last.shellExit == 7);
+    std::ignore = prompt("endo-test-program exit 9");
+    CHECK(prompt("exit").empty());
+    CHECK(prompt.last.shellExit == 9);
+    CHECK_THAT(prompt("echo a; exit x"), ContainsSubstring("x"));
+    CHECK_FALSE(prompt.last.shellExit);
+}
+
+TEST_CASE("LinesOfPrompt.variables_of_a_command")
+{
+    auto prompt = Prompt {};
+    for (auto const& start: Starts)
+    {
+        CAPTURE(start.text);
+        CHECK(prompt("export A=old").empty());
+        CHECK(prompt(std::format("{}A=new endo-test-program variable A; echo .", start.text))
+              == (start.isFollowed ? "new.\n" : ".\n"));
+        CHECK(prompt("echo $A") == "old\n");
+    }
+    // The arguments see the value from before, and only the first command has the new one.
+    CHECK(prompt("A=1 endo-test-program $A") == "[old]\n");
+    CHECK(prompt("A=1 B=2 endo-test-program variable B && echo $A") == "2old\n");
+    CHECK(prompt("A=1 endo-test-program variable A | cat") == "1");
+
+    // Nothing of a line with a mistake runs.
+    for (auto const* const line:
+         { "echo a; A=1", "echo a; A=1 echo b", "echo a; A=1 endo-test-program | sh" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(prompt(line).starts_with("a\n"));
+        CHECK(prompt.last.exitCode == 1);
+    }
+    CHECK_THAT(prompt("A=1"), ContainsSubstring("export A=1"));
+}
+
+TEST_CASE("LinesOfPrompt.background")
+{
+    auto prompt = Prompt {};
+    for (auto const& start: Starts)
+    {
+        CAPTURE(start.text);
+        auto const line = std::format("{}endo-test-program b &", start.text);
+        if (start.text.ends_with("&& ") || start.text.ends_with("|| "))
+        {
+            CHECK_THAT(prompt(line), ContainsSubstring("several commands"));
+            CHECK(prompt.around.jobs.list().empty());
+            continue;
+        }
+        CHECK(prompt(std::format("{} wait", line)) == "[b]\n");
+        CHECK(prompt.last.exitCode == 0);
+        std::ignore = prompt.around.jobs.takeNews();
+    }
+
+    // It does not wait, so what follows is there first.
+    CHECK(prompt("endo-test-program wait 300 & echo first; wait") == "first\ndone\n");
+    CHECK(prompt("A=1 endo-test-program variable A & wait; echo \"[$A]\"") == "1[]\n");
+    CHECK(prompt("false; endo-test-program wait 300 & echo $?; wait") == "0\ndone\n");
+    std::ignore = prompt.around.jobs.takeNews();
+
+    std::ignore = prompt("endo-test-program wait 2000 &");
+    CHECK_THAT(prompt("jobs"), ContainsSubstring("Running"));
+    CHECK_THAT(prompt("fg"), ContainsSubstring("done"));
+    CHECK(prompt("jobs").empty());
+}
+
+TEST_CASE("LinesOfPrompt.jobs_that_do_not_exist")
+{
+    auto prompt = Prompt {};
+    for (auto const* const line: { "fg", "bg", "fg 999", "bg 999", "wait 999" })
+    {
+        CAPTURE(line);
+        CHECK_THAT(prompt(line), ContainsSubstring("there is no job"));
+        CHECK(prompt.last.exitCode != 0);
+        CHECK_THAT(prompt(std::format("{} || echo no", line)), ContainsSubstring("no\n"));
+        CHECK(prompt(std::format("false && {}; echo a", line)) == "a\n");
+    }
+}

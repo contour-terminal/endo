@@ -361,6 +361,14 @@ void Parser::checkSubstitutedFunction()
 /// @param range Where the `$name` stands.
 void Parser::checkVariable(std::string_view name, SourceRange const& range)
 {
+    if (std::ranges::contains(_assignedNames, name))
+    {
+        fail(range,
+             std::format("'${}' has another value here than in front of the command", name),
+             std::format(
+                 "write a command of its own that sets '{}', or its value instead of '${}'", name, name));
+        return;
+    }
     auto const environment = std::format("(env \"{}\" ?| \"\")", shownCode(name));
     auto const meaning = _scope->meaningOf(name);
     auto const isOwn = std::ranges::contains(_ownNames, name);

@@ -436,7 +436,7 @@ TEST_CASE("PromptLine: a command as the value of a name", "[frontend][prompt][li
 
 TEST_CASE("PromptLine: what is not there yet is an error", "[frontend][prompt][line]")
 {
-    for (auto const* const text: { "export A=1", "exit 3", "A=1 make", "sleep 5 &", "echo a; exit" })
+    for (auto const* const text: { "ll a", "echo a; ll" })
     {
         CAPTURE(text);
         CHECK_THAT(readText(text).messages, ContainsSubstring("not supported yet"));

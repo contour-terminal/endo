@@ -45,6 +45,23 @@ namespace
         { .name = "wait", .reason = NoJobs, .hint = "" },
     });
 
+    /// A command that the front end rewrites at the start of a line, so it means nothing elsewhere.
+    struct RewrittenCommand
+    {
+        std::string_view name; ///< The command.
+        std::string_view hint; ///< What to write.
+    };
+
+    constexpr auto RewrittenCommands = std::to_array<RewrittenCommand>({
+        { .name = "exit", .hint = "write exit without '&', on its own" },
+        { .name = "export", .hint = "write export NAME=value without '&', on its own" },
+        { .name = "set", .hint = "write export NAME=value" },
+    });
+
+    /// The commands that run a file of Endo. For those of other shells there is another one.
+    constexpr auto SourceCommands = std::to_array<std::string_view>({ ".", "source" });
+    constexpr auto SourceExtension = std::string_view { ".endo" };
+
     /// The built-in command that changes the working directory.
     constexpr auto ChangeDirectory = std::string_view { "cd" };
     /// The built-in command that takes one line of its input.
@@ -67,6 +84,18 @@ namespace
             return part.text;
         // Only a quoted part has a literal, without its quotes.
         auto const* const quoted = part.value ? std::get_if<syntax::StringLit>(&part.value->node) : nullptr;
+        return quoted == nullptr ? std::nullopt : std::optional<std::string_view> { quoted->value };
+    }
+
+    /// @return How an argument ends, if that is written out; nothing if it shows only when it runs.
+    [[nodiscard]] std::optional<std::string_view> endOf(syntax::CommandArgument const& argument)
+    {
+        if (argument.kind != syntax::ArgumentKind::Word || argument.parts.empty())
+            return std::nullopt;
+        auto const& part = argument.parts.back();
+        if (!part.value)
+            return part.text;
+        auto const* const quoted = std::get_if<syntax::StringLit>(&part.value->node);
         return quoted == nullptr ? std::nullopt : std::optional<std::string_view> { quoted->value };
     }
 
@@ -176,14 +205,37 @@ void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
                        "remove it");
 }
 
+/// @return Whether this is a line of the prompt, and not a file.
+bool Inferrer::isTypedLine() const noexcept
+{
+    return _file.kind == typedtree::FileKind::Session && _file.file.name.empty();
+}
+
+/// Checks a command that only the prompt has, in a line of the prompt.
+void Inferrer::checkPromptCommand(syntax::ProgramStage const& stage, BuiltinCommand const& builtin)
+{
+    if (auto const* const row = syntax::findRow(RewrittenCommands, builtin.name, &RewrittenCommand::name))
+        _errors.report(stage.program.range,
+                       std::format("'{}' is no command that '&' or '|' can run", builtin.name),
+                       std::string { row->hint });
+    if (!std::ranges::contains(SourceCommands, builtin.name) || stage.arguments.empty())
+        return;
+    auto const& file = stage.arguments.front();
+    if (auto const end = endOf(file); end && !end->ends_with(SourceExtension))
+        _errors.report(
+            file.range,
+            std::format("'{}' runs a file of Endo, whose name ends with '{}'", builtin.name, SourceExtension),
+            "write source-env and the file to take over the variables that a script of another "
+            "shell sets");
+}
+
 void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
     {
-        auto const isTyped = _file.kind == typedtree::FileKind::Session && _file.file.name.empty();
-        if (builtin->use == CommandUse::PromptOnly && isTyped)
+        if (builtin->use == CommandUse::PromptOnly && isTypedLine())
         {
-            _errors.report(stage.program.range, std::format("'{}' is not supported yet", builtin->name));
+            checkPromptCommand(stage, *builtin);
         }
         else if (builtin->use == CommandUse::PromptOnly)
         {
@@ -201,9 +253,10 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
         else if (builtin->name == ReadLine)
         {
             if (auto const* const variable = variableOfRead(stage.arguments))
-                _errors.report(variable->range,
-                               std::format("'read' does not set a variable{}", isTyped ? "" : " in files"),
-                               "write 'let name = (& read)?'");
+                _errors.report(
+                    variable->range,
+                    std::format("'read' does not set a variable{}", isTypedLine() ? "" : " in files"),
+                    "write 'let name = (& read)?'");
         }
     }
     checkWord(stage.program);
@@ -249,24 +302,42 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
     for (auto const& stage: node.stages)
         if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
             programs.push_back(program);
-    auto const runs = [](syntax::ProgramStage const* stage, std::string_view name) {
+    // One that is only for the prompt has been reported in a file.
+    auto const isMisplaced = [&](syntax::ProgramStage const* stage) {
         auto const* const builtin = builtinCommandOf(*stage);
-        return builtin != nullptr && builtin->name == name;
+        if (builtin == nullptr || (builtin->use == CommandUse::PromptOnly && !isTypedLine())
+            || syntax::findRow(RewrittenCommands, builtin->name, &RewrittenCommand::name) != nullptr)
+            return false;
+        auto const isFirst = stage == std::get_if<syntax::ProgramStage>(&node.stages.front());
+        return (builtin->placement == CommandPlacement::OnlyStage && node.stages.size() > 1)
+               || (builtin->placement == CommandPlacement::First && !isFirst);
     };
-    for (auto const* const stage: programs)
+    if (auto const found = std::ranges::find_if(programs, isMisplaced); found != programs.end())
     {
-        if (node.stages.size() == 1 || !runs(stage, ChangeDirectory))
-            continue;
-        _errors.report(stage->program.range,
-                       "'cd' must be the only command of its pipeline",
-                       "write it on a line of its own");
-        break;
+        auto const& builtin = *builtinCommandOf(**found);
+        auto const isAlone = builtin.placement == CommandPlacement::OnlyStage;
+        _errors.report((*found)->program.range,
+                       std::format("'{}' must be the {} command of its pipeline",
+                                   builtin.name,
+                                   isAlone ? "only" : "first"),
+                       isAlone ? "write it on a line of its own" : "it reads nothing");
     }
 
-    // One that is only for the prompt has been reported.
+    // Only the shell itself can change its state, so not a process beside it.
+    auto const changesShell = [&](syntax::ProgramStage const* stage) {
+        auto const* const builtin = builtinCommandOf(*stage);
+        return builtin != nullptr && builtin->placement != CommandPlacement::Anywhere;
+    };
+    if (node.placement == syntax::JobPlacement::Background)
+        if (auto const found = std::ranges::find_if(programs, changesShell); found != programs.end())
+            _errors.report((*found)->program.range,
+                           std::format("'{}' cannot run in the background", builtinCommandOf(**found)->name),
+                           "leave out the '&' behind it");
+
+    // One that is only for the prompt has been reported in a file, and cannot see them in a line.
     auto const canSeeVariables = [&](syntax::ProgramStage const* stage) {
         auto const* const builtin = builtinCommandOf(*stage);
-        return builtin == nullptr || builtin->use == CommandUse::PromptOnly
+        return builtin == nullptr || (builtin->use == CommandUse::PromptOnly && !isTypedLine())
                || std::ranges::contains(ProgramRunners, builtin->name);
     };
     if (!node.env.empty() && std::ranges::none_of(programs, canSeeVariables))

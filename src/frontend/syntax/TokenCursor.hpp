@@ -381,9 +381,11 @@ class TokenCursor
     Predecessor _last;                                       ///< The last token that was read.
     Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
-    std::size_t _partStart = 0;                              ///< Where the part of the line starts, in bytes.
-    ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
-    TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
+    SourceRange _partSeparator {};               ///< The token in front of the part of the line. A
+                                                 ///< `&` can also be the start of a part.
+    std::size_t _partStart = 0;                  ///< Where the part of the line starts, in bytes.
+    ReadMode _mode = ReadMode::Expression;       ///< How the source is read.
+    TickMeaning _ticks = TickMeaning::String;    ///< What a `'` starts.
     bool _isLexerBehind = false;                 ///< Whether the lexer has to be moved before it can read on.
     CommentChain _comments;                      ///< The last comments that were read.
     std::optional<PathInComment> _pathInComment; ///< The one in front of the token that is read next.

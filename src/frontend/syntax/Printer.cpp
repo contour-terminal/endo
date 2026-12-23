@@ -283,7 +283,7 @@ namespace
 
         void write(CommandExpr const& command)
         {
-            write("(command");
+            write(command.placement == JobPlacement::Background ? "(command background" : "(command");
             if (!command.env.empty())
             {
                 write(" ");
