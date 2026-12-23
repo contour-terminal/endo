@@ -241,7 +241,9 @@ void Lowerer::exportVariable(syntax::Pattern const& name, SourceRange range)
         typedtree::TopLevelExpr { .target = std::get<TopLevelRef>(*targetOf(name.id)), .typeArguments = {} },
         typeOf(name.id),
         name.range);
-    _main.push_back(callBuiltin("Env.set", {}, { text, value }, _unit, range, Position::Inner));
+    // The environment has only texts; the name itself keeps its type.
+    auto const content = toText(value, name.range, Position::Inner);
+    _main.push_back(callBuiltin("Env.set", {}, { text, content }, _unit, range, Position::Inner));
 }
 
 } // namespace endo::frontend
