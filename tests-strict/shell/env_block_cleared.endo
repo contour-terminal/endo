@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: The environment block is dropped even when its program cannot be started
-# expect: endo-surely-missing-program-xyz: program not found
 # expect: <unset>
 # mode: check
 

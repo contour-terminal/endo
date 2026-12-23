@@ -7,7 +7,6 @@
 # expect: from-var
 # expect: a=b c ü
 # mode: check
-# skip: numbers and bools as variables of a command come with part C, second pull request
 
 uses console, env, process
 
