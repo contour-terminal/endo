@@ -11,6 +11,10 @@
 namespace endo::frontend
 {
 
+/// What the message for such a construct starts with. All other messages of the lowering are errors of the
+/// program.
+inline constexpr auto NotLoweredPrefix = std::string_view { "not supported yet: " };
+
 /// A kind of syntax node without lowering.
 template <typename Node>
 struct NotLoweredNode
