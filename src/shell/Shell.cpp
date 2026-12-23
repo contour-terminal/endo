@@ -1279,7 +1279,7 @@ void Shell::ensureInteractiveReady()
 
     // Initialize completion system
     completer = createCoreVmCompleter(_env, _workingDirectory, history, _fsharpState, _fs);
-    _promptLanguage.setCompleter(completer.get());
+    promptLanguage.setCompleter(completer.get());
     prompt.languageChanged();
     prompt.setHistory(&history);
     prompt.setEnvironmentProvider(&_env);
@@ -1576,7 +1576,7 @@ int Shell::run()
                 names.insert(name);
             for (auto const& binding: _fsharpState.valueBindings)
                 names.insert(binding.name);
-            _promptLanguage.setKnownNames(std::move(names));
+            promptLanguage.setKnownNames(std::move(names));
             prompt.languageChanged();
 
     #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
@@ -1674,7 +1674,7 @@ int Shell::run()
             names.insert(name);
         for (auto const& binding: _fsharpState.valueBindings)
             names.insert(binding.name);
-        _promptLanguage.setKnownNames(std::move(names));
+        promptLanguage.setKnownNames(std::move(names));
         prompt.languageChanged();
 
     #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
