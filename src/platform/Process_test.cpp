@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/testing/MockFileInfoProvider.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <csignal>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <ranges>
+#include <string>
+#include <thread>
+#include <vector>
 
+#include <platform/Pipe.hpp>
+#include <platform/PosixCompat.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
 
@@ -84,3 +96,175 @@ TEST_CASE("MockFileInfoProvider.basic", "[platform][mock]")
     auto const empty = fip.listDirectory("/nonexistent");
     CHECK(empty.empty());
 }
+
+#if !defined(_WIN32)
+
+TEST_CASE("PosixProcessManager.spawn_reports_that_the_program_did_not_start", "[platform]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_spawn" };
+    auto const script = directory / "script";
+    std::ofstream { script } << "#!/nonexistent/interpreter\n";
+    std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+
+    auto config = SpawnConfig {};
+    config.program = script;
+    auto const refused = PosixProcessManager::instance().spawn(config);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error() == core::platform::PlatformError::ExecFailed);
+
+    config.program = directory / "missing";
+    auto const missing = PosixProcessManager::instance().spawn(config);
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error() == core::platform::PlatformError::ProgramNotFound);
+}
+
+namespace
+{
+
+/// Runs a script with `sh` and waits for it.
+WaitResult runShell(std::string const& script, SpawnConfig config = {})
+{
+    config.program = "/bin/sh";
+    config.arguments = { "-c", script };
+    auto& manager = PosixProcessManager::instance();
+    auto const pid = manager.spawn(config);
+    REQUIRE(pid.has_value());
+    auto const result = manager.wait(*pid);
+    REQUIRE(result.has_value());
+    return *result;
+}
+
+/// The content of a file.
+std::string contentOf(std::filesystem::path const& path)
+{
+    auto stream = std::ifstream { path };
+    return { std::istreambuf_iterator<char> { stream }, {} };
+}
+
+} // namespace
+
+TEST_CASE("PosixProcessManager.spawn_restores_SIGPIPE", "[platform]")
+{
+    auto* const previous = std::signal(SIGPIPE, SIG_IGN);
+    auto const result = runShell("kill -PIPE $$; exit 0");
+    std::signal(SIGPIPE, previous);
+    CHECK(result.signaled);
+    CHECK(result.signal == SIGPIPE);
+}
+
+TEST_CASE("PosixProcessManager.spawn_redirects_errors_to_the_old_output", "[platform]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_redirect" };
+    auto& manager = PosixProcessManager::instance();
+    auto const oldOutput = manager.openFile(directory / "old", O_WRONLY | O_CREAT);
+    auto const newOutput = manager.openFile(directory / "new", O_WRONLY | O_CREAT);
+    REQUIRE(oldOutput.has_value());
+    REQUIRE(newOutput.has_value());
+
+    // As the shell does for `2>&1 > new`, while its own output goes to `old`.
+    auto const saved = dup(STDOUT_FILENO);
+    dup2(*oldOutput, STDOUT_FILENO);
+    auto config = SpawnConfig {};
+    config.stdoutFd = *newOutput;
+    config.stderrFd = STDOUT_FILENO;
+    auto const result = runShell("echo output; echo errors >&2", config);
+    dup2(saved, STDOUT_FILENO);
+    for (auto const fd: { saved, *oldOutput, *newOutput })
+        manager.closeHandle(fd);
+
+    CHECK(result.exitCode == 0);
+    CHECK(contentOf(directory / "new") == "output\n");
+    CHECK(contentOf(directory / "old") == "errors\n");
+}
+
+TEST_CASE("PosixProcessManager.openFile_says_why", "[platform]")
+{
+    using core::platform::PlatformError;
+
+    auto const directory = core::testing::ScopedTempDir { "endo_open" };
+    auto& manager = PosixProcessManager::instance();
+    CHECK(manager.openFile(directory / "missing", O_RDONLY).error() == PlatformError::FileNotFound);
+    CHECK(manager.openFile(directory.path(), O_WRONLY).error() == PlatformError::IoError);
+    if (geteuid() == 0)
+        SKIP("nothing is forbidden for root");
+    std::ofstream { directory / "secret" } << "x";
+    std::filesystem::permissions(directory / "secret", std::filesystem::perms::none);
+    CHECK(manager.openFile(directory / "secret", O_RDONLY).error() == PlatformError::PermissionDenied);
+}
+
+#else
+
+namespace
+{
+
+/// The configuration that runs a command with the command processor, without output.
+SpawnConfig commandOf(std::string const& command, core::platform::NativeHandle nullDevice)
+{
+    auto config = SpawnConfig {};
+    config.program = "cmd.exe";
+    config.arguments = { "/d", "/c", command };
+    config.stdinFd = nullDevice;
+    config.stdoutFd = nullDevice;
+    config.stderrFd = nullDevice;
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("WindowsProcessManager.child_gets_only_its_handles", "[platform]")
+{
+    auto& manager = WindowsProcessManager::instance();
+    auto const nullDevice = manager.openFile("NUL", O_RDWR);
+    REQUIRE(nullDevice.has_value());
+    auto const pipe = createPipe();
+    REQUIRE(pipe.has_value());
+
+    // It waits for about ten seconds, and must not hold the pipe open meanwhile.
+    auto const pid = manager.spawn(commandOf("ping -n 11 127.0.0.1", *nullDevice));
+    REQUIRE(pid.has_value());
+    (*pipe)->closeWriter();
+    auto buffer = char {};
+    CHECK(core::platform::platformRead((*pipe)->reader(), &buffer, 1) == 0);
+    auto const result = manager.wait(*pid, WaitFlag::NoHang);
+    REQUIRE(result.has_value());
+    CHECK(result->running);
+    CHECK(manager.sendSignal(*pid, SIGTERM).has_value());
+    CHECK(manager.wait(*pid).has_value());
+    manager.closeHandle(*nullDevice);
+}
+
+TEST_CASE("WindowsProcessManager.several_threads", "[platform]")
+{
+    auto& manager = WindowsProcessManager::instance();
+    auto const nullDevice = manager.openFile("NUL", O_RDWR);
+    REQUIRE(nullDevice.has_value());
+    auto exitCodes = std::array<int, 8> {};
+    {
+        auto threads = std::vector<std::jthread> {};
+        for (auto const index: std::views::iota(0uz, exitCodes.size()))
+            threads.emplace_back([&, index] {
+                auto const pid = manager.spawn(commandOf(std::format("exit {}", index + 1), *nullDevice));
+                if (auto const result = pid.and_then([&](auto id) { return manager.wait(id); }))
+                    exitCodes.at(index) = result->exitCode;
+            });
+    }
+    CHECK(exitCodes == std::array { 1, 2, 3, 4, 5, 6, 7, 8 });
+    manager.closeHandle(*nullDevice);
+}
+
+TEST_CASE("WindowsProcessManager.batch_file_gets_its_arguments", "[platform]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_batch" };
+    std::ofstream { directory / "check.cmd" } << "@if \"%~1\"==\"x&exit 5\" exit 7\r\n@exit 9\r\n";
+    auto config = SpawnConfig {};
+    config.program = directory / "check.cmd";
+    config.arguments = { "x&exit 5" };
+    auto& manager = WindowsProcessManager::instance();
+    auto const pid = manager.spawn(config);
+    REQUIRE(pid.has_value());
+    auto const result = manager.wait(*pid);
+    REQUIRE(result.has_value());
+    CHECK(result->exitCode == 7);
+}
+
+#endif

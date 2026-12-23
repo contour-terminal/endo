@@ -118,7 +118,7 @@ jobs:
   # really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
-    name: "Linux x86_64 (no AI features)"
+    name: "Linux x86_64 (sanitizers, clang-tidy)"
 
     steps:
     - uses: actions/checkout@v4
@@ -279,8 +279,9 @@ jobs:
     - name: Configure CMake
       run: cmake --preset clangcl-release
 
+    # Goes on after an error: most of us cannot build for Windows, so one run has to show all errors.
     - name: Build
-      run: cmake --build build/clangcl-release --config Release
+      run: cmake --build build/clangcl-release --config Release -- -k 0
 
     - name: Test
       working-directory: build/clangcl-release

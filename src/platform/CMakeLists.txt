@@ -18,6 +18,8 @@ add_library(endo-platform STATIC
     ProjectFileTree.cpp
     InstallPaths.hpp
     InstallPaths.cpp
+    windows/CommandLine.hpp
+    windows/CommandLine.cpp
     testing/MockProcessManager.hpp
     testing/MockPipe.hpp
     testing/MockProcessProvider.hpp
@@ -27,8 +29,7 @@ add_library(endo-platform STATIC
 if(WIN32)
     target_sources(endo-platform PRIVATE
         windows/CaptureOutput.cpp
-        windows/CommandLine.hpp
-        windows/CommandLine.cpp
+        windows/ChildProcess.hpp
         windows/HandleInheritance.hpp
         windows/HandleInheritance.cpp
         windows/WindowsProcess.cpp
@@ -56,7 +57,8 @@ endif()
 
 # Running a program and capturing its output: one implementation per platform family.
 if(NOT WIN32)
-    target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp posix/EnvironmentAccess.hpp)
+    target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp posix/DescriptorInheritance.hpp
+        posix/EnvironmentAccess.hpp)
 endif()
 
 target_include_directories(endo-platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -75,6 +77,7 @@ if(ENDO_TESTING)
         test_main.cpp
         InterruptThrottle_test.cpp
         CaptureOutput_test.cpp
+        CommandLine_test.cpp
         EnvironmentBlock_test.cpp
         Process_test.cpp
         Pipe_test.cpp

@@ -9,8 +9,12 @@
 #include <string>
 
 #if !defined(_WIN32)
+    #include <mutex>
+
     #include <fcntl.h>
     #include <unistd.h>
+
+    #include <platform/posix/DescriptorInheritance.hpp>
 #endif
 
 namespace endo::platform
@@ -63,6 +67,7 @@ class PosixPipe final: public Pipe
         if (pipe2(_pfd, static_cast<int>(flags)) < 0)
             throw std::runtime_error { "Failed to create pipe. "s + strerror(errno) };
     #else
+        auto const lock = std::scoped_lock { descriptorInheritanceMutex() };
         if (pipe(_pfd) < 0)
             throw std::runtime_error { "Failed to create pipe. "s + strerror(errno) };
 

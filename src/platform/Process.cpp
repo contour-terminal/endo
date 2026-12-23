@@ -2,20 +2,30 @@
 #include "Process.hpp"
 
 #include <platform/EnvironmentBlock.hpp>
+#include <platform/Pipe.hpp>
 #if !defined(_WIN32)
+    #include <platform/posix/DescriptorInheritance.hpp>
     #include <platform/posix/EnvironmentAccess.hpp>
 #endif
 
 #if !defined(_WIN32)
+    #include <core/platform/UniqueFd.hpp>
+
     #include <algorithm>
     #include <cerrno>
     #include <csignal>
+    #include <filesystem>
+    #include <limits>
+    #include <mutex>
     #include <ranges>
     #include <string>
+    #include <system_error>
+    #include <utility>
 
     #include <sys/wait.h>
 
     #include <fcntl.h>
+    #include <poll.h>
     #include <termios.h>
     #include <unistd.h>
     #if defined(__linux__)
@@ -27,6 +37,103 @@ namespace endo::platform
 {
 
 #if !defined(_WIN32)
+
+namespace
+{
+    using core::platform::PlatformError;
+    using core::platform::UniqueFd;
+
+    /// How a child says why its program did not start: it writes `errno` into a pipe that closes by itself
+    /// when the program starts.
+    struct StartReport
+    {
+        UniqueFd reader; ///< For the parent.
+        UniqueFd writer; ///< For the child. Above the standard descriptors, which the child replaces.
+    };
+
+    std::expected<StartReport, PlatformError> createStartReport()
+    {
+        auto const pipe = createPipe(O_CLOEXEC);
+        if (!pipe)
+            return std::unexpected(pipe.error());
+        auto report =
+            StartReport { .reader = UniqueFd { (*pipe)->releaseReader() },
+                          .writer =
+                              UniqueFd { fcntl((*pipe)->writer(), F_DUPFD_CLOEXEC, STDERR_FILENO + 1) } };
+        if (!report.writer.isOpen())
+            return std::unexpected(PlatformError::PipeCreationFailed);
+        return report;
+    }
+
+    /// Whether the user has stopped @p pid.
+    bool isStopped(core::platform::ProcessId pid)
+    {
+        auto info = siginfo_t {};
+        return waitid(P_PID, static_cast<id_t>(pid), &info, WSTOPPED | WNOHANG | WNOWAIT) == 0
+               && info.si_pid == pid;
+    }
+
+    /// Waits until the program of a child has started.
+    /// @return 0, or the `errno` that says why it did not start.
+    int waitForStart(int reader, core::platform::ProcessId pid)
+    {
+        // Ctrl-Z can stop the child before its program starts. The caller has to learn that from wait().
+        constexpr auto MillisecondsBetweenLooks = 50;
+        while (true)
+        {
+            auto waiting = pollfd { .fd = reader, .events = POLLIN, .revents = 0 };
+            auto const ready = poll(&waiting, 1, MillisecondsBetweenLooks);
+            if (ready == 0 && isStopped(pid))
+                return 0;
+            if (ready <= 0)
+                continue;
+            auto reason = 0;
+            auto const size = read(reader, &reason, sizeof(reason));
+            if (size < 0 && errno == EINTR)
+                continue;
+            return std::cmp_equal(size, sizeof(reason)) ? reason : 0;
+        }
+    }
+
+    /// Why the system could not open a file, as far as there is an error for it.
+    PlatformError openErrorOf(int reason)
+    {
+        switch (reason)
+        {
+            case ENOENT: return PlatformError::FileNotFound;
+            case EACCES:
+            case EPERM: return PlatformError::PermissionDenied;
+            default: return PlatformError::IoError;
+        }
+    }
+
+    /// Makes @p source the descriptor @p target of this process, if it is one.
+    void redirect(core::platform::NativeHandle source, core::platform::NativeHandle target)
+    {
+        if (source != core::platform::InvalidHandle && source != target)
+            dup2(source, target);
+    }
+
+    /// Moves @p source away if it is a standard descriptor other than @p target, since that may be replaced
+    /// before it is used, as in `2>&1 > file`.
+    core::platform::NativeHandle outOfTheWay(core::platform::NativeHandle source,
+                                             core::platform::NativeHandle target)
+    {
+        if (source == core::platform::InvalidHandle || source == target || source > STDERR_FILENO)
+            return source;
+        return fcntl(source, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    }
+
+    /// What it means that the system refused a program. The interpreter of a script can be missing as well,
+    /// with the same reason as if the script was.
+    PlatformError startErrorOf(int reason, std::filesystem::path const& program)
+    {
+        auto ignored = std::error_code {};
+        auto const isMissing = (reason == ENOENT || reason == ENOTDIR)
+                               && (!program.has_parent_path() || !std::filesystem::exists(program, ignored));
+        return isMissing ? PlatformError::ProgramNotFound : PlatformError::ExecFailed;
+    }
+} // namespace
 
 PosixProcessManager& PosixProcessManager::instance()
 {
@@ -65,7 +172,22 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         envp.push_back(nullptr);
     }
 
-    core::platform::ProcessId const pid = fork();
+    auto keepOpen = config.keepOpenFds;
+    auto report = StartReport {};
+    if (config.startCheck == StartCheck::Wait)
+    {
+        auto created = createStartReport();
+        if (!created)
+            return std::unexpected(created.error());
+        report = *std::move(created);
+        keepOpen.push_back(report.writer.get());
+    }
+    auto const reportFd = report.writer.get();
+
+    core::platform::ProcessId const pid = [] {
+        auto const lock = std::scoped_lock { descriptorInheritanceMutex() };
+        return fork();
+    }();
     if (pid == -1)
         return std::unexpected(core::platform::PlatformError::ForkFailed);
 
@@ -82,6 +204,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         sigaddset(&mask, SIGTSTP);
         sigaddset(&mask, SIGCONT);
         sigaddset(&mask, SIGINT);
+        sigaddset(&mask, SIGPIPE);
         sigprocmask(SIG_UNBLOCK, &mask, nullptr);
 
         // Reset signals to default behavior.
@@ -89,32 +212,37 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         // SIGTSTP: Terminal stop (Ctrl+Z)
         // SIGTTIN: Background process reading from terminal
         // SIGTTOU: Background process writing to terminal
+        // SIGPIPE: Writing to a pipe that nobody reads, which ends the programs in front of `| head`
         signal(SIGINT, SIG_DFL);
         signal(SIGTSTP, SIG_DFL);
         signal(SIGTTIN, SIG_DFL);
         signal(SIGTTOU, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
 
         if (config.processGroup.has_value())
             setpgid(0, config.processGroup.value());
 
-        if (config.stdinFd != core::platform::InvalidHandle && config.stdinFd != STDIN_FILENO)
-            dup2(config.stdinFd, STDIN_FILENO);
-        if (config.stdoutFd != core::platform::InvalidHandle && config.stdoutFd != STDOUT_FILENO)
-            dup2(config.stdoutFd, STDOUT_FILENO);
-        if (config.stderrFd != core::platform::InvalidHandle && config.stderrFd != STDERR_FILENO)
-            dup2(config.stderrFd, STDERR_FILENO);
+        auto const input = outOfTheWay(config.stdinFd, STDIN_FILENO);
+        auto const output = outOfTheWay(config.stdoutFd, STDOUT_FILENO);
+        auto const errors = outOfTheWay(config.stderrFd, STDERR_FILENO);
+        redirect(input, STDIN_FILENO);
+        redirect(output, STDOUT_FILENO);
+        redirect(errors, STDERR_FILENO);
 
         if (config.closeExtraFds)
         {
-            if (config.keepOpenFds.empty())
+            if (keepOpen.empty())
                 closeExtraHandles();
             else
-                closeExtraHandlesExcept(config.keepOpenFds);
+                closeExtraHandlesExcept(keepOpen);
         }
 
         if (!envp.empty())
             setProcessEnvironmentBlock(envp.data());
         execvp(config.program.c_str(), const_cast<char* const*>(argv.data()));
+        auto const reason = errno;
+        if (reportFd != core::platform::InvalidHandle) [[maybe_unused]]
+            auto const written = write(reportFd, &reason, sizeof(reason));
         _exit(EXIT_FAILURE);
     }
 
@@ -125,9 +253,22 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
     {
         pid_t const pgid = config.processGroup.value() == 0 ? pid : config.processGroup.value();
         setpgid(pid, pgid);
+        if (config.foregroundTerminal != core::platform::InvalidHandle)
+            tcsetpgrp(config.foregroundTerminal, pgid);
     }
 
-    return pid;
+    if (config.startCheck == StartCheck::Skip)
+        return pid;
+    report.writer.reset();
+    auto const reason = waitForStart(report.reader.get(), pid);
+    if (reason == 0)
+        return pid;
+
+    while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR)
+        ;
+    if (config.processGroup.has_value() && config.foregroundTerminal != core::platform::InvalidHandle)
+        tcsetpgrp(config.foregroundTerminal, getpgrp());
+    return std::unexpected(startErrorOf(reason, config.program));
 }
 
 std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wait(
@@ -140,7 +281,10 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
         waitFlags |= WUNTRACED;
 
     int wstatus = 0;
-    pid_t const waitResult = waitpid(pid, &wstatus, waitFlags);
+    auto waitResult = waitpid(pid, &wstatus, waitFlags);
+    // A signal such as Ctrl-C can interrupt it, which says nothing about the child.
+    while (waitResult == -1 && errno == EINTR)
+        waitResult = waitpid(pid, &wstatus, waitFlags);
 
     if (waitResult == -1)
         return std::unexpected(core::platform::PlatformError::WaitFailed);
@@ -148,9 +292,7 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
     if (waitResult == 0 && flags.test(WaitFlag::NoHang))
     {
         // No state change yet (WNOHANG case)
-        WaitResult result;
-        result.exitCode = -1; // Indicate no change
-        return result;
+        return WaitResult { .running = true };
     }
 
     WaitResult result;
@@ -244,7 +386,7 @@ std::expected<core::platform::NativeHandle, core::platform::PlatformError> Posix
 {
     core::platform::NativeHandle const fd = open(path.c_str(), flags, mode);
     if (fd == core::platform::InvalidHandle)
-        return std::unexpected(core::platform::PlatformError::IoError);
+        return std::unexpected(openErrorOf(errno));
     return fd;
 }
 
@@ -293,6 +435,24 @@ void PosixProcessManager::closeExtraHandles() noexcept
 void PosixProcessManager::closeExtraHandlesExcept(
     std::vector<core::platform::NativeHandle> const& keepOpen) noexcept
 {
+    #if defined(__linux__)
+    // Closes the ranges between those to keep, in ascending order. The limit can be a billion there, too many
+    // to close one by one.
+    constexpr auto Last = std::numeric_limits<unsigned>::max();
+    auto first = unsigned { STDERR_FILENO + 1 };
+    while (true)
+    {
+        auto kept = Last;
+        for (auto const fd: keepOpen)
+            if (std::cmp_greater_equal(fd, first))
+                kept = std::min(kept, static_cast<unsigned>(fd));
+        if (kept > first)
+            close_range(first, kept == Last ? Last : kept - 1, 0);
+        if (kept == Last)
+            return;
+        first = kept + 1;
+    }
+    #else
     int const maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX));
     for (int fd = STDERR_FILENO + 1; fd < maxFd; ++fd)
     {
@@ -300,6 +460,7 @@ void PosixProcessManager::closeExtraHandlesExcept(
         if (!shouldKeep)
             ::close(fd);
     }
+    #endif
 }
 
 #endif // !_WIN32

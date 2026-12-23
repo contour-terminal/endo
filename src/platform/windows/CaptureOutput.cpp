@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <platform/CaptureOutput.hpp>
 #include <platform/Pipe.hpp>
+#include <platform/windows/ChildProcess.hpp>
 #include <platform/windows/CommandLine.hpp>
 #include <platform/windows/HandleInheritance.hpp>
 
@@ -8,7 +9,6 @@
     #include <core/WideString.hpp>
 
     #include <array>
-    #include <cstddef>
     #include <filesystem>
     #include <memory>
     #include <mutex>
@@ -52,42 +52,6 @@ namespace
 
       private:
         HANDLE _handle;
-    };
-
-    /// A process-thread attribute list holding one attribute, deleted when it goes.
-    class AttributeList
-    {
-      public:
-        AttributeList()
-        {
-            auto size = SIZE_T { 0 };
-            InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-            _storage.resize(size);
-            _initialized = InitializeProcThreadAttributeList(get(), 1, 0, &size) != 0;
-        }
-
-        ~AttributeList()
-        {
-            if (_initialized)
-                DeleteProcThreadAttributeList(get());
-        }
-
-        AttributeList(AttributeList const&) = delete;
-        AttributeList& operator=(AttributeList const&) = delete;
-        AttributeList(AttributeList&&) = delete;
-        AttributeList& operator=(AttributeList&&) = delete;
-
-        [[nodiscard]] bool initialized() const noexcept { return _initialized; }
-
-        [[nodiscard]] LPPROC_THREAD_ATTRIBUTE_LIST get() noexcept
-        {
-            // An opaque type the API sizes and fills in; the storage is only its bytes.
-            return reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(_storage.data());
-        }
-
-      private:
-        std::vector<std::byte> _storage;
-        bool _initialized = false;
     };
 
     /// @return Whether @p program names a program rather than a path to one.
@@ -162,7 +126,16 @@ auto captureOutput(std::string_view program,
     if (!executable)
         return std::unexpected(PlatformError::ProgramNotFound);
 
-    auto commandLine = buildCommandLine(program, arguments);
+    auto const commandLine = buildCommandLine(commandLineName(*executable, program), arguments);
+    if (!commandLine)
+        return std::unexpected(commandLine.error());
+    auto const isBatch = commandLine->reader == CommandLineReader::CommandProcessor;
+    if (isBatch && GetFileAttributesW(executable->c_str()) == INVALID_FILE_ATTRIBUTES)
+        return std::unexpected(PlatformError::ProgramNotFound);
+    auto const application = isBatch ? commandProcessorPath() : executable;
+    if (!application)
+        return std::unexpected(PlatformError::ExecFailed);
+    auto wideCommandLine = utf8ToWide(commandLine->text);
     auto process = PROCESS_INFORMATION {};
     auto pipe = std::unique_ptr<Pipe> {};
     {
@@ -195,15 +168,7 @@ auto captureOutput(std::string_view program,
         // this one too, and that child's reader would not see its end until this child exited.
         auto inherited = std::array<HANDLE, 2> { pipe->writer(), nullDevice.get() };
         auto attributes = AttributeList {};
-        if (!attributes.initialized()
-            || UpdateProcThreadAttribute(attributes.get(),
-                                         0,
-                                         PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                         static_cast<void*>(inherited.data()),
-                                         sizeof(HANDLE) * inherited.size(),
-                                         nullptr,
-                                         nullptr)
-                   == 0)
+        if (!attributes.setHandles(inherited))
             return std::unexpected(PlatformError::ExecFailed);
 
         auto startup = STARTUPINFOEXW {};
@@ -219,8 +184,8 @@ auto captureOutput(std::string_view program,
         // fails with 0xC0000142 and raises an error dialog -- which is what an orphaned shell's
         // prompt did.
         auto const started =
-            CreateProcessW(executable->c_str(),
-                           commandLine.data(),
+            CreateProcessW(application->c_str(),
+                           wideCommandLine.data(),
                            nullptr,
                            nullptr,
                            TRUE,
