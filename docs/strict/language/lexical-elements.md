@@ -80,12 +80,15 @@ or a time](type-system.md#sizes-and-times).
 The escapes are `\"`, `\\`, `\n`, `\t`, `\r`, `\$`, and `\u{…}` with the hexadecimal number of a character. Any
 other `\` is an error. A text can go over several lines, and then has the line breaks in it.
 
-A `$` in front of a letter is an error in `"…"`, because the value is not put in: see [Texts](type-system.md#texts).
+A `$` in front of a letter from A to Z, `_`, a digit, `{` or `(` is an error in `"…"`, because no value is put in:
+see [Texts](type-system.md#texts).
 
 ## Names
 
-- A name starts with a letter or `_`, and goes on with letters, digits, `_` and `-`. Letters of all languages count.
-- Since `-` belongs to names, `a-b` is one name. Write `a - b` for the difference. The error proposes that.
+- A name starts with a letter or `_`, and goes on with letters, digits and `_`. Letters of all languages count. A
+  `-` belongs to the name if a letter from A to Z, large or small, follows.
+- So `a-b` is one name, while `n-1` is `n - 1`. Write `a - b` for the difference of two names; the error proposes
+  that.
 - Types, cases of unions and modules start with a capital letter, other names usually with a small one. In a
   pattern, a word with a capital letter is always a case.
 - `_` alone is a [placeholder](functions.md#placeholders), or a part of a pattern that is not needed.

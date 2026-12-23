@@ -11,7 +11,7 @@ description: Arithmetic, comparison and logic, the pipe, and which operator come
 |---|---|---|
 | `+` `-` `*` `/` `%` | arithmetic | two numbers of the same type; [sizes and times](type-system.md#sizes-and-times) |
 | `**` | power | two numbers of the same type |
-| `-x` | the opposite | numbers, times |
+| `-x` | the opposite | numbers |
 | `+` | joins | two texts |
 | `==`, `<>` or `!=` | same contents, different contents | all types [that can be compared](type-system.md#comparison) |
 | `<` `<=` `>` `>=` | order | numbers, texts, sizes, times |
@@ -85,8 +85,8 @@ println (Some 1 ?| 4 + 10, (Some 1 ?| 4) + 10)
 - **Behind `|>`**, a comparison or a sum belongs to the function: `xs |> length == 2` is an error. Write
   `length xs == 2`.
 - **Comparisons cannot be chained**: `1 < x < 5` is an error. Write `1 < x && x < 5`.
-- **Minus** between two names needs spaces on both sides. `a-b` is a [name](lexical-elements.md#names), and `n -1`
-  is read as a call of `n` with `-1`. Both are errors if they are not meant.
+- **Minus** with spaces on both sides is always a minus. `n-1` is `n - 1` too, but `a-b` is a
+  [name](lexical-elements.md#names), and `n -1` a call of `n` with `-1`. Both are errors if they are not meant.
 
 ## The Pipe `|>`
 
@@ -137,4 +137,5 @@ println (sizes |> sort)
 ## Long Lines
 
 An expression goes on in the next line if that line is indented more than the statement, or if parentheses are still
-open. An operator can stand at the end of a line or at the start of the next one.
+open. An operator can stand at the end of a line or at the start of the next one. `|>`, `&&` and `||` continue the
+line above also if they stand in the column of the statement.

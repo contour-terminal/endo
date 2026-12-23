@@ -58,16 +58,20 @@ A line that would count nothing is left out. These lines can follow the first on
 
 | Line | Meaning |
 |---|---|
-| `not verified: 2 places still need a proof` | places where the running program could stop: a number that may not fit, a division by zero, an index, a negative exponent, `unreachable`. `endo check` does not judge whether they can go wrong. The program tests each of them when it runs |
-| `not checked yet: 1 clause` | clauses that are only read so far: `uses`, `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. Names and types in them are checked, but not whether they hold |
+| `not verified: 2 places still need a proof` | places where the running program could stop: a number that may not fit, a division by zero, an index, a negative exponent, shifting by too many bits, `unreachable`. `endo check` does not judge whether they can go wrong. The program tests each of them when it runs |
+| `not checked yet: 1 clause` | clauses that are only read so far: `uses`, `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. See below |
 | `not supported yet: …` | names something that the checker cannot translate yet, such as `tryPort`. The file has no errors because of it, but cannot be translated |
 | `manual resources: 1` | values bound with `let manual`, which nothing closes by itself |
 | `not counted because of errors in …` | what is not known, since a file has errors |
 
+In the conditions of such clauses, only the names are checked: an unknown name is an error. Types and fields are
+not, so `requires n > "a"` for a number `n` is not reported. Nothing says whether a condition holds. A program with
+a clause other than `uses` is refused when it is to run.
+
 `at least` stands in front of a number if a part of it is not known. Places in imported modules are counted too.
 
 **`ok` does not mean that the program is proven to be right.** It means that no error was found among those that
-`endo check` looks for: names, types, missing cases and ignored results. See [What Is
+`endo check` looks for: names, types outside of conditions, missing cases and ignored results. See [What Is
 Checked](index.md#what-is-checked).
 
 ## Exit Status

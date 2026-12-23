@@ -6,8 +6,10 @@ description: What the strict language is, and what can be done with it today.
 # The Strict Language
 
 Endo is getting a new language for its files. It is statically typed, looks much like F#, and has commands as in a
-shell. "Strict" means that a file with a mistake in its types does not start at all: every error is reported before
-anything runs.
+shell. "Strict" means that a script with a mistake in its names or types does not start at all. A number that gets
+too large, a wrong index or a command that fails is still noticed only when the script runs. `init.endo` and the
+other [session files](modules-and-imports.md#kinds-of-files), which the shell runs by itself, are meant to leave out
+only the faulty statements.
 
 !!! warning "Files can be checked, not run yet"
 
@@ -40,7 +42,7 @@ println (average [])
 - `uses console` says what the program does outside of itself: it writes to the terminal.
 - `average` takes a list of whole numbers and gives an `option`: `Some` with the average, or `None`.
 - `checkedSum` gives `None` if the sum does not fit in an `i64`.
-- `match` looks at each possible form of a value.
+- `match` looks at each possible form of a value. Each line `| pattern -> value` of it is called an arm.
 - A line with `# =>` is a comment. On these pages it shows what the line above it prints.
 
 `endo check average.endo` says:
@@ -51,8 +53,9 @@ not verified: 2 places still need a proof
 not checked yet: 1 clause
 ```
 
-The first line means that names and types are right. The other two are about what `endo check` cannot tell yet: that
-the division cannot go wrong, and that the `uses` line is complete. [Checking files](check.md) explains each line.
+The first line means that names and types are right, except for the types in `requires`, `where` and the like. The
+other two are about what `endo check` cannot tell yet: that the division cannot go wrong, and that the `uses` line
+is complete. [Checking files](check.md) explains each line.
 
 ## An Error
 
@@ -98,7 +101,7 @@ proposal.
 | a `result` is not ignored | checked; an ignored one is an error |
 | whole numbers stay in range, no division by zero, `xs[i]` exists | not checked. When the program runs, such a place is tested, and the program stops with a message if the test fails |
 | `uses` | read, not checked |
-| `requires`, `ensures`, `where` and other [contracts](type-system.md#types-with-a-condition) | read, not checked. A program that has one will not run at first |
+| `requires`, `ensures`, `where` and other [contracts](type-system.md#types-with-a-condition) | read; only the names in them are checked. A program that has one will not run at first |
 
 It is planned that `endo check` proves the last three kinds, or rejects the program. Nothing is proven today.
 
@@ -106,6 +109,19 @@ It is planned that `endo check` proves the last three kinds, or rejects the prog
 
 These pages are about files. The prompt will have the same types and the same names for numbers, but commands need
 no `&` there, and nobody has to write `uses`. The [shell overview](../shell/index.md) shows both side by side.
+
+## For Readers Who Know F#
+
+These things look like F#, and are different:
+
+- The types are `i64`, `f64` and `str`, not `int`, `float` and `string`. A name that can change is `let mut`.
+- `'a'` is a text, like `"a"`. There is no type for a single character.
+- The functions for lists have no module in front: `map`, not `List.map`. There is no `printfn`; use `println` with
+  `$"…{value}…"`.
+- An operator is no function: write `fun a b -> a + b` or a [placeholder](functions.md#placeholders), not `(+)`.
+- `[1, 2]` is a list of two numbers, not of one pair.
+- In a list, a line break does not take the place of a `;`.
+- `x?` and `x ?| y` take the place of `let!` and of exceptions, see [Error handling](error-handling.md).
 
 ## Pages
 
@@ -126,4 +142,4 @@ no `&` there, and nobody has to write `uses`. The [shell overview](../shell/inde
 - [Grammar](grammar.md): the syntax in a formal notation
 - [Checking files](check.md): `endo check`, its options and its output
 
-A page about what changed from the language of today is still to be written.
+[Moving to the new language](../../migration.md) lists what changes from the language of today.

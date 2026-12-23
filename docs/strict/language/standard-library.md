@@ -72,7 +72,7 @@ println (parseF64 "2.5", formatNumber "," 1234567)
 | `join separator texts`, `concat a b`, `repeat n text` | one text |
 | `graphemes text`, `codepoints text`, `bytes text` | the characters as a reader sees them; the numbers of the Unicode characters; the bytes in UTF-8 |
 | `grapheme_length text`, `codepoint_length text`, `byte_length text` | how many of these there are |
-| `parseI64 text`, `parseF64 text` | a `result` with the number. Spaces around it are an error |
+| `parseI64 text`, `parseF64 text` | a `result` with the number. Spaces around it are an error, and so are `+4` and `0x1f`. `parseF64` takes `nan` and `inf`, but not `.5` and `5.` |
 | `formatNumber separator n` | an `i64` with a separator between each three digits |
 
 ## Numbers
@@ -84,10 +84,13 @@ println (parseF64 "2.5", formatNumber "," 1234567)
 | `checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv`, `checkedMod`, `checkedNeg`, `checkedPow` | an `option`, `None` if the result does not fit |
 | `wrappingAdd`, `wrappingSub`, `wrappingMul`, `wrappingDiv`, `wrappingNeg`, `wrappingPow` | only the bits that fit |
 | `saturatingAdd`, `saturatingSub`, `saturatingMul`, `saturatingDiv`, `saturatingNeg`, `saturatingPow` | the nearest number that fits |
-| `shiftLeft n by`, `shiftRight n by` | moves the bits. `shiftRight` keeps the sign |
+| `shiftLeft n by`, `shiftRight n by` | moves the bits. `shiftRight` keeps the sign. The program stops if `by` is negative, or not smaller than the number of bits |
 | `rand low high` | a random number, both ends included. Not for secrets |
 
-The functions of the middle rows work on whole numbers of any fixed size. `uses random` for `rand`.
+The functions of the middle rows work on whole numbers of any fixed size. At a division by zero and a negative
+exponent, the `checked…` functions give `None`, while the `wrapping…` and `saturating…` ones stop the program.
+
+`uses random` for `rand`.
 
 ## Lists
 
@@ -126,13 +129,25 @@ The functions of the middle rows work on whole numbers of any fixed size. `uses 
 | `File.exists path` | a `bool` |
 | `File.size path` | the number of bytes, as a `result` |
 | `File.delete path` | removes a file or an empty folder. `Ok` as well if there was nothing |
-| `File.open path mode` | an open file, as a `result`. The mode is `"r"`, `"w"`, `"a"` or `"rw"` |
+| `File.open path mode` | an open file, as a `result`. The modes stand below |
 | `File.readLine file` | `Ok (Some line)`, `Ok None` at the end, or an `Error` |
 | `File.close file` | closes it; see [Files that must be closed](memory-model.md#files-that-must-be-closed) |
-| `ls path` | the entries of a folder, as a `result` with a list of `FileInfo`. The last part of the path can be a pattern |
+| `ls path` | the entries of a folder, as a `result` with a list of `FileInfo`. The last part of the path can be a pattern, see below |
 
 The errors are texts. `uses fs.read` for what reads, `fs.write` for what changes files; `File.open` needs both. The
 text must be UTF-8, otherwise the result is an `Error`.
+
+The modes of `File.open`:
+
+- `"r"` reads a file that exists.
+- `"w"` makes the file, and **empties it if it exists**.
+- `"a"` writes at the end, and makes the file if it is missing.
+- `"rw"` reads and writes a file that exists.
+
+There is no function yet that writes to an open file. Use `File.writeAll` or `File.appendAll`.
+
+A pattern in `ls "src/*.c"` differs from one in a [command](command-execution.md#file-name-patterns): `*` also finds
+names that start with `.`, and if nothing matches, the list is empty.
 
 A `FileInfo` has the fields `name`, `size`, `mode`, `mtime`, `isDir`, `isSymlink`, `target` and `path`.
 
@@ -160,11 +175,13 @@ println (Path.join "a" "b", Path.normalize "a/./b/../c")
 | Function | Result |
 |---|---|
 | `Path.join a b` | both paths together, or only `b` if that starts at the root |
-| `Path.dirname path`, `Path.basename path` | without the last part; only the last part |
+| `Path.dirname path`, `Path.basename path` | without the last part, and `""` if there is only one; only the last part |
 | `Path.normalize path` | without `.`, and without `..` where that can be told |
 | `Path.isAbsolute path` | whether it starts at the root |
 | `Path.separator`, `Path.delimiter` | `/` and `:`, on Windows `\` and `;` |
 | `Path.temporary_directory ()` | the folder for temporary files. `uses env` |
+
+Put paths together with `Path.join`. `$"{Path.dirname p}/new"` is `/new` for a path of one part.
 
 On Windows, the results have `\` where the sample shows `/`.
 

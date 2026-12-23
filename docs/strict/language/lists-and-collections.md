@@ -138,6 +138,9 @@ println (["pear"; "fig"; "plum"] |> groupBy byte_length)
 
 - The list is always the last argument, so that these functions work behind [`|>`](operators-and-pipelines.md).
 - They have no module in front: it is `map`, not `List.map`.
+- Functions that build a new list, such as `map`, `filter`, `sort` and `take`, need space on the stack for each
+  element, and so does a comprehension. In a trial they worked for 5,000 elements; with 20,000, the program stopped
+  with [`out of stack`](error-handling.md#when-a-program-stops). `for`, `each`, `fold` and `sum` have no such limit.
 - `sort` needs elements that have an order, see [Comparison](type-system.md#comparison). Tuples have none; use
   `sortBy`.
 - `length` counts elements. For texts, there are `byte_length`, `codepoint_length` and `grapheme_length`.

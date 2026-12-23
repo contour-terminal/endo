@@ -40,7 +40,8 @@ if length args > 5 then exit 2
 ```
 
 - `args` is the list of arguments, without the name of the script. There is no `$1`. Modules have no `args`.
-- `exit n` ends the script with an exit code. It is allowed only at the top level of a script, not in a function.
+- `exit n` ends the script with the exit code `n`, from 0 to 255. Any other number gives 255. It is allowed only at
+  the top level of a script, not in a function.
 - A script that ends normally has the exit code 0. One that a [failed command](command-execution.md#failure) ends
   has the code of the command.
 - A name must be defined above its first use. A later `let` with the same name hides the earlier one.

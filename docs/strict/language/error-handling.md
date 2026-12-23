@@ -46,6 +46,9 @@ it back.
 - At the top level of a script, `?` ends the script. It prints the error, nothing for a `None`, and the exit code is
   1, or the `code` of a built-in `Error`. In a module, `?` is not allowed at the top level.
 
+- In `fun x -> …`, a `?` ends only this `fun`. So `map (fun text -> Ok (parseI64 text)?) texts` gives a list of
+  results. To end the function around it, use a [comprehension](lists-and-collections.md#comprehensions).
+
 ## Missing Values
 
 <!-- tests-strict/docs/chaining_options.endo -->
@@ -105,13 +108,14 @@ println (read "7")
 `try … with` looks at the value of its body:
 
 - If the body gives a `result` or `option`, the `try` gives what is inside of `Ok` or `Some`, and passes an `Error`
-  or `None` to the arms. So the body does not end with `Ok (…)`, unless a `result` inside of a `result` is meant.
+  or `None` to the arms. If the body has a `?` in it, it makes no difference whether it ends with `n` or `Ok n`.
 - A `?` in the body leads to the arms, and does not end the function. The same holds for a
   [command](command-execution.md#failure) that fails on a line of its own.
 - If nothing in the body can fail, that is an error.
 
-`try … finally` runs its last part in any case, also after a failed check, `exit` and Ctrl-C. It does not change the
-result. `with` and `finally` cannot stand in one `try`; put one `try` into another.
+`try … finally` runs its last part also after an `Error`, a failed check, `exit` and Ctrl-C. It does not run it if
+memory or stack runs out, or if the process is killed. It does not change the result. `with` and `finally` cannot
+stand in one `try`; put one `try` into another.
 
 ## Own Errors
 
@@ -158,9 +162,9 @@ let port (text: str): result<i64, Error> =
 
 ## When a Program Stops
 
-Some mistakes are no `Error`: a number that does not fit its type, a division by zero, an index outside of a list, a
-negative exponent, and a place marked `unreachable` that is reached after all. The program then ends with a message
-and exit code 1:
+Some mistakes are no `Error`: a whole number that does not fit its type, a division of whole numbers by zero, an
+index outside of a list, a negative exponent, shifting by too many bits, and a place marked `unreachable` that is
+reached after all. The program then ends with a message and exit code 1:
 
 ```text
 report.endo:12:9: check failed: divisionByZero
@@ -169,6 +173,9 @@ report.endo:12:9: check failed: divisionByZero
 `try … with` cannot catch that. Everything that a `finally` or
 [`let use`](memory-model.md#files-that-must-be-closed) has to do still runs. How to avoid such a stop is described
 under [When a number does not fit](type-system.md#when-a-number-does-not-fit).
+
+A recursion that is too deep also stops the program with exit code 1. The message is only `out of stack`, without a
+line, and then no `finally` and no `let use` runs. See [Recursion](functions.md#recursion).
 
 `unreachable` stands where an arm is needed, but the program can never get there:
 

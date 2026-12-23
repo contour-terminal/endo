@@ -35,8 +35,9 @@ combining F# functional programming with bash shell scripting. Key features incl
 
 The specification serves as the design document for Phase 1.8 implementation.
 
-A strict, statically typed language is to replace it for `.endo` files, together with Isoline in place of CoreVM. Its
-programs can be checked with `endo check`, but not run yet. The state is in
+A strict, statically typed language is to replace it for `.endo` files, together with
+[Isoline](https://github.com/contour-terminal/isoline), a WebAssembly runtime, in place of CoreVM. Its programs can be
+checked with `endo check`, but not run yet. The state is in
 [ROADMAP-Language.md](ROADMAP-Language.md#the-strict-language).
 
 ### Fully Implemented

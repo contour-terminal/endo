@@ -69,12 +69,13 @@ println (File.delete path, File.exists path)
 ```
 
 **`let use`** closes its value at the end of the block, in whatever way the block ends: normally, through `?`, by a
-failed check, by `exit` or by Ctrl-C. Several are closed in the reverse order.
+failed check, by `exit` or by Ctrl-C. Several are closed in the reverse order. Nothing is closed by the program if
+memory or stack runs out, or if the process is killed.
 
 **An arm** of a `match` or `try` closes what it takes out of a new value, such as the `file` in `| Ok file -> …`. If
 the value belongs to another name, that name stays responsible.
 
-`endo check` reports most values that nobody closes:
+`endo check` reports a name that holds an open file and is bound with neither `let use` nor `let manual`:
 
 ```text
 error: this value must be closed
@@ -84,8 +85,11 @@ error: this value must be closed
   fix: write 'let use', or 'let manual' if something else closes it
 ```
 
-- The value of a `let use` cannot be the result of its block, since the caller would get a closed file. That is an
-  error.
+- It does not report a file that gets no name: `| Ok _ -> …`, `ignore (File.open …)`, `File.open … ?| other`, or one
+  that is passed directly to a function. Such a file stays open until the program ends.
+- Do not give back a file that `let use` or an arm closes, since the caller gets a closed one. In `| Ok f -> Ok f`,
+  `f` is closed at the end of the arm; give back the result of `File.open` itself. `endo check` does not report this
+  yet; a rule for it is coming.
 - A function can give back a file that it does not name, or that it binds with `let manual`. The caller is then
   responsible for it.
 - An open file cannot be put into a `ref`, and a name cannot hold a `result` or record with one inside. Take it out

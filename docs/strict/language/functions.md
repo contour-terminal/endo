@@ -47,8 +47,8 @@ A function without an annotation that works for any type can be used with severa
 parameters](type-system.md#type-parameters).
 
 What a function does outside of itself, and what it demands and promises, stands between its signature and the `=`:
-`uses`, `requires`, `ensures`, `decreases`, in this order. `endo check` reads these clauses, but does not check them
-yet; see [What is checked](index.md#what-is-checked).
+`uses`, `requires`, `ensures`, `decreases`, in this order. `endo check` reads these clauses, but does not check yet
+whether they hold; see [What is checked](index.md#what-is-checked).
 
 ## Functions as Values
 
@@ -150,6 +150,21 @@ println (isEven 10)
 - A function that calls itself needs `let rec`. Without it, `endo check` proposes that.
 - Functions that call each other are joined with `and`.
 - `let rec` is only for functions, not for other values.
+
+A call that is not finished takes space on the stack. `sumTo` still has to add when the inner call returns, so it
+works for some thousand steps only: in a trial for 5,000, but no more for 10,000. Then the program stops with
+`out of stack`, and [no cleanup runs](error-handling.md#when-a-program-stops). If the call is the last thing that
+the function does, as in `isEven`, there is no such limit. For a sum, pass the total on as a parameter:
+
+<!-- endo-no-check -->
+```endo
+uses console
+
+let rec sumTo (total: i64) (n: i64): i64 = if n <= 0 then total else sumTo (total + n) (n - 1)
+
+println (sumTo 0 100000)
+# => 5000050000
+```
 
 It is planned that a recursive function must be shown to end, or say `uses diverge`. Today one that never ends is
 not reported.

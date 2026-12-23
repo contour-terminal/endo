@@ -165,7 +165,7 @@ Variables   = "{" Name "=" Expr { ";" Name "=" Expr } [ ";" ] "}" ;
 Stage       = Program | "(" Expr ")" ;
 Program     = Word { Argument | Redirect } ;
 Argument    = Word | "(" Expr ")" | "..." Name | "..." "(" Expr ")" ;
-Redirect    = ( "<" | ">" | ">>" | "2>" | "2>>" | "&>" | "&>>" ) Argument
+Redirect    = ( "<" | ">" | ">>" | "2>" | "2>>" | "&>" | "&>>" ) ( Word | "(" Expr ")" )
             | "2>&1" ;
 Word        = WordPart { WordPart } ;         (* the parts touch each other *)
 WordPart    = BareText | Text ;
@@ -178,7 +178,8 @@ head of an `if`, `match`, `for` or `while`, a command stands in parentheses.
 ## Words, Numbers and Texts
 
 ```ebnf
-Name        = ( Letter | "_" ) { Letter | Digit | "_" | "-" } ;     (* no reserved word *)
+Name        = NamePart { "-" NamePart } ;                           (* no reserved word *)
+NamePart    = ( Letter | "_" ) { Letter | Digit | "_" } ;
 Number      = Digits [ Unit ]
             | Digits "." Digits [ Exponent ] [ Unit ]
             | Digits Exponent
@@ -190,6 +191,8 @@ Text        = '"' { Character | Escape } '"'
             | '$"' { Character | Escape | "{{" | "}}" | "{" Expr "}" } '"' ;
 Escape      = "\" ( '"' | "\" | "n" | "t" | "r" | "$" | "u{" HexDigits "}" ) ;
 ```
+
+Behind a `-`, a `NamePart` starts with a letter from A to Z, large or small.
 
 The [reserved words](lexical-elements.md#reserved-words) and the comments are listed under Lexical elements.
 
@@ -206,7 +209,8 @@ The other rules:
 - A new statement starts in the column of the one before it. A line that is indented more continues the statement
   above it.
 - `;` separates statements on one line.
-- An operator at the start of a line continues the line above only if it is indented more than the statement.
+- An operator at the start of a line continues the line above if it is indented more than the statement. `|>`, `&&`
+  and `||` can also stand in the column of the statement.
 - The arms of a `match` or `try` that start a line stand in one column. That can be the column of the `match`
   itself.
 - `else` and `elif` at the start of a line are not further left than their `if`.

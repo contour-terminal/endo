@@ -63,7 +63,8 @@ println (1.0 / 0.0, 0.1 + 0.2)
 
 - A whole number in the source is an `i64` and one with a point or exponent an `f64`, unless the place expects
   another type, as in `let byte: u8 = 200` or `byte + 5`.
-- One that does not fit its type is an error: `300 does not fit in u8`.
+- One that does not fit its type is an error: `300 does not fit in u8`. But in `u8 300`, the number is an `i64` that
+  is converted: that stops the program when it runs.
 - Only the statement itself counts, not what follows. After `let x = 5`, `x` is an `i64`.
 - `/` on whole numbers rounds toward zero, and `%` has the sign of its left side.
 - `**` is the power: `2 ** 10`.
@@ -71,8 +72,8 @@ println (1.0 / 0.0, 0.1 + 0.2)
 
 ### When a Number Does Not Fit
 
-Arithmetic on numbers of a fixed size can leave their range. `endo check` does not find that yet; it only counts the
-places. When the program runs, it stops at such a place:
+Arithmetic on whole numbers of a fixed size can leave their range. `endo check` does not find that yet; it only
+counts the places. When the program runs, it stops at such a place:
 
 <!-- endo-no-check -->
 ```endo
@@ -87,8 +88,11 @@ println (byte + 100)
 bytes.endo:5:10: check failed: overflow
 ```
 
-The same holds for a division by zero, a negative exponent, and [`xs[i]`](#lists-and-tuples) outside of the list.
-Such a stop is not an `Error` that the program could handle.
+The same holds for a division of whole numbers by zero, for a negative exponent, for shifting by too many bits, and
+for [`xs[i]`](#lists-and-tuples) outside of the list. Such a stop is not an `Error` that the program could handle.
+
+Arithmetic on floating point numbers never stops the program. The result becomes `inf` (infinite) or `nan` (not a
+number): `1e308 * 10.0` is `inf`, and `0.0 / 0.0` is `nan`.
 
 There are three ways to avoid it. `bigint` has no limits. A test in front, such as `if n > 0`, rules the case out.
 Or a function says what is meant, as in the next section.
@@ -130,10 +134,13 @@ println (toText big + "!")
 | `i64 x`, `u8 x`, `f64 x`, `bigint x`, … | converts. If the value may not fit, the running program tests it, and stops if it does not |
 | `tryU8 x`, `tryI64 x`, `tryBigint x`, … | `Some` with the number, or `None` if it does not fit |
 | `checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv`, `checkedMod`, `checkedNeg`, `checkedPow`, `checkedSum` | `None` if the result does not fit; `checkedDiv` and `checkedMod` also for a division by zero, `checkedPow` for a negative exponent |
-| `wrappingAdd` and so on | keeps only the bits that fit |
-| `saturatingAdd` and so on | the nearest number that fits |
+| `wrappingAdd` and so on | keeps only the bits that fit. There is no `wrappingMod` |
+| `saturatingAdd` and so on | the nearest number that fits. There is no `saturatingMod` |
 | `parseI64`, `parseF64` | reads a text, as a `result` |
 | `toText` | any value as a text, as `println` shows it |
+
+The `wrapping…` and `saturating…` functions still stop the program at a division by zero and a negative exponent.
+Only the `checked…` functions give `None` there.
 
 From a floating point number to a whole one, the fraction is dropped. From a large whole number to a floating point
 one, the value is rounded.
@@ -159,6 +166,8 @@ println (2KB > 1500B, 90s == 1min + 30s)
   cannot be compared, nor anything that contains one.
 - `<`, `<=`, `>` and `>=` work on numbers, `str`, `Size`, `TimeSpan` and `DateTime`, and on nothing else. Texts are
   ordered by their bytes in UTF-8, so `"Z" < "a"`.
+- `nan` equals nothing, not even itself, also inside of a list or record. `sort` puts it last.
+- Floating point numbers are rounded, so `0.1 + 0.2 == 0.3` is false.
 - A generic function that compares its parameters can only be called with types that can be compared.
 
 ## Texts
@@ -393,9 +402,10 @@ println (isPrivileged (Port 80), average [10; 20; 60])
 
 !!! warning "Conditions are read, but not checked"
 
-    `endo check` checks names and types in a condition, and lists it as `not checked yet`. It does not prove it, nor
-    does a running program test it yet. Until one of the two is there, a program with a condition or another
-    contract is refused when it is to run. So this sample is the only one on this page that was not run.
+    `endo check` looks only at the names in a condition: an unknown one is an error. It does not look at types and
+    fields, so `i64 where self > "a"` is not reported. It lists the condition as `not checked yet`, and does not
+    prove it, nor does a running program test it yet. Until one of the two is there, a program with a condition or
+    another contract is refused when it is to run. So this sample is the only one on this page that was not run.
 
 - `type Port = i64 where …` is a type of its own. A `Port` can be used as an `i64`. The other way needs `Port n`.
 - `tryPort n` will give an `option`. For now, `endo check` lists it as `not supported yet`.

@@ -101,6 +101,7 @@ let options = ["-n"; "5"]
 - Without parentheses, a name is only a word: `& echo file` prints `file`.
 - A value is never split at spaces and never read as a pattern.
 - A value that starts with `-` can still be taken for an option by the command that gets it, as in `& rm (file)`.
+  With `--` in front, as in `& rm -- (file)`, most commands take nothing behind it as an option.
 - `$NAME`, `${…}`, `$(…)` and backticks are errors whose text shows what to write, for example
   `(env "HOME" ?| "default")`.
 - One argument can become at most 10,000 words by its braces.
@@ -122,19 +123,20 @@ let options = ["-n"; "5"]
 | `[!a-z]`, `[^a-z]` | one character that is none of these |
 | `**` as a whole part of the path, as in `src/**/*.c` | any number of folders |
 
-- **A pattern that matches nothing is an error**, and nothing starts: `no file matches '*.tmp'`. Many shells pass
-  the text on instead. To pass the text itself, put it in quotes: `& find . -name "*.tmp"`.
+- **A pattern that matches nothing is an error**, and its command does not start: `no file matches '*.tmp'`. Many
+  shells pass the text on instead. To pass the text itself, put it in quotes: `& find . -name "*.tmp"`.
 - Names that start with `.` are only found by a pattern with that `.` in it. `**` does not follow symbolic links.
 - The matches are sorted. One that starts with `-` is passed as `./-name`, so it cannot be taken for an option.
 - Quoted text and values are always taken as they are: in `& ls $"{folder}"/*.c`, only the last part is a pattern,
-  even if `folder` contains a `*`.
+  even if `folder` contains a `*`. If `folder` is empty, this is `/*.c`: test that first, above all with `rm`.
 - `**` counts only if it is written in one piece as a whole part. `& ls $"{folder}"**` finds only names in one
   folder that start with the value. For all levels below it, write `& ls $"{folder}"/**`.
 - Classes such as `[[:alpha:]]` do not exist.
 
 ## Pipelines
 
-`|` connects the output of a command to the input of the next one. All run at the same time.
+`|` connects the output of a command to the input of the next one. Each part between two `|` is called a stage. All
+run at the same time, except that a [function](#functions-as-stages) divides them.
 
 ### Functions as Stages
 
@@ -161,13 +163,14 @@ println words
 - A pipeline that prints can end with a function that gives a `str` or `unit`. If the last function gives something
   else, put the pipeline in parentheses, as for `words`.
 - If a command in front of it fails, the function is not called.
+- The commands in front of a function have ended before it is called, and those behind it start after that.
 
 ## Redirects
 
 | Written | Meaning |
 |---|---|
 | `< file` | reads from the file |
-| `> file`, `>> file` | writes the output into the file, or adds it at its end |
+| `> file`, `>> file` | writes the output into the file, whose old content is lost; or adds it at its end |
 | `2> file`, `2>> file` | the same for the error output |
 | `2>&1` | sends the error output to where the output goes at this point |
 | `&> file`, `&>> file` | both into the file |
@@ -261,7 +264,8 @@ backup.endo:4:1: 'tar' failed with exit code 2
 | any other | the exit code of the program itself |
 
 If a pattern, a program that is missing or the file of a redirect is the reason, no command of the pipeline has
-started.
+started. A function divides the pipeline here too: the commands in front of it have already run when those behind it
+are looked at.
 
 Some programs use the exit code as an answer. `grep` gives 1 if it finds nothing:
 
