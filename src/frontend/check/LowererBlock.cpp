@@ -134,25 +134,38 @@ std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Arm const& arm,
                         rootName(*found.mixed->owner)),
             "write an arm for each of them");
 
-    auto const given = namesBuiltInto(_file, body).value_or(std::set<LocalId> {});
-    auto closed = ClosedNames {};
+    auto const canHold = [&](syntax::Expr const& part) {
+        return canHoldClosable(typeOf(part));
+    };
+    auto const paths =
+        ArmPaths { _file, canHold, [&](syntax::Expr const& function) { return isClosing(function); } };
     std::erase_if(found.cleanup, [&](typedtree::LocalCleanup const& each) {
-        auto const isIt = [&](Closables::Value const& value) {
-            return std::ranges::contains(value.locals, each.local);
-        };
-        auto const isGivenOn = [&](Closables::Value const& value) {
-            return std::ranges::any_of(value.names | std::views::keys,
-                                       [&](LocalId name) { return given.contains(name); });
-        };
-        auto const all = std::ranges::all_of(found.values | std::views::filter(isIt), isGivenOn);
-        for (auto const& value: found.values | std::views::filter(isIt))
-            if (all)
-                _body.givenOn.insert_range(value.names | std::views::keys);
-            else
-                closed.insert_range(value.names);
-        return all;
+        auto values = std::vector<ArmValue> {};
+        auto names = ClosedNames {};
+        for (auto const& value: found.values)
+            if (std::ranges::contains(value.locals, each.local))
+            {
+                values.push_back(armValueOf(found, value));
+                names.insert_range(value.names);
+            }
+        if (std::ranges::none_of(closedResultsOf(_file, body, names, canHold),
+                                 [](ClosedResult const& result) { return result.how != GivenAs::Later; }))
+        {
+            reportClosed(body, names, false, each.close);
+            return false;
+        }
+        auto const canLeave =
+            std::ranges::any_of(values, [&](ArmValue const& value) { return paths.canLeave(body, value); });
+        auto const isHandled =
+            std::ranges::all_of(values, [&](ArmValue const& value) { return paths.isHandled(body, value); });
+        if (canLeave || !isHandled)
+        {
+            reportClosed(body, names, canLeave && isHandled, each.close);
+            return false;
+        }
+        _body.givenOn.insert_range(names | std::views::keys);
+        return true;
     });
-    reportClosed(body, closed);
     if (!found.mixed)
         warnOfArm(arm, found, place);
     // The tree wants the order in which it binds them; there, `as` comes first.
@@ -160,15 +173,58 @@ std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Arm const& arm,
     return std::move(found.cleanup);
 }
 
-void Lowerer::reportClosed(syntax::Expr const& body, ClosedNames const& closed)
+ArmValue Lowerer::armValueOf(Closables const& found, Closables::Value const& value)
 {
-    auto const results = closedResultsOf(_file, body, closed);
+    auto result = ArmValue {};
+    for (auto const name: value.names | std::views::keys)
+    {
+        result.names.insert(name);
+        auto const isIn = [&](auto const& other) {
+            return other.names.contains(name);
+        };
+        auto const canHaveOne = [&](Closables::Open const& other) {
+            return isIn(other) && canHoldClosable(typeOf(other.pattern->id));
+        };
+        if (std::ranges::count_if(found.values, isIn) == 1 && std::ranges::none_of(found.kept, isIn)
+            && std::ranges::none_of(found.unnamed, canHaveOne))
+            result.onlyHolders.insert(name);
+    }
+    return result;
+}
+
+void Lowerer::reportClosed(syntax::Expr const& body,
+                           ClosedNames const& closed,
+                           bool canLeave,
+                           typedtree::Target const& close)
+{
+    auto const canHold = [&](syntax::Expr const& part) {
+        return canHoldClosable(typeOf(part));
+    };
+    auto const results = closedResultsOf(_file, body, closed, canHold);
     if (results.empty() || !_wrongArms.insert(body.id).second)
         return;
-    _diagnostics.error(
-        results.front().range,
-        std::format("'{}' is closed at the end of this arm", results.front().name),
-        "give the whole result on, or bind the value with 'let manual' and close it in the caller");
+    auto const& [range, name, how] = results.front();
+    auto const* const builtin = std::get_if<BuiltinRef>(&close);
+    auto const call = std::format("{} {}", builtin == nullptr ? "close" : builtin->name, name);
+    auto const hint = [&] {
+        switch (how)
+        {
+            case GivenAs::Later:
+                return std::format("read what is needed into a list first, or give '{}' out too", name);
+            case GivenAs::Part: return std::format("give on '{}' itself, which the pattern names", name);
+            case GivenAs::Whole: break;
+        }
+        return canLeave ? std::format(
+                              "take apart with 'match' what can leave with '?', and write '{}' where it is "
+                              "not given out",
+                              call)
+                        : std::format("write '{}' in each path that does not give it out", call);
+    }();
+    _diagnostics.error(range,
+                       std::format("'{}' is closed at the end of this arm{}",
+                                   name,
+                                   how == GivenAs::Later ? ", and this runs later" : ""),
+                       hint);
 }
 
 bool Lowerer::leavesNothing(syntax::Stmt const& last) const

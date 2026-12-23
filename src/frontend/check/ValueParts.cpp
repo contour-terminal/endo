@@ -34,58 +34,48 @@ CaseRef const* caseOf(TypedFile const& file, syntax::Expr const& function)
     return target == file.resolved.targets.end() ? nullptr : std::get_if<CaseRef>(&target->second);
 }
 
-std::optional<std::set<typedtree::LocalId>> namesBuiltInto(TypedFile const& file, syntax::Expr const& expr)
+syntax::Expr const* calleeOf(TypedFile const& file, syntax::Expr const& expr)
 {
-    auto names = std::set<typedtree::LocalId> {};
-    auto left = std::vector { &expr };
-    while (!left.empty())
+    if (auto const* const call = std::get_if<syntax::Call>(&expr.node))
+        return call->callee.get();
+    if (auto const* const pipe = std::get_if<syntax::Binary>(&expr.node);
+        pipe != nullptr && pipe->op == syntax::BinaryOp::Pipe)
+        return pipe->right.get();
+    return file.members.contains(expr.id) ? &expr : nullptr;
+}
+
+syntax::Expr const& functionIn(syntax::Expr const& expr)
+{
+    auto const* source = &expr;
+    while (true)
     {
-        auto const& next = *left.back();
-        left.pop_back();
-        auto const ofCall = [&](syntax::Expr const& function) {
-            if (caseOf(file, function) == nullptr)
-                return false;
-            left.append_range(givenIn(file, next));
-            return true;
-        };
-        auto const ofParts = [&](auto const& /*node*/) {
-            left.append_range(valuesIn(file, next, CallResult::New));
-            return true;
-        };
-        auto const isBuilt = std::visit(
-            Overloaded {
-                [&](syntax::Name const& /*node*/) {
-                    auto const target = file.resolved.targets.find(next.id);
-                    if (target != file.resolved.targets.end())
-                        if (auto const* const local = std::get_if<LocalRef>(&target->second))
-                            names.insert(local->local);
-                    return true;
-                },
-                [](syntax::NumberLit const& /*node*/) { return true; },
-                [](syntax::StringLit const& /*node*/) { return true; },
-                [](syntax::BoolLit const& /*node*/) { return true; },
-                [](syntax::UnitLit const& /*node*/) { return true; },
-                [&](syntax::Field const& node) {
-                    // One part of what a name has; the name itself is not given on.
-                    return std::holds_alternative<syntax::Name>(node.base->node)
-                           && !file.members.contains(next.id);
-                },
-                [&](syntax::Paren const& node) { return ofParts(node); },
-                [&](syntax::Tuple const& node) { return ofParts(node); },
-                [&](syntax::List const& node) { return ofParts(node); },
-                [&](syntax::Record const& node) { return ofParts(node); },
-                [&](syntax::Call const& node) { return ofCall(*node.callee); },
-                [&](syntax::Binary const& node) {
-                    return node.op == syntax::BinaryOp::Pipe && ofCall(*node.right);
-                },
-                [&](syntax::Block const& node) { return node.statements.size() == 1 && ofParts(node); },
-                [](auto const& /*node*/) { return false; },
-            },
-            next.node);
-        if (!isBuilt)
-            return std::nullopt;
+        if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+            source = paren->inner.get();
+        else if (auto const* const call = std::get_if<syntax::Call>(&source->node))
+            source = call->callee.get();
+        else
+            return *source;
     }
-    return names;
+}
+
+LocalRef const* rootLocalOf(TypedFile const& file, syntax::Expr const& expr)
+{
+    auto const* source = &expr;
+    while (true)
+    {
+        if (auto const target = file.resolved.targets.find(source->id); target != file.resolved.targets.end())
+            return std::get_if<LocalRef>(&target->second);
+        if (file.members.contains(source->id))
+            return nullptr;
+        if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+            source = paren->inner.get();
+        else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
+            source = index->base.get();
+        else if (auto const* const field = std::get_if<syntax::Field>(&source->node))
+            source = field->base.get();
+        else
+            return nullptr;
+    }
 }
 
 std::vector<syntax::Expr const*> givenIn(TypedFile const& file, syntax::Expr const& call)

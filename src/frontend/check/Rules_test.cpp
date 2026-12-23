@@ -555,6 +555,26 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "3:44 'file' is closed",
       .right = "let f (g: FileHandle): result<i64, str> =\n    let use file = g\n    let r = (try (if 1 > 2 "
                "then Ok 1 else Error file)? with | Error _ -> 1)\n    Ok r" },
+    // What a block gives out runs only after it closed the file
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    Ok (seq { yield (File.readLine file) })",
+      .message = "3:36 'file' is closed at the end of this block, and this runs later -> read what is needed "
+                 "into a list first, or write 'let manual' and give 'file' out too",
+      .right =
+          "let f (g: FileHandle) =\n    let use file = g\n    Ok [for i in 1..2 -> File.readLine file]" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    fun () -> File.readLine file",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    (fun () -> File.readLine file) ()" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    lazy (File.readLine file)",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    force (lazy (File.readLine file))" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    fun () -> file",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let manual file = g\n    (file, fun () -> File.readLine file)" },
+    { .wrong = "type R = { read: i64; more: unit -> list<FileHandle> }\nlet f (g: FileHandle) =\n    let use "
+               "file = g\n    Some { read = 1; more = fun () -> [file] }",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (path: str) =\n    seq { for i in 1..2 do yield (let use file = (File.open path \"r\") "
+               "?| unreachable in File.readLine file) }" },
     // One mistake, one error
     { .wrong = "let rec f () =\n    seq {\n        let use fd = open1 ()\n        yield 1\n        yield 2\n"
                "        if true then yield 3\n    }\nand open1 (): FileHandle = unreachable",

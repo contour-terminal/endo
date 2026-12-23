@@ -70,6 +70,8 @@ TEST_CASE("Handles: an arm names a value that may be new, and does not close it"
           .expected = "8:12 nothing closes 'h'" },
         { .body = "match logged g p with\n    | Ok _ -> 1\n    | _ -> 0",
           .expected = "8:10 nothing closes this value if it is a new one -> bind it with 'let use'" },
+        { .body = "match (match make p with | Ok h -> h | Error _ -> g) with\n    | k -> look k",
+          .expected = "8:7 nothing closes 'k' if it is a new value" },
         // All that is in the subject belongs to a name.
         { .body = "match o with\n    | Some h -> look h\n    | _ -> 0", .expected = "" },
         { .body = "match Some (o, 1) with\n    | Some (Some h, _) -> look h\n    | _ -> 0", .expected = "" },
@@ -117,6 +119,17 @@ TEST_CASE("Handles: no name takes a new value")
           .expected = "7:10 nothing closes this value unless the function does -> bind it with 'let use'" },
         { .body = "(make p).isOk",
           .expected = "7:5 nothing closes this value -> take it apart with 'match'" },
+        // An arm gave it on.
+        { .body = "(match make p with | Ok h -> Some h | Error _ -> None).isSome",
+          .expected = "7:5 nothing closes this value" },
+        { .body = "look (match make p with | Ok h -> h | Error _ -> unreachable)",
+          .expected = "7:10 nothing closes this value unless the function does" },
+        { .body = "match (match make p with | Ok h -> Some h | Error _ -> None) with\n    | Some _ -> 1\n    "
+                  "| None -> 0",
+          .expected = "8:12 nothing closes this value" },
+        { .body = "match (match make p with | Ok h -> Some h | Error _ -> None) with\n    | r -> if r.isSome "
+                  "then 1 else 0",
+          .expected = "8:7 'r' holds a value that nothing closes" },
         // What is left for the last arm has no handle in it.
         { .body = "match make p with\n    | Ok h -> look h\n    | _ -> 0", .expected = "" },
         { .body = "match make p with\n    | Ok h -> look h\n    | r -> if r.isOk then 1 else 0",

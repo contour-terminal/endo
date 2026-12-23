@@ -32,32 +32,6 @@ namespace
                              [&](auto const& child) { isFound = isFound || anyExpr(child, condition); });
         return isFound;
     }
-
-    /// @return What is called by a call, by a pipe, or behind a dot; null if the expression is none of these.
-    [[nodiscard]] syntax::Expr const* calleeOf(TypedFile const& file, syntax::Expr const& expr)
-    {
-        if (auto const* const call = std::get_if<syntax::Call>(&expr.node))
-            return call->callee.get();
-        if (auto const* const pipe = std::get_if<syntax::Binary>(&expr.node);
-            pipe != nullptr && pipe->op == syntax::BinaryOp::Pipe)
-            return pipe->right.get();
-        return file.members.contains(expr.id) ? &expr : nullptr;
-    }
-
-    /// @return The function that an expression names, without the arguments that it has already.
-    [[nodiscard]] syntax::Expr const& functionIn(syntax::Expr const& expr)
-    {
-        auto const* source = &expr;
-        while (true)
-        {
-            if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
-                source = paren->inner.get();
-            else if (auto const* const call = std::get_if<syntax::Call>(&source->node))
-                source = call->callee.get();
-            else
-                return *source;
-        }
-    }
 } // namespace
 
 bool Lowerer::makesClosable(syntax::Expr const& function)
@@ -123,9 +97,13 @@ bool Lowerer::isClosing(syntax::Expr const& function) const
     return builtin != nullptr && _uses.isClosing(builtin->name);
 }
 
-bool Lowerer::isTakenCareOf(syntax::Expr const& body, ClosedNames const& names) const
+bool Lowerer::isTakenCareOf(syntax::Expr const& body, ClosedNames const& names)
 {
-    if (!closedResultsOf(_file, body, names).empty())
+    auto const canHold = [&](syntax::Expr const& part) {
+        return canHoldClosable(typeOf(part));
+    };
+    if (std::ranges::any_of(closedResultsOf(_file, body, names, canHold),
+                            [](ClosedResult const& result) { return result.how != GivenAs::Later; }))
         return true;
     auto const isNamed = [&](syntax::Expr const* argument) {
         auto const* const target = targetOf(argument->id);

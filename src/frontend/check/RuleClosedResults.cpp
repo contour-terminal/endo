@@ -49,10 +49,23 @@ namespace
         /// @param block What closes the values at its end.
         void check(syntax::Expr const& block, ClosedNames const& closed)
         {
-            for (auto const& [range, name]: closedResultsOf(_file, block, closed))
-                _reports.error(range,
-                               std::format("'{}' is closed at the end of this block", name),
-                               "write 'let manual', and close it in the caller");
+            // The names are those of the values themselves, which have no parts.
+            auto const hasNone = [](syntax::Expr const& /*part*/) {
+                return false;
+            };
+            for (auto const& [range, name, how]: closedResultsOf(_file, block, closed, hasNone))
+            {
+                auto const isLater = how == GivenAs::Later;
+                _reports.error(
+                    range,
+                    std::format("'{}' is closed at the end of this block{}",
+                                name,
+                                isLater ? ", and this runs later" : ""),
+                    isLater ? std::format("read what is needed into a list first, or write 'let manual' "
+                                          "and give '{}' out too",
+                                          name)
+                            : "write 'let manual', and close it in the caller");
+            }
         }
 
         [[nodiscard]] LocalRef const* localOf(syntax::NodeId node) const

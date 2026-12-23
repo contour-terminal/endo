@@ -265,8 +265,6 @@ class Lowerer
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm,
                                                                  syntax::Expr const& subject,
                                                                  ArmPlace place);
-    /// Reports what an arm gives out although it closes it.
-    void reportClosed(syntax::Expr const& body, ClosedNames const& closed);
 
     /// What is known about the values in a pattern that must be closed.
     struct Closables
@@ -307,6 +305,16 @@ class Lowerer
         std::vector<LocalId> around; ///< The names of what is around the current part of the pattern.
     };
 
+    /// @return A value of a pattern, as its arm can use it.
+    [[nodiscard]] ArmValue armValueOf(Closables const& found, Closables::Value const& value);
+    /// Reports what an arm gives out although it closes it.
+    /// @param closed What the arm closes.
+    /// @param canLeave Whether a path that gives the value on can be left early.
+    /// @param close The function that closes it.
+    void reportClosed(syntax::Expr const& body,
+                      ClosedNames const& closed,
+                      bool canLeave,
+                      typedtree::Target const& close);
     /// Adds the values in a pattern that must be closed.
     void addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found);
 
@@ -428,7 +436,7 @@ class Lowerer
     /// @return Whether a function closes what it is given.
     [[nodiscard]] bool isClosing(syntax::Expr const& function) const;
     /// @return Whether an arm closes a value itself, or gives it out.
-    [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& names) const;
+    [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& names);
     /// @return The words for what to do with a value that nothing closes.
     [[nodiscard]] std::string hintFor(syntax::Expr const& value);
     [[nodiscard]] bool isClosable(TypeId type) const;

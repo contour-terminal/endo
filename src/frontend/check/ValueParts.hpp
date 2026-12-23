@@ -2,8 +2,6 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
-#include <set>
 #include <vector>
 
 #include <frontend/check/Inference.hpp>
@@ -40,11 +38,14 @@ enum class CallResult : uint8_t
                                                         syntax::Expr const& expr,
                                                         CallResult result);
 
-/// @return The locals of the source that a value is built from, if the expression does nothing but build it:
-/// from
-///         names, their fields, literals and cases. Nothing if it does more, such as a call or a choice; it
-///         could then end without giving them.
-[[nodiscard]] std::optional<std::set<typedtree::LocalId>> namesBuiltInto(TypedFile const& file,
-                                                                         syntax::Expr const& expr);
+/// @return What is called by a call, by a pipe, or behind a dot; null if the expression is none of these.
+[[nodiscard]] syntax::Expr const* calleeOf(TypedFile const& file, syntax::Expr const& expr);
+
+/// @return The function that an expression names, without the arguments that it has already.
+[[nodiscard]] syntax::Expr const& functionIn(syntax::Expr const& expr);
+
+/// @param expr A name, or fields and elements of one.
+/// @return The local that the name is; null if the expression is anything else.
+[[nodiscard]] LocalRef const* rootLocalOf(TypedFile const& file, syntax::Expr const& expr);
 
 } // namespace endo::frontend

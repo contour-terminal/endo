@@ -440,46 +440,133 @@ TEST_CASE("Lowering: an arm that gives its handle on does not close it")
     }
 }
 
+TEST_CASE("Lowering: an arm gives a handle on in every path, or closes it itself")
+{
+    constexpr auto Functions = std::string_view { "type H = { h: FileHandle; n: i64 }\n"
+                                                  "let make (n: str): result<FileHandle, str> = unreachable\n"
+                                                  "let record (): H = unreachable\n"
+                                                  "let nameOf (h: FileHandle): str = unreachable\n" };
+    auto const bodies = std::to_array<std::string_view>({
+        "match make \"a\" with\n    | Ok f ->\n        println 1\n        Ok f\n    | Error e -> Error e",
+        "match make \"a\" with | Ok f -> Some (f, n + 1) | Error _ -> None",
+        "match make \"a\" with | Ok f -> Some (f, nameOf f) | Error _ -> None",
+        "match make \"a\" with | Ok f -> Some (f, $\"file {n}\") | Error _ -> None",
+        "match make \"a\" with | Ok f -> f :: [] | Error _ -> []",
+        "match make \"a\" with | Ok f -> (if n > 1 then Some (f, 1) else Some (f, 2)) | Error _ -> None",
+        "match make \"a\" with | Ok f -> (match n with | 1 -> Ok f | 2 -> unreachable | _ -> f |> Ok) | r -> "
+        "r",
+        "match make \"a\" with | Ok f -> (let m = n + 1 in Some (f, m)) | Error _ -> None",
+        "match make \"a\" with\n    | (Ok (f as g)) as r ->\n        println 1\n        (r, 1)\n    | r -> "
+        "(r, 1)",
+        // A part of what `as` names.
+        "match (make \"a\", 1) with | (Ok f, _) as r -> r.0 | (r, _) -> r",
+        "match record () with | { h = f; n = _ } as r -> r.h",
+        // The program closes it where it does not give it on.
+        "match make \"a\" with\n    | Ok f ->\n        if n > 1 then\n            Some f\n        else\n"
+        "            File.close f\n            None\n    | Error _ -> None",
+        // What the hint for '?' says.
+        "match make \"a\" with\n    | Ok f ->\n        match File.readLine f with\n        | Ok line -> Ok "
+        "(f, line)\n"
+        "        | Error e ->\n            File.close f\n            Error e\n    | Error e -> Error e",
+        "match make \"a\" with\n    | Ok f ->\n        if n > 1 then\n            File.close f\n            "
+        "exit 1\n"
+        "        Ok f\n    | r -> r",
+        // What it gives on can be used later too.
+        "match make \"a\" with | Ok f -> Some (f, fun () -> nameOf f) | Error _ -> None",
+    });
+    for (auto const body: bodies)
+    {
+        CAPTURE(body);
+        auto const text = treeOf(std::format("{}let f (n: i64) =\n    {}", Functions, body));
+        CAPTURE(text);
+        CHECK(text.starts_with("(tree"));
+        CHECK_FALSE(text.contains("(cleanup ("));
+    }
+}
+
 TEST_CASE("Lowering: an arm cannot give out what it closes")
 {
     constexpr auto Functions = std::string_view { "let make (n: str): result<FileHandle, str> = unreachable\n"
-                                                  "let use2 (h: FileHandle): i64 = unreachable\n" };
+                                                  "let use2 (h: FileHandle): i64 = unreachable\n"
+                                                  "let show (h: FileHandle) (n: i64) = n\n" };
+    constexpr auto OtherPath =
+        std::string_view { "write 'File.close f' in each path that does not give it out" };
+    constexpr auto Leaves = std::string_view {
+        "take apart with 'match' what can leave with '?', and write 'File.close f' where it is not given out"
+    };
+    constexpr auto Part = std::string_view { "give on 'f' itself, which the pattern names" };
+    constexpr auto Later = std::string_view { "read what is needed into a list first, or give 'f' out too" };
 
     struct Row
     {
         std::string_view body;
-        std::string_view message; ///< Empty if it is right.
+        std::string_view place; ///< Empty if it is right.
+        std::string_view hint;
+        std::string_view what = "is closed at the end of this arm";
     };
 
+    constexpr auto Runs = std::string_view { "is closed at the end of this arm, and this runs later" };
     auto const rows = std::to_array<Row>({
-        { .body = "match make \"a\" with\n    | Ok f ->\n        println 1\n        Ok f\n    | Error e -> "
-                  "Error e",
-          .message = "7:12 'f' is closed at the end of this arm -> " },
         { .body =
               "match make \"a\" with\n    | Ok f -> if 1 > 2 then Some f else None\n    | Error e -> None",
-          .message = "5:34 'f' is closed at the end of this arm -> " },
-        { .body = "match make \"a\" with\n    | (Ok (f as g)) as r ->\n        println 1\n        (r, 1)\n   "
-                  " | r -> (r, 1)",
-          .message = "7:10 'f' is closed at the end of this arm -> " },
+          .place = "6:34",
+          .hint = OtherPath },
+        { .body = "match make \"a\" with\n    | Ok f ->\n        let n = (Some 1)?\n        Some (f, n)\n    "
+                  "| Error e -> None",
+          .place = "8:15",
+          .hint = Leaves },
+        { .body = "match make \"a\" with\n    | Ok f ->\n        if 1 > 2 then exit 1\n        Some f\n    | "
+                  "Error e -> None",
+          .place = "8:14",
+          .hint = Leaves },
+        // It gives only one of both on.
+        { .body = "match (make \"a\", make \"b\") with\n    | (Ok f, Ok g) as r -> Some r.0\n    | _ -> None",
+          .place = "6:33",
+          .hint = Part },
+        { .body = "match [use2; use2] with\n    | [f; g] as l -> Some l[0]\n    | _ -> None",
+          .place = "",
+          .hint = "" },
+        // What runs later.
+        { .body = "match make \"a\" with\n    | Ok f -> Some (fun () -> use2 f)\n    | Error e -> None",
+          .place = "6:36",
+          .hint = Later,
+          .what = Runs },
+        { .body = "match make \"a\" with\n    | Ok f -> Some (seq { yield (use2 f) })\n    | Error e -> None",
+          .place = "6:39",
+          .hint = Later,
+          .what = Runs },
+        { .body = "match make \"a\" with\n    | Ok f -> Some (lazy (use2 f))\n    | Error e -> None",
+          .place = "6:32",
+          .hint = Later,
+          .what = Runs },
+        { .body = "match make \"a\" with\n    | Ok f -> Some (show f)\n    | Error e -> None",
+          .place = "6:26",
+          .hint = Later,
+          .what = Runs },
         { .body = "match make \"a\" with\n    | Ok f -> Some (use2 f)\n    | Error e -> None",
-          .message = "" },
+          .place = "",
+          .hint = "" },
         { .body =
               "match make \"a\" with\n    | Ok f ->\n        println 1\n        use2 f\n    | Error e -> 0",
-          .message = "" },
+          .place = "",
+          .hint = "" },
+        { .body = "match make \"a\" with\n    | Ok f -> map (fun n -> show f n) [1]\n    | Error e -> []",
+          .place = "",
+          .hint = "" },
     });
-    for (auto const& [body, message]: rows)
+    for (auto const& [body, place, hint, what]: rows)
     {
         CAPTURE(body);
         auto const text = treeOf(std::format("{}let f () =\n    {}", Functions, body));
         CAPTURE(text);
-        if (message.empty())
-            CHECK(text.contains("(cleanup ("));
+        if (place.empty())
+            CHECK(text.starts_with("(tree"));
         else
-            CHECK(text.starts_with(message));
+            CHECK(text == std::format("{} 'f' {} -> {}\n", place, what, hint));
     }
     // The copies of a generic function report it once.
     auto const text = treeOf(std::format("{}let f () =\n    let g x =\n        match make \"a\" with\n"
-                                         "        | Ok f ->\n            println 1\n            Some (f, x)\n"
+                                         "        | Ok f -> if 1 > 2 then Some (f, x) else None\n"
                                          "        | _ -> None\n    ((g 1).isSome, (g \"a\").isSome)",
                                          Functions));
     CAPTURE(text);

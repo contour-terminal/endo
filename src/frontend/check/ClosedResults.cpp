@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -11,11 +12,20 @@ namespace endo::frontend
 
 namespace
 {
+    template <typename... Visitors>
+    struct Overloaded: Visitors...
+    {
+        using Visitors::operator()...;
+    };
+
     /// The work behind closedResultsOf().
     class Finder
     {
       public:
-        Finder(TypedFile const& file, ClosedNames const& closed): _file { file }, _closed { closed } {}
+        Finder(TypedFile const& file, ClosedNames const& closed, ExprTest const& canHold):
+            _file { file }, _closed { closed }, _canHold { canHold }
+        {
+        }
 
         [[nodiscard]] std::vector<ClosedResult> find(syntax::Expr const& expr) &&
         {
@@ -34,18 +44,61 @@ namespace
             {
                 auto const& next = *left.back();
                 left.pop_back();
-                if (auto const* const local = localOf(next.id))
-                    if (auto const name = _closed.find(local->local); name != _closed.end())
-                        _found.push_back({ .range = next.range, .name = name->second });
-                // Which part is read from a value is not looked at.
+                if (std::holds_alternative<syntax::Name>(next.node))
+                    add(next, GivenAs::Whole);
+                if (runsLater(next))
+                {
+                    checkUses(next);
+                    continue;
+                }
                 if (std::holds_alternative<syntax::Field>(next.node)
                     || std::holds_alternative<syntax::Index>(next.node))
+                {
+                    // Only of what the arm names it is sure that the type is known.
+                    auto const* const local = rootLocalOf(_file, next);
+                    if (local != nullptr && _closed.contains(local->local) && _canHold(next))
+                        add(next, GivenAs::Part);
                     continue;
+                }
                 if (auto const* const list = std::get_if<syntax::Comprehension>(&next.node))
                     left.push_back(list->body.get());
                 else
                     left.append_range(valuesIn(_file, next, CallResult::New));
             }
+        }
+
+        /// @param use Names a closed value, if it is one.
+        void add(syntax::Expr const& use, GivenAs how)
+        {
+            auto const* const local = rootLocalOf(_file, use);
+            if (local == nullptr)
+                return;
+            if (auto const name = _closed.find(local->local); name != _closed.end())
+                _found.push_back({ .range = use.range, .name = name->second, .how = how });
+        }
+
+        /// @return Whether an expression gives code that runs only when what gets it asks for that.
+        [[nodiscard]] bool runsLater(syntax::Expr const& expr) const
+        {
+            if (std::holds_alternative<syntax::Lambda>(expr.node)
+                || std::holds_alternative<syntax::PlaceholderLambda>(expr.node)
+                || std::holds_alternative<syntax::Lazy>(expr.node)
+                || std::holds_alternative<syntax::Seq>(expr.node))
+                return true;
+            // A function that has some of its arguments.
+            auto const type = _file.typeOf.find(expr.id);
+            return calleeOf(_file, expr) != nullptr && type != _file.typeOf.end()
+                   && std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]);
+        }
+
+        /// Finds each closed value that some code uses which runs later.
+        template <typename Part>
+        void checkUses(Part const& part)
+        {
+            if constexpr (std::is_same_v<Part, syntax::Expr>)
+                if (std::holds_alternative<syntax::Name>(part.node))
+                    add(part, GivenAs::Later);
+            syntax::forEachChild(part, [&](auto const& child) { checkUses(child); });
         }
 
         /// Finds each closed value that a `?` passes on to what is around the block.
@@ -113,23 +166,161 @@ namespace
                                                                          : caseOf(_file, *pipe->right);
         }
 
-        [[nodiscard]] LocalRef const* localOf(syntax::NodeId node) const
-        {
-            auto const target = _file.resolved.targets.find(node);
-            return target == _file.resolved.targets.end() ? nullptr : std::get_if<LocalRef>(&target->second);
-        }
-
         TypedFile const& _file;
         ClosedNames const& _closed;
+        ExprTest const& _canHold;
         std::vector<ClosedResult> _found;
     };
 } // namespace
 
 std::vector<ClosedResult> closedResultsOf(TypedFile const& file,
                                           syntax::Expr const& expr,
-                                          ClosedNames const& closed)
+                                          ClosedNames const& closed,
+                                          ExprTest const& canHold)
 {
-    return closed.empty() ? std::vector<ClosedResult> {} : Finder { file, closed }.find(expr);
+    return closed.empty() ? std::vector<ClosedResult> {} : Finder { file, closed, canHold }.find(expr);
+}
+
+bool ArmPaths::closes(syntax::Expr const& expr, ArmValue const& value) const
+{
+    if (auto const* const paren = std::get_if<syntax::Paren>(&expr.node))
+        return closes(*paren->inner, value);
+    auto const* const callee = calleeOf(_file, expr);
+    return callee != nullptr && _isClosing(*callee)
+           && std::ranges::any_of(givenIn(_file, expr),
+                                  [&](syntax::Expr const* argument) { return isHandled(*argument, value); });
+}
+
+bool ArmPaths::closes(syntax::Stmt const& statement, ArmValue const& value) const
+{
+    auto const* const expr = std::get_if<syntax::ExprStmt>(&statement.node);
+    return expr != nullptr && closes(*expr->expr, value);
+}
+
+bool ArmPaths::isExitCall(syntax::Expr const& expr) const
+{
+    auto const* const callee = calleeOf(_file, expr);
+    if (callee == nullptr)
+        return false;
+    auto const& function = functionIn(*callee);
+    if (auto const member = _file.members.find(function.id); member != _file.members.end())
+        return isExit(member->second.function);
+    auto const target = _file.resolved.targets.find(function.id);
+    return target != _file.resolved.targets.end() && isExit(target->second);
+}
+
+bool ArmPaths::isHandled(syntax::Expr const& expr, ArmValue const& value) const
+{
+    auto const isPart = [&](syntax::Expr const* part) {
+        return isHandled(*part, value);
+    };
+    auto const isInOne = [&](auto const& /*node*/) {
+        return std::ranges::any_of(valuesIn(_file, expr, CallResult::New), isPart);
+    };
+    auto const isInAll = [&](auto const& /*node*/) {
+        return std::ranges::all_of(valuesIn(_file, expr, CallResult::New), isPart);
+    };
+    auto const ofCall = [&](syntax::Expr const& function) {
+        // `exit` does not get to the end.
+        return closes(expr, value) || isExitCall(expr)
+               || (caseOf(_file, function) != nullptr && std::ranges::any_of(givenIn(_file, expr), isPart));
+    };
+    auto const ofPart = [&](auto const& /*node*/) {
+        auto const* const local = rootLocalOf(_file, expr);
+        return local != nullptr && value.onlyHolders.contains(local->local) && _canHold(expr);
+    };
+    return std::visit(
+        Overloaded {
+            [&](syntax::Name const& /*node*/) {
+                auto const* const local = rootLocalOf(_file, expr);
+                return local != nullptr && value.names.contains(local->local);
+            },
+            [&](syntax::Field const& node) { return ofPart(node); },
+            [&](syntax::Index const& node) { return ofPart(node); },
+            [&](syntax::Paren const& node) { return isInOne(node); },
+            [&](syntax::Tuple const& node) { return isInOne(node); },
+            [&](syntax::List const& node) { return isInOne(node); },
+            [&](syntax::Record const& node) { return isInOne(node); },
+            [&](syntax::Update const& node) {
+                return std::ranges::any_of(node.fields, [&](syntax::FieldInit const& field) {
+                    return isHandled(*field.value, value);
+                });
+            },
+            [&](syntax::Call const& node) { return ofCall(*node.callee); },
+            [&](syntax::Binary const& node) {
+                if (node.op == syntax::BinaryOp::Pipe)
+                    return ofCall(*node.right);
+                return (node.op == syntax::BinaryOp::Cons || node.op == syntax::BinaryOp::Append)
+                       && isInOne(node);
+            },
+            [&](syntax::If const& node) { return node.otherwise != nullptr && isInAll(node); },
+            [&](syntax::Match const& node) { return isInAll(node); },
+            [&](syntax::LetIn const& node) { return isInOne(node); },
+            [&](syntax::Block const& node) {
+                return isInOne(node)
+                       || std::ranges::any_of(node.statements, [&](syntax::StmtPtr const& statement) {
+                              return closes(*statement, value);
+                          });
+            },
+            [](syntax::Unreachable const& /*node*/) { return true; },
+            [](auto const& /*node*/) { return false; },
+        },
+        expr.node);
+}
+
+template <typename Part>
+bool ArmPaths::canPartLeave(Part const& part, ArmValue const& value) const
+{
+    if constexpr (std::is_same_v<Part, syntax::Expr>)
+        if (isExitCall(part))
+            return true;
+    return std::visit(
+        [&](auto const& node) {
+            using Node = std::remove_cvref_t<decltype(node)>;
+            auto result = false;
+            auto const visit = [&](auto const& child) {
+                result = result || canPartLeave(child, value);
+            };
+            if constexpr (std::is_same_v<Node, syntax::Break> || std::is_same_v<Node, syntax::Continue>
+                          || std::is_same_v<Node, syntax::CommandExpr>)
+            {
+                return true;
+            }
+            else if constexpr (std::is_same_v<Node, syntax::Lambda>
+                               || std::is_same_v<Node, syntax::PlaceholderLambda>
+                               || std::is_same_v<Node, syntax::Lazy> || std::is_same_v<Node, syntax::Seq>)
+            {
+                return false;
+            }
+            else if constexpr (std::is_same_v<Node, syntax::Block>)
+            {
+                for (auto const& statement: node.statements)
+                {
+                    if (closes(*statement, value))
+                        break; // Nothing is open behind it.
+                    visit(*statement);
+                }
+            }
+            else if constexpr (std::is_same_v<Node, syntax::Let>)
+            {
+                for (auto const& binding: node.bindings)
+                    if (binding.parameters.empty())
+                        syntax::forEachChild(binding, visit);
+            }
+            else
+            {
+                syntax::forEachChild(node, visit);
+            }
+            if constexpr (std::is_same_v<Node, syntax::Unary>)
+                result = result || node.op == syntax::UnaryOp::Propagate;
+            return result;
+        },
+        part.node);
+}
+
+bool ArmPaths::canLeave(syntax::Expr const& body, ArmValue const& value) const
+{
+    return canPartLeave(body, value);
 }
 
 } // namespace endo::frontend
