@@ -121,14 +121,14 @@ void TypeErrors::mismatch(
     {
         case UnifyError::Kind::Mismatch:
             report(range,
-                   std::format("expected {}, got {}", write(expected), write(actual)),
+                   write.format("expected {}, got {}", expected, actual),
                    hintFor(expr, expected, actual));
             return;
         case UnifyError::Kind::Infinite:
             report(range,
-                   std::format("the type of this would contain itself: {} is needed, and it is {}",
-                               write(expected),
-                               write(actual)));
+                   write.format("the type of this would contain itself: {} is needed, and it is {}",
+                                expected,
+                                actual));
             return;
         case UnifyError::Kind::NoNumber:
             report(range,
@@ -176,7 +176,7 @@ std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermI
 void TypeErrors::differentSides(syntax::Expr const& expr, TermId left, TermId right)
 {
     auto write = TermWriter { _unifier };
-    auto message = std::format("the two sides have different types: {} and {}", write(left), write(right));
+    auto message = write.format("the two sides have different types: {} and {}", left, right);
     auto hint = std::string {};
     auto const* const binary = std::get_if<syntax::Binary>(&expr.node);
     if (binary != nullptr && _unifier.isNumber(left) && _unifier.isNumber(right))
