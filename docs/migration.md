@@ -208,8 +208,13 @@ available for now.
 ### Directory configurations
 
 The rules for `.local-env.endo` are those for `init.endo`. If the file changes, its approval ends.
-Endo then asks for `dirconfig allow` again, as today. If a statement fails while the file runs, nothing that
-it defined stays.
+Endo then asks for `dirconfig allow` again, as today. The approval also covers every module that the file
+imports: if one of them changes, you are asked again. Modules from your own module folders and from the library
+do not count for that.
+
+`source` cannot be used in a directory configuration. Use `import`.
+
+If a statement fails while the file runs, nothing that it defined stays.
 
 ## Scripts and other files
 
@@ -601,6 +606,8 @@ Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `
 
 - **A line that could mean two things is an error** that shows both spellings. An example is `2/x`, which could
   be a division or a path.
+
+`endo -l` and `endo -i` are accepted, as programs start a login shell or an interactive shell with them.
 
 Endo does not have these forms of other shells, and says what to write:
 
