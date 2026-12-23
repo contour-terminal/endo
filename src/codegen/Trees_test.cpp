@@ -65,6 +65,7 @@
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 #include <runtime/TestLibrary.hpp>
 #include <typedtree/TestTree.hpp>
 #include <typedtree/Text.hpp>
@@ -445,6 +446,38 @@ constexpr auto CompiledOnly = std::array { Setup {
     .collectGarbage = runtime::GarbageCollection::WhenNeeded,
 } };
 
+/// Keeps the properties that programs set, and prints them.
+class TestProperties final: public runtime::ShellProperties
+{
+  public:
+    explicit TestProperties(TestHost& host) noexcept: _host { host } {}
+
+    [[nodiscard]] bool set(std::string_view name, runtime::PropertyValue const& value) noexcept override
+    {
+        auto const text =
+            std::visit(core::Overloaded {
+                           [](bool flag) { return std::format("bool {}", flag); },
+                           [](int64_t number) { return std::format("i64 {}", number); },
+                           [](runtime::PropertyCase const& it) { return std::format("case {}", it.number); },
+                           [](std::string const& it) { return std::format("str {}", it); },
+                       },
+                       value);
+        _host.output += std::format("{} is {}\n", name, text);
+        _values.insert_or_assign(std::string { name }, value);
+        return true;
+    }
+
+    [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override
+    {
+        auto const found = _values.find(name);
+        return found != _values.end() ? std::optional { found->second } : std::nullopt;
+    }
+
+  private:
+    TestHost& _host;
+    std::map<std::string, runtime::PropertyValue, std::less<>> _values;
+};
+
 /// A session with a host of its own.
 struct Machine
 {
@@ -456,6 +489,7 @@ struct Machine
                 .collectGarbage = setup.collectGarbage,
                 .library = &system.library,
                 .commands = surroundings.services(),
+                .properties = &properties,
             },
             host);
         INFO((created ? std::string {} : created.error()));
@@ -502,6 +536,7 @@ struct Machine
     Surroundings surroundings;
     runtime::testing::TestLibrary system;
     TestHost host;
+    TestProperties properties { host };
     bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
 };
@@ -803,6 +838,7 @@ struct Expectations
     std::optional<std::string> abandoned; ///< `expect-abandoned`: the reason, a trap.
     std::optional<std::string> failed;    ///< `expect-failed`: exit code and message of a prompt command.
     std::vector<uint32_t> definitions;    ///< `expect-definitions`: what counts after a prompt command.
+    int lastExitCode = 0;                 ///< `last-exit-code`: what `$?` is.
     std::string
         closeBefore; ///< `close-before`: the prompt command whose resources are closed first; or empty.
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
@@ -836,6 +872,9 @@ constexpr auto Directives = std::to_array<Directive>({
     { .name = "expect-definitions",
       .apply = [](Expectations& all,
                   std::string const& text) { all.definitions = wordsOf<uint32_t>(text); } },
+    { .name = "last-exit-code",
+      .apply = [](Expectations& all,
+                  std::string const& text) { all.lastExitCode = wordsOf<int>(text).at(0); } },
     { .name = "close-before",
       .apply = [](Expectations& all, std::string const& text) { all.closeBefore = text; } },
     { .name = "expect-abandoned",
@@ -963,6 +1002,7 @@ void runTreeFiles(fs::path const& path)
             auto const& expected = expectations[position];
             INFO(setup.name << ": " << module.file);
             machine.reset(expected.interrupts);
+            machine.session->setLastExitCode(expected.lastExitCode);
             if (!expected.closeBefore.empty())
                 CHECK(machine.session->close(expected.closeBefore) == runtime::Ending { Completed {} });
             auto const ending = machine.runWithCommands(module);
@@ -975,8 +1015,11 @@ void runTreeFiles(fs::path const& path)
 
             auto failure = std::optional<std::string> {};
             if (auto const* const failed = std::get_if<Failure>(&*ending))
-                failure =
-                    std::format("{} {} {}", failed->file, toString(failed->kind), textOf(failed->range));
+                failure = std::format("{} {} {}",
+                                      // A command typed at the prompt has no file.
+                                      failed->file.empty() ? failed->session : failed->file,
+                                      toString(failed->kind),
+                                      textOf(failed->range));
             if (auto const* const failed = std::get_if<runtime::RuntimeFailure>(&*ending))
                 failure = failed->message;
             CHECK(failure == expected.failure);
@@ -988,7 +1031,7 @@ void runTreeFiles(fs::path const& path)
             if (auto const* const left = std::get_if<runtime::Failed>(&*ending))
                 failed = std::format("{} {}", left->code, left->message);
             CHECK(failed == expected.failed);
-            CHECK((machine.session->definitions()
+            CHECK((machine.session->definitions().value_or(std::span<BindingId const> {})
                    | std::views::transform([](BindingId id) { return std::to_underlying(id); })
                    | std::ranges::to<std::vector>())
                   == expected.definitions);

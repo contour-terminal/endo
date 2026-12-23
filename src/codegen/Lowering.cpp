@@ -34,7 +34,7 @@ namespace
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups =
-        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins };
+        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins, promptBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 

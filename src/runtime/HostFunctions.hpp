@@ -19,6 +19,7 @@
 #include <isoline/binary/Types.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
+#include <runtime/ShellProperties.hpp>
 
 namespace endo::runtime
 {
@@ -59,6 +60,8 @@ struct HostServices
     RuntimeCalls const& calls;      ///< The functions to call back.
     KeptFunctions& completers;      ///< The functions that complete arguments, by command.
     std::vector<uint32_t>& defined; ///< The top-level values that got their value in this run, by number.
+    int const& lastExitCode;        ///< `$?`.
+    ShellProperties* properties;    ///< The properties of the shell; null if the session has none.
     natives::Library* library;      ///< The system; null if the session has none.
     /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
     /// none.
@@ -82,7 +85,7 @@ struct HostFunction
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
 /// - `report_failure (module i32, mark i32)` prints a check that failed during cleanup to Stream::Error.
 /// - `defined (binding i32)` notes that a top-level value of a session got its value.
-/// - floatFunctions(), bigintFunctions() and commandFunctions().
+/// - floatFunctions(), bigintFunctions(), commandFunctions() and promptFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();
 
@@ -95,6 +98,20 @@ struct HostFunction
 [[nodiscard]] std::unexpected<isoline::api::Abrupt> hostFailure(HostServices const& services,
                                                                 std::string_view name,
                                                                 std::string_view complaint);
+
+/// What makeGuarded() makes a host function of. It may throw.
+using GuardedFunction = std::expected<void, isoline::api::Abrupt> (*)(HostServices const&,
+                                                                      std::span<isoline::api::Value const>,
+                                                                      std::span<isoline::api::Value>);
+
+/// Makes a host function of @p run. If that throws, the program ends, and not endo.
+/// @param name The name of the host function, which lives as long as the process.
+/// @param run Gets the services, the arguments and where the results go.
+/// @param services The session's services.
+/// @return The host function.
+[[nodiscard]] std::shared_ptr<isoline::api::IHostFunction> makeGuarded(std::string_view name,
+                                                                       GuardedFunction run,
+                                                                       HostServices services);
 
 /// Ends the program as out of memory.
 /// @return What the host function is to return as its error.

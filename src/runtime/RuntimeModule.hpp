@@ -63,6 +63,15 @@ enum class InterruptAnswer : uint8_t
                           ///< stopped already. Only during Cleanup.
 };
 
+/// What the number of a property of the shell stands for: a parameter of the host functions
+/// `prompt_set_number` and `prompt_get_number`.
+enum class PropertyNumber : uint8_t
+{
+    Bool = 0,    ///< A `bool`: 0 or 1.
+    Integer = 1, ///< An `i64`.
+    Case = 2,    ///< The number of a case of a union, in the order of declaration.
+};
+
 /// The built-in functions of commands: the first parameter of the host function `host.command_text`.
 enum class CommandFunction : uint8_t
 {

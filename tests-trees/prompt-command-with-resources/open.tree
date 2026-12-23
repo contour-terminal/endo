@@ -1,6 +1,6 @@
 ; `first` and `second` outlive the command and stay open, `brief` is closed at its end. `never` does not get its value.
 ; expect: close brief
-; expect-failure:  divisionByZero @18:1-18:9
+; expect-failure: session:open divisionByZero @18:1-18:9
 ; expect-definitions: 0 1 2
 (tree 4 "" session "session:open"
   (types

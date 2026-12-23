@@ -1,6 +1,5 @@
-; A check fails after the first definition. `getA` counts, since `a` has its value; `getB` does not. The message has no
-; file, as the command was typed.
-; expect-failure:  divisionByZero @6:1-6:9
+; A check fails after the first definition. `getA` counts, since `a` has its value; `getB` does not.
+; expect-failure: session:check divisionByZero @6:1-6:9
 ; expect-definitions: 0 1
 (tree 4 "" session "session:check"
   (types

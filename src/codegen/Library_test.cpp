@@ -525,7 +525,8 @@ TEST_CASE("Library.is_the_catalogue")
         others.insert(row.name);
     }
     for (auto const& builtin: builtins())
-        CHECK(others.contains(builtin.name));
+        // Those of the prompt are for the checker only.
+        CHECK((others.contains(builtin.name) || isPromptBuiltin(builtin.name)));
     CHECK(described.size() + 1
           == static_cast<std::size_t>(std::ranges::count(builtins(), BuiltinHome::Host, &Builtin::home)));
 }

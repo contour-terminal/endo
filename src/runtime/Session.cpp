@@ -113,6 +113,7 @@ namespace
         RuntimeCalls calls;            ///< See HostServices.
         KeptFunctions completers;      ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
+        int lastExitCode = 0;          ///< See HostServices.
         /// See HostServices. Files stay open from one command of a prompt to the next, but not longer than
         /// the session.
         std::unique_ptr<natives::Library, CloseFiles> library;
@@ -125,6 +126,7 @@ namespace
     struct ModuleRecord
     {
         std::string file;
+        std::string session; ///< Its name if it is a prompt command; else empty.
         std::vector<typedtree::Mark> marks;
         std::vector<codegen::CommandDescription> commands;
     };
@@ -256,9 +258,9 @@ struct Session::State
     std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
     std::optional<api::Function> takeLastWords;    ///< Its `take_last_words`; the same.
 
-    std::map<std::string, api::Instance, std::less<>> named; ///< What modules can import from, by name.
-    std::vector<ModuleRecord> records;                       ///< By module number.
-    std::vector<typedtree::BindingId> definitions;           ///< See Session::definitions().
+    std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
+    std::vector<ModuleRecord> records;                            ///< By module number.
+    std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
     std::map<std::string, api::Function, std::less<>> open; ///< What closes what outlives a session, by name.
     bool isRunning = false;                                 ///< Whether a program is running.
 
@@ -389,6 +391,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .calls = state->hostSide->calls,
         .completers = state->hostSide->completers,
         .defined = state->hostSide->defined,
+        .lastExitCode = state->hostSide->lastExitCode,
+        .properties = options.properties,
         .library = options.library,
         .findCommand = state->hostSide->findCommand,
         .commands = state->hostSide->commands,
@@ -523,7 +527,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     if (isRunning)
         return std::unexpected { std::string { "another program is still running" } };
     auto const running = Setting { isRunning };
-    definitions.clear();
+    definitions.reset();
 
     if (named.contains(module.name)
         || std::ranges::contains(std::array { RuntimeName, HostName, ModuleName },
@@ -555,6 +559,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     module.marks.shrink_to_fit();
     module.commands.shrink_to_fit();
     records.push_back({ .file = std::move(module.file),
+                        .session = module.session ? module.name : std::string {},
                         .marks = std::move(module.marks),
                         .commands = std::move(module.commands) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
@@ -674,6 +679,7 @@ std::expected<Ending, std::string> Session::State::endingOf(
                     static_cast<uint32_t>(first)) };
             return Failure {
                 .file = records[static_cast<uint32_t>(first)].file,
+                .session = records[static_cast<uint32_t>(first)].session,
                 .kind = mark->kind,
                 .range = mark->range,
             };
@@ -770,9 +776,15 @@ std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
     });
 }
 
-std::span<typedtree::BindingId const> Session::definitions() const noexcept
+std::optional<std::span<typedtree::BindingId const>> Session::definitions() const noexcept
 {
-    return _state->definitions;
+    return _state->definitions.transform(
+        [](auto const& numbers) { return std::span<typedtree::BindingId const> { numbers }; });
+}
+
+void Session::setLastExitCode(int code) noexcept
+{
+    _state->hostSide->lastExitCode = code;
 }
 
 bool Session::isLoaded(std::string_view name) const

@@ -30,6 +30,7 @@ if(ENDO_USE_ISOLINE)
         LoweringLoops.cpp
         LoweringNumbers.cpp
         LoweringPatterns.cpp
+        LoweringPrompt.cpp
         LoweringSequences.cpp
         LoweringStrings.cpp
         ModuleBuilder.cpp

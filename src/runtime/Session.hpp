@@ -33,7 +33,10 @@ struct Completed
 /// A check failed.
 struct Failure
 {
-    std::string file;             ///< The file it is in.
+    std::string file; ///< The file it is in; empty for a command typed at the prompt.
+    /// The prompt command it is in, which can be an earlier one than that which ran; empty for a file that is
+    /// none.
+    std::string session;
     typedtree::MarkKind kind;     ///< What was checked.
     typedtree::SourceRange range; ///< The place.
     bool operator==(Failure const&) const = default;
@@ -128,6 +131,8 @@ struct SessionOptions
     ///
     /// Whoever runs programs with commands has to call commands::ignoreClosedPipes() before.
     std::optional<commands::Services> commands = std::nullopt;
+    /// The properties of the shell; must outlive the session. Without it, programs that use one are faulty.
+    ShellProperties* properties = nullptr;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -175,9 +180,15 @@ class Session
 
     /// Says which definitions of a prompt command count once it has ended: the exported values that got their
     /// value, and the exported functions that can use only such values.
-    /// @return Their numbers in the tree given to run() last, in ascending order; empty if that was something
-    ///         else, or could not be run. Valid until the next program or call.
-    [[nodiscard]] std::span<typedtree::BindingId const> definitions() const noexcept;
+    /// @return Their numbers in the tree given to run() last, in ascending order; nothing if that was not a
+    ///         prompt command, or if it could not be run at all, so that its types do not count either. Valid
+    ///         until the next program.
+    [[nodiscard]] std::optional<std::span<typedtree::BindingId const>> definitions() const noexcept;
+
+    /// Sets what `$?` is for the programs that run from now on; 0 at first. The session does not change it by
+    /// itself.
+    /// @param code The exit code.
+    void setLastExitCode(int code) noexcept;
 
     /// @param name The name of a module or prompt command.
     /// @return Whether later ones can import from it.

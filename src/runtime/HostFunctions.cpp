@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <format>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -12,6 +14,7 @@
 #include <runtime/CommandFunctions.hpp>
 #include <runtime/FloatFunctions.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/PromptFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 
 namespace endo::runtime
@@ -144,6 +147,7 @@ std::vector<HostFunction> hostFunctions()
     functions.append_range(floatFunctions());
     functions.append_range(bigintFunctions());
     functions.append_range(commandFunctions());
+    functions.append_range(promptFunctions());
     return functions;
 }
 
@@ -153,6 +157,29 @@ std::unexpected<api::Abrupt> hostFailure(HostServices const& services,
 {
     services.complaint = std::format("host function '{}': {}", name, complaint);
     return std::unexpected { api::Abrupt { api::HostFailure { .kind = api::HostFailureKind::Embedder } } };
+}
+
+std::shared_ptr<api::IHostFunction> makeGuarded(std::string_view name,
+                                                GuardedFunction run,
+                                                HostServices services)
+{
+    return api::makeHostFunction(
+        [name, run, services](api::HostContext& /*context*/,
+                              std::span<api::Value const> args,
+                              std::span<api::Value> results) noexcept -> std::expected<void, api::Abrupt> {
+            try
+            {
+                return run(services, args, results);
+            }
+            catch (std::bad_alloc const&)
+            {
+                return outOfMemory();
+            }
+            catch (std::exception const& error)
+            {
+                return hostFailure(services, name, error.what());
+            }
+        });
 }
 
 std::unexpected<api::Abrupt> outOfMemory() noexcept

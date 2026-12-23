@@ -555,6 +555,8 @@ using LowerBody = std::function<Lowered(typedtree::ExprId)>;
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
 /// @return The rules for other built-ins that depend on number types.
 [[nodiscard]] std::span<BuiltinRule const> libraryBuiltins() noexcept;
+/// @return The rules for the built-ins of the prompt.
+[[nodiscard]] std::span<BuiltinRule const> promptBuiltins() noexcept;
 /// @return The rules for built-ins that build lists.
 [[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
 /// Pushes the object of a literal. It is made when it is first evaluated and then kept: it never changes, so

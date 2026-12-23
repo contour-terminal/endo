@@ -349,33 +349,6 @@ namespace
         results[0] = *array;
         return {};
     }
-
-    /// Makes a host function of @p run, which may throw. If it does, the program ends, and not endo.
-    /// @param name The name of the host function.
-    std::shared_ptr<api::IHostFunction> makeGuarded(std::string_view name,
-                                                    Outcome (*run)(HostServices const&,
-                                                                   std::span<api::Value const>,
-                                                                   std::span<api::Value>),
-                                                    HostServices services)
-    {
-        return api::makeHostFunction(
-            [name, run, services](api::HostContext& /*context*/,
-                                  std::span<api::Value const> args,
-                                  std::span<api::Value> results) noexcept -> Outcome {
-                try
-                {
-                    return run(services, args, results);
-                }
-                catch (std::bad_alloc const&)
-                {
-                    return outOfMemory();
-                }
-                catch (std::exception const& error)
-                {
-                    return hostFailure(services, name, error.what());
-                }
-            });
-    }
 } // namespace
 
 std::vector<HostFunction> commandFunctions()
