@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -596,4 +598,60 @@ TEST_CASE("Engine.variables_of_modules_for_a_typed_line")
     REQUIRE(variables.unset("HOST"));
     CHECK(enter({}, Layer::Prompt) == "completed 0 ");
     CHECK_FALSE(variables.get("HOST"));
+}
+
+TEST_CASE("Engine.completers_of_modules")
+{
+    // Each returns so many suggestions with an empty text, to tell them apart.
+    auto prompt = Prompt {};
+    auto lines = 0;
+    auto const enter = [&](std::string_view module, std::span<Tree const> modules, Layer layer) {
+        return prompt.run(sessionTree({ .name = std::format("line-{}", ++lines),
+                                        .modules = std::format(R"((module "{}"))", module),
+                                        .statements = printText("line") }),
+                          modules,
+                          layer);
+    };
+    auto const registering = [](std::string const& name, int count) {
+        auto entries = std::string {};
+        for ([[maybe_unused]] auto const entry: std::views::iota(0, count))
+            entries += R"((record ("text" "description" "detail") 11 @1:1-1:9 (string "" 2 @1:1-1:9)
+                (string "" 2 @1:1-1:9) (string "" 2 @1:1-1:9)))";
+        return moduleTree(name,
+                          std::format(R"((callDirect (builtin "Completion.register") 0 @1:1-1:9 (typeArgs)
+      (string "tool" 2 @1:1-1:9)
+      (lambda 15 @1:1-1:9 (params (0 "" 14) (1 "" 2)) (captures) (notChecked) (list 12 @1:1-1:9 {}))))",
+                                      entries));
+    };
+    auto const suggested = [&] {
+        return prompt.engine.complete("tool", {}, "", std::chrono::seconds { 10 })->size();
+    };
+    auto const own = registering("Own", 1);
+    auto const other = registering("Other", 2);
+    CHECK(enter("Own", { &own, 1 }, Layer::Prompt) == "completed 0 ");
+    CHECK(enter("Other", { &other, 1 }, Config) == "completed 0 ");
+    CHECK(suggested() == 2);
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(suggested() == 1);
+    CHECK(enter("Other", {}, Config) == "completed 0 ");
+    CHECK(suggested() == 2);
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(suggested() == 1);
+    CHECK(enter("Other", {}, Layer::Prompt) == "completed 0 ");
+    CHECK(suggested() == 2);
+}
+
+TEST_CASE("Engine.terminal")
+{
+    // `rm -i` only waits for an answer if there is somebody who can give one.
+    auto prompt = Prompt {};
+    auto const file = prompt.around.directory / "file";
+    std::ofstream { file } << "text";
+    std::ofstream { prompt.around.directory / "input" } << "y\n";
+    auto const arguments = std::format("-i {}", file.generic_string());
+    CHECK(prompt.run(runningBuiltin("before", "rm", arguments)) == "completed 0 ");
+    CHECK(std::filesystem::exists(file));
+    prompt.engine.setTerminal({ .inputIsTerminal = true });
+    CHECK(prompt.run(runningBuiltin("after", "rm", arguments)) == "completed 0 ");
+    CHECK_FALSE(std::filesystem::exists(file));
 }
