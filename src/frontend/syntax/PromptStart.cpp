@@ -385,8 +385,12 @@ namespace
     /// `ls |> …`
     [[nodiscard]] bool isStructuredList(Start const& start)
     {
-        auto const behind = partOf(start.text).substr(stageOf(start.text).size());
-        return listCommandOf(start) != nullptr && withoutBlanks(behind).starts_with("|>");
+        auto const stage = stageOf(start.text);
+        auto const behind = partOf(start.text).substr(stage.size());
+        // In `ls & a |> f`, the `|>` belongs to another command.
+        auto const isInBackground =
+            findOutside(stage, [](std::string_view rest) { return rest.starts_with('&'); }) < stage.size();
+        return listCommandOf(start) != nullptr && !isInBackground && withoutBlanks(behind).starts_with("|>");
     }
 
     /// `ls`, `ls src` or `ps` alone. With an option they are the programs of the system; with a redirect, a

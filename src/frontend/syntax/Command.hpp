@@ -157,9 +157,17 @@ struct EnvBinding
     static constexpr auto Children = std::tuple { &EnvBinding::value };
 };
 
+/// Whether the shell waits for a command.
+enum class JobPlacement : uint8_t
+{
+    Foreground,
+    Background, ///< With a `&` at its end, only at the prompt. It has no FunctionStage.
+};
+
 /// `& { NAME = value } program arguments | …`. If a Paren stands around it, the output is captured.
 struct CommandExpr
 {
+    JobPlacement placement {};   ///< Whether the shell waits for it.
     std::vector<EnvBinding> env; ///< Variables for the external programs in it.
     std::vector<Stage> stages;   ///< At least one; the first is a ProgramStage.
 

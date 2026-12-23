@@ -17,39 +17,65 @@ enum class CommandUse : uint8_t
     Files,      ///< Also in files, behind a `&`.
 };
 
+/// Where a built-in command can stand in a pipeline.
+enum class CommandPlacement : uint8_t
+{
+    Anywhere,
+    First,     ///< Only in front of others, which can read what it prints.
+    OnlyStage, ///< Only alone: it reads and prints nothing, and changes the shell itself.
+};
+
+/// In what code a command that only the prompt has can stand.
+enum class CommandScope : uint8_t
+{
+    Everywhere, ///< Also in functions.
+    /// Only in top-level code, also in a branch or loop there: of a typed line, of init.endo and of a file
+    /// that `source` runs. A function could run a changed file later without anybody being asked.
+    TopLevel,
+    TypedLine, ///< The same, but only of a typed line.
+};
+
 /// A command that Endo implements itself.
 struct BuiltinCommand
 {
-    std::string_view name; ///< The name.
-    CommandUse use {};     ///< Where it can be used.
+    std::string_view name;         ///< The name.
+    CommandUse use {};             ///< Where it can be used.
+    CommandPlacement placement {}; ///< Where it can stand in a pipeline.
+    CommandScope scope {};         ///< In what code it can stand, if it is PromptOnly.
 };
 
 /// The built-in commands, sorted by name. The shell has the implementations; a test there compares its table
 /// with this one.
 inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
-    { .name = ".", .use = CommandUse::PromptOnly },
+    { .name = ".",
+      .use = CommandUse::PromptOnly,
+      .placement = CommandPlacement::OnlyStage,
+      .scope = CommandScope::TopLevel },
     { .name = "basename", .use = CommandUse::Files },
-    { .name = "bg", .use = CommandUse::PromptOnly },
-    { .name = "bind", .use = CommandUse::PromptOnly },
+    { .name = "bg", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = "bind", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "cal", .use = CommandUse::Files },
     { .name = "cat", .use = CommandUse::Files },
-    { .name = "cd", .use = CommandUse::Files },
+    { .name = "cd", .use = CommandUse::Files, .placement = CommandPlacement::OnlyStage },
     { .name = "clip", .use = CommandUse::Files },
     { .name = "cp", .use = CommandUse::Files },
     { .name = "cut", .use = CommandUse::Files },
     { .name = "date", .use = CommandUse::Files },
-    { .name = "dirconfig", .use = CommandUse::PromptOnly },
+    { .name = "dirconfig",
+      .use = CommandUse::PromptOnly,
+      .placement = CommandPlacement::OnlyStage,
+      .scope = CommandScope::TypedLine },
     { .name = "dirname", .use = CommandUse::Files },
     { .name = "echo", .use = CommandUse::Files },
-    { .name = "exit", .use = CommandUse::PromptOnly },
-    { .name = "export", .use = CommandUse::PromptOnly },
-    { .name = "fg", .use = CommandUse::PromptOnly },
+    { .name = "exit", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = "export", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = "fg", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "find", .use = CommandUse::Files },
     { .name = "grep", .use = CommandUse::Files },
     { .name = "head", .use = CommandUse::Files },
-    { .name = "history", .use = CommandUse::PromptOnly },
+    { .name = "history", .use = CommandUse::PromptOnly, .placement = CommandPlacement::First },
     { .name = "hostname", .use = CommandUse::Files },
-    { .name = "jobs", .use = CommandUse::PromptOnly },
+    { .name = "jobs", .use = CommandUse::PromptOnly, .placement = CommandPlacement::First },
     { .name = "kill", .use = CommandUse::Files },
     { .name = "ln", .use = CommandUse::Files },
     { .name = "ls", .use = CommandUse::Files },
@@ -65,12 +91,15 @@ inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
     { .name = "read", .use = CommandUse::Files },
     { .name = "realpath", .use = CommandUse::Files },
     { .name = "rm", .use = CommandUse::Files },
-    { .name = "set", .use = CommandUse::PromptOnly },
+    { .name = "set", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "set-user-var", .use = CommandUse::Files },
     { .name = "sleep", .use = CommandUse::Files },
     { .name = "sort", .use = CommandUse::Files },
-    { .name = "source", .use = CommandUse::PromptOnly },
-    { .name = "source-env", .use = CommandUse::PromptOnly },
+    { .name = "source",
+      .use = CommandUse::PromptOnly,
+      .placement = CommandPlacement::OnlyStage,
+      .scope = CommandScope::TopLevel },
+    { .name = "source-env", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "tail", .use = CommandUse::Files },
     { .name = "tee", .use = CommandUse::Files },
     { .name = "timeout", .use = CommandUse::Files },
@@ -78,8 +107,8 @@ inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
     { .name = "tr", .use = CommandUse::Files },
     { .name = "uname", .use = CommandUse::Files },
     { .name = "uniq", .use = CommandUse::Files },
-    { .name = "unset", .use = CommandUse::PromptOnly },
-    { .name = "wait", .use = CommandUse::PromptOnly },
+    { .name = "unset", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = "wait", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "wc", .use = CommandUse::Files },
     { .name = "which", .use = CommandUse::Files },
     { .name = "whoami", .use = CommandUse::Files },

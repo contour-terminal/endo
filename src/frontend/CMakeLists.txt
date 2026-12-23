@@ -162,6 +162,7 @@ add_library(endo-frontend STATIC
     syntax/ParserCommandError.cpp
     syntax/ParserControl.cpp
     syntax/ParserDecl.cpp
+    syntax/ParserEnvironment.cpp
     syntax/ParserError.cpp
     syntax/ParserExpr.cpp
     syntax/ParserLet.cpp
@@ -264,6 +265,7 @@ if(ENDO_TESTING)
         prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
+        prompt/PromptCommands_test.cpp
         prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
         prompt/PromptView_test.cpp

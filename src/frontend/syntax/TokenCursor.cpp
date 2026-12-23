@@ -541,6 +541,7 @@ void TokenCursor::jumpInto(SourceRange const& place)
 
 void TokenCursor::startPart()
 {
+    _partSeparator = _previous.range;
     auto const last = std::exchange(_last, _previous);
     auto const start = skipBlanksAndComments(endOfLast(), ReadMode::Expression);
     _last = last;
@@ -687,7 +688,8 @@ std::optional<TokenCursor::Position> TokenCursor::behindComment(Position const& 
 ///         or behind a separator.
 bool TokenCursor::canStartPart(Position const& position) const noexcept
 {
-    return position.line > _last.range.endLine || std::ranges::contains(PartSeparators, _last.kind);
+    return position.line > _last.range.endLine || _last.range == _partSeparator
+           || std::ranges::contains(PartSeparators, _last.kind);
 }
 
 /// Tells whether a comment starts at a place behind the last token that is not in the middle of a word.
