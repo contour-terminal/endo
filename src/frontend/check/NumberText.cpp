@@ -149,7 +149,7 @@ std::string decimalOf(std::string_view text)
             std::from_chars(&character, &character + 1, carry, radix.base);
             for (auto& group: groups)
             {
-                auto const value = group * static_cast<uint64_t>(radix.base) + carry;
+                auto const value = (group * static_cast<uint64_t>(radix.base)) + carry;
                 group = value % GroupLimit;
                 carry = value / GroupLimit;
             }

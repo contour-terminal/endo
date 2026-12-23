@@ -51,13 +51,16 @@ namespace
 
         void operator()(typedtree::TypeVariable& /*type*/) const {}
 
-        void operator()(typedtree::FunctionType& type) const { type = { parts[0], parts[1] }; }
+        void operator()(typedtree::FunctionType& type) const
+        {
+            type = { .parameter = parts[0], .result = parts[1] };
+        }
 
         void operator()(typedtree::ListType& type) const { type.element = parts[0]; }
 
         void operator()(typedtree::OptionType& type) const { type.value = parts[0]; }
 
-        void operator()(typedtree::ResultType& type) const { type = { parts[0], parts[1] }; }
+        void operator()(typedtree::ResultType& type) const { type = { .ok = parts[0], .error = parts[1] }; }
 
         void operator()(typedtree::TupleType& type) const
         {
@@ -132,8 +135,8 @@ typedtree::UsedFunction TreeUses::describe(std::string_view name)
     if (name == "force")
     {
         auto const value = types.intern(typedtree::TypeVariable { 0 });
-        result.type =
-            types.intern(typedtree::FunctionType { types.intern(typedtree::LazyType { value }), value });
+        result.type = types.intern(typedtree::FunctionType {
+            .parameter = types.intern(typedtree::LazyType { value }), .result = value });
         result.arity = 1;
         result.generics.emplace_back();
         return result;

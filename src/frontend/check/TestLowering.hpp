@@ -83,7 +83,7 @@ struct Lowered
 ///         that a test shows only the shape: `(function 0 "f" … (arith add (local 0) (int 1)))`.
 [[nodiscard]] inline std::string shapeOf(std::string_view source)
 {
-    auto const text = treeOf(source);
+    auto text = treeOf(source);
     auto const start =
         std::min({ text.find("\n  (function"), text.find("\n  (value"), text.find("\n  (main") });
     if (start == std::string::npos)

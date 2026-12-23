@@ -19,7 +19,7 @@ struct Lowerer::OperatorInfo
 {
     syntax::BinaryOp op;                                                            ///< The operator.
     ExprId (Lowerer::*lower)(syntax::Expr const&, syntax::Binary const&, Position); ///< Lowers it.
-    std::variant<std::monostate, ArithOp, CompareOp> node {}; ///< The operator of its node, if it has one.
+    std::variant<std::monostate, ArithOp, CompareOp> node; ///< The operator of its node, if it has one.
 };
 
 std::span<Lowerer::OperatorInfo const> Lowerer::operators()

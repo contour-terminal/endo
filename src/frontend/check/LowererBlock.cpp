@@ -264,7 +264,7 @@ std::optional<LocalId> Lowerer::copyFor(syntax::Expr const& use, GenericName con
     auto const known = group.numbers.find(arguments);
     if (known != group.numbers.end())
         return group.copies[known->second].locals[name.index];
-    if (_exprCount > MaxGrowth * _file.resolved.file.nodeCount + AlwaysAllowed)
+    if (_exprCount > (MaxGrowth * _file.resolved.file.nodeCount) + AlwaysAllowed)
     {
         notSupported(use.range, not_lowered::Copies);
         return std::nullopt;
@@ -373,11 +373,14 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
 
     auto const text = name == nullptr ? std::string {} : name->name;
     auto const isSequence = typeAs<typedtree::SeqType>(_tree.expr(children.front()).type) != nullptr;
-    auto kind = isCounted ? typedtree::ExprKind { typedtree::ForRangeExpr { .local = local, .name = text } }
-                : isSequence
-                    ? typedtree::ExprKind { typedtree::ForSeqExpr { .local = local, .name = text } }
-                    : typedtree::ExprKind { typedtree::ForListExpr { .local = local, .name = text } };
-    return add(std::move(kind), _unit, statement.range, std::move(children));
+    auto const kind = [&]() -> typedtree::ExprKind {
+        if (isCounted)
+            return typedtree::ForRangeExpr { .local = local, .name = text };
+        if (isSequence)
+            return typedtree::ForSeqExpr { .local = local, .name = text };
+        return typedtree::ForListExpr { .local = local, .name = text };
+    };
+    return add(kind(), _unit, statement.range, std::move(children));
 }
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Break const& /*node*/)

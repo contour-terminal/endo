@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <ranges>
 #include <tuple>
+#include <utility>
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
@@ -192,8 +193,7 @@ ExprId Lowerer::finish(Application application, TypeId type, SourceRange range, 
     for (auto const& given: application.given)
         arguments[given.slot] = given.value;
     auto const missing = std::ranges::find_if_not(arguments, &std::optional<ExprId>::has_value);
-    auto const areFirst =
-        static_cast<std::size_t>(std::ranges::distance(arguments.begin(), missing)) == count;
+    auto const areFirst = std::cmp_equal(std::ranges::distance(arguments.begin(), missing), count);
 
     if (areFirst && (count >= application.arity || application.kind == CallKind::Direct))
     {
@@ -329,22 +329,24 @@ ExprId Lowerer::callBuiltin(std::string_view name,
 // }}}
 // {{{ When things are computed
 
-std::optional<std::vector<LocalId>> Lowerer::usesOfConstant(ExprId id) const
+std::optional<std::vector<LocalId>> Lowerer::usesOfConstant(ExprId expr) const
 {
     using Uses = std::optional<std::vector<LocalId>>;
-    auto const& expr = _tree.expr(id);
-    auto const nothing = Uses { std::vector<LocalId> {} };
+    auto const& known = _tree.expr(expr);
+    auto const nothing = [] {
+        return Uses { std::vector<LocalId> {} };
+    };
     return std::visit(Overloaded {
-                          [&](typedtree::IntExpr const& /*node*/) { return nothing; },
-                          [&](typedtree::FloatExpr const& /*node*/) { return nothing; },
-                          [&](typedtree::StringExpr const& /*node*/) { return nothing; },
-                          [&](typedtree::BoolExpr const& /*node*/) { return nothing; },
-                          [&](typedtree::UnitExpr const& /*node*/) { return nothing; },
-                          [&](typedtree::BuiltinExpr const& /*node*/) { return nothing; },
+                          [&](typedtree::IntExpr const& /*node*/) { return nothing(); },
+                          [&](typedtree::FloatExpr const& /*node*/) { return nothing(); },
+                          [&](typedtree::StringExpr const& /*node*/) { return nothing(); },
+                          [&](typedtree::BoolExpr const& /*node*/) { return nothing(); },
+                          [&](typedtree::UnitExpr const& /*node*/) { return nothing(); },
+                          [&](typedtree::BuiltinExpr const& /*node*/) { return nothing(); },
                           [&](typedtree::TopLevelExpr const& node) {
                               return _topLevel.at(std::to_underlying(node.target.binding)).isMutable
                                          ? Uses {}
-                                         : nothing;
+                                         : nothing();
                           },
                           [&](typedtree::LocalExpr const& node) {
                               return _body.locals.at(std::to_underlying(node.local)).isMutable
@@ -353,8 +355,8 @@ std::optional<std::vector<LocalId>> Lowerer::usesOfConstant(ExprId id) const
                           },
                           [&](typedtree::LambdaExpr const& node) { return Uses { node.captures }; },
                           [&](typedtree::PartialExpr const& /*node*/) {
-                              auto all = nothing;
-                              for (auto const child: expr.children)
+                              auto all = nothing();
+                              for (auto const child: known.children)
                               {
                                   auto const uses = usesOfConstant(child);
                                   if (!uses)
@@ -365,7 +367,7 @@ std::optional<std::vector<LocalId>> Lowerer::usesOfConstant(ExprId id) const
                           },
                           [&](auto const& /*node*/) { return Uses {}; },
                       },
-                      expr.kind);
+                      known.kind);
 }
 
 void Lowerer::noteUses(ExprId expr)

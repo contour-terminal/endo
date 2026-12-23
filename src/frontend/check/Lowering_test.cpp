@@ -60,7 +60,7 @@ struct MarkSample
     auto const result = lowered(source);
     if (!result.tree)
         return messages(result.diagnostics);
-    auto const mistakes = mistakesOf(*result.tree);
+    auto mistakes = mistakesOf(*result.tree);
     if (!mistakes.empty())
         return mistakes;
     // Those of the text, since only there they are in order.
@@ -83,7 +83,72 @@ struct MarkSample
     return text;
 }
 
+/// @return The source with only the definitions of some functions, each at its old place.
+[[nodiscard]] std::string onlyFunctions(std::string_view source, std::vector<std::string_view> const& names)
+{
+    auto result = std::string {};
+    auto isKept = false;
+    for (auto const part: source | std::views::split('\n'))
+    {
+        auto const line = std::string_view { part };
+        if (!line.empty() && line.front() != ' ')
+            isKept = std::ranges::any_of(names, [&](std::string_view name) {
+                return line.contains(std::format(" {} ", name)) && line.contains('=');
+            });
+        if (isKept)
+            result += line;
+        result += '\n';
+    }
+    return result;
+}
+
+/// @return A function in the text of a tree with its places, but without the numbers of types, locals,
+///         bindings and marks; these depend on the rest of the file.
+[[nodiscard]] std::string functionIn(std::string_view tree, std::string_view name)
+{
+    auto const title = tree.find(std::format("\"{}\"", name), tree.find("\n  (function"));
+    auto const start = tree.rfind("\n  (", title);
+    auto end = tree.find("\n  (", start + 1);
+    auto result = std::string {};
+    auto isPlace = false;
+    for (auto const character: tree.substr(start, end - start))
+    {
+        if (character == '@' || character == ' ')
+            isPlace = character == '@';
+        if (isPlace || character < '0' || character > '9')
+            result += character;
+    }
+    return result;
+}
+
 } // namespace
+
+TEST_CASE("Lowering: functions of larger files of the documentation")
+{
+    struct Row
+    {
+        std::string_view file;
+        std::vector<std::string_view> functions;
+    };
+
+    auto const folder = std::filesystem::path { ENDO_TYPED_TREES_DIR };
+    for (auto const& [file, functions]: std::vector<Row> {
+             { .file = "loops", .functions = { "countdown", "total", "parity", "adder" } },
+             { .file = "shapes", .functions = { "same", "swap", "isOdd", "small", "bit" } },
+         })
+    {
+        auto const source = syntax::testing::readFile(folder / std::format("{}.endo", file));
+        auto const expected = syntax::testing::readFile(folder / std::format("{}.tree", file));
+        auto kept = functions;
+        kept.emplace_back("limit"); // `countdown` uses it.
+        auto const tree = treeOf(onlyFunctions(source, kept));
+        for (auto const function: functions)
+        {
+            CAPTURE(file, function);
+            CHECK(functionIn(tree, function) == functionIn(expected, function));
+        }
+    }
+}
 
 TEST_CASE("Lowering: the trees of the documentation")
 {
@@ -140,38 +205,38 @@ TEST_CASE("Lowering: literals")
         { .source = "let x = 1e400000000 > 1.0", .parts = {} },
         { .source = "let x = true", .parts = { "(bool true)" } },
         { .source = "let x = ()", .parts = { "(unit)" } },
-        { .source = "let x = \"a\\n\"", .parts = { "(string \"a\\n\")" } },
+        { .source = R"(let x = "a\n")", .parts = { R"((string "a\n"))" } },
         { .source = "let x = 5MB",
-          .parts = { "(callDirect (builtin \"Size.fromBytes\") (typeArgs) (int 5242880))" } },
+          .parts = { R"((callDirect (builtin "Size.fromBytes") (typeArgs) (int 5242880)))" } },
         { .source = "let x = 1.5h",
-          .parts = { "(callDirect (builtin \"TimeSpan.fromMilliseconds\") (typeArgs) (int 5400000))" } },
+          .parts = { R"((callDirect (builtin "TimeSpan.fromMilliseconds") (typeArgs) (int 5400000)))" } },
     });
 }
 
 TEST_CASE("Lowering: strings, lists, tuples and ranges")
 {
     checkSamples({
-        { .source = "let f (n: i64) (s: str) = $\"{n} {s}\"",
-          .parts = { "(callDirect (builtin \"concat\") tail (typeArgs) (callDirect (builtin \"concat\") "
-                     "(typeArgs) (callDirect (builtin \"toText\") (typeArgs 0) (local 0)) (string \" \")) "
+        { .source = R"(let f (n: i64) (s: str) = $"{n} {s}")",
+          .parts = { R"((callDirect (builtin "concat") tail (typeArgs) (callDirect (builtin "concat") )"
+                     R"((typeArgs) (callDirect (builtin "toText") (typeArgs 0) (local 0)) (string " ")) )"
                      "(local 1))" } },
-        { .source = "let x = $\"\"", .parts = { "(string \"\")" } },
-        { .source = "let f (s: str) = $\"{s}\"", .parts = { "(notChecked) (local 0))" } },
-        { .source = "let f a = a + \"x\"",
-          .parts = { "(callDirect (builtin \"concat\") tail (typeArgs) (local 0) (string \"x\"))" } },
+        { .source = R"(let x = $"")", .parts = { R"((string ""))" } },
+        { .source = R"(let f (s: str) = $"{s}")", .parts = { "(notChecked) (local 0))" } },
+        { .source = R"(let f a = a + "x")",
+          .parts = { R"((callDirect (builtin "concat") tail (typeArgs) (local 0) (string "x")))" } },
         { .source = "let x = [1; 2] @ [3]",
-          .parts = { "(callDirect (builtin \"append\") (typeArgs 0) (list (int 1) (int 2)) (list (int "
+          .parts = { R"((callDirect (builtin "append") (typeArgs 0) (list (int 1) (int 2)) (list (int )"
                      "3)))" } },
-        { .source = "let x = 1 :: [2]", .parts = { "(case \"::\" (int 1) (list (int 2)))" } },
+        { .source = "let x = 1 :: [2]", .parts = { R"((case "::" (int 1) (list (int 2))))" } },
         { .source = "let x = [1..3]",
-          .parts = { "(callDirect (builtin \"range\") (typeArgs 0) (int 1) (int 3))" } },
+          .parts = { R"((callDirect (builtin "range") (typeArgs 0) (int 1) (int 3)))" } },
         { .source = "let x = [1..2..9]",
-          .parts = { "(callDirect (builtin \"rangeStep\") (typeArgs 0) (int 1) (int 2) (int 9))" } },
+          .parts = { R"((callDirect (builtin "rangeStep") (typeArgs 0) (int 1) (int 2) (int 9)))" } },
         { .source = "let x = ['a'..'e']",
-          .parts = { "(callDirect (builtin \"charRange\") (typeArgs) (string \"a\") (string \"e\"))" } },
-        { .source = "let x = (1, \"a\")", .parts = { "(tuple (int 1) (string \"a\"))" } },
+          .parts = { R"((callDirect (builtin "charRange") (typeArgs) (string "a") (string "e")))" } },
+        { .source = R"(let x = (1, "a"))", .parts = { R"((tuple (int 1) (string "a")))" } },
         { .source = "let f (p: (i64, str)) = p.1",
-          .parts = { "(match (local 0) (arm (tuple (wildcard) (bind 1 \"\")) (local 1)))" } },
+          .parts = { R"((match (local 0) (arm (tuple (wildcard) (bind 1 "")) (local 1))))" } },
     });
 }
 
@@ -181,13 +246,13 @@ TEST_CASE("Lowering: conditions and loops")
         { .source = "let f a b = a && b || !a",
           .parts = { "(or (and (local 0) (local 1)) (not (local 0)))" } },
         { .source = "for (a, b) in [(1, 2)] do println (a + b)",
-          .parts = { "(forList 0 \"\"", "(match (local 0) (arm (tuple (bind 1 \"a\") (bind 2 \"b\"))" } },
-        { .source = "for _ in 3..1 do println 1", .parts = { "(forRange 0 \"\" (int 3) (int 1) (int 1)" } },
+          .parts = { R"((forList 0 "")", R"((match (local 0) (arm (tuple (bind 1 "a") (bind 2 "b")))" } },
+        { .source = "for _ in 3..1 do println 1", .parts = { R"((forRange 0 "" (int 3) (int 1) (int 1))" } },
         { .source = "for c in 'a'..'c' do println c",
-          .parts = { "(forList 0 \"c\" (callDirect (builtin \"charRange\")" } },
+          .parts = { R"((forList 0 "c" (callDirect (builtin "charRange"))" } },
         { .source = "let f (n: i64) =\n    let mut i = n\n    while i > 0 do\n        i <- i - 1\n"
                     "        if i == 5 then continue\n        if i == 3 then break\n    i",
-          .parts = { "(let 1 \"i\" mutable (local 0))",
+          .parts = { R"((let 1 "i" mutable (local 0)))",
                      "(while (compare gt (local 1) (int 0)) (block (cleanup) (assign (local 1)",
                      "(if (compare eq (local 1) (int 5)) (continue) (unit))",
                      "(if (compare eq (local 1) (int 3)) (break) (unit))" } },
@@ -196,7 +261,7 @@ TEST_CASE("Lowering: conditions and loops")
                      "(writeRef (topLevel 0 (typeArgs)) (arith add (marks (0 overflow)) (readRef (topLevel 0",
                      "(writeRef (topLevel 0 (typeArgs)) (int 3))" } },
         { .source = "let mut n = 1\nn <- 2",
-          .parts = { "(value 0 \"n\" mutable", "(assign (topLevel 0) (int 2))" } },
+          .parts = { R"((value 0 "n" mutable)", "(assign (topLevel 0) (int 2))" } },
     });
 }
 
@@ -206,28 +271,28 @@ TEST_CASE("Lowering: calls")
         { .source = "let add a b = a + b\nlet g xs = map (add 1) xs",
           .parts = { "(partial (topLevel 0) (typeArgs) (int 1))" } },
         { .source = "let h x = fun y -> x + y\nprintln (h 1 2)",
-          .parts = { "(function 0 \"h\" (type 2) (arity 1)",
-                     "(lambda (params (1 \"y\" 0)) (captures 0) (notChecked)",
+          .parts = { R"((function 0 "h" (type 2) (arity 1))",
+                     R"((lambda (params (1 "y" 0)) (captures 0) (notChecked))",
                      "(callIndirect (callDirect (topLevel 0) (typeArgs) (int 1)) (int 2))" } },
         { .source = "let add a b = a + b\nlet apply f x = f x\nprintln (apply add 1 2)",
           .parts = { "(callIndirect tail (local 0) (local 1))", "(callIndirect (callDirect (topLevel 1)" } },
         { .source = "let x = map Size.fromKB [1]",
-          .parts = { "(callDirect (builtin \"map\") (typeArgs 3 0) (lambda (params (0 \"\" 3)) (captures) "
-                     "(notChecked) (callDirect (builtin \"Size.fromKB\") tail (marks (0 overflow)) "
+          .parts = { R"((callDirect (builtin "map") (typeArgs 3 0) (lambda (params (0 "" 3)) (captures) )"
+                     R"((notChecked) (callDirect (builtin "Size.fromKB") tail (marks (0 overflow)) )"
                      "(typeArgs) "
                      "(local 0))) (list (int 1)))" } },
         { .source = "let f (n: i64) = map (shiftLeft n) [1]",
-          .parts = { "(lambda (params (1 \"\" 0)) (captures 0) (notChecked) (callDirect (builtin "
-                     "\"shiftLeft\") tail (marks (0 shiftAmount)) (typeArgs 0) (local 0) (local 1)))" } },
+          .parts = { R"((lambda (params (1 "" 0)) (captures 0) (notChecked) (callDirect (builtin )"
+                     R"("shiftLeft") tail (marks (0 shiftAmount)) (typeArgs 0) (local 0) (local 1))))" } },
         { .source = "let f (n: i64) = map (shiftLeft (n + 1)) [1]",
-          .parts = { "(block (cleanup) (let 1 \"\" (arith add", "(captures 1)" } },
+          .parts = { R"((block (cleanup) (let 1 "" (arith add)", "(captures 1)" } },
         { .source = "let x = [1] |> map ref", .parts = { "(newRef (local 0))" } },
         { .source = "let x = map f64 [1]", .parts = { "(convert (local 0))" } },
         { .source = "let f (xs: list<i64>) = xs.length",
-          .parts = { "(callDirect (builtin \"length\") tail (typeArgs 0) (local 0))" } },
+          .parts = { R"((callDirect (builtin "length") tail (typeArgs 0) (local 0)))" } },
         { .source = "let all ...xs = length xs\nprintln (all 1 2 3)",
           .parts = { "(callDirect (topLevel 0) (typeArgs 2) (list (int 1) (int 2) (int 3)))" } },
-        { .source = "println args", .parts = { "(builtin \"args\" (typeArgs))" } },
+        { .source = "println args", .parts = { R"((builtin "args" (typeArgs)))" } },
     });
 }
 
@@ -235,19 +300,19 @@ TEST_CASE("Lowering: pipes, composition and placeholders leave no trace")
 {
     checkSamples({
         { .source = "let x = [1; 2] |> filter (_ > 1) |> map (fun n -> n + 1)",
-          .parts = { "(initTopLevel 0 (callDirect (builtin \"map\")",
-                     "(callDirect (builtin \"filter\") (typeArgs 0) (lambda (params (1 \"\" 0))" } },
+          .parts = { R"((initTopLevel 0 (callDirect (builtin "map"))",
+                     R"((callDirect (builtin "filter") (typeArgs 0) (lambda (params (1 "" 0)))" } },
         { .source = "let inc x = x + 1\nlet dec x = x - 1\nlet both = inc >> dec >> inc",
-          .parts = { "(lambda (params (0 \"\" 0)) (captures) (notChecked) (callDirect (topLevel 0) tail "
+          .parts = { R"((lambda (params (0 "" 0)) (captures) (notChecked) (callDirect (topLevel 0) tail )"
                      "(typeArgs) (callDirect (topLevel 1) (typeArgs) (callDirect (topLevel 0) (typeArgs) "
                      "(local 0)))))" } },
         { .source = "let inc x = x + 1\nlet dec x = x - 1\nlet both = inc << dec",
           .parts = { "(callDirect (topLevel 0) tail (typeArgs) (callDirect (topLevel 1) (typeArgs) (local "
                      "0)))" } },
-        { .source = "5 |> println", .parts = { "(callDirect (builtin \"println\") (typeArgs 1) (int 5))" } },
+        { .source = "5 |> println", .parts = { R"((callDirect (builtin "println") (typeArgs 1) (int 5)))" } },
         // What stands in front is computed first.
         { .source = "let a () = 1\nlet b () = 2\nlet add x y = x + y\nprintln (a () |> add (b ()))",
-          .parts = { "(block (cleanup) (let 0 \"\" (callDirect (topLevel 0) (typeArgs) (unit))) (callDirect "
+          .parts = { R"((block (cleanup) (let 0 "" (callDirect (topLevel 0) (typeArgs) (unit))) (callDirect )"
                      "(topLevel 2) (typeArgs) (callDirect (topLevel 1) (typeArgs) (unit)) (local 0)))" } },
     });
 }
@@ -256,32 +321,32 @@ TEST_CASE("Lowering: functions inside functions")
 {
     checkSamples({
         { .source = "let f (n: i64) =\n    let rec loop i = if i == 0 then n else loop (i - 1)\n    loop n",
-          .parts = { "(letRec (rec 1 \"loop\" (lambda (params (2 \"i\" 0)) (captures 0 1) (notChecked)",
+          .parts = { R"((letRec (rec 1 "loop" (lambda (params (2 "i" 0)) (captures 0 1) (notChecked))",
                      "(callIndirect tail (local 1) (arith sub",
                      "(callIndirect tail (local 1) (local 0))" } },
         // A generic one is there once for each type.
         { .source = "let f (n: i64) =\n    let pair x = (x, x)\n    let a = pair n\n    let b = pair \"s\"\n"
                     "    let c = pair 3\n    (a, b, c)",
-          .parts = { "(let 1 \"pair\" (lambda (params (2 \"x\" 0)) (captures) (notChecked) (tuple (local 2) "
-                     "(local 2)))) (let 3 \"pair\" (lambda (params (4 \"x\"",
-                     "(let 5 \"a\" (callIndirect (local 1) (local 0)))",
-                     "(let 6 \"b\" (callIndirect (local 3) (string \"s\")))",
-                     "(let 7 \"c\" (callIndirect (local 1) (int 3)))" } },
+          .parts = { R"((let 1 "pair" (lambda (params (2 "x" 0)) (captures) (notChecked) (tuple (local 2) )"
+                     R"((local 2)))) (let 3 "pair" (lambda (params (4 "x")",
+                     R"((let 5 "a" (callIndirect (local 1) (local 0))))",
+                     R"((let 6 "b" (callIndirect (local 3) (string "s"))))",
+                     R"((let 7 "c" (callIndirect (local 1) (int 3))))" } },
         { .source = "let f (n: i64) =\n    let same x = x\n    let twice x = (same x, same [x])\n"
-                    "    (twice n, twice \"s\")",
-          .parts = { "\"same\"", "(captures 1 3)" } },
+                    R"(    (twice n, twice "s"))",
+          .parts = { R"("same")", "(captures 1 3)" } },
         { .source = "let f (n: i64) =\n    let unused x = x\n    n", .parts = { "(notChecked) (local 0))" } },
         { .source = "let f (x: 'a) =\n    let pair y = (x, y)\n    (pair 1, pair x)",
-          .parts = { "(generics ())", "(let 1 \"pair\"", "(let 3 \"pair\"" } },
+          .parts = { "(generics ())", R"((let 1 "pair")", R"((let 3 "pair")" } },
         { .source = "let f (n: i64) =\n    let rec even k = if k == 0 then true else odd (k - 1)\n"
                     "    and odd k = if k == 0 then false else even (k - 1)\n    even n",
           .parts = { "(captures 3)", "(captures 1)" } },
         { .source = "let f (p: (i64, i64)) =\n    let (a, b) = p\n    a * b",
-          .parts = { "(let 1 \"\" (local 0))",
-                     "(let 2 \"a\" (match (local 1) (arm (tuple (bind 3 \"a\") (wildcard)) (local 3))))" } },
+          .parts = { R"((let 1 "" (local 0)))",
+                     R"((let 2 "a" (match (local 1) (arm (tuple (bind 3 "a") (wildcard)) (local 3)))))" } },
         { .source = "let f (a, b) c = a + b + c",
-          .parts = { "(params (0 \"\" 1) (1 \"c\" 0))",
-                     "(match (local 0) (arm (tuple (bind 2 \"a\") (bind 3 \"b\"))" } },
+          .parts = { R"((params (0 "" 1) (1 "c" 0)))",
+                     R"((match (local 0) (arm (tuple (bind 2 "a") (bind 3 "b")))" } },
     });
 }
 
@@ -295,8 +360,8 @@ TEST_CASE("Lowering: tail calls")
         { .source = "let rec all (n: i64): bool = n == 0 || all (n - 1)",
           .parts = { "(callDirect (topLevel 0)" } },
         { .source = "let f x =\n    println x\n    println x",
-          .parts = { "(callDirect (builtin \"println\") (typeArgs 0) (local 0)) (callDirect (builtin "
-                     "\"println\") tail" } },
+          .parts = { R"((callDirect (builtin "println") (typeArgs 0) (local 0)) (callDirect (builtin )"
+                     R"("println") tail)" } },
     });
 }
 
@@ -304,26 +369,27 @@ TEST_CASE("Lowering: the top level")
 {
     checkSamples({
         { .source = "println \"a\"\nlet x = ps ()\nprintln x",
-          .parts = { "(string \"a\")) (initTopLevel 0 (callDirect (builtin \"ps\") (typeArgs) (unit))) "
-                     "(callDirect (builtin \"println\")" } },
+          .parts = { R"((string "a")) (initTopLevel 0 (callDirect (builtin "ps") (typeArgs) (unit))) )"
+                     R"((callDirect (builtin "println"))" } },
         { .source = "let rec f (n: i64): i64 = if n < 1 then 0 else g (n - 1)\nand g (n: i64): i64 = f n",
-          .parts = { "(function 0 \"f\"", "(group 0)", "(callDirect (topLevel 1)", "(function 1 \"g\"" } },
+          .parts = { R"((function 0 "f")", "(group 0)", "(callDirect (topLevel 1)", R"((function 1 "g")" } },
         { .source = "let same a b = a == b\nlet less a b = a < b && same a b\nprintln (same 1 2)",
           .parts = { "(generics (comparable))",
                      "(generics (ordered))",
                      "(callDirect (topLevel 0) (typeArgs 5)" } },
         { .source = "module Inner =\n    let private x = 1\n    let y = x + 1\nprintln Inner.y",
-          .parts = { "(value 0 \"Inner.x\" private", "(value 1 \"Inner.y\"" } },
+          .parts = { R"((value 0 "Inner.x" private)", R"((value 1 "Inner.y")" } },
         { .source = "let (a, b) = (1, 2)\nprintln (a + b)",
-          .parts = { "(match (tuple (int 1) (int 2)) (arm (tuple (bind 0 \"a\") (bind 1 \"b\")) (block "
+          .parts = { R"((match (tuple (int 1) (int 2)) (arm (tuple (bind 0 "a") (bind 1 "b")) (block )"
                      "(cleanup) (initTopLevel 0 (local 0)) (initTopLevel 1 (local 1)))))" } },
-        { .source = "let f = fun x y -> x + y + 1", .parts = { "(function 0 \"f\" (type 2) (arity 2)" } },
+        { .source = "let f = fun x y -> x + y + 1", .parts = { R"((function 0 "f" (type 2) (arity 2))" } },
         { .source = "let f (x: i64)\n    requires x > 0\n    ensures result > 0\n  = x",
-          .parts = { "(notChecked \"requires\" \"ensures\")" } },
+          .parts = { R"((notChecked "requires" "ensures"))" } },
         { .source = "let f (x: i64) =\n    assert x > 0\n    x",
-          .parts = { "(notChecked \"assert\") (local 0)" } },
-        { .source = "assume 1 > 0 because \"so\"", .parts = { "(main (notChecked \"assume\") (cleanup))" } },
-        { .source = "let f (x: i64 where self > 0) = x", .parts = { "(notChecked \"where\")" } },
+          .parts = { R"((notChecked "assert") (local 0))" } },
+        { .source = R"(assume 1 > 0 because "so")",
+          .parts = { R"((main (notChecked "assume") (cleanup)))" } },
+        { .source = "let f (x: i64 where self > 0) = x", .parts = { R"((notChecked "where"))" } },
         { .source = "let f () uses net = 1", .parts = { "(notChecked)" } },
     });
 }
@@ -344,7 +410,7 @@ TEST_CASE("Lowering: less usual programs have valid trees")
         "let _ = 5\nlet () = println 1\nlet f () =\n    let _ = 6\n    let () = println 2\n    ()\nf ()",
         "let f (p: ((i64, str), bool)) =\n    let ((a, _), c) = p\n    (a, c)",
         "let ((a, b), _) = ((1, 2), 3)\nlet f x = a + b + x",
-        "let export NAME = \"x\"",
+        R"(let export NAME = "x")",
         "for ((a, b), c) in [((1, 2), 3)] do println (a + b + c)",
         "for i in (1..3) do println i",
         "let f (n: i64) =\n    let rec a x = if n > 0 then b [x] else 0\n    and b (y: list<i64>) = length "
@@ -365,7 +431,7 @@ TEST_CASE("Lowering: less usual programs have valid trees")
         "let f (n: i64): i64 =\n    while true do\n        let a = n\n    n",
         "let f (n: i64) =\n    for i in 1..n do\n        assert i > 0",
         "let f (t: (i64, (str, bool))) = t.snd.fst",
-        "println $\"{1 + 2} and {[1; 2]}{(1, true)}\"",
+        R"(println $"{1 + 2} and {[1; 2]}{(1, true)}")",
         "let f (x: 'a) =\n    let g (y: 'a) = [x; y]\n    g x",
     });
     for (auto const source: sources)
