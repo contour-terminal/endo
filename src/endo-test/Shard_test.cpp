@@ -25,7 +25,7 @@ TEST_CASE("Shard.parse")
 {
     CHECK(parseShard("2/8") == Shard { .number = 2, .count = 8 });
     CHECK(parseShard("8/8") == Shard { .number = 8, .count = 8 });
-    for (auto const text: { "", "2", "/", "0/8", "9/8", "0/0", "1/", "a/8", "1/8x", "-1/8" })
+    for (auto const* const text: { "", "2", "/", "0/8", "9/8", "0/0", "1/", "a/8", "1/8x", "-1/8" })
     {
         CAPTURE(text);
         CHECK(parseShard(text) == std::nullopt);
