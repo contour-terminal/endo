@@ -5,6 +5,7 @@
 #include <format>
 #include <utility>
 
+#include <commands/Programs.hpp>
 #include <runtime/natives/Processes.hpp>
 #include <runtime/natives/SystemText.hpp>
 
@@ -48,9 +49,11 @@ namespace
                 CommandError { .code = SignalBase + result.signal,
                                .message = std::format("signal {} ended '{}'", result.signal, program) });
         if (result.exitCode != 0)
+        {
+            auto const code = commands::toErrorCode(result.exitCode);
             return std::unexpected(
-                CommandError { .code = result.exitCode,
-                               .message = std::format("'{}' ended with {}", program, result.exitCode) });
+                CommandError { .code = code, .message = std::format("'{}' ended with {}", program, code) });
+        }
         return {};
     }
 
