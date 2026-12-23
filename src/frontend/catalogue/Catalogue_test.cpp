@@ -632,6 +632,11 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .column = 13,
           .message = "'f' is defined twice" },
         { .file = "Prelude.endo",
+          .source = "let f (x: i64) (x: i64): i64 = x",
+          .line = 1,
+          .column = 17,
+          .message = "the name 'x' is given twice" },
+        { .file = "Prelude.endo",
           .source = "let mut f (x: i64): i64 = x",
           .line = 1,
           .column = 9,
@@ -758,6 +763,42 @@ TEST_CASE("Catalogue: files can use types of later files", "[frontend][catalogue
     auto const* const function = catalogue->findFunction("M.f");
     REQUIRE(function != nullptr);
     CHECK(toString(function->type) == "T<i64> -> U");
+}
+
+TEST_CASE("Catalogue: it lists its functions and types", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(std::vector<LibraryFile> {
+        { .name = "N.endoi", .content = "type U = | A\ntype T = { x: i64 }\nval Mn.h : i64" },
+        { .name = "Prelude.endo", .content = "let g (x: i64): i64 = x\nlet private p (x: i64): i64 = x" },
+        { .name = "M.endo",
+          .content = "let f (x: i64): i64 = x\nmodule In =\n    let i (x: i64): i64 = x" } });
+    REQUIRE(catalogue.has_value());
+    CHECK(std::ranges::equal(catalogue->functions() | std::views::transform(&CatalogueFunction::name),
+                             std::to_array<std::string_view>({ "M.In.i", "M.f", "Mn.h", "g" })));
+    CHECK(std::ranges::equal(catalogue->types() | std::views::transform(&CatalogueType::name),
+                             std::to_array<std::string_view>({ "T", "U" })));
+
+    for (auto const* const module: { "M", "M.In", "Mn" })
+    {
+        INFO(module);
+        CHECK(catalogue->hasModule(module));
+    }
+    for (auto const* const name: { "", "g", "p", "In", "M.f", "M.", "T", "Z", "m" })
+    {
+        INFO(name);
+        CHECK_FALSE(catalogue->hasModule(name));
+    }
+}
+
+TEST_CASE("Catalogue: the types of the language", "[frontend][catalogue]")
+{
+    CHECK(std::ranges::is_permutation(languageTypes(), LanguageTypes));
+    CHECK(std::ranges::all_of(LanguageTypes, isLanguageType));
+    for (auto const* const name: { "", "I64", "int", "Option", "Error" })
+    {
+        INFO(name);
+        CHECK_FALSE(isLanguageType(name));
+    }
 }
 
 TEST_CASE("Catalogue: it has every name that the strict programs use", "[frontend][catalogue][corpus]")

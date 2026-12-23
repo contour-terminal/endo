@@ -9,6 +9,8 @@ add_library(endo-frontend STATIC
     catalogue/Catalogue.hpp
     catalogue/Catalogue.cpp
     catalogue/LibraryFile.hpp
+    check/RepeatedNames.hpp
+    check/RepeatedNames.cpp
     check/Scheme.hpp
     check/Scheme.cpp
     syntax/Command.hpp
@@ -65,6 +67,7 @@ if(ENDO_TESTING)
         Diagnostic_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
+        check/RepeatedNames_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp

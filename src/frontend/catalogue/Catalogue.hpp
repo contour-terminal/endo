@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,6 +64,16 @@ class Catalogue
     /// @return The type, or null if there is none. Types such as `i64` and `list` are not in the catalogue.
     [[nodiscard]] CatalogueType const* findType(std::string_view name) const;
 
+    /// @return All functions and values, sorted by name.
+    [[nodiscard]] auto functions() const { return std::views::values(_functions); }
+
+    /// @return All types in the catalogue, sorted by name.
+    [[nodiscard]] auto types() const { return std::views::values(_types); }
+
+    /// @param name A name such as `Option`.
+    /// @return Whether there are functions or values whose names start with it and a dot.
+    [[nodiscard]] bool hasModule(std::string_view name) const;
+
   private:
     class Loader;
 
@@ -72,6 +83,13 @@ class Catalogue
     std::map<std::string, CatalogueFunction, std::less<>> _functions;
     std::map<std::string, CatalogueType, std::less<>> _types;
 };
+
+/// @return The names of the types that are a part of the language, such as `i64` and `list`.
+[[nodiscard]] std::vector<std::string_view> languageTypes();
+
+/// @param name The name of a type.
+/// @return Whether it is a part of the language. Such a type is not in the catalogue.
+[[nodiscard]] bool isLanguageType(std::string_view name);
 
 /// What replaces a function that was removed.
 enum class ReplacementKind : uint8_t

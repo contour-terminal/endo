@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/RepeatedNames.hpp>
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -143,12 +144,6 @@ namespace
             if (primitiveInfo(primitive).name == name)
                 return primitive;
         return std::nullopt;
-    }
-
-    [[nodiscard]] bool isPartOfLanguage(std::string_view typeName)
-    {
-        return primitiveNamed(typeName).has_value()
-               || syntax::findRow(TypeConstructors, typeName, &TypeConstructor::name) != nullptr;
     }
 
     /// Reports each name that stands more than once in a list. Empty names do not count.
@@ -432,6 +427,7 @@ class Catalogue::Loader
         if (name != PreludeName)
             source.module = name;
         source.statements = syntax::parse(file.content, file.name, source.diagnostics).statements;
+        reportRepeatedNames(source.statements, source.diagnostics);
         return source;
     }
 
@@ -466,7 +462,7 @@ class Catalogue::Loader
 
     void addType(Source& source, syntax::Identifier const& name, CatalogueType&& type)
     {
-        if (isPartOfLanguage(name.name) || !_catalogue._types.try_emplace(name.name, std::move(type)).second)
+        if (isLanguageType(name.name) || !_catalogue._types.try_emplace(name.name, std::move(type)).second)
             source.diagnostics.error(name.range, std::format("the type '{}' is defined twice", name.name));
     }
 
@@ -800,6 +796,28 @@ CatalogueType const* Catalogue::findType(std::string_view name) const
 {
     auto const position = _types.find(name);
     return position == _types.end() ? nullptr : &position->second;
+}
+
+bool Catalogue::hasModule(std::string_view name) const
+{
+    auto const prefix = std::format("{}.", name);
+    auto const first = _functions.lower_bound(prefix);
+    return first != _functions.end() && first->first.starts_with(prefix);
+}
+
+std::vector<std::string_view> languageTypes()
+{
+    auto names = std::vector<std::string_view> {};
+    for (auto const primitive: valuesUpTo(typedtree::Primitive::Unit))
+        names.push_back(primitiveInfo(primitive).name);
+    std::ranges::transform(TypeConstructors, std::back_inserter(names), &TypeConstructor::name);
+    return names;
+}
+
+bool isLanguageType(std::string_view name)
+{
+    return primitiveNamed(name).has_value()
+           || syntax::findRow(TypeConstructors, name, &TypeConstructor::name) != nullptr;
 }
 
 std::span<RemovedFunction const> removedFunctions() noexcept
