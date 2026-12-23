@@ -313,3 +313,92 @@ TEST_CASE("echo joins its arguments and knows escapes", "[commands]")
         CHECK(runWith(services, arguments) == Outcome { .output = std::string { output } });
     }
 }
+
+TEST_CASE("cat shows parts of its input", "[commands]")
+{
+    auto services = Services {};
+    struct Row
+    {
+        Arguments arguments;
+        std::string_view input;
+        std::string_view output;
+    };
+    for (auto const& [arguments, input, output]: std::initializer_list<Row> {
+             { .arguments = { "cat", "-A" }, .input = "a\tb\n", .output = "a^Ib$\n" },
+             { .arguments = { "cat", "--range", "2..4" }, .input = "a\nb\nc\nd\ne\n", .output = "b\nc\nd\n" },
+             { .arguments = { "cat", "--range=2..3" }, .input = "a\nb\nc\nd\n", .output = "b\nc\n" },
+             { .arguments = { "cat", "--range", "2..2" }, .input = "a\nb\nc\n", .output = "b\n" },
+             { .arguments = { "cat", "-r", "3.." }, .input = "a\nb\nc\nd\ne\n", .output = "c\nd\ne\n" },
+             { .arguments = { "cat", "-r", "..2" }, .input = "a\nb\nc\nd\ne\n", .output = "a\nb\n" },
+             { .arguments = { "cat", "-sr", "1..6" }, .input = "a\n\n\n\nb\nc\n", .output = "a\n\nb\nc\n" },
+         })
+    {
+        CAPTURE(arguments);
+        CHECK(runWith(services, arguments, input) == Outcome { .output = std::string { output } });
+    }
+
+    for (auto const& arguments: std::initializer_list<Arguments> {
+             { "cat", "--range", ".." },
+             { "cat", "--range", "5..2" },
+             { "cat", "--range", "abc..5" },
+             { "cat", "-r" },
+             { "cat", "--indent", "abc" },
+             { "cat", "--indent", "-1" },
+             { "cat", "--indent" },
+         })
+    {
+        CAPTURE(arguments);
+        auto const refused = runWith(services, arguments, "a\n");
+        CHECK(refused.exitCode == 1);
+        CHECK(refused.output.empty());
+        CHECK(refused.errors.starts_with("cat: "));
+    }
+}
+
+TEST_CASE("cat passes on the bytes of a file that no terminal shows", "[commands]")
+{
+    auto services = Services {};
+    auto const image = std::string { "P6\n1 1\n255\n" };
+    auto const binary = std::string("hello\0world", 11);
+    auto const markdown = std::string { "# Title\n\n[Docs](https://endo-lang.org/)\n" };
+    REQUIRE(services.files.writeFile("/raw.ppm", image).has_value());
+    REQUIRE(services.files.writeFile("/binary.dat", binary).has_value());
+    REQUIRE(services.files.writeFile("/page.md", markdown).has_value());
+
+    CHECK(runWith(services, { "cat", "--raw", "/raw.ppm" }) == Outcome { .output = image });
+    CHECK(runWith(services, { "cat", "--raw", "/binary.dat" }) == Outcome { .output = binary });
+    CHECK(runWith(services, { "cat", "/page.md" }) == Outcome { .output = markdown });
+    CHECK(runWith(services, { "cat", "--raw", "/page.md" }) == Outcome { .output = markdown });
+    CHECK(runWith(services, { "cat", "--raw", "--indent", "5", "/page.md" })
+          == Outcome { .output = markdown });
+    auto const numbered = runWith(services, { "cat", "-n", "/page.md" });
+    CHECK(numbered.output.contains("1\t# Title"));
+    CHECK_FALSE(numbered.output.contains("\033]8;;"));
+}
+
+TEST_CASE("cat follows links and says why it cannot read", "[commands]")
+{
+    auto services = Services {};
+    REQUIRE(services.files.writeFile("/target.txt", "through the link\n").has_value());
+    REQUIRE(services.files.writeFile("/locked.txt", "secret\n").has_value());
+    REQUIRE(services.files.createDirectory("/adir").has_value());
+    services.files.addSymlink("/link.txt", "/target.txt");
+    services.files.denyAccess("/locked.txt");
+
+    CHECK(runWith(services, { "cat", "/link.txt" }) == Outcome { .output = "through the link\n" });
+    CHECK(runWith(services, { "cat", "/adir" }).errors.contains("Is a directory"));
+    CHECK(runWith(services, { "cat", "/locked.txt" }).errors.contains("Permission denied"));
+}
+
+TEST_CASE("cat lists its options", "[commands]")
+{
+    auto services = Services {};
+    for (auto const* const flag: { "--help", "-h" })
+    {
+        CAPTURE(flag);
+        auto const help = runWith(services, { "cat", flag });
+        CHECK(help.exitCode == 0);
+        for (auto const* const option: { "# cat", "--number", "--range", "--columns", "--rows", "--raw" })
+            CHECK(help.output.contains(option));
+    }
+}
