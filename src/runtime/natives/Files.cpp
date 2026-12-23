@@ -128,9 +128,9 @@ void Files::close(Handle handle)
     _open.erase(handle);
 }
 
-void Files::closeAll()
+void Files::closeFrom(Handle first)
 {
-    _open.clear();
+    std::erase_if(_open, [first](auto const& file) { return file.first >= first; });
 }
 
 std::expected<std::optional<std::string>, std::string> Files::readLine(Handle handle)

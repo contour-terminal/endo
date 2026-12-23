@@ -36,6 +36,8 @@
 namespace endo::commands
 {
 
+class Jobs;
+
 /// What the text of an argument stands for.
 enum class ArgumentKind : std::uint8_t
 {
@@ -91,13 +93,23 @@ enum class OutputMode : std::uint8_t
     Capture, ///< It is the result.
 };
 
+/// Whether anybody waits for a pipeline.
+enum class Placement : std::uint8_t
+{
+    Foreground, ///< run() returns once it has ended.
+    Background, ///< `&`: run() returns once it has started. Needs Services::jobs. Not for
+                ///< OutputMode::Capture.
+};
+
 /// Stages that run at the same time, each of which reads what the one before it writes.
 struct Pipeline
 {
-    platform::EnvironmentOverlay variables; ///< For the programs only.
-    std::optional<std::string> input;       ///< What the first stage reads, if not the standard input.
-    std::vector<Stage> stages;              ///< At least one.
-    OutputMode mode = OutputMode::Print;    ///< What becomes of the output.
+    platform::EnvironmentOverlay variables;      ///< For the programs only.
+    std::optional<std::string> input;            ///< What the first stage reads, if not the standard input.
+    std::vector<Stage> stages;                   ///< At least one.
+    OutputMode mode = OutputMode::Print;         ///< What becomes of the output.
+    Placement placement = Placement::Foreground; ///< Whether run() waits for it.
+    std::string text; ///< As the user wrote it, for `jobs`. If empty, it is made from the stages.
 };
 
 /// The standard streams of endo.
@@ -108,12 +120,24 @@ struct StandardHandles
     core::platform::NativeHandle errors = core::platform::InvalidHandle; ///< Where all stages write errors.
 };
 
-/// What Ctrl-C asks for.
+/// What Ctrl-C asks for, or whoever else ends a pipeline.
 enum class Interrupt : std::uint8_t
 {
     None,    ///< It was not pressed.
     Noted,   ///< It was pressed.
     Abandon, ///< It was pressed again during cleanup: return at once.
+    /// Nobody waits for the pipeline any longer: end all stages, programs by force if need be, and return
+    /// Stopped once they have ended.
+    End,
+};
+
+/// In which process group a pipeline that is no job starts its programs.
+enum class ProgramGroup : std::uint8_t
+{
+    Shared, ///< In that of endo. A terminal sends Ctrl-C to both.
+    /// Each in one of its own, so that Interrupt::End also reaches what the program has started. Ctrl-C does
+    /// not get there, so `takeInterrupt` should answer a press with Interrupt::End.
+    Own,
 };
 
 /// What running a pipeline needs. Everything it refers to is used by several threads at once.
@@ -122,9 +146,11 @@ struct Services
     core::platform::FileSystem& files;                  ///< All files, but not those of redirects.
     core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
     core::platform::ProcessEnvironment& environment;    ///< What programs inherit. Only `cd` changes it.
-    platform::ProcessManager& processes;                ///< Starts programs and opens files for them.
-    platform::ProcessProvider const& processList;       ///< All processes of the system.
-    platform::SystemInformation const& system;          ///< Names, the user, the time.
+    /// Starts programs and opens files for them. Must live as long as the process, since threads that wait
+    /// for the system can use it after run() has returned. They use nothing else of this.
+    platform::ProcessManager& processes;
+    platform::ProcessProvider const& processList;             ///< All processes of the system.
+    platform::SystemInformation const& system;                ///< Names, the user, the time.
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
     /// Makes what copies to the clipboard. Each command gets its own, since it cannot be shared.
     std::function<core::tui::ClipboardWriter()> makeClipboard;
@@ -141,13 +167,26 @@ struct Services
         return std::thread { std::move(run) };
     };
 
-    /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
-    /// cleanup. Must not be empty.
+    /// Whether Ctrl-C was pressed since the last question. Must not be empty.
+    ///
+    /// During cleanup, the caller prints a warning for the first press and answers None, so that the pipeline
+    /// goes on: `& rm -r tmp` in a cleanup has to do its work. For the second press it answers Abandon.
     std::function<Interrupt()> takeInterrupt;
 
     /// Called by run() before it returns, if a built-in command could not write because nobody reads the
     /// standard output any more. That is no failure of the command. Empty if it does not matter.
     std::function<void()> readerIsGone;
+
+    /// Notes a Ctrl-C that endo did not see, so that the next takeInterrupt() answers as for any other. While
+    /// a job owns the terminal, the key only reaches the job. If empty, such a press counts as
+    /// Interrupt::Noted.
+    std::function<void()> noteInterrupt;
+
+    /// Job control, or null where there is none: in scripts, files and `endo -c`. With it, printed pipelines
+    /// that contain a program become jobs, see Jobs.
+    Jobs* jobs = nullptr;
+
+    ProgramGroup programGroup = ProgramGroup::Shared; ///< Where programs start that are no jobs.
 };
 
 /// Ctrl-C was pressed again during cleanup.
@@ -168,6 +207,10 @@ struct TooLarge
 using PipelineResult = std::variant<std::string, CommandError, Stopped, Abandoned, TooLarge>;
 
 /// Runs a pipeline and waits for all of its stages.
+///
+/// If it is a job, see Services::jobs, it can also be stopped. The error then has the code 128 plus the
+/// number of `SIGTSTP`, which is 146 on macOS and 148 on Linux. A job that starts in the background gives an
+/// empty text.
 ///
 /// The process has to have called ignoreClosedPipes() before. What the caller has buffered for the standard
 /// output has to be written before. If a pattern matches

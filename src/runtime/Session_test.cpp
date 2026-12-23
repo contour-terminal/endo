@@ -31,6 +31,7 @@
 #include <runtime/Interrupts.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/SessionHost.hpp>
 #include <runtime/TestEngine.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -239,6 +240,7 @@ std::string text(std::expected<Ending, std::string> const& ending)
                           [](Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](Cancelled const&) { return std::string { "cancelled" }; },
                           [](NobodyReads const&) { return std::string { "nobody reads" }; },
+                          [](LimitReached const&) { return std::string { "limit reached" }; },
                           [](Abandoned const& abandoned) { return "abandoned: " + abandoned.reason; },
                       },
                       *ending);
@@ -362,6 +364,18 @@ TEST_CASE("Session.a_program_that_nobody_reads_is_stopped")
     host.reset();
     host.written = endo::platform::WriteResult::Complete;
     CHECK(text(session.run(script("(call $hello)"))) == "completed");
+}
+
+TEST_CASE("Session.a_kept_function_does_not_notice_that_nobody_reads")
+{
+    auto host = TestHost {};
+    host.written = endo::platform::WriteResult::Closed;
+    auto sessionHost = SessionHost { host };
+    CHECK(sessionHost.write(Stream::Output, "a") == endo::platform::WriteResult::Closed);
+    sessionHost.setMode(SessionHost::Mode::Detached);
+    CHECK(sessionHost.write(Stream::Output, "b") == endo::platform::WriteResult::Complete);
+    CHECK(sessionHost.write(Stream::Error, "c") == endo::platform::WriteResult::Complete);
+    CHECK(sessionHost.flush() == endo::platform::WriteResult::Complete);
 }
 
 TEST_CASE("Session.interrupt_during_cleanup")

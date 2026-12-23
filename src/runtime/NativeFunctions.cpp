@@ -65,6 +65,8 @@ namespace
 
         [[nodiscard]] natives::Library& library() const { return *_services.library; }
 
+        [[nodiscard]] SessionHost& host() const { return _services.host; }
+
         /// Writes what the program prints.
         void write(Stream stream, std::string_view text) const
         {
@@ -516,7 +518,13 @@ std::vector<NativeFunction> systemFunctions()
         native(
             "exec",
             +[](Call& call, Text program, Texts arguments) -> Stoppable<expected<void, CommandError>> {
-                return { call.library().processes.exec(program, arguments, call.stop()) };
+                auto& processes = call.library().processes;
+                if (call.host().mode() != SessionHost::Mode::Detached)
+                    return { processes.exec(program, arguments, call.stop()) };
+                auto errors = string {};
+                auto result = processes.execDetached(program, arguments, call.stop(), errors);
+                call.write(Stream::Error, errors);
+                return { std::move(result) };
             }),
         native(
             "ps", +[](Call& call) { return call.library().processes.list(); }),

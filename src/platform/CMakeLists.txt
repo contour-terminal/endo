@@ -8,6 +8,8 @@ add_library(endo-platform STATIC
     WaitResult.hpp
     Process.hpp
     Process.cpp
+    ProcessEnding.hpp
+    ProcessEnding.cpp
     EnvironmentBlock.hpp
     EnvironmentBlock.cpp
     Pipe.hpp

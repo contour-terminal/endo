@@ -21,6 +21,9 @@
 #if defined(_WIN32)
     #include <fcntl.h>
     #include <io.h>
+#else
+    #include <termios.h>
+    #include <unistd.h>
 #endif
 
 namespace
@@ -57,8 +60,10 @@ int main(int argc, char const* argv[])
         std::cout << core::LiveEnvironment {}.get(value).value_or("(none)");
         return 0;
     }
-    if (action == "wait")
+    if (action == "wait" || action == "ready-wait")
     {
+        if (action == "ready-wait")
+            std::cout << "ready\n" << std::flush;
         std::this_thread::sleep_for(std::chrono::milliseconds { toNumber(value) });
         std::cout << "done\n";
         return 0;
@@ -73,6 +78,34 @@ int main(int argc, char const* argv[])
         std::cout << "two\n";
         return 0;
     }
+#if !defined(_WIN32)
+    if (action == "terminal")
+    {
+        std::cout << (tcgetpgrp(STDIN_FILENO) == getpgrp() ? "mine\n" : "not mine\n");
+        return 0;
+    }
+    if (action == "silent")
+    {
+        // Changes the mode of the terminal, and ends without changing it back.
+        auto settings = termios {};
+        tcgetattr(STDIN_FILENO, &settings);
+        settings.c_lflag &= ~tcflag_t { ECHO };
+        tcsetattr(STDIN_FILENO, TCSANOW, &settings);
+        return toNumber(value) == 0 ? 0 : std::raise(toNumber(value));
+    }
+    if (action == "suspend")
+    {
+        // Stops itself, but not its group.
+        std::raise(SIGSTOP);
+        std::cout << "continued\n";
+        return 0;
+    }
+    if (action == "suspend-key")
+    {
+        std::cout << (std::signal(SIGTSTP, SIG_DFL) == SIG_IGN ? "ignored\n" : "stops\n");
+        return 0;
+    }
+#endif
     if (action == "copy")
     {
         auto line = std::string {};

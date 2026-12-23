@@ -1,5 +1,5 @@
 ; Ctrl-C while a program runs that ends normally all the same: the program has handled it, and the script goes on.
-; interrupts: not-pressed pressed
+; interrupts: not-pressed not-pressed not-pressed pressed
 ; expect: done
 ; expect: Ok ()
 ; expect: after

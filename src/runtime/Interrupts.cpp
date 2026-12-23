@@ -6,10 +6,19 @@
 namespace endo::runtime
 {
 
+void Interrupts::startProgram(std::optional<std::chrono::milliseconds> limit) noexcept
+{
+    _state = State::NotWarned;
+    _reader = Reader::Present;
+    _reason = Reason::None;
+    _deadline = limit.transform([this](auto duration) { return _clock->now() + duration; });
+    _isDeadlineOfCleanup = false;
+}
+
 InterruptAnswer Interrupts::answer(InterruptPhase phase) noexcept
 {
-    auto const pressed = answerCtrlC(phase);
-    return pressed != InterruptAnswer::GoOn ? pressed : answerReader(phase);
+    auto const answer = answerForCommand(phase);
+    return answer != InterruptAnswer::GoOn ? answer : answerReader(phase);
 }
 
 InterruptAnswer Interrupts::answerReader(InterruptPhase phase) noexcept
@@ -20,38 +29,84 @@ InterruptAnswer Interrupts::answerReader(InterruptPhase phase) noexcept
     switch (phase)
     {
         case InterruptPhase::Running:
-            // Stays so until the program is really ending: what asked may have finished anyway.
-            _stopReason = StopReason::NobodyReads;
+            // Stays so until the program is really ending: what asked may have finished anyway. An earlier
+            // press did not end the program, as it is still running, so it was meant for a command.
+            _reason = Reason::NobodyReads;
             return InterruptAnswer::Cancel;
         case InterruptPhase::UnwindingStart: _reader = Reader::Done; return InterruptAnswer::GoOn;
         case InterruptPhase::Cleanup: break;
     }
     _reader = Reader::Done;
-    _stopReason = StopReason::NobodyReads;
+    note(Reason::NobodyReads);
     return InterruptAnswer::StopAfterCleanup;
 }
 
-InterruptAnswer Interrupts::answerCtrlC(InterruptPhase phase) noexcept
+InterruptAnswer Interrupts::answerForCommand(InterruptPhase phase) noexcept
 {
-    if (_host->takeInterrupt() == CtrlC::NotPressed)
-        return InterruptAnswer::GoOn;
+    auto const answer = _host->takeInterrupt() == CtrlC::Pressed ? answerPress(phase) : InterruptAnswer::GoOn;
+    return answer == InterruptAnswer::GoOn && _deadline ? answerTime(phase) : answer;
+}
 
+InterruptAnswer Interrupts::answerPress(InterruptPhase phase) noexcept
+{
     switch (phase)
     {
-        case InterruptPhase::Running: _stopReason = StopReason::CtrlC; return InterruptAnswer::Cancel;
+        case InterruptPhase::Running: note(Reason::Press); return InterruptAnswer::Cancel;
         case InterruptPhase::UnwindingStart: return InterruptAnswer::GoOn;
         case InterruptPhase::Cleanup: break;
     }
 
+    note(Reason::Press);
     if (_state != State::NotWarned)
     {
         _state = State::Abandoned;
         return InterruptAnswer::Abandon;
     }
     _state = State::Warned;
-    _stopReason = StopReason::CtrlC;
-    std::ignore = _host->write(Stream::Error, Warning);
+    // A program with a limit has no terminal that could show it, and ends soon in any case.
+    if (!_deadline)
+        std::ignore = _host->write(Stream::Error, Warning);
     return InterruptAnswer::StopAfterCleanup;
+}
+
+InterruptAnswer Interrupts::answerTime(InterruptPhase phase) noexcept
+{
+    auto const now = _clock->now();
+    auto const startCleanup = [&] {
+        _deadline = now + CleanupLimit;
+        _isDeadlineOfCleanup = true;
+    };
+    switch (phase)
+    {
+        case InterruptPhase::UnwindingStart:
+            // Otherwise the program ends for a reason of its own, and still has all of its time.
+            if (_reason != Reason::None)
+                startCleanup();
+            return InterruptAnswer::GoOn;
+        case InterruptPhase::Running:
+            if (now < *_deadline)
+                return InterruptAnswer::GoOn;
+            note(Reason::Limit);
+            return InterruptAnswer::Cancel;
+        case InterruptPhase::Cleanup: break;
+    }
+
+    if (now < *_deadline)
+        return InterruptAnswer::GoOn;
+    if (_isDeadlineOfCleanup)
+    {
+        _state = State::Abandoned;
+        return InterruptAnswer::Abandon;
+    }
+    note(Reason::Limit);
+    startCleanup();
+    return InterruptAnswer::StopAfterCleanup;
+}
+
+void Interrupts::note(Reason reason) noexcept
+{
+    if (_reason == Reason::None)
+        _reason = reason;
 }
 
 } // namespace endo::runtime
