@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions between commands and behind them
+# expect: TWO
+# expect: ONE!
+# expect: ["one"; "two"]
+# expect:
+# mode: check
+
+uses console
+
+let shout (text: str): str = toUpper text + "!"
+
+& echo "one two" | (replace " " "\n") | sort -r | (shout)
+# => TWO
+# => ONE!
+
+let words = (& echo "one two" | (split " "))?
+println words
+# => ["one"; "two"]

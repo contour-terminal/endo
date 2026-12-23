@@ -117,6 +117,15 @@ struct WordInfo
 /// @return Whether it can be a name as a whole.
 [[nodiscard]] bool isNameText(std::string_view text) noexcept;
 
+/// The `//` of a comment that something touches, as in `//server/share` and `//*`, or that is only slashes.
+/// It could be an argument of a command, and a command must not lose one without a word.
+struct PathInComment
+{
+    SourceRange range;         ///< Where the slashes are.
+    uint32_t layoutColumn = 0; ///< The column of its line, as in SyntaxToken::layoutColumn; 0 if a token
+                               ///< stands on the line before it.
+};
+
 /// A token, with what the layout rules need to know about it.
 struct SyntaxToken
 {
@@ -136,6 +145,7 @@ struct SyntaxToken
     bool isFirstOnLine = false;     ///< Whether no other token stands before it on its line.
     bool hasSpaceBefore = false;    ///< Whether it does not touch the token before it.
     bool hasTabInIndent = false;    ///< Whether it is the first on its line, behind a tab.
+    std::optional<PathInComment> pathBefore; ///< A path that was read as a comment in front of it.
 
     /// @return Whether it can be used as a name.
     [[nodiscard]] bool isName() const noexcept;
@@ -229,10 +239,8 @@ class TokenCursor
     /// @return The start of a comment that is not closed, once the end of the file has been reached.
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
 
-    /// @return Where a comment starts that begins with `//` behind the last word of a command, on the same
-    /// line,
-    ///         and looks like a path. Nothing if there is none before the current token.
-    [[nodiscard]] std::optional<SourceRange> const& pathInComment() const noexcept { return _pathInComment; }
+    /// @return How the source is read at the moment.
+    [[nodiscard]] ReadMode mode() const noexcept { return _mode; }
 
     /// @param range Where a token stands.
     /// @return The text from its start to the end of the line.
@@ -306,6 +314,7 @@ class TokenCursor
     [[nodiscard]] Position skipBlanksAndComments(Position position) noexcept;
     [[nodiscard]] std::optional<SyntaxToken> readWord();
     void noteComment(SourceRange const& range) noexcept;
+    void notePath(SourceRange const& range) noexcept;
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
     [[nodiscard]] SourceRange rangeOf(SourceLocationRange const& location) const noexcept;
     [[nodiscard]] SyntaxToken read();
@@ -324,12 +333,12 @@ class TokenCursor
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
     ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
     TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
-    bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.
-    CommentChain _comments;                    ///< The last comments that were read.
-    std::optional<SourceRange> _pathInComment; ///< See pathInComment().
-    std::size_t _inspectedLines = 0;           ///< The lines that nextDirectionChange() is done with.
-    bool _isAtStart = true;                    ///< Whether the lexer still has its first token.
-    SyntaxToken _current;                      ///< Comes last, because reading it needs the members above.
+    bool _isLexerBehind = false;                 ///< Whether the lexer has to be moved before it can read on.
+    CommentChain _comments;                      ///< The last comments that were read.
+    std::optional<PathInComment> _pathInComment; ///< The one in front of the token that is read next.
+    std::size_t _inspectedLines = 0;             ///< The lines that nextDirectionChange() is done with.
+    bool _isAtStart = true;                      ///< Whether the lexer still has its first token.
+    SyntaxToken _current;                        ///< Comes last, because reading it needs the members above.
 };
 
 /// @param token A token.

@@ -18,12 +18,13 @@ them. Everything else becomes nodes that exist already, or calls of built-ins.
 | `*.cpp` | the form `pattern`, one argument for each match |
 | `{a,b}` | an argument for each alternative |
 | `~` | a call of `Command.home` |
-| `& { A = "1" } cmd` | the form `set` in the `command` |
-| `> file`, `2>&1` and so on | the form `redirect` in the stage |
+| `& { A = "1" } cmd` | the form `set` in the `command`; a number or truth value goes through `toText` first |
+| `> file`, `2>&1` and so on | the form `redirect` in the stage; the file has to stand on the line of the operator, in quotes if its name starts with `#` or `//` |
 | a command as a statement | `match` on the result, with `exitWith` for `Error`, the same as `?` |
 | `args` | the built-in value `args`, as in version 1 |
 | `let export X = e` | a binding and a call of `Env.set`, as in version 1 |
 | `&&`, `\|\|`, `cmd &`, `$?` | not in files |
+| `// note` on the line of a command, or on a line of its own further right than the command | a comment, which needs a space behind `//`; `//x`, `//*` and `//` alone are errors, since they could be meant as arguments |
 
 **No generated code runs while a `command` runs.** All operands are evaluated before it, and functions are called after
 it. So a port can implement it as one call into its host. **(call: function stages are not nodes, for this reason)**
@@ -117,7 +118,8 @@ The checker turns each word into arguments.
 | `*.{c,h}` | two arguments, `pattern` with `"*.c"` and `pattern` with `"*.h"` |
 
 - **Braces** are expanded by the checker, from left to right. `{a..b}` takes two integers or two letters; anything else with
-  `..` is an error, and so are more than 10,000 words. **(call)**
+  `..` is an error, and so is an argument that becomes more than 10,000 words. If an end is written with zeros in front,
+  all numbers get that width: `{08..10}` is `08`, `09`, `10`. **(call)**
 - **Braces in a word with a hole:** the value of the hole is bound once, by a `let` in a `block` around the `command`. All
   other operands of the `command` that are not constant are then bound in the same way, so that the order of evaluation
   stays. **(call: the second sentence)**
@@ -137,7 +139,11 @@ These built-ins are new in the catalogue. **(call: all)**
 
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any number of
   directories, except those whose name starts with `.`, and follows no symbolic links. `\` makes the next character ordinary. **(call)**
-- `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set, as in POSIX.
+- Only a part of the path that is exactly `**` is recursive; one of three stars or more means the same as `*`. The checker
+  writes `**` only if the source has it in one piece and without quotes: `*{*,b}` becomes `*` and `*b`, and in
+  `*$"{x}"*` the last star becomes `***`, so that an empty `x` does not make `**` of it.
+- `[!…]` matches every character that is not in the set. `[^…]` means the same to a reader of the tree; the checker writes
+  `[!…]`. Classes such as `[[:alpha:]]` do not exist and are an error of the checker. A `]` directly behind `[` or `[!` belongs to the set, as in POSIX.
   A `[` without a `]` that closes it is an ordinary character. A range such as `[a-z]` goes by code point on every system.
 - Not a valid pattern: a reversed range such as `[9-0]`, since `& rm [!9-0]*` would take every file; on Windows also a drive
   behind the first part, as in `a/D:/*`. Nothing starts, and the result is an `Error` with code 1. **(call)**
@@ -167,7 +173,7 @@ These built-ins are new in the catalogue. **(call: all)**
 That nothing starts if step 3, 4 or 5 fails is a **(call)**: a pipeline that cannot work should have no effects.
 
 - **Where stages run.** A `program` is a process of its own. A `builtinCommand` runs inside Endo, at the same time as the
-  other stages; it does not wait for the whole output of the stage before it, unless it has to, as `sort` does. The host gives each a thread.
+  other stages; it does not wait for the whole output of the stage before it, unless it has to, as `sort` does. The host may give each a thread or a process of its own.
 - **Pipes** carry bytes, unchanged and not decoded. Each has a limited buffer, and a stage that writes to a full one waits.
 - **Input.** The first stage reads the `input` if there is one, otherwise the standard input of Endo. The `input` is
   written as UTF-8. If the stage stops reading, the rest is dropped without an error.
@@ -277,9 +283,11 @@ on half a text)**
 
 - The function gets the text as `capture` gives it, without one line break at the end. `Command.endLine` gives it back,
   because commands work on lines. The call has the range of the function stage. **(call)**
+- If two function stages follow each other, there is no `command` between them, and the second one gets the value of the
+  first unchanged, without `Command.endLine`.
 - The function expression is evaluated when its turn comes, after the stages before it. **(call)**
 - If a function stage divides a command with variables, each value is first bound by a `let`, so that it is evaluated once,
-  before anything starts. Every `command` of the pipeline gets all of the `set` forms.
+  before anything starts. Constants need no `let` and stay in place. Every `command` of the pipeline gets all of the `set` forms.
 
 `& cat a.txt | (toUpper) | sort` has these parts, without types and ranges:
 
@@ -456,6 +464,7 @@ let export VERSION = (& git describe)?
 | `& cd dir` | a `builtinCommand`. It changes the working directory of the running Endo process, for everything after it, also after the function returns. It must be the only stage of its pipeline, otherwise it is an error of the checker. **(call: it would run beside stages that use the directory)** |
 | `let export X = e` | a call of `Env.set`. Programs started later inherit the variable. |
 | `& exit`, `& export`, `& set`, `& unset`, `& source`, `& bind`, `& history`, `& dirconfig` | errors of the checker, with what to write instead where there is something **(call)** |
+| `& set-user-var NAME VALUE` | a `builtinCommand`. It only writes to the terminal, and does nothing if the output is none. |
 | `& read` | a `builtinCommand` that passes on one line of its input and takes no more than this line, so the next `& read` gets the next one. Names of variables behind it are an error. **(call)** |
 | `& jobs`, `& fg`, `& bg`, `& wait` | errors of the checker: only the prompt has jobs |
 

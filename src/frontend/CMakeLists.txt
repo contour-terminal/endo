@@ -11,14 +11,19 @@ add_library(endo-frontend STATIC
     catalogue/LibraryFile.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
+    check/CallArguments.hpp
     check/Checker.hpp
     check/Checker.cpp
     check/ClauseFinder.hpp
     check/ClauseFinder.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
+    check/CommandBraces.hpp
+    check/CommandBraces.cpp
     check/CommandPlaces.hpp
     check/CommandPlaces.cpp
+    check/CommandWords.hpp
+    check/CommandWords.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
     check/Exhaustiveness.hpp
@@ -58,6 +63,7 @@ add_library(endo-frontend STATIC
     check/Lowerer.cpp
     check/LowererBlock.cpp
     check/LowererCall.cpp
+    check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
     check/LowererOperator.cpp
@@ -151,6 +157,7 @@ add_library(endo-frontend STATIC
     syntax/StringEscape.hpp
     syntax/Syntax.hpp
     syntax/Table.hpp
+    syntax/TextFunctions.hpp
     syntax/TokenCursor.hpp
     syntax/TokenCursor.cpp
 )
@@ -180,6 +187,8 @@ if(ENDO_TESTING)
         catalogue/Catalogue_test.cpp
         check/Checker_test.cpp
         check/ClosestName_test.cpp
+        check/CommandBraces_test.cpp
+        check/CommandWords_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
@@ -194,6 +203,7 @@ if(ENDO_TESTING)
         check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp
         check/Library_test.cpp
+        check/LoweringCommand_test.cpp
         check/LoweringData_test.cpp
         check/LoweringClauses_test.cpp
         check/LoweringExit_test.cpp

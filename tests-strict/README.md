@@ -29,6 +29,8 @@ files, so `endo format` skips the folder in CI.
   --write-skipped` writes the lists anew. Look at the difference before you commit it: a new line can also mean that
   something broke.
 - Declare the effects of the top-level code with `uses`.
+- The files in `docs/` are the samples of the pages in `docs/strict/language/`, which show everything behind the
+  directives. Change both together. A line with `# =>` there repeats an `# expect:` line.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
   exceptions. A test runs in an empty folder of its own, where it can write files.

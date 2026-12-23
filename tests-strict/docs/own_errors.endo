@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A type for the errors of a program
+# expect: content
+# expect: 5 MB is too much
+# expect: there is no other
+# expect:
+# mode: check
+
+uses console
+
+type LoadError =
+    | Missing of name: str
+    | TooLarge of size: Size
+
+let load (name: str): result<str, LoadError> =
+    match name with
+    | "big" -> Error (TooLarge 5MB)
+    | "small" -> Ok "content"
+    | _ -> Error (Missing name)
+
+let report (name: str): unit =
+    match load name with
+    | Ok text -> println text
+    | Error (Missing which) -> println $"there is no {which}"
+    | Error (TooLarge size) -> println $"{size} is too much"
+
+each report ["small"; "big"; "other"]
+# => content
+# => 5 MB is too much
+# => there is no other

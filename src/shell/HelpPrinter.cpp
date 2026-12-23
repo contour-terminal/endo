@@ -311,6 +311,7 @@ void printHelp()
 
     // Subcommands
     h.header("SUBCOMMANDS");
+    h.subcommand("check FILE...", "Check programs in the strict language (see: endo check --help)");
     h.subcommand("format FILE...", "Format Endo source files (see: endo format --help)");
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     h.subcommand("agent COMMAND", "Manage AI agent providers and models");

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two names for one cell
+# expect: (25, 10)
+# expect: { owner = "Ann"; balance = ref 25 }
+# expect:
+# mode: check
+
+uses console
+
+type Account = { owner: str; balance: ref<i64> }
+
+let account = { owner = "Ann"; balance = ref 10 }
+let same = account
+let copy = { account with balance = ref account.balance.value }
+
+same.balance <- 25
+
+println (account.balance.value, copy.balance.value)
+# => (25, 10)
+
+println account
+# => { owner = "Ann"; balance = ref 25 }

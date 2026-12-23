@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Values, cases, conditions and alternatives in a match
+# expect: a large circle
+# expect: Rect (2.0, 3.0) with the area 6.0
+# expect: ("none", "a few", "many")
+# expect:
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of radius: f64
+    | Rect of width: f64 * height: f64
+    | Dot
+
+let describe (shape: Shape): str =
+    match shape with
+    | Circle radius when radius > 10.0 -> "a large circle"
+    | Circle _ -> "a circle"
+    | Rect (width, height) as whole -> $"{whole} with the area {width * height}"
+    | Dot -> "a dot"
+
+println (describe (Circle 20.0))
+# => a large circle
+
+println (describe (Rect (2.0, 3.0)))
+# => Rect (2.0, 3.0) with the area 6.0
+
+let size (n: i64): str =
+    match n with
+    | 0 -> "none"
+    | 1 | 2 | 3 -> "a few"
+    | _ -> "many"
+
+println (size 0, size 2, size 50)
+# => ("none", "a few", "many")

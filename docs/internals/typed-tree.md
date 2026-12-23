@@ -62,9 +62,11 @@ generic lists it or one that implies it: `ordered` implies both others, and `com
 `functionFree`.
 
 **Named types** are identified by module and name. Built-in ones such as `Error` have the module
-`builtin`. A type declared by a module has as its module the file name without directories and
-`.endo`. The name of a module begins with an upper-case letter, because only such files can be imported. So no
-module is called `builtin`. A type declared by a script or session file has the module `""`.
+`builtin`. A type declared by a module has as its module the name under which the whole program knows the file, which is not
+always the name that an `import` line has: if `Tools/A.endo` imports `Text` from its own folder, the module is
+`Tools.Text`. If a module is checked by itself and one of its imports has the same name, its own name is written with `./`
+in front, as in `./A`. The last part of a module's name begins with an upper-case letter, because only such files can be
+imported. So no module is called `builtin`. A type declared by a script or session file has the module `""`.
 
 A type declaration is one of these. `parameters` is the number of type parameters.
 
@@ -123,8 +125,8 @@ none and its whole right side is a `fun`, whose parameters then count; otherwise
 or mutable; only values can be mutable. A binding marked `private` is not exported. A binding also has
 `outlivesCommand`, which is false in every file and used by the prompt later. A binding of an inline module is a
 top-level binding named `Module.name`.
-In a tree of kind `module`, each name occurs once among the top-level bindings, private ones included, so an import
-always means one binding. In a script or session, a later binding can have the name of an earlier one; a program
+In a tree of kind `module`, each name but the empty one occurs once among the top-level bindings, private ones
+included, so an import always means one binding. In a script or session, a later binding can have the name of an earlier one; a program
 then means the later one, and each keeps its number. The validator does not check this.
 
 ### Declarations
@@ -223,7 +225,8 @@ functions passed to it in the same order and equally often.
 [`notChecked`](#unchecked-clauses) list and a clause `(cleanup (n target)…)`, always written after it, with `n`
 a binding number and `target` the closing function: the top-level bindings that `let use` closes, in binding
 order. They are closed in reverse when the script ends, by any way in which cleanup runs; a binding that never
-got its value is not closed. Modules have none.
+got its value is not closed. Modules have none. `let use _` is a private value with an empty name, since it needs
+a number to be closed by. So an empty name may occur several times.
 
 `(initTopLevel …)` stands where a value gets its value, in modules
 too; there is exactly one for each value, and none for a function. Imported modules initialise once,
@@ -386,8 +389,9 @@ The body is pure, so whether a second traversal runs it again is open.
 | `[a..s..b]` | a call of `rangeStep` with first, distance and last, `rangeStep a s b` |
 | `['a'..'e']` | a call of `charRange` with two arguments of type `str`, `charRange "a" "e"` |
 | `5MB`, `1.5h` | calls of `Size.fromBytes` and `TimeSpan.fromMilliseconds` with the computed whole number |
-| `let export X = e` | a binding followed by a call of `Env.set` |
-| a property | one or two functions |
+| `let export X = e` | a binding followed by a call of `Env.set`; a value that is no `str` goes through `toText` |
+| `X <- e` for a `let export mut X` | the `assign`, followed by the same call of `Env.set`, wherever it stands |
+| a property `x` | one or two top-level functions: `x` for its `get`, `x.set` for its `set` |
 | a binding in an inline module | a top-level binding named `Module.name` |
 | `force` | a call of the built-in `force` |
 | `args` | the built-in value `args`, of type `list<str>` |
@@ -456,8 +460,8 @@ becomes two redirects with the same range.
 | 8 | Handle Ctrl-C, see [below](#ctrl-c-while-a-command-runs). | |
 | 9 | Build the result, see [Failure of a command](#failure-of-a-command). | |
 
-- **Where stages run.** A `program` is a process of its own. A `builtinCommand` runs inside Endo, at the same time
-  as the other stages. It does not wait for the whole output of the stage before it, unless its task needs that, as
+- **Where stages run.** A `program` is a process of its own. A `builtinCommand` belongs to Endo and runs beside the
+  other stages, at the same time; the consumer may use a thread or a process of its own for it. It does not wait for the whole output of the stage before it, unless its task needs that, as
   for `sort`.
 - **Pipes** connect the output of each stage to the input of the next. They carry bytes, unchanged and not decoded.
   Each has a limited buffer, and a stage that writes to a full one waits.
@@ -484,7 +488,9 @@ becomes two redirects with the same range.
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any
   number of directories and follows no symbolic links. It does not match a directory whose name starts with `.`; to
   reach into one, a pattern needs a part for it that starts with an ordinary `.`. `\` makes the next character ordinary.
-- `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set. A
+- Only a part of the path that is exactly `**` matches directories in directories. A part of three stars or more means
+  the same as `*`.
+- `[!…]` matches every character that is not in the set, and `[^…]` means the same. A `]` directly behind `[` or `[!` belongs to the set. A
   `[` without a `]` that closes it is an ordinary character. A range such as `[a-z]` goes by code point on every
   system.
 - A pattern is not valid if it has a reversed range such as `[9-0]`, or, on Windows, a drive behind the first part,
@@ -704,6 +710,11 @@ negative step counts down.
 **Deferred evaluation.** A `lazy` body runs when the value is first forced, and only once. A `seq` body
 runs as its elements are asked for.
 
+A `lazy` body that needs its own value while it runs, for example through a `ref`, is a failed check of the running
+program, with the message `a lazy value needs its own value`: cleanup runs, and `tryWith` does not catch it. It has no
+mark, since the runtime notices it. If a body ends by a failure or Ctrl-C, the value stays unevaluated and may be forced
+again.
+
 **Building values.** Calls that build a list or string are never dropped, also when the result is unused. The one
 exception: calls of `concat`, or of `append`, that are direct arguments of each other may be merged into one
 step, without building the intermediate strings or lists, as long as the whole result is built. An
@@ -721,6 +732,11 @@ under way; it is printed. An `Error` returned by a closing function while nothin
 to standard error and the program goes on, the same as during an `exit`. After a failed check during cleanup,
 the remaining cleanup still runs. If nothing was under way, that failed check becomes the reason the program
 stops. If something was (a failed check, `exit` or Ctrl-C), it is printed and the first reason stays.
+
+An `exit` during cleanup, while a failed check, `exit` or Ctrl-C is under way, is dropped without a message. An
+`Error` that leaves `main` counts as under way too: an `exit` during its cleanup is dropped, the `Error` is printed
+after the cleanup, and its exit code counts, so that a failure never looks like a success. A failed check or Ctrl-C
+during that cleanup becomes the reason the program stops, and the `Error` is printed as well.
 
 **Printing.**
 

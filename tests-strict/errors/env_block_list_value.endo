@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: An environment block rejects a list value, also when it comes from a function
-# expect-error: expected str, got list<i64>
+# expect-error: the value of a variable must be a text, a truth value or a number, got list<i64>
 # mode: check
 
 let items () = [1; 2]

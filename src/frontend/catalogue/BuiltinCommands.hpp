@@ -66,7 +66,7 @@ inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
     { .name = "realpath", .use = CommandUse::Files },
     { .name = "rm", .use = CommandUse::Files },
     { .name = "set", .use = CommandUse::PromptOnly },
-    { .name = "set-user-var", .use = CommandUse::PromptOnly },
+    { .name = "set-user-var", .use = CommandUse::Files },
     { .name = "sleep", .use = CommandUse::Files },
     { .name = "sort", .use = CommandUse::Files },
     { .name = "source", .use = CommandUse::PromptOnly },

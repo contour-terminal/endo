@@ -89,7 +89,7 @@ namespace
                     result.closers[braces.back().position] = index;
                 braces.pop_back();
             }
-            else if (rest.front() == ']' && !brackets.empty())
+            else if (rest.front() == ']' && !brackets.empty() && !isFirstInSet(text, index))
             {
                 auto const start = brackets.back();
                 auto const inside = text.substr(start + 1, index - start - 1);
@@ -293,6 +293,22 @@ bool isVariableName(std::string_view text) noexcept
     return !text.empty() && !isDigit(text.front()) && std::ranges::all_of(text, [](char character) {
         return isDigit(character) || isLetter(character) || character == '_';
     });
+}
+
+bool isFirstInSet(std::string_view text, std::size_t index) noexcept
+{
+    constexpr auto Starts = std::array<std::string_view, 3> { "[", "[!", "[^" };
+    auto const before = text.substr(0, index);
+    if (std::ranges::none_of(Starts, [&](std::string_view start) { return before.ends_with(start); }))
+        return false;
+    // What ends a word or a part of a path.
+    auto const end = text.find_first_of("]/ \t\n|<>()'\"`;&$", index + 1);
+    return end != std::string_view::npos && text[end] == ']';
+}
+
+bool endsWithBracketSet(std::string_view text) noexcept
+{
+    return text.ends_with("]]") && isFirstInSet(text, text.size() - 2);
 }
 
 std::optional<WordMistake> findWordMistake(std::string_view text, WordPosition position)

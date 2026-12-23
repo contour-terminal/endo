@@ -354,6 +354,17 @@ namespace
         return result;
     }
 
+    /// @param character An ASCII character.
+    /// @param string The kind of string that it has to stand in.
+    /// @return It as it is written there.
+    [[nodiscard]] std::string writtenCharacter(char32_t character, StringKind string)
+    {
+        auto const text = std::string { static_cast<char>(character) };
+        if (character == U' ')
+            return codePointText(character);
+        return string == StringKind::Interpolated ? interpolatedText(text) : escapedText(text);
+    }
+
     /// @param fragment The source of a part of a string.
     /// @param offset Where the escape stands in it.
     /// @param escape The escape; it is wrong.
@@ -382,6 +393,12 @@ namespace
         {
             auto const isShown = isVisible(firstCharacterOf(source.substr(1)).value);
             hint = filled(info->hint, isShown ? written.substr(1) : std::string_view {});
+            if (written == "\\'")
+                hint = "write ' without a backslash";
+            else if (auto const character = foreignEscape(source.substr(1)))
+                hint = std::format("write {} for this character, or \\\\{} for a backslash",
+                                   writtenCharacter(*character, string),
+                                   written.substr(1));
             if (!isShown)
             {
                 range.endColumn = range.column + 1;

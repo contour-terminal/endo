@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <format>
+#include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <span>
@@ -8,6 +10,7 @@
 #include <tuple>
 #include <variant>
 
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/FileNames.hpp>
 
 namespace endo::frontend
@@ -25,7 +28,7 @@ namespace
         }
 
         /// @param names The names of the module around the statements.
-        void addAll(std::span<syntax::StmtPtr const> statements, NameTable& names) const
+        void addAll(std::span<syntax::StmtPtr const> statements, NameTable& names)
         {
             auto defined = std::set<std::string_view> {};
             auto const isNew = [&](std::string_view what, syntax::Identifier const& name) {
@@ -54,16 +57,53 @@ namespace
                     add(*import, names);
                 }
             }
+            if (names.path().empty())
+                _files = importedFiles(statements);
             defined.clear(); // a module can have the name of a type
             for (auto const& statement: statements)
                 if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 {
-                    std::ignore = isNew("module", module->name);
+                    if (isNew("module", module->name))
+                        checkFile(module->name, names);
                     addAll(statementsOf(*module), names.module(module->name.name));
                 }
         }
 
       private:
+        /// @return The names of the imported files, each by the name in `import`.
+        [[nodiscard]] std::map<std::string, std::string, std::less<>> importedFiles(
+            std::span<syntax::StmtPtr const> statements) const
+        {
+            auto files = std::map<std::string, std::string, std::less<>> {};
+            for (auto const& statement: statements)
+                if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
+                {
+                    auto const& name = import->module.name;
+                    auto const found = _imported.find(name);
+                    files.emplace(name, fileOfModule(found == _imported.end() ? name : found->second->name));
+                }
+            return files;
+        }
+
+        /// Reports a module that has the name of an imported file, since nobody could tell which one is
+        /// meant.
+        /// @param names The names of the module around it.
+        void checkFile(syntax::Identifier const& name, NameTable& names)
+        {
+            auto const path =
+                names.path().empty() ? name.name : std::format("{}.{}", names.path(), name.name);
+            auto const file = _files.find(path);
+            if (file == _files.end())
+                return;
+            _diagnostics.error(
+                name.range,
+                std::format("the module '{}' has the name of the imported file {}", path, file->second),
+                "write another name");
+            names.replaceModule(name.name);
+            // The modules in it are in the way of files only because of its name.
+            std::erase_if(_files, [&](auto const& each) { return each.first.starts_with(path + "."); });
+        }
+
         static void add(syntax::TypeDecl const& type, NameTable& names)
         {
             auto const& name = type.name.name;
@@ -87,6 +127,7 @@ namespace
 
         ModuleExports const& _imported;
         Diagnostics& _diagnostics;
+        std::map<std::string, std::string, std::less<>> _files; ///< See importedFiles().
     };
 
     /// @param prefix What stands in front of each name, as in `Inner.`

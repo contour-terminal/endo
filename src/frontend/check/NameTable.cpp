@@ -49,6 +49,11 @@ namespace
     }
 } // namespace
 
+bool isTryFunction(NameEntry const& entry)
+{
+    return entry.kind == NameKind::Value && entry.target && std::holds_alternative<TryRef>(*entry.target);
+}
+
 std::string tryNameOf(std::string_view type)
 {
     return syntax::isCapitalized(type) ? std::format("try{}", type) : std::string {};
@@ -182,6 +187,18 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
     known->_isOnlyPath = false;
     if (table->isUnknown())
         known->setUnknown();
+}
+
+void NameTable::replaceModule(std::string_view name)
+{
+    if (auto const found = _entries.find(name); found != _entries.end())
+        std::erase_if(found->second, [&](NameEntry const& entry) {
+            if (entry.kind != NameKind::Module)
+                return false;
+            _containers.erase({ std::string { name }, definitionKey(entry) });
+            return true;
+        });
+    module(name).setUnknown();
 }
 
 void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType const& description)

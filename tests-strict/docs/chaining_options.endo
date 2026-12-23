@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Working with values that may be missing
+# expect: (Some "Alice", None)
+# expect: no nickname
+# expect: 21
+# expect: (0, true)
+# expect:
+# mode: check
+
+uses console
+
+type Person = { name: str; nickname: option<str> }
+
+let person: option<Person> = Some { name = "Alice"; nickname = None }
+
+println (person?.name, person?.nickname)
+# => (Some "Alice", None)
+
+println (person?.nickname ?| "no nickname")
+# => no nickname
+
+println (Some 20 |> Option.map (_ + 1) |> Option.defaultValue 0)
+# => 21
+
+println (parseI64 "x" ?| 0, person.isSome)
+# => (0, true)

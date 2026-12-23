@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A loop with a condition
+# expect: 8
+# expect:
+# mode: check
+
+uses console
+
+let steps (start: bigint): i64 =
+    let mut n = start
+    let mut count = 0
+    while n != 1 do
+        n <- if n % 2 == 0 then n / 2 else 3 * n + 1
+        count <- count + 1
+    count
+
+println (steps 6)
+# => 8

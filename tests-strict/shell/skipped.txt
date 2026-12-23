@@ -1,22 +1,8 @@
-env_block_basic.endo  not supported yet: commands
-env_block_cleared.endo  not supported yet: commands
-env_block_computed_values.endo  numbers and bools as variables of a command come with part C, second pull request
-env_block_function.endo  not supported yet: commands
-env_block_multi.endo  not supported yet: commands
-env_block_nested_capture.endo  not supported yet: commands
-env_block_override.endo  not supported yet: commands
-env_block_path.endo  not supported yet: commands
-env_block_pipeline.endo  not supported yet: commands
-env_block_timeout.endo  not supported yet: commands
-env_block_values.endo  numbers and bools as variables of a command come with part C, second pull request
-env_helper_smoke.endo  not supported yet: commands
 prompt_color_function.endo  the strict front end does not have the shell's properties yet
 prompt_color_typecheck_bool.endo  the strict front end does not have the shell's properties yet
 prompt_indicator_function.endo  the strict front end does not have the shell's properties yet
 prompt_indicator_lambda.endo  the strict front end does not have the shell's properties yet
 prompt_indicator_string.endo  the strict front end does not have the shell's properties yet
 prompt_indicator_typecheck_int.endo  the strict front end does not have the shell's properties yet
-quoted_program_path.endo  not supported yet: commands
-quoted_program_path_interpolated.endo  not supported yet: commands
 shell_hyperlinks_property.endo  the strict front end does not have the shell's properties yet
 shell_integration_property.endo  the strict front end does not have the shell's properties yet

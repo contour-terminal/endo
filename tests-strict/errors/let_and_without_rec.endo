@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions that use each other need 'rec', also if an opened module has the name
+# expect-error: 'twice' cannot be used in the 'let' that defines it
+# mode: check
+
+uses console
+
+module Left =
+    let twice (x: i64): i64 = x * 2
+
+open Left
+
+let quadruple (x: i64): i64 = twice x + twice x
+and twice (x: i64): i64 = x + x
+
+println (quadruple 1)
