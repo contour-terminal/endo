@@ -143,6 +143,16 @@ class PromptFrontEnd
     /// Looks at a line while it is typed. Changes nothing.
     [[nodiscard]] PromptView look(std::string_view source) const;
 
+    /// For whoever reads lines one by one, such as PromptFeed: they must not run a text while the next line
+    /// belongs to it. Changes nothing.
+    /// @param source The text so far, without its last line break.
+    /// @param line The next line, without its line break.
+    /// @return Whether the line belongs to the last part of the text, as an indented one or an `else` below
+    /// an
+    ///         `if` does. Always for an empty line: only the one behind it can tell. Behind a mistake in the
+    ///         syntax this is a guess, so that no rest of a faulty block runs.
+    [[nodiscard]] bool goesOnWith(std::string_view source, std::string_view line) const;
+
     /// Reads and checks the part of a line around a place, for completion and hover. Changes nothing. The
     /// names of earlier commands count as in readLine().
     /// @param source The text of the line, as for readLine().

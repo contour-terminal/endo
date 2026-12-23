@@ -124,7 +124,7 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
     show(input.diagnostics(), source);
     if (status == InputStatus::Empty)
         return { .status = status };
-    if (status != InputStatus::Ready)
+    if (status != InputStatus::Ready && status != InputStatus::Open)
     {
         _engine->setLastExitCode(EXIT_FAILURE);
         return { .status = status, .exitCode = EXIT_FAILURE, .end = PartEnd::Failed };

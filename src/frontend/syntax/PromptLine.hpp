@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,8 +53,11 @@ struct LinePart
     PartRole role {};         ///< What it is.
     Deciding deciding {};     ///< Whether its success decides about the next part.
     NameChange nameChange {}; ///< Whether it can change the names in scope.
-    SourceRange range;        ///< Where it stands, without what separates it from others.
-    File file;                ///< Its tree, with one statement. The nodes have the places of the whole line.
+    /// For a construct such as `let` or `if`: the lines below belong to it if they start behind this column.
+    /// Nothing if no line belongs to it only because it is indented.
+    std::optional<uint32_t> blockColumn;
+    SourceRange range; ///< Where it stands, without what separates it from others.
+    File file;         ///< Its tree, with one statement. The nodes have the places of the whole line.
 };
 
 /// What parseLine() returns.

@@ -166,10 +166,12 @@ void Diagnostics::add(Severity severity, SourceRange range, std::string message,
 std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source)
 {
     auto const& range = diagnostic.range;
-    auto text = std::format("{}: {}\n  --> {}",
+    auto text = std::format("{}: {}\n  --> {}{}",
                             nameOf(diagnostic.severity),
                             printable(diagnostic.message),
-                            printable(diagnostic.file));
+                            printable(diagnostic.file),
+                            // A typed line has no name.
+                            diagnostic.file.empty() || range.line == 0 ? "" : ":");
 
     // Line 0 does not exist: the diagnostic is about the file as a whole.
     if (range.line == 0)
@@ -188,7 +190,7 @@ std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view sour
         auto const last =
             range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
         text += std::format(
-            ":{}:{}\n  | {}\n    {}\n", range.line, range.column, line, caretLine(line, first, last));
+            "{}:{}\n  | {}\n    {}\n", range.line, range.column, line, caretLine(line, first, last));
     }
 
     if (!diagnostic.hint.empty())

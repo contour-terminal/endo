@@ -246,6 +246,66 @@ TEST_CASE("Prompt: a line with a mistake does not run", "[frontend][prompt][inpu
     }
 }
 
+TEST_CASE("Prompt: a block that can go on", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::ignore = test.run("let a = 100");
+    for (std::string const line: { "if a > 5 then\n  println \"big\"",
+                                   "echo a\nif a > 5 then\n  println \"big\"",
+                                   "let f x =\n  x + 1",
+                                   "match a with\n| 1 -> 2\n| _ -> 3" })
+    {
+        CAPTURE(line);
+        CHECK(test.frontEnd.look(line).status() == InputStatus::Open);
+        CHECK(test.frontEnd.readLine(line, "/").status() == InputStatus::Open);
+        CHECK(test.frontEnd.look(line + "\n").status() == InputStatus::Ready);
+        CHECK(test.frontEnd.look(line + "\n  ").status() == InputStatus::Ready);
+        auto input = test.frontEnd.readLine(line, "/");
+        auto const part = input.next(PartEnd::Succeeded, "/");
+        CHECK((part && *part));
+    }
+    for (auto const* const line: { "if a > 5 then println \"big\"",
+                                   "echo a\n  echo b",
+                                   "let xs = [\n  1\n]",
+                                   "if a > 5 then\n  println \"big\"\nelse println \"small\"" })
+    {
+        CAPTURE(line);
+        CHECK(test.frontEnd.look(line).status() == InputStatus::Ready);
+    }
+    // An arm is missing, which the next line can bring.
+    constexpr auto Half = "match a with\n| 1 -> 2";
+    CHECK(test.frontEnd.look(Half).status() == InputStatus::Open);
+    CHECK(test.frontEnd.readLine(Half, "/").status() == InputStatus::Faulty);
+}
+
+TEST_CASE("Prompt: whether a line belongs to the text above it", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    auto const belongs = [&](std::string_view source, std::string_view line) {
+        return test.frontEnd.goesOnWith(source, line);
+    };
+    constexpr auto Choice = "if true then\n  echo a";
+    for (auto const* const line: { "else", "elif false then", "  & echo b", "", "  ", "# note" })
+    {
+        CAPTURE(line);
+        CHECK(belongs(Choice, line));
+    }
+    for (auto const* const line: { "echo b", "let x = 1", "| 1 -> 2", "with", "and f x = 1", ")", "fi" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(belongs(Choice, line));
+    }
+    CHECK(belongs("match 1 with\n| 1 -> 2", "| _ -> 3"));
+    CHECK(belongs("let rec f (x: i64): i64 =\n  x", "and g (x: i64): i64 = f x"));
+    CHECK(belongs("try\n  1", "with"));
+    CHECK(belongs("let xs = [\n  1", "]"));
+    CHECK_FALSE(belongs("echo a", "  echo b"));
+    // Behind a mistake
+    CHECK(belongs("if true then\n  let = 3", "  echo b"));
+    CHECK(belongs("if true then\n  let = 3", "else"));
+    CHECK_FALSE(belongs("if true then\n  let = 3", "echo b"));
+}
+
 TEST_CASE("Prompt: a name whose definition did not run is an error", "[frontend][prompt][input]")
 {
     auto test = TestFrontEnd {};

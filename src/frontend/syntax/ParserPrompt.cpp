@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -290,6 +291,7 @@ LinePart Parser::parsePart(Joiner joiner)
     _ownNames.clear();
     // Behind another part, `&&` and `||` go from left to right: `make && test () || undo ()` has three parts.
     _valueDivision = joiner == Joiner::Always ? Division::BeforeParts : Division::Always;
+    auto const blockColumn = rule.column == 0 ? std::optional { first.layoutColumn } : std::nullopt;
     _layout = { .column = rule.column == 0 ? first.layoutColumn : rule.column,
                 .blockColumn = 1,
                 .anchor = first.serial,
@@ -309,6 +311,7 @@ LinePart Parser::parsePart(Joiner joiner)
                            .role = isStatement ? PartRole::Statement : rule.role,
                            .deciding = Deciding::No,
                            .nameChange = _nameChange,
+                           .blockColumn = blockColumn,
                            .range = spanFrom(first.range),
                            .file = {} };
     part.file.statements.push_back(toStatement(std::move(item)));
@@ -367,7 +370,7 @@ CommandExpr Parser::readBareCommand()
     auto const nesting = Nesting { *this };
     returnToCommand();
     _layout.anchor = peek().serial;
-    return readStages({}, "the start of the line");
+    return readStages({}, {});
 }
 
 /// Reads a function `unit -> T` that is called without `()`.

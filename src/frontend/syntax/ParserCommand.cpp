@@ -223,7 +223,7 @@ CommandExpr Parser::readCommand()
 
 /// Reads the stages of a command, from the current token on.
 /// @param command What has been read of it: its variables.
-/// @param opener What stands in front of the first stage, for messages.
+/// @param opener What stands in front of the first stage, for messages; empty at the start of a line.
 CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
 {
     command.stages.emplace_back(parseProgramStage(opener));
@@ -340,7 +340,8 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     else if (isMissing && opener == "|")
         failExpected("a command after '|'");
     else if (isMissing)
-        failIncurably(std::format("a command after '{}'", opener));
+        failIncurably(opener.empty() ? std::string { "a command" }
+                                     : std::format("a command after '{}'", opener));
     checkProgramName();
     if (_failed)
         return stage;
