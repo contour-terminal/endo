@@ -31,6 +31,9 @@ TEST_CASE("natives.Calendar.fromEpoch")
                                  .minute = 13,
                                  .second = 20,
                                  .epoch = 1'700'000'000 });
+    CHECK(natives::dateTimeFromEpoch(-1)
+          == natives::DateTime {
+              .year = 1969, .month = 12, .day = 31, .hour = 23, .minute = 59, .second = 59, .epoch = -1 });
 }
 
 TEST_CASE("natives.Calendar.formatDateTime")

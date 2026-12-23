@@ -105,6 +105,19 @@ namespace
         return inFraction != std::string_view::npos && std::cmp_greater(number.exponent, inFraction);
     }
 
+    /// How often @p part, which is not empty, occurs in @p text, from left to right.
+    std::size_t countOf(std::string_view part, std::string_view text)
+    {
+        auto count = std::size_t { 0 };
+        auto found = text.find(part);
+        while (found != std::string_view::npos)
+        {
+            ++count;
+            found = text.find(part, found + part.size());
+        }
+        return count;
+    }
+
     /// The only code point of @p text, or nothing if it has none or more.
     std::optional<char32_t> onlyCodepoint(std::string_view text)
     {
@@ -153,11 +166,17 @@ bool endsWith(std::string_view end, std::string_view text)
     return text.ends_with(end);
 }
 
-std::string replace(std::string_view part, std::string_view replacement, std::string_view text)
+std::optional<std::string> replace(std::string_view part, std::string_view replacement, std::string_view text)
 {
     if (part.empty())
         return std::string { text };
+    auto const count = countOf(part, text);
+    auto const keptSize = text.size() - (count * part.size());
+    if (keptSize > MaxTextSize
+        || (!replacement.empty() && count > (MaxTextSize - keptSize) / replacement.size()))
+        return std::nullopt;
     auto result = std::string {};
+    result.reserve(keptSize + (count * replacement.size()));
     auto found = text.find(part);
     while (found != std::string_view::npos)
     {
@@ -198,9 +217,18 @@ std::vector<std::string> lines(std::string_view text)
     return result;
 }
 
-std::string join(std::string_view separator, std::span<std::string const> texts)
+std::optional<std::string> join(std::string_view separator, std::span<std::string const> texts)
 {
+    // Neither addition can overflow: both sizes are below half of what the type holds.
+    auto size = std::size_t { 0 };
+    for (auto const& [index, text]: std::views::enumerate(texts))
+    {
+        size += text.size() + (index > 0 ? separator.size() : 0);
+        if (size > MaxTextSize)
+            return std::nullopt;
+    }
     auto result = std::string {};
+    result.reserve(size);
     for (auto const& [index, text]: std::views::enumerate(texts))
     {
         if (index > 0)
@@ -214,7 +242,7 @@ std::optional<std::string> repeat(int64_t count, std::string_view text)
 {
     if (count <= 0 || text.empty())
         return std::string {};
-    if (std::cmp_greater(count, MaxRepeatedSize / text.size()))
+    if (std::cmp_greater(count, MaxTextSize / text.size()))
         return std::nullopt;
     auto result = std::string {};
     result.reserve(static_cast<std::size_t>(count) * text.size());

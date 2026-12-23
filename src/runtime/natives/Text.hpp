@@ -15,8 +15,9 @@
 namespace endo::runtime::natives
 {
 
-/// The most bytes repeat() returns: as many as an array of 32-bit length surely holds.
-inline constexpr auto MaxRepeatedSize = std::size_t { 0x7FFF'FFFF };
+/// The most bytes that replace(), join() and repeat() return, whose results can be far larger than what they
+/// are given: as many as an array of 32-bit length surely holds.
+inline constexpr auto MaxTextSize = std::size_t { 0x7FFF'FFFF };
 
 /// @param text A text.
 /// @return It without the spaces, tabs, line feeds and carriage returns at its start and end.
@@ -49,8 +50,10 @@ inline constexpr auto MaxRepeatedSize = std::size_t { 0x7FFF'FFFF };
 /// @param part What to replace; if it is empty, nothing is replaced.
 /// @param replacement What to put in.
 /// @param text Where.
-/// @return The new text.
-[[nodiscard]] std::string replace(std::string_view part, std::string_view replacement, std::string_view text);
+/// @return The new text, or nothing if it would have more than MaxTextSize bytes.
+[[nodiscard]] std::optional<std::string> replace(std::string_view part,
+                                                 std::string_view replacement,
+                                                 std::string_view text);
 
 /// @param separator What stands between the parts.
 /// @param text What to split.
@@ -63,12 +66,12 @@ inline constexpr auto MaxRepeatedSize = std::size_t { 0x7FFF'FFFF };
 
 /// @param separator What to put between two texts.
 /// @param texts The texts.
-/// @return All of them in one.
-[[nodiscard]] std::string join(std::string_view separator, std::span<std::string const> texts);
+/// @return All of them in one, or nothing if it would have more than MaxTextSize bytes.
+[[nodiscard]] std::optional<std::string> join(std::string_view separator, std::span<std::string const> texts);
 
 /// @param count How many times; 0 and less give an empty text.
 /// @param text What to repeat.
-/// @return The text, or nothing if it would have more than MaxRepeatedSize bytes.
+/// @return The text, or nothing if it would have more than MaxTextSize bytes.
 [[nodiscard]] std::optional<std::string> repeat(int64_t count, std::string_view text);
 
 /// @param text A text.
