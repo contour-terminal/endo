@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
+#include <codegen/Countdown.hpp>
 #include <codegen/FunctionBuilder.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Representation.hpp>
@@ -31,6 +32,10 @@
 ///
 /// To compile a built-in in place, give it the home InPlace in Builtins.cpp, write a LowerFunction for its
 /// call and add a BuiltinRule to the table of the group, such as numberBuiltins().
+///
+/// Code that calls, throws or returns goes through Lowering::call() and Lowering::fail(), or through
+/// Lowering::countdown() where neither fits: a loop around it may hold the countdown to the next question for
+/// Ctrl-C in a local.
 
 namespace endo::codegen
 {
@@ -52,6 +57,8 @@ struct CallTarget
     std::vector<Representation> parameters; ///< What it takes. Those of layout Nothing are not passed.
     Representation result;                  ///< What it returns.
 };
+
+class LocalStorage;
 
 /// The module under construction, with what all its functions share.
 class ModuleContext
@@ -110,6 +117,27 @@ class ModuleContext
     /// @return The function in the module.
     [[nodiscard]] CallTarget const& function(typedtree::BindingId binding) const;
 
+    /// Adds the global of a top-level value, which starts as zero or null. The validator makes sure that
+    /// nobody reads it before its `initTopLevel` has run.
+    /// @param binding The value in the tree.
+    /// @param representation How it looks.
+    void declareValue(typedtree::BindingId binding, Representation const& representation);
+
+    /// @param binding A top-level value given to declareValue().
+    /// @return Where it lives.
+    [[nodiscard]] LocalStorage const& value(typedtree::BindingId binding) const;
+
+    /// Finds the bytes of a string literal, which equal literals share.
+    /// @param text The literal.
+    /// @return The data segment that holds it and nothing else.
+    [[nodiscard]] DataRef literalData(std::string const& text);
+
+    /// Finds the global that keeps the string of a literal once it was made, for all equal literals. It
+    /// starts as null.
+    /// @param text The literal.
+    /// @return The global, a `(ref null $string)`.
+    [[nodiscard]] GlobalRef literalGlobal(std::string const& text);
+
   private:
     /// The references looked up so far, by name.
     template <typename Reference>
@@ -124,6 +152,9 @@ class ModuleContext
     Known<GlobalRef> _globals;
     Known<TagRef> _tags;
     std::map<typedtree::BindingId, CallTarget> _declared;
+    std::map<typedtree::BindingId, LocalStorage> _values;
+    Known<DataRef> _literalData;
+    Known<GlobalRef> _literalGlobals;
 };
 
 /// Where a local or a top-level value of the source lives. All lowering reads and writes through this, so
@@ -173,6 +204,13 @@ class LocalStorage
     Representation _representation;
 };
 
+/// Where `break` and `continue` go.
+struct LoopLabels
+{
+    Label end;  ///< Behind the loop.
+    Label next; ///< Where the next iteration starts.
+};
+
 /// Compiles the body of one function. A lowered expression leaves its value on the operand stack, in the
 /// representation of its type.
 class Lowering
@@ -218,9 +256,36 @@ class Lowering
     /// @param storage Where it lives.
     void bind(typedtree::LocalId local, LocalStorage const& storage);
 
+    /// Adds a local of the source to the function and makes it known.
+    /// @param local The local.
+    /// @param name Its name; empty for one that the checker invented.
+    /// @param representation How its values look.
+    /// @return Where it lives. It has to be written before it is read.
+    LocalStorage const& declareLocal(typedtree::LocalId local,
+                                     std::string_view name,
+                                     Representation const& representation);
+
     /// @param local A local given to bind().
     /// @return Where it lives.
     [[nodiscard]] LocalStorage const& storageOf(typedtree::LocalId local) const;
+
+    /// The countdown to the next question for Ctrl-C. Everything that calls or leaves goes through it.
+    /// @return It.
+    [[nodiscard]] Countdown& countdown() noexcept { return _countdown; }
+
+    /// Writes a call of a function whose arguments are on the stack.
+    /// @param function The function.
+    /// @param position Whether its result is to be returned at once.
+    void call(FunctionRef function, typedtree::CallPosition position = typedtree::CallPosition::Inner);
+
+    /// Writes the body of a loop, in which `break` and `continue` refer to that loop.
+    /// @param labels Where they go.
+    /// @param body The body.
+    /// @return Nothing, or why it cannot be compiled.
+    [[nodiscard]] Lowered lowerLoopBody(LoopLabels const& labels, typedtree::ExprId body);
+
+    /// @return Where `break` and `continue` go at this place.
+    [[nodiscard]] LoopLabels const& innermostLoop() const;
 
     /// Finds the mark of a node that has to be checked.
     /// @param expr The node, which has to have such a mark.
@@ -251,7 +316,9 @@ class Lowering
     ModuleContext& _module;
     FunctionBuilder& _code;
     Representation _result;
+    Countdown _countdown;
     std::map<typedtree::LocalId, LocalStorage> _locals;
+    std::vector<LoopLabels> _loops; ///< The loops around the next instruction, outermost first.
 };
 
 /// Writes the code of one kind of node.
@@ -299,6 +366,14 @@ struct BuiltinRule
 [[nodiscard]] std::span<BuiltinRule const> numberBuiltins() noexcept;
 /// @return The rules for locals and control flow.
 [[nodiscard]] std::span<LoweringRule const> controlRules() noexcept;
+/// @return The rules for literals of strings.
+[[nodiscard]] std::span<LoweringRule const> stringRules() noexcept;
+/// @return The rules for built-ins that compute with strings.
+[[nodiscard]] std::span<BuiltinRule const> stringBuiltins() noexcept;
+/// Compares the two strings on the stack.
+/// @param lowering The function under construction.
+/// @param op How to compare them.
+void emitStringComparison(Lowering& lowering, typedtree::CompareOp op);
 /// @return The rules for calls and function values.
 [[nodiscard]] std::span<LoweringRule const> functionRules() noexcept;
 

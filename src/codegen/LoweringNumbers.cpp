@@ -142,10 +142,9 @@ namespace
             return;
         }
         auto const value = number.info().value;
-        lowering.code().emit(Call,
-                             lowering.module().hostFunction(
-                                 std::format("{}_{}", op == ArithOp::Mod ? "mod" : "pow", number.name),
-                                 { .params = { value, value }, .results = { value } }));
+        lowering.call(lowering.module().hostFunction(
+            std::format("{}_{}", op == ArithOp::Mod ? "mod" : "pow", number.name),
+            { .params = { value, value }, .results = { value } }));
     }
 
     /// `add`, `sub` and `mul` of integers of at most 32 bits, checked: the exact result fits into 64 bits.
@@ -198,8 +197,8 @@ namespace
             if (op == ArithOp::Mul)
             {
                 operands.push(code);
-                code.emit(Call,
-                          lowering.module().runtimeFunction(std::format("mul_overflows_{}", number.name)));
+                lowering.call(
+                    lowering.module().runtimeFunction(std::format("mul_overflows_{}", number.name)));
             }
             else if (!number.isSigned())
             {
@@ -275,7 +274,7 @@ namespace
         emitConversion(code, number.machine, wide);
         code.emit(LocalGet, operands.right);
         emitConversion(code, number.machine, wide);
-        code.emit(Call, lowering.module().runtimeFunction(wide == Machine::U64 ? "pow_u64" : "pow_i64"));
+        lowering.call(lowering.module().runtimeFunction(wide == Machine::U64 ? "pow_u64" : "pow_i64"));
         auto const overflows = code.temporary(wasm::I32);
         auto const result = code.temporary(wasm::I64);
         code.emit(LocalSet, overflows);
@@ -336,14 +335,17 @@ namespace
         auto const type = lowering.expr(expr.children.front()).type;
         return representationOf(lowering.module(), type)
             .and_then([&](Representation const& representation) -> Lowered {
+                auto const& types = lowering.module().tree().types();
                 auto const number = numberOf(lowering, type);
                 auto const isUnit = representation.layout == Layout::Nothing;
-                if (!number && !isUnit)
-                    return notSupported(
-                        std::format("comparing {}", describeValues(lowering.module().tree().types()[type])));
+                auto const isString = types[type] == Type { PrimitiveType { Primitive::Str } };
+                if (!number && !isUnit && !isString)
+                    return notSupported(std::format("comparing {}", describeValues(types[type])));
                 return lowering.lowerAll(expr.children).transform([&] {
                     if (number)
                         emitComparison(lowering.code(), *number, compare.op);
+                    else if (isString)
+                        emitStringComparison(lowering, compare.op);
                     else
                         // There is only one value.
                         lowering.code().constI32(compare.op == CompareOp::Eq ? 1 : 0);

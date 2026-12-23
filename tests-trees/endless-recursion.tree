@@ -1,0 +1,20 @@
+; Without Ctrl-C, an endless recursion runs out of stack.
+; expect-abandoned: out of stack
+(tree 1 "test.endo" script
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 unit)
+    (3 (var 0))
+    (4 (fun 3 2)))
+  (uses
+    (builtin "println" (type 4) (arity 1) (generics ())))
+  (function 0 "forever" (type 1) (arity 1) (generics) (params (0 "x" 0)) (captures) (notChecked)
+    (arith add 0 @4:1-4:9 (marks (0 overflow))
+      (int 1 0 @1:1-1:9)
+      (callDirect (topLevel 0) 0 @3:1-3:9 (typeArgs)
+        (local 0 0 @2:1-2:9))))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @7:1-7:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @6:1-6:9 (typeArgs)
+        (int 1 0 @5:1-5:9)))))

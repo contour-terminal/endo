@@ -1,0 +1,17 @@
+; Nested loops count together: 32 of the outer one and 32 times 31 of the inner one.
+; expect-questions: 1
+(tree 1 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64))
+  (uses)
+  (main (notChecked) (cleanup)
+    (forRange 0 "i" 0 @9:1-9:9
+      (int 1 1 @1:1-1:9)
+      (int 1 1 @2:1-2:9)
+      (int 32 1 @3:1-3:9)
+      (forRange 1 "j" 0 @8:1-8:9
+        (int 1 1 @4:1-4:9)
+        (int 1 1 @5:1-5:9)
+        (int 31 1 @6:1-6:9)
+        (unit 0 @7:1-7:9)))))

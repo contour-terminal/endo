@@ -270,6 +270,52 @@
       (local.get $copy) (i32.const 0) (local.get $text) (i32.const 0) (local.get $length))
     (local.get $copy))
 
+  ;; A string of $length zeros, to be filled at once. More bytes than an array can have are out of memory.
+  (func (export "new_string") (param $length i64) (result (ref $string))
+    (array.new_default $string
+      (select
+        (i32.wrap_i64 (local.get $length))
+        (i32.const -1)
+        (i64.le_u (local.get $length) (i64.const 0xffffffff)))))
+
+  ;; How $left and $right compare by their bytes: below 0, 0 or above 0 if $left is less, equal or greater.
+  (func (export "compare_strings") (param $left (ref $string)) (param $right (ref $string)) (result i32)
+    (local $index i32) (local $common i32) (local $difference i32)
+    (local.set $common
+      (select
+        (array.len (local.get $left))
+        (array.len (local.get $right))
+        (i32.lt_u (array.len (local.get $left)) (array.len (local.get $right)))))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (local.get $common)))
+        (local.set $difference
+          (i32.sub
+            (array.get_u $string (local.get $left) (local.get $index))
+            (array.get_u $string (local.get $right) (local.get $index))))
+        (if (local.get $difference) (then (return (local.get $difference))))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (br $next)))
+    ;; One is the start of the other: the shorter one is less.
+    (i32.sub
+      (i32.gt_u (array.len (local.get $left)) (local.get $common))
+      (i32.gt_u (array.len (local.get $right)) (local.get $common))))
+
+  ;; Whether $left and $right have the same bytes: 1 or 0.
+  (func (export "equal_strings") (param $left (ref $string)) (param $right (ref $string)) (result i32)
+    (local $index i32)
+    (if (ref.eq (local.get $left) (local.get $right)) (then (return (i32.const 1))))
+    (local.set $index (array.len (local.get $left)))
+    (if (i32.ne (local.get $index) (array.len (local.get $right))) (then (return (i32.const 0))))
+    (loop $next
+      (if (i32.eqz (local.get $index)) (then (return (i32.const 1))))
+      (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+      (br_if $next
+        (i32.eq
+          (array.get_u $string (local.get $left) (local.get $index))
+          (array.get_u $string (local.get $right) (local.get $index)))))
+    (i32.const 0))
+
   ;; The built-in toText: any value as text, a string as it is.
   (func $to_text (export "to_text") (param $value eqref) (result (ref $string))
     (local $buffer (ref $string))

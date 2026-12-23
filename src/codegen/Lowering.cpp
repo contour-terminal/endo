@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <span>
 #include <utility>
 
 #include <codegen/Lowering.hpp>
@@ -14,10 +15,10 @@ namespace endo::codegen
 namespace
 {
     /// The rules of all groups of nodes.
-    constexpr auto RuleGroups = std::array { numberRules, controlRules, functionRules };
+    constexpr auto RuleGroups = std::array { numberRules, stringRules, controlRules, functionRules };
 
     /// The rules of all groups of built-ins.
-    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins };
+    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
@@ -38,6 +39,20 @@ namespace
     {
         auto const found = known.find(name);
         return found != known.end() ? found->second : known.emplace(name, lookUp()).first->second;
+    }
+
+    /// Pushes the value that a WebAssembly local of @p type starts with.
+    void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type)
+    {
+        switch (type.kind)
+        {
+            case wasm::ValueKind::I32: code.constI32(0); return;
+            case wasm::ValueKind::I64: code.constI64(0); return;
+            case wasm::ValueKind::F32: code.constF32(0); return;
+            case wasm::ValueKind::F64: code.constF64(0); return;
+            case wasm::ValueKind::Ref: code.emit(wasm::Opcode::RefNull, type); return;
+            default: throw BuilderMisuse { "a global has a type without a default value" };
+        }
     }
 
     /// Gives an error the place @p range unless it has one.
@@ -121,6 +136,38 @@ CallTarget const& ModuleContext::function(typedtree::BindingId binding) const
     return _declared.at(binding);
 }
 
+void ModuleContext::declareValue(typedtree::BindingId binding, Representation const& representation)
+{
+    auto place = LocalStorage::Place {};
+    if (representation.layout != Layout::Nothing)
+        place = _builder.addGlobal(wasm::GlobalType { .type = LocalStorage::slotType(representation),
+                                                      .mutability = wasm::Mutability::Var },
+                                   [&](ExpressionBuilder& initial) {
+                                       pushDefault(initial, LocalStorage::slotType(representation));
+                                   });
+    _values.insert_or_assign(binding, LocalStorage { place, representation });
+}
+
+LocalStorage const& ModuleContext::value(typedtree::BindingId binding) const
+{
+    return _values.at(binding);
+}
+
+DataRef ModuleContext::literalData(std::string const& text)
+{
+    return remembered(
+        _literalData, text, [&] { return _builder.addData(std::as_bytes(std::span { text })); });
+}
+
+GlobalRef ModuleContext::literalGlobal(std::string const& text)
+{
+    return remembered(_literalGlobals, text, [&] {
+        auto const type = refOrNullTo(runtimeType("string"));
+        return _builder.addGlobal(wasm::GlobalType { .type = type, .mutability = wasm::Mutability::Var },
+                                  [&](ExpressionBuilder& initial) { pushDefault(initial, type); });
+    });
+}
+
 // ---- LocalStorage
 
 LocalStorage::LocalStorage(Place place, Representation const& representation):
@@ -180,7 +227,7 @@ Lowered LocalStorage::write(FunctionBuilder& code, std::function<Lowered()> cons
 // ---- Lowering
 
 Lowering::Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept:
-    _module { module }, _code { code }, _result { result }
+    _module { module }, _code { code }, _result { result }, _countdown { module, code }
 {
 }
 
@@ -219,9 +266,43 @@ void Lowering::bind(typedtree::LocalId local, LocalStorage const& storage)
     _locals.insert_or_assign(local, storage);
 }
 
+LocalStorage const& Lowering::declareLocal(typedtree::LocalId local,
+                                           std::string_view name,
+                                           Representation const& representation)
+{
+    auto place = LocalStorage::Place {};
+    if (representation.layout != Layout::Nothing)
+        place = _code.local(representation.value, name);
+    bind(local, LocalStorage { place, representation });
+    return storageOf(local);
+}
+
 LocalStorage const& Lowering::storageOf(typedtree::LocalId local) const
 {
     return _locals.at(local);
+}
+
+void Lowering::call(FunctionRef function, typedtree::CallPosition position)
+{
+    if (position == typedtree::CallPosition::Tail)
+        _countdown.leave([&] { _code.emit(wasm::Opcode::ReturnCall, function); });
+    else
+        _countdown.call([&] { _code.emit(wasm::Opcode::Call, function); });
+}
+
+Lowered Lowering::lowerLoopBody(LoopLabels const& labels, typedtree::ExprId body)
+{
+    _loops.push_back(labels);
+    auto lowered = lower(body);
+    _loops.pop_back();
+    return lowered;
+}
+
+LoopLabels const& Lowering::innermostLoop() const
+{
+    if (_loops.empty())
+        throw BuilderMisuse { "a break or continue is in no loop" };
+    return _loops.back();
 }
 
 std::optional<typedtree::MarkId> Lowering::openMark(typedtree::Expr const& expr,
@@ -238,7 +319,7 @@ void Lowering::fail(typedtree::MarkId mark)
 {
     _code.emit(wasm::Opcode::GlobalGet, _module.moduleNumber());
     _code.constI32(static_cast<int32_t>(std::to_underlying(mark)));
-    _code.emit(wasm::Opcode::Throw, _module.runtimeTag("failure"));
+    _countdown.leave([&] { _code.emit(wasm::Opcode::Throw, _module.runtimeTag("failure")); });
 }
 
 } // namespace endo::codegen

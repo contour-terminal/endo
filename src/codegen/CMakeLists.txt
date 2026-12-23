@@ -7,6 +7,8 @@ if(ENDO_TESTING)
         CompiledModule.hpp
         Compiler.cpp
         Compiler.hpp
+        Countdown.cpp
+        Countdown.hpp
         FunctionBuilder.cpp
         FunctionBuilder.hpp
         Lowering.cpp
@@ -14,6 +16,7 @@ if(ENDO_TESTING)
         LoweringControl.cpp
         LoweringFunctions.cpp
         LoweringNumbers.cpp
+        LoweringStrings.cpp
         ModuleBuilder.cpp
         ModuleBuilder.hpp
         Numbers.cpp

@@ -40,10 +40,10 @@ namespace
             auto const returnsSame = target.result == wanted && target.result == lowering.result();
             if (position == CallPosition::Tail && returnsSame)
             {
-                lowering.code().emit(wasm::Opcode::ReturnCall, target.function);
+                lowering.call(target.function, CallPosition::Tail);
                 return;
             }
-            lowering.code().emit(wasm::Opcode::Call, target.function);
+            lowering.call(target.function);
             changeRepresentation(lowering.module(), lowering.code(), target.result, wanted);
         });
     }

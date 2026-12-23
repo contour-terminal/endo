@@ -16,6 +16,7 @@ namespace
 
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
+        { .name = "concat", .home = InPlace, .import = {}, .marks = {} },
         { .name = "println", .home = RuntimeModule, .import = "println", .marks = {} },
         { .name = "shiftLeft", .home = InPlace, .import = {}, .marks = ShiftMarks },
         { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMarks },

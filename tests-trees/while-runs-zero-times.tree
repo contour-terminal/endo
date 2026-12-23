@@ -1,0 +1,23 @@
+; The condition is evaluated before the body.
+; expect: asked
+; expect: done
+; expect-questions: 0
+(tree 1 "test.endo" script
+  (types
+    (0 unit)
+    (1 bool)
+    (2 str)
+    (3 (var 0))
+    (4 (fun 3 0)))
+  (uses
+    (builtin "println" (type 4) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (while 0 @7:1-7:9
+      (block 1 @4:1-4:9 (cleanup)
+        (callDirect (builtin "println") 0 @2:1-2:9 (typeArgs 2)
+          (string "asked" 2 @1:1-1:9))
+        (bool false 1 @3:1-3:9))
+      (callDirect (builtin "println") 0 @6:1-6:9 (typeArgs 2)
+        (string "body" 2 @5:1-5:9)))
+    (callDirect (builtin "println") 0 @9:1-9:9 (typeArgs 2)
+      (string "done" 2 @8:1-8:9))))

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -67,6 +69,7 @@ namespace
     /// A top-level function whose body is still to be written.
     struct PendingFunction
     {
+        typedtree::BindingId id;           ///< Its number in the tree.
         typedtree::Function const* source; ///< The function in the tree.
         CallTarget target;                 ///< The function in the module.
         FunctionBuilder* code;             ///< Its body.
@@ -118,8 +121,50 @@ namespace
                 .result = result,
             };
             module.declare(id, target);
-            return PendingFunction { .source = &function, .target = std::move(target), .code = &code };
+            return PendingFunction {
+                .id = id, .source = &function, .target = std::move(target), .code = &code
+            };
         });
+    }
+
+    /// Whether the code of @p kind refers to the top-level binding @p id, not counting its children.
+    bool refersTo(typedtree::ExprKind const& kind, typedtree::BindingId id)
+    {
+        auto const isIt = [&](typedtree::Target const& target) {
+            return target == typedtree::Target { typedtree::TopLevelRef { id } };
+        };
+        return std::visit(core::Overloaded {
+                              [&](typedtree::CallDirectExpr const& call) { return isIt(call.target); },
+                              [&](typedtree::PartialExpr const& partial) { return isIt(partial.target); },
+                              [&](typedtree::TopLevelExpr const& value) { return isIt(value.target); },
+                              [&](typedtree::BlockExpr const& block) {
+                                  return std::ranges::any_of(
+                                      block.cleanup, isIt, &typedtree::LocalCleanup::close);
+                              },
+                              [](auto const&) { return false; },
+                          },
+                          kind);
+    }
+
+    /// Whether a function mentions itself.
+    bool mentionsItself(typedtree::Tree const& tree, PendingFunction const& function)
+    {
+        auto pending = std::vector { function.source->body };
+        while (!pending.empty())
+        {
+            auto const& expr = tree.expr(pending.back());
+            pending.pop_back();
+            if (refersTo(expr.kind, function.id))
+                return true;
+            pending.append_range(expr.children);
+            for (auto const& arm: typedtree::armsOf(expr))
+            {
+                pending.push_back(arm.body);
+                if (arm.guard)
+                    pending.push_back(*arm.guard);
+            }
+        }
+        return false;
     }
 
     /// Writes the body of a top-level function.
@@ -141,6 +186,9 @@ namespace
             lowering.bind(param.local, LocalStorage { place, representation });
         }
         code.at(module.tree().expr(pending.source->body).range);
+        // A program can run forever only through a loop or a function that can be entered again from itself.
+        if (pending.source->group || mentionsItself(module.tree(), pending))
+            lowering.countdown().count();
         return lowering.lower(pending.source->body).transform([&] {
             if (code.ranges().empty())
                 code.leaveEmpty();
@@ -164,6 +212,14 @@ namespace
         });
     }
 
+    /// Adds a top-level value to the module, without its value.
+    Lowered declareValue(ModuleContext& module, typedtree::BindingId id)
+    {
+        return representationOf(module, module.tree().binding(id).type)
+            .transform(
+                [&](Representation const& representation) { module.declareValue(id, representation); });
+    }
+
     /// Writes all functions of the module.
     Lowered define(ModuleContext& module)
     {
@@ -175,14 +231,20 @@ namespace
         // All are declared first, as those of a group call each other.
         auto pending = std::vector<PendingFunction> {};
         for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+        {
+            auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
             if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
             {
-                auto declared =
-                    declareFunction(module, typedtree::BindingId { static_cast<uint32_t>(index) }, *function);
+                auto declared = declareFunction(module, id, *function);
                 if (!declared)
                     return std::unexpected { std::move(declared).error() };
                 pending.push_back(*std::move(declared));
             }
+            else if (auto declared = declareValue(module, id); !declared)
+            {
+                return declared;
+            }
+        }
         for (auto const& function: pending)
             if (auto defined = defineFunction(module, function); !defined)
                 return defined;
