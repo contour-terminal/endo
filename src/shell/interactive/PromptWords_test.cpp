@@ -13,61 +13,54 @@ using namespace endo::interactive::testing;
 TEST_CASE("prompt.words.variables")
 {
     checkRows(std::vector<PromptRow> {
-        { .name = "shell.variable.simple_substitution",
-          .lines = { "export GREETING=hello", "echo $GREETING" },
-          .output = "hello\n" },
-        { .name = "shell.variable.braced_substitution",
-          .lines = { "export GREETING=hello", "echo ${GREETING}" },
-          .output = "hello\n" },
-        { .name = "shell.variable.substitution_in_arguments",
-          .lines = { "export PATTERN=ll", "echo hello | grep --color=never $PATTERN" },
-          .output = "hello\n" },
-        { .name = "shell.variable.multiple_substitutions",
-          .lines = { "export FIRST=hello", "export SECOND=world", "echo $FIRST $SECOND" },
-          .output = "hello world\n" },
         { .name = "shell.variable.undefined_expands_to_empty",
           .lines = { "echo $NOT_DEFINED" },
           .output = "\n" },
-        { .name = "shell.variable.empty_value",
-          .lines = { R"(export EMPTY="")", "echo $EMPTY" },
-          .output = "\n" },
-        // Unlike today, text next to a variable is one word with it.
-        { .name = "shell.variable.adjacent_to_text",
-          .lines = { "export NAME=world", "echo hello ${NAME} foo", "echo hello${NAME}foo" },
-          .output = "hello world foo\nhelloworldfoo\n" },
-        { .name = "shell.variable.unset_then_access",
-          .lines = { "export MYVAR=value", "unset MYVAR", "echo $MYVAR" },
-          .output = "\n" },
-        { .name = "shell.variable.underscore_in_name",
-          .lines = { "export MY_VAR_NAME=value", "echo $MY_VAR_NAME" },
-          .output = "value\n" },
-        { .name = "shell.variable.numbers_in_name",
-          .lines = { "export VAR123=value", "echo $VAR123" },
-          .output = "value\n" },
-        { .name = "shell.variable.single_char_name",
-          .lines = { "export X=value", "echo $X" },
-          .output = "value\n" },
     });
+}
+
+TEST_CASE("prompt.words.variables_with_variables")
+{
+    checkRows(
+        std::vector<PromptRow> {
+            { .name = "shell.variable.simple_substitution",
+              .lines = { "export GREETING=hello", "echo $GREETING" },
+              .output = "hello\n" },
+            { .name = "shell.variable.braced_substitution",
+              .lines = { "export GREETING=hello", "echo ${GREETING}" },
+              .output = "hello\n" },
+            { .name = "shell.variable.substitution_in_arguments",
+              .lines = { "export PATTERN=ll", "echo hello | grep --color=never $PATTERN" },
+              .output = "hello\n" },
+            { .name = "shell.variable.multiple_substitutions",
+              .lines = { "export FIRST=hello", "export SECOND=world", "echo $FIRST $SECOND" },
+              .output = "hello world\n" },
+            { .name = "shell.variable.empty_value",
+              .lines = { R"(export EMPTY="")", "echo $EMPTY" },
+              .output = "\n" },
+            // Unlike today, text next to a variable is one word with it.
+            { .name = "shell.variable.adjacent_to_text",
+              .lines = { "export NAME=world", "echo hello ${NAME} foo", "echo hello${NAME}foo" },
+              .output = "hello world foo\nhelloworldfoo\n" },
+            { .name = "shell.variable.unset_then_access",
+              .lines = { "export MYVAR=value", "unset MYVAR", "echo $MYVAR" },
+              .output = "\n" },
+            { .name = "shell.variable.underscore_in_name",
+              .lines = { "export MY_VAR_NAME=value", "echo $MY_VAR_NAME" },
+              .output = "value\n" },
+            { .name = "shell.variable.numbers_in_name",
+              .lines = { "export VAR123=value", "echo $VAR123" },
+              .output = "value\n" },
+            { .name = "shell.variable.single_char_name",
+              .lines = { "export X=value", "echo $X" },
+              .output = "value\n" },
+        },
+        RowSessions::OnePerRow);
 }
 
 TEST_CASE("prompt.words.quotes")
 {
     checkRows(std::vector<PromptRow> {
-        { .name = "shell.interpolation.simple_variable",
-          .lines = { "export NAME=world", R"(echo "hello $NAME")" },
-          .output = "hello world\n" },
-        { .name = "shell.interpolation.braced_variable",
-          .lines = { "export NAME=world", R"(echo "hello ${NAME}")" },
-          .output = "hello world\n" },
-        { .name = "shell.interpolation.multiple_variables",
-          .lines = { "export FIRST=hello", "export SECOND=world", R"(echo "$FIRST $SECOND")" },
-          .output = "hello world\n" },
-        { .name = "shell.interpolation.adjacent_variables",
-          .lines = { "export A=foo", "export B=bar", R"(echo "$A$B")" },
-          .output = "foobar\n" },
-        { .name = "shell.interpolation.braced_and_simple",
-          .lines = { "export WHO=alice", R"(echo "hello ${WHO}, or $WHO")" },
-          .output = "hello alice, or alice\n" },
         { .name = "shell.interpolation.empty_string", .lines = { R"(echo "")" }, .output = "\n" },
         { .name = "shell.interpolation.no_variables",
           .lines = { R"(echo "hello world")" },
@@ -94,21 +87,44 @@ TEST_CASE("prompt.words.quotes")
         { .name = "shell.interpolation.newline_escape",
           .lines = { R"(echo "line1\nline2")" },
           .output = "line1\\nline2\n" },
-        { .name = "shell.interpolation.single_quote_no_interpolation",
-          .lines = { "export NAME=world", "echo '$NAME'" },
-          .output = "$NAME\n" },
-        { .name = "shell.interpolation.mixed_quotes",
-          .lines = { "export NAME=world", R"(echo 'hello' "$NAME")" },
-          .output = "hello world\n" },
-        { .name = "shell.interpolation.nested_command_substitution",
-          .lines = { "export MSG=hello", "echo \"Result: $(echo $MSG)\"" },
-          .output = "Result: hello\n" },
-        { .name = "shell.interpolation.complex_example",
-          .lines = { "export WHO=alice",
-                     "export COUNT=42",
-                     "echo \"User: $WHO, Count: ${COUNT}, $(echo done)\"" },
-          .output = "User: alice, Count: 42, done\n" },
     });
+}
+
+TEST_CASE("prompt.words.quotes_with_variables")
+{
+    checkRows(
+        std::vector<PromptRow> {
+            { .name = "shell.interpolation.simple_variable",
+              .lines = { "export NAME=world", R"(echo "hello $NAME")" },
+              .output = "hello world\n" },
+            { .name = "shell.interpolation.braced_variable",
+              .lines = { "export NAME=world", R"(echo "hello ${NAME}")" },
+              .output = "hello world\n" },
+            { .name = "shell.interpolation.multiple_variables",
+              .lines = { "export FIRST=hello", "export SECOND=world", R"(echo "$FIRST $SECOND")" },
+              .output = "hello world\n" },
+            { .name = "shell.interpolation.adjacent_variables",
+              .lines = { "export A=foo", "export B=bar", R"(echo "$A$B")" },
+              .output = "foobar\n" },
+            { .name = "shell.interpolation.braced_and_simple",
+              .lines = { "export WHO=alice", R"(echo "hello ${WHO}, or $WHO")" },
+              .output = "hello alice, or alice\n" },
+            { .name = "shell.interpolation.single_quote_no_interpolation",
+              .lines = { "export NAME=world", "echo '$NAME'" },
+              .output = "$NAME\n" },
+            { .name = "shell.interpolation.mixed_quotes",
+              .lines = { "export NAME=world", R"(echo 'hello' "$NAME")" },
+              .output = "hello world\n" },
+            { .name = "shell.interpolation.nested_command_substitution",
+              .lines = { "export MSG=hello", "echo \"Result: $(echo $MSG)\"" },
+              .output = "Result: hello\n" },
+            { .name = "shell.interpolation.complex_example",
+              .lines = { "export WHO=alice",
+                         "export COUNT=42",
+                         "echo \"User: $WHO, Count: ${COUNT}, $(echo done)\"" },
+              .output = "User: alice, Count: 42, done\n" },
+        },
+        RowSessions::OnePerRow);
 }
 
 TEST_CASE("prompt.words.substitution")
@@ -124,11 +140,19 @@ TEST_CASE("prompt.words.substitution")
         { .name = "shell.subst.newline_trim",
           .lines = { R"(echo "[$(echo hello)]")" },
           .output = "[hello]\n" },
-        { .name = "shell.subst.with_variable",
-          .lines = { "export MSG=hello", "echo $(echo $MSG)" },
-          .output = "hello\n" },
         { .name = "shell.subst.in_pipeline", .lines = { "echo $(echo hello) | cat" }, .output = "hello\n" },
     });
+}
+
+TEST_CASE("prompt.words.substitution_with_variables")
+{
+    checkRows(
+        std::vector<PromptRow> {
+            { .name = "shell.subst.with_variable",
+              .lines = { "export MSG=hello", "echo $(echo $MSG)" },
+              .output = "hello\n" },
+        },
+        RowSessions::OnePerRow);
 }
 
 TEST_CASE("prompt.words.here_string")
@@ -137,10 +161,18 @@ TEST_CASE("prompt.words.here_string")
         { .name = "shell.redirect.herestring",
           .lines = { R"(cat <<< "hello world")" },
           .output = "hello world\n" },
-        { .name = "shell.redirect.herestring_with_variable",
-          .lines = { "export GREETING=hello", "cat <<< $GREETING" },
-          .output = "hello\n" },
     });
+}
+
+TEST_CASE("prompt.words.here_string_with_variables")
+{
+    checkRows(
+        std::vector<PromptRow> {
+            { .name = "shell.redirect.herestring_with_variable",
+              .lines = { "export GREETING=hello", "cat <<< $GREETING" },
+              .output = "hello\n" },
+        },
+        RowSessions::OnePerRow);
 }
 
 TEST_CASE("prompt.words.braces")
@@ -171,13 +203,21 @@ TEST_CASE("prompt.words.tilde")
         { .name = "shell.tilde_in_argument",
           .lines = { "echo HEAD~2", "echo HEAD~", "echo a~b" },
           .output = "HEAD~2\nHEAD~\na~b\n" },
-        { .name = "shell.expand.tilde_in_path",
-          .lines = { "export HOME=/home/testuser", "echo ~/Documents" },
-          .output = "/home/testuser/Documents\n" },
-        { .name = "shell.expand.tilde_multiple",
-          .lines = { "export HOME=/home/testuser", "echo ~ ~" },
-          .output = "/home/testuser /home/testuser\n" },
     });
+}
+
+TEST_CASE("prompt.words.tilde_with_variables")
+{
+    checkRows(
+        std::vector<PromptRow> {
+            { .name = "shell.expand.tilde_in_path",
+              .lines = { "export HOME=/home/testuser", "echo ~/Documents" },
+              .output = "/home/testuser/Documents\n" },
+            { .name = "shell.expand.tilde_multiple",
+              .lines = { "export HOME=/home/testuser", "echo ~ ~" },
+              .output = "/home/testuser /home/testuser\n" },
+        },
+        RowSessions::OnePerRow);
 }
 
 #if !defined(_WIN32)

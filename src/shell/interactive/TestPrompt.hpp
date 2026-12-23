@@ -12,6 +12,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -110,18 +112,40 @@ struct PromptRow
     int exitCode = 0;               ///< Of the last line.
 };
 
-/// Runs rows in one session, as to start one takes long. So a row must not depend on what is not defined.
-inline void checkRows(std::span<PromptRow const> rows)
+/// Which session the rows of a table run in.
+enum class RowSessions : uint8_t
 {
-    auto prompt = TestPrompt {};
-    for (auto const& [name, lines, output, exitCode]: rows)
+    Shared,   ///< All in one, as to start one takes long. Not for rows that change variables, the folder or
+              ///< jobs.
+    OnePerRow ///< Each in its own.
+};
+
+/// Runs the lines of a row and checks what comes of them. If that is wrong, the message has the name of the
+/// row, and the test goes on.
+inline void checkRow(TestPrompt& prompt, PromptRow const& row)
+{
+    INFO(row.name);
+    for (auto const& line: row.lines)
+        CHECK_NOTHROW(prompt(line));
+    CHECK(prompt.take() == row.output);
+    CHECK(prompt.exitCode == row.exitCode);
+}
+
+/// Checks all rows of a table. No row may depend on one before it.
+inline void checkRows(std::span<PromptRow const> rows, RowSessions sessions = RowSessions::Shared)
+{
+    if (sessions == RowSessions::OnePerRow)
     {
-        INFO(name);
-        for (auto const& line: lines)
-            prompt(line);
-        CHECK(prompt.take() == output);
-        CHECK(prompt.exitCode == exitCode);
+        for (auto const& row: rows)
+        {
+            auto prompt = TestPrompt {};
+            checkRow(prompt, row);
+        }
+        return;
     }
+    auto prompt = TestPrompt {};
+    for (auto const& row: rows)
+        checkRow(prompt, row);
 }
 
 } // namespace endo::interactive::testing

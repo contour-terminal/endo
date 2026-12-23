@@ -99,7 +99,7 @@ TEST_CASE("prompt.how_a_program_ended")
     CHECK(prompt("sh -c 'exit 3'").exitCode == 3);
     CHECK(prompt("sh -c 'exit 3'").exitCode == 3);
     {
-        // shell.outcome.signal_recorded
+        // shell.outcome.signal_recorded. Needs that src/commands tells how the last program ended.
         auto const& outcome = prompt("sh -c 'kill -SEGV $$'").last.outcome;
         CHECK(outcome.status == 128 + SIGSEGV);
         CHECK(outcome.signal == SIGSEGV);
