@@ -13,6 +13,7 @@
 # Indices, lengths and counts are `i64`.
 #
 # Every function has a stated result for all arguments, and a failure never looks like an ordinary result.
+# The exception is `Env.set`, which reports a failure on standard error, since `let export` has no result.
 #
 # A `str` is always valid Unicode. Where text from outside is not UTF-8, a function that returns a `result`
 # gives an `Error`. Elsewhere (`env`, `which`, `Path.temporary_directory`, the names in `FileInfo` and
@@ -100,9 +101,12 @@ val exit : i64 -> 'a
 val ps : unit -> list<ProcessInfo> uses env
 
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
-/// For the path of a file, only that file. If the path has `*`, `?` or `[` in it, the entries whose names
-/// match its last part, which can be none. An `Error` if there is nothing at the path or it cannot be read.
+/// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
 /// Entries that disappear meanwhile are left out.
+///
+/// If the last part of the path has `*`, `?` or `[` in it, the entries of the directory in front of it whose
+/// names match; an empty list if none does. An `Error` if that directory is missing or cannot be read. In
+/// the other parts of a path, these signs are ordinary characters.
 val ls : str -> result<list<FileInfo>, str> uses fs.read
 
 /// Asks a process to end: its number. On Windows it ends at once. An `Error` if there is no such process, if
@@ -130,7 +134,8 @@ val time : (unit -> 'a) -> TimeSpan uses clock
 /// Downloads a URL into a file in the working directory, and prints nothing. Returns the name of the file:
 /// the last part of the URL's path, or a new name that begins with `fetch_` if there is none. A file with
 /// this name is replaced. An `Error` if the download fails, the server answers with a status outside of 200
-/// to 299, or the file cannot be written; then no file is left.
+/// to 299, or the file cannot be written; then a file that was there before stays as it was, and no partial
+/// file is left.
 val fetch : str -> result<str, str> uses net, fs.write
 
 /// Serves HTTP on a port of this computer, at 127.0.0.1, until it is interrupted: port, function. The
@@ -245,14 +250,16 @@ val Markdown.toText : Markdown -> str
 
 /// The values at a path in a JSON text, as text, in the order of the JSON: path, JSON. The path is made of
 /// `.name` for a field, `[]` for all elements of an array and `[2]` for one, counted from 0, as in
-/// `.items[].name`. A `.` may stand in front of a `[`.
+/// `.items[].name`. A `.` may stand in front of a `[`. A `.name` runs to the next `.` or `[` and must not be
+/// empty, so a field whose name has one of these two cannot be reached.
 ///
 /// `Ok` with an empty list if nothing is there. An `Error` if the path is empty or is not built like this, or
-/// the text is not JSON or has a number beyond the range of `f64`.
+/// the text is not JSON, has a number beyond the range of `f64` or has a lone surrogate.
 ///
-/// A text is given without quotes, a whole number in decimal, any other number as `println` shows the nearest
-/// `f64`, and the others as `true`, `false` or `null`. Objects and arrays at the end of the path are left
-/// out. If an object has a name twice, the last one counts.
+/// A text is given without quotes. A number written without a point and exponent is given digit by digit as
+/// written, so also `-0`; any other number as `println` shows the nearest `f64`, so `1.0` gives `1.0` and
+/// `1e3` gives `1000.0`. The others are `true`, `false` or `null`. Objects and arrays at the end of the path
+/// are left out. If an object has a name twice, the last one counts.
 val Json.query : str -> str -> result<list<str>, str>
 
 # --- Numbers ---
@@ -318,7 +325,8 @@ val tryBigint<'n: number> : 'n -> option<bigint>
 val range<'n: integer> : 'n -> 'n -> list<'n>
 
 /// The integers from the first to at most the last, with a distance: first, distance, last. An empty list if
-/// the distance is 0 or leads away from the last.
+/// the distance is 0 or leads away from the last. If the first and the last are equal, no other distance
+/// leads away, and the list has this one element.
 val rangeStep<'n: integer> : 'n -> 'n -> 'n -> list<'n>
 
 /// The characters from the first to the last, both included, by their Unicode code points. An empty list if
@@ -392,11 +400,12 @@ val isExecutable : FileMode -> bool
 val Path.temporary_directory : unit -> str uses env
 
 /// The second path as seen from the first, as in `a/b`. The second one if it is absolute or the first is
-/// empty. If the second is empty, the first, with a separator at its end.
+/// empty, so empty if both are. If only the second is empty, the first, with a separator at its end.
 val Path.join : str -> str -> str
 
-/// A path without its last part: `a/b` for `a/b/c` and also for `a/b/`. Empty if there is only one part. The
-/// root for the root.
+/// A path without its last part: `a/b` for `a/b/c`. Separators at the end do not count, so `a/b/` gives `a`,
+/// like `a/b`. Empty if there is only one part, as in `a` and `a/`, or none. `/` for `/a`, and the root for
+/// the root.
 val Path.dirname : str -> str
 
 /// The last part of a path: `c` for `a/b/c`. Empty if the path is empty or ends with a separator.

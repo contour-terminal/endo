@@ -13,6 +13,6 @@ uses console
 let nan = 0.0 / 0.0
 
 println (sort [2.0; nan; -1.0; nan; 1.0])
-println (sortBy (_.fst) [(nan, "a"); (1.0, "b"); (nan, "c"); (1.0, "d"); (0.5, "e")])
+[(nan, "a"); (1.0, "b"); (nan, "c"); (1.0, "d"); (0.5, "e")] |> sortBy (_.fst) |> println
 println (distinct [nan; 1.0; nan; 1.0])
 println (groupBy (fun x -> x) [nan; 1.0; nan; 1.0])

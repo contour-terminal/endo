@@ -174,7 +174,8 @@ namespace
         }
     }
 
-    /// Reports the contracts in a part of a program and below it, since nothing checks them yet.
+    /// Reports the contracts and assertions in a part of a program and below it, since nothing checks them
+    /// yet.
     class ContractFinder
     {
       public:
@@ -203,6 +204,8 @@ namespace
             if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
                 for (auto const& binding: let->bindings)
                     (*this)(binding.clauses);
+            if (std::holds_alternative<syntax::Assert>(statement.node))
+                _diagnostics.error(statement.range, std::string { NoContracts });
             if (auto const* const loop = std::get_if<syntax::While>(&statement.node))
                 (*this)(loop->clauses);
             if (auto const* const loop = std::get_if<syntax::For>(&statement.node))
