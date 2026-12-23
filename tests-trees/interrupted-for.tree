@@ -1,0 +1,15 @@
+; A long range ends when Ctrl-C is pressed.
+; interrupts: pressed
+; expect-questions: 1
+; expect-cancelled:
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64))
+  (uses)
+  (main (notChecked) (cleanup)
+    (forRange 0 "i" 0 @5:1-5:9
+      (int -9223372036854775808 1 @1:1-1:9)
+      (int 1 1 @2:1-2:9)
+      (int 9223372036854775807 1 @3:1-3:9)
+      (continue 0 @4:1-4:9))))

@@ -468,6 +468,8 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
+        if (!_cmdBuilderStack.empty())
+            _cmdBuilderStack.pop_back();
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         return;
     }
@@ -478,7 +480,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     // Add to job table
     std::vector<core::platform::ProcessId> pids;
     pids.push_back(pid);
-    int const jobId = jobTable.addJob(pid, std::move(pids), command);
+    int const jobId = addJob(pid, pids, command);
 
     // Print job info
     _tty.writeToStdout(std::format("[{}] {}\n", jobId, pid));
@@ -517,7 +519,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
             // Add to job table as completed
             std::vector<core::platform::ProcessId> pids;
             pids.push_back(*_lastBackgroundPid);
-            int const jobId = jobTable.addJob(*_lastBackgroundPid, std::move(pids), command);
+            int const jobId = addJob(*_lastBackgroundPid, pids, command);
             _tty.writeToStdout(std::format("[{}] {}\n", jobId, *_lastBackgroundPid));
 
             if (!_cmdBuilderStack.empty())
@@ -558,6 +560,8 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
+        if (!_cmdBuilderStack.empty())
+            _cmdBuilderStack.pop_back();
         context.setResult(CoreVM::CoreNumber(EXIT_FAILURE));
         return;
     }
@@ -568,7 +572,7 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     // Add to job table
     std::vector<core::platform::ProcessId> pids;
     pids.push_back(pid);
-    int const jobId = jobTable.addJob(pid, std::move(pids), command);
+    int const jobId = addJob(pid, pids, command);
 
     // Print job info
     _tty.writeToStdout(std::format("[{}] {}\n", jobId, pid));

@@ -1,0 +1,19 @@
+; The example of docs/internals/typed-tree.md.
+; expect: 42
+(tree 3 "inc.endo" script
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 unit)
+    (3 (var 0))
+    (4 (fun 3 2)))
+  (uses
+    (builtin "println" (type 4) (arity 1) (generics ())))
+  (function 0 "inc" (type 1) (arity 1) (generics) (params (0 "x" 0)) (captures) (notChecked)
+    (arith add 0 @1:13-1:18 (marks (0 overflow))
+      (local 0 0 @1:13-1:14)
+      (int 1 0 @1:17-1:18)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @2:1-2:17 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @2:10-2:16 (typeArgs)
+        (int 41 0 @2:14-2:16)))))

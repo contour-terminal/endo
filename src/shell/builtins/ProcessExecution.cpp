@@ -227,7 +227,7 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     if (fgResult->stopped)
         debugLog()()("child process stopped with signal {}\n", fgResult->exitCode);
     else
-        debugLog()()("child process exited with code {}\n", _exitCode);
+        debugLog()()("child process exited with code {}\n", int { _exitCode });
 
     context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
 }
@@ -275,6 +275,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         _exitCode = EXIT_FAILURE;
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -286,6 +288,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
                                                               : executeEndoScript(*programPath, scriptArgs);
         context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -305,21 +309,34 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
     applyChildEnvironment(config);
     applyRedirects(config);
 
+    // Only the last program is waited for until it has started, and gets the terminal for the whole group
+    // before that: the first ones already run, and stop if they read from the terminal too early.
+    if (lastInChain)
+        config.foregroundTerminal = _tty.inputFd();
+    else
+        config.startCheck = StartCheck::Skip;
+
     auto const spawnResult = _processManager.spawn(config);
+    _currentPipelineBuilder.closePipeFdsInParent();
     if (!spawnResult.has_value())
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
-        context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
-        _currentPipelineBuilder.closePipeFdsInParent();
-        return;
+        // Those in front of it still have to be waited for.
+        if (!lastInChain || _currentProcessGroupPids.empty())
+        {
+            if (lastInChain)
+                _pipelineCommands.clear();
+            context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
+            return;
+        }
     }
-
-    core::platform::ProcessId const pid = spawnResult.value();
-    _leftPid = _rightPid;
-    _rightPid = pid;
-    _currentProcessGroupPids.push_back(pid);
-    _currentPipelineBuilder.closePipeFdsInParent();
+    else
+    {
+        _leftPid = _rightPid;
+        _rightPid = spawnResult.value();
+        _currentProcessGroupPids.push_back(spawnResult.value());
+    }
 
     // Track command string for job table display
     std::string cmdString;
@@ -374,7 +391,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
             }
             else
             {
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
             }
         }
 
@@ -386,7 +403,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         // If any process was stopped, add the whole pipeline to job table
         if (anyStopped)
         {
-            (void) jobTable.addJob(pgid, _currentProcessGroupPids, command);
+            (void) addJob(pgid, _currentProcessGroupPids, command);
             // Mark the job as stopped
             WaitResult stoppedResult { .exitCode = 0, .stopped = true };
             jobTable.updateJobState(_currentProcessGroupPids.front(), stoppedResult);
@@ -410,12 +427,15 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
             if (waitResult->signaled)
                 debugLog()()("child process {} exited with signal {}\n", processPid, waitResult->signal);
             else
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
         }
 #endif
         _currentProcessGroupPids.clear();
+        _programsWithoutReader = 0;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
+        if (!spawnResult.has_value())
+            _exitCode = EXIT_FAILURE;
     }
 
     context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Tree.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <iterator>
+#include <tuple>
 #include <type_traits>
 
 namespace endo::typedtree
@@ -77,6 +80,24 @@ std::span<Arm const> armsOf(Expr const& expr) noexcept
     return {};
 }
 
+std::vector<ExprId> operandsOf(CommandExpr const& command)
+{
+    auto operands = std::vector<ExprId> {};
+    std::ranges::transform(command.variables, std::back_inserter(operands), &CommandVariable::value);
+    if (command.input)
+        operands.push_back(command.input->text);
+    for (auto const& stage: command.stages)
+    {
+        if (auto const* program = std::get_if<ExternalProgram>(&stage.runs))
+            operands.push_back(program->name);
+        std::ranges::transform(stage.arguments, std::back_inserter(operands), &CommandArgument::value);
+        for (auto const& redirect: stage.redirects)
+            if (redirect.target)
+                operands.push_back(*redirect.target);
+    }
+    return operands;
+}
+
 Target toTarget(ExternalRef const& reference)
 {
     return std::visit([](auto const& target) { return Target { target }; }, reference);
@@ -99,6 +120,24 @@ PatternId Tree::addPattern(Pattern pattern)
 MarkId Tree::addMark(Mark mark)
 {
     return append<MarkId>(_marks, mark);
+}
+
+void Tree::reorderMarks(std::span<MarkId const> order)
+{
+    auto marks = std::vector<Mark> {};
+    auto numbers = std::unordered_map<MarkId, MarkId> {};
+    for (auto const old: order)
+    {
+        auto const isNew = numbers.emplace(old, append<MarkId>(marks, mark(old))).second;
+        assert(isNew);
+        std::ignore = isNew;
+    }
+    for (auto& expr: _exprs)
+    {
+        std::erase_if(expr.marks, [&](MarkId mark) { return !numbers.contains(mark); });
+        std::ranges::transform(expr.marks, expr.marks.begin(), [&](MarkId mark) { return numbers.at(mark); });
+    }
+    _marks = std::move(marks);
 }
 
 BindingId Tree::addBinding(Binding binding)
@@ -132,6 +171,11 @@ void Tree::useType(UsedType type)
 {
     _typeIndex.try_emplace({ type.module, type.name }, DeclOrigin::Used, _usedTypes.size());
     _usedTypes.push_back(std::move(type));
+}
+
+void Tree::useCommand(std::string name)
+{
+    _usedCommands.push_back(std::move(name));
 }
 
 void Tree::setMain(Main main)

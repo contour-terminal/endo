@@ -1,4 +1,4 @@
-(tree 1 "cleanup.endo" script
+(tree 3 "cleanup.endo" script
   (types
     (0 (named "builtin" "FileHandle"))
     (1 str)
@@ -7,33 +7,34 @@
     (4 unit)
     (5 (result 0 1))
     (6 (option 1))
-    (7 i64)
-    (8 (fun 7 7))
-    (9 (fun 1 8))
-    (10 (result 7 1))
-    (11 bool)
-    (12 (fun 1 7))
-    (13 (list 1))
-    (14 (fun 0 4))
-    (15 (fun 1 5))
-    (16 (fun 1 15))
-    (17 (fun 0 6))
-    (18 (var 0))
-    (19 (list 18))
-    (20 (fun 19 7))
-    (21 (fun 1 10))
-    (22 (fun 18 4)))
+    (7 (result 6 1))
+    (8 i64)
+    (9 (fun 8 8))
+    (10 (fun 1 9))
+    (11 (result 8 1))
+    (12 bool)
+    (13 (fun 1 8))
+    (14 (list 1))
+    (15 (fun 0 4))
+    (16 (fun 1 5))
+    (17 (fun 1 16))
+    (18 (fun 0 7))
+    (19 (var 0))
+    (20 (list 19))
+    (21 (fun 20 8))
+    (22 (fun 1 11))
+    (23 (fun 19 4)))
   (uses
     (opaque "builtin" "FileHandle" 0 (closedBy (builtin "File.close")))
-    (builtin "File.close" (type 14) (arity 1) (generics))
-    (builtin "File.open" (type 16) (arity 2) (generics))
-    (builtin "File.readLine" (type 17) (arity 1) (generics))
-    (builtin "length" (type 20) (arity 1) (generics ()))
-    (builtin "parseI64" (type 21) (arity 1) (generics))
-    (builtin "println" (type 22) (arity 1) (generics ())))
+    (builtin "File.close" (type 15) (arity 1) (generics))
+    (builtin "File.open" (type 17) (arity 2) (generics))
+    (builtin "File.readLine" (type 18) (arity 1) (generics))
+    (builtin "length" (type 21) (arity 1) (generics ()))
+    (builtin "parseI64" (type 22) (arity 1) (generics))
+    (builtin "println" (type 23) (arity 1) (generics ())))
   (value 0 "log" (type 0) (generics))
   (function 1 "firstLine" (type 3) (arity 1) (generics) (params (0 "path" 1)) (captures) (notChecked)
-    (block 2 @4:5-7:20 (cleanup (1 (builtin "File.close")))
+    (block 2 @4:5-8:37 (cleanup (1 (builtin "File.close")))
       (let 1 "file" 4 @4:5-4:41
         (match 0 @4:20-4:41
           (callDirect (builtin "File.open") 5 @4:21-4:39 (typeArgs)
@@ -49,86 +50,94 @@
             (exitWith function 0 @4:20-4:41
               (case "Error" 2 @4:20-4:41
                 (local 3 1 @4:20-4:41))))))
-      (match 2 @5:5-7:20
-        (callDirect (builtin "File.readLine") 6 @5:11-5:29 (typeArgs)
+      (match 2 @5:5-8:37
+        (callDirect (builtin "File.readLine") 7 @5:11-5:29 (typeArgs)
           (local 1 0 @5:25-5:29))
         (arm
-          (case "Some" 6 @6:7-6:16
-            (bind 4 "line" 1 @6:12-6:16))
-          (case "Ok" 2 @6:20-6:27
-            (local 4 1 @6:23-6:27)))
+          (case "Ok" 7 @6:7-6:21
+            (case "Some" 6 @6:11-6:20
+              (bind 4 "line" 1 @6:16-6:20)))
+          (case "Ok" 2 @6:25-6:32
+            (local 4 1 @6:28-6:32)))
         (arm
-          (case "None" 6 @7:7-7:11)
-          (case "Ok" 2 @7:15-7:20
-            (string "" 1 @7:18-7:20))))))
-  (function 2 "numberOr" (type 9) (arity 2) (generics) (params (0 "text" 1) (1 "fallback" 7)) (captures) (notChecked)
-    (tryWith 0 7 @10:5-12:20 (catches 10)
-      (match 7 @10:9-10:25
-        (callDirect (builtin "parseI64") 10 @10:10-10:23 (typeArgs)
-          (local 0 1 @10:19-10:23))
+          (case "Ok" 7 @7:7-7:14
+            (case "None" 6 @7:10-7:14))
+          (case "Ok" 2 @7:18-7:23
+            (string "" 1 @7:21-7:23)))
         (arm
-          (case "Ok" 10 @10:9-10:25
-            (bind 2 "" 7 @10:9-10:25))
-          (local 2 7 @10:9-10:25))
+          (case "Error" 7 @8:7-8:20
+            (bind 5 "message" 1 @8:13-8:20))
+          (case "Error" 2 @8:24-8:37
+            (local 5 1 @8:30-8:37))))))
+  (function 2 "numberOr" (type 10) (arity 2) (generics) (params (0 "text" 1) (1 "fallback" 8)) (captures) (notChecked)
+    (tryWith 0 8 @11:5-13:20 (catches 11)
+      (match 8 @11:9-11:25
+        (callDirect (builtin "parseI64") 11 @11:10-11:23 (typeArgs)
+          (local 0 1 @11:19-11:23))
         (arm
-          (case "Error" 10 @10:9-10:25
-            (bind 3 "" 1 @10:9-10:25))
-          (exitWith (try 0) 7 @10:9-10:25
-            (case "Error" 10 @10:9-10:25
-              (local 3 1 @10:9-10:25)))))
+          (case "Ok" 11 @11:9-11:25
+            (bind 2 "" 8 @11:9-11:25))
+          (local 2 8 @11:9-11:25))
+        (arm
+          (case "Error" 11 @11:9-11:25
+            (bind 3 "" 1 @11:9-11:25))
+          (exitWith (try 0) 8 @11:9-11:25
+            (case "Error" 11 @11:9-11:25
+              (local 3 1 @11:9-11:25)))))
       (arm
-        (case "Error" 10 @11:7-11:20
-          (bind 4 "message" 1 @11:13-11:20))
+        (case "Error" 11 @12:7-12:20
+          (bind 4 "message" 1 @12:13-12:20))
         (guard
-          (compare eq 11 @11:26-11:39
-            (local 4 1 @11:26-11:33)
-            (string "" 1 @11:37-11:39)))
-        (local 1 7 @11:43-11:51))
+          (compare eq 12 @12:26-12:39
+            (local 4 1 @12:26-12:33)
+            (string "" 1 @12:37-12:39)))
+        (local 1 8 @12:43-12:51))
       (arm
-        (case "Error" 10 @12:7-12:14
-          (wildcard 1 @12:13-12:14))
-        (int -1 7 @12:18-12:20))))
-  (function 3 "logged" (type 12) (arity 1) (generics) (params (0 "text" 1)) (captures) (notChecked)
-    (tryFinally 7 @15:5-16:27
-      (callDirect (topLevel 2) 7 @15:9-15:24 (typeArgs)
-        (local 0 1 @15:18-15:22)
-        (int 0 7 @15:23-15:24))
-      (callDirect (builtin "println") 4 @16:13-16:27 (typeArgs 1)
-        (string "done" 1 @16:21-16:27))))
-  (function 4 "sizeOf" (type 12) (arity 1) (generics) (params (0 "path" 1)) (captures) (notChecked)
-    (match 7 @19:5-23:20
-      (callDirect (builtin "File.open") 5 @19:11-19:29 (typeArgs)
-        (local 0 1 @19:21-19:25)
-        (string "r" 1 @19:26-19:29))
+        (case "Error" 11 @13:7-13:14
+          (wildcard 1 @13:13-13:14))
+        (int -1 8 @13:18-13:20))))
+  (function 3 "logged" (type 13) (arity 1) (generics) (params (0 "text" 1)) (captures) (notChecked)
+    (tryFinally 8 @16:5-17:27
+      (callDirect (topLevel 2) 8 @16:9-16:24 (typeArgs)
+        (local 0 1 @16:18-16:22)
+        (int 0 8 @16:23-16:24))
+      (callDirect (builtin "println") 4 @17:13-17:27 (typeArgs 1)
+        (string "done" 1 @17:21-17:27))))
+  (function 4 "sizeOf" (type 13) (arity 1) (generics) (params (0 "path" 1)) (captures) (notChecked)
+    (match 8 @20:5-24:20
+      (callDirect (builtin "File.open") 5 @20:11-20:29 (typeArgs)
+        (local 0 1 @20:21-20:25)
+        (string "r" 1 @20:26-20:29))
       (arm
-        (case "Ok" 5 @20:7-20:14
-          (bind 1 "file" 0 @20:10-20:14))
-        (block 7 @20:18-22:29 (cleanup (1 (builtin "File.close")))
-          (match 7 @20:18-22:29
-            (callDirect (builtin "File.readLine") 6 @20:24-20:42 (typeArgs)
-              (local 1 0 @20:38-20:42))
+        (case "Ok" 5 @21:7-21:14
+          (bind 1 "file" 0 @21:10-21:14))
+        (block 8 @21:18-23:26 (cleanup (1 (builtin "File.close")))
+          (match 8 @21:18-23:26
+            (callDirect (builtin "File.readLine") 7 @21:24-21:42 (typeArgs)
+              (local 1 0 @21:38-21:42))
             (arm
-              (case "Some" 6 @21:20-21:29
-                (bind 2 "line" 1 @21:25-21:29))
-              (callDirect (builtin "length") 7 @21:33-21:46 (typeArgs 1)
-                (list 13 @21:40-21:46
-                  (local 2 1 @21:41-21:45))))
+              (case "Ok" 7 @22:20-22:34
+                (case "Some" 6 @22:24-22:33
+                  (bind 2 "line" 1 @22:29-22:33)))
+              (callDirect (builtin "length") 8 @22:38-22:51 (typeArgs 1)
+                (list 14 @22:45-22:51
+                  (local 2 1 @22:46-22:50))))
             (arm
-              (case "None" 6 @22:20-22:24)
-              (int 0 7 @22:28-22:29)))))
+              (wildcard 7 @23:20-23:21)
+              (int 0 8 @23:25-23:26)))))
       (arm
-        (case "Error" 5 @23:7-23:14
-          (wildcard 1 @23:13-23:14))
-        (int -1 7 @23:18-23:20))))
-  (function 5 "positive" (type 8) (arity 1) (generics) (params (0 "n" 7)) (captures) (notChecked "requires")
-    (match 7 @27:5-29:13
-      (local 0 7 @27:11-27:12)
+        (case "Error" 5 @24:7-24:14
+          (wildcard 1 @24:13-24:14))
+        (int -1 8 @24:18-24:20))))
+  (function 5 "positive" (type 9) (arity 1) (generics) (params (0 "n" 8)) (captures) (notChecked "requires")
+    (match 8 @28:5-30:13
+      (local 0 8 @28:11-28:12)
       (arm
-        (literal 0 7 @28:7-28:8)
-        (unreachable 7 @28:12-28:23 (marks (0 unreachable))))
+        (literal 0 8 @29:7-29:8)
+        (unreachable 8 @29:12-29:23 (marks (0 unreachable))))
       (arm
-        (wildcard 7 @29:7-29:8)
-        (local 0 7 @29:12-29:13))))
+        (wildcard 8 @30:7-30:8)
+        (local 0 8 @30:12-30:13))))
   (main (notChecked) (cleanup (0 (builtin "File.close")))
     (initTopLevel 0 4 @1:1-1:41
       (match 0 @1:15-1:41
@@ -145,6 +154,6 @@
           (exitWith function 0 @1:15-1:41
             (case "Error" 5 @1:15-1:41
               (local 1 1 @1:15-1:41))))))
-    (callDirect (builtin "println") 4 @31:1-31:22 (typeArgs 7)
-      (callDirect (topLevel 3) 7 @31:10-31:21 (typeArgs)
-        (string "12" 1 @31:17-31:21)))))
+    (callDirect (builtin "println") 4 @32:1-32:22 (typeArgs 8)
+      (callDirect (topLevel 3) 8 @32:10-32:21 (typeArgs)
+        (string "12" 1 @32:17-32:21)))))

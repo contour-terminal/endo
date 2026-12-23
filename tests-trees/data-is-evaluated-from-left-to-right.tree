@@ -1,0 +1,76 @@
+; Elements, head and tail, list and index, and the parts of a tuple.
+; expect: first
+; expect: second
+; expect: third
+; expect: 3
+; expect: head
+; expect: tail
+; expect: 1
+; expect: list
+; expect: index
+; expect: 7
+; expect: left
+; expect: right
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (var 0))
+    (3 (fun 2 0))
+    (4 (list 2))
+    (5 (fun 4 1))
+    (6 (list 1))
+    (7 str)
+    (8 (tuple 1 7)))
+  (uses
+    (builtin "length" (type 5) (arity 1) (generics ()))
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+      (callDirect (builtin "length") 1 @2:1-2:9 (typeArgs 1)
+        (list 6 @3:1-3:9
+          (block 1 @4:1-4:9 (cleanup)
+            (callDirect (builtin "println") 0 @5:1-5:9 (typeArgs 7)
+              (string "first" 7 @6:1-6:9))
+            (int 1 1 @7:1-7:9))
+          (block 1 @8:1-8:9 (cleanup)
+            (callDirect (builtin "println") 0 @9:1-9:9 (typeArgs 7)
+              (string "second" 7 @10:1-10:9))
+            (int 2 1 @11:1-11:9))
+          (block 1 @12:1-12:9 (cleanup)
+            (callDirect (builtin "println") 0 @13:1-13:9 (typeArgs 7)
+              (string "third" 7 @14:1-14:9))
+            (int 3 1 @15:1-15:9)))))
+    (callDirect (builtin "println") 0 @16:1-16:9 (typeArgs 1)
+      (callDirect (builtin "length") 1 @17:1-17:9 (typeArgs 1)
+        (case "::" 6 @18:1-18:9
+          (block 1 @19:1-19:9 (cleanup)
+            (callDirect (builtin "println") 0 @20:1-20:9 (typeArgs 7)
+              (string "head" 7 @21:1-21:9))
+            (int 1 1 @22:1-22:9))
+          (block 6 @23:1-23:9 (cleanup)
+            (callDirect (builtin "println") 0 @24:1-24:9 (typeArgs 7)
+              (string "tail" 7 @25:1-25:9))
+            (list 6 @26:1-26:9)))))
+    (callDirect (builtin "println") 0 @27:1-27:9 (typeArgs 1)
+      (index 1 @28:1-28:9 (marks (0 index))
+        (block 6 @29:1-29:9 (cleanup)
+          (callDirect (builtin "println") 0 @30:1-30:9 (typeArgs 7)
+            (string "list" 7 @31:1-31:9))
+          (list 6 @32:1-32:9
+            (int 7 1 @33:1-33:9)))
+        (block 1 @34:1-34:9 (cleanup)
+          (callDirect (builtin "println") 0 @35:1-35:9 (typeArgs 7)
+            (string "index" 7 @36:1-36:9))
+          (int 0 1 @37:1-37:9))))
+    (block 0 @38:1-38:9 (cleanup)
+      (let 0 "pair" 0 @39:1-39:9
+        (tuple 8 @40:1-40:9
+          (block 1 @41:1-41:9 (cleanup)
+            (callDirect (builtin "println") 0 @42:1-42:9 (typeArgs 7)
+              (string "left" 7 @43:1-43:9))
+            (int 1 1 @44:1-44:9))
+          (block 7 @45:1-45:9 (cleanup)
+            (callDirect (builtin "println") 0 @46:1-46:9 (typeArgs 7)
+              (string "right" 7 @47:1-47:9))
+            (string "x" 7 @48:1-48:9)))))))

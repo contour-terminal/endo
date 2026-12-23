@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A code point that is half of a pair and no character, which the parser rejects
+# expect-parse-error: '\u{d800}' is no character
+# mode: check
+
+uses console
+
+println "\u{d800}"

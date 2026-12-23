@@ -1,0 +1,11 @@
+; Prints nothing.
+; expect-exit: 1
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (option 1)))
+  (uses)
+  (main (notChecked) (cleanup)
+    (exitWith function 0 @1:1-1:9
+      (case "None" 2 @2:1-2:9))))

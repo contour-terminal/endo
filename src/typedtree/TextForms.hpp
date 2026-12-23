@@ -27,7 +27,7 @@ namespace endo::typedtree::text
 {
 
 /// The version of docs/internals/typed-tree.md that the text form follows.
-constexpr auto Version = uint32_t { 1 };
+constexpr auto Version = uint32_t { 3 };
 
 // {{{ words
 
@@ -58,6 +58,15 @@ template <>
 inline constexpr auto WordsOf<CompareOp> =
     std::to_array<std::string_view>({ "eq", "ne", "lt", "le", "gt", "ge" });
 static_assert(WordsOf<CompareOp>.size() == std::to_underlying(CompareOp::Ge) + 1);
+
+template <>
+inline constexpr auto WordsOf<CommandMode> = std::to_array<std::string_view>({ "print", "capture" });
+static_assert(WordsOf<CommandMode>.size() == std::to_underlying(CommandMode::Capture) + 1);
+
+template <>
+inline constexpr auto WordsOf<RedirectKind> = std::to_array<std::string_view>(
+    { "input", "output", "appendOutput", "errors", "appendErrors", "errorsToOutput" });
+static_assert(WordsOf<RedirectKind>.size() == std::to_underlying(RedirectKind::ErrorsToOutput) + 1);
 
 /// The number of values of an enum that has words.
 template <typename Enum>
@@ -141,6 +150,19 @@ template <>
 inline constexpr auto NameOf<UnionDecl> = std::string_view { "union" };
 template <>
 inline constexpr auto NameOf<OpaqueDecl> = std::string_view { "opaque" };
+
+template <>
+inline constexpr auto NameOf<CommandVariable> = std::string_view { "set" };
+template <>
+inline constexpr auto NameOf<CommandInput> = std::string_view { "input" };
+template <>
+inline constexpr auto NameOf<ExternalProgram> = std::string_view { "program" };
+template <>
+inline constexpr auto NameOf<BuiltinCommand> = std::string_view { "builtinCommand" };
+template <>
+inline constexpr auto NameOf<CommandPattern> = std::string_view { "pattern" };
+template <>
+inline constexpr auto NameOf<Redirect> = std::string_view { "redirect" };
 
 template <>
 inline constexpr auto NameOf<Function> = std::string_view { "function" };
@@ -350,6 +372,30 @@ inline constexpr auto FormOf<TryWithExpr> =
          std::tuple { Clause { .name = "catches", .member = &TryWithExpr::catches } });
 template <>
 inline constexpr auto FormOf<ExitWithExpr> = form(std::tuple { Plain { &ExitWithExpr::target } });
+/// The variables, the input and the stages follow.
+template <>
+inline constexpr auto FormOf<CommandExpr> = form(std::tuple { Plain { &CommandExpr::mode } });
+
+// The parts of a `command`. The expressions in them follow.
+
+template <>
+inline constexpr auto FormOf<CommandVariable> =
+    form(std::tuple { Plain { &CommandVariable::name }, Plain { &CommandVariable::range } });
+template <>
+inline constexpr auto FormOf<CommandInput> = form(std::tuple { Plain { &CommandInput::range } });
+/// The name follows.
+template <>
+inline constexpr auto FormOf<ExternalProgram> = form();
+template <>
+inline constexpr auto FormOf<BuiltinCommand> = form(std::tuple { Plain { &BuiltinCommand::name } });
+/// What runs is the name of the form and stands before the range.
+template <>
+inline constexpr auto FormOf<CommandStage> = form(std::tuple { Plain { &CommandStage::range } });
+template <>
+inline constexpr auto FormOf<CommandPattern> = form(std::tuple { Plain { &CommandPattern::range } });
+template <>
+inline constexpr auto FormOf<Redirect> =
+    form(std::tuple { Plain { &Redirect::kind }, Plain { &Redirect::range } });
 
 template <>
 inline constexpr auto FormOf<BindPattern> =

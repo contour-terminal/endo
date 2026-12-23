@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <span>
+#include <string>
+#include <utility>
+#include <variant>
+
+#include <codegen/Lowering.hpp>
+#include <codegen/Objects.hpp>
+#include <codegen/Representation.hpp>
+
+namespace endo::codegen
+{
+
+using typedtree::Primitive;
+
+namespace
+{
+    /// How the values of a primitive type look.
+    struct PrimitiveRow
+    {
+        Primitive primitive;          ///< The type.
+        Layout layout;                ///< How they stand on the stack.
+        wasm::ValueType number;       ///< The WebAssembly type if Unboxed.
+        std::string_view runtimeType; ///< See Representation::runtimeType.
+    };
+
+    using enum Layout;
+
+    /// A type that is not here is not supported yet.
+    constexpr auto PrimitiveRows = std::to_array<PrimitiveRow>({
+        { .primitive = Primitive::I8, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_i8" },
+        { .primitive = Primitive::I16, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_i16" },
+        { .primitive = Primitive::I32, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_i32" },
+        { .primitive = Primitive::I64, .layout = Unboxed, .number = wasm::I64, .runtimeType = "box_i64" },
+        { .primitive = Primitive::U8, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_u8" },
+        { .primitive = Primitive::U16, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_u16" },
+        { .primitive = Primitive::U32, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_u32" },
+        { .primitive = Primitive::U64, .layout = Unboxed, .number = wasm::I64, .runtimeType = "box_u64" },
+        { .primitive = Primitive::F32, .layout = Unboxed, .number = wasm::F32, .runtimeType = "box_f32" },
+        { .primitive = Primitive::F64, .layout = Unboxed, .number = wasm::F64, .runtimeType = "box_f64" },
+        { .primitive = Primitive::Bool, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_bool" },
+        { .primitive = Primitive::BigInt, .layout = Object, .number = {}, .runtimeType = "bigint" },
+        { .primitive = Primitive::Str, .layout = Object, .number = {}, .runtimeType = "string" },
+        { .primitive = Primitive::Unit, .layout = Nothing, .number = {}, .runtimeType = {} },
+    });
+
+    using Represented = std::expected<Representation, CompileError>;
+
+    Represented ofPrimitive(ModuleContext& module, Primitive primitive)
+    {
+        auto const rows = std::span { PrimitiveRows };
+        auto const row = std::ranges::find(rows, primitive, &PrimitiveRow::primitive);
+        if (row == rows.end())
+            return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
+        return Representation {
+            .layout = row->layout,
+            .value = row->layout == Object ? refTo(module.runtimeType(row->runtimeType)) : row->number,
+            .runtimeType = row->runtimeType,
+        };
+    }
+
+    /// Turns the value on the stack into a GenericValue.
+    void toGeneric(ModuleContext& module, FunctionBuilder& code, Representation const& from)
+    {
+        switch (from.layout)
+        {
+            case Nothing: code.emit(wasm::Opcode::GlobalGet, module.runtimeGlobal("unit")); break;
+            case Unboxed: code.emit(wasm::Opcode::StructNew, module.runtimeType(from.runtimeType)); break;
+            case Object:
+            case Generic: break;
+        }
+    }
+
+    /// Turns the GenericValue on the stack into what @p to says.
+    void fromGeneric(ModuleContext& module, FunctionBuilder& code, Representation const& to)
+    {
+        switch (to.layout)
+        {
+            case Nothing: code.emit(wasm::Opcode::Drop); break;
+            case Unboxed: {
+                auto const box = module.runtimeType(to.runtimeType);
+                code.emit(wasm::Opcode::RefCast, refTo(box));
+                code.emit(wasm::Opcode::StructGet, box, 0);
+                break;
+            }
+            case Object:
+                code.emit(to.value.nullable == wasm::Nullable::Yes ? wasm::Opcode::RefCastNull
+                                                                   : wasm::Opcode::RefCast,
+                          to.value);
+                break;
+            case Generic: break;
+        }
+    }
+
+    /// Whether the values of a type are objects whose struct depends on their case.
+    bool hasCases(ModuleContext& module, typedtree::Type const& type)
+    {
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+            return std::holds_alternative<typedtree::UnionDecl>(
+                module.tree().findTypeDecl(named->module, named->name)->definition);
+        return std::holds_alternative<typedtree::OptionType>(type)
+               || std::holds_alternative<typedtree::ResultType>(type);
+    }
+
+    /// Whether the values of a type have no visible parts.
+    bool isOpaque(ModuleContext& module, typedtree::Type const& type)
+    {
+        auto const* const named = std::get_if<typedtree::NamedType>(&type);
+        return named != nullptr
+               && std::holds_alternative<typedtree::OpaqueDecl>(
+                   module.tree().findTypeDecl(named->module, named->name)->definition);
+    }
+
+    /// Whether the values of a type are objects that all have the same struct.
+    bool hasOneStruct(ModuleContext& module, typedtree::Type const& type)
+    {
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+            return std::holds_alternative<typedtree::RecordDecl>(
+                module.tree().findTypeDecl(named->module, named->name)->definition);
+        return std::holds_alternative<typedtree::TupleType>(type);
+    }
+} // namespace
+
+std::string describeValues(typedtree::Type const& type)
+{
+    auto const ofType = [](std::string_view name) {
+        return std::format("values of type {}", name);
+    };
+    return std::visit(
+        core::Overloaded {
+            [&](typedtree::PrimitiveType const& it) {
+                return ofType(typedtree::primitiveInfo(it.primitive).name);
+            },
+            [&](typedtree::TypeVariable const&) { return std::string { "values of a type variable" }; },
+            [&](typedtree::FunctionType const&) { return ofType("fun"); },
+            [&](typedtree::ListType const&) { return ofType("list"); },
+            [&](typedtree::OptionType const&) { return ofType("option"); },
+            [&](typedtree::ResultType const&) { return ofType("result"); },
+            [&](typedtree::TupleType const&) { return ofType("tuple"); },
+            [&](typedtree::RefType const&) { return ofType("ref"); },
+            [&](typedtree::LazyType const&) { return ofType("lazy"); },
+            [&](typedtree::SeqType const&) { return ofType("seq"); },
+            [&](typedtree::NamedType const& it) { return ofType(it.name); },
+        },
+        type);
+}
+
+Represented representationOf(ModuleContext& module, typedtree::TypeId id)
+{
+    auto const& type = module.tree().types()[id];
+    if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
+        return ofPrimitive(module, primitive->primitive);
+    if (std::holds_alternative<typedtree::TypeVariable>(type))
+        return GenericRepresentation;
+    if (std::holds_alternative<typedtree::FunctionType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("function")),
+                                .runtimeType = "function" };
+    if (std::holds_alternative<typedtree::RefType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("ref")),
+                                .runtimeType = "ref" };
+    if (std::holds_alternative<typedtree::LazyType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("lazy")),
+                                .runtimeType = "lazy" };
+    if (std::holds_alternative<typedtree::SeqType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("seq")),
+                                .runtimeType = "seq" };
+    if (std::holds_alternative<typedtree::ListType>(type))
+        return Representation { .layout = Object,
+                                .value = refOrNullTo(module.runtimeType("cell")),
+                                .runtimeType = "cell" };
+    if (isOpaque(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("object_number")),
+                                .runtimeType = "object_number" };
+    // Not by its forms: a union can have none, and this is asked for every expression.
+    if (hasCases(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("object")),
+                                .runtimeType = "object" };
+    if (hasOneStruct(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(formsOf(module, id).front().layout.type),
+                                .runtimeType = {} };
+    return notSupported(describeValues(type));
+}
+
+BlockShape shapeOf(Representation const& representation) noexcept
+{
+    return representation.layout == Nothing ? BlockShape {} : BlockShape { representation.value };
+}
+
+void changeRepresentation(ModuleContext& module,
+                          FunctionBuilder& code,
+                          Representation const& from,
+                          Representation const& to)
+{
+    if (from == to)
+        return;
+    if (from.layout != Generic && to.layout != Generic)
+        throw BuilderMisuse { "a value was to become one of another type" };
+    toGeneric(module, code, from);
+    fromGeneric(module, code, to);
+}
+
+} // namespace endo::codegen

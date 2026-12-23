@@ -1,0 +1,137 @@
+; Lists, tuples, records and cases, also in each other.
+; expect: []
+; expect: [1; -2]
+; expect: [[]; [1]; []]
+; expect: (1, "a", ())
+; expect: { name = "a"; age = 1 }
+; expect: Circle 5.0
+; expect: Rect (10, 20)
+; expect: Empty
+; expect: Some Some 1
+; expect: None
+; expect: Some []
+; expect: Some (1, true)
+; expect: Ok 1
+; expect: Error "no"
+; expect: (-1, 255, 18446744073709551615, 0.1, nan, -0.0)
+; expect: [{ name = "ü€😀"; age = 1 }; { name = ""; age = 2 }]
+; expect: { }
+; expect: ["x"]!
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 i64)
+    (2 f64)
+    (3 unit)
+    (4 (list 1))
+    (5 (var 0))
+    (6 (fun 5 3))
+    (7 (list 4))
+    (8 (tuple 1 0 3))
+    (9 (named "" "Person"))
+    (10 (named "" "Shape"))
+    (11 (option 1))
+    (12 (option 11))
+    (13 (option 4))
+    (14 bool)
+    (15 (tuple 1 14))
+    (16 (option 15))
+    (17 (result 1 0))
+    (18 i8)
+    (19 u8)
+    (20 u64)
+    (21 f32)
+    (22 (tuple 18 19 20 21 2 2))
+    (23 (list 9))
+    (24 (named "" "Nothing"))
+    (25 (fun 0 0))
+    (26 (fun 0 25))
+    (27 (list 0))
+    (28 (fun 5 0)))
+  (uses
+    (builtin "concat" (type 26) (arity 2) (generics))
+    (builtin "println" (type 6) (arity 1) (generics ()))
+    (builtin "toText" (type 28) (arity 1) (generics ())))
+  (record "" "Person" 0
+    (field "name" 0)
+    (field "age" 1))
+  (record "" "Nothing" 0)
+  (union "" "Shape" 0
+    (case "Circle" (field "radius" 2))
+    (case "Rect" (field "width" 1) (field "height" 1))
+    (case "Empty"))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 3 @1:1-1:9 (typeArgs 4)
+      (list 4 @2:1-2:9))
+    (callDirect (builtin "println") 3 @3:1-3:9 (typeArgs 4)
+      (list 4 @4:1-4:9
+        (int 1 1 @5:1-5:9)
+        (int -2 1 @6:1-6:9)))
+    (callDirect (builtin "println") 3 @7:1-7:9 (typeArgs 7)
+      (list 7 @8:1-8:9
+        (list 4 @9:1-9:9)
+        (list 4 @10:1-10:9
+          (int 1 1 @11:1-11:9))
+        (list 4 @12:1-12:9)))
+    (callDirect (builtin "println") 3 @13:1-13:9 (typeArgs 8)
+      (tuple 8 @14:1-14:9
+        (int 1 1 @15:1-15:9)
+        (string "a" 0 @16:1-16:9)
+        (unit 3 @17:1-17:9)))
+    (callDirect (builtin "println") 3 @18:1-18:9 (typeArgs 9)
+      (record ("name" "age") 9 @19:1-19:9
+        (string "a" 0 @20:1-20:9)
+        (int 1 1 @21:1-21:9)))
+    (callDirect (builtin "println") 3 @22:1-22:9 (typeArgs 10)
+      (case "Circle" 10 @23:1-23:9
+        (float 5.0 2 @24:1-24:9)))
+    (callDirect (builtin "println") 3 @25:1-25:9 (typeArgs 10)
+      (case "Rect" 10 @26:1-26:9
+        (int 10 1 @27:1-27:9)
+        (int 20 1 @28:1-28:9)))
+    (callDirect (builtin "println") 3 @29:1-29:9 (typeArgs 10)
+      (case "Empty" 10 @30:1-30:9))
+    (callDirect (builtin "println") 3 @31:1-31:9 (typeArgs 12)
+      (case "Some" 12 @32:1-32:9
+        (case "Some" 11 @33:1-33:9
+          (int 1 1 @34:1-34:9))))
+    (callDirect (builtin "println") 3 @35:1-35:9 (typeArgs 11)
+      (case "None" 11 @36:1-36:9))
+    (callDirect (builtin "println") 3 @37:1-37:9 (typeArgs 13)
+      (case "Some" 13 @38:1-38:9
+        (list 4 @39:1-39:9)))
+    (callDirect (builtin "println") 3 @40:1-40:9 (typeArgs 16)
+      (case "Some" 16 @41:1-41:9
+        (tuple 15 @42:1-42:9
+          (int 1 1 @43:1-43:9)
+          (bool true 14 @44:1-44:9))))
+    (callDirect (builtin "println") 3 @45:1-45:9 (typeArgs 17)
+      (case "Ok" 17 @46:1-46:9
+        (int 1 1 @47:1-47:9)))
+    (callDirect (builtin "println") 3 @48:1-48:9 (typeArgs 17)
+      (case "Error" 17 @49:1-49:9
+        (string "no" 0 @50:1-50:9)))
+    (callDirect (builtin "println") 3 @51:1-51:9 (typeArgs 22)
+      (tuple 22 @52:1-52:9
+        (int -1 18 @53:1-53:9)
+        (int 255 19 @54:1-54:9)
+        (int 18446744073709551615 20 @55:1-55:9)
+        (float 0.1 21 @56:1-56:9)
+        (float nan 2 @57:1-57:9)
+        (float -0.0 2 @58:1-58:9)))
+    (callDirect (builtin "println") 3 @59:1-59:9 (typeArgs 23)
+      (list 23 @60:1-60:9
+        (record ("name" "age") 9 @61:1-61:9
+          (string "ü€😀" 0 @62:1-62:9)
+          (int 1 1 @63:1-63:9))
+        (record ("name" "age") 9 @64:1-64:9
+          (string "" 0 @65:1-65:9)
+          (int 2 1 @66:1-66:9))))
+    (callDirect (builtin "println") 3 @67:1-67:9 (typeArgs 24)
+      (record () 24 @68:1-68:9))
+    (callDirect (builtin "println") 3 @69:1-69:9 (typeArgs 0)
+      (callDirect (builtin "concat") 0 @70:1-70:9 (typeArgs)
+        (callDirect (builtin "toText") 0 @71:1-71:9 (typeArgs 27)
+          (list 27 @72:1-72:9
+            (string "x" 0 @73:1-73:9)))
+        (string "!" 0 @74:1-74:9)))))

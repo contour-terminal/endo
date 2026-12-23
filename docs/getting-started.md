@@ -22,7 +22,8 @@ Before building, ensure you have:
     extensively. CI builds it with Clang 22 on Linux and with Homebrew's current LLVM on macOS.
 
     A build with tests, the default, also compiles [Isoline](https://github.com/contour-terminal/isoline),
-    which needs Clang 19 or newer. With an older compiler, configure with `-DENDO_TESTING=OFF`.
+    which needs Clang 19 or newer. With an older compiler, configure with `-DENDO_TESTING=OFF` and leave
+    `ENDO_ISOLINE_SHELL` off, its default.
 
 ## Build from Source
 
@@ -62,8 +63,7 @@ cmake --build --preset clang-release
 
 Building with them enabled also pulls in [llama.cpp](https://github.com/ggml-org/llama.cpp)
 for local inference, which noticeably lengthens the first build. The official packages
-(`.deb`, `.msi`, `.dmg` and the static Linux binary) are built with agent support enabled,
-so this only affects builds from source. See the [AI Agent](agent/index.md) documentation.
+(`.deb`, `.msi`, `.dmg` and the static Linux binary) do not have them. See the [AI Agent](agent/index.md) documentation.
 
 ### Install (Optional)
 

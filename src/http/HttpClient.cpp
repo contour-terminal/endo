@@ -3,6 +3,7 @@
 
 #include <fstream>
 #include <mutex>
+#include <system_error>
 #include <utility>
 
 #include <curl/curl.h>
@@ -402,10 +403,12 @@ std::expected<HttpResponse, HttpError> HttpClient::download(HttpRequest const& r
     // Close file before any error handling that may delete it
     file.close();
 
-    if (result != CURLE_OK)
+    // What was still in the buffer is only written by close(), which fails if the disk is full.
+    if (result != CURLE_OK || !file)
     {
-        std::filesystem::remove(outputPath);
-        return std::unexpected(makeError(result));
+        auto ignored = std::error_code {};
+        std::filesystem::remove(outputPath, ignored);
+        return std::unexpected(makeError(result != CURLE_OK ? result : CURLE_WRITE_ERROR));
     }
 
     // Get status code

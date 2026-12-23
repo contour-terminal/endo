@@ -23,7 +23,9 @@ Source → Lexer → Parser → AST → Semantic Analysis → Code Generation �
 | `src/dap/` | Debug Adapter Protocol |
 | `src/editor-protocol/` | Editor communication abstractions (`DocumentStore`, JSON transport) |
 | `src/http/` | HTTP client abstraction (for `fetch` builtin) |
-| `src/runtime/` | Endo's future runtime on Isoline; so far only a test that Isoline works in every build |
+| `src/commands/` | The built-in commands that need no shell (`cat`, `sort`, …): what they may use (`Context`), their table, and how they read and write. Today's shell runs them too. Uses neither the language nor the shell |
+| `src/runtime/` | Endo's future runtime on Isoline: the runtime module, and sessions, which link compiled modules and run them. In `endo` only with `ENDO_ISOLINE_SHELL` |
+| `src/codegen/` | Endo's future code generator, from checked files to WebAssembly modules for `src/runtime`; so far the builders for modules and functions |
 | `src/endo-test/` | E2E test runner for `.endo` test files |
 | `src/testing/` | The Windows dialog suppression linked into every executable (`cmake/WindowsDialogs.cmake`) |
 | `tests/` | E2E test files organized by category (37+ subdirectories) |
@@ -58,7 +60,7 @@ Reach for this pattern when you see:
 - Copy-pasted code blocks differing only in literal values (names, flags, descriptions, types)
 - Several features (dispatch, parsing, help text, completion, LSP) that must all be updated together whenever a case is added — a sign they should share one descriptor
 
-Canonical example: builtin metadata is declared once in `static constexpr` descriptor tables and consumed by many features. The `InlineOptionDef[]` tables in `src/shell/builtins/InlineCommandDescriptors.cpp` (e.g. `RmOptions`, `CpOptions`) declare each builtin's flags a single time, and that one declaration drives dispatch, argument parsing, help generation, completion, and LSP. To teach a builtin a new flag you add a row to its table — no new branching code. See "Adding a New Builtin Function" below for the practical workflow.
+Canonical example: builtin metadata is declared once in `static constexpr` descriptor tables and consumed by many features. The `InlineOptionDef[]` tables in `src/commands/Table.cpp` (e.g. `RmOptions`, `CpOptions`) declare each builtin's flags a single time, and that one declaration drives dispatch, argument parsing, help generation, completion, and LSP. To teach a builtin a new flag you add a row to its table — no new branching code. See "Adding a New Builtin Function" below for the practical workflow.
 
 - Avoid hardcoding values; use configuration, tables, or descriptors
 - Prefer a descriptor table feeding many consumers over parallel hand-maintained code paths
@@ -161,14 +163,19 @@ endo's own language highlighting is not core-cpp's: `Shell` owns a
 ## Isoline
 
 [Isoline](https://github.com/contour-terminal/isoline), the WebAssembly runtime of the Contour Terminal
-projects, will replace CoreVM together with the switch to the strict language. For now only
-`test-endo-runtime` links it, so it is fetched only with `ENDO_TESTING`.
+projects, will replace CoreVM together with the switch to the strict language. For now only tests use it, and
+`endo` itself if it is configured with `-DENDO_ISOLINE_SHELL=ON` (default `OFF`); a build with neither does not
+fetch it.
 
+- With the option, `endo --engine=isoline FILE.tree` runs a typed tree in its text form. In `src/shell` only
+  `engine/Engine.cpp` may use `src/codegen` and `src/runtime`, and no header there names an `isoline::` type.
+- What it costs is in `docs/internals/runtime.md`.
 - It is pinned to a commit in `cmake/EndoThirdParties.cmake`; it has no release yet. To move the pin, change the
   commit and the archive's SHA-256 together, in a commit of its own.
 - **Never work around Isoline from here**, as with core-cpp.
 - It uses Endo's core-cpp and libunicode. Neither may be older than what Isoline's `vendor/core-cpp` needs.
-- It needs Clang 19 or newer, or GCC 14 or newer. `-DENDO_TESTING=OFF` builds endo without it.
+- It needs Clang 19 or newer, or GCC 14 or newer. `-DENDO_TESTING=OFF` builds endo without it,
+  unless `ENDO_ISOLINE_SHELL` is on.
 - To build against a local checkout: `-DCPM_isoline_SOURCE=/path/to/isoline -DUSE_COMPILER_CACHE=OFF`.
 
 ---
@@ -332,7 +339,7 @@ endo format --check <file>    # verify formatting (used in CI)
        .returnType(CoreVM::LiteralType::Void)
        .bind(&Shell::builtinName, this);
    ```
-2. For inline builtins (commands with options/flags), add a descriptor entry in `src/shell/builtins/InlineCommandDescriptors.cpp` — this drives dispatch, arg parsing, help text, and completion
+2. For inline builtins (commands with options/flags), add a row in `src/commands/Table.cpp` and a function that takes a `commands::Context`, or, if the command needs the shell itself, an entry in `src/shell/builtins/InlineCommandDescriptors.cpp` — this drives dispatch, arg parsing, help text, and completion
 3. **Document** in `docs/language/standard-library.md` and ensure the builtin metadata provides description text for LSP hover/completion
 4. **Register for LSP** via `src/endo-language/builtins/BuiltinSignatures.hpp` (`registerInlineBuiltins()`)
 5. **Test** with endo-test E2E tests in `tests/builtins/`

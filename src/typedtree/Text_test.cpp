@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -50,6 +51,26 @@ std::string_view nameOf(Variant const& variant)
     return std::visit([]<typename Item>(Item const& /*item*/) { return text::NameOf<Item>; }, variant);
 }
 
+/// @return The names of the forms that a `command` consists of.
+Names partsOfCommand(CommandExpr const& command)
+{
+    auto names = Names {};
+    if (!command.variables.empty())
+        names.insert(text::NameOf<CommandVariable>);
+    if (command.input)
+        names.insert(text::NameOf<CommandInput>);
+    for (auto const& stage: command.stages)
+    {
+        names.insert(nameOf(stage.runs));
+        if (std::ranges::any_of(stage.arguments,
+                                [](CommandArgument const& argument) { return argument.pattern.has_value(); }))
+            names.insert(text::NameOf<CommandPattern>);
+        if (!stage.redirects.empty())
+            names.insert(text::NameOf<Redirect>);
+    }
+    return names;
+}
+
 /// @return A tree read from a text that must be valid.
 Tree read(std::string_view text)
 {
@@ -58,6 +79,21 @@ Tree read(std::string_view text)
         FAIL(tree.error().front().line << ":" << tree.error().front().column << ": "
                                        << tree.error().front().message);
     return *std::move(tree);
+}
+
+/// @return For each expression in the order of the ids: the number, kind and place of its marks.
+std::vector<std::vector<std::tuple<MarkId, MarkKind, SourceRange>>> marksOf(Tree const& tree)
+{
+    auto result = std::vector<std::vector<std::tuple<MarkId, MarkKind, SourceRange>>> {};
+    for (auto const index: std::views::iota(uint32_t { 0 }) | std::views::take_while([&](uint32_t id) {
+                               return tree.contains(ExprId { id });
+                           }))
+    {
+        auto& marks = result.emplace_back();
+        for (auto const id: tree.expr(ExprId { index }).marks)
+            marks.emplace_back(id, tree.mark(id).kind, tree.mark(id).range);
+    }
+    return result;
 }
 
 } // namespace
@@ -74,6 +110,52 @@ TEST_CASE("Text.golden_files_survive_a_round_trip")
     CHECK(toText(tree) == text);
 }
 
+TEST_CASE("Text.marks_are_numbered_in_memory_as_in_the_text")
+{
+    auto mostMarks = std::size_t { 0 };
+    for (auto const name: GoldenFiles)
+    {
+        INFO(name);
+        auto tree = read(readGolden(name));
+        auto const expected = marksOf(tree);
+        auto const count = static_cast<uint32_t>(tree.marks().size());
+        mostMarks = std::max(mostMarks, tree.marks().size());
+
+        // Reading gives the numbers of the text, so another order has to be undone.
+        auto const backwards = std::views::iota(uint32_t { 0 }, count) | std::views::reverse
+                               | std::views::transform([](uint32_t id) { return MarkId { id }; })
+                               | std::ranges::to<std::vector>();
+        tree.reorderMarks(backwards);
+        CHECK((marksOf(tree) == expected) == (count < 2));
+        CHECK(toText(tree) == readGolden(name));
+
+        numberMarks(tree);
+        CHECK(marksOf(tree) == expected);
+        CHECK(tree.marks().size() == count);
+        CHECK(toText(tree) == readGolden(name));
+    }
+    CHECK(mostMarks > 3);
+}
+
+TEST_CASE("Text.marks_of_no_node_are_dropped")
+{
+    // (1 + 2) + 3, built from the inside to the outside, and an expression that nothing refers to.
+    auto t = TestTree {};
+    auto const inner =
+        t.add(ArithExpr { ArithOp::Add }, t.i64, { t.integer("1"), t.integer("2") }, { MarkKind::Overflow });
+    auto const unused =
+        t.add(ArithExpr { ArithOp::Add }, t.i64, { t.integer("4"), t.integer("5") }, { MarkKind::Overflow });
+    auto const outer =
+        t.add(ArithExpr { ArithOp::Add }, t.i64, { inner, t.integer("3") }, { MarkKind::Overflow });
+    t.tree.setMain({ .statements = { t.let(0, outer) }, .notChecked = {}, .cleanup = {} });
+
+    numberMarks(t.tree);
+    CHECK(t.tree.marks().size() == 2);
+    CHECK(t.tree.expr(outer).marks == std::vector { MarkId { 0 } });
+    CHECK(t.tree.expr(inner).marks == std::vector { MarkId { 1 } });
+    CHECK(t.tree.expr(unused).marks.empty());
+}
+
 TEST_CASE("Text.golden_files_contain_every_kind")
 {
     auto exprs = Names {};
@@ -81,16 +163,24 @@ TEST_CASE("Text.golden_files_contain_every_kind")
     auto types = Names {};
     auto declarations = Names {};
     auto uses = Names {};
+    auto commandParts = Names {};
     auto marks = std::set<MarkKind> {};
     auto kinds = std::set<FileKind> {};
     for (auto const name: GoldenFiles)
     {
         auto const tree = read(readGolden(name));
         kinds.insert(tree.kind());
+        if (!tree.usedCommands().empty())
+            commandParts.insert(text::NameOf<CommandExpr>);
         for (auto const index: std::views::iota(uint32_t { 0 }) | std::views::take_while([&](uint32_t id) {
                                    return tree.contains(ExprId { id });
                                }))
-            exprs.insert(nodeInfo(tree.expr(ExprId { index }).kind).name);
+        {
+            auto const& kind = tree.expr(ExprId { index }).kind;
+            exprs.insert(nodeInfo(kind).name);
+            if (auto const* command = std::get_if<CommandExpr>(&kind))
+                commandParts.merge(partsOfCommand(*command));
+        }
         for (auto const index: std::views::iota(uint32_t { 0 }) | std::views::take_while([&](uint32_t id) {
                                    return tree.contains(PatternId { id });
                                }))
@@ -115,15 +205,19 @@ TEST_CASE("Text.golden_files_contain_every_kind")
     allDeclarations.merge(namesOf<decltype(Binding::definition)>());
     CHECK(declarations == allDeclarations);
     CHECK(uses == namesOf<ExternalRef>());
+    CHECK(commandParts
+          == Names { "set", "input", "program", "builtinCommand", "pattern", "redirect", "command" });
     CHECK(marks.size() == text::CountOf<MarkKind>);
     CHECK(kinds == std::set { FileKind::Script, FileKind::Module });
 }
 
-TEST_CASE("Text.the_example_of_the_document_is_a_golden_file")
+TEST_CASE("Text.the_examples_of_the_document_are_golden_files")
 {
     auto const document = readFile(ENDO_TYPEDTREE_TESTDATA "/../../../docs/internals/typed-tree.md");
-    CHECK(document.contains("```\n" + readGolden("inc") + "```\n"));
-    CHECK(document.contains("```endo\n" + readFile(ENDO_TYPEDTREE_TESTDATA "/inc.endo") + "```\n"));
+    auto const name = GENERATE(as<std::string> {}, "inc", "add");
+    INFO(name);
+    CHECK(document.contains("```\n" + readGolden(name) + "```\n"));
+    CHECK(document.contains("```endo\n" + readFile(ENDO_TYPEDTREE_TESTDATA "/" + name + ".endo") + "```\n"));
 }
 
 // }}}
@@ -232,7 +326,7 @@ TEST_CASE("Text.the_writer_numbers_types_locals_and_marks")
                    t.let(3, t.lambda({ TestTree::param(5, t.str) }, first, { LocalId { 9 } })),
                    t.local(9, t.i64),
                }));
-    auto const expected = std::string_view { R"((tree 1 "test.endo" script
+    auto const expected = std::string_view { R"((tree 3 "test.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))
@@ -295,24 +389,26 @@ TEST_CASE("Text.the_writer_sorts_uses")
     t.tree.useModule("M");
     // Modules stand as the `import` lines do. The rest is sorted by module and name, compared by bytes,
     // and the types of these entries are numbered in that order.
-    auto const expected = std::string_view { R"((tree 1 "test.endo" script
+    auto const expected = std::string_view { R"((tree 3 "test.endo" script
   (types
-    (0 (var 0))
-    (1 i64)
-    (2 (fun 1 1))
-    (3 bool)
-    (4 str))
+    (0 i64)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 0 0))
+    (4 bool))
   (uses
     (module "N")
     (module "M")
     (opaque "Z" "T" 0)
     (opaque "b" "A" 0)
-    (opaque "builtin" "Error" 0)
-    (builtin "y" (type 0) (arity 0) (generics (comparable functionFree)))
-    (builtin "z" (type 2) (arity 1) (generics) (marks overflow negativeExponent))
-    (import "M" "z" (type 3) (arity 0) (generics))
-    (import "M" "é" (type 4) (arity 0) (generics))
-    (import "N" "a" (type 1) (arity 0) (generics)))
+    (record "builtin" "Error" 0
+      (field "code" 0)
+      (field "message" 1))
+    (builtin "y" (type 2) (arity 0) (generics (comparable functionFree)))
+    (builtin "z" (type 3) (arity 1) (generics) (marks overflow negativeExponent))
+    (import "M" "z" (type 4) (arity 0) (generics))
+    (import "M" "é" (type 1) (arity 0) (generics))
+    (import "N" "a" (type 0) (arity 0) (generics)))
   (main (notChecked) (cleanup)))
 )" };
     CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
@@ -320,8 +416,8 @@ TEST_CASE("Text.the_writer_sorts_uses")
     CHECK(toText(read(expected)) == expected);
 
     // The reader takes the entries of a group in any order.
-    auto const first = std::string_view { "    (import \"M\" \"z\" (type 3) (arity 0) (generics))\n" };
-    auto const second = std::string_view { "    (import \"M\" \"é\" (type 4) (arity 0) (generics))\n" };
+    auto const first = std::string_view { "    (import \"M\" \"z\" (type 4) (arity 0) (generics))\n" };
+    auto const second = std::string_view { "    (import \"M\" \"é\" (type 1) (arity 0) (generics))\n" };
     auto const swapped = replaced(expected,
                                   std::string { first } + std::string { second },
                                   std::string { second } + std::string { first });
@@ -481,7 +577,7 @@ TEST_CASE("Text.flags_of_bindings")
         .cleanup = {},
     });
     auto const written = toText(t.tree);
-    CHECK(written.starts_with("(tree 1 \"test.endo\" session\n"));
+    CHECK(written.starts_with("(tree 3 \"test.endo\" session\n"));
     CHECK(written.contains("  (value 0 \"v\" mutable private outlivesCommand (type 0) (generics))\n"));
     CHECK(written.contains("  (function 1 \"f\" private outlivesCommand (type 1) (arity 1) (generics) "
                            "(params (0 \"x\" 0)) (captures) (notChecked \"requires\" \"assume\")\n"));

@@ -290,6 +290,7 @@ TEST_CASE("Validator.child_counts_of_every_kind")
         { .kind = ExprKind { TryFinallyExpr {} }, .name = "tryFinally", .least = 2, .most = 2 },
         { .kind = ExprKind { ExitWithExpr {} }, .name = "exitWith", .least = 1, .most = 1 },
         { .kind = ExprKind { UnreachableExpr {} }, .name = "unreachable", .least = 0, .most = 0 },
+        { .kind = ExprKind { CommandExpr {} }, .name = "command", .least = 0, .most = 0 },
         { .kind = PatternKind { WildcardPattern {} }, .name = "pattern wildcard", .least = 0, .most = 0 },
         { .kind = PatternKind { BindPattern {} }, .name = "pattern bind", .least = 0, .most = 0 },
         { .kind = PatternKind { LiteralPattern {} }, .name = "pattern literal", .least = 0, .most = 0 },
@@ -726,6 +727,13 @@ TEST_CASE("Validator.accepts_every_kind_of_expression")
               { t.lambda({ TestTree::param(7, t.i64) }, again, { LocalId { 6 } }) }),
         ignore(t, t.local(6, recursive)),
     }));
+    auto stage = CommandStage {
+        .runs = ExternalProgram { t.text() }, .range = TestTree::Range, .arguments = {}, .redirects = {}
+    };
+    auto command = CommandExpr {
+        .mode = CommandMode::Print, .variables = {}, .input = {}, .stages = { std::move(stage) }
+    };
+    statements.push_back(ignore(t, t.add(std::move(command), t.result(t.unit, error))));
     t.main(statements);
     CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
 
@@ -1224,6 +1232,53 @@ TEST_CASE("Validator.records_and_unions")
     SECTION("a record built from a union")
     {
         expect(t.add(RecordExpr {}, shape), { "record has type Shape, expected a record" });
+    }
+}
+
+TEST_CASE("Validator.only_built_ins_make_a_DateTime")
+{
+    auto t = TestTree {};
+    auto const time = t.dateTime();
+    auto const now = t.builtin("now", t.fun({ t.unit }, time), 1);
+    auto const messagesOf = [&](ExprId value) {
+        t.main({ ignore(t, value) });
+        return t.messages();
+    };
+
+    SECTION("a record")
+    {
+        auto const fields =
+            std::vector<std::string> { "year", "month", "day", "hour", "minute", "second", "epoch" };
+        auto values = std::vector<ExprId> {};
+        for ([[maybe_unused]] auto const& field: fields)
+            values.push_back(t.integer());
+        CHECK(messagesOf(t.add(RecordExpr { fields }, time, values))
+              == Messages { "record makes a DateTime, which only built-ins can do" });
+    }
+    SECTION("an updated record")
+    {
+        auto const old = t.call(now, time, { t.nothing() });
+        CHECK(messagesOf(t.add(UpdateRecordExpr { { "year" } }, time, { old, t.integer() }))
+              == Messages { "updateRecord makes a DateTime, which only built-ins can do" });
+    }
+    SECTION("a field can be read")
+    {
+        auto const old = t.call(now, time, { t.nothing() });
+        CHECK(messagesOf(t.add(FieldExpr { "year" }, t.i64, { old })).empty());
+    }
+    SECTION("a Size can be made")
+    {
+        CHECK(messagesOf(t.add(RecordExpr { { "bytes" } }, t.size(), { t.integer() })).empty());
+    }
+    SECTION("a type of the file with the same name")
+    {
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "DateTime",
+            .definition = RecordDecl { { { .name = "year", .type = t.i64 } } },
+        });
+        auto const own = t.named("", "DateTime");
+        CHECK(messagesOf(t.add(RecordExpr { { "year" } }, own, { t.integer() })).empty());
     }
 }
 
@@ -1792,8 +1847,22 @@ TEST_CASE("Validator.named_types_that_cannot_be_compared")
     }
     SECTION("only the built-in Size is ordered")
     {
-        t.tree.addTypeDecl({ .module = "", .name = "Size", .definition = OpaqueDecl {} });
-        CHECK(compare(CompareOp::Eq, t.named("", "Size")) == Messages { "Size is not comparable" });
+        t.tree.addTypeDecl({
+            .module = "",
+            .name = "Size",
+            .definition = RecordDecl { { { .name = "bytes", .type = t.i64 } } },
+        });
+        CHECK(compare(CompareOp::Lt, t.named("", "Size")) == Messages { "Size is not ordered" });
+    }
+    SECTION("the built-in FileMode has no order")
+    {
+        auto const mode = t.builtinRecord("FileMode", { { .name = "bits", .type = t.i64 } });
+        CHECK(compare(CompareOp::Lt, mode) == Messages { "FileMode is not ordered" });
+    }
+    SECTION("the built-in Markdown has no order")
+    {
+        auto const markdown = t.builtinRecord("Markdown", { { .name = "content", .type = t.str } });
+        CHECK(compare(CompareOp::Lt, markdown) == Messages { "Markdown is not ordered" });
     }
     SECTION("a union with a function in a case")
     {
@@ -1950,10 +2019,9 @@ TEST_CASE("Validator.calls")
 TEST_CASE("Validator.restrictions")
 {
     auto t = TestTree {};
-    t.tree.useType({ .module = "builtin", .name = "Size", .definition = OpaqueDecl {} });
-    t.tree.useType({ .module = "builtin", .name = "Socket", .definition = OpaqueDecl {} });
-    auto const size = t.named("builtin", "Size");
-    auto const socket = t.named("builtin", "Socket");
+    t.tree.useType({ .module = "builtin", .name = "FileHandle", .definition = OpaqueDecl {} });
+    auto const size = t.size();
+    auto const handle = t.named("builtin", "FileHandle");
     // A recursive type that has a function two declarations away.
     auto const outer = t.named("", "Outer");
     auto const inner = t.named("", "Inner");
@@ -2002,7 +2070,7 @@ TEST_CASE("Validator.restrictions")
         {
             CHECK(check(t.i64, Constraint::Comparable).empty());
         }
-        SECTION("Size is not opaque")
+        SECTION("Size")
         {
             CHECK(check(size, Constraint::Comparable).empty());
         }
@@ -2026,12 +2094,12 @@ TEST_CASE("Validator.restrictions")
         }
         SECTION("opaque")
         {
-            CHECK(check(socket, Constraint::Comparable) == Messages { "Socket is not comparable" });
+            CHECK(check(handle, Constraint::Comparable) == Messages { "FileHandle is not comparable" });
         }
         SECTION("in the arguments of a named type")
         {
-            CHECK(check(box(socket), Constraint::Comparable)
-                  == Messages { "(Box Socket) is not comparable" });
+            CHECK(check(box(handle), Constraint::Comparable)
+                  == Messages { "(Box FileHandle) is not comparable" });
         }
         SECTION("in the fields of a named type")
         {
@@ -2042,7 +2110,7 @@ TEST_CASE("Validator.restrictions")
     {
         SECTION("ref of a number")
         {
-            CHECK(check(t.ref(socket), Constraint::FunctionFree).empty());
+            CHECK(check(t.ref(handle), Constraint::FunctionFree).empty());
         }
         SECTION("in the fields of a named type")
         {

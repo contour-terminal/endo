@@ -678,6 +678,7 @@ class Inferrer
     std::unordered_map<syntax::Yield const*, std::size_t> _yields;
     /// Each `if` and `match` in a sequence whose branches can add to it.
     std::unordered_set<syntax::NodeId> _branchesWithYield;
+    std::unordered_set<syntax::Yield const*> _yieldsInTry; ///< Those that only a `try` keeps from adding.
     uint32_t _conditions = 0;          ///< How many value arguments of types are around the current place.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.

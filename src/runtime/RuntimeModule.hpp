@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+/// The enumerations here name the i32 numbers that the module, its host and generated code exchange.
+namespace endo::runtime
+{
+
+/// The runtime module: the WebAssembly module every compiled program is linked against. Its source,
+/// module/runtime.wat, documents what it exports; it is assembled when endo is built.
+/// @return The module's bytes, valid for as long as the process runs.
+[[nodiscard]] std::span<std::byte const> runtimeModule() noexcept;
+
+/// How a program ended: the first result of the runtime module's `enter`. A trap is none of these: the call
+/// of `enter` itself fails.
+///
+/// The other two results depend on it, and are 0 where nothing is said.
+enum class EndingKind : uint8_t
+{
+    Returned = 0, ///< It returned.
+    /// It threw `failure`; the results are the module number and the mark number, or RuntimeModuleNumber and
+    /// a RuntimeCheck.
+    Failure = 1,
+    Exit = 2,      ///< It threw `exit`; the first result is the exit code.
+    Cancelled = 3, ///< It threw `cancelled`, because of Ctrl-C or since nobody reads the output.
+    Foreign = 4,   ///< It threw an exception the runtime module does not define.
+};
+
+/// The module number in a `failure` that the runtime module throws itself.
+inline constexpr auto RuntimeModuleNumber = int32_t { -1 };
+
+/// What the runtime module checks itself, as nothing in the tree has a mark for it.
+enum class RuntimeCheck : uint8_t
+{
+    LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
+};
+
+/// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.
+enum class InterruptPhase : uint8_t
+{
+    Running = 0, ///< No cleanup is running.
+    /// An exception ends the program's normal run, and the first cleanup after it starts now. A press seen
+    /// here is older than the cleanup and belongs to what stopped the program, so the host forgets it and
+    /// answers GoOn.
+    UnwindingStart = 1,
+    Cleanup = 2, ///< A cleanup is running.
+};
+
+/// What the program is to do now: the result of the host function `host.poll`. An answer that the phase does
+/// not allow ends the program with a trap.
+enum class InterruptAnswer : uint8_t
+{
+    GoOn = 0,             ///< Go on.
+    Cancel = 1,           ///< Throw `cancelled`. Only while Running.
+    Abandon = 2,          ///< Trap, so that not even cleanup goes on.
+    StopAfterCleanup = 3, ///< Go on, and throw `cancelled` after the cleanup unless the program is being
+                          ///< stopped already. Only during Cleanup.
+};
+
+/// The built-in functions of commands: the first parameter of the host function `host.command_text`.
+enum class CommandFunction : uint8_t
+{
+    Quote = 0,   ///< `Command.quote`
+    Home = 1,    ///< `Command.home`
+    EndLine = 2, ///< `Command.endLine`
+};
+
+/// What kind of value an object is: the field `kind` of its descriptor.
+enum class ObjectKind : uint8_t
+{
+    Tuple = 0,  ///< A tuple.
+    Record = 1, ///< A declared record.
+    Case = 2,   ///< A case of a declared union, of an option or of a result.
+    // The records of the module `builtin` that are printed in a way of their own.
+    Size = 3,     ///< A Size.
+    TimeSpan = 4, ///< A TimeSpan.
+    DateTime = 5, ///< A DateTime.
+    FileMode = 6, ///< A FileMode.
+    Markdown = 7, ///< A Markdown.
+    Opaque = 8,   ///< A value without visible parts, such as an open file: its number in a table of the host.
+};
+
+} // namespace endo::runtime

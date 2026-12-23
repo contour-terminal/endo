@@ -1,0 +1,21 @@
+; The body runs each time it is forced, as it never comes to its end.
+; expect-failure: Failing.endo divisionByZero @6:1-6:9
+; expect: run
+(tree 3 "first.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (var 0))
+    (3 (fun 2 0))
+    (4 (lazy 2))
+    (5 (fun 4 2))
+    (6 (lazy 1)))
+  (uses
+    (module "Failing")
+    (builtin "force" (type 5) (arity 1) (generics ()))
+    (builtin "println" (type 3) (arity 1) (generics ()))
+    (import "Failing" "broken" (type 6) (arity 0) (generics)))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+      (callDirect (builtin "force") 1 @2:1-2:9 (typeArgs 1)
+        (import "Failing" "broken" 6 @3:1-3:9 (typeArgs))))))

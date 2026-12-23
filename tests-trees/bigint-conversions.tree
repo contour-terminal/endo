@@ -1,0 +1,108 @@
+; From and to every number type.
+; expect: -128
+; expect: -128
+; expect: -32768
+; expect: -32768
+; expect: -2147483648
+; expect: -2147483648
+; expect: -9223372036854775808
+; expect: -9223372036854775808
+; expect: 255
+; expect: 255
+; expect: 65535
+; expect: 65535
+; expect: 4294967295
+; expect: 4294967295
+; expect: 18446744073709551615
+; expect: 18446744073709551615
+; expect: -2147483648
+; expect: 1000000000000000019884624838656
+; expect: 18446744073709551616
+; expect: -9.223372036854776e18
+; expect: inf
+; expect: 1.1529216e18
+(tree 3 "test.endo" script
+  (types
+    (0 bigint)
+    (1 i8)
+    (2 i16)
+    (3 i32)
+    (4 i64)
+    (5 u8)
+    (6 u16)
+    (7 u32)
+    (8 u64)
+    (9 f64)
+    (10 f32)
+    (11 unit)
+    (12 (var 0))
+    (13 (fun 12 11)))
+  (uses
+    (builtin "println" (type 13) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 11 @1:1-1:9 (typeArgs 0)
+      (convert 0 @2:1-2:9
+        (int -128 1 @3:1-3:9)))
+    (callDirect (builtin "println") 11 @4:1-4:9 (typeArgs 1)
+      (convert 1 @5:1-5:9 (marks (0 narrowing))
+        (int -128 0 @6:1-6:9)))
+    (callDirect (builtin "println") 11 @7:1-7:9 (typeArgs 0)
+      (convert 0 @8:1-8:9
+        (int -32768 2 @9:1-9:9)))
+    (callDirect (builtin "println") 11 @10:1-10:9 (typeArgs 2)
+      (convert 2 @11:1-11:9 (marks (1 narrowing))
+        (int -32768 0 @12:1-12:9)))
+    (callDirect (builtin "println") 11 @13:1-13:9 (typeArgs 0)
+      (convert 0 @14:1-14:9
+        (int -2147483648 3 @15:1-15:9)))
+    (callDirect (builtin "println") 11 @16:1-16:9 (typeArgs 3)
+      (convert 3 @17:1-17:9 (marks (2 narrowing))
+        (int -2147483648 0 @18:1-18:9)))
+    (callDirect (builtin "println") 11 @19:1-19:9 (typeArgs 0)
+      (convert 0 @20:1-20:9
+        (int -9223372036854775808 4 @21:1-21:9)))
+    (callDirect (builtin "println") 11 @22:1-22:9 (typeArgs 4)
+      (convert 4 @23:1-23:9 (marks (3 narrowing))
+        (int -9223372036854775808 0 @24:1-24:9)))
+    (callDirect (builtin "println") 11 @25:1-25:9 (typeArgs 0)
+      (convert 0 @26:1-26:9
+        (int 255 5 @27:1-27:9)))
+    (callDirect (builtin "println") 11 @28:1-28:9 (typeArgs 5)
+      (convert 5 @29:1-29:9 (marks (4 narrowing))
+        (int 255 0 @30:1-30:9)))
+    (callDirect (builtin "println") 11 @31:1-31:9 (typeArgs 0)
+      (convert 0 @32:1-32:9
+        (int 65535 6 @33:1-33:9)))
+    (callDirect (builtin "println") 11 @34:1-34:9 (typeArgs 6)
+      (convert 6 @35:1-35:9 (marks (5 narrowing))
+        (int 65535 0 @36:1-36:9)))
+    (callDirect (builtin "println") 11 @37:1-37:9 (typeArgs 0)
+      (convert 0 @38:1-38:9
+        (int 4294967295 7 @39:1-39:9)))
+    (callDirect (builtin "println") 11 @40:1-40:9 (typeArgs 7)
+      (convert 7 @41:1-41:9 (marks (6 narrowing))
+        (int 4294967295 0 @42:1-42:9)))
+    (callDirect (builtin "println") 11 @43:1-43:9 (typeArgs 0)
+      (convert 0 @44:1-44:9
+        (int 18446744073709551615 8 @45:1-45:9)))
+    (callDirect (builtin "println") 11 @46:1-46:9 (typeArgs 8)
+      (convert 8 @47:1-47:9 (marks (7 narrowing))
+        (int 18446744073709551615 0 @48:1-48:9)))
+    (callDirect (builtin "println") 11 @49:1-49:9 (typeArgs 0)
+      (convert 0 @50:1-50:9 (marks (8 narrowing))
+        (float -2147483648.5 9 @51:1-51:9)))
+    (callDirect (builtin "println") 11 @52:1-52:9 (typeArgs 0)
+      (convert 0 @53:1-53:9 (marks (9 narrowing))
+        (float 1e30 9 @54:1-54:9)))
+    (callDirect (builtin "println") 11 @55:1-55:9 (typeArgs 0)
+      (convert 0 @56:1-56:9 (marks (10 narrowing))
+        (float 1.8446744e19 10 @57:1-57:9)))
+    (callDirect (builtin "println") 11 @58:1-58:9 (typeArgs 9)
+      (convert 9 @59:1-59:9
+        (int -9223372036854775808 0 @60:1-60:9)))
+    (callDirect (builtin "println") 11 @61:1-61:9 (typeArgs 9)
+      (convert 9 @62:1-62:9
+        (int 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 0 @63:1-63:9)))
+    (callDirect (builtin "println") 11 @64:1-64:9 (typeArgs 10)
+      (convert 10 @65:1-65:9
+        (int 1152921573326323713 0 @66:1-66:9)))))

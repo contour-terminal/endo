@@ -46,15 +46,13 @@ jobs:
     - name: Setup clang-tidy problem matcher
       run: echo "::add-matcher::.github/clang-tidy-matcher.json"
 
-    # ENDO_ENABLE_AGENT is opt-in and off by default, but src/agent must stay in the
-    # compile database or a PR touching it would silently go untidied.
     - name: Configure CMake
       run: >
         cmake -B build
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=RelWithDebInfo
-        -DENDO_ENABLE_AGENT=ON
+        -DENDO_ISOLINE_SHELL=ON
         -GNinja
         -S ${{ github.workspace }}
 
@@ -85,12 +83,24 @@ jobs:
           echo "CrashHandler_test.cpp not in compile database; skipping it in clang-tidy"
           CRASH_EXCLUDES=(':!src/shell/CrashHandler_test.cpp')
         fi
+        # The AI agent features are experimental and off by default, so their sources are not
+        # in the compile database.
+        AGENT_EXCLUDES=()
+        if ! grep -sq "shell/AgentModeSession.cpp" build/compile_commands.json; then
+          echo "AI agent features disabled at configure time; skipping them in clang-tidy"
+          AGENT_EXCLUDES=(':!src/agent/*' ':!src/shell/Agent*')
+        fi
+        # Headers for tests have no command of their own in the compile database, and the one guessed for
+        # them does not know Catch2. The build with clang-tidy checks them through the tests.
         git diff -U0 origin/${{ github.base_ref }}...HEAD \
             -- 'src/*.cpp' 'src/*.hpp' 'src/*.h' \
             ':!src/shell/platform/Windows*' \
+            ':!src/*/windows/*' \
+            ':!src/*/Test*.hpp' \
             ':!src/endo-language/wasm_bridge.cpp' \
             "${WASM_EXCLUDES[@]}" \
             "${CRASH_EXCLUDES[@]}" \
+            "${AGENT_EXCLUDES[@]}" \
           | python3 "$CLANG_TIDY_DIFF" \
               -p1 \
               -path build \

@@ -34,6 +34,20 @@ enum class NumberForm : uint8_t
 /// @return Whether a Size or TimeSpan can hold it, as a number of bytes or milliseconds of the type `i64`.
 [[nodiscard]] bool fits(std::string_view text, syntax::Unit unit);
 
+/// @param text A whole number as in syntax::NumberLit, of any size.
+/// @return The same number in decimal digits, without zeros in front.
+[[nodiscard]] std::string decimalOf(std::string_view text);
+
+/// @param text A number as in syntax::NumberLit that fits in the type.
+/// @param type `f32` or `f64`.
+/// @return The value of that type that is closest to the number.
+[[nodiscard]] double floatOf(std::string_view text, typedtree::Primitive type);
+
+/// @param text A number as in syntax::NumberLit.
+/// @param unit The unit behind it; the number fits.
+/// @return How many bytes or milliseconds it is, rounded to a whole number.
+[[nodiscard]] int64_t amountOf(std::string_view text, syntax::Unit unit);
+
 /// Tells numbers apart that are written in different ways: `0x10` and `16` are the same.
 /// @param text A number as in syntax::NumberLit.
 /// @param type Its number type, which it fits.

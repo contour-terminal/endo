@@ -1,0 +1,38 @@
+; main closes what has a value, then prints the content of the Error and ends with exit code 1.
+; expect: close a
+; expect-error-output: no b
+; expect-exit: 1
+(tree 3 "test.endo" script
+  (types
+    (0 (named "" "Res"))
+    (1 unit)
+    (2 (fun 0 1))
+    (3 str)
+    (4 (result 0 3))
+    (5 (fun 3 3))
+    (6 (fun 3 5))
+    (7 (var 0))
+    (8 (fun 7 1)))
+  (uses
+    (builtin "concat" (type 6) (arity 2) (generics))
+    (builtin "println" (type 8) (arity 1) (generics ())))
+  (record "" "Res" 0 (closedBy (topLevel 0))
+    (field "name" 3))
+  (function 0 "close" (type 2) (arity 1) (generics) (params (0 "r" 0)) (captures) (notChecked)
+    (callDirect (builtin "println") 1 @1:1-1:9 tail (typeArgs 3)
+      (callDirect (builtin "concat") 3 @2:1-2:9 (typeArgs)
+        (string "close " 3 @3:1-3:9)
+        (field "name" 3 @4:1-4:9
+          (local 0 0 @5:1-5:9)))))
+  (value 1 "a" (type 0) (generics))
+  (value 2 "b" (type 0) (generics))
+  (main (notChecked) (cleanup (1 (topLevel 0)) (2 (topLevel 0)))
+    (initTopLevel 1 1 @6:1-6:9
+      (record ("name") 0 @7:1-7:9
+        (string "a" 3 @8:1-8:9)))
+    (initTopLevel 2 1 @9:1-9:9
+      (exitWith function 0 @10:1-10:9
+        (case "Error" 4 @11:1-11:9
+          (string "no b" 3 @12:1-12:9))))
+    (callDirect (builtin "println") 1 @13:1-13:9 (typeArgs 3)
+      (string "never" 3 @14:1-14:9))))

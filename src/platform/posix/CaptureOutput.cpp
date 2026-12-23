@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <platform/CaptureOutput.hpp>
 #include <platform/Pipe.hpp>
+#include <platform/posix/DescriptorInheritance.hpp>
 #include <platform/posix/EnvironmentAccess.hpp>
 
 #if !defined(_WIN32)
     #include <array>
     #include <cerrno>
     #include <csignal>
+    #include <mutex>
     #include <optional>
     #include <ranges>
     #include <string>
@@ -153,8 +155,15 @@ auto captureOutput(std::string_view program,
     argv.push_back(nullptr);
 
     auto pid = pid_t { -1 };
-    auto const spawned = posix_spawn(
-        &pid, executable->c_str(), actions.get(), attributes.get(), argv.data(), processEnvironmentBlock());
+    auto const spawned = [&] {
+        auto const lock = std::scoped_lock { descriptorInheritanceMutex() };
+        return posix_spawn(&pid,
+                           executable->c_str(),
+                           actions.get(),
+                           attributes.get(),
+                           argv.data(),
+                           processEnvironmentBlock());
+    }();
     // The child holds its own copy; this one would keep the read below from ever reaching the end.
     (*pipe)->closeWriter();
     if (spawned != 0)
@@ -177,8 +186,8 @@ auto captureOutput(std::string_view program,
     {
         if (errno == EINTR)
             continue;
-        // Reaped already, by a `waitpid(-1)` elsewhere in this process -- an interactive shell's
-        // SIGCHLD handler. The output is complete; only the status is gone.
+        // Reaped already, by a `waitpid(-1)` elsewhere in this process. The output is complete; only the
+        // status is gone.
         if (errno == ECHILD)
             return captured;
         return std::unexpected(PlatformError::WaitFailed);

@@ -1,0 +1,137 @@
+; An `or` whose guard fails goes on with the next arm, not with its next alternative. The value is evaluated once.
+; expect: value
+; expect: guard 1
+; expect: first a
+; expect: value
+; expect: guard 1
+; expect: first a
+; expect: value
+; expect: guard 1
+; expect: guard 2
+; expect: second b
+; expect: value
+; expect: guard 1
+; expect: guard 2
+; expect: third c1
+; expect: value
+; expect: guard 1
+; expect: third d1
+; expect: value
+; expect: guard 1
+; expect: guard 2
+; expect: last
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 (result 0 0))
+    (2 i64)
+    (3 (tuple 1 2))
+    (4 (fun 3 0))
+    (5 unit)
+    (6 (var 0))
+    (7 (fun 6 5))
+    (8 bool)
+    (9 (fun 0 0))
+    (10 (fun 0 9))
+    (11 (fun 6 0)))
+  (uses
+    (builtin "concat" (type 10) (arity 2) (generics))
+    (builtin "println" (type 7) (arity 1) (generics ()))
+    (builtin "toText" (type 11) (arity 1) (generics ())))
+  (function 0 "f" (type 4) (arity 1) (generics) (params (0 "x" 3)) (captures) (notChecked)
+    (match 0 @1:1-1:9
+      (block 3 @2:1-2:9 (cleanup)
+        (callDirect (builtin "println") 5 @3:1-3:9 (typeArgs 0)
+          (string "value" 0 @4:1-4:9))
+        (local 0 3 @5:1-5:9))
+      (arm
+        (tuple 3 @6:1-6:9
+          (or 1 @7:1-7:9
+            (case "Ok" 1 @8:1-8:9
+              (bind 1 "text" 0 @9:1-9:9))
+            (case "Error" 1 @10:1-10:9
+              (bind 1 "text" 0 @11:1-11:9)))
+          (bind 2 "n" 2 @12:1-12:9))
+        (guard
+          (block 8 @13:1-13:9 (cleanup)
+            (callDirect (builtin "println") 5 @14:1-14:9 (typeArgs 0)
+              (string "guard 1" 0 @15:1-15:9))
+            (compare gt 8 @16:1-16:9
+              (local 2 2 @17:1-17:9)
+              (int 10 2 @18:1-18:9))))
+        (callDirect (builtin "concat") 0 @19:1-19:9 tail (typeArgs)
+          (string "first " 0 @20:1-20:9)
+          (local 1 0 @21:1-21:9)))
+      (arm
+        (tuple 3 @22:1-22:9
+          (case "Ok" 1 @23:1-23:9
+            (bind 3 "text" 0 @24:1-24:9))
+          (wildcard 2 @25:1-25:9))
+        (guard
+          (block 8 @26:1-26:9 (cleanup)
+            (callDirect (builtin "println") 5 @27:1-27:9 (typeArgs 0)
+              (string "guard 2" 0 @28:1-28:9))
+            (compare eq 8 @29:1-29:9
+              (local 3 0 @30:1-30:9)
+              (string "b" 0 @31:1-31:9))))
+        (callDirect (builtin "concat") 0 @32:1-32:9 tail (typeArgs)
+          (string "second " 0 @33:1-33:9)
+          (local 3 0 @34:1-34:9)))
+      (arm
+        (as 4 "all" 3 @35:1-35:9
+          (tuple 3 @36:1-36:9
+            (or 1 @37:1-37:9
+              (case "Error" 1 @38:1-38:9
+                (or 0 @39:1-39:9
+                  (bind 5 "e" 0 @40:1-40:9)
+                  (bind 5 "e" 0 @41:1-41:9)))
+              (case "Ok" 1 @42:1-42:9
+                (as 5 "e" 0 @43:1-43:9
+                  (literal "c" 0 @44:1-44:9))))
+            (bind 6 "m" 2 @45:1-45:9)))
+        (callDirect (builtin "concat") 0 @46:1-46:9 tail (typeArgs)
+          (string "third " 0 @47:1-47:9)
+          (callDirect (builtin "concat") 0 @48:1-48:9 (typeArgs)
+            (local 5 0 @49:1-49:9)
+            (callDirect (builtin "toText") 0 @50:1-50:9 (typeArgs 2)
+              (local 6 2 @51:1-51:9)))))
+      (arm
+        (wildcard 3 @52:1-52:9)
+        (string "last" 0 @53:1-53:9))))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 5 @54:1-54:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @55:1-55:9 (typeArgs)
+        (tuple 3 @56:1-56:9
+          (case "Ok" 1 @57:1-57:9
+            (string "a" 0 @58:1-58:9))
+          (int 11 2 @59:1-59:9))))
+    (callDirect (builtin "println") 5 @60:1-60:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @61:1-61:9 (typeArgs)
+        (tuple 3 @62:1-62:9
+          (case "Error" 1 @63:1-63:9
+            (string "a" 0 @64:1-64:9))
+          (int 11 2 @65:1-65:9))))
+    (callDirect (builtin "println") 5 @66:1-66:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @67:1-67:9 (typeArgs)
+        (tuple 3 @68:1-68:9
+          (case "Ok" 1 @69:1-69:9
+            (string "b" 0 @70:1-70:9))
+          (int 1 2 @71:1-71:9))))
+    (callDirect (builtin "println") 5 @72:1-72:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @73:1-73:9 (typeArgs)
+        (tuple 3 @74:1-74:9
+          (case "Ok" 1 @75:1-75:9
+            (string "c" 0 @76:1-76:9))
+          (int 1 2 @77:1-77:9))))
+    (callDirect (builtin "println") 5 @78:1-78:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @79:1-79:9 (typeArgs)
+        (tuple 3 @80:1-80:9
+          (case "Error" 1 @81:1-81:9
+            (string "d" 0 @82:1-82:9))
+          (int 1 2 @83:1-83:9))))
+    (callDirect (builtin "println") 5 @84:1-84:9 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @85:1-85:9 (typeArgs)
+        (tuple 3 @86:1-86:9
+          (case "Ok" 1 @87:1-87:9
+            (string "e" 0 @88:1-88:9))
+          (int 1 2 @89:1-89:9))))))

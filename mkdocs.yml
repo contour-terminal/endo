@@ -134,4 +134,5 @@ nav:
   - Contributing: contributing.md
   - Internals:
     - Typed Tree: internals/typed-tree.md
+    - Runtime: internals/runtime.md
     - Front End of the Prompt: internals/prompt.md

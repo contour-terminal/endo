@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/Error.hpp>
 #include <shell/Shell.hpp>
-#include <shell/util/CommandResolver.hpp>
 
 #include <endo-language/LogCategories.hpp>
 #include <endo-language/builtins/BuiltinSignatures.hpp>
@@ -17,6 +16,7 @@
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
+#include <platform/ProgramSearch.hpp>
 
 #if !defined(_WIN32)
     #include <sys/wait.h>
@@ -143,6 +143,8 @@ void Shell::builtinCmdExec(CoreVM::Params& context)
     {
         error("Failed to run {}: {}", program, toString(fgResult.error()));
         _exitCode = EXIT_FAILURE;
+        if (!_cmdBuilderStack.empty())
+            _cmdBuilderStack.pop_back();
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         return;
     }
@@ -151,7 +153,7 @@ void Shell::builtinCmdExec(CoreVM::Params& context)
     if (fgResult->stopped)
         debugLog()()("child process stopped\n");
     else
-        debugLog()()("child process exited with code {}\n", _exitCode);
+        debugLog()()("child process exited with code {}\n", int { _exitCode });
 
     if (!_cmdBuilderStack.empty())
         _cmdBuilderStack.pop_back();
@@ -191,6 +193,8 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
         _exitCode = EXIT_FAILURE;
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -208,21 +212,36 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
 
     applyRedirects(config);
 
+    // Only the last program is waited for until it has started, and gets the terminal for the whole group
+    // before that: the first ones already run, and stop if they read from the terminal too early.
+    if (lastInChain)
+        config.foregroundTerminal = _tty.inputFd();
+    else
+        config.startCheck = StartCheck::Skip;
+
     auto const spawnResult = _processManager.spawn(config);
+    _currentPipelineBuilder.closePipeFdsInParent();
     if (!spawnResult.has_value())
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
-        context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
-        _currentPipelineBuilder.closePipeFdsInParent();
-        return;
+        // Those in front of it still have to be waited for.
+        if (!lastInChain || _currentProcessGroupPids.empty())
+        {
+            if (!_cmdBuilderStack.empty())
+                _cmdBuilderStack.pop_back();
+            if (lastInChain)
+                _pipelineCommands.clear();
+            context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
+            return;
+        }
     }
-
-    core::platform::ProcessId const pid = spawnResult.value();
-    _leftPid = _rightPid;
-    _rightPid = pid;
-    _currentProcessGroupPids.push_back(pid);
-    _currentPipelineBuilder.closePipeFdsInParent();
+    else
+    {
+        _leftPid = _rightPid;
+        _rightPid = spawnResult.value();
+        _currentProcessGroupPids.push_back(spawnResult.value());
+    }
 
     // Track command string for job table display
     std::string cmdString;
@@ -277,7 +296,7 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
             }
             else
             {
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
             }
         }
 
@@ -289,7 +308,7 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
         // If any process was stopped, add the whole pipeline to job table
         if (anyStopped)
         {
-            (void) jobTable.addJob(pgid, _currentProcessGroupPids, command);
+            (void) addJob(pgid, _currentProcessGroupPids, command);
             // Mark the job as stopped
             WaitResult stoppedResult { .exitCode = 0, .stopped = true };
             jobTable.updateJobState(_currentProcessGroupPids.front(), stoppedResult);
@@ -313,12 +332,15 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
             if (waitResult->signaled)
                 debugLog()()("child process {} exited with signal {}\n", processPid, waitResult->signal);
             else
-                debugLog()()("child process {} exited with code {}\n", processPid, _exitCode);
+                debugLog()()("child process {} exited with code {}\n", processPid, int { _exitCode });
         }
 #endif
         _currentProcessGroupPids.clear();
+        _programsWithoutReader = 0;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
+        if (!spawnResult.has_value())
+            _exitCode = EXIT_FAILURE;
     }
 
     if (!_cmdBuilderStack.empty())
@@ -377,6 +399,7 @@ std::expected<Shell::ForegroundResult, ShellError> Shell::runForeground(
 #if !defined(_WIN32)
     // Create new process group with child as leader
     config.processGroup = 0;
+    config.foregroundTerminal = _tty.inputFd();
 
     auto spawnResult = _processManager.spawn(config);
     if (!spawnResult)
@@ -417,7 +440,7 @@ std::expected<Shell::ForegroundResult, ShellError> Shell::runForeground(
     // If process was stopped, add to job table
     if (waitResult->stopped)
     {
-        (void) jobTable.addJob(pgid, { pid }, command);
+        (void) addJob(pgid, { pid }, command);
         jobTable.updateJobState(pid, *waitResult);
         _tty.writeToStdout(
             std::format("\n[{}]+  Stopped                 {}\n", jobTable.getCurrentJob()->id, command));
@@ -524,50 +547,15 @@ void Shell::applyRedirects(SpawnConfig& config)
 
 std::expected<std::filesystem::path, ShellError> Shell::resolveProgram(std::string const& program) const
 {
-    auto programPath = std::filesystem::path(program);
-
-    // Absolute path or explicitly relative path (contains a directory separator).
-    if (programPath.is_absolute() || program.contains('/')
-#if defined(_WIN32)
-        || program.contains('\\')
-#endif
-    )
-    {
-#if defined(_WIN32)
-        // Normalize separators to the native form so forward-slash drive-letter
-        // and UNC paths (e.g. "X:/dir/tool.exe", "//server/share/tool.exe") that a
-        // user may quote resolve reliably via GetFileAttributesW and, once
-        // resolved, spawn via CreateProcessW.
-        programPath.make_preferred();
-#endif
-        // Native programs must be executable. Endo scripts are run in-process
-        // (see ProcessExecution.cpp) and therefore carry no execute bit, so accept
-        // an existing .endo regular file or symlink even when it is not executable.
-        if (_fs.isExecutableFile(programPath))
-        {
-            return programPath;
-        }
-        if (programPath.extension() == ".endo" && _fs.exists(programPath)
-            && (_fs.isRegularFile(programPath) || _fs.isSymlink(programPath)))
-        {
-            return programPath;
-        }
-        return std::unexpected(ShellError::ProgramNotFound);
-    }
-
-    // Bare command name: search PATH (with PATHEXT awareness on Windows). An environment block
-    // binding PATH (or PATHEXT) decides the lookup, as it decides what the child sees.
+    // An environment block binding PATH (or PATHEXT) decides the lookup, as it decides what the child sees.
     auto const env = endo::platform::OverlayEnvironment(_env, _childEnvironmentOverlay);
-    if (!env.get("PATH").has_value())
-        return std::unexpected(ShellError::VariableNotFound);
-
-    auto const resolver = CommandResolver(env, _fs);
-    auto const found = resolver.findInPath(program);
-    if (found.empty())
-        return std::unexpected(ShellError::ProgramNotFound);
-
-    debugLog()()("Found program: {}", found);
-    return std::filesystem::path(found);
+    auto const found = endo::platform::findProgram(env, _fs, program);
+    if (found)
+        debugLog()()("Found program: {}", found->string());
+    return found.transform_error([](auto error) {
+        return error == endo::platform::ProgramSearchError::NoPath ? ShellError::VariableNotFound
+                                                                   : ShellError::ProgramNotFound;
+    });
 }
 
 } // namespace endo

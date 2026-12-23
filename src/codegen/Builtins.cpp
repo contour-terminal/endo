@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <span>
+
+#include <codegen/Builtins.hpp>
+
+namespace endo::codegen
+{
+
+namespace
+{
+    using enum BuiltinHome;
+    using enum typedtree::MarkKind;
+
+    constexpr auto DivisionMark = std::array { DivisionByZero };
+    constexpr auto ExponentMark = std::array { NegativeExponent };
+    constexpr auto OverflowMark = std::array { Overflow };
+    constexpr auto ShiftMark = std::array { ShiftAmount };
+
+    /// The built-ins, by name.
+    constexpr auto Builtins = std::to_array<Builtin>({
+        { .name = "Command.endLine", .home = RuntimeModule, .import = "command_end_line", .marks = {} },
+        { .name = "Command.home", .home = RuntimeModule, .import = "command_home", .marks = {} },
+        { .name = "Command.quote", .home = RuntimeModule, .import = "command_quote", .marks = {} },
+        { .name = "Completion.described", .home = Host, .import = {}, .marks = {} },
+        { .name = "Completion.detailed", .home = Host, .import = {}, .marks = {} },
+        { .name = "Completion.entry", .home = Host, .import = {}, .marks = {} },
+        { .name = "Completion.register", .home = Host, .import = {}, .marks = {} },
+        { .name = "Completion.text", .home = Host, .import = {}, .marks = {} },
+        { .name = "DateTime.fromEpoch", .home = Host, .import = {}, .marks = {} },
+        { .name = "DateTime.now", .home = Host, .import = {}, .marks = {} },
+        { .name = "Env.set", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.appendAll", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.close", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.delete", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.exists", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.open", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.readAll", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.readLine", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.size", .home = Host, .import = {}, .marks = {} },
+        { .name = "File.writeAll", .home = Host, .import = {}, .marks = {} },
+        { .name = "FileMode.fromBits", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "Json.query", .home = Host, .import = {}, .marks = {} },
+        { .name = "Markdown.render", .home = Host, .import = {}, .marks = {} },
+        { .name = "Markdown.toHtml", .home = Host, .import = {}, .marks = {} },
+        { .name = "Markdown.toText", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.basename", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.delimiter", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.dirname", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.isAbsolute", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.join", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.normalize", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.separator", .home = Host, .import = {}, .marks = {} },
+        { .name = "Path.temporary_directory", .home = Host, .import = {}, .marks = {} },
+        { .name = "Process.kill", .home = Host, .import = {}, .marks = {} },
+        { .name = "Process.signal", .home = Host, .import = {}, .marks = {} },
+        { .name = "Size.fromBytes", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "Size.fromGB", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "Size.fromKB", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "Size.fromMB", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "Size.fromTB", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "TimeSpan.fromDays", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "TimeSpan.fromHours", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "TimeSpan.fromMilliseconds", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "TimeSpan.fromMinutes", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "TimeSpan.fromSeconds", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "append", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "args", .home = Host, .import = {}, .marks = {} },
+        { .name = "byte_length", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "bytes", .home = Host, .import = {}, .marks = {} },
+        { .name = "charRange", .home = Host, .import = {}, .marks = {} },
+        { .name = "checkedAdd", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedDiv", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedMod", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedMul", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedNeg", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedPow", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedSub", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "checkedSum", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "codepoint_length", .home = RuntimeModule, .import = "codepoint_length", .marks = {} },
+        { .name = "codepoints", .home = Host, .import = {}, .marks = {} },
+        { .name = "concat", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "contains", .home = Host, .import = {}, .marks = {} },
+        { .name = "endsWith", .home = Host, .import = {}, .marks = {} },
+        { .name = "env", .home = Host, .import = {}, .marks = {} },
+        { .name = "exec", .home = Host, .import = {}, .marks = {} },
+        { .name = "exit", .home = RuntimeModule, .import = "exit_with", .marks = {} },
+        { .name = "fetch", .home = Host, .import = {}, .marks = {} },
+        { .name = "force", .home = RuntimeModule, .import = "force", .marks = {} },
+        { .name = "formatDateTime", .home = Host, .import = {}, .marks = {} },
+        { .name = "formatMode", .home = Host, .import = {}, .marks = {} },
+        { .name = "formatNumber", .home = Host, .import = {}, .marks = {} },
+        { .name = "formatTimeSpan", .home = Host, .import = {}, .marks = {} },
+        { .name = "grapheme_length", .home = Host, .import = {}, .marks = {} },
+        { .name = "graphemes", .home = Host, .import = {}, .marks = {} },
+        { .name = "httpServe", .home = Host, .import = {}, .marks = {} },
+        { .name = "isExecutable", .home = Host, .import = {}, .marks = {} },
+        { .name = "isReadable", .home = Host, .import = {}, .marks = {} },
+        { .name = "isWritable", .home = Host, .import = {}, .marks = {} },
+        { .name = "join", .home = Host, .import = {}, .marks = {} },
+        { .name = "length", .home = RuntimeModule, .import = "length", .marks = {} },
+        { .name = "lines", .home = Host, .import = {}, .marks = {} },
+        { .name = "ls", .home = Host, .import = {}, .marks = {} },
+        { .name = "markdown", .home = Host, .import = {}, .marks = {} },
+        { .name = "parseF64", .home = Host, .import = {}, .marks = {} },
+        { .name = "parseI64", .home = Host, .import = {}, .marks = {} },
+        { .name = "print", .home = RuntimeModule, .import = "print", .marks = {} },
+        { .name = "println", .home = RuntimeModule, .import = "println", .marks = {} },
+        { .name = "ps", .home = Host, .import = {}, .marks = {} },
+        { .name = "rand", .home = Host, .import = {}, .marks = {} },
+        { .name = "range", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "rangeStep", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "repeat", .home = Host, .import = {}, .marks = {} },
+        { .name = "replace", .home = Host, .import = {}, .marks = {} },
+        { .name = "saturatingAdd", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "saturatingDiv", .home = InPlace, .import = {}, .marks = DivisionMark },
+        { .name = "saturatingMul", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "saturatingNeg", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "saturatingPow", .home = InPlace, .import = {}, .marks = ExponentMark },
+        { .name = "saturatingSub", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "shiftLeft", .home = InPlace, .import = {}, .marks = ShiftMark },
+        { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMark },
+        { .name = "sleep", .home = Host, .import = {}, .marks = {} },
+        { .name = "split", .home = Host, .import = {}, .marks = {} },
+        { .name = "startsWith", .home = Host, .import = {}, .marks = {} },
+        { .name = "sum", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "time", .home = Host, .import = {}, .marks = {} },
+        { .name = "toLower", .home = Host, .import = {}, .marks = {} },
+        { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },
+        { .name = "toUpper", .home = Host, .import = {}, .marks = {} },
+        { .name = "trim", .home = Host, .import = {}, .marks = {} },
+        { .name = "tryBigint", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryI16", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryI32", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryI64", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryI8", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryU16", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryU32", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryU64", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "tryU8", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "which", .home = Host, .import = {}, .marks = {} },
+        { .name = "wrappingAdd", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "wrappingDiv", .home = InPlace, .import = {}, .marks = DivisionMark },
+        { .name = "wrappingMul", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "wrappingNeg", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "wrappingPow", .home = InPlace, .import = {}, .marks = ExponentMark },
+        { .name = "wrappingSub", .home = InPlace, .import = {}, .marks = {} },
+    });
+    // In order, and none twice.
+    static_assert(std::ranges::adjacent_find(Builtins, std::ranges::greater_equal {}, &Builtin::name)
+                  == Builtins.end());
+    // The check of a mark is written where the built-in is called.
+    static_assert(std::ranges::all_of(Builtins, [](Builtin const& it) {
+        return it.home == InPlace || it.marks.empty();
+    }));
+} // namespace
+
+Builtin const* findBuiltin(std::string_view name) noexcept
+{
+    auto const rows = std::span { Builtins };
+    auto const row = std::ranges::lower_bound(rows, name, {}, &Builtin::name);
+    return row != rows.end() && row->name == name ? &*row : nullptr;
+}
+
+std::span<Builtin const> builtins() noexcept
+{
+    return Builtins;
+}
+
+} // namespace endo::codegen

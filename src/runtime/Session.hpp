@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <core/Clock.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <new>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include <codegen/CompiledModule.hpp>
+#include <commands/Pipeline.hpp>
+#include <isoline/api/Types.hpp>
+#include <runtime/Host.hpp>
+#include <runtime/HostFunctions.hpp>
+#include <runtime/Values.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace endo::runtime
+{
+
+/// The program ran to its end.
+struct Completed
+{
+    bool operator==(Completed const&) const = default;
+};
+
+/// A check failed.
+struct Failure
+{
+    std::string file;             ///< The file it is in.
+    typedtree::MarkKind kind;     ///< What was checked.
+    typedtree::SourceRange range; ///< The place.
+    bool operator==(Failure const&) const = default;
+};
+
+/// A check failed that has no mark in the tree, so its place is not known.
+struct RuntimeFailure
+{
+    std::string message; ///< What is wrong.
+    bool operator==(RuntimeFailure const&) const = default;
+};
+
+/// The program ended itself.
+struct Exited
+{
+    int code; ///< The exit code.
+    bool operator==(Exited const&) const = default;
+};
+
+/// The program was ended by Ctrl-C.
+struct Cancelled
+{
+    bool operator==(Cancelled const&) const = default;
+};
+
+/// The program was stopped because nobody reads its output any more. Its cleanup has run.
+struct NobodyReads
+{
+    bool operator==(NobodyReads const&) const = default;
+};
+
+/// A call reached its time limit, which ended the function and what it had started. If its cleanup took too
+/// long as well, that was abandoned.
+struct LimitReached
+{
+    bool operator==(LimitReached const&) const = default;
+};
+
+/// The program was stopped on the spot, without its cleanup: it ran out of memory or stack, or the user
+/// abandoned the cleanup.
+struct Abandoned
+{
+    std::string reason; ///< Why.
+    bool operator==(Abandoned const&) const = default;
+};
+
+/// How a program ended. LimitReached is only for calls of kept functions, and NobodyReads only for programs.
+using Ending =
+    std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, NobodyReads, LimitReached, Abandoned>;
+
+/// How a call of a kept function ended.
+/// @tparam Result What it returns.
+template <typename Result>
+struct CallResult
+{
+    Ending ending;               ///< Completed if it returned.
+    std::optional<Result> value; ///< What it returned, exactly if it did.
+    std::string errors;          ///< The start of what it and its commands wrote as errors.
+};
+
+/// How a session runs programs.
+enum class EngineKind : uint8_t
+{
+    Compiled,    ///< As machine code.
+    Interpreter, ///< With an interpreter, which works everywhere.
+};
+
+/// When a session collects garbage.
+enum class GarbageCollection : uint8_t
+{
+    WhenNeeded,
+    /// Also at every call of a host function, checking that it leaves no handle behind. For tests.
+    AtHostCalls,
+};
+
+/// The limits of a session's store if nothing else is asked for. Modules are never unloaded, so there have to
+/// be many instances.
+/// @return The limits.
+[[nodiscard]] inline isoline::api::StoreLimits defaultLimits()
+{
+    return isoline::api::StoreLimits { .maxInstances = 1'000'000 };
+}
+
+/// How to create a session.
+struct SessionOptions
+{
+    /// The engine; if none is given, Compiled where this machine can do that, else Interpreter.
+    std::optional<EngineKind> engine;
+    isoline::api::StoreLimits limits = defaultLimits();               ///< The limits of the store.
+    GarbageCollection collectGarbage = GarbageCollection::WhenNeeded; ///< When to collect garbage.
+    /// The system for its programs; must outlive the session. Without it, programs that use such functions
+    /// cannot be linked.
+    natives::Library* library = nullptr;
+    /// Measures the time limit of calls; must outlive the session.
+    core::IClock const* clock = &core::defaultSteadyClock();
+    std::vector<HostFunction> moreHostFunctions; ///< Host functions besides hostFunctions(). For tests.
+    /// What running commands needs. Without it, Session::run() returns an error once a program comes to a
+    /// `command`. Everything it refers to must outlive the session. The session answers `takeInterrupt`
+    /// itself, by the rules of Interrupts.
+    ///
+    /// Whoever runs programs with commands has to call commands::ignoreClosedPipes() before.
+    std::optional<commands::Services> commands = std::nullopt;
+};
+
+/// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
+/// live for weeks, and one for each script.
+///
+/// A session belongs to the thread that created it: only that thread may use, move and destroy it, as the
+/// store is prepared for that thread and the size of its stack. The host is called on it as well.
+class Session
+{
+  public:
+    /// Creates a session without modules.
+    /// @param options How to run programs.
+    /// @param host The session's surroundings; must outlive the session.
+    /// @return The session; or why programs cannot be run that way here.
+    [[nodiscard]] static std::expected<Session, std::string> create(SessionOptions const& options,
+                                                                    Host& host);
+
+    Session(Session&& other) noexcept;
+    Session& operator=(Session&& other) noexcept;
+    Session(Session const&) = delete;
+    Session& operator=(Session const&) = delete;
+    ~Session();
+
+    /// Links a module and runs its program, the export `main`.
+    ///
+    /// The module can import
+    /// - from `runtime`: what the runtime module exports,
+    /// - from `host`: the host functions,
+    /// - from `module`: `number`, a constant i32, the number of the module in this session, which it throws
+    ///   `failure` with,
+    /// - from an earlier module, by the name of that: what it exports.
+    ///
+    /// Later modules can import from this one if it has a name and its program ran to its end. If that ended
+    /// in another way, the name stays free, so that the module can be run again once it is corrected.
+    ///
+    /// The session stays usable whatever happens. A host must not call this while a program runs.
+    /// @param module The module. Its name must not be that of an earlier one, nor `runtime`, `host` or
+    ///               `module`.
+    /// @return How the program ended; or why it could not be run, or not be run properly. That is the fault
+    ///         of the module or of the host, not of the user's program.
+    [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// Finds the function that a program has set to complete the arguments of a command.
+    /// @param command The command.
+    /// @return The function, for call(); null if there is none. Valid until the next program or call.
+    [[nodiscard]] isoline::api::OwnedRoot const* completer(std::string_view command) const;
+
+    /// Calls a function value that is kept alive, once the program that made it has ended. This is like
+    /// running a program: it can end in all the same ways, and the same must not be done while it runs.
+    ///
+    /// Nobody watches such a function, so nothing that it or its commands print gets out, and they have no
+    /// input and no job control. Ctrl-C ends it together with all programs that it has started. If it is
+    /// stopped without its cleanup, the files that it has opened are closed, but no others.
+    ///
+    /// It may change the shell like any program: `cd`, `Env.set` and `clip` work.
+    /// @tparam Result What it returns: a type that Values.hpp can read.
+    /// @param function The function, of this session.
+    /// @param limit How long it may take. Then it ends as after Ctrl-C, but with LimitReached, and its
+    /// cleanup
+    ///              has Interrupts::CleanupLimit. Programs that do not end when they are asked to get
+    ///              platform::EndPatience on top. A native function that never asks whether to stop, such as
+    ///              one that reads a file, is not interrupted.
+    /// @param arguments Its arguments: types that Values.hpp can write.
+    /// @return How it ended and what it returned; or why it could not be called properly, which is not the
+    /// fault
+    ///         of the user's program.
+    template <typename Result, typename... Arguments>
+    [[nodiscard]] std::expected<CallResult<Result>, std::string> call(isoline::api::OwnedRoot const& function,
+                                                                      std::chrono::milliseconds limit,
+                                                                      Arguments const&... arguments)
+    {
+        auto value = std::optional<Result> {};
+        try
+        {
+            auto called = callKept(function,
+                                   limit,
+                                   describeArguments(arguments...),
+                                   [&](ValueReader const& reader, isoline::api::Value const& returned) {
+                                       value.emplace(Crossing<Result>::readGeneric(reader, returned));
+                                   });
+            if (!called)
+                return std::unexpected { called.error() };
+            return CallResult<Result> { .ending = std::move(called->ending),
+                                        .value = std::move(value),
+                                        .errors = std::move(called->errors) };
+        }
+        catch (std::bad_alloc const&)
+        {
+            return CallResult<Result> { .ending = Abandoned { .reason = "out of memory" },
+                                        .value = {},
+                                        .errors = {} };
+        }
+    }
+
+    /// @return How the session runs programs.
+    [[nodiscard]] EngineKind engine() const noexcept;
+
+  private:
+    struct State;
+
+    explicit Session(std::unique_ptr<State> state) noexcept;
+
+    /// A CallResult without the value.
+    struct KeptEnding
+    {
+        Ending ending;
+        std::string errors;
+    };
+
+    /// See call(). @p read gets what the function returned, if it did.
+    [[nodiscard]] std::expected<KeptEnding, std::string> callKept(
+        isoline::api::OwnedRoot const& function,
+        std::chrono::milliseconds limit,
+        std::string const& arguments,
+        std::function<void(ValueReader const&, isoline::api::Value const&)> const& read);
+
+    std::unique_ptr<State> _state; ///< Null only after a move.
+};
+
+} // namespace endo::runtime

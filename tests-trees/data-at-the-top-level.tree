@@ -1,0 +1,66 @@
+; Lists and objects in top-level values.
+; expect: 2
+; expect: 2
+; expect: 1
+; expect: 1
+(tree 3 "test.endo" script
+  (types
+    (0 i64)
+    (1 (list 0))
+    (2 (named "" "Point"))
+    (3 (option 0))
+    (4 str)
+    (5 (tuple 0 4))
+    (6 unit)
+    (7 (fun 6 0))
+    (8 (var 0))
+    (9 (list 8))
+    (10 (fun 9 0))
+    (11 (fun 8 6))
+    (12 (list 3))
+    (13 (list 5)))
+  (uses
+    (builtin "length" (type 10) (arity 1) (generics ()))
+    (builtin "println" (type 11) (arity 1) (generics ())))
+  (record "" "Point" 0
+    (field "x" 0)
+    (field "y" 0))
+  (value 0 "xs" mutable (type 1) (generics))
+  (value 1 "p" (type 2) (generics))
+  (value 2 "none" (type 3) (generics))
+  (value 3 "pair" (type 5) (generics))
+  (function 4 "count" (type 7) (arity 1) (generics) (params (0 "unit" 6)) (captures) (notChecked)
+    (callDirect (builtin "length") 0 @1:1-1:9 tail (typeArgs 0)
+      (topLevel 0 1 @2:1-2:9 (typeArgs))))
+  (main (notChecked) (cleanup)
+    (initTopLevel 0 6 @3:1-3:9
+      (list 1 @4:1-4:9
+        (int 1 0 @5:1-5:9)))
+    (initTopLevel 1 6 @6:1-6:9
+      (record ("x" "y") 2 @7:1-7:9
+        (int 1 0 @8:1-8:9)
+        (int 2 0 @9:1-9:9)))
+    (initTopLevel 2 6 @10:1-10:9
+      (case "None" 3 @11:1-11:9))
+    (initTopLevel 3 6 @12:1-12:9
+      (tuple 5 @13:1-13:9
+        (int 1 0 @14:1-14:9)
+        (string "a" 4 @15:1-15:9)))
+    (assign (topLevel 0) 6 @16:1-16:9
+      (case "::" 1 @17:1-17:9
+        (int 0 0 @18:1-18:9)
+        (topLevel 0 1 @19:1-19:9 (typeArgs))))
+    (callDirect (builtin "println") 6 @20:1-20:9 (typeArgs 0)
+      (callDirect (topLevel 4) 0 @21:1-21:9 (typeArgs)
+        (unit 6 @22:1-22:9)))
+    (callDirect (builtin "println") 6 @23:1-23:9 (typeArgs 0)
+      (field "y" 0 @24:1-24:9
+        (topLevel 1 2 @25:1-25:9 (typeArgs))))
+    (callDirect (builtin "println") 6 @26:1-26:9 (typeArgs 0)
+      (callDirect (builtin "length") 0 @27:1-27:9 (typeArgs 3)
+        (list 12 @28:1-28:9
+          (topLevel 2 3 @29:1-29:9 (typeArgs)))))
+    (callDirect (builtin "println") 6 @30:1-30:9 (typeArgs 0)
+      (callDirect (builtin "length") 0 @31:1-31:9 (typeArgs 5)
+        (list 13 @32:1-32:9
+          (topLevel 3 5 @33:1-33:9 (typeArgs)))))))
