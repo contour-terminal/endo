@@ -9,6 +9,8 @@ add_library(endo-frontend STATIC
     catalogue/Catalogue.hpp
     catalogue/Catalogue.cpp
     catalogue/LibraryFile.hpp
+    check/BuiltinSchemes.hpp
+    check/BuiltinSchemes.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
     check/FileKind.hpp
@@ -17,6 +19,13 @@ add_library(endo-frontend STATIC
     check/FileNames.cpp
     check/ImportGraph.hpp
     check/ImportGraph.cpp
+    check/Inference.hpp
+    check/Inference.cpp
+    check/Inferrer.hpp
+    check/InferrerDefinition.cpp
+    check/InferrerExpr.cpp
+    check/InferrerOperator.cpp
+    check/InferrerStatement.cpp
     check/LocalNames.hpp
     check/LocalNames.cpp
     check/Modules.hpp
@@ -29,6 +38,7 @@ add_library(endo-frontend STATIC
     check/NameReporter.cpp
     check/NameTable.hpp
     check/NameTable.cpp
+    check/NotSupported.hpp
     check/NumberText.hpp
     check/NumberText.cpp
     check/RepeatedNames.hpp
@@ -38,6 +48,10 @@ add_library(endo-frontend STATIC
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
+    check/TypeErrors.hpp
+    check/TypeErrors.cpp
+    check/TypeOutput.hpp
+    check/TypeOutput.cpp
     check/Unifier.hpp
     check/Unifier.cpp
     syntax/Command.hpp
@@ -97,6 +111,7 @@ if(ENDO_TESTING)
         check/ClosestName_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
+        check/Inference_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp

@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <format>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+
+#include <frontend/check/Inferrer.hpp>
+#include <frontend/syntax/Table.hpp>
+
+/// Operators.
+namespace endo::frontend
+{
+
+namespace
+{
+    using typedtree::Primitive;
+
+    /// @return A number or plain text as it is written; otherwise a name that stands for it.
+    [[nodiscard]] std::string asWritten(syntax::Expr const& expr, std::string_view otherwise)
+    {
+        constexpr auto MaxLength = std::size_t { 20 };
+        auto const& value = valueOf(expr);
+        if (auto const* const number = std::get_if<syntax::NumberLit>(&value.node);
+            number != nullptr && !number->unit && !number->text.starts_with('-'))
+            return number->text;
+        auto const* const text = std::get_if<syntax::StringLit>(&value.node);
+        auto const isPlain = text != nullptr && text->value.size() <= MaxLength
+                             && std::ranges::all_of(text->value, [](char character) {
+                                    return character >= ' ' && character <= '~'
+                                           && !std::string_view { "\"\\$`" }.contains(character);
+                                });
+        return isPlain ? std::format("\"{}\"", text->value) : std::string { otherwise };
+    }
+} // namespace
+
+/// How the types of an operator are found.
+struct Inferrer::OperatorInfo
+{
+    syntax::BinaryOp op;                                                         ///< The operator.
+    std::string_view sign;                                                       ///< How it is written.
+    void (Inferrer::*infer)(syntax::Expr const&, syntax::Binary const&, TermId); ///< Finds its types.
+};
+
+std::span<Inferrer::OperatorInfo const> Inferrer::operators()
+{
+    using enum syntax::BinaryOp;
+    static constexpr auto Operators = std::to_array<OperatorInfo>({
+        { .op = Assign, .sign = "<-", .infer = &Inferrer::assign },
+        { .op = Pipe, .sign = "|>", .infer = &Inferrer::pipe },
+        { .op = ComposeForward, .sign = ">>", .infer = &Inferrer::compose },
+        { .op = ComposeBackward, .sign = "<<", .infer = &Inferrer::compose },
+        { .op = Or, .sign = "||", .infer = &Inferrer::logic },
+        { .op = And, .sign = "&&", .infer = &Inferrer::logic },
+        { .op = Cons, .sign = "::", .infer = &Inferrer::cons },
+        { .op = Append, .sign = "@", .infer = &Inferrer::append },
+        { .op = Equal, .sign = "==", .infer = &Inferrer::comparison },
+        { .op = NotEqual, .sign = "!=", .infer = &Inferrer::comparison },
+        { .op = Less, .sign = "<", .infer = &Inferrer::comparison },
+        { .op = LessEqual, .sign = "<=", .infer = &Inferrer::comparison },
+        { .op = Greater, .sign = ">", .infer = &Inferrer::comparison },
+        { .op = GreaterEqual, .sign = ">=", .infer = &Inferrer::comparison },
+        { .op = Add, .sign = "+", .infer = &Inferrer::arithmetic },
+        { .op = Subtract, .sign = "-", .infer = &Inferrer::arithmetic },
+        { .op = Multiply, .sign = "*", .infer = &Inferrer::arithmetic },
+        { .op = Divide, .sign = "/", .infer = &Inferrer::arithmetic },
+        { .op = Remainder, .sign = "%", .infer = &Inferrer::arithmetic },
+        { .op = Power, .sign = "**", .infer = &Inferrer::arithmetic },
+        { .op = Default, .sign = "?|", .infer = &Inferrer::defaultValue },
+    });
+    return Operators;
+}
+
+void Inferrer::visit(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
+    (this->*info->infer)(expr, node, expected);
+}
+
+void Inferrer::visit(syntax::Expr const& expr, syntax::Unary const& node, TermId expected)
+{
+    switch (node.op)
+    {
+        case syntax::UnaryOp::Not:
+            check(*node.operand, primitive(Primitive::Bool));
+            give(expr, expected, primitive(Primitive::Bool));
+            return;
+        case syntax::UnaryOp::Negate: {
+            auto const type = infer(*node.operand);
+            if (requireNumber(*node.operand, type, "-"))
+                give(expr, expected, type);
+            else
+                giveUp(expr, expected);
+            return;
+        }
+        case syntax::UnaryOp::Propagate:
+            notSupported(expr.range, not_supported::Propagate);
+            giveUp(expr, expected);
+            return;
+    }
+}
+
+bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign)
+{
+    auto const number = freshNumber(AllNumbers);
+    auto const result = _unifier.unify(type, number);
+    if (result)
+        return true;
+    if (result.error().kind == UnifyError::Kind::NoNumber)
+    {
+        _errors.mismatch(operand, number, type, result.error());
+        return false;
+    }
+    auto write = TermWriter { _unifier };
+    _errors.report(valueOf(operand).range, std::format("'{}' needs numbers, got {}", sign, write(type)));
+    return false;
+}
+
+void Inferrer::wrongTextOperator(syntax::Expr const& expr, syntax::Binary const& node, std::string_view sign)
+{
+    auto const isLeftText = _unifier.is(*_result.typeOf[std::to_underlying(node.left->id)], Primitive::Str);
+    auto const& text = isLeftText ? *node.left : *node.right;
+    auto const& other = isLeftText ? *node.right : *node.left;
+    auto const isRepeat = node.op == syntax::BinaryOp::Multiply
+                          && _unifier.isNumber(*_result.typeOf[std::to_underlying(other.id)]);
+    _errors.report(expr.range,
+                   std::format("'{}' needs numbers, got str", sign),
+                   isRepeat ? std::format("use repeat {} {}", asWritten(other, "n"), asWritten(text, "s"))
+                            : std::string {});
+}
+
+void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
+    auto const left = infer(*node.left);
+    auto const right = infer(*node.right);
+    auto const text = primitive(Primitive::Str);
+    if (_unifier.is(left, Primitive::Str) || _unifier.is(right, Primitive::Str))
+    {
+        if (node.op != syntax::BinaryOp::Add)
+        {
+            wrongTextOperator(expr, node, info->sign);
+            giveUp(expr, expected);
+            return;
+        }
+        give(*node.left, text, left);
+        give(*node.right, text, right);
+        give(expr, expected, text);
+        return;
+    }
+
+    // Both are looked at, so that each wrong one is reported.
+    auto const isLeftNumber = requireNumber(*node.left, left, info->sign);
+    auto const isRightNumber = requireNumber(*node.right, right, info->sign);
+    if (!isLeftNumber || !isRightNumber)
+    {
+        giveUp(expr, expected);
+        return;
+    }
+    if (!_unifier.unify(left, right))
+    {
+        _errors.differentSides(expr, left, right);
+        giveUp(expr, expected);
+        return;
+    }
+    give(expr, expected, left);
+}
+
+void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    using enum syntax::BinaryOp;
+    auto const left = infer(*node.left);
+    auto const right = infer(*node.right);
+    if (auto const isSame = _unifier.unify(left, right); isSame)
+        limit(
+            expr, left, node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
+    else if (isSame.error().kind == UnifyError::Kind::Mismatch)
+        _errors.differentSides(expr, left, right);
+    else
+        _errors.mismatch(*node.right, left, right, isSame.error());
+    give(expr, expected, primitive(Primitive::Bool));
+}
+
+void Inferrer::logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    check(*node.left, primitive(Primitive::Bool));
+    check(*node.right, primitive(Primitive::Bool));
+    give(expr, expected, primitive(Primitive::Bool));
+}
+
+void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const unit = primitive(Primitive::Unit);
+    auto const* const target = targetOf(node.left->id);
+    auto const* const definition = target == nullptr ? nullptr : definitionOf(*target);
+    auto const isField = target == nullptr && std::holds_alternative<syntax::Field>(node.left->node);
+    auto const left = infer(*node.left);
+    if (isField || (definition != nullptr && definition->mutability == Mutability::Mutable))
+    {
+        check(*node.right, left);
+        give(expr, expected, unit);
+        return;
+    }
+
+    auto const content = fresh();
+    if (_unifier.unify(left, _unifier.make(TermKind::Ref, { content })))
+    {
+        check(*node.right, content);
+        give(expr, expected, unit);
+        return;
+    }
+    _errors.report(
+        node.left->range, "this cannot be changed", "define it with 'let mut', or make it a 'ref'");
+    std::ignore = infer(*node.right);
+    give(expr, expected, unit);
+}
+
+void Inferrer::pipe(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const value = infer(*node.left);
+    _pipedInto.emplace(node.right->id, node.left.get());
+    check(*node.right, _unifier.function(value, expected));
+    std::ignore = expr;
+}
+
+void Inferrer::compose(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const isForward = node.op == syntax::BinaryOp::ComposeForward;
+    auto const parameter = fresh();
+    auto const between = fresh();
+    auto const result = fresh();
+    auto const type = _unifier.function(parameter, result);
+    expect(expected, type);
+    check(isForward ? *node.left : *node.right, _unifier.function(parameter, between));
+    check(isForward ? *node.right : *node.left, _unifier.function(between, result));
+    give(expr, expected, type);
+}
+
+void Inferrer::cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const element = fresh();
+    auto const type = _unifier.make(TermKind::List, { element });
+    expect(expected, type);
+    check(*node.left, element);
+    check(*node.right, type);
+    give(expr, expected, type);
+}
+
+void Inferrer::append(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
+{
+    auto const type = _unifier.make(TermKind::List, { fresh() });
+    expect(expected, type);
+    check(*node.left, type);
+    check(*node.right, type);
+    give(expr, expected, type);
+}
+
+void Inferrer::defaultValue(syntax::Expr const& expr, syntax::Binary const& /*node*/, TermId expected)
+{
+    notSupported(expr.range, not_supported::Default);
+    giveUp(expr, expected);
+}
+
+} // namespace endo::frontend

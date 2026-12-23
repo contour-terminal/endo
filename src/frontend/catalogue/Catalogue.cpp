@@ -138,14 +138,6 @@ namespace
         return std::nullopt;
     }
 
-    [[nodiscard]] std::optional<typedtree::Primitive> primitiveNamed(std::string_view name)
-    {
-        for (auto const primitive: valuesUpTo(typedtree::Primitive::Unit))
-            if (primitiveInfo(primitive).name == name)
-                return primitive;
-        return std::nullopt;
-    }
-
     /// Reports the contracts and assertions in a part of a program and below it, since nothing checks them
     /// yet.
     class ContractFinder
@@ -749,6 +741,14 @@ bool Catalogue::hasModule(std::string_view name) const
     auto const prefix = std::format("{}.", name);
     auto const first = _functions.lower_bound(prefix);
     return first != _functions.end() && first->first.starts_with(prefix);
+}
+
+std::optional<typedtree::Primitive> primitiveNamed(std::string_view name)
+{
+    for (auto const primitive: valuesUpTo(typedtree::Primitive::Unit))
+        if (primitiveInfo(primitive).name == name)
+            return primitive;
+    return std::nullopt;
 }
 
 std::vector<std::string_view> languageTypes()

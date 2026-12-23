@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -83,6 +84,10 @@ class Catalogue
     std::map<std::string, CatalogueFunction, std::less<>> _functions;
     std::map<std::string, CatalogueType, std::less<>> _types;
 };
+
+/// @param name The name of a type.
+/// @return The type without parts that has this name, if there is one.
+[[nodiscard]] std::optional<typedtree::Primitive> primitiveNamed(std::string_view name);
 
 /// @return The names of the types that are a part of the language, such as `i64` and `list`.
 [[nodiscard]] std::vector<std::string_view> languageTypes();
