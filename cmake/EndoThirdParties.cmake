@@ -389,7 +389,7 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # compiled code it caches, and only a vendored core-cpp has that file. With this switch a changed
 # core-cpp no longer invalidates such a cache, so endo must not keep one on disk while it is on.
 if(ENDO_TESTING AND NOT EMSCRIPTEN)
-    set(_endo_isoline_commit 16bb7f7cf020a1ef69390a2f5303b68d36752a7f)
+    set(_endo_isoline_commit d9ba66bafa028aa8097dbbab85896f740b8f6f02)
     # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
     # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
     set(_endo_isoline_sanitize "")
@@ -401,7 +401,7 @@ if(ENDO_TESTING AND NOT EMSCRIPTEN)
     CPMAddPackage(
         NAME isoline
         URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-        URL_HASH SHA256=fcc4bb1842d1cdfee8cfde949d822c2735faae157f1f82a9651d27d88c534f40
+        URL_HASH SHA256=e88ca8721b2d38458e7494be4bce00c81054d478b241cfab46d839567e5a123f
         EXCLUDE_FROM_ALL YES
         SYSTEM YES
         OPTIONS
