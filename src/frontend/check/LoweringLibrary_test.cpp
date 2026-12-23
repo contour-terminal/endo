@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <ranges>
+#include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -19,6 +26,153 @@
 using namespace endo;
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
+using Catch::Matchers::Equals;
+
+namespace
+{
+
+/// A place where a function of a tree uses a top-level function, by calling it or as a value.
+struct FunctionUse
+{
+    typedtree::BindingId function {}; ///< The function that is used.
+    bool isTailCall = false;          ///< Whether the engine makes a jump of it, which needs no stack.
+    typedtree::SourceRange range;     ///< Where it stands.
+};
+
+/// @return All uses of top-level functions in the body of a function.
+[[nodiscard]] std::vector<FunctionUse> usesIn(typedtree::Tree const& tree,
+                                              typedtree::Function const& function)
+{
+    struct Pending
+    {
+        typedtree::ExprId expr {};
+        bool isInLambda = false; ///< Then a tail call only leaves the lambda, and not the function.
+    };
+
+    auto uses = std::vector<FunctionUse> {};
+    auto const add = [&](typedtree::Target const& target, bool isTailCall, typedtree::SourceRange range) {
+        if (auto const* const own = std::get_if<typedtree::TopLevelRef>(&target))
+            uses.push_back({ .function = own->binding, .isTailCall = isTailCall, .range = range });
+    };
+    auto pending = std::vector { Pending { .expr = function.body } };
+    while (!pending.empty())
+    {
+        auto const [id, isInLambda] = pending.back();
+        pending.pop_back();
+        auto const& expr = tree.expr(id);
+        if (auto const* const call = std::get_if<typedtree::CallDirectExpr>(&expr.kind))
+            add(call->target, call->position == typedtree::CallPosition::Tail && !isInLambda, expr.range);
+        else if (auto const* const partial = std::get_if<typedtree::PartialExpr>(&expr.kind))
+            add(partial->target, false, expr.range);
+        else if (auto const* const value = std::get_if<typedtree::TopLevelExpr>(&expr.kind))
+            add(value->target, false, expr.range);
+        // A local function that calls itself is not looked at, so there must be none.
+        CHECK_FALSE(std::holds_alternative<typedtree::LetRecExpr>(expr.kind));
+
+        auto const isInside = isInLambda || std::holds_alternative<typedtree::LambdaExpr>(expr.kind);
+        for (auto const child: expr.children)
+            pending.push_back({ .expr = child, .isInLambda = isInside });
+        for (auto const& arm: typedtree::armsOf(expr))
+        {
+            pending.push_back({ .expr = arm.body, .isInLambda = isInside });
+            if (arm.guard)
+                pending.push_back({ .expr = *arm.guard, .isInLambda = isInside });
+        }
+    }
+    return uses;
+}
+
+/// @return The recursive calls of a tree that need stack for each round, one in each line, such as
+///         `length calls length in line 47`.
+[[nodiscard]] std::string deepCallsIn(typedtree::Tree const& tree)
+{
+    auto const bindings = tree.bindings();
+    auto uses = std::vector<std::vector<FunctionUse>> {};
+    for (auto const& binding: bindings)
+        uses.push_back(usesIn(tree, std::get<typedtree::Function>(binding.definition)));
+
+    auto const reaches = [&](typedtree::BindingId from, typedtree::BindingId target) {
+        auto seen = std::set<typedtree::BindingId> { from };
+        auto pending = std::vector { from };
+        while (!pending.empty())
+        {
+            auto const function = pending.back();
+            pending.pop_back();
+            if (function == target)
+                return true;
+            for (auto const& use: uses[std::to_underlying(function)])
+                if (seen.insert(use.function).second)
+                    pending.push_back(use.function);
+        }
+        return false;
+    };
+
+    auto text = std::string {};
+    for (auto const index: std::views::iota(std::size_t { 0 }, bindings.size()))
+        for (auto const& use: uses[index])
+            if (!use.isTailCall && reaches(use.function, static_cast<typedtree::BindingId>(index)))
+                text += std::format("{} calls {} in line {}\n",
+                                    bindings[index].name,
+                                    tree.binding(use.function).name,
+                                    use.range.line);
+    return text;
+}
+
+/// @return deepCallsIn() for the tree of a source.
+[[nodiscard]] std::string deepCallsOf(std::string_view source)
+{
+    auto const result = lowered(source);
+    REQUIRE(result.tree);
+    return deepCallsIn(*result.tree);
+}
+
+} // namespace
+
+TEST_CASE("Lowering: recursion that needs stack is found")
+{
+    struct Row
+    {
+        std::string_view source;
+        std::string_view expected;
+    };
+
+    static constexpr auto Rows = std::to_array<Row>({
+        { .source = "let rec f (n: i64): i64 = if n < 1 then 0 else f (n - 1)", .expected = "" },
+        { .source = "let rec f (n: i64): i64 = if n < 1 then 0 else 1 + f (n - 1)",
+          .expected = "f calls f in line 1\n" },
+        // Of two functions that call each other, one call in the middle is enough.
+        { .source = "let rec f (n: i64): i64 = if n < 1 then 0 else g (n - 1)\n"
+                    "and g (n: i64): i64 = 1 + f n",
+          .expected = "g calls f in line 2\n" },
+        // Whatever is called with the function runs it in the middle.
+        { .source = "let rec f (n: i64): i64 = if n < 1 then 0 else length (map f [n - 1])",
+          .expected = "f calls f in line 1\n" },
+        { .source = "let rec f (n: i64): i64 = if n < 1 then 0 else length (map (fun x -> f x) [n - 1])",
+          .expected = "f calls f in line 1\n" },
+        { .source = "let rec f (a: i64) (n: i64): i64 = if n < 1 then a else length (map (f a) [n - 1])",
+          .expected = "f calls f in line 1\n" },
+        // Without recursion, a call in the middle does no harm.
+        { .source = "let f (n: i64): i64 = n\nlet g (n: i64): i64 = 1 + f n", .expected = "" },
+    });
+    for (auto const& [source, expected]: Rows)
+    {
+        CAPTURE(source);
+        CHECK_THAT(deepCallsOf(source), Equals(std::string { expected }));
+    }
+}
+
+TEST_CASE("Lowering: the library needs no more stack for a longer list")
+{
+    auto const trees = lowerLibrary(builtInLibrary());
+    REQUIRE(trees);
+    for (auto const& tree: *trees)
+    {
+        CAPTURE(tree.fileName());
+        // No function needs an exception so far. One whose depth has a small limit, such as the logarithm of
+        // the length, would be listed here with the reason.
+        CHECK_THAT(deepCallsIn(tree), Equals(""));
+    }
+}
 
 TEST_CASE("Lowering: the trees of the library")
 {
