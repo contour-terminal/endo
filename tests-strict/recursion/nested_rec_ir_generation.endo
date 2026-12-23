@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: IR generation for nested recursive function
+# mode: check
+
+uses console
+
+let process (n: i64) =
+    let rec step (i: i64) =
+        println $"step {i}"
+        if i >= n then println "done"
+        else step (i + 1)
+    step 1
+
+process 3
