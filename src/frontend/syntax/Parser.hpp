@@ -712,6 +712,12 @@ class Parser
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void checkProgramName();
+    [[nodiscard]] bool failForeignCommand();
+    void failRedirect(SourceRange const& start,
+                      std::string const& written,
+                      std::string_view source,
+                      Token symbol);
+    [[nodiscard]] std::string forDialect(std::string message) const;
     void checkProgramParts(CommandArgument const& program);
     void checkComma(CommandArgument const& word);
     [[nodiscard]] FunctionStage parseFunctionStage();

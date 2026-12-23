@@ -7,7 +7,9 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <libunicode/utf8.h>
@@ -25,6 +27,7 @@ namespace
         Word word;                ///< The word, if the token is one.
         std::string_view message; ///< What is wrong.
         std::string_view hint;    ///< What to write instead.
+        bool comesToThePrompt {}; ///< Whether the prompt has it, so that it is only missing in files.
     };
 
     constexpr auto ForeignTokens = std::array {
@@ -34,20 +37,23 @@ namespace
                        .hint = "the last expression of a function is its result" },
         ForeignToken { .kind = Token::Identifier,
                        .word = Word::As,
-                       .message = "reading data with 'as' and a type is only available at the prompt",
-                       .hint = "in a file, 'as' only stands in patterns, where it names the whole value" },
+                       .message = "reading data with 'as' and a type is not available",
+                       .hint =
+                           "use Json.query; 'as' only stands in patterns, where it names the whole value" },
         ForeignToken { .kind = Token::DollarName,
                        .word = Word::None,
                        .message = "'${}' is not available in files",
-                       .hint = "" },
+                       .hint = "",
+                       .comesToThePrompt = true },
         ForeignToken { .kind = Token::DollarBraceName,
                        .word = Word::None,
                        .message = "'${{}}' is not available in files",
-                       .hint = "" },
+                       .hint = "",
+                       .comesToThePrompt = true },
         ForeignToken { .kind = Token::DollarBraceParam,
                        .word = Word::None,
-                       .message = "'${…}' is only available at the prompt",
-                       .hint = "read a variable of the environment with env \"NAME\"" },
+                       .message = "'${…}' with an operator is not available",
+                       .hint = R"(write an expression with env "{}", such as (env "{}" ?| "…"))" },
         ForeignToken { .kind = Token::DollarNumber,
                        .word = Word::None,
                        .message = "'${}' is not available in files",
@@ -58,16 +64,17 @@ namespace
                        .hint = "" },
         ForeignToken { .kind = Token::DollarNot,
                        .word = Word::None,
-                       .message = "'$!' is only available at the prompt",
-                       .hint = "" },
+                       .message = "'$!' is not available",
+                       .hint = "'jobs' shows the jobs" },
         ForeignToken { .kind = Token::DollarDollar,
                        .word = Word::None,
-                       .message = "'$$' is only available at the prompt",
-                       .hint = "the number of the own process is only available at the prompt" },
+                       .message = "'$$' is not available",
+                       .hint = "'jobs' shows the jobs" },
         ForeignToken { .kind = Token::DollarRndOpen,
                        .word = Word::None,
                        .message = "'$(…)' is not available in files",
-                       .hint = "write (& command)?" },
+                       .hint = "write (& command)?",
+                       .comesToThePrompt = true },
         ForeignToken { .kind = Token::Backtick,
                        .word = Word::None,
                        .message = "backticks are not available in files",
@@ -75,7 +82,7 @@ namespace
         ForeignToken { .kind = Token::DollarDblRndOpen,
                        .word = Word::None,
                        .message = "'$((…))' is not available in files",
-                       .hint = "write the calculation without '$' and the outer parentheses" },
+                       .hint = "write the calculation without '$' and the outer parentheses, as in (1 + 2)" },
     };
 
     /// What was probably meant by a token that does not belong where it stands.
@@ -265,7 +272,7 @@ void Parser::failMissingCloser(HeadRule const& rule, Opening const& opening)
     if (at(Token::Semicolon))
     {
         fail(peek().range,
-             std::format("a ';' before {} is not available in files", rule.text),
+             forDialect(std::format("a ';' before {} is not available in files", rule.text)),
              std::format("write {} without it", rule.text));
         return;
     }
@@ -403,8 +410,20 @@ bool Parser::failInvalidToken(std::optional<std::string> const& hint)
         return false;
     if (auto const* const foreign = rowOf(ForeignTokens, token))
     {
-        auto advice = hint.value_or(filled(foreign->hint, token.text));
-        if (!hint && (at(Token::DollarRndOpen) || at(Token::Backtick)))
+        auto subject = token.text;
+        if (at(Token::DollarBraceParam))
+        {
+            auto inside = _cursor.restOfLine(token.range);
+            inside.remove_prefix(std::min(inside.find_first_not_of("${#!"), inside.size()));
+            auto const name = simpleName(inside);
+            subject = std::string { name.empty() ? std::string_view { "name" } : shownCode(name) };
+        }
+        auto advice = hint.value_or(filled(foreign->hint, subject));
+        if (!hint && at(Token::Backtick) && _dialect == Dialect::Prompt)
+        {
+            advice = backtickHint(_cursor.restOfLine(token.range));
+        }
+        else if (!hint && (at(Token::DollarRndOpen) || at(Token::Backtick)))
         {
             advice = readSubstitution(_cursor.restOfLine(token.range), SubstitutionPlace::Code).expression;
             advice.insert(0, advice.empty() ? "" : "write ");
@@ -414,7 +433,10 @@ bool Parser::failInvalidToken(std::optional<std::string> const& hint)
             auto const name = shownCode(token.text);
             advice = originHint(canBeInFile(name) ? name : "", std::format("env \"{}\"", name));
         }
-        fail(token.range, filled(foreign->message, token.text), std::move(advice));
+        auto message = filled(foreign->message, token.text);
+        if (!foreign->comesToThePrompt)
+            message = forDialect(std::move(message));
+        fail(token.range, std::move(message), std::move(advice));
         return true;
     }
     if (token.kind != Token::Invalid)
@@ -481,6 +503,15 @@ bool Parser::failInvalidToken(std::optional<std::string> const& hint)
              std::format("the character {} has no meaning here", numberOf(wrong)),
              "it may be invisible; delete it and write the line again");
     return true;
+}
+
+/// @return A message about syntax that no shell of Endo has: at the prompt, it does not speak of files.
+std::string Parser::forDialect(std::string message) const
+{
+    constexpr auto InFiles = std::string_view { " in files" };
+    if (auto const place = message.find(InFiles); _dialect == Dialect::Prompt && place != std::string::npos)
+        message.erase(place, InFiles.size());
+    return message;
 }
 
 /// Takes a word that has to come next in a construct.

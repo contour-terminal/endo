@@ -37,7 +37,8 @@ struct PromptStart
     std::string hint;    ///< For Ambiguous: how to write each reading.
 };
 
-/// Finds out what a part is. Syntax that is dropped and commands of other shells are not recognized here.
+/// Finds out what a part is. A part with dropped syntax is Ambiguous, with the replacement as its hint; a
+/// command of another shell is a Command, which the parser then reports.
 /// @param text The source from the first character of the part to the end of the line.
 /// @param scope The names in scope.
 /// @return What it starts with.
