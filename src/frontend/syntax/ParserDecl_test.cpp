@@ -168,6 +168,12 @@ TEST_CASE("Definitions with clauses", "[frontend][parser]")
     checkSample(GENERATE(values<Sample>({
         { "let private f x = x", "(let private f (x) x)" },
         { "let export mut X = 1", "(let export mut X 1)" },
+        // A modifier in front of a pattern is no name.
+        { "let private (a, b) = 1", "(let private (tuple a b) 1)" },
+        { "let private [a] = 1", "(let private (list a) 1)" },
+        { "let private { a = b } = 1", "(let private (record (a b)) 1)" },
+        { "let private _ = 1", "(let private _ 1)" },
+        { "let use (a, b) = 1", "(let use (tuple a b) 1)" },
         { "let rec private f x = x", "(let private rec f (x) x)" },
         { "let f (x: i64): i64\n    uses fs.read, net\n    requires x > 0\n    requires x < 9\n"
           "    ensures result > x\n    decreases (x, 1)\n  = x",
@@ -198,7 +204,6 @@ TEST_CASE("Definitions with clauses", "[frontend][parser]")
         // The words are reserved only in their positions.
         { "let requires = 1", "(let requires 1)" },
         { "let result = 2", "(let result 2)" },
-        { "let private = 1\nprivate", "(let private 1)\nprivate" },
         { "let f uses = uses + ensures", "(let f (uses) (+ uses ensures))" },
         { "let f (requires: i64) decreases: str = 1", "(let f ((: requires i64) decreases) : str 1)" },
         { "let f x = g requires ensures", "(let f (x) (call g requires ensures))" },

@@ -140,13 +140,13 @@ StmtPtr Parser::parseLet()
     parseLetModifiers(let);
     if (peek().isName() && _cursor.next().word == Word::With)
         return parseProperty(opening, let);
-    let.bindings.push_back(parseBinding(opening));
+    let.bindings.push_back(parseBinding(opening, let));
     if (let.visibility == Visibility::Exported && !let.bindings.front().parameters.empty())
         failExportedFunction(let.bindings.front().target->range);
     while (atWord(Word::And))
     {
         take();
-        let.bindings.push_back(parseBinding(opening));
+        let.bindings.push_back(parseBinding(opening, let));
     }
     return make<Stmt>(spanFrom(opening.range), std::move(let));
 }
@@ -172,7 +172,7 @@ StmtPtr Parser::parseProperty(Opening const& opening, Let const& modifiers)
             failExpected("'get' or 'set'", "in the property of", opening);
         if (std::ranges::contains(property.accessors, kind, &Accessor::kind))
             fail(accessor.range, std::format("the property already has a '{}'", accessor.text));
-        auto function = parseBinding(accessor);
+        auto function = parseBinding(accessor, Let {});
         auto const& parameters = function.parameters;
         if (parameters.size() != 1 || (kind == AccessorKind::Get && !isUnit(*parameters.front().pattern)))
             fail(accessor.range,
@@ -192,13 +192,9 @@ void Parser::failExportedFunction(SourceRange range)
 /// Reads the words between `let` and the name.
 void Parser::parseLetModifiers(Let& let)
 {
-    auto const findModifier = [this] {
-        // `private` and `export` can also be names.
-        auto const isModifier = !peek().isName() || _cursor.next().kind == Token::Identifier;
-        return isModifier ? findRow(LetModifiers, peek().word, &LetModifier::word) : nullptr;
-    };
-    auto const* modifier = findModifier();
-    while (modifier != nullptr)
+    // `private` and `export` are names elsewhere, but here a pattern behind them would silently become the
+    // parameter of a function.
+    while (auto const* const modifier = findRow(LetModifiers, peek().word, &LetModifier::word))
     {
         auto const isRepeatedKind = choose(let.kind, modifier->kind);
         auto const isRepeatedRecursion = choose(let.recursion, modifier->recursion);
@@ -207,7 +203,6 @@ void Parser::parseLetModifiers(Let& let)
                  std::format("{} cannot follow the words before it", describe(peek())),
                  "write one of 'mut', 'use' and 'manual', one of 'private' and 'export', and 'rec' once");
         take();
-        modifier = findModifier();
     }
     if (let.visibility == Visibility::Exported && let.recursion == Recursion::Recursive)
         failExportedFunction(peek().range);
@@ -221,8 +216,28 @@ void Parser::parseLetModifiers(Let& let)
         fail(peek().range, std::string { removed->message }, std::string { removed->hint });
 }
 
+/// Fails if a pattern stands behind a modifier that is about a single name.
+/// @param let The modifiers.
+/// @param target What is defined.
+void Parser::checkSingleName(Let const& let, Pattern const& target)
+{
+    auto const isPattern = std::holds_alternative<TuplePattern>(target.node)
+                           || std::holds_alternative<ListPattern>(target.node)
+                           || std::holds_alternative<RecordPattern>(target.node);
+    auto const modifiers = std::array {
+        std::pair { let.visibility == Visibility::Exported, "export" },
+        std::pair { let.kind == LetKind::Mutable, "mut" },
+        std::pair { let.recursion == Recursion::Recursive, "rec" },
+    };
+    auto const* const modifier = findRow(modifiers, true, &std::pair<bool, char const*>::first);
+    if (isPattern && modifier != nullptr)
+        fail(target.range,
+             std::format("'{}' needs a name, not a pattern", modifier->second),
+             "write one 'let' for each name");
+}
+
 /// `target parameters: type clauses = body`
-Binding Parser::parseBinding(Opening const& opening)
+Binding Parser::parseBinding(Opening const& opening, Let const& let)
 {
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
@@ -235,6 +250,7 @@ Binding Parser::parseBinding(Opening const& opening)
                              .type = nullptr,
                              .clauses = {},
                              .body = nullptr };
+    checkSingleName(let, *binding.target);
     {
         auto layout = _layout;
         layout.terminator = Terminator::Clause;

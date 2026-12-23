@@ -524,7 +524,8 @@ class Parser
     [[nodiscard]] StmtPtr parseLet();
     void parseLetModifiers(Let& let);
     void failExportedFunction(SourceRange range);
-    [[nodiscard]] Binding parseBinding(Opening const& opening);
+    [[nodiscard]] Binding parseBinding(Opening const& opening, Let const& let);
+    void checkSingleName(Let const& let, Pattern const& target);
     [[nodiscard]] StmtPtr parseProperty(Opening const& opening, Let const& modifiers);
     [[nodiscard]] std::vector<Parameter> parseParameters();
     [[nodiscard]] Parameter parseParameter();
