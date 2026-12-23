@@ -17,7 +17,8 @@ namespace
 FindEntry mockEntry(std::string const& path,
                     fs::file_type type = fs::file_type::regular,
                     uintmax_t size = 0,
-                    int depth = 0)
+                    int depth = 0,
+                    bool emptyDirectory = false)
 {
     auto const p = fs::path(path);
     return FindEntry {
@@ -27,6 +28,7 @@ FindEntry mockEntry(std::string const& path,
         .size = size,
         .mtime = fs::file_time_type::clock::now(),
         .depth = depth,
+        .isEmptyDirectory = DirectoryEmptiness { [emptyDirectory] { return emptyDirectory; } },
     };
 }
 
@@ -440,4 +442,25 @@ TEST_CASE("find.eval.true_always", "[find]")
     TrueExpr expr;
     CHECK(expr.evaluate(mockEntry("anything")));
     CHECK(expr.evaluate(mockEntry("dir", fs::file_type::directory)));
+}
+
+TEST_CASE("find.eval.empty_directory_is_asked_only_if_needed", "[find]")
+{
+    auto asked = 0;
+    auto entry = mockEntry("dir", fs::file_type::directory);
+    entry.isEmptyDirectory = DirectoryEmptiness { [&asked] {
+        ++asked;
+        return true;
+    } };
+    auto const evaluate = [&entry](std::vector<std::string> const& arguments) {
+        auto const parsed = parseFindArgs(arguments);
+        REQUIRE(parsed.has_value());
+        return parsed->second->evaluate(entry);
+    };
+
+    CHECK_FALSE(evaluate({ ".", "-name", "other", "-empty" }));
+    CHECK(asked == 0);
+    CHECK(evaluate({ ".", "-name", "dir", "-empty" }));
+    CHECK_FALSE(evaluate({ ".", "-not", "-empty" }));
+    CHECK(asked == 2);
 }

@@ -137,6 +137,10 @@ add_library(endo-shell STATIC
     output/OutputParser.cpp
     output/FileTypeStyle.hpp
     output/FileTypeStyle.cpp
+    output/CoreVMTable.hpp
+    output/CoreVMTable.cpp
+    output/MarkdownOutput.hpp
+    output/MarkdownOutput.cpp
     output/TableFormatter.hpp
     output/TableFormatter.cpp
 
@@ -297,6 +301,7 @@ if(ENDO_TESTING)
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp
+        output/CoreVMTable_test.cpp
         output/TableFormatter_test.cpp
         DirectoryConfig_test.cpp
         ui/Prompt_test.cpp
