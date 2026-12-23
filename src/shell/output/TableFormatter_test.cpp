@@ -89,17 +89,17 @@ struct FileFixture
 
 constexpr auto Fixtures = std::array {
     FileFixture { .name = "docs",
-                  .size = "4.0 KB",
+                  .size = "4 KB",
                   .mode = "rwxr-xr-x",
                   .modeBits = 0755,
                   .isDir = true,
-                  .path = "/tmp/d/docs" },
-    FileFixture { .name = "hello.txt", .size = "42 B", .path = "/tmp/d/hello.txt" },
+                  .path = "/listing/docs" },
+    FileFixture { .name = "hello.txt", .size = "42 B", .path = "/listing/hello.txt" },
 };
 
 constexpr auto SymlinkFixture = std::array {
     FileFixture {
-        .name = "cfg", .size = "3 B", .isSymlink = true, .target = "/etc/real.conf", .path = "/tmp/d/cfg" },
+        .name = "cfg", .size = "3 B", .isSymlink = true, .target = "/etc/real.conf", .path = "/listing/cfg" },
 };
 
 [[nodiscard]] TableConfig linkedConfig()
@@ -141,8 +141,8 @@ TEST_CASE("TableFormatter.hyperlinks.emitted_for_each_file")
 {
     auto const table = renderTable(Fixtures);
 
-    CHECK(table.find("\033]8;;file://box/tmp/d/docs\033\\") != std::string::npos);
-    CHECK(table.find("\033]8;;file://box/tmp/d/hello.txt\033\\") != std::string::npos);
+    CHECK(table.find("\033]8;;file://box/listing/docs\033\\") != std::string::npos);
+    CHECK(table.find("\033]8;;file://box/listing/hello.txt\033\\") != std::string::npos);
     CHECK(table.find("\033]8;;\033\\") != std::string::npos); // close sequence
 }
 
@@ -186,7 +186,7 @@ TEST_CASE("TableFormatter.hyperlinks.padding_is_outside_the_link")
     // Trailing filler must not be clickable, so the close sequence has to come before the pad.
     auto const table = renderTable(Fixtures);
 
-    auto const open = table.find("\033]8;;file://box/tmp/d/docs\033\\");
+    auto const open = table.find("\033]8;;file://box/listing/docs\033\\");
     REQUIRE(open != std::string::npos);
     auto const close = table.find("\033]8;;\033\\", open + 1);
     REQUIRE(close != std::string::npos);
@@ -216,13 +216,13 @@ TEST_CASE("TableFormatter.hyperlinks.truncated_name_keeps_full_uri")
     constexpr auto LongName = std::array {
         FileFixture { .name = "a-very-long-file-name-that-will-certainly-be-truncated.txt",
                       .size = "1 B",
-                      .path = "/tmp/d/a-very-long-file-name-that-will-certainly-be-truncated.txt" },
+                      .path = "/listing/a-very-long-file-name-that-will-certainly-be-truncated.txt" },
     };
     auto config = linkedConfig();
     config.maxColumnWidth = 20;
     auto const table = renderTable(LongName, config);
 
-    CHECK(table.find("file://box/tmp/d/a-very-long-file-name-that-will-certainly-be-truncated.txt")
+    CHECK(table.find("file://box/listing/a-very-long-file-name-that-will-certainly-be-truncated.txt")
           != std::string::npos);
     CHECK(table.find("…") != std::string::npos); // the name itself was ellipsised
 }
@@ -232,6 +232,6 @@ TEST_CASE("TableFormatter.hyperlinks.symlink_row_links_the_link_itself")
     // The whole "name -> target" cell is one region pointing at the link, not its target.
     auto const table = renderTable(SymlinkFixture);
 
-    CHECK(table.find("\033]8;;file://box/tmp/d/cfg\033\\") != std::string::npos);
+    CHECK(table.find("\033]8;;file://box/listing/cfg\033\\") != std::string::npos);
     CHECK(table.find("file:///etc/real.conf") == std::string::npos);
 }

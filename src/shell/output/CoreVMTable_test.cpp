@@ -108,7 +108,7 @@ class RecordBuilder
 
 constexpr auto SymlinkFixture = std::array {
     FileFixture {
-        .name = "cfg", .size = 3, .isSymlink = true, .target = "/etc/real.conf", .path = "/tmp/d/cfg" },
+        .name = "cfg", .size = 3, .isSymlink = true, .target = "/etc/real.conf", .path = "/listing/cfg" },
 };
 
 /// @brief The columns of a table as texts: `name:kind`, the kind as its number.
@@ -130,7 +130,7 @@ constexpr auto SymlinkFixture = std::array {
 TEST_CASE("CoreVMTable.files")
 {
     constexpr auto Files = std::array {
-        FileFixture { .name = "docs", .size = 4096, .mode = 0755, .isDir = true, .path = "/tmp/d/docs" },
+        FileFixture { .name = "docs", .size = 4096, .mode = 0755, .isDir = true, .path = "/listing/docs" },
         FileFixture { .name = "cfg", .size = 42, .isSymlink = true, .target = "/etc/real.conf" },
     };
     auto builder = RecordBuilder {};
@@ -148,11 +148,10 @@ TEST_CASE("CoreVMTable.files")
     REQUIRE(table.hasFiles());
 
     auto const& directory = table.rows[0];
-    CHECK(directory.cells
-          == std::vector<std::string> { "docs", "4.0 KB", "rwxr-xr-x", "2023-11-14 22:13:20" });
+    CHECK(directory.cells == std::vector<std::string> { "docs", "4 KB", "rwxr-xr-x", "2023-11-14 22:13:20" });
     CHECK(directory.file->isDirectory);
     CHECK(directory.file->mode == 0755);
-    CHECK(directory.file->path == "/tmp/d/docs");
+    CHECK(directory.file->path == "/listing/docs");
 
     // Neither the padding of the size nor the target is part of a cell. A path that is null is none.
     auto const& link = table.rows[1];
