@@ -90,6 +90,9 @@ struct Catalogue
             if (line.starts_with("val "))
             {
                 line.remove_prefix(4);
+                // Programs cannot name those, but the code generator knows them like all others.
+                if (constexpr auto Private = std::string_view { "private " }; line.starts_with(Private))
+                    line.remove_prefix(Private.size());
                 auto name = takeUntil(line, " : ");
                 auto beforeMarks = takeUntil(line, " marks ");
                 auto type = std::string_view { beforeMarks };

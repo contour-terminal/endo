@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -210,15 +211,10 @@ TEST_CASE("SettingsOfShell.the_cases_are_those_of_the_front_end")
 
 TEST_CASE("SettingsOfShell.values")
 {
-    struct Row
-    {
-        std::string_view name;
-        PropertyValue value;
-        PropertyValue expected; ///< What reading it gives then.
-    };
-
+    // The last value is what reading it gives then.
+    using Row = std::tuple<std::string_view, PropertyValue, PropertyValue>;
     auto settings = darkSettings();
-    for (auto const& row: std::vector<Row> {
+    for (auto const& [name, value, expected]: std::vector<Row> {
              { "Prompt.spacing", int64_t { 0 }, int64_t { 0 } },
              { "Prompt.spacing", int64_t { 7 }, int64_t { 1 } },
              { "Prompt.spacing", int64_t { -7 }, int64_t { 0 } },
@@ -235,9 +231,9 @@ TEST_CASE("SettingsOfShell.values")
              { "Prompt.colorBackground", "theme", "theme" },
          })
     {
-        CAPTURE(row.name);
-        CHECK(settings.set(row.name, row.value) == PropertyChange::Made);
-        CHECK(settings.get(row.name) == row.expected);
+        CAPTURE(name);
+        CHECK(settings.set(name, value) == PropertyChange::Made);
+        CHECK(settings.get(name) == expected);
     }
     CHECK(settings.get("Shell.isInteractive") == PropertyValue { true });
 }

@@ -258,10 +258,10 @@ std::optional<ScriptReport> readScriptReport(std::string text, VariableEnd end)
     // Whatever the script writes, its own marks included, is between the first list and the last.
     auto const before = listOf(parts[1]).second;
     auto const [code, after] = listOf(parts[parts.size() - 2]);
-    auto const& last = parts[parts.size() - 3];
-    auto report = ScriptReport { .output = std::string { parts[2].data(),
-                                                         static_cast<std::size_t>(last.data() + last.size()
-                                                                                  - parts[2].data()) },
+    auto output = std::string { parts[2] };
+    for (auto const part: parts | std::views::take(parts.size() - 2) | std::views::drop(3))
+        output += std::format("{}{}", divider, part);
+    auto report = ScriptReport { .output = std::move(output),
                                  .exitCode = parseNumber(code).value_or(1),
                                  .changes = {} };
     for (auto const& [name, value]: after)

@@ -161,8 +161,9 @@ namespace
 
     PropertyValue presetOf(ShellSettings const& settings)
     {
-        auto const found = std::ranges::find(PresetNames, settings.prompt.name);
-        return PropertyCase { .number = static_cast<uint32_t>(found - PresetNames.begin()) };
+        auto const names = std::span { PresetNames };
+        auto const found = std::ranges::find(names, settings.prompt.name);
+        return PropertyCase { .number = static_cast<uint32_t>(found - names.begin()) };
     }
 
     PropertyChange setPreset(Target target, PropertyValue const& value)
@@ -220,8 +221,10 @@ namespace
 
     constexpr auto Rows = [] {
         auto all = std::array<PropertyRow, ValueRows.size() + Colors.size()> {};
-        auto const colors = std::ranges::copy(ValueRows, all.begin()).out;
-        std::ranges::transform(Colors, colors, [](ColorRow const& color) { return function(color.name); });
+        std::ranges::copy(ValueRows, all.begin());
+        std::ranges::transform(Colors,
+                               std::span { all }.subspan(ValueRows.size()).begin(),
+                               [](ColorRow const& color) { return function(color.name); });
         return all;
     }();
 
