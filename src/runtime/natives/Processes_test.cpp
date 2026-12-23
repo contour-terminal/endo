@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include <platform/Pipe.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
 #include <runtime/natives/Processes.hpp>
@@ -106,6 +107,26 @@ TEST_CASE("natives.Processes.exec")
     REQUIRE(fixture.manager.spawnedConfigs().size() == 1);
     CHECK(fixture.manager.spawnedConfigs().front().program == "/bin/tool");
     CHECK(fixture.manager.spawnedConfigs().front().arguments == std::vector { "a"s, "b c"s });
+}
+
+TEST_CASE("natives.Processes.exec.streams")
+{
+    auto fixture = Fixture {};
+    auto const pipe = endo::platform::createPipe();
+    REQUIRE(pipe.has_value());
+    auto processes = natives::Processes { { .environment = fixture.environment,
+                                            .files = fixture.files,
+                                            .manager = fixture.manager,
+                                            .provider = fixture.provider,
+                                            .control = fixture.control,
+                                            .pauser = fixture.pauser,
+                                            .streams = { .input = (*pipe)->reader(),
+                                                         .output = (*pipe)->writer(),
+                                                         .errors = core::platform::InvalidHandle } } };
+    REQUIRE(processes.exec("tool", {}, goOn).has_value());
+    auto const& config = fixture.manager.spawnedConfigs().front();
+    CHECK(config.stdinFd == (*pipe)->reader());
+    CHECK(config.stdoutFd == (*pipe)->writer());
 }
 
 TEST_CASE("natives.Processes.exec.errors")

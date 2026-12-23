@@ -86,6 +86,7 @@ platform::ProgramRules Environment::rules() const
     auto result = _conventions.pathStyle == PathStyle::Windows ? platform::windowsProgramRules()
                                                                : platform::ProgramRules {};
     result.endings = _conventions.programEndings;
+    result.known = _conventions.knownPrograms;
     return result;
 }
 

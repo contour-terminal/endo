@@ -58,6 +58,7 @@ class Processes
         platform::ProcessProvider const& provider; ///< Knows what runs.
         ProcessControl& control;                   ///< Sends signals.
         Pauser& pauser;                            ///< Waits for a Ctrl-C that is on its way.
+        StandardStreams streams = {};              ///< What programs read and write.
     };
 
     /// @param dependencies What the functions work with.

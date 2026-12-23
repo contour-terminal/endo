@@ -4,6 +4,8 @@
 /// @file System.hpp
 /// The system that programs run on.
 
+#include <core/platform/FileSystem.hpp>
+#include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
@@ -43,6 +45,16 @@ class System
         commands::StandardHandles standard;                             ///< What commands read and write.
         std::filesystem::path endoProgram;                              ///< Runs `.endo` files.
         runtime::natives::Colors colors = runtime::natives::Colors::No; ///< Whether to print with colors.
+        /// The files; those of redirects are always those of this computer.
+        core::platform::FileSystem& files = core::platform::NativeFileSystem::instance();
+        /// Describes entries of directories; null for those of this computer.
+        runtime::natives::EntryReader const* entries = nullptr;
+        platform::ProcessProvider const* processList = nullptr; ///< What runs; null for this computer.
+        /// Sends signals; null for this computer. To be set along with `processList`: the numbers of invented
+        /// processes can be those of real ones.
+        runtime::natives::ProcessControl* control = nullptr;
+        /// What the system does its own way.
+        runtime::natives::SystemConventions conventions = runtime::natives::nativeSystemConventions();
     };
 
     /// @param surroundings What differs between those who run programs.
@@ -72,6 +84,8 @@ class System
     };
 
     [[nodiscard]] commands::Services services();
+
+    [[nodiscard]] platform::ProcessProvider const& processList() const noexcept;
 
     Surroundings _surroundings;
     std::unique_ptr<platform::ProcessProvider> _processList;

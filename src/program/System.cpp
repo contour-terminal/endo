@@ -3,14 +3,13 @@
 
 #include <core/Random.hpp>
 #include <core/platform/Clock.hpp>
-#include <core/platform/FileSystem.hpp>
-#include <core/platform/NativeFileSystem.hpp>
 #include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/TerminalChannel.hpp>
 
 #include <utility>
 
 #include <commands/PipeSupport.hpp>
+#include <platform/ProgramSearch.hpp>
 #include <platform/SystemInformation.hpp>
 #include <program/System.hpp>
 
@@ -33,21 +32,24 @@ System::System(Surroundings surroundings):
     _control { runtime::natives::nativeProcessControl() },
     _library { {
         .variables = _surroundings.variables,
-        .files = core::platform::NativeFileSystem::instance(),
+        .files = _surroundings.files,
         .directory = _surroundings.directory,
-        .entries = *_entries,
+        .entries = _surroundings.entries != nullptr ? *_surroundings.entries : *_entries,
         .manager = nativeProcesses(),
-        .provider = *_processList,
-        .control = *_control,
+        .provider = processList(),
+        .control = _surroundings.control != nullptr ? *_surroundings.control : *_control,
         .downloader = _downloader,
         .server = _server,
         .steady = core::platform::defaultSteadyClock(),
         .wall = core::platform::defaultSystemWallClock(),
         .pauser = _pauser,
         .random = core::systemRandom(),
-        .conventions = runtime::natives::nativeSystemConventions(),
+        .conventions = _surroundings.conventions,
         .colors = _surroundings.colors,
         .arguments = {},
+        .streams = { .input = _surroundings.standard.input,
+                     .output = _surroundings.standard.output,
+                     .errors = _surroundings.standard.errors },
     } }
 {
 }
@@ -61,14 +63,21 @@ std::expected<runtime::Session, std::string> System::createSession(runtime::Host
     return runtime::Session::create(options, host);
 }
 
+platform::ProcessProvider const& System::processList() const noexcept
+{
+    return _surroundings.processList != nullptr ? *_surroundings.processList : *_processList;
+}
+
 commands::Services System::services()
 {
+    auto rules = platform::nativeProgramRules();
+    rules.known = _surroundings.conventions.knownPrograms;
     return {
-        .files = core::platform::NativeFileSystem::instance(),
+        .files = _surroundings.files,
         .workingDirectory = _surroundings.directory,
         .environment = _surroundings.variables,
         .processes = nativeProcesses(),
-        .processList = *_processList,
+        .processList = processList(),
         .system = platform::nativeSystemInformation(),
         .highlighters = _highlighters,
         .makeClipboard =
@@ -76,9 +85,13 @@ commands::Services System::services()
                 return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
                                                     core::platform::defaultSteadyClock() };
             },
+        .patternStyle = _surroundings.conventions.pathStyle == runtime::natives::PathStyle::Windows
+                            ? commands::PathStyle::Windows
+                            : commands::PathStyle::Posix,
         .terminal = _surroundings.terminal,
         .endoProgram = _surroundings.endoProgram,
         .standard = _surroundings.standard,
+        .programRules = rules,
         .takeInterrupt = {},
     };
 }

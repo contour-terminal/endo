@@ -89,6 +89,9 @@ std::optional<std::expected<void, CommandError>> Processes::exec(std::string_vie
     auto config = platform::SpawnConfig {};
     config.program = *file;
     config.arguments.assign(arguments.begin(), arguments.end());
+    config.stdinFd = _dependencies.streams.input;
+    config.stdoutFd = _dependencies.streams.output;
+    config.stderrFd = _dependencies.streams.errors;
     auto const process = _dependencies.manager.spawn(config);
     if (!process)
     {
