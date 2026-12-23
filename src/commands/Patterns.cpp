@@ -567,6 +567,34 @@ std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> exp
     return paths;
 }
 
+std::expected<ListedPath, std::string> readListedPath(std::string_view path, PathStyle style)
+{
+    auto const symbols = readSymbols(path, style);
+    auto result = ListedPath { .path = textOf(symbols), .matches = {} };
+
+    auto name = Symbols { symbols };
+    auto const lastSeparator = std::ranges::find_if(
+        symbols | std::views::reverse, [style](Symbol const& symbol) { return isSeparator(symbol, style); });
+    name = name.subspan(static_cast<std::size_t>(lastSeparator.base() - symbols.begin()));
+    // In `C:*`, the drive is not part of the name.
+    if (style == PathStyle::Windows && startWithDrive(name))
+        name = name.subspan(2);
+    if (name.empty())
+        return result;
+
+    auto part = readPart(name);
+    if (!part)
+        return std::unexpected { std::move(part).error() };
+    if (part->hasWildcards)
+    {
+        part->startsWithDot = true;
+        result.matches = [last = *std::move(part)](std::string_view candidate) {
+            return matches(last, candidate);
+        };
+    }
+    return result;
+}
+
 std::string quote(std::string_view text)
 {
     auto result = std::string {};

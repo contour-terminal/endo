@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <core/platform/GlobMatch.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,6 +7,7 @@
 #include <system_error>
 #include <utility>
 
+#include <commands/Patterns.hpp>
 #include <platform/DirectoryListing.hpp>
 #include <runtime/natives/Files.hpp>
 #include <runtime/natives/SystemText.hpp>
@@ -58,14 +57,22 @@ namespace
 std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view path) const
 {
     constexpr auto Action = std::string_view { "list" };
+    // `Command.quote` and the prompt put a `\` in front of what is meant as written.
+    auto const read =
+        commands::readListedPath(path,
+                                 _dependencies.pathStyle == PathStyle::Windows ? commands::PathStyle::Windows
+                                                                               : commands::PathStyle::Posix);
+    if (!read)
+        return std::unexpected(failure(Action, path, read.error()));
+
     // The entries get their paths from what is written, and the system is asked at the place that it means.
-    auto const written = systemPath(Action, path);
+    auto const written = systemPath(Action, read->path);
     if (!written)
         return std::unexpected(written.error());
     auto const place = fromDirectory(*written);
 
     auto const lastPart = fromSystemPath(written->filename());
-    auto const isPattern = core::platform::containsGlobChars(lastPart);
+    auto const isPattern = static_cast<bool>(read->matches);
     if (!isPattern && !_dependencies.files.isDirectory(place))
     {
         auto const absolutePath = absolute(*written);
@@ -73,7 +80,7 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
             return std::unexpected(absolutePath.error());
         auto file = describe(place, lastPart, *absolutePath);
         if (!file)
-            return std::unexpected(failure(Action, path, file.error().message()));
+            return std::unexpected(failure(Action, read->path, file.error().message()));
         auto result = std::vector<FileInfo> {};
         result.push_back(*std::move(file));
         return result;
@@ -95,7 +102,7 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
     for (auto const& [systemName, entry]: *entries)
     {
         auto name = toValidUtf8(systemName);
-        if (isPattern && !core::platform::globMatchFilename(name, lastPart))
+        if (isPattern && !read->matches(name))
             continue;
         auto absolutePath = pathJoin(_dependencies.pathStyle, *absoluteDirectory, name);
         auto info = describe(entry.path, std::move(name), std::move(absolutePath));

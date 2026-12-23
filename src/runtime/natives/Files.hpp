@@ -56,7 +56,8 @@ class Files
     /// @param dependencies What the functions work with.
     explicit Files(Dependencies const& dependencies) noexcept: _dependencies { dependencies } {}
 
-    /// @param path A directory; a file, for only that; or a directory and a pattern with `*`, `?` or `[`.
+    /// @param path A directory; a file, for only that; or a directory and a pattern with `*`, `?` or `[…]`.
+    ///             A `\` makes a character ordinary, see commands::readListedPath().
     /// @return The entries by their names, or why they cannot be read.
     [[nodiscard]] std::expected<std::vector<FileInfo>, std::string> list(std::string_view path) const;
 
