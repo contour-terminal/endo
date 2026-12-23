@@ -88,7 +88,14 @@ namespace
     {
         auto exitCode = DWORD { 0 };
         GetExitCodeProcess(process, &exitCode);
-        return WaitResult { .exitCode = static_cast<int>(exitCode) };
+        auto creation = FILETIME {};
+        auto exit = FILETIME {};
+        auto kernel = FILETIME {};
+        auto user = FILETIME {};
+        // Without an answer, the time stays 0.
+        GetProcessTimes(process, &creation, &exit, &kernel, &user);
+        return WaitResult { .exitCode = static_cast<int>(exitCode),
+                            .exitTime = (std::uint64_t { exit.dwHighDateTime } << 32U) | exit.dwLowDateTime };
     }
 } // namespace
 

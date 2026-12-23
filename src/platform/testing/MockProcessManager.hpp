@@ -2,6 +2,7 @@
 #pragma once
 
 #include <functional>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,7 @@ class MockProcessManager final: public ProcessManager
     [[nodiscard]] std::expected<core::platform::ProcessId, core::platform::PlatformError> spawn(
         SpawnConfig const& config) override
     {
+        auto const lock = std::scoped_lock { _mutex };
         _spawnedConfigs.push_back(config);
         if (_spawnHandler)
             return _spawnHandler(config);
@@ -68,6 +70,7 @@ class MockProcessManager final: public ProcessManager
     [[nodiscard]] std::expected<void, core::platform::PlatformError> sendSignal(core::platform::ProcessId pid,
                                                                                 int signal) override
     {
+        auto const lock = std::scoped_lock { _mutex };
         _sentSignals.emplace_back(pid, signal);
         return {};
     }
@@ -115,6 +118,7 @@ class MockProcessManager final: public ProcessManager
   private:
     SpawnHandler _spawnHandler;
     WaitHandler _waitHandler;
+    std::mutex _mutex; ///< Programs of a pipeline are started by several threads.
     std::vector<SpawnConfig> _spawnedConfigs;
     std::vector<std::pair<core::platform::ProcessId, int>> _sentSignals;
     core::platform::ProcessId _nextPid = 1000;
