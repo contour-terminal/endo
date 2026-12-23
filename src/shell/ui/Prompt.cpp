@@ -599,21 +599,11 @@ void Prompt::resetKeyBindings()
 
 core::tui::KeyBindings const& Prompt::keyBindings() const
 {
-    // This const version needs to handle the case where promptComponent isn't initialized yet
-    // Return a static default bindings as fallback
+    // Without a terminal, or before the first prompt, there is no component.
     static auto const defaultBindings = core::tui::KeyBindings::defaults();
     if (_promptComponent)
         return _promptComponent->inputField().keyBindings();
     return defaultBindings;
-}
-
-core::tui::KeyBindings& Prompt::keyBindings()
-{
-    // Initialize to ensure _promptComponent exists
-    const_cast<Prompt*>(this)->initialize();
-    // This will crash if initialization failed (_aborted), but that's acceptable
-    // since the shell can't work without a functional terminal anyway
-    return _promptComponent->inputField().keyBindings();
 }
 
 /// @brief Writes a line of the input in its colours.

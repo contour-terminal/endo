@@ -246,11 +246,10 @@ class Prompt
     /// @brief Resets all keybindings to defaults.
     void resetKeyBindings();
 
-    /// @brief Returns the current keybindings (const).
+    /// @brief Returns the current keybindings, which are the defaults as long as nothing was bound.
+    ///
+    /// Needs no terminal, so a script can list them too.
     [[nodiscard]] core::tui::KeyBindings const& keyBindings() const;
-
-    /// @brief Returns the current keybindings (mutable).
-    [[nodiscard]] core::tui::KeyBindings& keyBindings();
 
     /// @brief RAII helper for suspend/resume scoping.
     ///
