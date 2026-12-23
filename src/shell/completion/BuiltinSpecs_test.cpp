@@ -70,7 +70,7 @@ TEST_CASE("BuiltinSpecs.options_and_subcommands")
 
     for (auto* const completer: { strict.get(), coreVm.get() })
     {
-        CHECK(hasCompletion(completer->complete(makeOptionContext("sort -", "-", "sort")), "--reverse"));
+        CHECK(hasCompletion(completer->complete(makeOptionContext("cal -", "-", "cal")), "--year"));
         CHECK(hasCompletion(completer->complete(makeOptionContext("which -", "-", "which")), "--all"));
         CHECK(
             hasCompletion(completer->complete(makeArgumentContext("dirconfig ", "", "dirconfig")), "allow"));
