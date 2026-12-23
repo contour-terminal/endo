@@ -587,11 +587,18 @@ Redirect Parser::parseRedirect()
                  "write 2>&1");
         take();
     }
+    else if (at(Token::EndOfInput) || peek().range.line != symbol.range.line)
+    {
+        // A word of the next line could be meant as an argument, and the file would be overwritten.
+        fail(spanFrom(start),
+             std::format("'{}' has no file behind it", written),
+             "write the file on the same line, in quotes if its name starts with '#' or '//'");
+    }
     else
     {
-        auto const isTarget = !isBoundary(peek()) && std::ranges::contains(ArgumentStarts, peek().kind)
+        auto const isTarget = std::ranges::contains(ArgumentStarts, peek().kind)
                               && !(at(Token::Identifier) && peek().text.starts_with("..."));
-        if (!isTarget && !isBoundary(peek()))
+        if (!isTarget)
             static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
             failExpected(std::format("a file after '{}'", written));

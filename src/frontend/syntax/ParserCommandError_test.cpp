@@ -147,7 +147,7 @@ TEST_CASE("Mistakes in commands", "[frontend][parser][command]")
         { "& ...a", 1, 3, "exec" },
         { "& a | (f) b", 1, 11, "a function in a pipeline has no arguments" },
         { "& a | (f) > b", 1, 11, "a function in a pipeline has no arguments" },
-        { "& a >", 1, 6, "expected a file after '>'" },
+        { "& a >", 1, 5, "'>' has no file behind it" },
         { "& a > | b", 1, 7, "expected a file after '>'" },
         { "& a > ...x", 1, 7, "expected a file after '>'" },
         { "& a b(c)", 1, 6, "$\"…{value}…\"" },
@@ -376,6 +376,31 @@ TEST_CASE("A set at the end of a command takes the bracket of the list", "[front
     })));
     CHECK(parsed("[& a x[] ]").diagnostics.empty());
     CHECK(parsed("[& a \"x[]\"]").diagnostics.empty());
+}
+
+TEST_CASE("The target of a redirect stands on the line of its operator", "[frontend][parser][command]")
+{
+    auto const* const operation = GENERATE("<", ">", ">>", "2>", "2>>", "&>", "&>>");
+    auto const* const behind = GENERATE("\n    keep.txt",
+                                        " \n    \"keep.txt\"",
+                                        " #1\n    keep.txt",
+                                        " # c\n    keep.txt",
+                                        " // c\n    keep.txt",
+                                        " (* c\n    *) keep.txt",
+                                        " (* c *)\n    keep.txt",
+                                        " #1\nkeep.txt",
+                                        " #1",
+                                        "");
+    checkMistake({ .source = std::format("& echo a {}{}", operation, behind),
+                   .line = 1,
+                   .column = 10,
+                   .message = "has no file behind it" });
+    auto const result = parsed(std::format("& echo a {}{}", operation, behind));
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint
+          == "write the file on the same line, in quotes if its name starts with '#' or '//'");
+    CHECK(parsed(std::format("& echo a {} (* c *) b\n    c", operation)).diagnostics.empty());
+    CHECK(parsed(std::format("& echo a {} \"#1\"", operation)).diagnostics.empty());
 }
 
 TEST_CASE("The hint for a word in front of a backslash at the end of a line", "[frontend][parser][command]")

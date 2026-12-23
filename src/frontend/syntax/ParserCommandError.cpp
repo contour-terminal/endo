@@ -306,6 +306,57 @@ namespace
                                     : std::format("write ({}){}", found.expression, noteFor(part)),
                                 found.behind == "\\");
     }
+
+    /// What a hint for a function says if the name in front of a text can be a program.
+    constexpr auto ProgramNote = std::string_view { "; a program needs a '&' in front of its name" };
+
+    /// The characters between the words of an expression.
+    constexpr auto WordSeparators = std::string_view { " \t([{;," };
+
+    /// Takes the last word off a text, and the blanks behind it.
+    /// @return The word; empty if a separator stands at the end.
+    [[nodiscard]] std::string_view takeLastWord(std::string_view& text) noexcept
+    {
+        auto const trimmed = text.substr(0, text.find_last_not_of(" \t") + 1);
+        auto const start = trimmed.find_last_of(WordSeparators) + 1; // 0 if there is none
+        text = trimmed.substr(0, start);
+        return trimmed.substr(start);
+    }
+
+    /// @param text The text in front of a word.
+    /// @return Whether it ends with a name, an option or a string, which the word would be an argument
+    ///         behind; not with an operator or a reserved word such as `then`.
+    [[nodiscard]] bool endsWithWord(std::string_view text) noexcept
+    {
+        auto const word = takeLastWord(text);
+        if (word.empty())
+            return false;
+        auto const last = word.back();
+        return isLetter(last) || isDigit(last) ? !isNameText(word) || canBeInFile(word)
+                                               : std::string_view { "_\"'" }.contains(last);
+    }
+
+    /// @param text What follows a word on its line.
+    /// @return Whether it starts with an option, a name or a string, as in a command; not with an operator or
+    ///         a reserved word.
+    [[nodiscard]] bool hasWordAtStart(std::string_view text) noexcept
+    {
+        auto const start = text.find_first_not_of(" \t");
+        if (start == 0 || start == std::string_view::npos)
+            return false;
+        auto const rest = text.substr(start);
+        auto const word = rest.substr(0, rest.find_first_of(" \t()[]{};,"));
+        if (word.empty() || word.starts_with("//"))
+            return false;
+        if (word.front() == '-')
+        {
+            auto const option = word.substr(std::min(word.find_first_not_of('-'), word.size()));
+            return !option.empty() && isLetter(option.front());
+        }
+        if (isNameText(word))
+            return canBeInFile(word);
+        return isLetter(word.front()) || std::string_view { "\"'/.~$" }.contains(word.front());
+    }
 } // namespace
 
 /// @param part What a word of the current command is.
@@ -375,11 +426,14 @@ bool Parser::failForeignPart(CommandPart part, SourceRange const& start)
 
 /// @param function The name of a function; empty if there is none.
 /// @param text The source from a word behind it on that has no quotes, up to the end of the line.
-/// @return How to write the word as a text.
+/// @return How to write the word as a text. If the name can also be meant as a program, or more words follow,
+///         what a program needs, too.
 std::string Parser::textHint(std::string_view function, std::string_view text)
 {
     constexpr auto Unknown = std::string_view { "\"…\"" };
-    auto const word = text.substr(0, text.find_first_of(" \t()[]{},;'\"`<>|\\"));
+    auto word = text.substr(0, text.find_first_of(" \t()[]{};'\"`<>|\\"));
+    // One at the end separates the word from what follows.
+    word = word.substr(0, word.find_last_not_of(',') + 1);
     auto const behind = text.substr(word.size());
     // A closing bracket or a separator does not belong to it, but behind anything else it goes on.
     auto const isWhole = behind.empty() || std::string_view { " \t)]},;|" }.contains(behind.front());
@@ -387,7 +441,12 @@ std::string Parser::textHint(std::string_view function, std::string_view text)
     auto written = std::string { Unknown };
     if (isWhole && word.size() <= MaxRepeatedCode)
         written = isReplaced ? valueExpression(word) : quotedText(word);
-    return std::format("write {}{}{}", function, function.empty() ? "" : " ", written);
+    auto const isCall = std::ranges::contains(TextFunctions, function) && !hasWordAtStart(behind);
+    return std::format("write {}{}{}{}",
+                       function,
+                       function.empty() ? "" : " ",
+                       written,
+                       isCall || function.empty() ? std::string_view {} : ProgramNote);
 }
 
 /// @return What to write if the current token is the `:` of an address such as `https://…` that has no
@@ -402,12 +461,12 @@ std::string Parser::addressHint() const
         return {};
     auto before = _cursor.restOfLine({ .line = scheme.line, .column = 1 });
     before.remove_suffix(source.size());
-    before = before.substr(0, before.find_last_not_of(" \t") + 1);
-    auto const function = before.substr(before.find_last_of(" \t([{;,") + 1);
-    auto const isFunction = canBeInFile(function) && isVariableName(function);
-    if (!isFunction || std::ranges::contains(TextFunctions, function))
-        return textHint(isFunction ? function : std::string_view {}, source);
-    return std::format("{}; a program needs a '&' in front of its name", textHint(function, source));
+    auto const function = takeLastWord(before);
+    // With another word in front of it, it is an argument, as in `git clone https://…`.
+    if (endsWithWord(function) && endsWithWord(before))
+        return std::format("{}{}", textHint({}, source), ProgramNote);
+    return textHint(isVariableName(function) && canBeInFile(function) ? function : std::string_view {},
+                    source);
 }
 
 /// @param variable The name in `NAME=value` in front of a program.

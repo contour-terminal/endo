@@ -193,6 +193,35 @@ TEST_CASE("An address without quotes gets them in the hint", "[frontend][parser]
     CHECK(parsed("print a:b").diagnostics.front().hint.empty());
 }
 
+TEST_CASE("The hint for an address names only what can be a function", "[frontend][parser]")
+{
+    constexpr auto Program = std::string_view { "; a program needs a '&' in front of its name" };
+    auto const [source, hint, note] =
+        GENERATE_COPY(table<std::string_view, std::string_view, std::string_view>({
+            { "git clone https://x.org/a.git", R"(write "https://x.org/a.git")", Program },
+            { "let x = git clone -q https://x.org/a.git", R"(write "https://x.org/a.git")", Program },
+            { "git \"a\" clone https://x.org", R"(write "https://x.org")", Program },
+            { "let x = git clone https://x.org", R"(write "https://x.org")", Program },
+            { "git fetch https://x.org", R"(write "https://x.org")", Program },
+            { "curl https://x.org", R"(write curl "https://x.org")", Program },
+            { "fetch https://x.org -o y", R"(write fetch "https://x.org")", Program },
+            { "fetch https://x.org y", R"(write fetch "https://x.org")", Program },
+            { "fetch ./x -o y", R"(write fetch "./x")", Program },
+            { "trim http://x.org/a,b", R"(write trim "http://x.org/a,b")", "" },
+            { "(trim http://x.org/a,b, 1)", R"(write trim "http://x.org/a,b")", "" },
+            { "fetch https://x.org |> f", R"(write fetch "https://x.org")", "" },
+            { "fetch https://x.org // c", R"(write fetch "https://x.org")", "" },
+            { "fetch https://x.org == y", R"(write fetch "https://x.org")", "" },
+            { "if a then fetch https://x.org else b", R"(write fetch "https://x.org")", "" },
+            { "let x = y |> f (fetch https://x.org)", R"(write fetch "https://x.org")", "" },
+            { "let x = https://x.org", R"(write "https://x.org")", "" },
+        }));
+    CAPTURE(source);
+    auto const result = parsed(source);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint == std::format("{}{}", hint, note));
+}
+
 TEST_CASE("A path behind a function of the library needs quotes", "[frontend][parser]")
 {
     constexpr auto Quotes = std::string_view { "is a function, and a text behind it needs quotes" };
