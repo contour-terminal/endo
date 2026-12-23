@@ -116,22 +116,27 @@ void DeclaredTypes::findLimits(Unifier& unifier)
 }
 
 /// A type with a condition is ordered as its base type is. That can be another such type, and none is its own
-/// base.
+/// base. So it starts with those that are made of another type, and goes from there to the ones made of them.
 void DeclaredTypes::findOrdered(Unifier& unifier)
 {
+    auto users = std::map<TypeName, std::vector<TypeName>> {};
+    auto todo = std::vector<TypeName> {};
     for (auto const& [name, alias]: _aliases)
     {
-        auto base = unifier.part(alias.base.type, 1);
-        auto const* next = &alias;
-        while (next != nullptr && unifier.kind(base) == TermKind::Named)
-        {
-            next = findAlias(unifier.nameOf(base));
-            if (next != nullptr)
-                base = unifier.part(next->base.type, 1);
-        }
+        auto const base = unifier.part(alias.base.type, 1);
         auto const isOpen = unifier.kind(base) == TermKind::Variable || unifier.kind(base) == TermKind::Rigid;
-        if (!isOpen && unifier.meetsItself(base, TypeLimit::Ordered))
-            _ordered.insert(name);
+        if (unifier.kind(base) == TermKind::Named && findAlias(unifier.nameOf(base)) != nullptr)
+            users[unifier.nameOf(base)].push_back(name);
+        else if (!isOpen && unifier.meetsItself(base, TypeLimit::Ordered))
+            todo.push_back(name);
+    }
+    while (!todo.empty())
+    {
+        auto const name = std::move(todo.back());
+        todo.pop_back();
+        _ordered.insert(name);
+        if (auto const known = users.find(name); known != users.end())
+            todo.insert(todo.end(), known->second.begin(), known->second.end());
     }
 }
 

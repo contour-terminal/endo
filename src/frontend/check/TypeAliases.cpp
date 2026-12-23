@@ -12,6 +12,13 @@
 namespace endo::frontend
 {
 
+namespace
+{
+    /// The most parts of a type that are looked at. A type with more of them is too large, see
+    /// Unifier::isTooLarge().
+    constexpr auto MaxParts = std::size_t { 10'000 };
+} // namespace
+
 DeclaredAlias const* TypeAliases::aliasOf(TermId type) const
 {
     return _unifier.kind(type) == TermKind::Named ? _declared.findAlias(_unifier.nameOf(type)) : nullptr;
@@ -34,9 +41,18 @@ TermId TypeAliases::baseOf(TermId type, DeclaredAlias const& alias) const
 
 TermId TypeAliases::plain(TermId type) const
 {
+    if (aliasOf(type) == nullptr)
+        return _unifier.resolve(type);
+    auto const name = _unifier.parts(type).empty() ? std::optional { _unifier.nameOf(type) } : std::nullopt;
+    if (name)
+        if (auto const known = _plain.find(*name); known != _plain.end())
+            return known->second;
     while (auto const* const alias = aliasOf(type))
         type = baseOf(type, *alias);
-    return _unifier.resolve(type);
+    type = _unifier.resolve(type);
+    if (name)
+        _plain.emplace(*name, type);
+    return type;
 }
 
 bool TypeAliases::isReadOnly(TermId type) const
@@ -45,8 +61,9 @@ bool TypeAliases::isReadOnly(TermId type) const
     return _unifier.kind(type) != TermKind::Named || _unifier.meetsItself(type, TypeLimit::Comparable);
 }
 
-TermId TypeAliases::withParts(TermId type, Extent extent, Replaced const& replaced) const
+TermId TypeAliases::withParts(TermId type, Replacement const& replacement) const
 {
+    auto const extent = replacement.extent;
     auto const kind = _unifier.kind(type);
     auto const old = _unifier.parts(type) | std::ranges::to<std::vector>();
     auto const isFixed = extent == Extent::Usable && (kind == TermKind::Ref || !isReadOnly(type));
@@ -54,7 +71,7 @@ TermId TypeAliases::withParts(TermId type, Extent extent, Replaced const& replac
         return type;
     auto parts = std::vector<TermId> {};
     for (auto const part: old)
-        parts.push_back(replaced.at(_unifier.resolve(part)));
+        parts.push_back(replacement.types.at(_unifier.resolve(part)));
     if (extent == Extent::Usable && kind == TermKind::Function)
         parts.front() = old.front();
     if (std::ranges::equal(parts, old, {}, {}, [&](TermId part) { return _unifier.resolve(part); }))
@@ -63,22 +80,73 @@ TermId TypeAliases::withParts(TermId type, Extent extent, Replaced const& replac
                                    : _unifier.make(kind, std::move(parts));
 }
 
-/// The parts of a type come before it. Only the base of a type with a condition is a new type to look into.
-/// The nesting of these calls is that of the declarations.
-TermId TypeAliases::without(TermId type, Extent extent, Replaced& replaced) const
+TermId TypeAliases::tooLarge() const
+{
+    constexpr auto Doublings = 20;
+    auto type = _unifier.primitive(typedtree::Primitive::Unit);
+    for ([[maybe_unused]] auto const index: std::views::iota(0, Doublings))
+        type = _unifier.make(TermKind::Tuple, { type, type });
+    return type;
+}
+
+TermId TypeAliases::erased(TermId type)
+{
+    auto const result = without(type, _erased);
+    if (!_erased.otherwise && _unifier.isTooLarge(result))
+        _erased.otherwise = _unifier.any();
+    return result;
+}
+
+/// A type becomes another one when all its parts have done so.
+TermId TypeAliases::without(TermId type, Replacement& replacement) const
 {
     if (!_declared.hasAliases())
         return type;
-    for (auto const part: _unifier.partsFirst(type))
+    auto& [extent, types, bases, otherwise] = replacement;
+    auto const resolved = _unifier.resolve(type);
+    auto todo = std::vector { resolved };
+    auto newBases = std::size_t { 0 };
+    while (!todo.empty())
     {
-        if (replaced.contains(part))
+        auto const current = todo.back();
+        if (types.contains(current))
+        {
+            todo.pop_back();
             continue;
-        auto const* const alias = aliasOf(part);
-        replaced.emplace(part,
-                         alias == nullptr ? withParts(part, extent, replaced)
-                                          : without(baseOf(part, *alias), extent, replaced));
+        }
+        auto const before = todo.size();
+        if (aliasOf(current) == nullptr)
+        {
+            for (auto const part: _unifier.parts(current))
+                if (auto const id = _unifier.resolve(part); !types.contains(id))
+                    todo.push_back(id);
+            if (todo.size() == before)
+                types.emplace(current, withParts(current, replacement));
+            continue;
+        }
+        if (otherwise)
+        {
+            types.emplace(current, *otherwise);
+            continue;
+        }
+        // Each base type is at least one part of the result.
+        if (newBases == MaxParts)
+        {
+            types.emplace(resolved, tooLarge());
+            return types.at(resolved);
+        }
+        auto const [base, isNew] = bases.try_emplace(current);
+        if (isNew)
+        {
+            base->second = plain(current);
+            ++newBases;
+        }
+        if (auto const known = types.find(base->second); known != types.end())
+            types.emplace(current, known->second);
+        else
+            todo.push_back(base->second);
     }
-    return replaced.at(_unifier.resolve(type));
+    return types.at(resolved);
 }
 
 std::expected<void, UnifyError> TypeAliases::fit(TermId expected, TermId actual)
@@ -100,8 +168,11 @@ bool TypeAliases::fitParts(TermId expected, TermId actual) const
                                                           TermKind::Named });
     auto todo = std::vector { std::pair { expected, actual } };
     auto done = std::set<std::pair<TermId, TermId>> {};
+    auto pairsOfParts = std::size_t { 0 };
     while (!todo.empty())
     {
+        if (pairsOfParts > MaxParts)
+            return false;
         auto const [wanted, given] =
             std::pair { _unifier.resolve(todo.back().first), _unifier.resolve(todo.back().second) };
         todo.pop_back();
@@ -116,12 +187,14 @@ bool TypeAliases::fitParts(TermId expected, TermId actual) const
             // A function that takes more than what is needed can be used.
             todo.emplace_back(_unifier.part(given, 0), _unifier.part(wanted, 0));
             todo.emplace_back(_unifier.part(wanted, 1), _unifier.part(given, 1));
+            pairsOfParts += 2;
         }
         else if (isSameKind && std::ranges::contains(Containers, kind) && isReadOnly(given))
         {
             for (auto const& [wantedPart, givenPart]:
                  std::views::zip(_unifier.parts(wanted), _unifier.parts(given)))
                 todo.emplace_back(wantedPart, givenPart);
+            pairsOfParts += _unifier.parts(given).size();
         }
         else if (auto const* const alias = isSameKind ? nullptr : aliasOf(given))
         {
@@ -143,8 +216,8 @@ std::optional<TermId> TypeAliases::join(TermId left, TermId right)
         return std::nullopt;
     if (fit(right, left))
         return right;
-    auto replaced = Replaced {};
-    auto const wider = without(left, Extent::Usable, replaced);
+    auto replacement = Replacement { .extent = Extent::Usable, .types = {}, .bases = {}, .otherwise = {} };
+    auto const wider = without(left, replacement);
     return fit(wider, right) ? std::optional { wider } : std::nullopt;
 }
 

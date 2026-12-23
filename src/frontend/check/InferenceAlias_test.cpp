@@ -138,6 +138,8 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
       .expected = "the type 'One' is made of itself" },
     { .source = "let f (x: i64 where self) = x", .expected = "expected bool, got i64" },
     { .source = "let f (x: i64 where self > 'n) = x", .expected = "'n is not known here" },
+    { .source = "type User = list<Loop> where true\ntype Loop = option<Loop> where true",
+      .expected = "the type 'Loop' is made of itself" },
     { .source = "type Bad = list<'a> where true", .expected = "write type Bad<'a>" },
     { .source = "let f (v: Vec<i64>) = 1", .expected = "needs 2 type arguments, but 1 is given" },
     { .source = "let f (v: Vec<i64, i64>) = 1", .expected = "a value is needed here, and this is a type" },
@@ -215,4 +217,60 @@ TEST_CASE("Inference of types with a condition: a base type that is too large is
     for (auto const index: std::views::iota(1, 100))
         source += std::format("type T{0} = (T{1}, T{1}) where true\n", index, index - 1);
     CHECK_THAT(typeErrorsIn(source + "let f (x: T99) = x"), ContainsSubstring("too large"));
+}
+
+TEST_CASE("Inference of types with a condition: nested generic types that grow are found in time")
+{
+    // Each type has two different types of the one before in it, so there is nothing that they share.
+    auto const sourceWith = [](std::size_t count) {
+        auto source = std::string { "type A0<'a> = 'a where true\n" };
+        for (auto const index: std::views::iota(std::size_t { 1 }, count))
+            source +=
+                std::format("type A{0}<'a> = (A{1}<'a>, A{1}<list<'a>>) where true\n", index, index - 1);
+        return source + std::format("let f (x: A{}<i64>) = x.fst\n", count - 1);
+    };
+    CHECK(typeErrorsIn(sourceWith(8)).empty());
+    auto const messages = typeErrorsIn(sourceWith(40));
+    CHECK_THAT(messages, ContainsSubstring("the type of this is too large"));
+    CHECK(std::ranges::count(messages, '\n') == 1);
+
+    // Many uses do not take much longer than one.
+    auto many = sourceWith(40);
+    for (auto const index: std::views::iota(0, 200))
+        many += std::format("let g{} (x: A39<i64>) = x.snd.fst\n", index);
+    CHECK(timeOf([&] { std::ignore = inferred(many); }) < 10);
+}
+
+TEST_CASE("Inference of types with a condition: the time grows with the length of a chain")
+{
+    // Each type is made of another one, declared in front of it or behind it.
+    auto const step = GENERATE(-1, 1);
+    auto const sourceWith = [&](int count) {
+        auto source = std::string {};
+        for (auto const index: std::views::iota(0, count))
+        {
+            auto const next = index + step;
+            auto const isLast = next < 0 || next == count;
+            source += std::format("type T{} = {} where true\n",
+                                  index,
+                                  isLast ? std::string { "i64" } : std::format("T{}", next));
+        }
+        return source
+               + std::format(
+                   "let f (x: T{}): i64 = x\nlet g (x: T{}) = x < x\n", step < 0 ? count - 1 : 0, count / 2);
+    };
+    auto const small = sourceWith(1000);
+    auto const large = sourceWith(4000);
+    REQUIRE(typeErrorsIn(large).empty());
+    // Linear would be 4 times as long, quadratic 16 times.
+    CHECK(timeOf([&] { std::ignore = inferred(large); })
+          < 10 * timeOf([&] { std::ignore = inferred(small); }));
+}
+
+TEST_CASE("Inference of types with a condition: deep types need no deep calls")
+{
+    auto source = std::string { "type T0 = i64 where true\n" };
+    for (auto const index: std::views::iota(1, 20'000))
+        source += std::format("type T{} = list<T{}> where true\n", index, index - 1);
+    CHECK_THAT(typeErrorsIn(source + "let f (x: T19999) = x"), ContainsSubstring("too large"));
 }
