@@ -587,8 +587,8 @@ TEST_CASE("CheckCommand: the tree")
     // Who asked for a tree and gets none is told so by the status too.
     files.addFile("/p/c.endo", "& git status\n");
     auto const command = run(files, { "/p/c.endo", "--tree" });
-    CHECK(command.err.starts_with("error: there is no tree, not supported yet: commands; there may be more "
-                                  "inside them\n  --> /p/c.endo:1:"));
+    CHECK(
+        command.err.starts_with("error: there is no tree, not supported yet: commands\n  --> /p/c.endo:1:"));
     CHECK(command.out.empty());
     CHECK(command.status == 1);
 }
