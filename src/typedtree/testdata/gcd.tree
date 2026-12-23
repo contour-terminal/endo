@@ -1,0 +1,27 @@
+(tree 2 "gcd.endo" script
+  (types
+    (0 i64)
+    (1 (fun 0 0))
+    (2 (fun 0 1))
+    (3 bool)
+    (4 unit)
+    (5 (var 0))
+    (6 (fun 5 4)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (function 0 "gcd" (type 2) (arity 2) (generics) (params (0 "a" 0) (1 "b" 0)) (captures) (notChecked)
+    (if 0 @2:5-2:40
+      (compare eq 3 @2:8-2:14
+        (local 1 0 @2:8-2:9)
+        (int 0 0 @2:13-2:14))
+      (local 0 0 @2:20-2:21)
+      (callDirect (topLevel 0) 0 @2:27-2:40 tail (typeArgs)
+        (local 1 0 @2:31-2:32)
+        (arith mod 0 @2:34-2:39 (marks (0 divisionByZero))
+          (local 0 0 @2:34-2:35)
+          (local 1 0 @2:38-2:39)))))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 4 @4:1-4:20 (typeArgs 0)
+      (callDirect (topLevel 0) 0 @4:10-4:19 (typeArgs)
+        (int 48 0 @4:14-4:16)
+        (int 18 0 @4:17-4:19)))))

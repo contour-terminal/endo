@@ -2,6 +2,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 
+#include <format>
+#include <functional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
 #include <typedtree/TestTree.hpp>
 
 using namespace endo::typedtree;
@@ -179,8 +186,7 @@ TEST_CASE("Validator.closing_functions")
     }
     SECTION("returning a result with another built-in type")
     {
-        t.tree.useType({ .module = "builtin", .name = "Size", .definition = OpaqueDecl {} });
-        expect(t.fun({ type }, t.result(t.unit, t.named("builtin", "Size"))), {}, wrong);
+        expect(t.fun({ type }, t.result(t.unit, t.size())), {}, wrong);
     }
     SECTION("a value that is a function")
     {
@@ -679,5 +685,155 @@ TEST_CASE("ValidatorDeclarations.a_kind_of_unchecked_clause_is_listed_once")
             t.fun({ t.i64 }, t.i64),
             { t.integer() }));
         CHECK(t.messages() == Messages { "lambda lists a clause twice in notChecked" });
+    }
+}
+
+TEST_CASE("Validator.built_in_records_have_known_fields")
+{
+    struct Known
+    {
+        std::string name;
+        std::vector<std::string> fields;
+        Primitive type {};    ///< The type of all fields.
+        std::string expected; ///< The record as the message shows it.
+    };
+
+    auto const known = std::vector<Known> {
+        {
+            .name = "DateTime",
+            .fields = { "year", "month", "day", "hour", "minute", "second", "epoch" },
+            .type = Primitive::I64,
+            .expected =
+                "{ year: i64; month: i64; day: i64; hour: i64; minute: i64; second: i64; epoch: i64 }",
+        },
+        { .name = "FileMode", .fields = { "bits" }, .type = Primitive::I64, .expected = "{ bits: i64 }" },
+        { .name = "Markdown",
+          .fields = { "content" },
+          .type = Primitive::Str,
+          .expected = "{ content: str }" },
+        { .name = "Size", .fields = { "bytes" }, .type = Primitive::I64, .expected = "{ bytes: i64 }" },
+        {
+            .name = "TimeSpan",
+            .fields = { "milliseconds" },
+            .type = Primitive::I64,
+            .expected = "{ milliseconds: i64 }",
+        },
+    };
+    for (auto const& record: known)
+    {
+        INFO(record.name);
+        auto const messagesWith = [&](std::function<void(TestTree&, TypeDecl&)> const& change) {
+            auto t = TestTree {};
+            auto fields = std::vector<Field> {};
+            for (auto const& name: record.fields)
+                fields.push_back({ .name = name, .type = t.primitive(record.type) });
+            auto decl =
+                TypeDecl { .module = "builtin", .name = record.name, .definition = RecordDecl { fields } };
+            change(t, decl);
+            t.tree.useType(std::move(decl));
+            return t.messages();
+        };
+        auto const wrong =
+            Messages { std::format("type '{}' must be the record {}", record.name, record.expected) };
+
+        CHECK(messagesWith([](TestTree&, TypeDecl&) {}).empty());
+        CHECK(messagesWith([](TestTree&, TypeDecl& decl) { decl.definition = OpaqueDecl {}; }) == wrong);
+        CHECK(messagesWith([](TestTree&, TypeDecl& decl) { decl.definition = UnionDecl {}; }) == wrong);
+        CHECK(messagesWith([](TestTree&, TypeDecl& decl) { decl.parameters = 1; }) == wrong);
+        CHECK(messagesWith(
+                  [](TestTree&, TypeDecl& decl) { std::get<RecordDecl>(decl.definition).fields.pop_back(); })
+              == wrong);
+        CHECK(messagesWith([](TestTree& t, TypeDecl& decl) {
+                  std::get<RecordDecl>(decl.definition).fields.back().type = t.boolean;
+              })
+              == wrong);
+        CHECK(messagesWith([](TestTree&, TypeDecl& decl) {
+                  std::get<RecordDecl>(decl.definition).fields.front().name = "other";
+              })
+              == wrong);
+        CHECK(messagesWith([](TestTree&, TypeDecl& decl) { decl.closedBy = BuiltinRef { "close" }; })
+              == wrong);
+        CHECK(messagesWith([](TestTree&, TypeDecl& decl) {
+                  decl.module = "m";
+                  decl.definition = OpaqueDecl {};
+              }).empty());
+    }
+}
+
+TEST_CASE("Validator.the_only_opaque_built_in_type_is_FileHandle")
+{
+    auto t = TestTree {};
+    t.tree.useType({ .module = "builtin", .name = "FileHandle", .definition = OpaqueDecl {} });
+    t.tree.useType({ .module = "m", .name = "Error", .definition = OpaqueDecl {} });
+    CHECK(t.messages().empty());
+    t.tree.useType({ .module = "builtin", .name = "Error", .definition = OpaqueDecl {} });
+    CHECK(t.messages() == Messages { "the built-in type 'Error' cannot be opaque" });
+}
+
+TEST_CASE("Validator.force_and_args_have_known_signatures")
+{
+    auto t = TestTree {};
+    auto const content = t.variable(0);
+    auto const force = t.fun({ t.lazy(content) }, content);
+    auto const args = t.list(t.str);
+    auto const wrongForce = Messages {
+        "'force' must have type (fun (lazy (var 0)) (var 0)), arity 1, generics (()) and no marks"
+    };
+    auto const wrongArgs = Messages { "'args' must have type (list str), arity 0, no generics and no marks" };
+
+    SECTION("as the document says")
+    {
+        t.builtin("force", force, 1, { {} });
+        t.builtin("args", args, 0);
+        CHECK(t.messages().empty());
+    }
+    SECTION("force of numbers only")
+    {
+        t.builtin("force", t.fun({ t.lazy(t.i64) }, t.i64), 1, { {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with another result")
+    {
+        t.builtin("force", t.fun({ t.lazy(content) }, t.i64), 1, { {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force as a value")
+    {
+        t.builtin("force", force, 0, { {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with a restriction")
+    {
+        t.builtin("force", force, 1, { { Constraint::Comparable } });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with a second generic")
+    {
+        t.builtin("force", force, 1, { {}, {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with marks")
+    {
+        t.builtin("force", force, 1, { {} }, { MarkKind::Overflow });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("args with other elements")
+    {
+        t.builtin("args", t.list(t.i64), 0);
+        CHECK(t.messages() == wrongArgs);
+    }
+    SECTION("args with a generic")
+    {
+        t.builtin("args", args, 0, { {} });
+        CHECK(t.messages() == wrongArgs);
+    }
+    SECTION("an import may have the same name")
+    {
+        t.tree.useModule("m");
+        t.tree.useFunction({ .target = ImportRef { .module = "m", .name = "args" },
+                             .type = t.i64,
+                             .generics = {},
+                             .marks = {} });
+        CHECK(t.messages().empty());
     }
 }

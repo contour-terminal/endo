@@ -862,7 +862,7 @@ struct UnionDecl
     std::vector<UnionCase> cases; ///< The cases in the order of declaration.
 };
 
-/// A type without visible parts.
+/// A type without visible parts, such as the built-in `FileHandle`.
 struct OpaqueDecl
 {
 };
