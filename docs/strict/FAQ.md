@@ -72,9 +72,8 @@ println (5 |> double |> inc)
 
 ### Mixing `|` and `|>` in a single pipeline
 
-One of Endo's most powerful features is that you can transition between the two within
-the same expression. A shell pipe produces text, and a forward pipe transforms it with
-functions:
+Both can stand in the same expression. A shell pipe produces text, and a forward pipe
+transforms it with functions:
 
 ```endo-prompt
 # Start with a command, then switch to functional processing.

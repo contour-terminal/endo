@@ -55,8 +55,8 @@ Pipelines pass typed values between functions, so data stays intact from source 
 
 ### Cross-Platform
 
-Runs natively on Linux, macOS, and Windows from the same source — scripts are portable
-without compatibility layers.
+Runs on Linux, macOS, and Windows without a compatibility layer. A script that starts other
+programs needs them on each of these systems.
 
 ### Context-Aware Completions
 
