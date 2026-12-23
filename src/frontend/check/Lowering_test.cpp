@@ -16,6 +16,7 @@
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
+#include <typedtree/TestTree.hpp>
 
 using namespace endo;
 using namespace endo::frontend;
@@ -585,4 +586,48 @@ TEST_CASE("Lowering: write the trees of the corpus", "[.][write-trees]")
         file << text << typedtree::toText(*result.tree);
         CHECK(file.good());
     }
+}
+
+TEST_CASE("Lowering: a wrong tree is an error and not the end of the program")
+{
+    using namespace typedtree;
+    auto t = typedtree::test::TestTree {};
+    auto const sum = [&](ExprId left, ExprId right) {
+        return t.add(ArithExpr { ArithOp::Add }, t.i64, { left, right }, { MarkKind::Overflow });
+    };
+    auto const part = sum(t.integer("1"), t.integer("2"));
+
+    SECTION("an expression with a mark is used twice")
+    {
+        t.tree.setMain({ .statements = { t.block({ t.let(0, sum(part, part)), t.nothing() }) },
+                         .notChecked = {},
+                         .cleanup = {} });
+        auto diagnostics = Diagnostics { "t.endo" };
+        CHECK(!finishTree(std::move(t.tree), diagnostics));
+        REQUIRE(diagnostics.all().size() == 1);
+        auto const& error = diagnostics.all().front();
+        CHECK(error.severity == Severity::Error);
+        CHECK(error.message.starts_with("internal error: the typed tree is wrong: expression "));
+        CHECK(error.cause == DiagnosticCause::Program);
+    }
+    SECTION("a correct one gets its numbers")
+    {
+        auto const whole = sum(part, t.integer("3"));
+        t.tree.setMain(
+            { .statements = { t.block({ t.let(0, whole), t.nothing() }) }, .notChecked = {}, .cleanup = {} });
+        auto diagnostics = Diagnostics { "t.endo" };
+        auto const tree = finishTree(std::move(t.tree), diagnostics);
+        CAPTURE(messages({ diagnostics.all().begin(), diagnostics.all().end() }));
+        CHECK(diagnostics.all().empty());
+        REQUIRE(tree);
+        CHECK(tree->expr(whole).marks == std::vector { MarkId { 0 } });
+    }
+}
+
+TEST_CASE("Lowering: what is not supported yet is no mistake of the program")
+{
+    auto const result = lowered("& git status\n");
+    CHECK(result.tree.has_value() == result.diagnostics.empty());
+    for (auto const& diagnostic: result.diagnostics)
+        CHECK(diagnostic.cause == DiagnosticCause::NotSupported);
 }

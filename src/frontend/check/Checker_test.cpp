@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -11,11 +12,14 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <random>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <frontend/check/Checker.hpp>
@@ -41,9 +45,25 @@ class Workspace
             write(entry.path, entry.content);
     }
 
+    /// @return Another checker that sees copies of the same files.
+    [[nodiscard]] Workspace withNewChecker() const
+    {
+        auto entries = std::vector<FileEntry> {};
+        for (auto const& [path, content]: _contents)
+            entries.push_back({ .path = path, .content = content });
+        return Workspace { entries };
+    }
+
     void write(std::string const& path, std::string const& content)
     {
         REQUIRE(_files.writeFile(path, content).has_value());
+        _contents.insert_or_assign(path, content);
+    }
+
+    void remove(std::string const& path)
+    {
+        REQUIRE(_files.remove(path).has_value());
+        _contents.erase(path);
     }
 
     [[nodiscard]] std::vector<CheckResult> check(std::string const& path)
@@ -59,6 +79,7 @@ class Workspace
     [[nodiscard]] Checker const& checker() const noexcept { return _checker; }
 
   private:
+    std::map<std::string, std::string> _contents; ///< What was written.
     InMemoryFileSystem _files;
     FileModuleSource _source { _files, { "/lib" } };
     Checker _checker { Catalogue::builtIn(), _source };
@@ -443,8 +464,10 @@ TEST_CASE("Checker: a file that needs what is not supported yet has no tree and 
           == NotChecked { .range = command.notChecked.front().range, .what = "command" });
     // The entries that say why come from the table, so this works until its last row is gone.
     auto const isReason = [](NotChecked const& entry) {
-        return entry.what.starts_with(NotLoweredPrefix);
+        return entry.kind == NotCheckedKind::NotSupported;
     };
+    for (auto const& entry: command.notChecked)
+        CHECK((entry.kind == NotCheckedKind::NotSupported) == entry.what.starts_with(NotLoweredPrefix));
     CHECK(command.tree.has_value() == std::ranges::none_of(command.notChecked, isReason));
 }
 
@@ -555,6 +578,163 @@ TEST_CASE("Checker: only the latest text of a file is kept")
     CHECK(workspace.checker().keptModules() == 4);
 }
 
+TEST_CASE("Checker: an error that comes back is reported again")
+{
+    auto const good = std::string { "let f (n: i64): i64 = n\n" };
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Top\nprintln (Top.h 1)\n" },
+        { .path = "/Top.endo", .content = "import A\nlet h (n: i64): i64 = A.g n\n" },
+        { .path = "/A.endo", .content = "import B\nlet g (n: i64): i64 = B.f n\n" },
+        { .path = "/B.endo", .content = good },
+    } };
+    // B has no error itself, but A has one because of it.
+    auto const errorsAfter = [&](std::string const& text) {
+        workspace.write("/B.endo", text);
+        auto messages = std::string {};
+        for (auto const& result: workspace.check("/a.endo"))
+            for (auto const& diagnostic: result.diagnostics)
+                messages += std::format("{} {}\n", result.file, diagnostic.message);
+        return messages;
+    };
+    auto const takesText = std::string { "let f (n: str): i64 = 1\n" };
+    CHECK(errorsAfter(good).empty());
+    CHECK(errorsAfter(takesText) == "/A.endo expected str, got i64\n");
+    CHECK(errorsAfter(takesText).empty());
+    CHECK(errorsAfter(good).empty());
+    CHECK(errorsAfter(takesText) == "/A.endo expected str, got i64\n");
+    // Another error at the same place.
+    CHECK(errorsAfter("let f (n: bool): i64 = 1\n") == "/A.endo expected bool, got i64\n");
+}
+
+TEST_CASE("Checker: files that come and go")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import A\nprintln A.n\n" },
+        { .path = "/A.endo", .content = "import New\nlet n = New.n\n" },
+    } };
+    auto const summary = [&] {
+        auto results = workspace.check("/a.endo");
+        for (auto& result: results) // without the note on where it was looked for
+            std::erase_if(result.diagnostics,
+                          [](Diagnostic const& each) { return each.severity == Severity::Note; });
+        return summaryOf(results);
+    };
+    CHECK(summary() == "/a.endo\n/A.endo\n  1: there is no module 'New'\n");
+    CHECK(summary() == "/a.endo again\n");
+    for (auto const round: std::views::iota(0, 2))
+    {
+        CAPTURE(round);
+        workspace.write("/New.endo", "let n = 1\n");
+        CHECK(workspace.examine("/a.endo").faultyModules.empty());
+        CHECK(workspace.check("/a.endo").front().tree);
+        CHECK(workspace.checker().keptModules() == 2);
+        workspace.remove("/New.endo");
+        CHECK(summary() == "/a.endo again\n/A.endo again\n  1: there is no module 'New'\n");
+    }
+}
+
+TEST_CASE("Checker: nothing stays of a module that was no UTF-8")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import A\nprintln A.n\n" },
+        { .path = "/A.endo", .content = "import B\nlet n = B.n\n" },
+        { .path = "/B.endo", .content = "let n = \xFF\n" },
+    } };
+    CHECK(workspace.examine("/a.endo").faultyModules == std::vector<std::string> { "/B.endo" });
+    CHECK(workspace.checker().keptModules() == 2);
+    workspace.write("/B.endo", "let n = 1\n");
+    CHECK(workspace.examine("/a.endo").faultyModules.empty());
+    CHECK(workspace.checker().keptModules() == 2);
+}
+
+TEST_CASE("Checker: after any changes the results are those of a new Checker")
+{
+    auto const texts = std::vector<std::pair<std::string, std::vector<std::string>>> {
+        { "/a.endo",
+          { "import A\nimport B\nlet x = A.g 1\nprintln x\n",
+            "import C\nlet x = C.v\nprintln x\n",
+            "import A\nimport Gone\nlet x: str = A.g 1\n",
+            "import B\nlet x = B.make 1\nlet y: B.T = x\n" } },
+        { "/b.endo", { "import B\nimport C\nlet x = B.f 1\nprintln x\n", "import A\nlet x = A.g 2\n" } },
+        { "/A.endo",
+          { "import B\nlet g (n: i64): i64 = B.f n\n",
+            "import C\nlet g (n: i64): i64 = C.v + n\n",
+            "let g (n: i64): i64 = n / 2\n",
+            "import B\nlet g (n: i64): B.T = B.make n\n",
+            "let g = )\n" } },
+        { "/B.endo",
+          { "type T = { a: i64 }\nlet f (n: i64): i64 = n\nlet make (n: i64): T = { a = n }\n",
+            "type T = { a: str }\nlet f (n: str): i64 = 1\nlet make (n: i64): T = { a = \"x\" }\n",
+            "import C\ntype T = { a: i64 }\nlet f (n: i64): i64 = C.v\nlet make (n: i64): T = { a = C.v }\n",
+            "import A\nlet f (n: i64): i64 = A.g n\n",
+            "let f = \xFF\n",
+            "import B\nlet f (n: i64): i64 = n\n" } },
+        { "/C.endo",
+          { "let v = 1\n",
+            "let v = \"s\"\n",
+            "import B\nlet v = B.f 1\n",
+            "let v: i64 = true\n",
+            "import A\nlet v = 3\n" } },
+    };
+    auto const describe = [](std::span<Diagnostic const> diagnostics) {
+        auto text = std::string {};
+        for (auto const& each: diagnostics)
+            text += std::format("{}:{}:{} {}\n", each.file, each.range.line, each.range.column, each.message);
+        return text;
+    };
+    auto const describeExamined = [&](ExaminedFile const& file) {
+        auto text = describe(file.diagnostics);
+        for (auto const& name: file.faultyModules)
+            text += std::format("faulty {}\n", name);
+        for (auto const& module: file.modules.modules)
+            text += std::format("{}\n{}", module.name, describe(module.diagnostics.all()));
+        auto const types = file.typed.exports | std::views::transform([](auto const& each) {
+                               return std::pair { each.first, toString(each.second) };
+                           })
+                           | std::ranges::to<std::map>();
+        for (auto const& [name, type]: types)
+            text += std::format("{}: {}\n", name, type);
+        return text;
+    };
+    auto const describeChecked = [&](CheckResult const& result) {
+        auto text = describe(result.diagnostics);
+        for (auto const& name: result.faultyModules)
+            text += std::format("faulty {}\n", name);
+        return text + (result.tree ? typedtree::toText(*result.tree) : "no tree");
+    };
+
+    auto const seed = GENERATE(range(uint32_t { 0 }, uint32_t { 6 }));
+    CAPTURE(seed);
+    auto entries = std::vector<FileEntry> {};
+    for (auto const& [path, versions]: texts)
+        entries.push_back({ .path = path, .content = versions.front() });
+    auto workspace = Workspace { entries };
+    auto random = std::minstd_rand { seed + 1 };
+    // Who shows errors as they come knows those of every module with errors.
+    auto lastErrors = std::map<std::string, std::string> {};
+    for (auto const step: std::views::iota(0, 30))
+    {
+        CAPTURE(step);
+        auto const& [path, versions] = texts.at(random() % texts.size());
+        workspace.write(path, versions.at(random() % versions.size()));
+        auto const* const asked = random() % 2 == 0 ? "/a.endo" : "/b.endo";
+        CAPTURE(path, asked);
+        auto fresh = workspace.withNewChecker();
+        if (random() % 2 == 0)
+        {
+            CHECK(describeExamined(workspace.examine(asked)) == describeExamined(fresh.examine(asked)));
+            continue;
+        }
+        auto const results = workspace.check(asked);
+        CHECK(describeChecked(results.front()) == describeChecked(fresh.check(asked).front()));
+        for (auto const& result: results)
+            if (!result.diagnostics.empty())
+                lastErrors.insert_or_assign(result.file, describe(result.diagnostics));
+        for (auto const& name: results.front().faultyModules)
+            CHECK(lastErrors.contains(name));
+    }
+}
+
 TEST_CASE("Checker: every program of the corpus")
 {
     auto const programs = syntax::testing::corpus(ENDO_STRICT_TESTS_DIR);
@@ -611,7 +791,7 @@ TEST_CASE("Checker: every program of the corpus")
                 }));
         }
         auto const isReason = [](NotChecked const& entry) {
-            return entry.what.starts_with(NotLoweredPrefix);
+            return entry.kind == NotCheckedKind::NotSupported;
         };
         CHECK(result.tree.has_value()
               == (result.isCorrect() && std::ranges::none_of(result.notChecked, isReason)));

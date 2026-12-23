@@ -141,6 +141,7 @@ namespace
             std::vector<syntax::Identifier> lines; ///< Its imports.
             std::size_t next {};                   ///< The first of them that has not been followed.
             ModuleImports imports;                 ///< Those that succeeded.
+            std::vector<std::string> notLoaded;    ///< See ImportedModule::notLoaded.
         };
 
         void enter(Identity identity, std::vector<syntax::Identifier> lines, std::optional<Parsed> module)
@@ -150,7 +151,8 @@ namespace
                                 .module = std::move(module),
                                 .lines = std::move(lines),
                                 .next = 0,
-                                .imports = {} });
+                                .imports = {},
+                                .notLoaded = {} });
         }
 
         /// @return The name, or if another module has it, one like it that no import can have.
@@ -183,6 +185,7 @@ namespace
             if (!loaded)
             {
                 report(line.range, loaded.error());
+                _visits.back().notLoaded.push_back(line.name);
                 return;
             }
             if (auto const known = _entered.find(loaded->path); known != _entered.end())
@@ -242,7 +245,8 @@ namespace
                                        .source = std::move(visit.module->source),
                                        .file = std::move(visit.module->file),
                                        .diagnostics = std::move(visit.module->diagnostics),
-                                       .imports = std::move(visit.imports) });
+                                       .imports = std::move(visit.imports),
+                                       .notLoaded = std::move(visit.notLoaded) });
         }
 
         /// @return Where the errors of the current file go.

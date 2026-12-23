@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
-#include <cassert>
 #include <iterator>
 #include <ranges>
 #include <string_view>
@@ -11,11 +10,9 @@
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Lowering.hpp>
-#include <frontend/check/NotLowered.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/syntax/Parser.hpp>
-#include <typedtree/Validator.hpp>
 
 namespace endo::frontend
 {
@@ -65,8 +62,12 @@ namespace
     [[nodiscard]] bool areEqual(std::vector<Diagnostic> const& left, std::vector<Diagnostic> const& right)
     {
         auto const parts = [](Diagnostic const& diagnostic) {
-            return std::tie(
-                diagnostic.severity, diagnostic.message, diagnostic.file, diagnostic.range, diagnostic.hint);
+            return std::tie(diagnostic.severity,
+                            diagnostic.message,
+                            diagnostic.file,
+                            diagnostic.range,
+                            diagnostic.hint,
+                            diagnostic.cause);
         };
         return std::ranges::equal(left, right, {}, parts, parts);
     }
@@ -102,43 +103,50 @@ Checker::~Checker()
     release(std::move(_interfaces));
 }
 
-void Checker::release(std::vector<std::shared_ptr<ModuleInterface const>> interfaces)
+void Checker::release(std::vector<Interface> interfaces)
 {
     while (!interfaces.empty())
         interfaces.pop_back();
 }
 
-void Checker::forgetOldTexts(std::filesystem::path const& path, std::string_view source)
+void Checker::forgetOutdated(ImportedModule const& latest)
 {
-    auto const versions = _known.find(path);
+    auto const versions = _known.find(latest.path);
     if (versions == _known.end())
         return;
-    auto const isOld = [&](KnownModule const& module) {
-        return module.source != source;
-    };
-    auto old = std::set<ModuleInterface const*> {};
-    for (auto const& module: versions->second | std::views::filter(isOld))
-        old.insert(module.interface.get());
-    std::erase_if(versions->second, isOld);
-    old.erase(nullptr);
-    if (old.empty())
+    auto outdated = std::set<ModuleInterface const*> {};
+    for (auto const& version: versions->second)
+    {
+        if (version.source == latest.source && version.notLoaded == latest.notLoaded)
+            continue;
+        outdated.insert(version.interface.get());
+        // For another text there is a new report anyway, or there is one already.
+        if (auto const report = _reports.find(latest.path);
+            report != _reports.end() && version.source == latest.source)
+            report->second.places.clear();
+    }
+    if (outdated.empty())
         return;
 
     // Each interface is behind those that it refers to, so one pass finds all that depend on the old ones.
-    auto kept = std::vector<std::shared_ptr<ModuleInterface const>> {};
-    auto released = std::vector<std::shared_ptr<ModuleInterface const>> {};
-    for (auto& interface: _interfaces)
+    auto kept = std::vector<Interface> {};
+    auto released = std::vector<Interface> {};
+    for (auto& known: _interfaces)
     {
-        auto const usesOld = std::ranges::any_of(
-            interface->imports, [&](auto const& imported) { return old.contains(imported.get()); });
-        if (usesOld)
-            old.insert(interface.get());
-        (old.contains(interface.get()) ? released : kept).push_back(std::move(interface));
+        auto const* const interface = known.interface.get();
+        if (std::ranges::any_of(known.needs, [&](auto const* needed) { return outdated.contains(needed); }))
+            outdated.insert(interface);
+        (outdated.contains(interface) ? released : kept).push_back(std::move(known));
     }
     _interfaces = std::move(kept);
-    for (auto& [other, modules]: _known)
-        std::erase_if(modules,
-                      [&](KnownModule const& module) { return old.contains(module.interface.get()); });
+    for (auto& [path, modules]: _known)
+    {
+        auto const count = std::erase_if(
+            modules, [&](KnownModule const& module) { return outdated.contains(module.interface.get()); });
+        if (auto const report = _reports.find(path);
+            count != 0 && path != latest.path && report != _reports.end())
+            report->second.places.clear();
+    }
     release(std::move(released));
 }
 
@@ -182,6 +190,7 @@ ExaminedFile Checker::examineWith(std::string source,
                                   std::filesystem::path const& path,
                                   ModuleVisitor const& visit)
 {
+    _modules.forgetFiles();
     auto const name = pathForMessage(path);
     auto diagnostics = Diagnostics { name };
     auto file = syntax::parse(source, name, diagnostics);
@@ -209,7 +218,8 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
     for (auto const& [name, index]: names)
     {
         auto const& module = modules.at(index);
-        if (module.interface)
+        imports.needs.push_back(module.interface.get());
+        if (module.readable == Readable::Yes)
             imports.exports.emplace(name, module.interface);
         imports.faulty.insert(module.faulty.begin(), module.faulty.end());
     }
@@ -247,15 +257,16 @@ void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports
     result.tree = lower(file, _catalogue, imported, diagnostics);
     for (auto const& diagnostic: diagnostics.all())
     {
-        if (diagnostic.message.starts_with(NotLoweredPrefix))
-            result.notChecked.push_back({ .range = diagnostic.range, .what = diagnostic.message });
+        if (diagnostic.cause == DiagnosticCause::NotSupported)
+            result.notChecked.push_back({ .range = diagnostic.range,
+                                          .what = diagnostic.message,
+                                          .kind = NotCheckedKind::NotSupported });
         else
             result.diagnostics.push_back(diagnostic);
     }
     std::ranges::stable_sort(result.notChecked, {}, &NotChecked::range);
     if (haveErrors(result.diagnostics))
         result.tree.reset();
-    assert(!result.tree || typedtree::validate(*result.tree).empty());
 }
 
 Checker::ProgramModule Checker::checkModule(ImportedModule& module,
@@ -267,15 +278,17 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         auto faulty = std::move(imports.faulty);
         if (known.isFaulty)
             faulty.insert(module.file.name);
-        return ProgramModule { .interface = known.interface, .faulty = std::move(faulty) };
+        return ProgramModule { .interface = known.interface,
+                               .readable = known.readable,
+                               .faulty = std::move(faulty) };
     };
 
-    forgetOldTexts(module.path, module.source);
+    forgetOutdated(module);
     auto loading = listOf(module.diagnostics);
     auto& variants = _known[module.path];
     auto known = std::ranges::find_if(variants, [&](KnownModule const& variant) {
         return variant.name == module.name && variant.source == module.source
-               && variant.imports == imports.exports && areEqual(variant.loading, loading);
+               && variant.needs == imports.needs && areEqual(variant.loading, loading);
     });
     if (known != variants.end() && (known->isReported || !visit))
     {
@@ -291,18 +304,18 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
     ++_checkedModules;
     if (known == variants.end())
     {
-        auto interface = std::shared_ptr<ModuleInterface const> {};
-        if (!findWrongByte(module.source))
-        {
-            interface =
-                std::make_shared<ModuleInterface const>(interfaceOf(typed, module.name, imports.exports));
-            _interfaces.push_back(interface);
-        }
+        auto const readable = findWrongByte(module.source) ? Readable::No : Readable::Yes;
+        auto interface = std::make_shared<ModuleInterface const>(
+            readable == Readable::Yes ? interfaceOf(typed, module.name, imports.exports)
+                                      : ModuleInterface {});
+        _interfaces.push_back({ .interface = interface, .needs = imports.needs });
         variants.push_back({ .name = module.name,
                              .source = module.source,
+                             .notLoaded = module.notLoaded,
                              .loading = std::move(loading),
-                             .imports = imports.exports,
+                             .needs = imports.needs,
                              .interface = std::move(interface),
+                             .readable = readable,
                              .diagnostics = module.diagnostics,
                              .isFaulty = module.diagnostics.hasErrors(),
                              .isReported = false });

@@ -84,9 +84,9 @@ class Checker
 {
   public:
     /// @param catalogue The built-in functions and types; must outlive this object.
-    /// @param modules Finds the modules; must outlive this object. It is asked in every call; what it
-    /// remembers
-    ///                of the file system counts for all of them.
+    /// @param modules Finds the modules; must outlive this object. It is asked anew in every call, so files
+    /// can
+    ///                change in between.
     Checker(Catalogue const& catalogue, ModuleSource& modules);
     ~Checker();
     Checker(Checker const&) = delete;
@@ -118,16 +118,31 @@ class Checker
     [[nodiscard]] std::size_t keptModules() const noexcept { return _interfaces.size(); }
 
   private:
+    /// Whether a text is UTF-8.
+    enum class Readable : uint8_t
+    {
+        No,
+        Yes,
+    };
+
+    /// The interface of a known module, and those of the modules that it imports.
+    struct Interface
+    {
+        std::shared_ptr<ModuleInterface const> interface;
+        std::vector<ModuleInterface const*> needs;
+    };
+
     /// A module as one program sees it, and what came out.
     struct KnownModule
     {
-        std::string name;   ///< Its name in the program.
-        std::string source; ///< Its text.
+        std::string name;                   ///< Its name in the program.
+        std::string source;                 ///< Its text.
+        std::vector<std::string> notLoaded; ///< See ImportedModule::notLoaded.
         std::vector<Diagnostic>
             loading; ///< What was reported while it was loaded, such as a circular import.
-        /// The modules that it imports. Those that are the same for two programs are the same objects.
-        ModuleExports imports;
-        std::shared_ptr<ModuleInterface const> interface; ///< What other files can know about it.
+        std::vector<ModuleInterface const*> needs;        ///< See Imports::needs.
+        std::shared_ptr<ModuleInterface const> interface; ///< See ProgramModule::interface.
+        Readable readable {};                             ///< Whether its text can be read.
         /// Everything that was found before the lowering.
         Diagnostics diagnostics;
         bool isFaulty {};   ///< Whether it has errors itself.
@@ -137,8 +152,9 @@ class Checker
     /// A module of the program at hand.
     struct ProgramModule
     {
-        /// What other files can know about it; null if its text is no UTF-8.
+        /// What other files can know about it; never null. It also tells two versions of a module apart.
         std::shared_ptr<ModuleInterface const> interface;
+        Readable readable {}; ///< Whether its text can be read. Otherwise the interface is empty.
         std::set<std::string>
             faulty; ///< The names of the files with errors among it and those that it needs.
     };
@@ -146,7 +162,10 @@ class Checker
     /// What a file imports.
     struct Imports
     {
-        ModuleExports exports;        ///< What it can know about the modules.
+        ModuleExports exports; ///< What it can know about the modules, without those that cannot be read.
+        /// The interfaces of all modules, ordered by their names in the file. Those that are the same for two
+        /// programs are the same objects.
+        std::vector<ModuleInterface const*> needs;
         std::set<std::string> faulty; ///< The names of the files with errors among them and what they need.
     };
 
@@ -198,15 +217,16 @@ class Checker
                                             std::vector<ProgramModule> const& modules,
                                             ModuleVisitor const& visit);
 
-    /// Forgets a module with another text than the latest one, and all that was checked with it.
-    /// @param path The canonical path of the module.
-    /// @param source The latest text.
-    void forgetOldTexts(std::filesystem::path const& path, std::string_view source);
+    /// Forgets a module that had another text, or that could load other imports, and all that was checked
+    /// with it. The places that were reported for these are forgotten too: an error there would be another
+    /// one.
+    /// @param latest The module as it is now.
+    void forgetOutdated(ImportedModule const& latest);
 
     /// Takes interfaces apart, the last one first. An interface owns those that it refers to, and a chain of
     /// imports can be longer than the calls of destructors that fit on the stack.
     /// @param interfaces Each one is behind those that it refers to.
-    static void release(std::vector<std::shared_ptr<ModuleInterface const>> interfaces);
+    static void release(std::vector<Interface> interfaces);
 
     /// Remembers that a result is reported, and sets CheckResult::reported.
     /// @param path The canonical path of the file; empty for the prompt, which is always new.
@@ -218,7 +238,7 @@ class Checker
     std::map<std::filesystem::path, std::vector<KnownModule>> _known; ///< By the canonical path.
     std::map<std::filesystem::path, Report> _reports;                 ///< By the canonical path.
     /// The interfaces of all known modules, each behind those that it refers to. The destructor needs this.
-    std::vector<std::shared_ptr<ModuleInterface const>> _interfaces;
+    std::vector<Interface> _interfaces;
     std::size_t _checkedModules = 0;
 };
 

@@ -198,9 +198,14 @@ class ModuleSource
     /// @param path The path of a file.
     /// @return The one path by which that file is told apart from others.
     [[nodiscard]] virtual std::filesystem::path canonical(std::filesystem::path const& path) const = 0;
+
+    /// Forgets what it remembers of the files, so that load() finds what has changed. One that remembers
+    /// nothing has nothing to do here.
+    virtual void forgetFiles() {}
 };
 
-/// Finds modules in a file system. It remembers what is in a folder, so make one for each check of a program.
+/// Finds modules in a file system. It remembers what is in a folder until forgetFiles() is called; Checker
+/// does that for each program.
 class FileModuleSource final: public ModuleSource
 {
   public:
@@ -211,6 +216,8 @@ class FileModuleSource final: public ModuleSource
     [[nodiscard]] std::expected<LoadedModule, ImportError> load(
         std::string_view moduleName, std::filesystem::path const& importer) override;
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
+
+    void forgetFiles() override { _listings.clear(); }
 
   private:
     /// A folder to look in.
