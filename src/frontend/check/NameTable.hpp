@@ -53,6 +53,9 @@ enum class TypeUse : uint8_t
     Callable, ///< It converts to that type: a number type, or a named type over a base.
 };
 
+/// @return Whether two meanings are the same definition, however each was reached.
+[[nodiscard]] bool isSameDefinition(NameEntry const& left, NameEntry const& right);
+
 /// Which names a search takes into account.
 enum class Audience : uint8_t
 {
@@ -72,9 +75,16 @@ class NameTable
 {
   public:
     /// @param path The module as it can be written everywhere; empty for a file itself.
-    explicit NameTable(std::string path = {}): _path { std::move(path) } {}
+    explicit NameTable(std::string path = {}): _path { path }, _origin { std::move(path) } {}
 
-    /// Adds a meaning of a name, unless it has one with the same target, or two of the same kind.
+    /// @param path The same.
+    /// @param origin See origin().
+    NameTable(std::string path, std::string origin): _path { std::move(path) }, _origin { std::move(origin) }
+    {
+    }
+
+    /// Adds a meaning of a name, unless it has the same one already. Of functions, values and cases, two are
+    /// kept.
     /// @param name The name.
     /// @param entry The meaning. If its path is empty, it is the name in this module.
     void add(std::string_view name, NameEntry entry);
@@ -108,6 +118,9 @@ class NameTable
     /// @return The module as it can be written everywhere; empty for a file itself.
     [[nodiscard]] std::string const& path() const noexcept { return _path; }
 
+    /// @return Where the module is defined. It is the same for one file that is imported under two names.
+    [[nodiscard]] std::string const& origin() const noexcept { return _origin; }
+
     /// @return All names, each with its meanings.
     [[nodiscard]] auto const& all() const noexcept { return _entries; }
 
@@ -126,6 +139,7 @@ class NameTable
     [[nodiscard]] std::string pathOf(std::string_view name) const;
 
     std::string _path;
+    std::string _origin;
     std::map<std::string, std::vector<NameEntry>, std::less<>> _entries;
     NameCounts _later;
     bool _isUnknown = false;

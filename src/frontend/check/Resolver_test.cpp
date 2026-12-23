@@ -492,11 +492,114 @@ TEST_CASE("Resolver: names with several parts", "[frontend][resolver]")
     CHECK_THAT(errorsIn(errors.source, modules), Equals(std::string { errors.expected }));
 }
 
+TEST_CASE("Resolver: the order in which a name with several parts is looked for", "[frontend][resolver]")
+{
+    // One test for each row of the table at NameLookup::find().
+    constexpr auto Size = std::string_view { "module Size =\n    let a = 1\n    let private p = 1\n"
+                                             "type Path =\n    | Here\n    | There\n" };
+    auto const modules = std::vector {
+        TestModule { .name = "A", .source = Size },
+        TestModule { .name = "B",
+                     .source = "module Size =\n    let a = 1\n    let b = 1\n"
+                               "type Path =\n    | Here\n    | Away\n" },
+        TestModule { .name = "C", .source = "module Size =\n    let c = 1\n" },
+        TestModule { .name = "Broken", .source = "module In =\n    let rec g = )\n    and gone = 1" },
+        TestModule { .name = "D", .source = "module In =\n    let gone = 1" },
+        TestModule { .name = "Geo",
+                     .source = "module Shape =\n    let x = 1\n"
+                               "type Shape =\n    | Dot\n    | Line\n" },
+    };
+    auto const found = GENERATE(values<Sample>({
+        // 1: a local or value, with fields.
+        { "let f s = s.a", "1:5 top 0, 1:7 local 0, 1:11 local 0" },
+        // 2: own module, before 3: own type.
+        { "module T =\n    let a = 1\ntype T =\n    | One\nlet x = T.a\nlet y = T.One",
+          "2:9 top 0, 5:5 top 1, 5:9 top 0, 6:5 top 2, 6:9 case :T.One" },
+        // 2 before 4: own before opened, and what one's own lacks comes from there.
+        { "import A\nopen A\nmodule Size =\n    let own = 1\n    let a = 2\nlet x = Size.a",
+          "4:9 top 0, 5:9 top 1, 6:5 top 2, 6:9 top 1" },
+        { "import A\nopen A\nmodule Size =\n    let own = 1\nlet x = Size.a",
+          "4:9 top 0, 5:5 top 1, 5:9 import A:Size.a" },
+        // 3 before 4.
+        { "import A\nopen A\ntype Size =\n    | X\nlet x = Size.X", "5:5 top 0, 5:9 case :Size.X" },
+        // 4: only those that have the member count.
+        { "import A\nimport B\nimport C\nopen A\nopen B\nopen C\nlet x = Size.b\nlet y = Size.c",
+          "7:5 top 0, 7:9 import B:Size.b, 8:5 top 1, 8:9 import C:Size.c" },
+        // 5: the same with types.
+        { "import A\nimport B\nopen A\nopen B\nlet x = Path.Away", "5:5 top 0, 5:9 case B:Path.Away" },
+        // 6: the modules around an inline module.
+        { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let b = 1\n    let x = "
+          "Size.a",
+          "2:9 top 0, 5:13 top 1, 6:9 top 2, 6:13 top 0" },
+        { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let a = 2\n    let x = "
+          "Size.a",
+          "2:9 top 0, 5:13 top 1, 6:9 top 2, 6:13 top 1" },
+        // 7: the built-in modules.
+        { "import A\nimport B\nopen A\nopen B\nlet x = Path.basename\nlet y = Size.fromBytes",
+          "5:5 top 0, 5:9 builtin Path.basename, 6:5 top 1, 6:9 builtin Size.fromBytes" },
+        { "module Option =\n    let map f x = Option.map f x",
+          "2:9 top 0, 2:13 local 0, 2:15 local 1, 2:19 builtin Option.map, 2:30 local 0, 2:32 local 1" },
+        { "let a = Option.map\nmodule Option =\n    let map = 1\nlet b = Option.map",
+          "1:5 top 0, 1:9 builtin Option.map, 3:9 top 1, 4:5 top 2, 4:9 top 1" },
+        { "module Option =\n    let private map = 1\nlet b = Option.map",
+          "2:17 top 0, 3:5 top 1, 3:9 builtin Option.map" },
+        // Within a module: a type next to a module.
+        { "import Geo\nlet x = Geo.Shape.Line", "2:5 top 0, 2:9 case Geo:Shape.Line" },
+    }));
+    CAPTURE(found.source);
+    CHECK_THAT(targetsIn(found.source, modules), Equals(std::string { found.expected }));
+
+    auto const failed = GENERATE(values<Sample>({
+        { "import A\nimport B\nopen A\nopen B\nlet x = Size.a",
+          "5:9 'Size' is in more than one opened module -> write A.Size or B.Size\n" },
+        { "import A\nimport B\nopen A\nopen B\nlet x = Path.Here",
+          "5:9 'Path' is in more than one opened module -> write A.Path or B.Path\n" },
+        { "import Broken\nimport D\nopen Broken\nopen D\nlet x = In.gone", "" },
+        // If no candidate fits, the message is about the first one that has something to say.
+        { "module Option =\n    let private own = 1\nlet x = Option.own",
+          "3:9 'own' is private in the module 'Option'\n" },
+        { "let x = Option.own\nmodule Option =\n    let own = 1",
+          "1:9 'Option.own' is defined further down -> move its definition above this line\n" },
+        { "module Option =\n    let one = 1\nlet x = Option.zzz", "3:9 the module 'Option' has no 'zzz'\n" },
+    }));
+    CAPTURE(failed.source);
+    CHECK_THAT(errorsIn(failed.source, modules), Equals(std::string { failed.expected }));
+}
+
+TEST_CASE("Resolver: a file that is imported under two names", "[frontend][resolver]")
+{
+    auto const shared = std::make_shared<ModuleInterface const>(interfaceOf(
+        resolved("let trim x = x\ntype T =\n    | One\nmodule Inner =\n    module Deep =\n        let d = 1",
+                 {},
+                 typedtree::FileKind::Module)
+            .file,
+        "Tools.Text"));
+    auto const imported = ModuleExports { { "Text", shared }, { "Tools.Text", shared } };
+    auto const errorsWith = [&](std::string_view opens) {
+        auto diagnostics = Diagnostics { "t.endo" };
+        auto file =
+            syntax::parse(std::format("import Text\nimport Tools.Text\n{}let a = trim One\nlet b (x: T) = "
+                                      "T.One\nlet c = Inner.Deep.d\nopen Inner\nlet e = Deep.d\n",
+                                      opens),
+                          "t.endo",
+                          diagnostics);
+        std::ignore = resolve(
+            std::move(file), typedtree::FileKind::Script, Catalogue::builtIn(), imported, diagnostics);
+        return testing::messages({ diagnostics.all().begin(), diagnostics.all().end() });
+    };
+    CHECK(errorsWith("open Text\nopen Tools.Text\n").empty());
+    CHECK(errorsWith("open Text\nopen Tools.Text with (trim, T)\n").empty());
+    CHECK(errorsWith("open Text\nopen Text.Inner\nopen Tools.Text.Inner\n").empty());
+}
+
 TEST_CASE("Resolver: many modules are open", "[frontend][resolver]")
 {
     auto const source =
         repeated("module M{0} =\n    let v{0} = 1\n    let private p{0} = 1\nopen M{0}\n", 12);
     CHECK(errorsIn(source + "println (v0 + v11)").empty());
+    // Each opened one has a module `In`, and only the last has the member.
+    auto const inner = repeated("module M{0} =\n    module In =\n        let w{0} = 1\nopen M{0}\n", 14);
+    CHECK(errorsIn(inner + "println (In.w0 + In.w13)").empty());
     CHECK_THAT(errorsIn(source + "println p11"), ContainsSubstring("'p11' is private in the module 'M11'"));
     CHECK_THAT(errorsIn(source + "module Last =\n    let v0 = 2\nopen Last\nprintln v0"),
                ContainsSubstring("'v0' is in more than one opened module"));
@@ -603,6 +706,7 @@ TEST_CASE("Resolver: a property inside its own definition", "[frontend][resolver
         { "let C with\n    get () = C",
           "2:14 'C' is used in its own definition -> a 'set' can read it if the 'get' stands in front of "
           "it\n" },
+        { "let C with\n    set (v) = ()\n    and get () = C", "3:18 'C' is used in its own definition\n" },
         { "let C with\n    get () = 1\n    and set (v) = C <- v",
           "3:19 'C' is assigned in its own definition\n" },
     }));
@@ -679,9 +783,11 @@ TEST_CASE("Resolver: every program of the corpus", "[frontend][resolver][corpus]
 
 TEST_CASE("Resolver: a large module is opened in many places in time", "[frontend][resolver]")
 {
-    auto const timeFor = [](std::size_t count) {
-        auto const source = "module Big =\n" + repeated("    let n{0} = 1\n", count)
-                            + repeated("module M{0} =\n    open Big\n    let a = n{0}\n", count);
+    auto const* const place =
+        GENERATE("module M{0} =\n    open Big\n    let a = n{0}\n", "let f{0} x =\n    open Big\n    n{0}\n");
+    CAPTURE(place);
+    auto const timeFor = [&](std::size_t count) {
+        auto const source = "module Big =\n" + repeated("    let n{0} = 1\n", count) + repeated(place, count);
         auto const start = std::chrono::steady_clock::now();
         std::ignore = resolved(source);
         return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();

@@ -65,8 +65,33 @@ class NameLookup
     /// States that a module was opened whose names are not known.
     void openUnknown() { _frames.back().hasUnknownNames = true; }
 
-    /// Looks for a name. The innermost module comes first, in each one its own names before those that it
-    /// opens, and the built-in names last.
+    /// Looks for a name.
+    ///
+    /// A name with one part is looked for in this order; the first place that has it counts:
+    ///
+    /// | | Place |
+    /// |---|---|
+    /// | 1 | what the innermost module defines |
+    /// | 2 | what it opens; an error if two definitions there fit |
+    /// | 3 | 1 and 2 for each module around it, up to the file |
+    /// | 4 | the built-in names |
+    ///
+    /// For a name with several parts, the candidates for the first part are, in this order:
+    ///
+    /// | | Candidate |
+    /// |---|---|
+    /// | 1 | a function or value; the other parts are fields |
+    /// | 2 | a module that the innermost module defines, or that the file imports |
+    /// | 3 | a union that it defines |
+    /// | 4 | the modules in what it opens; an error if two of them have the member |
+    /// | 5 | the unions in what it opens; the same |
+    /// | 6 | 2 to 5 for each module around it, up to the file |
+    /// | 7 | the built-in modules and unions |
+    ///
+    /// The first candidate that has the member counts. One that lacks it, has it as a private name or defines
+    /// it further down is passed over; if none has it, the result is about the first that has it in this way,
+    /// or else about the first. The search ends at a module that could not be loaded. Within a module, a part
+    /// is looked for as a module first, then as a union.
     /// @param parts The name, split at its dots.
     /// @param kinds What the last part can stand for; the first of them that there is counts. If a value is
     ///              allowed, more parts can follow it: they are fields.
@@ -96,7 +121,13 @@ class NameLookup
                                                           std::string_view name,
                                                           std::span<NameKind const> kinds,
                                                           Audience audience);
-    [[nodiscard]] bool isOwnName(std::string_view name) const;
+    [[nodiscard]] static std::vector<NameEntry const*> openedHeads(Frame const& frame,
+                                                                   std::string_view name,
+                                                                   NameKind kind);
+    [[nodiscard]] std::optional<Lookup> findBelowOne(std::span<NameEntry const* const> heads,
+                                                     std::span<std::string_view const> parts,
+                                                     std::span<NameKind const> kinds,
+                                                     std::optional<Lookup>& failure) const;
     [[nodiscard]] Lookup findFirst(std::string_view name, std::span<NameKind const> kinds) const;
     [[nodiscard]] Lookup findBelow(NameEntry const& head,
                                    std::span<std::string_view const> parts,

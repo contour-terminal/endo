@@ -557,7 +557,9 @@ namespace
                 {
                     _errors.add(node.range,
                                 parts.front(),
-                                std::format("'{}' is assigned in its own definition", parts.front()));
+                                std::format("'{}' is {} in its own definition",
+                                            parts.front(),
+                                            isAssigned ? "assigned" : "used"));
                 }
                 else
                 {
@@ -880,6 +882,8 @@ namespace
                 _lookup.openUnknown();
                 return;
             }
+            if (!_forgivenModules.insert(found.entry->inside.get()).second)
+                return;
             for (auto const& [name, entries]: found.entry->inside->all())
                 _errors.forgive(name);
         }
@@ -937,7 +941,8 @@ namespace
         LocalNames _locals;
         NameCounts _laterLocals;           ///< What the blocks around the current place define further down.
         std::vector<OpenDefinition> _open; ///< The definitions around the current place, without `let rec`.
-        std::set<NameTable const*> _laterModules; ///< The inline modules further down.
+        std::set<NameTable const*> _forgivenModules; ///< Those with a misplaced `open`.
+        std::set<NameTable const*> _laterModules;    ///< The inline modules further down.
         /// The first definition of each name of a module.
         std::map<std::pair<NameTable const*, std::string_view>, Definition> _definitions;
         uint32_t _localCount = 0; ///< The locals so far, in the current function or in `main`.

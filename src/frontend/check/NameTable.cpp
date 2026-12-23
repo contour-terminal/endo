@@ -76,6 +76,13 @@ TypeUse useOf(syntax::TypeDecl const* declaration)
     return isAlias ? TypeUse::Callable : TypeUse::TypeOnly;
 }
 
+bool isSameDefinition(NameEntry const& left, NameEntry const& right)
+{
+    if (left.kind != right.kind || left.target != right.target || left.setter != right.setter)
+        return false;
+    return left.kind != NameKind::Module || left.inside->origin() == right.inside->origin();
+}
+
 std::string NameTable::pathOf(std::string_view name) const
 {
     return _path.empty() ? std::string { name } : std::format("{}.{}", _path, name);
@@ -89,14 +96,15 @@ void NameTable::add(std::string_view name, NameEntry entry)
     auto& entries = found->second;
     if (entry.path.empty())
         entry.path = pathOf(name);
-    // Two meanings are enough to know that a name is ambiguous, so a name that thousands have costs no time.
+    // Two values or cases are enough to know that the name is ambiguous, so one that thousands have costs no
+    // time. Of modules and types all are needed, since only those with the right member count.
+    auto const isContainer = entry.kind == NameKind::Module || entry.kind == NameKind::Type;
     auto others = std::size_t { 0 };
     for (auto const& other: entries)
     {
         if (other.kind != entry.kind || other.visibility != entry.visibility)
             continue;
-        if (++others == 2
-            || (other.target == entry.target && other.setter == entry.setter && other.inside == entry.inside))
+        if (isSameDefinition(other, entry) || (++others == 2 && !isContainer))
             return;
     }
     entries.push_back(std::move(entry));
@@ -114,7 +122,7 @@ NameTable& NameTable::module(std::string_view name)
     constexpr auto Modules = std::array { NameKind::Module };
     if (auto const match = find(name, Modules, Audience::Module); match.entry != nullptr)
         return *match.entry->inside;
-    auto table = std::make_shared<NameTable>(pathOf(name));
+    auto table = std::make_shared<NameTable>(pathOf(name), std::format("{}.{}", _origin, name));
     auto& result = *table;
     add(name, { .kind = NameKind::Module, .inside = std::move(table) });
     return result;
@@ -196,7 +204,7 @@ NameMatch NameTable::find(std::string_view name, std::span<NameKind const> kinds
 
 NameTable namesOf(Catalogue const& catalogue)
 {
-    auto names = NameTable {};
+    auto names = NameTable { {}, std::format("{}:", BuiltinModule) };
     auto const builtin = [](std::string_view name) {
         return NameEntry { .kind = NameKind::Value, .target = BuiltinRef { std::string { name } } };
     };
@@ -222,7 +230,7 @@ NameTable namesOf(Catalogue const& catalogue)
 
 std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string path)
 {
-    auto names = std::make_shared<NameTable>(std::move(path));
+    auto names = std::make_shared<NameTable>(std::move(path), std::format("{}:", interface.name));
     for (auto const& [name, value]: interface.values)
     {
         auto const place = placeOf(*names, name);
