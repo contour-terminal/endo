@@ -29,6 +29,10 @@ namespace
         std::array<std::string_view, 2> cases; ///< Its cases.
     };
 
+    /// The types of the language that convert a number when they are used as functions.
+    constexpr auto NumberTypes = std::to_array<std::string_view>(
+        { "bigint", "f32", "f64", "i16", "i32", "i64", "i8", "u16", "u32", "u64", "u8" });
+
     constexpr auto LanguageUnions = std::to_array<LanguageUnion>({
         { .type = "option", .cases = { "None", "Some" } },
         { .type = "result", .cases = { "Error", "Ok" } },
@@ -65,6 +69,13 @@ std::vector<std::string> casesOf(syntax::TypeDecl const* declaration)
            | std::ranges::to<std::vector>();
 }
 
+TypeUse useOf(syntax::TypeDecl const* declaration)
+{
+    auto const isAlias =
+        declaration != nullptr && std::holds_alternative<syntax::AliasDecl>(declaration->definition);
+    return isAlias ? TypeUse::Callable : TypeUse::TypeOnly;
+}
+
 std::string NameTable::pathOf(std::string_view name) const
 {
     return _path.empty() ? std::string { name } : std::format("{}.{}", _path, name);
@@ -84,7 +95,8 @@ void NameTable::add(std::string_view name, NameEntry entry)
     {
         if (other.kind != entry.kind || other.visibility != entry.visibility)
             continue;
-        if (++others == 2 || (other.target == entry.target && other.setter == entry.setter))
+        if (++others == 2
+            || (other.target == entry.target && other.setter == entry.setter && other.inside == entry.inside))
             return;
     }
     entries.push_back(std::move(entry));
@@ -122,7 +134,10 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
         match.entry->inside->setUnknown();
 }
 
-void NameTable::addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases)
+void NameTable::addType(std::string_view name,
+                        TypeRef const& type,
+                        std::span<std::string const> cases,
+                        TypeUse use)
 {
     auto inside = cases.empty() ? nullptr : std::make_shared<NameTable>(pathOf(name));
     for (auto const& item: cases)
@@ -131,6 +146,8 @@ void NameTable::addType(std::string_view name, TypeRef const& type, std::span<st
         inside->add(item, { .kind = NameKind::Case, .target = target });
         add(item, { .kind = NameKind::Case, .path = inside->pathOf(item), .target = target });
     }
+    if (use == TypeUse::Callable)
+        add(name, { .kind = NameKind::Conversion, .target = type });
     add(name, { .kind = NameKind::Type, .target = type, .inside = std::move(inside) });
 }
 
@@ -190,13 +207,16 @@ NameTable namesOf(Catalogue const& catalogue)
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }
-    auto const addType = [&](std::string_view name, std::vector<std::string> const& cases) {
-        names.addType(name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, cases);
+    auto const addType = [&](std::string_view name, std::vector<std::string> const& cases, TypeUse use) {
+        names.addType(
+            name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, cases, use);
     };
     for (auto const name: languageTypes())
-        addType(name, languageCases(name));
+        addType(name,
+                languageCases(name),
+                std::ranges::contains(NumberTypes, name) ? TypeUse::Callable : TypeUse::TypeOnly);
     for (auto const& type: catalogue.types())
-        addType(type.name, casesOf(type.declaration));
+        addType(type.name, casesOf(type.declaration), useOf(type.declaration));
     return names;
 }
 
@@ -214,7 +234,11 @@ std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string
     for (auto const& [name, cases]: interface.types)
     {
         auto const place = placeOf(*names, name);
-        place.table.addType(place.name, { .module = interface.name, .name = name }, cases);
+        // The interface does not tell a record from a named type over a base.
+        place.table.addType(place.name,
+                            { .module = interface.name, .name = name },
+                            cases,
+                            cases.empty() ? TypeUse::Callable : TypeUse::TypeOnly);
     }
     for (auto const& name: interface.lostNames)
     {

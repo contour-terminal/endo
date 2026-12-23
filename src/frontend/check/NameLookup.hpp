@@ -79,12 +79,24 @@ class NameLookup
     /// The file, or an inline module around the current place.
     struct Frame
     {
-        NameTable* own;                         ///< What it defines.
-        NameTable opened;                       ///< What it opens.
-        std::set<NameTable const*> openModules; ///< The modules that are open as a whole.
+        NameTable* own; ///< What it defines.
+        /// What it opens, apart from `openTables`.
+        NameTable opened;
+        /// The first modules that are open as a whole. A copy of a large module in each of many inline
+        /// modules would take too long.
+        std::vector<NameTable const*> openTables;
+        std::set<NameTable const*> openModules; ///< All modules that are open as a whole.
         bool hasUnknownNames = false;           ///< Whether it opened a module that is not known.
     };
 
+    /// So many modules are searched one by one; if more are open, their names are copied into one table.
+    static constexpr auto MaxOpenTables = std::size_t { 8 };
+
+    [[nodiscard]] static std::optional<Lookup> findOpened(Frame const& frame,
+                                                          std::string_view name,
+                                                          std::span<NameKind const> kinds,
+                                                          Audience audience);
+    [[nodiscard]] bool isOwnName(std::string_view name) const;
     [[nodiscard]] Lookup findFirst(std::string_view name, std::span<NameKind const> kinds) const;
     [[nodiscard]] Lookup findBelow(NameEntry const& head,
                                    std::span<std::string_view const> parts,

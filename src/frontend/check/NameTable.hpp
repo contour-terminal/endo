@@ -25,8 +25,10 @@ class NameTable;
 /// What a name stands for.
 enum class NameKind : uint8_t
 {
-    Value,  ///< A function, value or property.
-    Case,   ///< A case of a union.
+    Value, ///< A function, value or property.
+    Case,  ///< A case of a union.
+    /// A type as a function, `f64 n` or `Port x`. Such a type is also there as a Type.
+    Conversion,
     Type,   ///< A type.
     Module, ///< A module.
     Lost,   ///< Unknown because of an error that has been reported.
@@ -42,6 +44,13 @@ struct NameEntry
     syntax::Visibility visibility {}; ///< Where it can be seen.
     /// The members of a module, or the cases of a union; null for all others.
     std::shared_ptr<NameTable> inside;
+};
+
+/// Whether a type can be used as a function.
+enum class TypeUse : uint8_t
+{
+    TypeOnly, ///< It cannot, as `list` or a record.
+    Callable, ///< It converts to that type: a number type, or a named type over a base.
 };
 
 /// Which names a search takes into account.
@@ -80,7 +89,7 @@ class NameTable
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
     /// Adds a type and its cases, also as names of their own.
-    void addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases);
+    void addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases, TypeUse use);
 
     /// Adds all names of another table.
     void addAll(NameTable const& other);
@@ -137,6 +146,10 @@ struct NamePlace
 /// @param declaration A type; may be null.
 /// @return Its cases; none if it is no union.
 [[nodiscard]] std::vector<std::string> casesOf(syntax::TypeDecl const* declaration);
+
+/// @param declaration A type; may be null.
+/// @return Whether it can be used as a function.
+[[nodiscard]] TypeUse useOf(syntax::TypeDecl const* declaration);
 
 /// @param catalogue The built-in functions and types.
 /// @return Their names, and those that are part of the language.
