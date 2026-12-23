@@ -1,7 +1,8 @@
-# description: Module with mismatched signature fails to load
-# expect-error: nonexistent
+# description: Module with mismatched signature loads, since interface files are not read
+# expect: 25
+# expect-warning: Checked.endoi
 # mode: check
-# skip: the front end ignores a .endoi beside a module
+# skip: the warning about a .endoi beside a module comes with part C, second pull request
 
 # aux-file: Checked.endo
 let square (x: bigint): bigint = x * x
