@@ -639,7 +639,7 @@ namespace
                 }
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
-                if (_reporter.reportShellProperty(
+                if (_reporter.reportShellName(
                         node.range, *found.entry, isAssigned ? IsAssigned::Yes : IsAssigned::No))
                     return;
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
@@ -739,7 +739,7 @@ namespace
                 return;
             }
             if (found.result == LookupResult::Found
-                && _reporter.reportShellProperty(argument.range, *found.entry, IsAssigned::No))
+                && _reporter.reportShellName(argument.range, *found.entry, IsAssigned::No))
                 return;
             auto const target =
                 found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;

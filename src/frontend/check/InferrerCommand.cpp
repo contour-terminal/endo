@@ -36,12 +36,16 @@ namespace
     constexpr auto PromptOnlyInfos = std::to_array<PromptOnlyInfo>({
         { .name = ".", .reason = "", .hint = "write 'import' to use another file" },
         { .name = "bg", .reason = NoJobs, .hint = "" },
+        { .name = "bind", .reason = "", .hint = R"(write (Shell.bind "ctrl+t" "transpose")? in init.endo)" },
         { .name = "exit", .reason = "", .hint = "write 'exit' without '&'" },
         { .name = "export", .reason = "", .hint = "write 'let export NAME = value'" },
         { .name = "fg", .reason = NoJobs, .hint = "" },
         { .name = "jobs", .reason = NoJobs, .hint = "" },
         { .name = "set", .reason = "", .hint = "write 'let export NAME = value'" },
         { .name = "source", .reason = "", .hint = "write 'import' to use another file" },
+        { .name = "source-env",
+          .reason = "",
+          .hint = R"(write (Shell.loadEnvironment "script.sh" [])? in init.endo)" },
         { .name = "wait", .reason = NoJobs, .hint = "" },
     });
 

@@ -29,6 +29,7 @@
 #include <frontend/prompt/PromptTypes.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -83,6 +84,22 @@ std::string settingIndicator(std::string_view text, std::string_view before)
         before,
         text);
 }
+
+/// Has one property. Setting it removes all functions, as a preset of the prompt does.
+class PresetOnly final: public endo::runtime::ShellProperties
+{
+  public:
+    [[nodiscard]] endo::runtime::PropertyChange set(
+        std::string_view /*name*/, endo::runtime::PropertyValue const& /*value*/) noexcept override
+    {
+        return endo::runtime::PropertyChange::MadeWithoutFunctions;
+    }
+
+    [[nodiscard]] std::optional<endo::runtime::PropertyValue> get(std::string_view /*name*/) noexcept override
+    {
+        return std::nullopt;
+    }
+};
 
 } // namespace
 
@@ -353,6 +370,53 @@ TEST_CASE("Engine.functions_of_properties")
     auto const endless = call(std::chrono::milliseconds { 50 });
     REQUIRE_FALSE(endless.has_value());
     CHECK(endless.error().kind == Kind::Abandoned);
+}
+
+TEST_CASE("Engine.config_with_a_preset")
+{
+    auto around = TestSurroundings {};
+    auto properties = PresetOnly {};
+    auto surroundings = around.get();
+    surroundings.properties = &properties;
+    auto engine = Engine::create(surroundings).value();
+    auto lines = 0;
+    auto const run = [&](std::string const& statements, Layer layer) {
+        auto const tree = sessionTree({ .name = std::format("preset-{}", ++lines),
+                                        .uses = R"((builtin "Prompt.set" (type 26) (arity 2) (generics ()))
+    (builtin "Prompt.setFunction" (type 22) (arity 2) (generics)))",
+                                        .statements = statements });
+        CHECK(engine.run(tree, {}, layer).kind == Kind::Completed);
+    };
+    auto const indicator = [&] {
+        return engine.callProperty("Prompt.indicator", std::chrono::seconds { 10 });
+    };
+    auto const preset = std::string { R"((callDirect (builtin "Prompt.set") 0 @1:1-1:9 (typeArgs 2)
+  (string "Prompt.preset" 2 @1:1-1:9) (string "any" 2 @1:1-1:9)))" };
+
+    // A config that sets a preset takes the function away only until it is left.
+    run(settingIndicator("> ", ""), Layer::Prompt);
+    run(preset, Config);
+    CHECK(indicator() == std::nullopt);
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == "> ");
+
+    // Also if it sets a function of its own, before or after that.
+    run(settingIndicator("before ", "") + preset, Config);
+    CHECK(indicator() == std::nullopt);
+    run(settingIndicator("after ", ""), Config);
+    CHECK(indicator() == "after ");
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == "> ");
+
+    // What the user sets at the prompt meanwhile stays.
+    run(preset, Config);
+    run(settingIndicator("$ ", ""), Layer::Prompt);
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == "$ ");
+    run(settingIndicator("config ", ""), Config);
+    run(preset, Layer::Prompt);
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == std::nullopt);
 }
 
 TEST_CASE("Engine.release")

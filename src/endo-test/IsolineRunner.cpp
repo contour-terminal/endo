@@ -134,12 +134,13 @@ namespace
     class KeptProperties final: public runtime::ShellProperties
     {
       public:
-        [[nodiscard]] bool set(std::string_view name, runtime::PropertyValue const& value) noexcept override
+        [[nodiscard]] runtime::PropertyChange set(std::string_view name,
+                                                  runtime::PropertyValue const& value) noexcept override
         {
             if (frontend::findShellProperty(name) == nullptr)
-                return false;
+                return runtime::PropertyChange::Refused;
             _values.insert_or_assign(std::string { name }, value);
-            return true;
+            return runtime::PropertyChange::Made;
         }
 
         [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override

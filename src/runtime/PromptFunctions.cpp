@@ -80,7 +80,11 @@ namespace
                 std::string const& name,
                 PropertyValue const& value)
     {
-        if (services.properties == nullptr || !services.properties->set(name, value))
+        auto const change =
+            services.properties != nullptr ? services.properties->set(name, value) : PropertyChange::Refused;
+        if (change == PropertyChange::MadeWithoutFunctions)
+            services.shellFunctions.clear();
+        if (change == PropertyChange::Refused)
             return hostFailure(services, function, "there is no property '" + name + "' of this type");
         return {};
     }

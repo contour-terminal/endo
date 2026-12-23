@@ -2,6 +2,7 @@
 #include <shell/Shell.hpp>
 #include <shell/commands/BindCommand.hpp>
 #include <shell/output/CoreVMTable.hpp>
+#include <shell/ui/PromptCommandHelp.hpp>
 #include <shell/util/CommandResolver.hpp>
 
 #include <core/platform/Types.hpp>
@@ -107,63 +108,7 @@ void Shell::builtinBind(CoreVM::Params& context)
     {
         core::platform::NativeHandle const outputFd =
             _redirectState.getEffectiveStdoutFd(_currentPipelineBuilder.defaultStdoutFd, _processManager);
-        (void) renderMarkdownHelp(
-            outputFd,
-            "# bind\n"
-            "\n"
-            "Manage key bindings for the line editor.\n"
-            "\n"
-            "## Usage\n"
-            "\n"
-            "`bind [OPTIONS] [KEY ACTION]`\n"
-            "\n"
-            "## Options\n"
-            "\n"
-            "| Option | Description |\n"
-            "|--------|-------------|\n"
-            "| `-l`, `--list` | List all keybindings |\n"
-            "| `-r`, `--remove` | Remove a keybinding: `bind -r ctrl+y` |\n"
-            "| `--reset` | Reset all keybindings to defaults |\n"
-            "| `-h`, `--help` | Show this help message |\n"
-            "\n"
-            "## Examples\n"
-            "\n"
-            "```\n"
-            "bind                     # List all bindings\n"
-            "bind ctrl+y redo         # Bind Ctrl+Y to redo\n"
-            "bind ctrl+y yank         # Bind Ctrl+Y to yank (Emacs-style)\n"
-            "bind -r ctrl+y           # Remove Ctrl+Y binding\n"
-            "bind --reset             # Reset to defaults\n"
-            "```\n"
-            "\n"
-            "## Key Format\n"
-            "\n"
-            "`[modifier+]...key`\n"
-            "\n"
-            "**Modifiers:** `ctrl`, `alt`, `shift`, `super`\n"
-            "\n"
-            "**Keys:** `a`-`z`, `enter`, `backspace`, `delete`, `tab`, `escape`,\n"
-            "`up`, `down`, `left`, `right`, `home`, `end`, `f1`-`f12`\n"
-            "\n"
-            "## Actions\n"
-            "\n"
-            "| Category | Actions |\n"
-            "|----------|----------|\n"
-            "| Movement | `move-forward-char`, `move-backward-char`, `move-forward-word`, "
-            "`move-backward-word`, `move-to-line-start`, `move-to-line-end`, "
-            "`move-to-buffer-start`, `move-to-buffer-end`, `move-up`, `move-down`, "
-            "`smart-move-to-line-start`, `smart-move-to-line-end` |\n"
-            "| Editing | `delete-char-backward`, `delete-char-forward`, `delete-word`, "
-            "`delete-word-backward`, `delete-big-word-backward`, `kill-to-end`, `kill-to-start`, "
-            "`transpose`, `clear-buffer` |\n"
-            "| Undo | `undo`, `redo` |\n"
-            "| Kill Ring | `yank`, `yank-pop` |\n"
-            "| Selection | `select-all` |\n"
-            "| Clipboard | `cut`, `copy`, `paste` |\n"
-            "| Control | `submit`, `abort`, `insert-newline`, `agent-mode`, "
-            "`cycle-agent-mode`, `cycle-thinking-mode`, `cycle-model` |\n"
-            "| History | `history-prev`, `history-next` |\n"
-            "| Command Palette | `command-palette` |\n");
+        (void) renderMarkdownHelp(outputFd, PromptBindHelp);
         _exitCode = 0;
         context.setResult(static_cast<CoreVM::CoreNumber>(0));
         return;
