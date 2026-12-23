@@ -186,8 +186,8 @@ auto captureOutput(std::string_view program,
     {
         if (errno == EINTR)
             continue;
-        // Reaped already, by a `waitpid(-1)` elsewhere in this process -- an interactive shell's
-        // SIGCHLD handler. The output is complete; only the status is gone.
+        // Reaped already, by a `waitpid(-1)` elsewhere in this process. The output is complete; only the
+        // status is gone.
         if (errno == ECHILD)
             return captured;
         return std::unexpected(PlatformError::WaitFailed);

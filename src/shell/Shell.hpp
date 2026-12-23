@@ -403,6 +403,19 @@ class Shell final: public core::platform::SignalCallback
     /// Executes the source-env builtin, sourcing a script and importing its environment. Returns exit code.
     [[nodiscard]] int executeInlineSourceEnv(CoreVM::CoreStringArray const& args,
                                              core::platform::NativeHandle outputFd);
+    /// @brief Adds a job, whose processes onSigchld() then collects.
+    /// @param pgid Process group ID for the job.
+    /// @param pids All process IDs in the job.
+    /// @param command The command string.
+    /// @return The assigned job ID.
+    [[nodiscard]] int addJob(core::platform::ProcessId pgid,
+                             std::vector<core::platform::ProcessId> const& pids,
+                             std::string const& command);
+
+    /// @brief Ends a pipeline whose last command did not run as a program, without waiting for those in front
+    /// of it.
+    void leavePipeline();
+
     /// Finalizes a pipeline builtin: closes pipe, tracks command, waits for downstream.
     void finalizePipelineBuiltin(bool lastInChain,
                                  CoreVM::CoreStringArray const& args,
@@ -748,6 +761,9 @@ class Shell final: public core::platform::SignalCallback
     PipelineBuilder _currentPipelineBuilder;
 
     std::vector<core::platform::ProcessId> _currentProcessGroupPids;
+    /// Children that nobody waits for: those of jobs, and programs in front of a command that could not run.
+    /// All others are waited for by whoever started them.
+    std::vector<core::platform::ProcessId> _childrenToCollect;
     std::vector<std::string> _pipelineCommands; ///< Commands in current pipeline for job table display
     /// How many of @ref _currentProcessGroupPids, from the first, stand before a builtin that ended without
     /// reading all they write, as `head` does. How those end does not count: they may fail only because

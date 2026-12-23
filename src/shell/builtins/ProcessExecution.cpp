@@ -275,6 +275,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         _exitCode = EXIT_FAILURE;
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -286,6 +288,8 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
                                                               : executeEndoScript(*programPath, scriptArgs);
         context.setResult(static_cast<CoreVM::CoreNumber>(_exitCode));
         _currentPipelineBuilder.closePipeFdsInParent();
+        if (lastInChain)
+            leavePipeline();
         return;
     }
 
@@ -399,7 +403,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         // If any process was stopped, add the whole pipeline to job table
         if (anyStopped)
         {
-            (void) jobTable.addJob(pgid, _currentProcessGroupPids, command);
+            (void) addJob(pgid, _currentProcessGroupPids, command);
             // Mark the job as stopped
             WaitResult stoppedResult { .exitCode = 0, .stopped = true };
             jobTable.updateJobState(_currentProcessGroupPids.front(), stoppedResult);
