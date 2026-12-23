@@ -492,7 +492,7 @@ TEST_CASE("Lowering: the trees of the corpus are valid")
         CAPTURE(program.name);
         if (result.tree)
         {
-            CHECK(mistakesOf(*result.tree) == "");
+            CHECK(mistakesOf(*result.tree).empty());
             CHECK(result.diagnostics.empty());
             ++complete;
             continue;
