@@ -260,6 +260,12 @@ if(ENDO_ENABLE_AGENT)
     target_compile_definitions(endo-shell PUBLIC ENDO_ENABLE_AGENT=1)
 endif()
 
+if(ENDO_ISOLINE_SHELL)
+    target_sources(endo-shell PRIVATE engine/Engine.hpp engine/Engine.cpp)
+    target_link_libraries(endo-shell PRIVATE endo-codegen endo-runtime)
+    target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
+endif()
+
 # C++23 std::stacktrace may require -lstdc++exp (GCC/Clang with libstdc++)
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("
@@ -362,6 +368,25 @@ if(ENDO_TESTING)
     if(WIN32)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
+
+    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows.
+    if(ENDO_ISOLINE_SHELL)
+        set(_engine_exit 3)
+        set(_engine_text "body.*finally")
+    else()
+        set(_engine_exit 1)
+        set(_engine_text "Unknown option: --engine=isoline")
+    endif()
+    add_test(
+        NAME engine-option
+        COMMAND ${CMAKE_COMMAND}
+            -DENDO=$<TARGET_FILE:endo-bin>
+            -DTREE=${CMAKE_SOURCE_DIR}/tests-trees/cleanup-after-exit.tree
+            -DEXPECT_EXIT=${_engine_exit}
+            "-DEXPECT_TEXT=${_engine_text}"
+            -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
+    )
+    set_tests_properties(engine-option PROPERTIES TIMEOUT 60)
 
     # Documentation snippet validation test
     find_package(Python3 COMPONENTS Interpreter QUIET)

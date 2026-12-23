@@ -1,0 +1,7 @@
+; Does nothing.
+(tree 3 "empty.endo" script
+  (types
+    (0 unit))
+  (uses)
+  (main (notChecked) (cleanup)
+    (unit 0 @1:1-1:3)))
