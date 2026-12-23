@@ -626,8 +626,9 @@ TEST_CASE("Lowering: a wrong tree is an error and not the end of the program")
 
 TEST_CASE("Lowering: what is not supported yet is no mistake of the program")
 {
-    auto const result = lowered("& git status\n");
-    CHECK(result.tree.has_value() == result.diagnostics.empty());
-    for (auto const& diagnostic: result.diagnostics)
-        CHECK(diagnostic.cause == DiagnosticCause::NotSupported);
+    auto const result = lowered(sourceBeyondALimit());
+    CHECK(result.isChecked);
+    CHECK(!result.tree);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().cause == DiagnosticCause::NotSupported);
 }

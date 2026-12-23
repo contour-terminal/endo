@@ -199,9 +199,9 @@ class ModuleSource
     /// @return The one path by which that file is told apart from others.
     [[nodiscard]] virtual std::filesystem::path canonical(std::filesystem::path const& path) const = 0;
 
-    /// Forgets what it remembers of the files, so that load() finds what has changed. One that remembers
-    /// nothing has nothing to do here.
-    virtual void forgetFiles() {}
+    /// Forgets what it remembers of the files, so that load() finds what has changed. A source that asks
+    /// another one passes this on.
+    virtual void forgetFiles() = 0;
 };
 
 /// Finds modules in a file system. It remembers what is in a folder until forgetFiles() is called; Checker

@@ -31,9 +31,6 @@ struct ImportedModule
     syntax::File file;          ///< What the parser made of it.
     Diagnostics diagnostics;    ///< The errors in it, those of the parser and of its imports.
     ModuleImports imports;      ///< What it imports itself.
-    /// The names in its import lines for which no file could be loaded. Other imports fail because of the
-    /// program, as a circular one.
-    std::vector<std::string> notLoaded;
 };
 
 /// All modules that a program needs.
