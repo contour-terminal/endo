@@ -2,9 +2,11 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -17,6 +19,7 @@
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/WordScope.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -41,6 +44,8 @@ struct SessionUses
     std::set<ReleasedDefinition> imports; ///< What of other sessions it holds on to.
     /// The exported names that another function or lambda of the tree refers to, or that are a `let use`.
     std::set<std::string, std::less<>> kept;
+    /// Whether it has a command that can change the names in scope, or uses a function that has one.
+    syntax::NameChange nameChange {};
 };
 
 /// @param tree The tree of a session.
@@ -58,6 +63,17 @@ inline constexpr auto NotRunPrefix = std::string_view { "session:not-run-" };
     return module.starts_with(NotRunPrefix);
 }
 
+/// Why a name is not defined although a definition of it was typed.
+enum class UndefinedReason : uint8_t
+{
+    Mistake,     ///< The definition has a mistake.
+    LineMistake, ///< Something else in its line has one.
+    Failure,     ///< It ran and failed, or was stopped.
+};
+
+/// @return What an interface defines, also types, cases and modules.
+[[nodiscard]] std::vector<std::string> definedNamesOf(ModuleInterface const& interface);
+
 /// The names that a typed line sees.
 class PromptScope final: public syntax::WordScope
 {
@@ -66,6 +82,10 @@ class PromptScope final: public syntax::WordScope
     explicit PromptScope(Catalogue const& catalogue);
 
     [[nodiscard]] syntax::WordMeaning meaningOf(std::string_view name) const override;
+    [[nodiscard]] std::string commandOf(std::string_view name) const override;
+
+    /// A definition of the library is no other one: an alias that has failed must not become the program.
+    [[nodiscard]] std::string_view whyUndefined(std::string_view name) const override;
 
     /// @return The names in scope, sorted, without those of the library.
     [[nodiscard]] std::vector<VisibleName> names() const;
@@ -82,6 +102,13 @@ class PromptScope final: public syntax::WordScope
         SessionUses uses,
         Layer layer);
 
+    /// Notes names that a line should have defined, but did not. As long as nothing else defines them, their
+    /// use is an error, and no program of such a name runs.
+    /// @param names The names.
+    /// @param reason Why they are not defined.
+    /// @param layer Where they would belong.
+    void noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer);
+
     /// Takes the names of a layer out of scope. What they hid is visible again.
     /// @param layer The layer.
     /// @return What can be released now.
@@ -93,6 +120,15 @@ class PromptScope final: public syntax::WordScope
     /// @param file A file that was resolved with table().
     /// @return The sessions that it uses, by their names.
     [[nodiscard]] ModuleExports exportsFor(ResolvedFile const& file) const;
+
+    /// @param name A name of the environment.
+    /// @return Whether a `let export` of it did not run, so that `$NAME` must not give an older value.
+    [[nodiscard]] bool isMissing(std::string_view name) const;
+
+    /// @param tree The tree of a part.
+    /// @return Whether it uses something of an earlier command that can change the names in scope, as `f ()`
+    ///         behind `let f () = & cd a`.
+    [[nodiscard]] syntax::NameChange nameChangeOf(typedtree::Tree const& tree) const;
 
     /// The types that a line can use, also without their names: `{ x = 1 }` finds a record by its fields.
     struct ShownTypes
@@ -119,6 +155,8 @@ class PromptScope final: public syntax::WordScope
     [[nodiscard]] static std::vector<Meaning const*> visibleOf(std::vector<Meaning> const& meanings);
     [[nodiscard]] syntax::WordKind kindInLibrary(NameEntry const& entry) const;
     [[nodiscard]] syntax::WordKind kindOfSession(std::string_view head, NameEntry const& entry) const;
+    [[nodiscard]] std::optional<NameEntry> find(std::string_view name) const;
+    [[nodiscard]] ModuleValue const* valueOf(std::string_view name, NameEntry const& entry) const;
     void show(std::string const& name);
     void drop(Meaning const& meaning, std::vector<ReleasedDefinition>& released) const;
     void release(ReleasedDefinition definition, std::vector<ReleasedDefinition>& released) const;
@@ -130,6 +168,16 @@ class PromptScope final: public syntax::WordScope
     std::map<std::string, std::vector<Meaning>, std::less<>> _meanings;
     /// What some tree holds on to. It never gets smaller: which trees can still run is not known.
     std::set<ReleasedDefinition> _used;
+
+    /// A name that is not defined although a definition of it was typed.
+    struct Undefined
+    {
+        UndefinedReason reason {};
+        Layer layer {};
+    };
+
+    std::map<std::string, Undefined, std::less<>> _undefined;
+    std::set<std::string, std::less<>> _nameChangers; ///< The sessions that can change the names in scope.
 };
 
 } // namespace endo::frontend

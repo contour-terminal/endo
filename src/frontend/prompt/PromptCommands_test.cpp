@@ -189,7 +189,8 @@ TEST_CASE("PromptCommands: the commands that only the prompt has", "[frontend][p
              { "fg | cat", "only command of its pipeline" },
              { "unset A | cat", "only command of its pipeline" },
              { "source a.endo | cat", "only command of its pipeline" },
-             { "cat a | jobs", "first command of its pipeline" },
+             { "cat a | jobs", "'jobs' reads no input" },
+             { "ls | history", "write it first" },
              { "source venv/bin/activate", "source-env" },
              { ". ~/.profile", "source-env" },
          }))
@@ -197,6 +198,29 @@ TEST_CASE("PromptCommands: the commands that only the prompt has", "[frontend][p
         CAPTURE(line);
         CHECK_THAT(shapeOfLine(line), ContainsSubstring(std::string { contains }));
         CHECK(isMistake(shapeOfLine(line)));
+    }
+}
+
+TEST_CASE("PromptCommands: 'source' and 'dirconfig' only stand in top-level code",
+          "[frontend][prompt][commands]")
+{
+    for (auto const* const line: { "source a.endo",
+                                   "if true then & source \"a.endo\"",
+                                   "for x in [\"a.endo\"] do & source (x)",
+                                   "dirconfig allow",
+                                   "let f () = & jobs" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(isMistake(shapeOfLine(line)));
+    }
+    for (auto const* const line: { "let load f = & source (f)",
+                                   "let f () = & . \"a.endo\"",
+                                   "let f = fun x -> & source (x)",
+                                   "let x = lazy (& source \"a.endo\")",
+                                   "let f () = & dirconfig allow" })
+    {
+        CAPTURE(line);
+        CHECK_THAT(shapeOfLine(line), ContainsSubstring("cannot run in a function"));
     }
 }
 

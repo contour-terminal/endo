@@ -15,6 +15,7 @@
 #include <frontend/check/NameLookup.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptScope.hpp>
+#include <frontend/syntax/Table.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend
@@ -252,6 +253,11 @@ namespace
     // }}}
 } // namespace
 
+std::vector<std::string> definedNamesOf(ModuleInterface const& interface)
+{
+    return namesOf(interface, {})->all() | std::views::keys | std::ranges::to<std::vector>();
+}
+
 SessionUses usesOf(typedtree::Tree const& tree)
 {
     return UseCollector { tree }.run();
@@ -262,7 +268,8 @@ PromptScope::PromptScope(Catalogue const& catalogue):
 {
 }
 
-WordMeaning PromptScope::meaningOf(std::string_view name) const
+/// @return What a name means now; nothing if it has no meaning, or if fields of a value follow in it.
+std::optional<NameEntry> PromptScope::find(std::string_view name) const
 {
     constexpr auto Kinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type, NameKind::Module };
     auto file = NameTable {};
@@ -271,18 +278,70 @@ WordMeaning PromptScope::meaningOf(std::string_view name) const
                        | std::views::transform([](auto part) { return std::string_view { part }; })
                        | std::ranges::to<std::vector>();
     if (parts.empty())
-        return {};
+        return std::nullopt;
     auto const found = NameLookup { _library, file, later, &_table }.find(parts, Kinds);
-    // What follows a value are its fields, and no name in scope.
     if (found.result != LookupResult::Found || found.used != parts.size())
+        return std::nullopt;
+    return *found.entry;
+}
+
+WordMeaning PromptScope::meaningOf(std::string_view name) const
+{
+    auto const entry = find(name);
+    if (!entry)
         return {};
-    auto const& entry = *found.entry;
-    auto const isLibrary = entry.home.starts_with(BuiltinModule);
-    auto const kind = isLibrary ? kindInLibrary(entry) : kindOfSession(parts.front(), entry);
+    auto const isLibrary = entry->home.starts_with(BuiltinModule);
+    auto const kind =
+        isLibrary ? kindInLibrary(*entry) : kindOfSession(name.substr(0, name.find('.')), *entry);
+    auto const* const value = isLibrary ? nullptr : valueOf(name, *entry);
     return { .kind = kind,
              .origin = isLibrary ? WordOrigin::Library : WordOrigin::User,
-             .exported =
-                 entry.visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No };
+             .exported = entry->visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No,
+             .fixedArguments = value == nullptr ? 0 : value->fixedArguments.value_or(0) };
+}
+
+std::string PromptScope::commandOf(std::string_view name) const
+{
+    auto const entry = find(name);
+    auto const* const value = entry ? valueOf(name, *entry) : nullptr;
+    return value == nullptr ? std::string {} : value->command;
+}
+
+/// @param name A name, with its module if it has one.
+/// @param entry What it means.
+/// @return The function or value of an earlier command that it is, or null.
+ModuleValue const* PromptScope::valueOf(std::string_view name, NameEntry const& entry) const
+{
+    auto const* const target = entry.target ? std::get_if<ImportRef>(&*entry.target) : nullptr;
+    auto const meanings = _meanings.find(name.substr(0, name.find('.')));
+    if (target == nullptr || meanings == _meanings.end())
+        return nullptr;
+    for (auto const& meaning: meanings->second)
+        if (target->module == meaning.session->name)
+            return &meaning.session->values.at(target->name);
+    return nullptr;
+}
+
+std::string_view PromptScope::whyUndefined(std::string_view name) const
+{
+    /// What a message says.
+    struct ReasonText
+    {
+        UndefinedReason reason {};
+        std::string_view text;
+    };
+
+    static constexpr auto Texts = std::to_array<ReasonText>({
+        { .reason = UndefinedReason::Mistake, .text = "its definition had a mistake" },
+        { .reason = UndefinedReason::LineMistake, .text = "the line that defines it had a mistake" },
+        { .reason = UndefinedReason::Failure, .text = "its definition failed" },
+    });
+    auto const found = _undefined.find(name);
+    if (found == _undefined.end())
+        return {};
+    if (auto const meanings = _meanings.find(name); meanings != _meanings.end() && !meanings->second.empty())
+        return {};
+    return syntax::findRow(Texts, found->second.reason, &ReasonText::reason)->text;
 }
 
 /// @param entry A meaning of the library.
@@ -367,6 +426,8 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
                                                     Layer layer)
 {
     _used.merge(uses.imports);
+    if (uses.nameChange == syntax::NameChange::Possible)
+        _nameChangers.insert(session->name);
     for (auto const& name: uses.kept)
         _used.insert({ .session = session->name, .name = name });
 
@@ -426,8 +487,16 @@ std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterf
         }
         meanings = std::move(kept);
         show(name);
+        if (!didNotRun(session->name))
+            _undefined.erase(name);
     }
     return released;
+}
+
+void PromptScope::noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer)
+{
+    for (auto const& name: names)
+        _undefined.insert_or_assign(name, Undefined { .reason = reason, .layer = layer });
 }
 
 std::vector<ReleasedDefinition> PromptScope::close(Layer layer)
@@ -443,6 +512,7 @@ std::vector<ReleasedDefinition> PromptScope::close(Layer layer)
         if (std::erase_if(meanings, isOfLayer) > 0)
             show(name);
     }
+    std::erase_if(_undefined, [&](auto const& entry) { return entry.second.layer == layer; });
     std::erase_if(_meanings, [](auto const& entry) { return entry.second.empty(); });
     return released;
 }
@@ -469,6 +539,25 @@ ModuleExports PromptScope::exportsFor(ResolvedFile const& file) const
             if (needed.contains(meaning.session->name))
                 exports.emplace(meaning.session->name, meaning.session);
     return exports;
+}
+
+bool PromptScope::isMissing(std::string_view name) const
+{
+    auto const known = _meanings.find(name);
+    return known != _meanings.end()
+           && std::ranges::any_of(visibleOf(known->second), [](Meaning const* meaning) {
+                  return meaning->entry.kind == NameKind::Value && didNotRun(meaning->session->name);
+              });
+}
+
+syntax::NameChange PromptScope::nameChangeOf(typedtree::Tree const& tree) const
+{
+    auto const isChanger = [&](typedtree::UsedFunction const& used) {
+        auto const* const import = std::get_if<typedtree::ImportRef>(&used.target);
+        return import != nullptr && _nameChangers.contains(import->module);
+    };
+    return std::ranges::any_of(tree.usedFunctions(), isChanger) ? syntax::NameChange::Possible
+                                                                : syntax::NameChange::None;
 }
 
 PromptScope::ShownTypes PromptScope::shownTypes() const

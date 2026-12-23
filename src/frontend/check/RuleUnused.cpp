@@ -86,10 +86,7 @@ namespace
             auto const form = bareFormOf(file.types[known->second]);
             if (form == BareForm::Function)
             {
-                auto const* const name = std::get_if<syntax::Name>(&line->expr->node);
-                auto const what =
-                    name == nullptr ? std::string { "this function" } : std::format("'{}'", name->name);
-                reports.error(line->expr->range, std::format("{} needs an argument: {}", what, type()));
+                reports.error(line->expr->range, missingArgumentMessage(*line->expr, type()));
             }
             else if (form == BareForm::Other && part.deciding == syntax::Deciding::Yes)
             {

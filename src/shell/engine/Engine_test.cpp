@@ -23,6 +23,7 @@
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <frontend/prompt/TestPrompt.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
@@ -123,6 +124,31 @@ TEST_CASE("Engine.library_modules")
         CHECK(prompt.run(treeOf(renamed)) == "completed 0 ");
         CHECK(prompt.around.output.take() == "[1; 2]\n");
     }
+}
+
+TEST_CASE("Engine.words_of_functions")
+{
+    auto prompt = Prompt {};
+    auto lines = endo::frontend::testing::PromptRunner {};
+    auto const run = [&](std::string_view line) {
+        auto const outcome = prompt.run(treeOf(lines.run(line)));
+        return outcome + prompt.around.output.take();
+    };
+    CHECK(run("let ll ...args = & echo ...args") == "completed 0 ");
+    CHECK(run("ll -a \"x y\"") == "completed 0 -a x y\n");
+    CHECK(run("ll") == "completed 0 \n");
+    CHECK(run("ll {a,b}x '*'") == "completed 0 ax bx *\n");
+
+    auto const folder = prompt.around.directory.path().generic_string();
+    for (auto const* const name: { "b 2.txt", "a.txt" })
+        std::ofstream { prompt.around.directory / name } << "text";
+    CHECK(run(std::format("ll 0 '{}'/*.txt 1", folder))
+          == std::format("completed 0 0 {}/a.txt {}/b 2.txt 1\n", folder, folder));
+    // Without a match, the function is not called.
+    CHECK_FALSE(run(std::format("ll 0 '{}'/*.none", folder)).contains("completed"));
+
+    CHECK(run("let at (first: str) ...rest = & echo (first + \":\") ...rest") == "completed 0 ");
+    CHECK(run("at a b (1 + 2)") == "completed 0 a: b 3\n");
 }
 
 TEST_CASE("Engine.outcomes")

@@ -15,7 +15,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
-#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/Dialect.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -147,6 +147,7 @@ struct SyntaxToken
     bool isFirstOnLine = false;     ///< Whether no other token stands before it on its line.
     bool hasSpaceBefore = false;    ///< Whether it does not touch the token before it.
     bool hasTabInIndent = false;    ///< Whether it is the first on its line, behind a tab.
+    bool isBareWord = false;        ///< Whether it is a word of a command, see ReadMode::Command.
     std::optional<PathInComment> pathBefore; ///< A path that was read as a comment in front of it.
 
     /// @return Whether it can be used as a name.

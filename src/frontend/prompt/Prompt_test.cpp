@@ -160,8 +160,7 @@ TEST_CASE("Prompt: the part around a place", "[frontend][prompt][interface]")
         CAPTURE(source);
         CHECK_FALSE(test.frontEnd.examine(source, {}, "/").has_value());
     }
-    // Not supported yet, so there is no part.
-    CHECK_FALSE(test.frontEnd.examine("x", { .line = 1, .column = 2 }, "/").has_value());
+    CHECK(test.frontEnd.examine("x", { .line = 1, .column = 2 }, "/").has_value());
     CHECK(test.frontEnd.scope().names().empty());
 }
 
@@ -326,9 +325,8 @@ TEST_CASE("Prompt: a name whose definition did not run is an error", "[frontend]
     }
     SECTION("a definition from it is missing, too")
     {
-        CHECK(
-            test.run("false && let x = 2; let y = x; y", { Failed })
-            == std::format("1-6, {}, 'y' has no value, since the command that defines it did not run", NoX));
+        CHECK(test.run("false && let x = 2; let y = x; y", { Failed }) == std::format("1-6, {}", NoX));
+        CHECK(test.run("y") == "line: 'y' is not defined, since its definition had a mistake");
     }
     SECTION("in a function, and as the start of a command")
     {
@@ -347,6 +345,92 @@ TEST_CASE("Prompt: a name whose definition did not run is an error", "[frontend]
     CHECK(test.run("x") == "1-2");
     CHECK(test.typeOf("y").empty());
     CHECK(test.released.empty());
+}
+
+TEST_CASE("Prompt: a variable of the environment whose definition did not run", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    REQUIRE(test.run("let export X = \"old\"") == "1-21");
+    constexpr auto Missing = "'X' has no value, since the command that defines it did not run";
+    for (std::string const use:
+         { "echo $X", "echo ${X}", "echo \"in $X\"", "echo a$X", "let y = $X", "$X |> println" })
+    {
+        CAPTURE(use);
+        CHECK(test.run("false && let export X = \"b\"; " + use, { Failed })
+              == std::format("1-6, {}", Missing));
+        CHECK(test.run("let export X = \"b\"; " + use, { Failed }) == std::format("1-19, {}", Missing));
+        // The older value is there again.
+        CHECK_FALSE(test.run(use).contains("X"));
+    }
+    CHECK(test.run("false && let export NEW = \"b\"; echo $NEW", { Failed })
+          == "1-6, 'NEW' has no value, since the command that defines it did not run");
+    CHECK(test.run("false || let export X = \"b\"; echo $X", { Failed }) == "1-6, 10-28, 30-37");
+}
+
+TEST_CASE("Prompt: parts behind one that can change the names", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    // Behind such a part, what the checks find counts only when the line gets there.
+    REQUIRE(test.run("let f () = & cd a") == "1-18");
+    REQUIRE(test.run("let g () = f ()") == "1-16");
+    REQUIRE(test.run("let h () = 1") == "1-13");
+    for (std::string const first: { "cd a", "& cd a", "f ()", "f", "g ()", "g && f" })
+    {
+        CAPTURE(first);
+        for (std::string const joiner: { "; ", "\n", " && " })
+        {
+            auto const text = test.run(first + joiner + "echo b" + joiner + "println nosuch; echo c");
+            CHECK(text.ends_with(", unknown name 'nosuch'"));
+            CHECK_FALSE(text.contains("line: "));
+        }
+        CHECK(test.run(first + "; let y = (1 +)").starts_with("line: "));
+    }
+    CHECK(test.run("if true then & cd a; println nosuch") == "1-20, unknown name 'nosuch'");
+    // These change nothing.
+    for (std::string const first: { "h ()", "let k () = & cd a", "echo cd" })
+    {
+        CAPTURE(first);
+        CHECK(test.run(first + "; println nosuch") == "line: unknown name 'nosuch'");
+    }
+    // The function of the same line counts, too.
+    CHECK_FALSE(test.run("let k () = & cd a; k (); println nosuch").starts_with("line: "));
+}
+
+TEST_CASE("Prompt: each part is read from the whole line", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    // What looks like the start of a part, but is text, never becomes one.
+    CHECK(test.run("echo \"a; b\"; echo 'c && d' && echo \"e\nf\"; echo g") == "1-12, 14-27, 31-3, 5-11");
+    CHECK(test.run("echo ä; echo 😀 || echo c; echo d") == "1-7, 9-15, 27-33");
+    CHECK(test.run("\techo a;\techo b\r\necho c\r") == "2-8, 10-16, 1-7");
+    CHECK(test.run("echo a # b; c\necho d # (* e; *)\n// g\necho h") == "1-7, 1-7, 1-7");
+    CHECK(test.run("echo $(echo a) \"$(echo b)\"; echo c") == "1-27, 29-35");
+    CHECK(test.run("if true then\n  & echo a\nelse\n  & echo b\necho c; echo d") == "1-11, 1-7, 9-15");
+    CHECK(test.run("ls |\n  head -n 1\n&& echo a\n|| echo b") == "1-12, 4-10");
+    // A definition decides how the next part is read, also one that is skipped.
+    CHECK(test.run("let f a = a; f 3 && echo b").starts_with("line: a value of type i64"));
+    CHECK(test.run("let v = 1; v && echo b").starts_with("line: a value of type i64"));
+    CHECK(test.run("true || let w = 1; w", {})
+          == "1-5, 'w' has no value, since the command that defines it did not run");
+}
+
+TEST_CASE("Prompt: a function that nothing names holds on to a value", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::ignore = test.run("let t = 1; let mut f = fun () -> 0; f <- fun () -> t; let t = 2");
+    CHECK(test.released.empty());
+    std::ignore = test.run("let u = 1; let g () = u",
+                           { {}, { .end = PartEnd::Failed, .counted = {}, .isLost = true } });
+    std::ignore = test.run("let u = 2");
+    // The tree that could not run is noted as well: nothing is known about how far it came.
+    CHECK(test.released.empty());
+}
+
+TEST_CASE("Prompt: a property counts under one name", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    CHECK(test.run("let mut n = 0; let p with set v = n <- v; p <- 3; n") == "1-14, 16-41, 43-49, 51-52");
+    CHECK(test.run("let q with get () = n and set v = n <- v; q <- q + 1") == "1-41, 43-53");
 }
 
 TEST_CASE("Prompt: a type whose definition did not run is an error", "[frontend][prompt][input]")
@@ -413,4 +497,162 @@ TEST_CASE("Prompt: what the engine can drop", "[frontend][prompt][input]")
     test.released.clear();
     std::ignore = test.run("let y = 1; let f () = y; let y = 2");
     CHECK(test.released.empty());
+}
+
+TEST_CASE("Prompt: a mistake that is found late ends the line", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    for (std::string const joiner: { " || ", " && ", "; ", "\n" })
+    {
+        CAPTURE(joiner);
+        CHECK(test.run("cd /; println nosuch" + joiner + "echo fallback") == "1-5, unknown name 'nosuch'");
+        CHECK(test.run("cd / && 1 + \"b\"" + joiner + "echo a; echo b || echo c").starts_with("1-5, "));
+    }
+    // What is skipped is no mistake: its names could come from the folder.
+    CHECK(test.run("cd / && println nosuch || echo fallback", { Failed }) == "1-5, 27-40");
+    CHECK(test.sessions.size() == 10);
+}
+
+TEST_CASE("Prompt: '!' in front of a name is a mistake", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::ignore = test.run("let ok = true");
+    auto const ran = test.sessions.size();
+    for (std::string const line: { "!ok || echo a",
+                                   "!ok && echo a",
+                                   "!ok; echo a",
+                                   "echo a; !ok",
+                                   "true && !ok || echo a",
+                                   "ok && !ok",
+                                   "!nosuch || echo a",
+                                   "!./run || echo a",
+                                   "!(ok) || echo a",
+                                   "& !ok || echo a",
+                                   "cd /; !ok || echo a" })
+    {
+        CAPTURE(line);
+        CHECK(test.run(line).starts_with("line: '!' does not negate a "));
+    }
+    CHECK(test.sessions.size() == ran);
+    auto const input = test.frontEnd.readLine("!ok || echo a", "/");
+    REQUIRE(input.diagnostics().size() == 1);
+    CHECK(input.diagnostics().front().hint == "write not ok");
+}
+
+TEST_CASE("Prompt: a name whose definition failed is no program", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    constexpr auto Mistake = "line: 'ok' is not defined, since its definition had a mistake";
+    constexpr auto LineMistake = "line: 'ok' is not defined, since the line that defines it had a mistake";
+    constexpr auto Failure = "line: 'ok' is not defined, since its definition failed";
+
+    /// A line that should define `ok`, and how its parts end.
+    struct Attempt
+    {
+        std::string line;
+        std::deque<End> ends;
+        std::string message;
+    };
+
+    for (auto const& [line, ends, message]: {
+             Attempt { "let ok = 10 / 0", { Failed }, Failure },
+             Attempt { "let ok = 10 / 0", { Stopped }, Failure },
+             Attempt { "let ok = 1", { { .end = PartEnd::Failed, .counted = {}, .isLost = true } }, Failure },
+             Attempt { "let (a, ok) = (1, 2)", { Failed }, Failure },
+             Attempt { "let ok = nosuch", {}, Mistake },
+             Attempt { "let ok dir = 1 + \"a\"", {}, Mistake },
+             Attempt { "let ok = )", {}, Mistake },
+             Attempt { "let ok = (1 +\n", {}, Mistake },
+             Attempt { "echo a; let ok = )", {}, Mistake },
+             Attempt { "let ok = 1; println nosuch", {}, LineMistake },
+             Attempt { "println nosuch; let ok = 1", {}, LineMistake },
+             Attempt { "echo ); let ok = 1", {}, LineMistake },
+             Attempt { "cd /; let ok = nosuch", {}, Mistake },
+             Attempt { "cd /; println nosuch; let ok = 1", {}, LineMistake },
+         })
+    {
+        CAPTURE(line);
+        auto fresh = TestFrontEnd {};
+        std::ignore = fresh.run(line, ends);
+        auto const ran = fresh.sessions.size();
+        for (std::string const use: { "ok",
+                                      "ok || echo WRONG",
+                                      "ok -f x || echo WRONG",
+                                      "ok build",
+                                      "ok-1",
+                                      "ok.size",
+                                      "ok |> println",
+                                      "ok | cat",
+                                      "echo a; ok",
+                                      "true && ok",
+                                      "println ok",
+                                      "let a = ok 1",
+                                      "echo $(ok)" })
+        {
+            CAPTURE(use);
+            CHECK(fresh.run(use) == message);
+            CHECK(fresh.frontEnd.look(use).status() == InputStatus::Faulty);
+        }
+        CHECK(fresh.sessions.size() == ran);
+        // Other words are programs as before, and so is what a `&` marks.
+        for (std::string const use:
+             { "ok-tool a", "./ok", "ok/run", "echo ok", "& ok build", "\"ok\" build" })
+        {
+            CAPTURE(use);
+            CHECK_FALSE(fresh.run(use).contains("line: "));
+        }
+        CHECK(fresh.run("let ok = 1; ok + 1") == "1-11, 13-19");
+        CHECK(fresh.run("ok") == "1-3");
+    }
+    SECTION("the hint names the program")
+    {
+        std::ignore = test.run("let ok = nosuch");
+        auto const input = test.frontEnd.readLine("ok -f x", "/");
+        REQUIRE(input.diagnostics().size() == 1);
+        CHECK(input.diagnostics().front().hint == "write it again, or & ok for a program of that name");
+    }
+    SECTION("an older definition is seen again")
+    {
+        std::ignore = test.run("let ok = 1");
+        std::ignore = test.run("let ok = 10 / 0", { Failed });
+        std::ignore = test.run("let ok = nosuch");
+        CHECK(test.run("ok") == "1-3");
+    }
+    SECTION("a built-in command is not the older definition, but a function of the library is")
+    {
+        std::ignore = test.run("let ls ...args = nosuch");
+        std::ignore = test.run("let println x = nosuch");
+        CHECK(test.run("ls") == "line: 'ls' is not defined, since its definition had a mistake");
+        CHECK(test.run("ls src") == "line: 'ls' is not defined, since its definition had a mistake");
+        CHECK(test.run("& ls") == "1-5");
+        CHECK(test.run("println 1") == "1-10");
+    }
+    SECTION("what was skipped, and what only looks like a definition, changes nothing")
+    {
+        std::ignore = test.run("false && let cat ...args = & bat ...args", { Failed });
+        std::ignore = test.run("type grep");
+        CHECK(test.run("cat a") == "1-6");
+        CHECK(test.run("grep a b") == "1-9");
+    }
+    SECTION("a line that is only incomplete, and one that is looked at")
+    {
+        CHECK(test.frontEnd.readLine("let ok = (1 +", "/").status() == InputStatus::Incomplete);
+        CHECK(test.frontEnd.look("let ok = nosuch").status() == InputStatus::Faulty);
+        CHECK(test.run("ok") == "1-3");
+    }
+}
+
+TEST_CASE("Prompt: nothing of a text with a mistake runs, however it is divided", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    for (std::string const text: { "! touch a \\\necho TRACE",
+                                   "echo a; ! sort <<X; echo b\necho TRACE\nX\necho c",
+                                   "echo a\n! sort <<'X'\necho TRACE\nX",
+                                   "for x in a b; do\necho TRACE\ndone",
+                                   "echo a && ! echo \"b\necho TRACE\n\"" })
+    {
+        CAPTURE(text);
+        CHECK(test.run(text).starts_with("line: "));
+    }
+    CHECK(test.sessions.empty());
 }

@@ -812,7 +812,8 @@ std::optional<SyntaxToken> TokenCursor::readWord()
         .text = _text.substr(start.offset, length),
         .range = { .line = start.line, .column = start.column, .endLine = start.line, .endColumn = column },
         .holeBraces = _last.holeBraces,
-        .hasSpaceBefore = start.offset != end.offset
+        .hasSpaceBefore = start.offset != end.offset,
+        .isBareWord = true
     };
     if (auto const* const info = findWord(word.text))
         word.word = info->word;

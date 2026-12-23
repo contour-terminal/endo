@@ -8,6 +8,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/PromptScope.hpp>
@@ -26,6 +27,10 @@ struct CheckedPart
     std::shared_ptr<ModuleInterface const> interface;
     SessionUses uses;                    ///< What the tree holds on to.
     std::vector<Diagnostic> diagnostics; ///< What is wrong or suspicious.
+    /// The part with its names and types, also after an error in them; for looking at a line. Nothing if it
+    /// uses a name whose command did not run.
+    std::optional<TypedFile> typed;
+    ModuleExports imported; ///< The sessions whose names the part uses, and the modules that it imports.
 };
 
 /// Checks a part of a line, and turns it into a tree that can run.

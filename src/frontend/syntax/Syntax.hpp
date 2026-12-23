@@ -761,6 +761,7 @@ struct Expr
                               LetIn,
                               Block,
                               CommandExpr,
+                              WordList,
                               Unreachable,
                               ErrorExpr>;
 

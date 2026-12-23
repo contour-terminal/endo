@@ -25,18 +25,32 @@ enum class CommandPlacement : uint8_t
     OnlyStage, ///< Only alone: it reads and prints nothing, and changes the shell itself.
 };
 
+/// In what code a command that only the prompt has can stand.
+enum class CommandScope : uint8_t
+{
+    Everywhere, ///< Also in functions.
+    /// Only in top-level code, also in a branch or loop there: of a typed line, of init.endo and of a file
+    /// that `source` runs. A function could run a changed file later without anybody being asked.
+    TopLevel,
+    TypedLine, ///< The same, but only of a typed line.
+};
+
 /// A command that Endo implements itself.
 struct BuiltinCommand
 {
     std::string_view name;         ///< The name.
     CommandUse use {};             ///< Where it can be used.
     CommandPlacement placement {}; ///< Where it can stand in a pipeline.
+    CommandScope scope {};         ///< In what code it can stand, if it is PromptOnly.
 };
 
 /// The built-in commands, sorted by name. The shell has the implementations; a test there compares its table
 /// with this one.
 inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
-    { .name = ".", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = ".",
+      .use = CommandUse::PromptOnly,
+      .placement = CommandPlacement::OnlyStage,
+      .scope = CommandScope::TopLevel },
     { .name = "basename", .use = CommandUse::Files },
     { .name = "bg", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "bind", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
@@ -47,7 +61,10 @@ inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
     { .name = "cp", .use = CommandUse::Files },
     { .name = "cut", .use = CommandUse::Files },
     { .name = "date", .use = CommandUse::Files },
-    { .name = "dirconfig", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = "dirconfig",
+      .use = CommandUse::PromptOnly,
+      .placement = CommandPlacement::OnlyStage,
+      .scope = CommandScope::TypedLine },
     { .name = "dirname", .use = CommandUse::Files },
     { .name = "echo", .use = CommandUse::Files },
     { .name = "exit", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
@@ -78,7 +95,10 @@ inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
     { .name = "set-user-var", .use = CommandUse::Files },
     { .name = "sleep", .use = CommandUse::Files },
     { .name = "sort", .use = CommandUse::Files },
-    { .name = "source", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
+    { .name = "source",
+      .use = CommandUse::PromptOnly,
+      .placement = CommandPlacement::OnlyStage,
+      .scope = CommandScope::TopLevel },
     { .name = "source-env", .use = CommandUse::PromptOnly, .placement = CommandPlacement::OnlyStage },
     { .name = "tail", .use = CommandUse::Files },
     { .name = "tee", .use = CommandUse::Files },
