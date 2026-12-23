@@ -13,6 +13,7 @@ endforeach()
 add_subdirectory(CoreVM)
 add_subdirectory(typedtree)
 add_subdirectory(endo-language)
+add_subdirectory(frontend)
 add_subdirectory(endo-test)
 
 if(NOT EMSCRIPTEN)
@@ -27,3 +28,7 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(dap)
     add_subdirectory(shell)
 endif()
+
+# The strict front end must stay free of CoreVM, which the runtime that follows will replace.
+include(ForbidLinking)
+endo_forbid_linking(CoreVM endo-typedtree endo-lexer endo-frontend)

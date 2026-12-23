@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <typedtree/Tree.hpp>
+
+/// The front end of the strict language.
+namespace endo::frontend
+{
+
+/// Lines and columns start at 1, columns count Unicode characters, the end column is one past the
+/// last character.
+using typedtree::SourceRange;
+
+/// How much a diagnostic weighs.
+enum class Severity : uint8_t
+{
+    Error,   ///< The program is rejected.
+    Warning, ///< The program is accepted, but something looks wrong.
+    Note,    ///< Additional information on another diagnostic.
+};
+
+/// One message about one place in a source file.
+struct Diagnostic
+{
+    Severity severity {}; ///< How much it weighs.
+    std::string message;  ///< What is wrong.
+    std::string file;     ///< The name of the file.
+    SourceRange range;    ///< The place in the file.
+    std::string hint;     ///< How to fix it; empty if there is no suggestion.
+};
+
+/// Collects the diagnostics of one file, in the order in which they are reported.
+class Diagnostics
+{
+  public:
+    /// @param file The name of the file that the diagnostics are about.
+    explicit Diagnostics(std::string file);
+
+    /// Reports an error.
+    /// @param range The place in the file.
+    /// @param message What is wrong.
+    /// @param hint How to fix it; empty if there is no suggestion.
+    void error(SourceRange range, std::string message, std::string hint = {});
+
+    /// Reports a warning.
+    /// @param range The place in the file.
+    /// @param message What looks wrong.
+    /// @param hint How to fix it; empty if there is no suggestion.
+    void warning(SourceRange range, std::string message, std::string hint = {});
+
+    /// Adds information to what was reported before.
+    /// @param range The place in the file.
+    /// @param message The information.
+    void note(SourceRange range, std::string message);
+
+    /// @return Whether an error has been reported.
+    [[nodiscard]] bool hasErrors() const noexcept;
+
+    /// @return Everything reported, in order. The view is valid until the next report.
+    [[nodiscard]] std::span<Diagnostic const> all() const noexcept;
+
+  private:
+    void add(Severity severity, SourceRange range, std::string message, std::string hint);
+
+    std::string _file;
+    std::vector<Diagnostic> _diagnostics;
+};
+
+/// Writes a diagnostic for a terminal: the message, the place, the source line, a line with carets
+/// under the range and, if there is a hint, a `fix:` line. Every line ends with a line feed.
+///
+/// The carets cover the range on its first line, in terminal columns, and there is at least one. A
+/// range that reaches behind the source is shown at the nearest place that exists.
+/// @param diagnostic The diagnostic.
+/// @param source The whole text of the file the diagnostic is about.
+/// @return The text.
+[[nodiscard]] std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source);
+
+} // namespace endo::frontend
