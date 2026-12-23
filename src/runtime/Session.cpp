@@ -8,7 +8,9 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -65,6 +67,29 @@ namespace
         auto const rows = std::span { TrapTexts };
         auto const row = std::ranges::find(rows, trap.code, &TrapText::code);
         return row != rows.end() ? std::string { row->text } : api::specMessage(trap);
+    }
+
+    /// What users read about a check of the runtime module.
+    struct CheckText
+    {
+        RuntimeCheck check;    ///< The check.
+        std::string_view text; ///< What users read.
+    };
+
+    constexpr auto CheckTexts = std::array {
+        CheckText { .check = RuntimeCheck::LazyNeedsItself, .text = "a lazy value needs its own value" },
+    };
+
+    /// @return What users read about a `failure` with these numbers; nothing if it is none of the runtime
+    ///         module.
+    std::optional<std::string_view> describeRuntimeCheck(int32_t module, int32_t check)
+    {
+        if (module != RuntimeModuleNumber)
+            return std::nullopt;
+        auto const rows = std::span { CheckTexts };
+        auto const row = std::ranges::find(
+            rows, check, [](CheckText const& it) { return int32_t { std::to_underlying(it.check) }; });
+        return row != rows.end() ? std::optional { row->text } : std::nullopt;
     }
 
     /// The part of a session that host functions refer to, so it never moves.
@@ -253,6 +278,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
 
     // The state does not move, and outlives its store and with it the host functions.
     state->hostSide->describeFailure = [records = &state->records](int32_t number, int32_t mark) {
+        if (auto const check = describeRuntimeCheck(number, mark))
+            return std::format("check failed during cleanup: {}\n", *check);
         // A check that does not exist becomes an error only if it ends the program: see endingOf().
         auto const* const failed = findMark(*records, number, mark);
         if (failed == nullptr)
@@ -408,6 +435,8 @@ std::expected<Ending, std::string> Session::State::endingOf(
     {
         case EndingKind::Returned: return Completed {};
         case EndingKind::Failure: {
+            if (auto const check = describeRuntimeCheck(first, second))
+                return RuntimeFailure { .message = std::string { *check } };
             auto const* const mark = findMark(records, first, second);
             if (mark == nullptr)
                 return std::unexpected { std::format(

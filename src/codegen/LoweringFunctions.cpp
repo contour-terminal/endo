@@ -405,6 +405,8 @@ namespace
     {
         return pushDeferred(lowering, expr, lazy.captures, "lazy", lowerLambdaBody).transform([&] {
             lowering.code().emit(RefNull, GenericValue);
+            // Its body is not running.
+            lowering.code().constI32(0);
             lowering.code().emit(StructNew, lowering.module().runtimeType("lazy"));
         });
     }

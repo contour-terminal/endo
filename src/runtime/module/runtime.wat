@@ -137,7 +137,9 @@
     ;; Computes it: a function without parameters, which no program can call itself. Null once it has done so. Not the value tells that,
     ;; as an empty list is null.
     (field $body (mut (ref null $function)))
-    (field $value (mut eqref))))
+    (field $value (mut eqref))
+    ;; The $era in which $body is running; 0 if it is not.
+    (field $computed_in (mut i32))))
   ;; A sequence: a function without parameters that gives a new $frame, which no program can call itself.
   (type $seq (struct (field $body (ref $function))))
   (rec
@@ -165,7 +167,12 @@
   (import "host" "format_f32" (func $format_f32 (param f32 (ref array)) (result i32)))
   (import "host" "format_f64" (func $format_f64 (param f64 (ref array)) (result i32)))
 
-  ;; A failed check: the number of the module it is in, and the number of its mark there.
+  ;; Counts the calls of `recover`, from 1. A trap leaves the marks of all that was going on behind, as in a
+  ;; $lazy; that they name an earlier era tells that they no longer hold.
+  (global $era (mut i32) (i32.const 1))
+
+  ;; A failed check: the number of the module it is in, and the number of its mark there. If this module itself
+  ;; checked something, -1 and a RuntimeCheck.
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
   (tag $exit (export "exit") (param i32))
@@ -1495,17 +1502,27 @@
       (f64.eq (local.get $left) (local.get $right))
       (f64.gt (local.get $left) (local.get $right))))
 
-  ;; The built-in force: the value of $lazy, which is computed the first time. If that fails, the next call
-  ;; tries again.
+  ;; The built-in force: the value of $lazy, which is computed the first time. If that ends with an exception,
+  ;; the next call tries again. A body that needs the value it computes is a failed check.
   (func (export "force") (param $lazy (ref $lazy)) (result eqref)
-    (local $body (ref $function))
+    (local $body (ref $function)) (local $exception exnref)
     (block $known
       (local.set $body (br_on_null $known (struct.get $lazy $body (local.get $lazy))))
-      (struct.set $lazy $value (local.get $lazy)
-        (call_ref $code_0
-          (local.get $body)
-          (ref.cast (ref $code_0) (struct.get $function $code (local.get $body)))))
-      (struct.set $lazy $body (local.get $lazy) (ref.null $function)))
+      (if (i32.eq (struct.get $lazy $computed_in (local.get $lazy)) (global.get $era))
+        ;; RuntimeCheck LazyNeedsItself
+        (then (throw $failure (i32.const -1) (i32.const 0))))
+      (struct.set $lazy $computed_in (local.get $lazy) (global.get $era))
+      (local.set $exception
+        (block $failed (result exnref)
+          (try_table (catch_all_ref $failed)
+            (struct.set $lazy $value (local.get $lazy)
+              (call_ref $code_0
+                (local.get $body)
+                (ref.cast (ref $code_0) (struct.get $function $code (local.get $body))))))
+          (struct.set $lazy $body (local.get $lazy) (ref.null $function))
+          (br $known)))
+      (struct.set $lazy $computed_in (local.get $lazy) (i32.const 0))
+      (throw_ref (local.get $exception)))
     (struct.get $lazy $value (local.get $lazy)))
 
   ;; Begins a traversal of $seq.
@@ -1578,6 +1595,7 @@
   ;; Makes this module's state right again after a trap, which skips the code that does so otherwise. To be
   ;; called once no program is running any more.
   (func (export "recover")
+    (global.set $era (i32.add (global.get $era) (i32.const 1)))
     (global.set $countdown (global.get $interval))
     (global.set $cleaning (i32.const 0))
     (global.set $stop_later (i32.const 0))

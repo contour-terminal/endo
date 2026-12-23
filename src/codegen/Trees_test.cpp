@@ -249,6 +249,7 @@ std::string describe(runtime::Ending const& ending)
                                                  failure.file,
                                                  failure.range.line);
                           },
+                          [](runtime::RuntimeFailure const& failure) { return failure.message; },
                           [](runtime::Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
                           [](runtime::Abandoned const& abandoned) { return abandoned.reason; },
@@ -617,8 +618,8 @@ struct Expectations
     std::string errors;          ///< `expect-error-output`: a line of errors each.
     std::string refusal;         ///< `expect-refused`: why the session does not run the module; else empty.
     std::optional<int> exitCode; ///< `expect-exit`: the code the program ends itself with.
-    std::optional<std::string> failure;           ///< `expect-failure`: file, kind of mark and range.
-    std::optional<std::string> abandoned;         ///< `expect-abandoned`: the reason, a trap.
+    std::optional<std::string> failure;   ///< `expect-failure`: file, kind of mark and range, or a message.
+    std::optional<std::string> abandoned; ///< `expect-abandoned`: the reason, a trap.
     Cancellation cancellation = Cancellation::No; ///< `expect-cancelled`: Ctrl-C ends the program.
     std::vector<runtime::CtrlC> interrupts;       ///< `interrupts`: what TestHost::reset() takes.
     std::optional<std::size_t> questions;         ///< `expect-questions`: how often it asks for Ctrl-C.
@@ -782,6 +783,8 @@ void runTreeFiles(fs::path const& path)
             if (auto const* const failed = std::get_if<Failure>(&*ending))
                 failure =
                     std::format("{} {} {}", failed->file, toString(failed->kind), textOf(failed->range));
+            if (auto const* const failed = std::get_if<runtime::RuntimeFailure>(&*ending))
+                failure = failed->message;
             CHECK(failure == expected.failure);
             auto abandoned = std::optional<std::string> {};
             if (auto const* const stopped = std::get_if<runtime::Abandoned>(&*ending))
