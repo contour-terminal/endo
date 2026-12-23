@@ -385,7 +385,8 @@ if(ENDO_TESTING)
         enable_clang_tidy(test-endo-display)
         enable_static_linking(test-endo-display)
 
-        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp)
+        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp
+            interactive/ShellVariables_test.cpp)
         target_link_libraries(test-endo-interactive endo-shell core::testing Catch2::Catch2)
         add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
         set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)

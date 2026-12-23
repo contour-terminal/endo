@@ -17,9 +17,12 @@
 #include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <core/platform/FileSystem.hpp>
+#include <core/platform/PathUtils.hpp>
 
 #include <algorithm>
 #include <cstdlib>
+#include <exception>
+#include <format>
 #include <functional>
 #include <optional>
 #include <span>
@@ -32,6 +35,7 @@
 #include <commands/Pipeline.hpp>
 #include <commands/PromptCommands.hpp>
 #include <commands/Reader.hpp>
+#include <commands/SystemText.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
@@ -116,6 +120,40 @@ struct PromptSession::State
         services.promptCommands = &shellCommands;
     }
 
+    /// Runs something from which no exception may come out. It shows why there was one.
+    /// @param fallback The result then.
+    /// @param run What to run.
+    template <typename Result, typename Run>
+    Result guarded(Result fallback, Run const& run)
+    {
+        try
+        {
+            return run();
+        }
+        catch (std::exception const& error)
+        {
+            auto const text = std::format("endo: {}\n", frontend::printable(error.what()));
+            std::ignore = host.write(runtime::Stream::Error, text);
+            return fallback;
+        }
+    }
+
+    /// Runs a line and sets shellExit.
+    /// @return `$?`.
+    int run(std::string const& line)
+    {
+        std::ignore = jobs.takeSignaledEnd();
+        auto const result = lines->runLine(line);
+        auto const isIncomplete = result.status == frontend::InputStatus::Incomplete;
+        if (isIncomplete)
+            lines->refuseIncomplete(line);
+        std::ignore = host.flush();
+        shellExit = result.shellExit;
+        if (isIncomplete)
+            return EXIT_FAILURE;
+        return result.status == frontend::InputStatus::Empty ? lastExitCode : result.exitCode;
+    }
+
     /// Shows a question and reads the answer, see SessionFiles::Parts::ask.
     std::optional<std::string> ask(std::string_view text)
     {
@@ -152,6 +190,8 @@ struct PromptSession::State
     std::optional<engine::SessionFiles> sessionFiles; ///< Set by create().
     std::optional<engine::PromptLines> lines;         ///< Set by create().
     int lastExitCode = 0;
+    std::optional<int> shellExit; ///< See LineResult::shellExit.
+    std::string folder;           ///< The working directory when it was last known.
 };
 
 std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create(Parts const& parts)
@@ -198,39 +238,47 @@ PromptSession::~PromptSession() = default;
 
 std::optional<int> PromptSession::start()
 {
-    auto const exitCode = _state->sessionFiles->start(*_state->lines);
-    std::ignore = _state->host.flush();
-    return exitCode;
+    return _state->guarded(std::optional<int> {}, [this] {
+        auto const exitCode = _state->sessionFiles->start(*_state->lines);
+        std::ignore = _state->host.flush();
+        return exitCode;
+    });
 }
 
 PromptLook PromptSession::look()
 {
-    if (auto const size = _state->tty->getSize())
-        setTerminalSize(*_state->variables, *size);
-    auto const folder = _state->directory->currentDirectory().generic_u8string();
-    return { .directory = { folder.begin(), folder.end() }, .lastExitCode = _state->lastExitCode };
+    return _state->guarded(PromptLook {}, [this] {
+        if (auto const size = _state->tty->getSize())
+        {
+            setTerminalSize(*_state->variables, *size);
+            auto& terminal = _state->services.terminal;
+            terminal.columns = size->cols;
+            terminal.rows = size->rows;
+            terminal.widthInPixels = size->xpixel;
+            terminal.heightInPixels = size->ypixel;
+            _state->engine->setTerminal(terminal);
+        }
+        // One that somebody has deleted is still what the user knows.
+        if (auto const folder = commands::currentDirectory(*_state->directory))
+            _state->folder = core::platform::normalizePath(*folder);
+        return PromptLook { .directory = _state->folder, .lastExitCode = _state->lastExitCode };
+    });
 }
 
 std::vector<std::string> PromptSession::takeNews()
 {
-    auto news = std::vector<std::string> {};
-    for (auto const& job: _state->jobs.takeNews())
-        news.push_back(frontend::printable(commands::describeJob(job)));
-    return news;
+    return _state->guarded(std::vector<std::string> {}, [this] {
+        auto news = std::vector<std::string> {};
+        for (auto const& job: _state->jobs.takeNews())
+            news.push_back(frontend::printable(commands::describeJob(job)));
+        return news;
+    });
 }
 
 LineResult PromptSession::run(std::string const& line)
 {
-    std::ignore = _state->jobs.takeSignaledEnd();
-    auto result = _state->lines->runLine(line);
-    if (result.status == frontend::InputStatus::Incomplete)
-    {
-        _state->lines->refuseIncomplete(line);
-        result.exitCode = EXIT_FAILURE;
-    }
-    std::ignore = _state->host.flush();
-    if (result.status != frontend::InputStatus::Empty)
-        _state->lastExitCode = result.exitCode;
+    auto const memory = line.starts_with(' ') ? LineMemory::Forgotten : LineMemory::Kept;
+    _state->lastExitCode = _state->guarded(EXIT_FAILURE, [&] { return _state->run(line); });
     auto outcome =
         shellintegration::CommandOutcome { .status = _state->lastExitCode, .signal = std::nullopt };
     // Only if the line has ended with it: something else can have run behind that program.
@@ -239,9 +287,7 @@ LineResult PromptSession::run(std::string const& line)
         outcome.signal = end->signal;
         outcome.stopped = end->isStopped;
     }
-    return { .outcome = outcome,
-             .shellExit = result.shellExit,
-             .memory = line.starts_with(' ') ? LineMemory::Forgotten : LineMemory::Kept };
+    return { .outcome = outcome, .shellExit = _state->shellExit, .memory = memory };
 }
 
 void PromptSession::setColorScheme(core::tui::ColorScheme /*scheme*/)
@@ -262,7 +308,10 @@ void PromptSession::end(TerminalState terminal)
         // A program that did not want to end has used it up.
         engine::renewClosingPatience();
     }
-    _state->lines->leaveAll();
+    std::ignore = _state->guarded(0, [this] {
+        _state->lines->leaveAll();
+        return 0;
+    });
     std::ignore = _state->host.flush();
 }
 

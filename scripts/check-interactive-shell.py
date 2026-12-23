@@ -34,21 +34,50 @@ NORMAL_MODE = termios.ICANON | termios.ECHO | termios.ISIG
 class Shell:
     """A shell on a terminal of its own, with an empty home directory."""
 
-    def __init__(self, endo: str, home: str, ignored: tuple[int, ...] = ()) -> None:
+    def __init__(
+        self, endo: str, home: str, ignored: tuple[int, ...] = (), folder: str = "", hold: bool = False
+    ) -> None:
+        """With @p hold it runs below a process that says on the terminal when it is stopped, as a shell in a
+        shell does. The system stops no process that nobody could continue."""
         self.output = b""
+        self.number = os.path.join(home, "number")
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
             for each in ignored:
                 signal.signal(each, signal.SIG_IGN)
             # Nothing is drawn on a terminal without a size.
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
-            os.chdir(home)
+            os.chdir(folder or home)
+            if hold:
+                self.hold()
             environment = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "C.UTF-8"}
             os.execve(endo, [endo, "--engine=isoline"], environment)
 
-    def read(self) -> None:
+    def hold(self) -> None:
+        """Goes on as the child in a process group of its own; the parent watches and ends as that does."""
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        child = os.fork()
+        if child == 0:
+            os.setpgid(0, 0)
+            os.tcsetpgrp(0, os.getpid())
+            signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+            return
+        with open(self.number, "w", encoding="ascii") as file:
+            file.write(f"{child}\n")
+        while True:
+            _, status = os.waitpid(child, os.WUNTRACED)
+            if not os.WIFSTOPPED(status):
+                os._exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 255)
+            os.write(1, b"[stopped]")
+
+    def held(self) -> int:
+        """The process of the shell itself."""
+        with open(self.number, encoding="ascii") as file:
+            return int(file.read())
+
+    def read(self, wait: float = 0.1) -> None:
         """Takes what was written, and answers what the shell asks its terminal."""
-        if not select.select([self.terminal], [], [], 0.1)[0]:
+        if not select.select([self.terminal], [], [], wait)[0]:
             return
         try:
             chunk = os.read(self.terminal, 65536)
@@ -123,6 +152,46 @@ def check_lines(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_deleted_folder(endo: str, home: str) -> None:
+    """Somebody deletes the working directory: the shell goes on."""
+    folder = os.path.join(home, "folder")
+    os.mkdir(folder)
+    shell = Shell(endo, home, folder=folder)
+    shell.read_until(PROMPT)
+    os.rmdir(folder)
+    shell.send(b"let = 1\r")
+    shell.read_until(FINISHED)
+    shell.read_until(PROMPT)
+    shell.send(b"\x04")
+    time.sleep(0.1)
+    shell.send(b"\x04")
+    expect("Ctrl-D in a deleted folder", shell.has_ended(), "exit 0")
+    shell.hang_up()
+
+
+def check_stop(endo: str, home: str) -> None:
+    """Ctrl-Z stops the shell at the prompt, but not because of one from before."""
+    shell = Shell(endo, home, hold=True)
+    end = time.monotonic() + WAIT_SECONDS
+    # The terminal is prepared, in its normal mode again, and the session is being made.
+    shell.read_until(b"\x1b[?996n")
+    while termios.tcgetattr(shell.terminal)[3] & NORMAL_MODE != NORMAL_MODE:
+        if time.monotonic() > end:
+            raise AssertionError("the terminal does not come back to its normal mode")
+        shell.read(0.001)
+    os.kill(shell.held(), signal.SIGTSTP)
+    shell.read_until(PROMPT)
+    os.kill(shell.held(), signal.SIGTSTP)
+    shell.read_until(b"[stopped]")
+    os.kill(shell.held(), signal.SIGCONT)
+    shell.read_until(PROMPT)
+    shell.send(b"\x04")
+    time.sleep(0.1)
+    shell.send(b"\x04")
+    expect("Ctrl-D after a stop", shell.has_ended(), "exit 0")
+    shell.hang_up()
+
+
 def check_start(endo: str, home: str) -> None:
     """A faulty init.endo is told and keeps nobody from the prompt; a SIGHUP ends a shell that waits there."""
     folder = os.path.join(home, ".config", "endo")
@@ -154,6 +223,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as home:
         try:
             check_lines(endo, home)
+            check_deleted_folder(endo, home)
+            check_stop(endo, home)
             check_start(endo, home)
             check_hang_up(endo, home, (), f"signal {int(signal.SIGHUP)}")
             check_hang_up(endo, home, (signal.SIGHUP,), "exit 0")

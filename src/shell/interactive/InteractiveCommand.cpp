@@ -18,12 +18,14 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <print>
 #include <random>
 #include <vector>
 
+#include <commands/SystemText.hpp>
 #include <platform/SystemInformation.hpp>
 
 namespace endo::interactive
@@ -52,7 +54,9 @@ namespace
         auto const& files = core::platform::NativeFileSystem::instance();
         auto const variables = core::platform::nativeProcessEnvironment();
         auto const directory = core::platform::nativeWorkingDirectory();
-        setShellVariables(*variables, directory->currentDirectory());
+        // Somebody can have deleted it.
+        setShellVariables(*variables,
+                          commands::currentDirectory(*directory).value_or(std::filesystem::path {}));
         auto integration =
             ShellIntegration { tty,
                                *variables,
@@ -73,6 +77,11 @@ namespace
                                            .environment = *variables,
                                            .workingDirectory = *directory,
                                            .files = files } };
+        if (!input.isReady())
+        {
+            std::println(stderr, "endo: this terminal cannot show a prompt");
+            return EXIT_FAILURE;
+        }
         auto const config = core::platform::configHome(*variables);
         auto const session = PromptSession::create({
             .tty = tty,
@@ -114,7 +123,16 @@ int runInteractive()
         std::println(stderr, "endo: interactive mode requires a terminal.");
         return EXIT_FAILURE;
     }
-    auto const exitCode = runOn(tty);
+    auto exitCode = EXIT_FAILURE;
+    try
+    {
+        exitCode = runOn(tty);
+    }
+    catch (std::exception const& error)
+    {
+        // The terminal is in its normal mode again: all that was in runOn() is gone.
+        std::println(stderr, "endo: the shell has to end: {}", error.what());
+    }
     if (engine::hasHungUp())
         engine::endByHangUp();
     return exitCode;

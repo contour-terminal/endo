@@ -52,6 +52,9 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
     TerminalInputLine& operator=(TerminalInputLine&&) = delete;
     ~TerminalInputLine() override;
 
+    /// @return Whether the terminal could be prepared. If not, nobody can type anything.
+    [[nodiscard]] bool isReady() const { return _prompt.ready(); }
+
     void takeTerminal() override;
     void giveTerminal() override;
     void withInterrupt(std::function<void()> const& run) override;
@@ -73,9 +76,11 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
         ~Signals();
     };
 
-    // What ends is collected by commands::Jobs. The signal only wakes read().
+    // What ends is collected by commands::Jobs.
     void onSigchld() override {}
 
+    /// Stops the shell, but only at the prompt. While a line runs, the key was meant for that; and built-in
+    /// commands, which run in the shell itself, cannot be stopped.
     void onSigtstp() override;
 
     // Whoever continues the shell does so inside of onSigtstp().

@@ -45,7 +45,8 @@ TerminalInputLine::TerminalInputLine(Parts const& parts): _parts { parts }, _sig
         return found != _look.texts.end() ? std::optional { found->second } : std::nullopt;
     });
     _prompt.setOnIdle([] { SignalHandler::processPendingSignals(); });
-    // macOS wakes nobody when a job has ended, and no system does for SIGHUP.
+    // Nothing wakes the prompt for SIGHUP, nor at the right moment for the end of a job: SIGCHLD comes before
+    // commands::Jobs has noted it, and not at all on macOS and Windows.
     _prompt.setLongestWait(std::chrono::seconds { 1 });
     _prompt.setHangUpQuestion(&engine::hasHungUp);
     _prompt.setNewsSource(
@@ -69,6 +70,9 @@ TerminalInputLine::~TerminalInputLine() = default;
 
 void TerminalInputLine::takeTerminal()
 {
+    // Those from before are not meant for the prompt, see onSigtstp().
+    SignalHandler::processSignalFd();
+    SignalHandler::processPendingSignals();
     _prompt.resume();
     _hasTerminal = true;
 }
@@ -129,8 +133,7 @@ Input TerminalInputLine::read(InputListener& listener)
     _listener = nullptr;
     if (_prompt.terminalGone())
         return TerminalIsGone {};
-    // Also if the terminal could not be prepared: nobody could ever type anything.
-    if (!_prompt.ready())
+    if (!isReady())
         return EndOfInput {};
     if (_prompt.lastAction() == PromptComponent::Action::Submit)
         return EnteredLine { std::move(text) };
@@ -144,15 +147,12 @@ void TerminalInputLine::remember(std::string const& line)
 
 void TerminalInputLine::onSigtstp()
 {
-    auto const hadTerminal = _hasTerminal;
-    if (hadTerminal)
-        giveTerminal();
+    if (!_hasTerminal)
+        return;
+    giveTerminal();
     SignalHandler::suspendSelf();
-    if (hadTerminal)
-    {
-        takeTerminal();
-        _prompt.display();
-    }
+    takeTerminal();
+    _prompt.display();
 }
 
 void TerminalInputLine::setColorScheme(core::tui::ColorScheme scheme)
