@@ -147,6 +147,38 @@ namespace
             lowering, expr, OverflowOnly, [&](TypeId type) { return emitSumOfList(lowering, expr, type); });
     }
 
+    // ---- The number without its sign
+
+    Lowered lowerAbs(Lowering& lowering, Expr const& expr)
+    {
+        if (isBigint(lowering, expr.type))
+            return lowering.lowerAll(expr.children).transform([&] { emitBigintMagnitude(lowering); });
+        return requireNumber(lowering, expr.type).and_then([&](Number const& number) {
+            return lowering.lowerAll(expr.children).transform([&] {
+                auto& code = lowering.code();
+                if (number.isFloat())
+                    code.emit(number.machine == Machine::F32 ? F32Abs : F64Abs);
+                if (!number.isSigned())
+                    return;
+                auto const value = code.temporary(number.info().value);
+                code.emit(LocalSet, value);
+                lowering.failIf(expr, MarkKind::Overflow, [&] {
+                    code.emit(LocalGet, value);
+                    pushInteger(code, number, number.least);
+                    emitComparison(code, number, CompareOp::Eq);
+                });
+                pushInteger(code, number, 0);
+                code.emit(LocalGet, value);
+                code.emit(number.info().arithmetic.at(std::to_underlying(ArithOp::Sub)).value());
+                code.emit(LocalGet, value);
+                code.emit(LocalGet, value);
+                pushInteger(code, number, 0);
+                emitComparison(code, number, CompareOp::Lt);
+                code.emit(Select);
+            });
+        });
+    }
+
     // ---- Arithmetic whose result may not fit
 
     /// What to do with an operation.
@@ -420,6 +452,7 @@ namespace
     constexpr auto Pow = Operation { .op = ArithOp::Pow };
 
     constexpr auto BuiltinRules = std::to_array<BuiltinRule>({
+        { .name = "abs", .lower = lowerAbs },
         { .name = "sum", .lower = lowerSum },
         { .name = "checkedSum", .lower = lowerCheckedSum },
 

@@ -417,6 +417,7 @@ class Parser
     void failSingleQuotes();
     [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
+    void failWordAsName();
     void expectWord(Word word,
                     std::string_view text,
                     std::string_view relation,
@@ -534,6 +535,7 @@ class Parser
 
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
+    [[nodiscard]] bool isDefinedHere();
     void parseLetModifiers(Let& let);
     void failExportedFunction(SourceRange range);
     [[nodiscard]] Binding parseBinding(Opening const& opening, Let const& let);
@@ -640,6 +642,7 @@ class Parser
     [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument();
+    [[nodiscard]] static bool isForeignValue(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool canEndCondition(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool isSign(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool canStartOperand(SyntaxToken const& token) const noexcept;
@@ -653,6 +656,9 @@ class Parser
     [[nodiscard]] static PrimaryRule const* findPrimaryRule(SyntaxToken const& token) noexcept;
     [[nodiscard]] ExprPtr parsePrimary();
     [[nodiscard]] ExprPtr parseName();
+    [[nodiscard]] std::string asWritten(SourceRange const& range, std::string_view otherwise) const;
+    void checkSignedPower(Expr const& base, Expr const& exponent);
+    void checkSeparators(List const& list, std::span<SyntaxToken const> separators);
     [[nodiscard]] ExprPtr parseParen();
     [[nodiscard]] ExprPtr parseTupleRest(SourceRange const& start, ExprPtr first, Precedence loosest);
     [[nodiscard]] ExprPtr parseList();

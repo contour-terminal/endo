@@ -186,6 +186,16 @@ let rec forall (isWanted: 'a -> bool) (xs: list<'a>): bool =
 
 # --- Equal elements and order ---
 
+/// @return The larger of two values, or the first if they are equal. Not-a-number counts as the largest, as in
+///         `sort`.
+let max (a: 'a) (b: 'a): 'a =
+    if a >= b || not (a <= a) then a else b
+
+/// @return The smaller of two values, or the first if they are equal. Not-a-number counts as the largest, as in
+///         `sort`.
+let min (a: 'a) (b: 'a): 'a =
+    if a <= b || not (b <= b) then a else b
+
 /// @return The elements without repetitions. The first of equal elements stays. Not-a-number equals nothing,
 ///         so each one stays.
 let rec distinct (xs: list<'a>): list<'a> =

@@ -18,17 +18,6 @@ namespace endo::frontend::syntax
 
 namespace
 {
-    /// A name of a type that files do not have.
-    struct RemovedType
-    {
-        std::string_view name;        ///< The name.
-        std::string_view replacement; ///< What to use instead.
-    };
-
-    constexpr auto RemovedTypes = std::array {
-        RemovedType { .name = "string", .replacement = "str" },
-    };
-
     /// The words that are the name of a type although they are no names elsewhere.
     constexpr auto TypeKeywords = std::array { Word::Lazy, Word::Seq };
 
@@ -170,9 +159,6 @@ TypePtr Parser::parseNamedType()
 {
     auto const start = peek().range;
     auto name = parseDottedName();
-    if (auto const* const removed = findRow(RemovedTypes, name, &RemovedType::name))
-        report(
-            start, std::format("there is no type '{}'", name), std::format("use '{}'", removed->replacement));
     if (std::ranges::contains(ArgumentStarts, peek().kind) && !isBoundary(peek()))
         _cursor.splitAngle();
     auto const hasArguments = at(Token::Less) && !isBoundary(peek());

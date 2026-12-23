@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -189,6 +190,13 @@ void Parser::failExportedFunction(SourceRange range)
     fail(range, "functions cannot be exported to the environment", "remove 'export'");
 }
 
+/// @return Whether the current token stands where the name of a definition without parameters does.
+bool Parser::isDefinedHere()
+{
+    auto const next = _cursor.next().kind;
+    return next == Token::Equal || next == Token::Colon;
+}
+
 /// Reads the words between `let` and the name.
 void Parser::parseLetModifiers(Let& let)
 {
@@ -196,6 +204,8 @@ void Parser::parseLetModifiers(Let& let)
     // parameter of a function.
     while (auto const* const modifier = findRow(LetModifiers, peek().word, &LetModifier::word))
     {
+        if (isDefinedHere())
+            failWordAsName();
         auto const isRepeatedKind = choose(let.kind, modifier->kind);
         auto const isRepeatedRecursion = choose(let.recursion, modifier->recursion);
         if (choose(let.visibility, modifier->visibility) || isRepeatedKind || isRepeatedRecursion)
@@ -237,6 +247,8 @@ void Parser::checkSingleName(Let const& let, Pattern const& target)
 /// `target parameters: type clauses = body`
 Binding Parser::parseBinding(Opening const& opening, Let const& let)
 {
+    if ((peek().word == Word::True || peek().word == Word::False) && isDefinedHere())
+        failWordAsName();
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
     auto const isName = peek().isName() && !isBoundary(peek())
@@ -282,6 +294,15 @@ std::vector<Parameter> Parser::parseParameters()
     while ((peek().isName() || std::ranges::contains(ParameterStarts, peek().kind)) && !isBoundary(peek())
            && !startsClauseBehindParameters())
         parameters.push_back(parseParameter());
+    auto const rest = std::ranges::find(parameters, ParameterKind::Variadic, &Parameter::kind);
+    if (rest != parameters.end() && std::next(rest) != parameters.end())
+    {
+        fail(rest->range,
+             "a parameter with '...' takes all arguments that are left, so it has to be the last one",
+             "move it behind the others");
+        // A call then has all arguments, and no error of its own.
+        parameters.erase(std::next(rest), parameters.end());
+    }
     return parameters;
 }
 

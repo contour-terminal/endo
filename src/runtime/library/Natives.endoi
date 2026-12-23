@@ -279,6 +279,9 @@ val Json.query : str -> str -> result<list<str>, str>
 
 # --- Numbers ---
 
+/// The number without its sign. The smallest number of a signed type has no counterpart: it does not fit.
+val abs<'n: number> : 'n -> 'n marks overflow
+
 /// The sum of all elements, 0 for an empty list. Only the sum of all has to fit the type, not those on the
 /// way. Floats are added from the first to the last, starting with 0.
 val sum<'n: number> : list<'n> -> 'n marks overflow

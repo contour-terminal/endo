@@ -145,6 +145,18 @@ void emitBigintNegation(Lowering& lowering)
     lowering.call(lowering.module().runtimeFunction("bigint_negate"));
 }
 
+void emitBigintMagnitude(Lowering& lowering)
+{
+    auto& code = lowering.code();
+    auto const type = lowering.module().runtimeType("bigint");
+    auto const value = code.temporary(refTo(type));
+    code.emit(LocalSet, value);
+    code.constI32(0);
+    code.emit(LocalGet, value);
+    code.emit(StructGet, type, std::to_underlying(BigintField::Digits));
+    code.emit(StructNew, type);
+}
+
 void emitBigintComparison(Lowering& lowering, CompareOp op)
 {
     // Less, equal or greater is told by a number below, equal to or above 0.

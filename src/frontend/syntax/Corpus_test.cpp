@@ -131,8 +131,7 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
 {
     auto const isModule = [](Program const& program) {
         auto const fileName = std::string_view { program.name }.substr(program.name.rfind('/') + 1);
-        // Converted tests keep their names, such as `String_open.endo`. No module has a `_` in its name.
-        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0 && !fileName.contains('_');
+        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0;
     };
     CHECK_THAT(namesWhere(corpus(), isModule),
                Catch::Matchers::RangeEquals(std::array { "completers/SshHosts.endo"sv,

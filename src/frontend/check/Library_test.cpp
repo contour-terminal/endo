@@ -124,6 +124,9 @@ TEST_CASE("Library: the limits follow from the bodies")
     auto const expected = GENERATE(values<Expected>({
         { "sort", "list<'a> -> list<'a> with 'a: ordered" },
         { "distinct", "list<'a> -> list<'a> with 'a: comparable" },
+        { "max", "'a -> 'a -> 'a with 'a: ordered" },
+        { "min", "'a -> 'a -> 'a with 'a: ordered" },
+        { "abs", "'a -> 'a with 'a: number" },
         { "map", "('a -> 'b) -> list<'a> -> list<'b>" },
     }));
     CAPTURE(expected.name);
@@ -151,6 +154,11 @@ TEST_CASE("Library: programs keep to the limits")
     CHECK_THAT(typeErrorsIn("let xs = sort [fun x -> x + 1]"), !Equals(""));
     CHECK_THAT(typeErrorsIn("let xs = distinct [fun x -> x + 1]"), !Equals(""));
     CHECK_THAT(typeErrorsIn("let xs = sort [Some 1]"), !Equals(""));
+    CHECK_THAT(lastType("let x = max 1.5 2.0"), Equals("f64"));
+    CHECK_THAT(lastType("let s = min 5MB 6GB"), Equals("Size"));
+    CHECK_THAT(lastType("let x = abs (u8 5)"), Equals("u8"));
+    CHECK_THAT(typeErrorsIn("let x = max 1 2.0"), !Equals(""));
+    CHECK_THAT(typeErrorsIn("let x = abs \"a\""), !Equals(""));
 }
 
 TEST_CASE("Library: mistakes in the files")
@@ -169,7 +177,7 @@ TEST_CASE("Library: mistakes in the files")
         // A private function is unknown everywhere else.
         { "let private f (x: i64): i64 = x",
           "let g (x: i64): i64 = f x",
-          "Seq.endo:1:23 commands in files start with '&' -> write & in front of it\n" },
+          "Seq.endo:1:23 unknown name 'f' -> to run a program, write & in front of it\n" },
     }));
     CAPTURE(mistake.prelude);
     CHECK_THAT(errorsIn(mistake.prelude, mistake.seq), Equals(std::string { mistake.expected }));

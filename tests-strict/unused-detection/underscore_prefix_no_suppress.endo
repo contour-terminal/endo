@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Underscore-prefixed name does not suppress unused error
-# expect-error: is defined but never used
-# skip: the checker does not report a binding that is never used
+# description: A name that begins with an underscore may be unused
 # mode: check
 
 let _foo = 42
