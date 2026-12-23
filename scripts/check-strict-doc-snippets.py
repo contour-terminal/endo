@@ -13,6 +13,9 @@ A block is wrong if the checker finds an error in it or it stops with a failure.
 with `# => value` comments must also print exactly these values, one per line; the output
 of other blocks is not looked at. `--errors-only` looks at no output at all.
 
+A block whose first line is `# file: Name.endo` is a module, as for check-doc-snippets.py:
+the later blocks of the same page can import it. It is checked when one of them does.
+
 A block behind the line `<!-- endo-no-check -->` is left out.
 """
 
@@ -22,11 +25,13 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 ROOT = Path(__file__).resolve().parent.parent
 NO_CHECK = "<!-- endo-no-check -->"
 EXPECTED = "# =>"
+MODULE = "# file:"
+SNIPPET = "snippet.endo"  # The name of each script; a module cannot have it.
 FENCE = re.compile(r"^(\s*)```([\w-]*)\s*$")
 
 #: How endo-test starts its message about a test, and what that says about a snippet.
@@ -40,6 +45,7 @@ class Snippet:
     page: Path
     line: int
     source: str
+    modules: dict[str, str]  # The modules that the page has defined so far, by file name.
 
     def expected(self) -> list[str]:
         return [line.split(EXPECTED, 1)[1].strip() for line in self.source.splitlines() if EXPECTED in line]
@@ -71,9 +77,24 @@ def shown(page: Path) -> Path:
     return page.relative_to(ROOT) if page.is_relative_to(ROOT) else page
 
 
+def module_of(source: str) -> tuple[str | None, str]:
+    """Returns the file name and the text of a module block, or no name for another block."""
+    first, _, rest = source.partition("\n")
+    if not first.strip().startswith(MODULE):
+        return None, source
+    name = first.strip()[len(MODULE) :].strip()
+    path = PurePath(name)
+    if path.name != name or path.suffix not in (".endo", ".endoi") or name == SNIPPET:
+        sys.exit(f"error: invalid module file name: {name!r}")
+    return name, rest
+
+
 def write_test(directory: Path, number: int, snippet: Snippet) -> str:
-    # Lower case: a file with a PascalCase name is checked as a module.
-    name = f"snippet-{number:04}.endo"
+    # A directory of its own, so that it sees the modules of its page and nothing else.
+    name = f"{number:04}/{SNIPPET}"
+    (directory / name).parent.mkdir()
+    for module, text in snippet.modules.items():
+        (directory / name).parent.joinpath(module).write_text(text, encoding="utf-8")
     head = ["# mode: check"] + [f"# expect: {value}" for value in snippet.expected()]
     (directory / name).write_text("\n".join(head) + "\n\n" + snippet.source, encoding="utf-8")
     return name
@@ -107,15 +128,20 @@ def main() -> int:
 
     snippets = []
     prompt: dict[Path, int] = {}
-    left_out = 0
+    left_out = modules = 0
     for page in arguments.files or sorted((ROOT / "docs" / "strict").rglob("*.md")):
+        defined: dict[str, str] = {}
         for line, language, source, is_left_out in blocks(page):
-            if language == "endo-prompt":
+            module, text = module_of(source) if language == "endo" else (None, source)
+            if module:
+                defined[module] = text
+                modules += 1
+            elif language == "endo-prompt":
                 prompt[page] = prompt.get(page, 0) + 1
             elif language == "endo" and is_left_out:
                 left_out += 1
             elif language == "endo":
-                snippets.append(Snippet(page, line, source))
+                snippets.append(Snippet(page, line, source, dict(defined)))
     if not snippets:
         sys.exit("error: no ```endo blocks found")
 
@@ -124,7 +150,8 @@ def main() -> int:
         tests = {write_test(directory, number, snippet): snippet for number, snippet in enumerate(snippets)}
         # The snippets that write files do it in the temporary directory.
         report = subprocess.run(
-            [str(endo_test), "-d", str(directory), "-f", "tap"],
+            # The pattern leaves the modules out: they are no tests.
+            [str(endo_test), "-d", str(directory), "-f", "tap", f"*/{SNIPPET}"],
             cwd=directory,
             capture_output=True,
             text=True,
@@ -151,7 +178,7 @@ def main() -> int:
     if failures and report.stderr:
         print(report.stderr, file=sys.stderr)
     print(f"{len(snippets)} snippets: {ran} run, {checked} checked only, {len(failures)} wrong, "
-          f"{left_out} left out; {sum(prompt.values())} prompt blocks not checked")
+          f"{left_out} left out, {modules} modules; {sum(prompt.values())} prompt blocks not checked")
     for page, count in sorted(prompt.items()):
         print(f"  {shown(page)}: {count} prompt blocks")
     return 1 if failures else 0

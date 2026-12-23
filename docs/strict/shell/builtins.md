@@ -21,7 +21,7 @@ uses env, fs.write, console
 ```
 
 `jobs`, `fg`, `bg`, `wait`, `bind`, `history`, `dirconfig`, `source`, `source-env`,
-`set-user-var`, `unset` and `set` cannot be used in files.
+`unset` and `set` cannot be used in files.
 
 In a file, the built-ins such as `cd` and `rm` are commands: `& cd dir`, `& rm f`. There are no
 functions of these names.
@@ -1106,7 +1106,8 @@ fetch "URL"
 
 **Description:** Downloads the URL into a file in the working directory, and returns the name of
 the file as a `result<str, str>`. A file with this name is replaced. It is a function, so the URL
-is written in quotes, and it needs the effects `net` and `fs.write`.
+is written in quotes, and it needs the effects `net` and `fs.write`. Without quotes, as in
+`fetch https://…`, it is an error that shows `fetch "https://…"`.
 
 **Example:**
 
@@ -2186,8 +2187,8 @@ wrapped in a tmux passthrough (`DCS tmux ; ... ST`), which needs `set -g allow-p
 
 `set-user-var` writes to the shell's terminal whenever the shell is attached to one, even when
 its own standard output is redirected (like `clip`); otherwise it does nothing and succeeds. It
-is not affected by the `Shell.integration` setting. It is typed at the prompt. In `init.endo`, it is
-the function `Shell.setUserVariable`.
+is not affected by the `Shell.integration` setting. It works in files as well, like any built-in command:
+`& set-user-var NAME VALUE`. `init.endo` can also use the function `Shell.setUserVariable`.
 
 **Options:**
 
@@ -2203,4 +2204,13 @@ message on standard error when the number of arguments is not two, when `NAME` i
 
 ```endo-prompt
 set-user-var MY_MODE production
+```
+
+In a file:
+
+<!-- endo-no-check -->
+```endo
+uses console
+
+& set-user-var MY_MODE production
 ```

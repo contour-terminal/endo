@@ -86,8 +86,8 @@ own shell integration uses:
 | `WEZTERM_HOST` | The host name. | After every prompt is drawn. |
 | `WEZTERM_IN_TMUX` | `1` inside tmux, `0` otherwise. | After every prompt is drawn. |
 
-You can set your own with the [`set-user-var`](builtins.md#set-user-var) builtin at the prompt, or
-with `Shell.setUserVariable` in `init.endo`.
+You can set your own with the [`set-user-var`](builtins.md#set-user-var) builtin at the prompt or in a
+script. `init.endo` can also use `Shell.setUserVariable`.
 
 Contour does not currently understand `SetUserVar`
 ([contour-terminal/contour#2161](https://github.com/contour-terminal/contour/issues/2161)).
