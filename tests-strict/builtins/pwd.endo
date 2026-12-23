@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: pwd prints the current working directory
+# mock-cwd: /home/alice/projects
+# expect: /home/alice/projects
+# mode: check
+
+uses console, process
+
+& pwd

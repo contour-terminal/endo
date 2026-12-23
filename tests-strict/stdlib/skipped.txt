@@ -1,0 +1,6 @@
+String_open.endo  not supported yet: the directive 'module-path'
+String_open_selective.endo  not supported yet: the directive 'module-path'
+String_pipeline.endo  not supported yet: the directive 'module-path'
+String_rev.endo  not supported yet: the directive 'module-path'
+seq_take_list.endo  not supported yet: 'seq'
+text_case_and_trim.endo  the strict language does not know the escape \u{...} yet

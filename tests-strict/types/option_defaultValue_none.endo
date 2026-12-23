@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Option.defaultValue with None returns default
+# expect: 0
+# mode: check
+
+uses console
+
+print (Option.defaultValue 0 None)

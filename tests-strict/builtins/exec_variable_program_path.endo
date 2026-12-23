@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Variable program path
+# expect: hi
+# expect: 
+# skip: the output of a program that exec starts is not captured: it goes to the output of endo-test itself
+# mode: check
+
+uses process
+
+let p = "/bin/echo"
+(exec p ["hi"])?

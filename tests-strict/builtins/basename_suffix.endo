@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: basename removes suffix
+# skip: inline builtin not available in test runtime
+# expect: file
+# mode: check
+
+uses console, process
+
+& basename /usr/local/file.txt .txt

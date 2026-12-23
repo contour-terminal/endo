@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: shell_integration is readable as an expression
+# skip: the library has no 'shell_integration'
+# mode: check
+
+uses console
+
+print shell_integration

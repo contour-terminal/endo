@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String Some unwraps correctly
+# expect: hello
+# mode: check
+
+uses console
+
+print (Some "hello" ?| "world")

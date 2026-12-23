@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: lines handles CRLF line endings
+# expect: 3
+# mode: check
+
+uses console
+
+print (lines "a\r\nb\r\nc" |> length)

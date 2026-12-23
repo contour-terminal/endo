@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: TypeAnnotation option type
+# expect: Some 42
+# mode: check
+
+uses console
+
+let x: option<i64> = Some 42
+
+print x

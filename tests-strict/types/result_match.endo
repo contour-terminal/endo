@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Match on Result value and verify correct arm is taken
+# expect: 42
+# mode: check
+
+uses console
+
+let r: result<i64, str> = Ok 42
+
+let x =
+    match r with
+    | Ok n -> n
+    | Error e -> 0
+
+print x

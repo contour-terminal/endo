@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Path.temporary_directory returns a non-empty string
+# expect-nonempty
+# skip: endo-test wants an empty output from an isoline test even with expect-nonempty
+# mode: check
+
+uses console, env
+
+println (Path.temporary_directory ())
