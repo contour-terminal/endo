@@ -5616,3 +5616,24 @@ TEST_CASE("shell.builtin.table_of_files_and_other_records")
     CHECK(shell.exitCode == 0);
     CHECK(shell.output().contains("other"));
 }
+
+TEST_CASE("shell.builtin.find_structured_empty_does_not_follow_links")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_find_links" };
+    std::filesystem::create_directories(directory / "emptydir");
+    std::ofstream { directory / "nothing" };
+    auto error = std::error_code {};
+    std::filesystem::create_directory_symlink("emptydir", directory / "to-directory", error);
+    if (error)
+        SKIP("cannot create links here");
+    std::filesystem::create_symlink("nothing", directory / "to-file", error);
+    REQUIRE_FALSE(error);
+    auto const root = directory.path().generic_string();
+
+    TestShell shell;
+    CHECK(shell(std::format("find {} -empty |> map (_.name) |> each println", root)).exitCode == 0);
+    CHECK(shell.output().contains("emptydir"));
+    CHECK(shell.output().contains("nothing"));
+    CHECK_FALSE(shell.output().contains("to-directory"));
+    CHECK_FALSE(shell.output().contains("to-file"));
+}
