@@ -4,6 +4,7 @@
 #include <shell/TTY.hpp>
 #include <shell/engine/ProcessHost.hpp>
 #include <shell/interactive/PromptSession.hpp>
+#include <shell/interactive/TestPromptVariables.hpp>
 
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/testing/TestProcessEnvironment.hpp>
@@ -14,7 +15,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -36,13 +36,7 @@ class PromptVariables
 {
   public:
     /// @param home The home directory.
-    explicit PromptVariables(std::filesystem::path const& home)
-    {
-        for (auto const* const name: { "PATH", "PATHEXT", "SystemRoot" })
-            if (auto const* const value = std::getenv(name))
-                REQUIRE(all.setAndExport(name, value));
-        REQUIRE(all.setAndExport("HOME", home.generic_string()));
-    }
+    explicit PromptVariables(std::filesystem::path const& home) { REQUIRE(setPromptVariables(all, home)); }
 
     core::platform::testing::TestProcessEnvironment all;
 };

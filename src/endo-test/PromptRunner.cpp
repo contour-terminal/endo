@@ -6,6 +6,7 @@
     #include <shell/TTY.hpp>
     #include <shell/engine/ProcessHost.hpp>
     #include <shell/interactive/PromptSession.hpp>
+    #include <shell/interactive/TestPromptVariables.hpp>
 
     #include <core/platform/NativeFileSystem.hpp>
     #include <core/platform/WorkingDirectory.hpp>
@@ -15,9 +16,7 @@
 
     #include <algorithm>
     #include <chrono>
-    #include <cstdlib>
     #include <format>
-    #include <map>
     #include <ranges>
     #include <string>
     #include <vector>
@@ -37,19 +36,18 @@ namespace
         return { .outcome = TestOutcome::Fail, .failureMessage = std::move(message) };
     }
 
-    /// @return The variables of the session: PATH of this process, a home of the test's own, and what the
-    /// test states.
-    [[nodiscard]] std::map<std::string, std::string, std::less<>> variablesOf(TestFile const& test,
-                                                                              fs::path const& home)
+    /// @return The variables of the session: those of the unit tests' prompt, and what the test states; or
+    /// nothing if they cannot be set.
+    [[nodiscard]] bool setVariables(core::platform::testing::TestProcessEnvironment& variables,
+                                    TestFile const& test,
+                                    fs::path const& home)
     {
-        auto variables = std::map<std::string, std::string, std::less<>> {};
-        if (auto const* const path = std::getenv("PATH"))
-            variables.emplace("PATH", path);
-        variables.emplace("HOME", home.string());
-        variables.emplace("ENDO_TEST_PRINTENV", ENDO_TEST_PRINTENV_PATH);
-        for (auto const& [name, value]: test.mockEnv)
-            variables.insert_or_assign(name, value);
-        return variables;
+        if (!interactive::testing::setPromptVariables(variables, home)
+            || !variables.setAndExport("ENDO_TEST_PRINTENV", ENDO_TEST_PRINTENV_PATH))
+            return false;
+        return std::ranges::all_of(test.mockEnv, [&](auto const& entry) {
+            return variables.setAndExport(entry.first, entry.second).has_value();
+        });
     }
 
     /// Writes the auxiliary files of a test into a directory.
@@ -105,7 +103,9 @@ namespace
         // Programs, redirects and commands take relative paths from the directory of the process.
         auto const current = core::testing::ScopedWorkingDirectory { work };
         auto const directory = core::platform::nativeWorkingDirectory();
-        auto variables = core::platform::testing::TestProcessEnvironment { variablesOf(test, home) };
+        auto variables = core::platform::testing::TestProcessEnvironment {};
+        if (!setVariables(variables, test, home))
+            return failed("cannot set the variables");
         auto terminal = TestPTY {};
 
         auto const interrupts = engine::InterruptCatcher { engine::IgnoredInterrupt::StaysIgnored };
