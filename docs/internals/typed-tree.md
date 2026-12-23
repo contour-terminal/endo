@@ -509,6 +509,9 @@ sends both into the file, and `errorsToOutput` followed by `output` sends the er
 before. A redirect wins over a pipe and over the `input` of the `command`: if the output of a stage goes into a
 file, the next stage reads empty input.
 
+Opening a named pipe waits for its other side, which cannot be a stage of the same `command`, since all files are
+opened before anything starts. Ctrl-C ends the waiting.
+
 ### Failure of a command
 
 If step 3, 4 or 5 fails, the table of the steps says what the result is. If all stages were started and none has
