@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 
+/// The enumerations here name the i32 numbers that the module and its host exchange.
 namespace endo::runtime
 {
 
@@ -17,7 +18,7 @@ namespace endo::runtime
 /// of `enter` itself fails.
 ///
 /// The other two results depend on it, and are 0 where nothing is said.
-enum class EndingKind : int32_t
+enum class EndingKind : uint8_t
 {
     Returned = 0,  ///< It returned.
     Failure = 1,   ///< It threw `failure`; the results are the module number and the mark number.
@@ -27,7 +28,7 @@ enum class EndingKind : int32_t
 };
 
 /// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.
-enum class InterruptPhase : int32_t
+enum class InterruptPhase : uint8_t
 {
     Running = 0, ///< No cleanup is running.
     /// An exception ends the program's normal run, and the first cleanup after it starts now. A press seen
@@ -39,7 +40,7 @@ enum class InterruptPhase : int32_t
 
 /// What the program is to do now: the result of the host function `host.poll`. An answer that the phase does
 /// not allow ends the program with a trap.
-enum class InterruptAnswer : int32_t
+enum class InterruptAnswer : uint8_t
 {
     GoOn = 0,             ///< Go on.
     Cancel = 1,           ///< Throw `cancelled`. Only while Running.

@@ -59,7 +59,8 @@ constexpr auto GuestModule = std::string_view { R"(
   (tag $foreign)
   (elem declare func $returns $fails $spins $guarded_spins $returns_slowly_cleaned
     $quiet_cleanup $slow_cleanup $error_cleanup $failing_cleanup $entering_cleanup $late_failing_cleanup
-    $nested_failing_cleanup $returns_cleanup_fails_late $returns_nested_cleanup_fails)
+    $nested_failing_cleanup $entering_failing_cleanup $returns_cleanup_fails_late
+    $returns_nested_cleanup_fails $returns_entering_cleanup_fails)
 
   ;; Runs $body, then $cleanup, which returns an error value, or 0 for none. Prints 100 for a cleanup that
   ;; threw while another exception was under way.
@@ -119,6 +120,9 @@ constexpr auto GuestModule = std::string_view { R"(
   ;; Fails after a body of its own ended normally and was cleaned up.
   (func $nested_failing_cleanup (result i32)
     (call $guarded (ref.func $returns) (ref.func $quiet_cleanup)) (call $failing_cleanup))
+  ;; Fails after a program it entered ended normally.
+  (func $entering_failing_cleanup (result i32)
+    (call $enter (ref.func $returns)) (drop) (drop) (drop) (call $failing_cleanup))
 
   ;; ---- Programs
   (func $returns (export "returns"))
@@ -162,6 +166,10 @@ constexpr auto GuestModule = std::string_view { R"(
     (call $guarded (ref.func $returns) (ref.func $nested_failing_cleanup)))
   (func (export "returns_nested_cleanup_fails_cleaned")
     (call $guarded (ref.func $returns_nested_cleanup_fails) (ref.func $quiet_cleanup)))
+  (func $returns_entering_cleanup_fails
+    (call $guarded (ref.func $returns) (ref.func $entering_failing_cleanup)))
+  (func (export "returns_entering_cleanup_fails_cleaned")
+    (call $guarded (ref.func $returns_entering_cleanup_fails) (ref.func $quiet_cleanup)))
 )
 )" };
 
@@ -177,8 +185,8 @@ struct Ending
     /// Writes @p ending into the message of a failed check.
     friend std::ostream& operator<<(std::ostream& out, Ending const& ending)
     {
-        return out << "ending " << std::to_underlying(ending.kind) << " with " << ending.first << ", "
-                   << ending.second;
+        return out << "ending " << int32_t { std::to_underlying(ending.kind) } << " with " << ending.first
+                   << ", " << ending.second;
     }
 };
 
@@ -453,6 +461,8 @@ TEST_CASE("RuntimeModule.a_press_during_cleanup")
         CHECK(guest.run("returns_cleanup_fails_late_cleaned", { StopAfterCleanup }) == cleanupFailed);
         CHECK(guest.host.phases == Phases { Cleanup, Cleanup, Cleanup });
         CHECK(guest.run("returns_nested_cleanup_fails_cleaned") == cleanupFailed);
+        CHECK(guest.host.phases == Phases { Cleanup });
+        CHECK(guest.run("returns_entering_cleanup_fails_cleaned") == cleanupFailed);
         CHECK(guest.host.phases == Phases { Cleanup });
     }
     SECTION("does not replace a failure, and does not stop the next program")

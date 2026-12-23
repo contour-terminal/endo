@@ -20,6 +20,10 @@
 ;;     If the cleanup throws:      its exception is printed and dropped; then the same.
 ;;
 ;; An error value the cleanup returns is printed and dropped in every case.
+;;
+;; Rule: whatever generated code catches, it throws on. Only `enter` ends an exception, and a cleanup's own one
+;; is dropped only where another is under way, as above. This module relies on it: after an exception it
+;; expects the program to end.
 (module
   ;; What `enter` runs: a program takes nothing and returns nothing.
   (type $program (func))
@@ -31,12 +35,14 @@
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
   (tag $exit (export "exit") (param i32))
-  ;; The program was stopped by Ctrl-C. Only this module throws it.
+  ;; The program was stopped by Ctrl-C. Generated code never throws it anew. A host function that learns from
+  ;; `enter` that a program it called ended this way passes that on by throwing this tag itself.
   (tag $cancelled (export "cancelled"))
 
-  ;; The number of loop iterations from one question for Ctrl-C to the next.
+  ;; How far `countdown` counts from one question for Ctrl-C to the next. It counts everything named above, not
+  ;; only loop iterations.
   (global $interval i32 (i32.const 1024))
-  ;; The loop iterations left until the next question.
+  ;; What is left of it until the next question.
   (global $countdown (export "countdown") (mut i32) (i32.const 1024))
   ;; How many cleanups are running, one within the other.
   (global $cleaning (mut i32) (i32.const 0))
