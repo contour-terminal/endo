@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GH completer: release subcommands
+# expect: create
+# expect: delete
+# expect: delete-asset
+# expect: download
+# expect: edit
+# expect: list
+# expect: upload
+# expect: view
+# expect:
+# source-file: tests-strict/completers/gh.endo
+# mode: check
+
+uses console
+
+gh_complete ["release"] "" |> each (println _.text)

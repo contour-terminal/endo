@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Zero variadic args should produce an empty list
+# mode: check
+
+uses console
+
+let f ...xs = xs
+
+let call = f
+let collected: list<i64> = call []

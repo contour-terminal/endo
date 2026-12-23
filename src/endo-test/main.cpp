@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+#include "Shard.hpp"
+#include "SkipLists.hpp"
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
 #include "TestReporter.hpp"
@@ -53,6 +55,9 @@ void printUsage(char const* progName)
     std::cout << "  -f, --format <fmt>   Output format: pretty (default), tap\n";
     std::cout << "  -v, --verbose        Show output for passing tests\n";
     std::cout << "  --list               List test files without running\n";
+    std::cout << "  --shard <i>/<n>      Run only the i-th of n parts; each test is in exactly one\n";
+    std::cout
+        << "  --write-skipped      Write the lists skipped.txt of the isoline mode anew; runs all tests\n";
     std::cout << "  -h, --help           Show this help\n";
     std::cout << R"(
 Test File Format:
@@ -63,11 +68,17 @@ Test File Format:
     # expect: <line>             Expected output line (repeatable, joined with \n)
     # expect-exit: <code>        Expected exit code (default: 0)
     # expect-error: <substring>  Expected compilation error (repeatable, empty = any error)
-    # mode: <mode>               execute (default), ir-only, parse-only, structured, shell, wasm
+    # expect-follow-on-error: <substring>  The same, for one that only follows from another error
+    # expect-parse-error: <substring>  The same, for an error of the strict parser
+    # mode: <mode>               execute (default), ir-only, parse-only, structured, shell, wasm,
+                                 isoline (or check: the strict language on Isoline)
     # skip: <reason>             Skip this test
     # session-separator: <sep>   Split source into REPL prompts at "# <sep>" lines
     # mock-env: KEY=VALUE        Set mock environment variable
-    # mock-which: PROG=/path     Set mock which path
+    # mock-which: PROG=/path     Set mock which path; in the isoline mode the only programs that are found
+    # mock-system: structured    Fixed files for ls and processes for ps (isoline mode)
+    # only-on: posix|windows     Skip the test on other systems (isoline mode)
+    # expect-warning: <substring> Expected warning (isoline mode); -v shows those that are not expected
     # expect-env: KEY=VALUE      Verify environment variable after execution
     # mock-clipboard: <terminal> Terminal `clip` talks to (shell mode): osc52, osc5522, deny, silent, none
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)
@@ -104,6 +115,9 @@ struct CliOptions
     endo::test::OutputFormat format = endo::test::OutputFormat::Pretty;
     bool verbose = false;
     bool listOnly = false;
+    bool writeSkipped =
+        false;               ///< Whether to write the lists of skipped tests instead of comparing with them.
+    endo::test::Shard shard; ///< The part of the tests to run; all if not given.
     std::vector<std::string> filters;
 };
 
@@ -166,6 +180,20 @@ struct CliOptions
         {
             opts.listOnly = true;
         }
+        else if (arg == "--shard")
+        {
+            auto const shard = ++i < argc ? endo::test::parseShard(argv[i]) : std::nullopt;
+            if (!shard)
+            {
+                std::cerr << "Error: --shard requires a part such as 2/8\n";
+                return std::nullopt;
+            }
+            opts.shard = *shard;
+        }
+        else if (arg == "--write-skipped")
+        {
+            opts.writeSkipped = true;
+        }
         else if (arg.starts_with('-'))
         {
             std::cerr << std::format("Error: unknown option \"{}\"\n", arg);
@@ -177,6 +205,12 @@ struct CliOptions
         }
     }
 
+    if (opts.writeSkipped && (!opts.filters.empty() || opts.shard.count != 1))
+    {
+        std::cerr << "Error: --write-skipped needs the results of all tests, so it takes no filter and no "
+                     "--shard\n";
+        return std::nullopt;
+    }
     return opts;
 }
 
@@ -225,10 +259,12 @@ int main(int argc, char* argv[])
 
     // Parse all test files and apply filters
     std::vector<endo::test::TestFile> parsedTests;
+    std::vector<fs::path> allTests; // Below the test directory, also those that do not run now.
     for (auto const& filePath: testFiles)
     {
         auto const relativePath = fs::relative(filePath, testDir).string();
-        if (!matchesFilters(relativePath, opts->filters))
+        allTests.emplace_back(relativePath);
+        if (!opts->shard.contains(allTests.size() - 1) || !matchesFilters(relativePath, opts->filters))
             continue;
 
         auto testFile = endo::test::TestFileParser::parse(filePath, relativePath);
@@ -252,6 +288,13 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    auto const skipLists = endo::test::SkipLists::read(testDir);
+    if (!skipLists)
+    {
+        std::cerr << std::format("Error: cannot read {}\n", skipLists.error());
+        return 1;
+    }
+
     // Run tests
     endo::test::TestReporter reporter(opts->format, opts->verbose);
 
@@ -264,6 +307,8 @@ int main(int argc, char* argv[])
     for (size_t i = 0; i < parsedTests.size(); ++i)
     {
         auto result = endo::test::TestExecutor::run(parsedTests[i]);
+        if (!opts->writeSkipped)
+            result = skipLists->judge(std::move(result));
         reporter.reportResult(result, i + 1);
         results.push_back(std::move(result));
     }
@@ -272,6 +317,23 @@ int main(int argc, char* argv[])
     auto const totalDuration = std::chrono::duration_cast<std::chrono::microseconds>(runEnd - runStart);
 
     reporter.reportSummary(results, totalDuration);
+
+    if (opts->writeSkipped)
+    {
+        if (auto const written = endo::test::SkipLists::write(testDir, results); !written)
+        {
+            std::cerr << std::format("Error: cannot write {}\n", written.error());
+            return 1;
+        }
+    }
+    else
+    {
+        auto const missing = skipLists->missingTests(allTests);
+        for (auto const& test: missing)
+            std::cerr << std::format("Error: {} is in a skipped.txt, but does not exist\n", test);
+        if (!missing.empty())
+            return 1;
+    }
 
     // Return non-zero if any tests failed
     auto const anyFailed = std::ranges::any_of(

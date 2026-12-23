@@ -386,3 +386,32 @@ TEST_CASE("engine.CtrlC.stays_ignored")
     CHECK(endo.exitCode() == EXIT_SUCCESS);
     CHECK(endo.screen().ends_with("after\r\nfinally\r\nclosed\r\n"));
 }
+
+TEST_CASE("engine.CtrlC.source_file")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_ctrl_c" };
+    auto const path = directory / "program.endo";
+    for (auto const& body:
+         { std::string { "while true do ()" },
+           std::format("println (exec \"{}\" [\"ready-wait\"; \"30000\"])", ENDO_TEST_PROGRAM) })
+    {
+        CAPTURE(body);
+        auto const source = std::format("uses console, process\n"
+                                        "try\n"
+                                        "    println \"ready\"\n"
+                                        "    {}\n"
+                                        "    println \"after\"\n"
+                                        "finally\n"
+                                        "    println \"finally\"\n",
+                                        body);
+        REQUIRE(core::platform::NativeFileSystem::instance().writeFile(path, source));
+        auto endo = Endo { { path.string() } };
+        endo.expect("ready");
+        letItBegin();
+        endo.type(CtrlC);
+        CHECK(endo.exitCode() == 130);
+        CAPTURE(endo.screen());
+        CHECK(endo.screen().ends_with("finally\r\n"));
+        CHECK_FALSE(endo.screen().contains("after"));
+    }
+}

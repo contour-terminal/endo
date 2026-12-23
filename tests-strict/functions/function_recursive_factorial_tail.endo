@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Tail-recursive factorial with accumulator
+# expect: 120
+# mode: check
+
+uses console
+
+let rec fact (n: bigint) (acc: bigint) =
+    if n <= 1 then acc
+    else fact (n - 1) (n * acc)
+
+print (fact 5 1)

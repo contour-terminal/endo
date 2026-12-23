@@ -1,0 +1,14 @@
+# description: selective open imports only listed names
+# module-path: STDLIB
+# expect: HELLO
+# expect: hello
+# expect:
+# mode: check
+
+uses console
+
+import String
+open String with (rev)
+
+println (rev "olleh" |> toUpper)
+println (rev "OLLEH" |> toLower)

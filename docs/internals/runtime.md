@@ -4,46 +4,137 @@
 it is configured with `-DENDO_ISOLINE_SHELL=ON`; the default is `OFF`. Such a build has one hidden command more:
 
 ```bash
-endo --engine=isoline FILE.tree ARGUMENTS
+endo --engine=isoline FILE ARGUMENTS
 ```
 
-It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.
+It reads a program in the strict language, checks it, compiles it, runs it and ends with its exit code. Errors go to
+standard error, one in each line, as `file:line:column: message`. A file whose name ends with `.tree` has a
+[typed tree](typed-tree.md) in its text form instead.
+
+Not every program in the strict language can be compiled yet. Such a program does not run; the message says which part of
+the language is "not supported yet". `src/program` joins the steps: `compile()` makes a program of a source file and the
+modules it imports, and `run()` runs it in a session.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
 it sets with `Env.set` reaches the programs it starts. Ctrl-C stops it as the [typed tree](typed-tree.md#meaning)
 describes: its cleanup runs, and `endo` ends with exit code 130. If `endo` was started with `SIGINT` ignored, as by
 `endo --engine=isoline FILE &` in `sh`, it stays so.
 
+## The runtime module as machine code
+
+To compile the runtime module takes longer than all the rest of a start. So the build tool `endo-precompile` compiles it
+when endo is built, and the object of Isoline that it writes becomes part of endo. Loading it checks the header and
+the structure of the object, but not the machine code itself, which is trusted as much as the rest of endo. endo
+compiles the module itself, as its source is in the object as well, if
+
+- endo was cross-compiled, since the tool compiles only for the kind of machine it runs on,
+- the machine that built endo lacks one of the CPU features below, or Isoline could not compile on it; the build then
+  prints a warning,
+- or Isoline refuses to load the object.
+
+Isoline links only modules that were compiled with the same CPU features. As those of the runtime module are fixed when
+endo is built, they hold for users' programs as well: on x86-64 SSSE3, SSE4.1, SSE4.2 and POPCNT (x86-64-v2), on arm64
+only the base.
+
+An x86-64 processor below x86-64-v2 falls back, without a message. `endo` asks the processor for its features before it
+loads anything, and lets Isoline compile for just those. Isoline then refuses the object, which was compiled for others,
+and never runs code from it. So programs work, but each start takes as long as without the object. This follows from the
+code; a test shows on other machines that Isoline refuses an object with other features, but nobody has tried such a
+processor.
+
+What that costs programs:
+
+- On arm64, Isoline's compiler knows two features more. LSE is for atomic operations, which endo's code does not have;
+  CSSC is for counting bits, and an M1 does not have it. A loop with 300 million steps took 0.72 s with the fixed
+  features and 0.74 s with those of the machine, which is within the noise.
+- On x86-64, nothing was measured. In Isoline's table of instructions, the only ones for numbers that need more than
+  x86-64-v2 count zero bits (LZCNT, BMI1) or multiply to 128 bits (BMI2). endo generates none of these operations. The
+  others are for vectors, which it does not use either.
+
+## The library written in Endo
+
+`map`, `Option.bind` and other functions are written in Endo, in `src/runtime/library/Prelude.endo` and `Seq.endo`. Each
+file becomes a module, `library/Prelude` and `library/Seq`, and a program that uses one of its functions imports it. A
+program that uses none does not need the modules.
+
+`LibraryModules` in `src/program/Library.hpp` is where the compiled modules come from. That is `EmbeddedLibrary`: the
+build tool `endo-precompile-library` compiles the library and writes the modules and their machine code as C++ source,
+which becomes part of `endo`. The rules for the CPU are those of the runtime module. If the machine code is missing or
+does not fit, `endo` makes it from the embedded WebAssembly when a program needs it. A cross-compiled `endo` has neither;
+there `LibraryCompiler` compiles a module when a program of the process needs it for the first time. The sessions of a
+process share the modules and their machine code.
+
+What that saves, measured on 2026-12-23 on the Apple M1 Max from below, with a load average between 80 and 100, as the
+smallest of 300 runs that took turns:
+
+| `endo --engine=isoline` with | Library embedded | Library compiled at the start |
+|---|---|---|
+| `println 1` | 26.3 ms | 25.9 ms |
+| `println ([1; 2; 3] \|> map (fun x -> x + 1))` | 28.5 ms | 44.3 ms |
+
+The embedded library makes `endo` 0.2 MB larger. At every start, the front end still reads and checks the source of the
+library to know the types of its functions. That takes 7.9 ms, in both columns.
+
+## Tests
+
+`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests-strict/`:
+
+```bash
+endo-test --dir tests-strict
+```
+
+A program that cannot be compiled yet is skipped, never passed, and has to be listed in the `skipped.txt` of its folder.
+At the end, the skipped ones are counted by reason. The directives `# mock-clipboard`, `# expect-clipboard…`, `#
+unused-detection` and `# session-separator` are not supported in this mode; a file with one of them is skipped, too.
+
+Some directives mean something else here, or are only here:
+
+| Directive | Meaning in this mode |
+|---|---|
+| `# mock-system: structured` | `ls` and `File` see only the three files of the mode `structured`, in `/tmp`, which is also the home directory, and `ps` its three processes. `Process.kill` sends nothing. |
+| `# mock-which: NAME=PATH` | With at least one of them, a search by name finds only these programs. |
+| `# mock-env: NAME=VALUE` | Set in addition to `PATH`, also for the programs that the test starts. Without one for `HOME`, the home directory is an empty one of the test. |
+| `# only-on: posix` | Skipped on Windows, or with `windows` everywhere else. The skip lists do not have such a test. |
+| `# aux-file: NAME` | A file in the working directory, which is deleted after the test. The main file imports modules from there. |
+| `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
+| `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |
+| `# expect-follow-on-error: TEXT` | As `# expect-error:`, for one that only follows from another error. |
+| `# expect-expr: EXPR` | In the strict language, for example `(parseI64 _ ?\| 0) > 0`. |
+
 ## What it costs
 
 These are first numbers. They were taken on 2026-12-23 on an Apple M1 Max with macOS 26.5.1, with Homebrew's Clang
-23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `d9ba66bafa02`. The machine
-was busy with other work (load average between 55 and 70 on 10 cores), so each time is the smallest of many runs, and
-the runs of all rows took turns. x86-64, Linux and Windows have not been measured.
+23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `02f4df4cf`. endo uses
+`29830117c` since, which adds an interface for debuggers; nothing was measured again with it. The machine was busy with
+other work (load average between 50 and 60 on 10 cores), so each time is the smallest of many runs, and the runs of all
+rows took turns. x86-64, Linux and Windows have not been measured.
 
 ### Size
 
 | `endo` | As built | After `strip -x` |
 |---|---|---|
 | without Isoline | 10,832,360 bytes | 9,240,080 bytes |
-| with Isoline | 20,932,184 bytes | 14,795,984 bytes |
+| with Isoline | 21,168,728 bytes | 15,027,200 bytes |
 
 ### From the start of the process to its end
 
 The smallest of 600 runs:
 
-| Command | Time |
-|---|---|
-| `/usr/bin/true`, for comparison | 2.6 ms |
-| `endo -c ""`, without Isoline | 16.9 ms |
-| `endo -c ""`, with Isoline | 16.9 ms |
-| `endo --engine=isoline` with an empty tree | 47.5 ms |
-| `endo --engine=isoline` with `& echo hello \| cat` | 48.8 ms |
+| Command | Time | If the runtime module is compiled at the start |
+|---|---|---|
+| `/usr/bin/true`, for comparison | 2.7 ms | |
+| `endo -c ""`, without Isoline | 16.9 ms | |
+| `endo --engine=isoline` with an empty tree | 18.2 ms | 45.2 ms |
+| `endo --engine=isoline` with `& echo hello \| cat` | 19.7 ms | 48.6 ms |
 
-- So a start takes about 31 ms longer than today. The limit is 20 ms.
 - Standard input was not a terminal. Then `endo -c ""` starts the shell, says that interactive mode needs a terminal,
   and ends with exit code 1.
-- `endo --builtin true` cannot be measured yet: endo does not know the option.
+- `endo -c ""` of an `endo` with Isoline was measured later, on a busier machine (load average about 100), and is not
+  slower: 17.4 ms, against 18.7 ms without Isoline in the same measurement. An empty tree took 17.9 ms there and
+  `& echo hello | cat` 20.9 ms. That Isoline was at `9a137c496`.
+- `endo --builtin echo hello`, which runs a built-in command in a process of its own, takes 16.3 ms with Isoline. That was
+  measured later, on a busier machine (load average about 120), where `endo -c ""` took 17.1 ms. There is no built-in
+  command `true`.
 - `endo --engine=isoline` does not create today's shell object, which `endo -c ""` does.
 
 ### The steps
@@ -55,15 +146,14 @@ interpreted while programs are compiled.
 
 | Step | Compiled | Interpreter |
 |---|---|---|
-| Load the runtime module (18,176 bytes) | 29.3 ms | 0.9 ms |
+| Load the runtime module (18,176 bytes) | 1.0 ms | 0.9 ms |
 | Make a session | 0.4 ms | 0.4 ms |
 | Read and validate the tree | 0.05 ms | 0.05 ms |
 | Generate code | 0.3 ms | 0.3 ms |
-| Load and run the program | 0.07 ms | 0.01 ms |
-| The whole process | 41.2 ms | 12.0 ms |
+| Load and run the program | 0.2 ms | 0.01 ms |
+| The whole process | 12.9 ms | 11.6 ms |
 
-The time to compile the runtime module grows with it: when it had 11,442 bytes, earlier on the same day, it took 18.5 ms.
-That was with Isoline at `16bb7f7cf020`.
+Without machine code in endo, the first step took 29.3 ms with the compiled engine. The object has about 230 KB.
 
 How fast programs run on either engine is not part of these numbers.
 

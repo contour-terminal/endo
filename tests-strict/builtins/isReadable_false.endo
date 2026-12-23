@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 0000 — no permissions
+# expect: false
+# mode: check
+
+uses console
+
+print (isReadable (FileMode.fromBits 0))

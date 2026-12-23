@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Chained pipelines: value |> f |> g
+# mode: check
+
+let double (x: bigint) = x * 2
+
+let inc (x: bigint) = x + 1
+
+let result = 5 |> double |> inc

@@ -22,9 +22,13 @@
 #include <isoline/api/Module.hpp>
 #include <isoline/api/Store.hpp>
 #include <isoline/api/TypedCall.hpp>
+#include <isoline/cache/Envelope.hpp>
+#include <isoline/compiler/machine/TargetDescription.hpp>
 #include <isoline/text/TextLimits.hpp>
 #include <isoline/text/TopLevel.hpp>
+#include <runtime/EngineConfig.hpp>
 #include <runtime/RuntimeModule.hpp>
+#include <runtime/SharedRuntime.hpp>
 #include <runtime/TestEngine.hpp>
 
 namespace api = isoline::api;
@@ -327,6 +331,20 @@ api::ExecutionEngine eachEngine()
     return GENERATE(api::ExecutionEngine::Interpreter, api::ExecutionEngine::Compiled);
 }
 
+/// Skips the test in a build that is meant to have no compiled code. Fails it if the code is missing for any
+/// other reason.
+void requireEmbeddedCode()
+{
+    using endo::runtime::Precompilation;
+    auto const made = endo::runtime::precompilation();
+    if (made == Precompilation::CrossCompiled)
+        SKIP("a cross-compiled build has no such code");
+    if (made == Precompilation::BuildCpuLacksFeatures)
+        SKIP("the machine that built this lacks features that the code needs");
+    REQUIRE(made == Precompilation::Done);
+    REQUIRE_FALSE(endo::runtime::precompiledRuntimeModule().empty());
+}
+
 using enum InterruptAnswer;
 using Phases = std::vector<InterruptPhase>;
 using Printed = std::vector<int32_t>;
@@ -340,6 +358,33 @@ constexpr auto Cancelled = Ending { .kind = EndingKind::Cancelled };
 constexpr auto Failed = Ending { .kind = EndingKind::Failure, .first = 5, .second = 7 };
 
 } // namespace
+
+TEST_CASE("RuntimeModule.the_code_in_endo_is_used")
+{
+    requireEmbeddedCode();
+    std::ignore = endo::runtime::testing::runtimeOrSkip(api::ExecutionEngine::Compiled);
+    auto const lacking = endo::runtime::FixedCpuFeatures.without(api::HostCpuFeatureProbe {}.features());
+    if (lacking != isoline::compiler::machine::CpuFeatures {})
+        SKIP("this machine lacks features that the code needs");
+    CHECK(endo::runtime::sharedRuntime(api::ExecutionEngine::Compiled).code
+          == endo::runtime::CodeOrigin::Embedded);
+}
+
+TEST_CASE("RuntimeModule.the_code_in_endo_is_refused_with_other_cpu_features")
+{
+    // What happens on a machine that lacks some of the fixed features. Here it has more of them.
+    requireEmbeddedCode();
+    auto const code = endo::runtime::precompiledRuntimeModule();
+    auto config = endo::runtime::testing::configFor(api::ExecutionEngine::Compiled);
+    config.cpuFeatures = api::HostCpuFeatureProbe {}.features();
+    auto const engine = api::Engine { config };
+    if (engine.identity() == endo::runtime::sharedRuntime(api::ExecutionEngine::Compiled).engine.identity())
+        SKIP("this machine has no other features");
+    auto const object = isoline::cache::acceptFromTrustedChannel({ code.begin(), code.end() }, {});
+    REQUIRE(object.has_value());
+    CHECK_FALSE(engine.loadPrecompiled(*object, {}).has_value());
+    CHECK(engine.load(endo::runtime::runtimeModule()).has_value());
+}
 
 TEST_CASE("RuntimeModule.loads")
 {

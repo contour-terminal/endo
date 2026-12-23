@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Match on integer literals
+# expect: ten
+# expect:
+# mode: check
+
+uses console
+
+let x = 10
+
+let r =
+    match x with
+    | 0 -> "zero"
+    | 10 -> "ten"
+    | _ -> "other"
+
+println r

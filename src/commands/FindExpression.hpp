@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -13,6 +14,21 @@
 
 namespace endo::find
 {
+
+/// Whether a directory has no entries. It is asked only if an expression needs it, since that reads the
+/// directory. A FindEntry cannot be made without it, so that nobody answers "not empty" by leaving it out.
+class DirectoryEmptiness
+{
+  public:
+    /// @param question Answers it for the entry at hand. No, if the directory cannot be read.
+    explicit DirectoryEmptiness(std::function<bool()> question): _question { std::move(question) } {}
+
+    /// @return The answer.
+    [[nodiscard]] bool operator()() const { return _question(); }
+
+  private:
+    std::function<bool()> _question;
+};
 
 /// Represents a single filesystem entry being tested by find predicates.
 struct FindEntry
@@ -23,6 +39,7 @@ struct FindEntry
     uintmax_t size;                        ///< File size in bytes
     std::filesystem::file_time_type mtime; ///< Last modification time
     int depth;                             ///< Depth relative to search root
+    DirectoryEmptiness isEmptyDirectory;   ///< For a directory, whether it has no entries
 };
 
 /// Comparison mode for numeric predicates (-size, -mtime).

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Path.dirname works as a pipeline stage
+# expect: a/b
+# mode: check
+
+uses console
+
+println ("a/b/c.txt" |> Path.dirname)

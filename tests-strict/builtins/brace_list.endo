@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: braces with a comma make one word for each part
+# expect: a b c
+# expect:
+# mode: check
+
+uses console
+
+& echo {a,b,c}

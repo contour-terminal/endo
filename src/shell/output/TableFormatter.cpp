@@ -1,87 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "TableFormatter.hpp"
 
-#include <endo-language/builtins/BuiltinImpls.hpp>
-
-#include <CoreVM/types/TypeDescriptor.hpp>
-#include <CoreVM/types/TypedObject.hpp>
-
 #include <core/platform/FileUri.hpp>
 #include <core/tui/Box.hpp>
 #include <core/tui/TerminalProtocols.hpp>
 
 #include <algorithm>
-#include <bit>
+#include <numeric>
+#include <ranges>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "FileTypeStyle.hpp"
+#include <frontend/Diagnostic.hpp>
 
 namespace endo
 {
 
 namespace
 {
-    /// Converts a single field value to a display string.
-    std::string fieldValueToString(uint64_t slotVal, CoreVM::FieldInfo const& field, CoreVM::Runner* runner)
-    {
-        switch (field.type)
-        {
-            case CoreVM::LiteralType::Float: {
-                auto const f = std::bit_cast<double>(slotVal);
-                return std::format("{:.1f}", f);
-            }
-            case CoreVM::LiteralType::String: {
-                auto const* str =
-                    reinterpret_cast<CoreVM::CoreString const*>(static_cast<uintptr_t>(slotVal));
-                return str ? std::string(*str) : "(null)";
-            }
-            case CoreVM::LiteralType::Boolean: return slotVal ? "true" : "false";
-            case CoreVM::LiteralType::Object: {
-                // Check for known nested object types (e.g., DateTime)
-                if (runner && runner->isKnownObject(slotVal))
-                {
-                    auto* obj = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(slotVal));
-                    if (obj->type->id == CoreVM::BuiltinTypeId::DateTime)
-                    {
-                        auto const year = static_cast<int>(obj->getSlot(0));
-                        auto const month = static_cast<int>(obj->getSlot(1));
-                        auto const day = static_cast<int>(obj->getSlot(2));
-                        auto const hour = static_cast<int>(obj->getSlot(3));
-                        auto const minute = static_cast<int>(obj->getSlot(4));
-                        auto const second = static_cast<int>(obj->getSlot(5));
-                        return std::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}",
-                                           year,
-                                           month,
-                                           day,
-                                           hour,
-                                           minute,
-                                           second);
-                    }
-                    if (obj->type->id == CoreVM::BuiltinTypeId::Size)
-                    {
-                        auto text = builtins::formatSizeToString(static_cast<int64_t>(obj->getSlot(0)));
-                        // Pad bare "B" suffix to match 2-char unit suffixes (KB, MB, …) for right-alignment
-                        if (text.ends_with(" B"))
-                            text += ' ';
-                        return text;
-                    }
-                    if (obj->type->id == CoreVM::BuiltinTypeId::FileMode)
-                    {
-                        return builtins::formatFileModeToString(static_cast<int64_t>(obj->getSlot(0)));
-                    }
-                }
-                return std::to_string(static_cast<int64_t>(slotVal));
-            }
-            default: return std::to_string(static_cast<int64_t>(slotVal));
-        }
-    }
-
     /// Returns the display width (visual columns) of a UTF-8 string.
     int displayWidth(std::string const& str)
     {
-        int width = 0;
+        auto width = 0;
         for (size_t i = 0; i < str.size();)
         {
             auto const byte = static_cast<unsigned char>(str[i]);
@@ -142,477 +85,361 @@ namespace
         return std::string(static_cast<size_t>(width - dw), ' ') + str;
     }
 
-    /// Returns true if a column should be right-aligned based on its field type
-    /// and the actual runtime object type of the first row's value.
-    bool isRightAlignedColumn(CoreVM::FieldInfo const& field,
-                              CoreVM::TypedObject* firstRecord,
-                              CoreVM::Runner* runner)
+    /// Returns true if the values of a column are right-aligned.
+    bool isRightAligned(ColumnKind kind)
     {
-        if (field.type == CoreVM::LiteralType::Number || field.type == CoreVM::LiteralType::Float)
-            return true;
-        if (field.type == CoreVM::LiteralType::Object && runner)
-        {
-            auto const slotVal = firstRecord->getSlot(field.offset);
-            if (runner->isKnownObject(slotVal))
-            {
-                auto const* obj =
-                    reinterpret_cast<CoreVM::TypedObject const*>(static_cast<uintptr_t>(slotVal));
-                if (obj->type->id == CoreVM::BuiltinTypeId::Size)
-                    return true;
-            }
-        }
-        return false;
+        return kind == ColumnKind::Number || kind == ColumnKind::Size;
     }
 
     /// Pads a cell string according to the column's alignment.
-    std::string padCell(std::string const& str, int width, bool rightAligned)
+    std::string padCell(std::string const& str, int width, ColumnKind kind)
     {
-        return rightAligned ? padLeft(str, width) : padRight(str, width);
-    }
-} // namespace
-
-bool isListOfRecords(CoreVM::TypedObject* obj, CoreVM::Runner* runner)
-{
-    if (!obj || obj->type->id != CoreVM::BuiltinTypeId::List)
-        return false;
-
-    // Must be non-empty (Cons, tag == 1)
-    if (obj->tag != 1)
-        return false;
-
-    // Walk the list and check each element
-    auto* cur = obj;
-    while (cur && cur->type->id == CoreVM::BuiltinTypeId::List && cur->tag == 1)
-    {
-        auto const elemRaw = cur->getSlot(0);
-        if (!runner->isKnownObject(elemRaw))
-            return false;
-
-        auto* elem = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(elemRaw));
-        if (elem->type->kind != CoreVM::TypeKind::Product)
-            return false;
-
-        // Must have at least one field
-        if (elem->type->fields.empty())
-            return false;
-
-        cur = reinterpret_cast<CoreVM::TypedObject*>(cur->getSlot(1));
-    }
-    return true;
-}
-
-std::string formatRecordTable(CoreVM::TypedObject* listHead,
-                              CoreVM::Runner* runner,
-                              TableConfig const& config)
-{
-    // Collect all records from the list
-    std::vector<CoreVM::TypedObject*> records;
-    auto* cur = listHead;
-    while (cur && cur->type->id == CoreVM::BuiltinTypeId::List && cur->tag == 1)
-    {
-        auto* elem = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(cur->getSlot(0)));
-        records.push_back(elem);
-        cur = reinterpret_cast<CoreVM::TypedObject*>(cur->getSlot(1));
+        return isRightAligned(kind) ? padLeft(str, width) : padRight(str, width);
     }
 
-    if (records.empty())
-        return "[]\n";
-
-    // Get field metadata from the first record's type.
-    // For Tuple2/Tuple3, the TypeDescriptor fields have empty names and default Number type.
-    // Override by reading the packed type tags from the extra slot and assign ordinal column names.
-    auto const recordTypeId = records[0]->type->id;
-    auto const isTuple2 = (recordTypeId == CoreVM::BuiltinTypeId::Tuple2);
-    auto const isTuple3 = (recordTypeId == CoreVM::BuiltinTypeId::Tuple3);
-
-    std::vector<CoreVM::FieldInfo> resolvedFields;
-    if (isTuple2 || isTuple3)
+    /// Appends @p count copies of @p text.
+    void appendRepeated(std::string& out, std::string_view text, int count)
     {
-        auto const numElems = isTuple2 ? size_t { 2 } : size_t { 3 };
-        auto const tagSlot = isTuple2 ? uint8_t { 2 } : uint8_t { 3 };
-        auto const packedTags = records[0]->getSlot(tagSlot);
-        for (size_t i = 0; i < numElems; ++i)
+        for ([[maybe_unused]] auto const each: std::views::iota(0, std::max(count, 0)))
+            out += text;
+    }
+
+    /// The escape sequences around the parts of a table that are not cells; empty without colors.
+    struct Emphasis
+    {
+        std::string_view dim;
+        std::string_view bold;
+        std::string_view reset;
+    };
+
+    /// Lays out one table and renders it.
+    class TableRenderer
+    {
+      public:
+        /// Both have to outlive this object. The table has at least one column and one row.
+        TableRenderer(Table const& table, TableConfig const& config):
+            _table { &table },
+            _config { &config },
+            _decoratesFiles { hasFiles(table) && config.useColor },
+            _showsIcons { _decoratesFiles && config.showIcons },
+            // Kept separate from _decoratesFiles, which conflates terminal-ness, SGR and icons: turning
+            // icons or colors off must not cost the user clickable names. Plain style pads inline and
+            // never reaches renderDataCell(), so excluding it here only skips the wasted URI building.
+            _linksFiles { hasFiles(table) && config.useHyperlinks && config.style != TableStyle::Plain },
+            _emphasis { config.useColor ? Emphasis { .dim = "\033[2m", .bold = "\033[1m", .reset = "\033[0m" }
+                                        : Emphasis {} }
         {
-            auto const elemType = CoreVM::unpackTypeTag(packedTags, static_cast<uint8_t>(i));
-            resolvedFields.push_back(
-                { .name = std::to_string(i + 1), .offset = static_cast<uint8_t>(i), .type = elemType });
+            prepareCells();
+            measureColumns();
+            shrinkToTerminal();
+            fitAutoGrowColumn();
         }
-    }
 
-    bool const isFileInfo = (recordTypeId == CoreVM::BuiltinTypeId::FileInfo);
-
-    // Hide fields the type marks non-display (FieldInfo::display == false). Such fields stay
-    // accessible via field access/completion but are not rendered as columns — they typically
-    // drive presentation instead (e.g. FileInfo's isDir/isSymlink/target feed the folder slash,
-    // symlink icon, and "name -> target" suffix). Tuples have no hidden fields.
-    if (resolvedFields.empty())
-    {
-        auto const& allFields = records[0]->type->fields;
-        if (std::ranges::any_of(allFields, [](auto const& f) { return !f.display; }))
-            for (auto const& f: allFields)
-                if (f.display)
-                    resolvedFields.push_back(f);
-    }
-
-    auto const& fields = resolvedFields.empty() ? records[0]->type->fields : resolvedFields;
-    auto const numCols = fields.size();
-    bool const decorateFiles = isFileInfo && config.useColor;
-    // Hoisted rather than respelled at each of the four places that need it: the icon's width has
-    // to agree between the column-width arithmetic and the rendering, and a condition duplicated
-    // per site is one that can disagree.
-    constexpr int IconDisplayWidth = 2; // 1 glyph (1 cell) + 1 space
-    bool const showIcons = decorateFiles && config.showIcons;
-    int const nameIconWidth = showIcons ? IconDisplayWidth : 0;
-    // The link target is looked up by name, once, rather than by slot literal: reordering
-    // FileInfo's hidden fields would otherwise retarget every hyperlink to whatever landed at
-    // that slot, with the tests — which only assert that some file:// URI appears — still green.
-    auto const* const pathField = isFileInfo ? records[0]->type->getFieldByName("path") : nullptr;
-    // Kept separate from decorateFiles, which conflates terminal-ness, SGR and icons: turning
-    // icons or colors off must not cost the user clickable names. Plain style pads inline and
-    // never reaches renderDataCell, so excluding it here only skips the wasted URI building.
-    bool const linkFiles = pathField != nullptr && config.useHyperlinks && config.style != TableStyle::Plain;
-
-    // Determine per-column alignment and FileMode columns from the first record's runtime types
-    std::vector<bool> rightAligned(numCols, false);
-    std::vector<bool> isFileModeCol(numCols, false);
-    for (size_t col = 0; col < numCols; ++col)
-    {
-        rightAligned[col] = isRightAlignedColumn(fields[col], records[0], runner);
-        if (fields[col].type == CoreVM::LiteralType::Object && runner)
+        [[nodiscard]] std::string render() const
         {
-            auto const slotVal = records[0]->getSlot(fields[col].offset);
-            if (runner->isKnownObject(slotVal))
+            switch (_config->style)
             {
-                auto const* obj =
-                    reinterpret_cast<CoreVM::TypedObject const*>(static_cast<uintptr_t>(slotVal));
-                if (obj->type->id == CoreVM::BuiltinTypeId::FileMode)
-                    isFileModeCol[col] = true;
+                case TableStyle::Bordered: return renderBordered();
+                case TableStyle::Compact: return renderCompact();
+                case TableStyle::Plain: break;
+            }
+            return renderPlain();
+        }
+
+      private:
+        static constexpr auto IconWidth = 2; ///< 1 glyph (1 cell) + 1 space
+
+        /// @return The numbers of all columns.
+        [[nodiscard]] auto columns() const { return std::views::iota(size_t { 0 }, _table->columns.size()); }
+
+        /// @return A text of the table as it may be shown.
+        [[nodiscard]] std::string shown(std::string const& text) const
+        {
+            return _config->controls == ControlCharacters::Replace ? frontend::printable(text) : text;
+        }
+
+        /// @return How much wider than its text a cell is.
+        [[nodiscard]] int iconWidth(size_t column) const
+        {
+            return _showsIcons && column == 0 ? IconWidth : 0;
+        }
+
+        [[nodiscard]] bool isAutoGrown(size_t column) const
+        {
+            return std::cmp_equal(column, _config->autoGrowColumn);
+        }
+
+        /// Makes the texts of the cells as they are shown, but not padded.
+        void prepareCells()
+        {
+            for (auto const& column: _table->columns)
+                _names.push_back(shown(column.name));
+            _cells.reserve(_table->rows.size());
+            for (auto const& row: _table->rows)
+            {
+                auto& cells = _cells.emplace_back();
+                cells.reserve(row.cells.size());
+                for (auto const column: columns())
+                {
+                    auto cell = row.cells[column];
+                    // Pad bare "B" suffix to match 2-char unit suffixes (KB, MB, …) for right-alignment
+                    if (_table->columns[column].kind == ColumnKind::Size && cell.ends_with(" B"))
+                        cell += ' ';
+                    if (column == 0 && row.file)
+                        cell += suffixOf(*row.file);
+                    cell = shown(cell);
+                    cells.push_back(isAutoGrown(column) ? std::move(cell)
+                                                        : truncate(cell, _config->maxColumnWidth));
+                }
             }
         }
-    }
 
-    // Build header names
-    std::vector<std::string> headers;
-    headers.reserve(numCols);
-    for (auto const& field: fields)
-        headers.push_back(field.name);
-
-    // Build cell data and compute column widths.
-    // When decorating FileInfo, per-row file decorations are stored for the name column.
-    std::vector<std::vector<std::string>> rows;
-    rows.reserve(records.size());
-    std::vector<int> colWidths(numCols, 0);
-    std::vector<FileDecoration> fileDecorations; // one per row (only when decorateFiles)
-    std::vector<std::string> fileUris;           // one per row (only when linkFiles; may be empty)
-    if (linkFiles)
-        fileUris.reserve(records.size());
-
-    for (size_t col = 0; col < numCols; ++col)
-        colWidths[col] = static_cast<int>(headers[col].size());
-
-    // When showing icons, reserve space for "icon " prefix in the name column header width
-    if (showIcons)
-        colWidths[0] = std::max(colWidths[0], static_cast<int>(headers[0].size()) + IconDisplayWidth);
-
-    for (auto* record: records)
-    {
-        std::vector<std::string> row;
-        row.reserve(numCols);
-
-        // FileInfo hidden slots: isDir (4), isSymlink (5) and target (6) drive visuals; the
-        // hyperlink target comes from pathField, resolved by name above.
-        auto const isDir = isFileInfo && record->getSlot(4) != 0;
-        auto const isSymlink = isFileInfo && record->getSlot(5) != 0;
-        if (decorateFiles)
+        /// @return What stands behind the name of a file.
+        [[nodiscard]] std::string suffixOf(TableFile const& file) const
         {
-            auto const nameSlot = record->getSlot(0);
-            auto const* nameStr =
-                reinterpret_cast<CoreVM::CoreString const*>(static_cast<uintptr_t>(nameSlot));
-            int64_t mode = 0;
-            auto const modeSlot = record->getSlot(2);
-            if (runner && runner->isKnownObject(modeSlot))
-            {
-                auto const* modeObj =
-                    reinterpret_cast<CoreVM::TypedObject const*>(static_cast<uintptr_t>(modeSlot));
-                if (modeObj->type->id == CoreVM::BuiltinTypeId::FileMode)
-                    mode = static_cast<int64_t>(modeObj->getSlot(0));
-            }
-            fileDecorations.push_back(
-                getFileDecoration(nameStr ? std::string_view(*nameStr) : "", isDir, mode, isSymlink));
-        }
-
-        if (linkFiles)
-        {
-            // Built from the raw path slot before the name cell gains its '/' suffix,
-            // " -> target" suffix, or ellipsis truncation — a truncated name stays clickable
-            // to the right file precisely because the URI never comes from the cell text.
-            // A record with no path (one built before FileInfo carried it) yields an empty URI
-            // and is simply not linked.
-            auto const pathSlot = record->getSlot(pathField->offset);
-            auto const* pathStr =
-                reinterpret_cast<CoreVM::CoreString const*>(static_cast<uintptr_t>(pathSlot));
-            fileUris.push_back(pathStr != nullptr && !pathStr->empty()
-                                   ? core::platform::fileUri(*pathStr, config.uriHost)
-                                   : std::string {});
-        }
-
-        for (size_t col = 0; col < numCols; ++col)
-        {
-            auto slotVal = record->getSlot(fields[col].offset);
-            auto cell = fieldValueToString(slotVal, fields[col], runner);
-            if (config.showDirectorySlash && col == 0 && isDir)
-                cell += '/';
+            auto suffix = std::string { _config->showDirectorySlash && file.isDirectory ? "/" : "" };
             // Append the symlink target to the name cell ("name -> target"), GNU ls -l style.
-            if (isSymlink && col == 0)
-            {
-                auto const targetSlot = record->getSlot(6);
-                auto const* targetStr =
-                    reinterpret_cast<CoreVM::CoreString const*>(static_cast<uintptr_t>(targetSlot));
-                if (targetStr && !targetStr->empty())
-                    cell += " -> " + *targetStr;
-            }
-            if (std::cmp_not_equal(col, config.autoGrowColumn))
-                cell = truncate(cell, config.maxColumnWidth);
-            auto cellDisplayWidth = displayWidth(cell);
-            if (col == 0)
-                cellDisplayWidth += nameIconWidth;
-            colWidths[col] = std::max(colWidths[col], cellDisplayWidth);
-            row.push_back(std::move(cell));
+            if (file.isSymlink && !file.target.empty())
+                suffix += " -> " + file.target;
+            return suffix;
         }
-        rows.push_back(std::move(row));
-    }
 
-    // Cap column widths at maxColumnWidth (auto-grow column is exempt)
-    for (size_t col = 0; col < colWidths.size(); ++col)
-        if (std::cmp_not_equal(col, config.autoGrowColumn))
-            colWidths[col] = std::min(colWidths[col], config.maxColumnWidth);
-
-    // Terminal-width-aware shrinking
-    if (config.terminalWidth > 0)
-    {
-        // Compute total table width including overhead
-        int overhead = 0;
-        if (config.style == TableStyle::Bordered)
-            overhead = static_cast<int>(numCols + 1) + (2 * static_cast<int>(numCols)); // borders + padding
-        else if (config.style == TableStyle::Compact)
-            overhead = 1 + (2 * static_cast<int>(numCols - 1)); // leading space + gaps
-        else
-            overhead = 2 * static_cast<int>(numCols - 1); // gaps only
-
-        int totalColWidth = 0;
-        for (auto const w: colWidths)
-            totalColWidth += w;
-
-        int const totalWidth = totalColWidth + overhead;
-        if (totalWidth > config.terminalWidth && totalColWidth > 0)
+        void measureColumns()
         {
-            int const available = std::max(static_cast<int>(numCols) * 4, config.terminalWidth - overhead);
-            for (auto& w: colWidths)
+            for (auto const column: columns())
             {
-                auto const newW =
-                    std::max(4, static_cast<int>(static_cast<int64_t>(w) * available / totalColWidth));
-                w = newW;
+                auto width = static_cast<int>(_names[column].size());
+                for (auto const& cells: _cells)
+                    width = std::max(width, displayWidth(cells[column]));
+                width += iconWidth(column);
+                // Cap column widths at maxColumnWidth (auto-grow column is exempt)
+                _widths.push_back(isAutoGrown(column) ? width : std::min(width, _config->maxColumnWidth));
             }
         }
-    }
 
-    // After terminal-width shrinking, truncate auto-grow column cells to fit the final width
-    if (config.autoGrowColumn >= 0 && std::cmp_less(config.autoGrowColumn, numCols))
-    {
-        auto const col = static_cast<size_t>(config.autoGrowColumn);
-        auto const iconOffset = col == 0 ? nameIconWidth : 0;
-        auto const maxWidth = colWidths[col] - iconOffset;
-        for (auto& row: rows)
-            row[col] = truncate(row[col], maxWidth);
-    }
-
-    std::string result;
-
-    // Helper: render a data cell, applying file decoration (icon prefix, SGR color, OSC 8
-    // hyperlink) for the name column. Escapes are emitted only here, wrapping content that was
-    // already padded from the plain text in `rows`, so none of the width arithmetic above can be
-    // inflated by them. The icon (when shown) is visible content and counts toward the padding.
-    auto renderDataCell = [&](std::string& out, size_t rowIdx, size_t col, int width, bool rightAlign) {
-        auto const& cellText = rows[rowIdx][col];
-        if ((decorateFiles || linkFiles) && col == 0)
+        /// @return The width of everything between and around the columns.
+        [[nodiscard]] int overhead() const
         {
-            auto const sgr = decorateFiles ? sgrSequence(fileDecorations[rowIdx].style) : std::string {};
-            auto const* const sgrReset = sgr.empty() ? "" : "\033[m";
-            // A conditional mixing an lvalue with a prvalue yields a prvalue, so binding this by
-            // reference would copy the vector element per row; a view aliases it.
-            auto const uri = linkFiles ? std::string_view { fileUris[rowIdx] } : std::string_view {};
+            auto const count = static_cast<int>(_table->columns.size());
+            switch (_config->style)
+            {
+                case TableStyle::Bordered: return (count + 1) + (2 * count); // borders + padding
+                case TableStyle::Compact: return 1 + (2 * (count - 1));      // leading space + gaps
+                case TableStyle::Plain: break;
+            }
+            return 2 * (count - 1); // gaps only
+        }
 
-            // Padding sits outside both the link and the SGR span, so clicking the blank filler
-            // does nothing and the highlight stops at the name. Same total width as padCell():
-            // nameIconWidth + displayWidth(cellText) + pad == width. Always trailing, since the name
-            // column is never right-aligned (isRightAlignedColumn says so only for numeric ones).
-            auto const pad = std::max(0, width - (displayWidth(cellText) + nameIconWidth));
+        /// Terminal-width-aware shrinking
+        void shrinkToTerminal()
+        {
+            auto const total = std::accumulate(_widths.begin(), _widths.end(), 0);
+            if (_config->terminalWidth <= 0 || total <= 0 || total + overhead() <= _config->terminalWidth)
+                return;
+            auto const available =
+                std::max(static_cast<int>(_widths.size()) * 4, _config->terminalWidth - overhead());
+            for (auto& width: _widths)
+                width = std::max(4, static_cast<int>(static_cast<int64_t>(width) * available / total));
+        }
+
+        /// After terminal-width shrinking, truncate auto-grow column cells to fit the final width
+        void fitAutoGrowColumn()
+        {
+            if (_config->autoGrowColumn < 0
+                || std::cmp_greater_equal(_config->autoGrowColumn, _widths.size()))
+                return;
+            auto const column = static_cast<size_t>(_config->autoGrowColumn);
+            for (auto& cells: _cells)
+                cells[column] = truncate(cells[column], _widths[column] - iconWidth(column));
+        }
+
+        [[nodiscard]] std::string header(size_t column) const
+        {
+            return padCell(_names[column], _widths[column], _table->columns[column].kind);
+        }
+
+        /// Renders a data cell, applying file decoration (icon prefix, SGR color, OSC 8 hyperlink) for the
+        /// name column. Escapes are emitted only here, wrapping content that is padded by its plain text, so
+        /// none of the width arithmetic above can be inflated by them. The icon (when shown) is visible
+        /// content and counts toward the padding.
+        void renderDataCell(std::string& out, size_t rowIndex, size_t column) const
+        {
+            auto const& text = _cells[rowIndex][column];
+            auto const kind = _table->columns[column].kind;
+            auto const& file = _table->rows[rowIndex].file;
+            if ((_decoratesFiles || _linksFiles) && column == 0 && file)
+            {
+                renderFileName(out, _table->rows[rowIndex].cells[column], text, *file);
+            }
+            else if (_config->useColor && kind == ColumnKind::Mode)
+            {
+                // Padding must use the plain-text length, not the SGR-inflated length.
+                out += colorizePermissions(text);
+                appendRepeated(out, " ", _widths[column] - displayWidth(text));
+            }
+            else
+            {
+                out += padCell(text, _widths[column], kind);
+            }
+        }
+
+        /// @param name The name alone.
+        /// @param text What the cell shows, which can be longer or shorter than the name.
+        void renderFileName(std::string& out,
+                            std::string_view name,
+                            std::string const& text,
+                            TableFile const& file) const
+        {
+            auto const decoration = _decoratesFiles
+                                        ? getFileDecoration(name, file.isDirectory, file.mode, file.isSymlink)
+                                        : FileDecoration {};
+            auto const sgr = _decoratesFiles ? sgrSequence(decoration.style) : std::string {};
+            // Not from the text: a truncated name stays clickable to the right file precisely because the URI
+            // never comes from the cell text.
+            auto const uri = _linksFiles && !file.path.empty()
+                                 ? core::platform::fileUri(file.path, _config->uriHost)
+                                 : std::string {};
 
             if (!uri.empty())
                 core::tui::protocols::appendHyperlinkOpen(out, uri);
             out += sgr;
-            if (showIcons)
+            if (_showsIcons)
             {
-                out += fileDecorations[rowIdx].icon;
+                out += decoration.icon;
                 out += ' ';
             }
-            out += cellText;
-            out += sgrReset;
+            out += text;
+            if (!sgr.empty())
+                out += "\033[m";
             if (!uri.empty())
                 out += core::tui::protocols::HyperlinkClose;
-            out.append(static_cast<size_t>(pad), ' ');
+            // Padding sits outside both the link and the SGR span, so clicking the blank filler does nothing
+            // and the highlight stops at the name. Always trailing, since a name is never right-aligned.
+            appendRepeated(out, " ", _widths[0] - (displayWidth(text) + iconWidth(0)));
         }
-        else if (config.useColor && isFileModeCol[col])
-        {
-            // Permission string is always 9 chars; colorize each character by type.
-            // Padding must use the plain-text length, not the SGR-inflated length.
-            auto const colored = colorizePermissions(cellText);
-            out += colored;
-            auto const padding = width - displayWidth(cellText);
-            if (padding > 0)
-                out += std::string(static_cast<size_t>(padding), ' ');
-        }
-        else
-        {
-            out += padCell(cellText, width, rightAlign);
-        }
-    };
 
-    if (config.style == TableStyle::Bordered)
-    {
-        auto const bc = core::tui::BorderChars::fromStyle(core::tui::BorderStyle::Rounded);
-        auto const* const dim = config.useColor ? "\033[2m" : "";
-        auto const* const bold = config.useColor ? "\033[1m" : "";
-        auto const* const reset = config.useColor ? "\033[0m" : "";
-
-        // Helper: build a horizontal rule line
-        auto horizontalRule = [&](std::string_view left, std::string_view mid, std::string_view right) {
-            std::string line;
-            line += dim;
+        [[nodiscard]] std::string horizontalRule(core::tui::BorderChars const& border,
+                                                 std::string_view left,
+                                                 std::string_view mid,
+                                                 std::string_view right) const
+        {
+            auto line = std::string { _emphasis.dim };
             line += left;
-            for (size_t col = 0; col < numCols; ++col)
+            for (auto const column: columns())
             {
-                if (col > 0)
+                if (column > 0)
                     line += mid;
-                for (int i = 0; i < colWidths[col] + 2; ++i) // +2 for padding
-                    line += bc.horizontal;
+                appendRepeated(line, border.horizontal, _widths[column] + 2); // +2 for padding
             }
             line += right;
-            line += reset;
+            line += _emphasis.reset;
             line += '\n';
             return line;
-        };
-
-        // Top border
-        result += horizontalRule(bc.topLeft, bc.topT, bc.topRight);
-
-        // Header row
-        result += dim;
-        result += bc.vertical;
-        result += reset;
-        for (size_t col = 0; col < numCols; ++col)
-        {
-            result += ' ';
-            result += bold;
-            result += padCell(headers[col], colWidths[col], rightAligned[col]);
-            result += reset;
-            result += ' ';
-            result += dim;
-            result += bc.vertical;
-            result += reset;
         }
-        result += '\n';
 
-        // Separator
-        result += horizontalRule(bc.leftT, bc.cross, bc.rightT);
-
-        // Data rows
-        for (size_t rowIdx = 0; rowIdx < rows.size(); ++rowIdx)
+        [[nodiscard]] std::string renderBordered() const
         {
-            result += dim;
-            result += bc.vertical;
-            result += reset;
-            for (size_t col = 0; col < numCols; ++col)
+            auto const border = core::tui::BorderChars::fromStyle(core::tui::BorderStyle::Rounded);
+            auto result = horizontalRule(border, border.topLeft, border.topT, border.topRight);
+            auto const appendVertical = [&] {
+                result += _emphasis.dim;
+                result += border.vertical;
+                result += _emphasis.reset;
+            };
+
+            appendVertical();
+            for (auto const column: columns())
             {
                 result += ' ';
-                renderDataCell(result, rowIdx, col, colWidths[col], rightAligned[col]);
+                result += _emphasis.bold;
+                result += header(column);
+                result += _emphasis.reset;
                 result += ' ';
-                result += dim;
-                result += bc.vertical;
-                result += reset;
+                appendVertical();
             }
             result += '\n';
-        }
+            result += horizontalRule(border, border.leftT, border.cross, border.rightT);
 
-        // Bottom border
-        result += horizontalRule(bc.bottomLeft, bc.bottomT, bc.bottomRight);
-    }
-    else if (config.style == TableStyle::Compact)
-    {
-        auto const* const bold = config.useColor ? "\033[1m" : "";
-        auto const* const reset = config.useColor ? "\033[0m" : "";
-
-        // Header row
-        result += ' ';
-        for (size_t col = 0; col < numCols; ++col)
-        {
-            if (col > 0)
-                result += "  "; // 2-space gap
-            result += bold;
-            result += padCell(headers[col], colWidths[col], rightAligned[col]);
-            result += reset;
-        }
-        result += '\n';
-
-        // Underline
-        result += ' ';
-        for (size_t col = 0; col < numCols; ++col)
-        {
-            if (col > 0)
-                result += "  ";
-            for (int i = 0; i < colWidths[col]; ++i)
-                result += "\u2500"; // ─
-        }
-        result += '\n';
-
-        // Data rows
-        for (size_t rowIdx = 0; rowIdx < rows.size(); ++rowIdx)
-        {
-            result += ' ';
-            for (size_t col = 0; col < numCols; ++col)
+            for (auto const rowIndex: std::views::iota(size_t { 0 }, _cells.size()))
             {
-                if (col > 0)
-                    result += "  ";
-                renderDataCell(result, rowIdx, col, colWidths[col], rightAligned[col]);
+                appendVertical();
+                for (auto const column: columns())
+                {
+                    result += ' ';
+                    renderDataCell(result, rowIndex, column);
+                    result += ' ';
+                    appendVertical();
+                }
+                result += '\n';
             }
-            result += '\n';
+            result += horizontalRule(border, border.bottomLeft, border.bottomT, border.bottomRight);
+            return result;
         }
-    }
-    else // Plain
-    {
-        // Header row (no icons/colors in Plain mode)
-        for (size_t col = 0; col < numCols; ++col)
-        {
-            if (col > 0)
-                result += "  ";
-            result += padCell(headers[col], colWidths[col], rightAligned[col]);
-        }
-        result += '\n';
 
-        // Data rows
-        for (auto const& row: rows)
+        [[nodiscard]] std::string renderCompact() const
         {
-            for (size_t col = 0; col < numCols; ++col)
-            {
-                if (col > 0)
-                    result += "  ";
-                result += padCell(row[col], colWidths[col], rightAligned[col]);
-            }
-            result += '\n';
-        }
-    }
+            auto result = std::string {};
+            auto const appendLine = [&](auto const& appendCell) {
+                result += ' ';
+                for (auto const column: columns())
+                {
+                    if (column > 0)
+                        result += "  "; // 2-space gap
+                    appendCell(column);
+                }
+                result += '\n';
+            };
 
-    return result;
+            appendLine([&](size_t column) {
+                result += _emphasis.bold;
+                result += header(column);
+                result += _emphasis.reset;
+            });
+            appendLine([&](size_t column) { appendRepeated(result, "\u2500", _widths[column]); }); // ─
+            for (auto const rowIndex: std::views::iota(size_t { 0 }, _cells.size()))
+                appendLine([&](size_t column) { renderDataCell(result, rowIndex, column); });
+            return result;
+        }
+
+        /// No icons, colors or links.
+        [[nodiscard]] std::string renderPlain() const
+        {
+            auto result = std::string {};
+            auto const appendLine = [&](auto const& textOf) {
+                for (auto const column: columns())
+                {
+                    if (column > 0)
+                        result += "  ";
+                    result += textOf(column);
+                }
+                result += '\n';
+            };
+
+            appendLine([&](size_t column) { return header(column); });
+            for (auto const& cells: _cells)
+                appendLine([&](size_t column) {
+                    return padCell(cells[column], _widths[column], _table->columns[column].kind);
+                });
+            return result;
+        }
+
+        Table const* _table;
+        TableConfig const* _config;
+        bool _decoratesFiles;
+        bool _showsIcons;
+        bool _linksFiles;
+        Emphasis _emphasis;
+        std::vector<std::string> _names;              ///< The names of the columns, as they are shown.
+        std::vector<std::vector<std::string>> _cells; ///< What is shown, by rows and columns.
+        std::vector<int> _widths;                     ///< By columns, with the icon.
+    };
+} // namespace
+
+std::string formatTable(Table const& table, TableConfig const& config)
+{
+    if (table.rows.empty() || table.columns.empty())
+        return "[]\n";
+    return TableRenderer { table, config }.render();
 }
 
 } // namespace endo

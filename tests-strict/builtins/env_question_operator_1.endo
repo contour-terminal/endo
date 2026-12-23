@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ? operator on env result: unwraps Some
+# mock-env: HOME=/home/user
+# mode: check
+
+uses env
+
+let unwrap (opt: option<str>) = Some (opt?)
+
+let r = unwrap (env "HOME")

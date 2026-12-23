@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: TimeSpan field access milliseconds
+# expect: 5000
+# mode: check
+
+uses console
+
+let t = 5s
+
+print t.milliseconds

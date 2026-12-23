@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Chain function calls
+# mode: check
+
+uses console
+
+let double (x: bigint) = x * 2
+
+let r1 = double 3
+
+let r2 = double r1

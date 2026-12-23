@@ -193,8 +193,8 @@ class PromptLines
 
     /// Runs exactly what readFile() has read. A file that is incomplete is shown as faulty.
     /// @param input What was read; is used up.
-    /// @param source Its text, for messages.
-    [[nodiscard]] Result runRead(InputTrees& input, std::string_view source);
+    /// @param source Its text and the path given to readFile(), for messages.
+    [[nodiscard]] Result runRead(InputTrees& input, frontend::PromptSource const& source);
 
     /// Both together: readFile() and runRead().
     /// @param source Its text.
@@ -234,7 +234,7 @@ class PromptLines
     /// How deep files can source each other. Each level needs a part of the stack.
     static constexpr auto DeepestSource = 50;
 
-    Result run(InputTrees& input, std::string_view source, Ending ending);
+    Result run(InputTrees& input, frontend::PromptSource const& source, Ending ending);
 
     /// Runs the files that the last part has asked for, one after the other also after a failure, as if they
     /// stood in its place.
@@ -244,7 +244,7 @@ class PromptLines
     /// Calls the follower, unless it is this that runs the part.
     void follow(Result& result);
 
-    void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
+    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
     [[nodiscard]] std::filesystem::path folder() const;

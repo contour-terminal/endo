@@ -2,22 +2,38 @@
 #pragma once
 
 #include <isoline/api/Engine.hpp>
+#include <isoline/compiler/machine/TargetDescription.hpp>
 
 namespace endo::runtime
 {
 
-/// The configuration of an engine of kind @p engine. Compiled code may use only the CPU features the
-/// embedder names: here, all this machine has.
+/// The CPU features that compiled code uses, whatever else the CPU has: those of every x86-64 processor since
+/// about 2009 (x86-64-v2), and none beyond the base of arm64. They are fixed because the runtime module is
+/// compiled when endo is built, for a CPU nobody knows then, and Isoline links only modules that were
+/// compiled with the same features.
+inline constexpr auto FixedCpuFeatures = [] {
+    using enum isoline::compiler::machine::CpuFeature;
+#if defined(__x86_64__) || defined(_M_X64)
+    return isoline::compiler::machine::CpuFeatures {}.with(Ssse3).with(Sse41).with(Sse42).with(Popcnt);
+#else
+    return isoline::compiler::machine::CpuFeatures {};
+#endif
+}();
+
+/// The configuration of an engine of kind @p engine. Compiled code may use FixedCpuFeatures; on a machine
+/// that lacks one of them, what that machine has.
 /// @param engine The kind of engine.
 /// @return Its configuration.
 [[nodiscard]] inline isoline::api::EngineConfig configFor(isoline::api::ExecutionEngine engine)
 {
     namespace api = isoline::api;
-    if (engine == api::ExecutionEngine::Compiled)
-        return api::EngineConfig { .features = api::compiledFeatures(),
-                                   .engine = engine,
-                                   .cpuFeatures = api::HostCpuFeatureProbe {}.features() };
-    return api::EngineConfig { .engine = engine };
+    if (engine != api::ExecutionEngine::Compiled)
+        return api::EngineConfig { .engine = engine };
+    auto const available = api::HostCpuFeatureProbe {}.features();
+    auto const hasFixed = FixedCpuFeatures.without(available) == isoline::compiler::machine::CpuFeatures {};
+    return api::EngineConfig { .features = api::compiledFeatures(),
+                               .engine = engine,
+                               .cpuFeatures = hasFixed ? FixedCpuFeatures : available };
 }
 
 } // namespace endo::runtime

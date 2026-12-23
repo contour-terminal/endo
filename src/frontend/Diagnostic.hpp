@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,6 +73,34 @@ class Diagnostics
     std::string _file;
     std::vector<Diagnostic> _diagnostics;
 };
+
+/// Replaces what a terminal would obey instead of showing it, so that text from an untrusted file cannot
+/// steer it: control characters, those that change the direction of the text, and bytes that are no UTF-8.
+/// Tabs stay.
+/// @param text The text, without line breaks.
+/// @return It with as many characters as before.
+[[nodiscard]] std::string printable(std::string_view text);
+
+/// The same for a text of several lines: line feeds stay too.
+/// @param text The text.
+/// @return It with as many characters as before.
+[[nodiscard]] std::string printableLines(std::string_view text);
+
+/// The line that a diagnostic is about, and what is marked in it.
+struct Excerpt
+{
+    std::string line;  ///< The first line of the range, see printable().
+    size_t start = 0;  ///< How many characters are in front of what is marked.
+    size_t length = 1; ///< How many characters are marked; one behind the line if something is missing there.
+    std::string marks; ///< Goes under the line: spaces and tabs, and a `^` for each column that is marked.
+};
+
+/// Finds the line that a diagnostic is about. A range that reaches behind the source is moved to the nearest
+/// place that exists.
+/// @param range The range.
+/// @param source The whole text of the file.
+/// @return The line; nothing if the range has line 0, so no place.
+[[nodiscard]] std::optional<Excerpt> excerptOf(SourceRange const& range, std::string_view source);
 
 /// Writes a diagnostic for a terminal: the message, the place, the source line, a line with carets
 /// under the range and, if there is a hint, a `fix:` line. Every line ends with a line feed.

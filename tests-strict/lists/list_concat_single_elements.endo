@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List concat single elements
+# expect: [1; 2]
+# mode: check
+
+uses console
+
+print ([1] @ [2])

@@ -1,5 +1,5 @@
 ; What the compiler does not accept.
-; expect-compile-error: the top level of the file has clauses that are not checked yet: assert
+; expect-compile-error: not supported yet: the clauses assert
 (tree 3 "test.endo" script
   (types)
   (uses)

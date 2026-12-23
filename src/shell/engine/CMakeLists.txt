@@ -11,7 +11,7 @@ add_library(endo-engine STATIC
 target_include_directories(endo-engine PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-engine
     PUBLIC endo-commands endo-frontend endo-typedtree
-    PRIVATE endo-codegen endo-runtime)
+    PRIVATE endo-codegen endo-program endo-runtime)
 enable_sanitizers(endo-engine)
 enable_clang_tidy(endo-engine)
 

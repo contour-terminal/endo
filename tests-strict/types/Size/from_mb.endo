@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Size.fromMB constructor
+# expect: 5 MB
+# mode: check
+
+uses console
+
+print (Size.fromMB 5)
