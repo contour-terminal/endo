@@ -117,8 +117,10 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
     auto const sequence = _yields.find(&node);
     if (sequence == _yields.end())
     {
-        _errors.report(statement.range,
-                       "'yield' must be a line of its own in a 'seq', or in an 'if', 'match' or loop there");
+        _errors.report(
+            statement.range,
+            "'yield' must be a line of its own in a 'seq', or in an 'if', 'match' or loop there, and "
+            "not inside a lambda");
         deeper([&] { std::ignore = infer(*node.value); });
         return;
     }
