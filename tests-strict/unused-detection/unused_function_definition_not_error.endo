@@ -3,4 +3,4 @@
 # description: Unused function definition is not an error
 # mode: check
 
-let f (x: i64): i64 = x + 1
+let f (x: bigint): bigint = x + 1

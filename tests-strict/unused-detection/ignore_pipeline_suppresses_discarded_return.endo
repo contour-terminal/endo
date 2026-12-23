@@ -3,6 +3,6 @@
 # description: f x |> ignore suppresses discarded return value
 # mode: check
 
-let f (x: i64): i64 = x + 1
+let f (x: bigint): bigint = x + 1
 
 f 5 |> ignore

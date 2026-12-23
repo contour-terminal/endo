@@ -6,6 +6,6 @@
 
 uses console
 
-let f (x: i64) (y: i64) = x + y
+let f (x: bigint) (y: bigint) = x + y
 
 print (f 1 2)

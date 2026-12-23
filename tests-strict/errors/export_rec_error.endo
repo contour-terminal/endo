@@ -6,5 +6,5 @@
 
 uses console
 
-let export rec f x = x + 1
+let export rec f (x: bigint) = x + 1
 println (f 1)

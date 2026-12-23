@@ -6,8 +6,8 @@
 
 uses console
 
-let x = 42
+let x: bigint = 42
 
-let f (y: i64): i64 = x + y
+let f (y: bigint): bigint = x + y
 
 print (f 1)

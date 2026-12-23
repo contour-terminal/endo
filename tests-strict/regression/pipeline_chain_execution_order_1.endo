@@ -6,10 +6,10 @@
 
 uses console
 
-let f (x: i64) = x * 2
+let f (x: bigint) = x * 2
 
-let g (x: i64) = x + 10
+let g (x: bigint) = x + 10
 
-let h (x: i64) = x * 3
+let h (x: bigint) = x * 3
 
 print (5 |> f |> g |> h)

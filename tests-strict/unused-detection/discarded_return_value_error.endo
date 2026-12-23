@@ -4,6 +4,6 @@
 # expect-error: this value is not used
 # mode: check
 
-let f (x: i64): i64 = x + 1
+let f (x: bigint): bigint = x + 1
 
 f 5
