@@ -50,22 +50,23 @@ namespace
         return result;
     }
 
-    /// The names of the files that can be meant by the name of a program, in the order to try them.
-    std::vector<std::string> fileNames(std::string_view name,
-                                       core::Environment const& environment,
-                                       ProgramRules const& rules)
+    /// The names of the files that can be meant by the name of a program, in the order to try them. Each
+    /// group is tried in all directories before the next one.
+    std::vector<std::vector<std::string>> fileNames(std::string_view name,
+                                                    core::Environment const& environment,
+                                                    ProgramRules const& rules)
     {
-        auto const itself = std::string { name };
+        auto const itself = std::vector { std::string { name } };
         auto names = endingsOf(environment, rules);
         if (names.empty() || isEndoScript(name)
             || std::ranges::any_of(names, [&](auto const& ending) { return hasEnding(name, ending); }))
             return { itself };
         for (auto& ending: names)
-            ending.insert(0, itself);
+            ending.insert(0, name);
         auto const fileName = name.substr(name.find_last_of(rules.separators) + 1);
-        if (fileName.find_last_of('.') != std::string_view::npos && !fileName.starts_with('.'))
-            names.push_back(itself);
-        return names;
+        if (fileName.contains('.') && !fileName.starts_with('.'))
+            return { itself, names };
+        return { names };
     }
 
     std::vector<std::filesystem::path> directoriesOf(core::Environment const& environment,
@@ -110,26 +111,37 @@ std::vector<std::filesystem::path> locatePrograms(std::string_view name,
     // The system would end the name at the code point 0, and find another program.
     if (name.contains('\0'))
         return {};
-    auto const names = fileNames(name, environment, rules);
     auto const directories = isProgramPath(name, rules) ? std::vector { std::filesystem::path {} }
                                                         : directoriesOf(environment, rules);
-    auto result = std::vector<std::filesystem::path> {};
-    for (auto const& directory: directories)
-    {
+    auto const isProgram = [&](std::string_view fileName, std::filesystem::path const& path) {
+        return files.isExecutableFile(path)
+               || (rules.scripts == ScriptRule::RunByEndo && isEndoScript(fileName)
+                   && files.isRegularFile(path));
+    };
+    // At most one match per directory.
+    auto const findIn = [&](std::filesystem::path const& directory,
+                            std::span<std::string const> names) -> std::optional<std::filesystem::path> {
         for (auto const& fileName: names)
+            if (auto const file = core::pathFromUtf8(fileName);
+                file && isProgram(fileName, directory / *file))
+                return directory / *file;
+        return std::nullopt;
+    };
+
+    auto result = std::vector<std::filesystem::path> {};
+    for (auto const& names: fileNames(name, environment, rules))
+    {
+        for (auto const& directory: directories)
         {
-            auto const file = core::pathFromUtf8(fileName);
-            if (!file)
+            auto program = findIn(directory, names);
+            if (!program)
                 continue;
-            auto path = directory / *file;
-            auto const isRunByEndo = rules.scripts == ScriptRule::RunByEndo && isEndoScript(fileName);
-            if (!files.isExecutableFile(path) && !(isRunByEndo && files.isRegularFile(path)))
-                continue;
-            result.push_back(std::move(path));
+            result.push_back(*std::move(program));
             if (extent == SearchExtent::First)
                 return result;
-            break; // At most one match per directory.
         }
+        if (!result.empty())
+            break;
     }
     return result;
 }

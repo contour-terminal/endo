@@ -62,7 +62,9 @@ enum class SearchExtent : std::uint8_t
 ///
 /// On Windows, a name with one of the endings in PATHEXT, or that of an Endo script, is used as it is. To
 /// others each ending is added in turn, so that an extensionless `docker` shim does not shadow the real
-/// `docker.exe`. A name that has another ending, such as `python3.11`, is tried as it is after that.
+/// `docker.exe`.
+/// A name that has another ending, such as `python3.11`, is used as it is if there is such a file anywhere,
+/// and tried with the endings only if not.
 /// @param name The name or path of the program, in UTF-8.
 /// @param environment Has PATH and, for programs with endings, PATHEXT.
 /// @param files Where to look.
