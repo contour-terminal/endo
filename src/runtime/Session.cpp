@@ -419,6 +419,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
+    module.commands.shrink_to_fit();
     records.push_back({ .file = std::move(module.file),
                         .marks = std::move(module.marks),
                         .commands = std::move(module.commands) });
