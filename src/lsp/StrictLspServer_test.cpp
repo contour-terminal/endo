@@ -281,7 +281,10 @@ TEST_CASE("Server: it asks to be told about files if the editor can do that", "[
 
 TEST_CASE("Server: diagnostics of a document", "[lsp][diagnostics]")
 {
-    CHECK(run({ opened("let x = 42") }).diagnosticsOf(Uri) == Json::array());
+    CHECK(run({ opened("println 42") }).diagnosticsOf(Uri) == Json::array());
+    auto const unused = run({ opened("let x = 42") }).diagnosticsOf(Uri);
+    REQUIRE(unused.size() == 1);
+    CHECK(unused[0]["severity"] == 2);
     auto const broken = run({ opened("let x = 1\nlet = 2") }).diagnosticsOf(Uri);
     REQUIRE(broken.size() == 1);
     CHECK(broken[0]["severity"] == 1);
@@ -295,7 +298,7 @@ TEST_CASE("Server: diagnostics of a document", "[lsp][diagnostics]")
 
 TEST_CASE("Server: diagnostics follow the changes", "[lsp][diagnostics]")
 {
-    auto const repaired = run({ opened("let = 2"), changed("let x = 2") });
+    auto const repaired = run({ opened("let = 2"), changed("println 2") });
     CHECK(repaired.diagnosticsOf(Uri) == Json::array());
     auto const closed = run(
         { opened("let = 2"),
@@ -333,7 +336,7 @@ TEST_CASE("Server: a module that is open counts as it is in the editor", "[lsp][
 {
     constexpr auto Tools = std::string_view { "file:///p/Tools.endo" };
     auto const files = std::vector<FileEntry> { { .path = "/p/Tools.endo", .content = "let old = 1\n" } };
-    constexpr auto Source = std::string_view { "import Tools\nlet a = Tools.fresh" };
+    constexpr auto Source = std::string_view { "import Tools\nprintln Tools.fresh" };
     CHECK(run({ opened(Source) }, files).diagnosticsOf(Uri).size() == 1);
     CHECK(run({ opened("let fresh = 1", Tools), opened(Source) }, files).diagnosticsOf(Uri).empty());
     // Documents that import it are analysed again.
@@ -471,7 +474,7 @@ TEST_CASE("Server: a document without a file", "[lsp][uri]")
     constexpr auto Untitled = std::string_view { "untitled:Untitled-1" };
     auto request = asked("definition", 1, 8);
     request["params"]["textDocument"]["uri"] = Untitled;
-    auto const session = run({ opened("let x = 1\nlet y = x", Untitled), request });
+    auto const session = run({ opened("let x = 1\nprintln x", Untitled), request });
     CHECK(session.diagnosticsOf(Untitled) == Json::array());
     CHECK(session.resultOf(2)["uri"].get<std::string>() == Untitled);
 }

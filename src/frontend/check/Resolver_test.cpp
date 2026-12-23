@@ -49,6 +49,7 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/command_in_function.endo",
     "errors/command_without_ampersand.endo",
     "errors/former_property.endo",
+    "errors/former_type_name_in_record.endo",
     "errors/former_type_names.endo",
     "errors/import_script.endo",
     "errors/let_and_without_rec.endo",
