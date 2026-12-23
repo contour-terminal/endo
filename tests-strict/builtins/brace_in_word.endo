@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: the text around braces stays with each word
+# expect: file1.txt file2.txt
+# expect: test_db prod_db
+# expect: x1 x2 x3
+# expect:
+# mode: check
+
+uses console
+
+& echo file{1,2}.txt
+& echo {test,prod}_db
+& echo x{1..3}

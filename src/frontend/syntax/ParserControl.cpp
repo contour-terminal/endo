@@ -84,18 +84,22 @@ std::vector<FieldInit> Parser::parseFields(Opening const& opening)
         if (!at(Token::Identifier))
             failExpected("the name of a field");
         take();
+        auto form = FieldForm::Bare;
         auto value = ExprPtr {};
         if (at(Token::Equal))
         {
             take();
+            form = FieldForm::WithValue;
             value = parseBody("=", opening, BodyRole::Value);
         }
         else if (at(Token::Colon))
         {
             failExpected("'=' after the name of a field", "a field is written as in { name = \"a\" }");
         }
-        fields.push_back(
-            FieldInit { .range = spanFrom(start), .name = std::move(name), .value = std::move(value) });
+        if (form == FieldForm::Bare)
+            value = make<Expr>(spanFrom(start), Name { name });
+        fields.push_back(FieldInit {
+            .range = spanFrom(start), .name = std::move(name), .form = form, .value = std::move(value) });
         if (!endField())
             break;
     }

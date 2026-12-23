@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Function type as binding annotation
+# expect: 6
+# mode: check
+
+uses console
+
+let f: bigint -> bigint = _ + 1
+
+print (f 5)

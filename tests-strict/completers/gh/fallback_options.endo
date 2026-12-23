@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GH completer: fallback options for deep unknown context
+# expect: --help
+# expect: --version
+# expect: -R
+# expect: --repo
+# expect:
+# source-file: tests-strict/completers/gh.endo
+# mode: check
+
+uses console
+
+gh_complete ["pr"; "create"; "x"] "-" |> each (println _.text)

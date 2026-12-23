@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Regression test: nested function calls with ? operator
+# mode: check
+
+let inc (x: bigint) = Some (x + 1)
+let f x = Some ((inc x)?)
+
+let r = f 5

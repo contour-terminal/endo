@@ -238,6 +238,11 @@ class TokenCursor
     /// @return The text from its start to the end of the line.
     [[nodiscard]] std::string_view restOfLine(SourceRange const& range) const noexcept;
 
+    /// @param range Where a token stands.
+    /// @param endLine A line below it, counted from 1.
+    /// @return The text from the start of the token up to that line, with `\n` behind each line.
+    [[nodiscard]] std::string textUpTo(SourceRange const& range, uint32_t endLine) const;
+
     /// Looks for characters that change the direction of the text, up to the end of the current token,
     /// also in strings and comments. Goes on where the last call stopped.
     /// @return The place of the next one, or nothing. Only the first one of each line is found.
@@ -294,6 +299,9 @@ class TokenCursor
     void readBehind(Predecessor const& token, ReadMode mode);
     [[nodiscard]] Position endOfLast() noexcept;
     void moveLexer(Position const& position);
+    void startLexer(Position const& position, std::string prefix);
+    void joinCodePoints(SyntaxToken& fragment);
+    [[nodiscard]] SourceRange rangeOfRead() const noexcept;
     [[nodiscard]] std::optional<Position> behindComment(Position const& start) const noexcept;
     [[nodiscard]] Position skipBlanksAndComments(Position position) noexcept;
     [[nodiscard]] std::optional<SyntaxToken> readWord();

@@ -1,0 +1,7 @@
+# description: bytes returns list of byte values
+# expect: [104; 105]
+# mode: check
+
+uses console
+
+print (bytes "hi")

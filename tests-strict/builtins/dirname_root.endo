@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: dirname of root-level file
+# expect: /
+# mode: check
+
+uses console, process
+
+& dirname /file.txt

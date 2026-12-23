@@ -7,72 +7,33 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
 using testing::parsed;
+using testing::Program;
 using testing::shown;
+using testing::valuesOf;
 using namespace std::string_view_literals;
 
 namespace
 {
 
-/// The folder with the programs in the strict language.
-constexpr auto Corpus = std::string_view { ENDO_STRICT_TESTS_DIR };
-
 /// Correct programs that the parser does not read yet, as paths below the corpus folder.
 /// This list must be empty before the branch is merged.
 constexpr auto KnownProblems = std::array<std::string_view, 0> {};
 
-/// A program of the corpus.
-struct Program
-{
-    std::string name; ///< Its path below the corpus folder, with '/' between the parts.
-    std::string source;
-};
-
-/// @return The whole content of a file.
-[[nodiscard]] std::string readFile(std::filesystem::path const& path)
-{
-    auto stream = std::ifstream { path, std::ios::binary };
-    REQUIRE(stream.is_open());
-    return { std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> {} };
-}
-
 /// @return Every program of the corpus, ordered by name.
 [[nodiscard]] std::vector<Program> corpus()
 {
-    auto programs = std::vector<Program> {};
-    for (auto const& entry: std::filesystem::recursive_directory_iterator { Corpus })
-        if (entry.is_regular_file() && entry.path().extension() == ".endo")
-            programs.push_back({ .name = entry.path().lexically_relative(Corpus).generic_string(),
-                                 .source = readFile(entry.path()) });
-    std::ranges::sort(programs, {}, &Program::name);
-    return programs;
-}
-
-/// @return What follows `directive` on each line that begins with it, without the spaces in between.
-[[nodiscard]] std::vector<std::string> valuesOf(Program const& program, std::string_view directive)
-{
-    auto values = std::vector<std::string> {};
-    for (auto const part: program.source | std::views::split('\n'))
-    {
-        auto line = std::string_view { part };
-        if (line.ends_with('\r')) // a checkout on Windows
-            line.remove_suffix(1);
-        if (line.starts_with(directive))
-            values.emplace_back(
-                line.substr(std::min(line.find_first_not_of(' ', directive.size()), line.size())));
-    }
-    return values;
+    return testing::corpus(ENDO_STRICT_TESTS_DIR);
 }
 
 /// @return The messages that the parser must report for a program; none if it must parse.
@@ -80,6 +41,14 @@ struct Program
 [[nodiscard]] std::vector<std::string> parseErrorsOf(Program const& program)
 {
     return valuesOf(program, "# expect-parse-error:");
+}
+
+/// @return All messages that a program expects, of the parser and of the checker.
+[[nodiscard]] std::vector<std::string> errorsOf(Program const& program)
+{
+    auto errors = valuesOf(program, "# expect-error:");
+    std::ranges::copy(parseErrorsOf(program), std::back_inserter(errors));
+    return errors;
 }
 
 /// @return The names of the programs for which `isWrong` holds.
@@ -106,22 +75,37 @@ TEST_CASE("Corpus: every strict program parses, unless it expects an error of th
         INFO(messages);
         auto const expected = parseErrorsOf(program);
         // A known problem that is gone must leave the list.
-        CHECK(result.diagnostics.empty()
-              == (expected.empty() && !std::ranges::contains(KnownProblems, program.name)));
+        if (std::ranges::contains(KnownProblems, program.name))
+            CHECK_THAT(result.diagnostics, !Catch::Matchers::IsEmpty());
+        else
+            CHECK(result.diagnostics.size() == expected.size());
         for (auto const& text: expected)
             CHECK_THAT(messages, Catch::Matchers::ContainsSubstring(text));
     }
 }
 
+TEST_CASE("Corpus: most programs are looked at", "[frontend][corpus]")
+{
+    // Those that only endo-test can put together are left out, which must not become the rule.
+    CHECK(corpus().size() > 1500);
+}
+
 TEST_CASE("Corpus: every program in the folder for errors states one", "[frontend][corpus]")
 {
     auto const statesNoError = [](Program const& program) {
-        auto errors = valuesOf(program, "# expect-error:");
-        std::ranges::copy(parseErrorsOf(program), std::back_inserter(errors));
-        return program.name.starts_with("errors/")
-               && (errors.empty() || std::ranges::contains(errors, std::string {}));
+        // Some errors come only when the program runs: it then ends with an exit code.
+        return program.name.starts_with("errors/") && errorsOf(program).empty()
+               && valuesOf(program, "# expect-exit:").empty();
     };
     CHECK_THAT(namesWhere(corpus(), statesNoError), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("Corpus: no program expects an error without a text", "[frontend][corpus]")
+{
+    auto const hasEmptyText = [](Program const& program) {
+        return std::ranges::contains(errorsOf(program), std::string {});
+    };
+    CHECK_THAT(namesWhere(corpus(), hasEmptyText), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Corpus: known problems name existing files", "[frontend][corpus]")
@@ -147,11 +131,13 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
 {
     auto const isModule = [](Program const& program) {
         auto const fileName = std::string_view { program.name }.substr(program.name.rfind('/') + 1);
-        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0;
+        // Converted tests keep their names, such as `String_open.endo`. No module has a `_` in its name.
+        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0 && !fileName.contains('_');
     };
     CHECK_THAT(namesWhere(corpus(), isModule),
-               Catch::Matchers::RangeEquals(
-                   std::array { "completers/SshHosts.endo"sv, "errors/UntypedExport.endo"sv }));
+               Catch::Matchers::RangeEquals(std::array { "completers/SshHosts.endo"sv,
+                                                         "errors/RepeatedDefinition.endo"sv,
+                                                         "errors/UntypedExport.endo"sv }));
 }
 
 TEST_CASE("Corpus: the lines of a program may end as on Windows", "[frontend][corpus]")

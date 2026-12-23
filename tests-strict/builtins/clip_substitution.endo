@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: clip writes nothing to standard output, so a captured clip still copies and yields nothing
+# expect: [] done
+# expect-clipboard: foo
+# mode: check
+
+uses console, process
+
+let x = (& clip foo)?
+print $"[{x}] done"

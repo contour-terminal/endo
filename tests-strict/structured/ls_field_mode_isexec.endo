@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Access FileMode.isExecutable property through FileInfo
+# expect: [true; false; true]
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> map (isExecutable _.mode))

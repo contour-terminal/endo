@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: lines ends a line at a line feed and drops one carriage return in front of it
+# expect: ["a"; ""; "b"]
+# expect: ["a\rb"]
+# expect: [""]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+println (lines "a\r\n\r\nb\n")
+println (lines "a\rb\r")
+println (lines "\n")
+println (lines "")

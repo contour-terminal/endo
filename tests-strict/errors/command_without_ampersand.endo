@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A command without &
+# expect-error: commands in files start with '&'
+# mode: check
+
+uses process
+
+git status

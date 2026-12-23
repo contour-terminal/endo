@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List forall partial
+# expect: true
+# mode: check
+
+uses console
+
+let allPositive = forall (_ > 0)
+
+print (allPositive [1; 2; 3])

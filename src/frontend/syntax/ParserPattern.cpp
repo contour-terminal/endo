@@ -305,13 +305,20 @@ FieldPattern Parser::parseFieldPattern()
     if (!at(Token::Identifier) || (!peek().isName() && _cursor.next().kind != Token::Equal))
         failExpected("the name of a field");
     take();
-    auto pattern = PatternPtr {};
-    if (at(Token::Equal))
+    if (!at(Token::Equal))
     {
-        take();
-        pattern = parsePattern(CommaMeaning::EndsPattern);
+        auto pattern = make<Pattern>(spanFrom(start), NamePattern { name });
+        return { .range = spanFrom(start),
+                 .name = std::move(name),
+                 .form = FieldForm::Bare,
+                 .pattern = std::move(pattern) };
     }
-    return { .range = spanFrom(start), .name = std::move(name), .pattern = std::move(pattern) };
+    take();
+    auto pattern = parsePattern(CommaMeaning::EndsPattern);
+    return { .range = spanFrom(start),
+             .name = std::move(name),
+             .form = FieldForm::WithValue,
+             .pattern = std::move(pattern) };
 }
 
 } // namespace endo::frontend::syntax

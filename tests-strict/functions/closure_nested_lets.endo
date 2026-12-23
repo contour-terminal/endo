@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Closure captures from nested let bindings
+# expect: 36
+# mode: check
+
+uses console
+
+let x: bigint = 5
+
+let y: bigint = 10
+
+let z: bigint = 20
+
+let f (n: bigint) = x + y + z + n
+
+print (f 1)

@@ -24,7 +24,7 @@ using core::escape;
 #include <shell/completion/LetBindingCompleter.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
 #include <shell/history/PersistentHistory.hpp>
-#include <shell/output/TableFormatter.hpp>
+#include <shell/output/CoreVMTable.hpp>
 #include <shell/testing/InjectedShell.hpp>
 
 #include <endo-language/LogCategories.hpp>
@@ -3941,8 +3941,8 @@ TEST_CASE("shell.shell_command_expr.capture_in_pipeline")
 TEST_CASE("table.plain.no_borders_no_escapes")
 {
     // Verify Plain style produces no special characters
-    auto table = endo::formatRecordTable(nullptr, nullptr, { .style = endo::TableStyle::Plain });
-    CHECK(table == "[]\n"); // nullptr → empty
+    auto table = endo::formatTable({}, { .style = endo::TableStyle::Plain });
+    CHECK(table == "[]\n"); // no records → empty
 }
 
 TEST_CASE("table.isListOfRecords.nullptr_returns_false")
@@ -3956,7 +3956,7 @@ TEST_CASE("table.terminalWidth.zero_no_constraint")
     endo::TableConfig config;
     config.terminalWidth = 0;
     config.maxColumnWidth = 40;
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n"); // empty list, no width constraint
 }
 
@@ -3966,8 +3966,8 @@ TEST_CASE("table.bordered.renders_header_and_rows")
     endo::TableConfig config;
     config.style = endo::TableStyle::Bordered;
     config.useColor = false;
-    // nullptr list → "[]", but we verify the config is accepted
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    // no records → "[]", but we verify the config is accepted
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n");
 }
 
@@ -3977,7 +3977,7 @@ TEST_CASE("table.compact.renders_underline")
     endo::TableConfig config;
     config.style = endo::TableStyle::Compact;
     config.useColor = false;
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n");
 }
 
@@ -3988,7 +3988,7 @@ TEST_CASE("table.terminalWidth.minimum_column_width")
     config.terminalWidth = 10;
     config.style = endo::TableStyle::Plain;
     config.useColor = false;
-    auto table = endo::formatRecordTable(nullptr, nullptr, config);
+    auto table = endo::formatTable({}, config);
     CHECK(table == "[]\n");
 }
 
@@ -5582,4 +5582,58 @@ TEST_CASE("shell.clip.endless_input_stops_at_the_payload_limit")
     CHECK(shell.exitCode != 0);
     CHECK(shell.output().contains("clip: data too large"));
     CHECK(terminal.written.empty()); // nothing reached the terminal
+}
+
+TEST_CASE("shell.builtin.find_structured_empty")
+{
+    // A table of `find` asks the disk itself, so the tree has to be a real one.
+    auto const directory = core::testing::ScopedTempDir { "endo_find_structured" };
+    std::filesystem::create_directories(directory / "emptydir");
+    std::filesystem::create_directories(directory / "full");
+    std::ofstream { directory / "full" / "kept" } << "content";
+    std::ofstream { directory / "nothing" } << "";
+    auto const root = directory.path().generic_string();
+
+    TestShell empty;
+    CHECK(empty(std::format("find {} -empty |> map (_.name) |> each println", root)).exitCode == 0);
+    CHECK(empty.output().contains("emptydir"));
+    CHECK(empty.output().contains("nothing"));
+    CHECK_FALSE(empty.output().contains("full"));
+
+    TestShell filled;
+    CHECK(filled(std::format("find {} -not -empty |> map (_.name) |> each println", root)).exitCode == 0);
+    CHECK(filled.output().contains("full"));
+    CHECK(filled.output().contains("kept"));
+    CHECK_FALSE(filled.output().contains("emptydir"));
+}
+
+TEST_CASE("shell.builtin.table_of_files_and_other_records")
+{
+    // The record at the end is shorter than a file: nothing of a file is in it.
+    TestShell shell;
+    shell("type Other = { name: string }\nlet other = { name = \"other\" }\nlet all = ls @ [other]\nall");
+    INFO(shell.output());
+    CHECK(shell.exitCode == 0);
+    CHECK(shell.output().contains("other"));
+}
+
+TEST_CASE("shell.builtin.find_structured_empty_does_not_follow_links")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_find_links" };
+    std::filesystem::create_directories(directory / "emptydir");
+    std::ofstream { directory / "nothing" } << "";
+    auto error = std::error_code {};
+    std::filesystem::create_directory_symlink("emptydir", directory / "to-directory", error);
+    if (error)
+        SKIP("cannot create links here");
+    std::filesystem::create_symlink("nothing", directory / "to-file", error);
+    REQUIRE_FALSE(error);
+    auto const root = directory.path().generic_string();
+
+    TestShell shell;
+    CHECK(shell(std::format("find {} -empty |> map (_.name) |> each println", root)).exitCode == 0);
+    CHECK(shell.output().contains("emptydir"));
+    CHECK(shell.output().contains("nothing"));
+    CHECK_FALSE(shell.output().contains("to-directory"));
+    CHECK_FALSE(shell.output().contains("to-file"));
 }

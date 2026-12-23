@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A misspelt function of a module
+# expect-error: the module 'Option' has no 'mpa'
+# mode: check
+
+uses console
+
+println (Option.mpa (_ * 2.0) (Some 1.0))

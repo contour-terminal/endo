@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List filter single pass
+# expect: [5]
+# mode: check
+
+uses console
+
+print (filter (_ > 0) [5])

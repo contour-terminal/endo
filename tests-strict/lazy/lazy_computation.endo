@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Lazy with computation
+# expect: 3
+# expect:
+# mode: check
+
+uses console
+
+let x = lazy (1 + 2)
+
+println (force x)

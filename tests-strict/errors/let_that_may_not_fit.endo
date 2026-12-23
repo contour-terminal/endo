@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A let whose pattern does not fit every value
+# expect-error: does not fit every value
+# mode: check
+
+uses console
+
+let ages = [3; 5]
+let first :: _ = ages
+
+println first

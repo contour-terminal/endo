@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: mktemp --help shows usage
+# expect-nonempty
+# mode: check
+
+uses console, process
+
+& mktemp --help

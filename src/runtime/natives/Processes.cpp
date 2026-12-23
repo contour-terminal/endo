@@ -98,6 +98,9 @@ std::expected<platform::SpawnConfig, CommandError> Processes::configOf(
     auto config = platform::SpawnConfig {};
     config.program = *file;
     config.arguments.assign(arguments.begin(), arguments.end());
+    config.stdinFd = _dependencies.streams.input;
+    config.stdoutFd = _dependencies.streams.output;
+    config.stderrFd = _dependencies.streams.errors;
     return config;
 }
 

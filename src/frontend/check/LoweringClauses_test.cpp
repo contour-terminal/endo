@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <map>
+#include <ranges>
+#include <set>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/check/TestLowering.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
+
+/// No clause of a source may disappear: a consumer refuses what is not checked, and can only do so if the
+/// tree says it.
+using namespace endo;
+using namespace endo::frontend;
+using namespace endo::frontend::testing;
+
+namespace
+{
+
+using typedtree::ClauseKind;
+
+/// How many functions, lambdas and `main` have a clause of each kind.
+using ClauseCounts = std::map<ClauseKind, std::size_t>;
+
+constexpr auto Kinds = std::to_array<std::pair<syntax::ClauseKind, ClauseKind>>({
+    { syntax::ClauseKind::Requires, ClauseKind::Requires },
+    { syntax::ClauseKind::Ensures, ClauseKind::Ensures },
+    { syntax::ClauseKind::Invariant, ClauseKind::Invariant },
+    { syntax::ClauseKind::Decreases, ClauseKind::Decreases },
+});
+
+/// Finds the clauses in a syntax tree. Conditions of declared types are left out: they are noted where a
+/// value of the type is made.
+class SourceClauses
+{
+  public:
+    [[nodiscard]] static ClauseCounts in(syntax::File const& file)
+    {
+        auto all = SourceClauses {};
+        all._functions.emplace_back();
+        for (auto const& statement: file.statements)
+            all.walk(*statement, 0);
+        auto counts = ClauseCounts {};
+        for (auto const& function: all._functions)
+            for (auto const kind: function)
+                ++counts[kind];
+        return counts;
+    }
+
+  private:
+    template <typename Node>
+    void walk(Node const& node, std::size_t function)
+    {
+        if constexpr (std::is_same_v<Node, syntax::TypeExpr>)
+        {
+            if (std::holds_alternative<syntax::ConditionedType>(node.node))
+                _functions[function].insert(ClauseKind::Where);
+        }
+        else if constexpr (std::is_same_v<Node, syntax::Expr>)
+        {
+            if (std::holds_alternative<syntax::Lambda>(node.node)
+                || std::holds_alternative<syntax::PlaceholderLambda>(node.node))
+                function = newFunction();
+        }
+        else if constexpr (std::is_same_v<Node, syntax::Stmt>)
+        {
+            if (std::holds_alternative<syntax::TypeDecl>(node.node))
+                return;
+            if (auto const* const let = std::get_if<syntax::Let>(&node.node))
+            {
+                for (auto const& binding: let->bindings)
+                    walkBinding(binding, function);
+                return;
+            }
+            if (auto const* const property = std::get_if<syntax::PropertyDecl>(&node.node))
+            {
+                for (auto const& accessor: property->accessors)
+                    walkBinding(accessor.function, function);
+                return;
+            }
+            if (auto const* const loop = std::get_if<syntax::While>(&node.node))
+                note(loop->clauses, function);
+            if (auto const* const loop = std::get_if<syntax::For>(&node.node))
+                note(loop->clauses, function);
+            if (std::holds_alternative<syntax::Assert>(node.node))
+                _functions[function].insert(ClauseKind::Assert);
+            if (std::holds_alternative<syntax::Assume>(node.node))
+                _functions[function].insert(ClauseKind::Assume);
+        }
+        syntax::forEachChild(node, [&](auto const& child) { walk(child, function); });
+    }
+
+    void walkBinding(syntax::Binding const& binding, std::size_t function)
+    {
+        // The clauses of `let f … = fun x -> …` are those of the `fun`.
+        auto const* body = binding.body.get();
+        while (auto const* const paren = std::get_if<syntax::Paren>(&body->node))
+            body = paren->inner.get();
+        auto const* const lambda =
+            binding.parameters.empty() ? std::get_if<syntax::Lambda>(&body->node) : nullptr;
+        if (lambda != nullptr || !binding.parameters.empty())
+            function = newFunction();
+        note(binding.clauses, function);
+        auto const visit = [&](auto const& child) {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Expr>)
+                if (&child == binding.body.get() && lambda != nullptr)
+                {
+                    syntax::forEachChild(*lambda, [&](auto const& part) { walk(part, function); });
+                    return;
+                }
+            walk(child, function);
+        };
+        syntax::forEachChild(binding, visit);
+    }
+
+    void note(syntax::Clauses const& clauses, std::size_t function)
+    {
+        for (auto const& clause: clauses.conditions)
+            _functions[function].insert(std::ranges::find(std::span { Kinds },
+                                                          clause.kind,
+                                                          &std::pair<syntax::ClauseKind, ClauseKind>::first)
+                                            ->second);
+    }
+
+    [[nodiscard]] std::size_t newFunction()
+    {
+        _functions.emplace_back();
+        return _functions.size() - 1;
+    }
+
+    std::vector<std::set<ClauseKind>> _functions; ///< `main` is the first one.
+};
+
+/// @return What the lists of a tree say.
+[[nodiscard]] ClauseCounts clausesIn(typedtree::Tree const& tree)
+{
+    auto counts = ClauseCounts {};
+    auto const count = [&](std::vector<ClauseKind> const& kinds) {
+        for (auto const kind: kinds)
+            ++counts[kind];
+    };
+    count(tree.main().notChecked);
+    for (auto const& binding: tree.bindings())
+        if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
+            count(function->notChecked);
+    for (auto const index: std::views::iota(uint32_t { 0 }) | std::views::take_while([&](uint32_t number) {
+                               return tree.contains(typedtree::ExprId { number });
+                           }))
+        if (auto const* const lambda =
+                std::get_if<typedtree::LambdaExpr>(&tree.expr(typedtree::ExprId { index }).kind))
+            count(lambda->notChecked);
+    return counts;
+}
+
+/// @return The clauses that are written in a source.
+[[nodiscard]] ClauseCounts clausesWrittenIn(std::string_view source)
+{
+    auto diagnostics = Diagnostics { "t.endo" };
+    return SourceClauses::in(syntax::parse(std::string { source }, "t.endo", diagnostics));
+}
+
+} // namespace
+
+TEST_CASE("Lowering: every clause is in the list of its function")
+{
+    // A source, and what its tree has.
+    using Sample = std::pair<std::string_view, std::string_view>;
+
+    auto const samples = std::to_array<Sample>({
+        // Definitions without parameters.
+        { "let f (n: i64) =\n    let h: i64 -> i64\n        requires n > 0\n      = fun x -> x + n\n    h 1",
+          R"((captures 0) (notChecked "requires"))" },
+        { "let f (n: i64) =\n    let h: i64 -> i64\n        requires n > 0\n      = _ + 1\n    h 1",
+          R"((captures) (notChecked "requires"))" },
+        { "let f (n: i64) =\n    let rec h: i64 -> i64\n        decreases n\n"
+          "      = fun x -> if x < 1 then n else h (x - 1)\n    h 1",
+          R"((notChecked "decreases"))" },
+        { "let f (n: i64) =\n    let x: i64\n        ensures result > 0\n      = n\n    x",
+          R"((notChecked "ensures") (block)" },
+        { "let f (p: (i64, i64)) =\n    let (a, b): (i64, i64)\n        ensures true\n      = p\n    a + b",
+          R"((notChecked "ensures") (block)" },
+        { "let x: i64\n    ensures result > 0\n  = 5", R"((main (notChecked "ensures"))" },
+        { "let h: i64 -> i64\n    requires true\n  = _ + 1", R"((notChecked "requires"))" },
+        { "let h: i64 -> i64\n    requires true\n  = fun x -> x + 1",
+          R"((params (0 "x" 0)) (captures) (notChecked "requires"))" },
+        { "let x: (i64 where self > 0) = 5", R"((main (notChecked "where"))" },
+        // Definitions with parameters, inside and outside.
+        { "let f (n: i64)\n    requires n > 0\n    ensures result > 0\n    decreases n\n  = n",
+          R"((notChecked "requires" "ensures" "decreases"))" },
+        { "let f (n: i64) =\n    let h (x: i64)\n        requires x > 0\n      = x + n\n    h 1",
+          R"((captures 0) (notChecked "requires"))" },
+        // A generic one, for each copy, and one that nobody uses.
+        { "let f (n: i64) =\n    let h x\n        requires n > 0\n      = x\n    h n",
+          R"((captures) (notChecked "requires"))" },
+        { "let f (n: i64) =\n    let h x\n        requires n > 0\n      = x\n    n",
+          R"((params (0 "n" 0)) (captures) (notChecked "requires"))" },
+        { "let f (n: i64) =\n    let h x =\n        let g y =\n            assert n > 0\n            y\n     "
+          "   x\n"
+          "    n",
+          R"((params (0 "n" 0)) (captures) (notChecked "assert"))" },
+        // Loops and statements.
+        { "let f (n: i64) =\n    let mut i = n\n    while i > 0 do\n        invariant i >= 0\n"
+          "        decreases i\n        i <- i - 1",
+          R"((notChecked "decreases" "invariant"))" },
+        { "let f (n: i64) =\n    for i in 1..n do\n        invariant i > 0\n        println i",
+          R"((notChecked "invariant"))" },
+        { "let f (n: i64) =\n    assert n > 0\n    assume n < 9 because \"so\"\n    n",
+          R"((notChecked "assert" "assume"))" },
+        // Conditions of types.
+        { "let f (n: i64): (i64 where self > 0) = n", R"((notChecked "where"))" },
+        { "let f (n: i64) = map (fun (x: i64 where self > 0) -> x) [n]",
+          R"((params (1 "x" 0)) (captures) (notChecked "where"))" },
+        { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    x", R"((notChecked "where") (block)" },
+        { "let f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
+        // Properties are functions; what runs later belongs to the function around it.
+        { "let mut s = 1\nlet x with get () = s and set (v: i64 where self > 0) = s <- v",
+          R"((params (0 "v" 0)) (captures) (notChecked "where"))" },
+        { "let x with get () =\n    assert true\n    1", R"((notChecked "assert"))" },
+        { "let f (n: i64) =\n    let l = lazy {\n        assert n > 0\n        n\n    }\n    force l",
+          R"((params (0 "n" 0)) (captures) (notChecked "assert"))" },
+        { "let f (n: i64) =\n    let q = seq {\n        assert n > 0\n        yield n\n    }\n    q",
+          R"((params (0 "n" 0)) (captures) (notChecked "assert"))" },
+    });
+    for (auto const& [source, part]: samples)
+    {
+        CAPTURE(source);
+        auto const result = lowered(source);
+        auto const reported = messages(result.diagnostics);
+        CAPTURE(reported);
+        REQUIRE(result.tree);
+        CHECK(mistakesOf(*result.tree).empty());
+        CHECK(clausesIn(*result.tree) == clausesWrittenIn(source));
+        auto const shape = shapeOf(source);
+        CAPTURE(shape, part);
+        CHECK(shape.contains(part));
+    }
+}
+
+TEST_CASE("Lowering: no clause of the corpus disappears")
+{
+    auto found = std::size_t { 0 };
+    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+    {
+        if (program.source.contains("# expect-error:") || program.source.contains("# expect-parse-error:"))
+            continue;
+        auto const result = lowered(program.source);
+        if (!result.tree)
+            continue;
+        CAPTURE(program.name);
+        auto const listed = clausesIn(*result.tree);
+        for (auto const& [kind, count]: clausesWrittenIn(program.source))
+        {
+            // Copies of generic functions repeat theirs, and conditions of declared types come on top.
+            CAPTURE(static_cast<int>(kind));
+            REQUIRE(listed.contains(kind));
+            CHECK(listed.at(kind) >= count);
+            ++found;
+        }
+    }
+    CAPTURE(found);
+    CHECK(found > 5);
+}

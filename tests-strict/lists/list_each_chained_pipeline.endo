@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List each chained pipeline
+# expect: 24
+# mode: check
+
+uses console
+
+[1; 2; 3; 4] |> filter (_ % 2 == 0) |> each print |> ignore

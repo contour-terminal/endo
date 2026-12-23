@@ -1,0 +1,16 @@
+# description: Import and call module function from file
+# expect: 36
+# mode: check
+
+# aux-file: Math.endo
+let square (x: bigint): bigint = x * x
+
+let cube (x: bigint): bigint = x * x * x
+
+# main-file:
+
+uses console
+
+import Math
+
+print (Math.square 6)

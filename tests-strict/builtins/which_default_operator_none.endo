@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Which default operator none
+# expect: /default
+# mode: check
+
+uses console, fs.read, env
+
+print (which "missing" ?| "/default")

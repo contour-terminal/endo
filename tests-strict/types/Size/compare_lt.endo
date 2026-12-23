@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Size less-than comparison
+# expect: true
+# mode: check
+
+uses console
+
+print (1KB < 1MB)

@@ -1,0 +1,1 @@
+lambda_apply: `f64` for the lambda with `_`, and a float prints with its fraction

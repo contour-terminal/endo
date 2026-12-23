@@ -506,9 +506,7 @@ TEST_CASE("Library.is_the_catalogue")
             CHECK(described.emplace(native.function.name, native.type).second);
 
     // These belong to the language or to the functions written in Endo.
-    auto others = std::set<std::string, std::less<>> { "Command.endLine", "Command.home", "Command.quote",
-                                                       "append",          "args",         "force",
-                                                       "length" };
+    auto others = std::set<std::string, std::less<>> { "append", "args", "force", "length" };
     CHECK(described.at("args") == "list<str>");
     described.erase("args");
     for (auto const& row: catalogue().functions)
@@ -530,8 +528,9 @@ TEST_CASE("Library.is_the_catalogue")
             CHECK(native->second == row.type);
         others.insert(row.name);
     }
+    // Those written in Endo are compared where their trees are, see src/program.
     for (auto const& builtin: builtins())
-        CHECK(others.contains(builtin.name));
+        CHECK((others.contains(builtin.name) || builtin.home == BuiltinHome::Library));
     CHECK(described.size() + 1
           == static_cast<std::size_t>(std::ranges::count(builtins(), BuiltinHome::Host, &Builtin::home)));
 }

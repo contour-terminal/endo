@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Seq.take gives a list, which is empty for a negative number
+# expect: [5; 6; 7]
+# expect: [5; 6; 7; 8]
+# expect: []
+# expect:
+# mode: check
+
+uses console, diverge
+
+let numbers: seq<i64> = seq {
+    yield 5
+    yield 6
+    yield 7
+    yield 8
+}
+
+println (numbers |> Seq.take 3)
+println (numbers |> Seq.take 9)
+println (numbers |> Seq.take (-1))
