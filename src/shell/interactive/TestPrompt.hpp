@@ -43,53 +43,6 @@ class PromptVariables
     core::platform::testing::TestProcessEnvironment all;
 };
 
-/// Gives this process another home as long as it exists. The history takes its file from there and not from
-/// the variables of the session, and writes it after each line: without this, tests would replace that of the
-/// user.
-class ProcessHome
-{
-  public:
-    /// @param home The home directory.
-    explicit ProcessHome(std::filesystem::path const& home)
-    {
-        for (auto const* const name: { "HOME", "LOCALAPPDATA" })
-        {
-            auto const* const value = std::getenv(name);
-            _before.emplace_back(name,
-                                 value != nullptr ? std::optional<std::string> { value } : std::nullopt);
-            set(name, home.string());
-        }
-    }
-
-    ~ProcessHome()
-    {
-        for (auto const& [name, value]: _before)
-            set(name, value);
-    }
-
-    ProcessHome(ProcessHome const&) = delete;
-    ProcessHome(ProcessHome&&) = delete;
-    ProcessHome& operator=(ProcessHome const&) = delete;
-    ProcessHome& operator=(ProcessHome&&) = delete;
-
-  private:
-    /// @param value Its value; nothing to unset it.
-    static void set(char const* name, std::optional<std::string> const& value)
-    {
-#if defined(_WIN32)
-        // An empty value unsets it.
-        _putenv_s(name, value.value_or("").c_str());
-#else
-        if (value)
-            ::setenv(name, value->c_str(), 1);
-        else
-            ::unsetenv(name);
-#endif
-    }
-
-    std::vector<std::pair<char const*, std::optional<std::string>>> _before;
-};
-
 /// A session of the prompt, with real files and programs. There can only be one at a time.
 class TestPrompt
 {

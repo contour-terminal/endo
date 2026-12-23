@@ -3,6 +3,7 @@
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
 
+    #include <shell/ShellIntegration.hpp>
     #include <shell/TTY.hpp>
     #include <shell/engine/ProcessHost.hpp>
     #include <shell/interactive/PromptSession.hpp>
@@ -16,9 +17,11 @@
 
     #include <algorithm>
     #include <chrono>
+    #include <cstdint>
     #include <format>
     #include <ranges>
     #include <string>
+    #include <tuple>
     #include <vector>
 
     #include "OutputCheck.hpp"
@@ -106,7 +109,11 @@ namespace
         auto variables = core::platform::testing::TestProcessEnvironment {};
         if (!setVariables(variables, test, home))
             return failed("cannot set the variables");
+        auto const processHome = interactive::testing::ProcessHome { home }; // Before the session.
         auto terminal = TestPTY {};
+        auto integration = ShellIntegration { terminal, variables, ShellIntegration::Identity {}, [] {
+                                                 return std::uint64_t { 1 };
+                                             } };
 
         auto const interrupts = engine::InterruptCatcher { engine::IgnoredInterrupt::StaysIgnored };
         auto const hangUps = engine::HangUpCatcher {};
@@ -114,6 +121,7 @@ namespace
             .tty = terminal,
             .variables = variables,
             .workingDirectory = *directory,
+            .integration = integration,
             .places = { .initFile = std::nullopt, .completerFolders = {}, .home = std::nullopt },
             .trustFolder = folder / "trusted-configs",
             .moduleFolders = { work },
@@ -126,6 +134,8 @@ namespace
         auto exitCode = (*session)->start().value_or(0);
         for (auto const& line: lines)
         {
+            // As the loop does before each line: hands over the size of the window and the settings.
+            std::ignore = (*session)->look();
             // A line comes without its last line break.
             auto const result = (*session)->run(std::string { rtrimNewlines(line) });
             exitCode = result.shellExit.value_or(result.outcome.status);
