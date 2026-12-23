@@ -102,7 +102,7 @@ TEST_CASE("Operators bind as specified", "[frontend][parser]")
 
 TEST_CASE("Words that are names where the grammar does not look for them", "[frontend][parser]")
 {
-    auto const source =
+    auto const* const source =
         GENERATE("let not = 1", "let module = 1", "let import = 1", "let open = 1", "let get = 1");
     CAPTURE(source);
     CHECK(parsed(source).diagnostics.empty());

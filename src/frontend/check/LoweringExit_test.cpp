@@ -450,7 +450,7 @@ TEST_CASE("Lowering: an arm gives a handle on in every path, or closes it itself
         "match make \"a\" with\n    | Ok f ->\n        println 1\n        Ok f\n    | Error e -> Error e",
         "match make \"a\" with | Ok f -> Some (f, n + 1) | Error _ -> None",
         "match make \"a\" with | Ok f -> Some (f, nameOf f) | Error _ -> None",
-        "match make \"a\" with | Ok f -> Some (f, $\"file {n}\") | Error _ -> None",
+        R"-(match make "a" with | Ok f -> Some (f, $"file {n}") | Error _ -> None)-",
         "match make \"a\" with | Ok f -> f :: [] | Error _ -> []",
         "match make \"a\" with | Ok f -> (if n > 1 then Some (f, 1) else Some (f, 2)) | Error _ -> None",
         "match make \"a\" with | Ok f -> (match n with | 1 -> Ok f | 2 -> unreachable | _ -> f |> Ok) | r -> "

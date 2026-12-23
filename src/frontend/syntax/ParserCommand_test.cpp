@@ -50,7 +50,7 @@ std::string shownRange(SourceRange const& range)
 
 TEST_CASE("A '//' alone on a line of a command is a comment", "[frontend][parser][command]")
 {
-    auto const source = GENERATE("& git status\n    //\n    -s", "& git status\n    //  \r\n    -s");
+    auto const* const source = GENERATE("& git status\n    //\n    -s", "& git status\n    //  \r\n    -s");
     CAPTURE(source);
     CHECK(parsed(source).diagnostics.empty());
 }
