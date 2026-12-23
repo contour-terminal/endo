@@ -23,8 +23,8 @@ namespace endo::runtime::natives
 /// Why a command failed.
 struct CommandError
 {
-    /// Its exit code, or 128 and the number of the signal that ended it, or 127 if the program was not found,
-    /// or 126 if it could not be started.
+    /// Its exit code as a number without a sign, or 128 and the number of the signal that ended it, or 127 if
+    /// the program was not found, or 126 if it could not be started.
     int64_t code = 0;
 
     /// The same for people.
@@ -57,6 +57,7 @@ class Processes
         platform::ProcessManager& manager;         ///< Starts programs.
         platform::ProcessProvider const& provider; ///< Knows what runs.
         ProcessControl& control;                   ///< Sends signals.
+        Pauser& pauser;                            ///< Waits for a Ctrl-C that is on its way.
     };
 
     /// @param dependencies What the functions work with.
@@ -69,11 +70,28 @@ class Processes
     /// an editor does, and nothing is left of it. After a press from before the start, nothing starts.
     /// @param program The name or the path of the program.
     /// @param arguments Its arguments.
-    /// @param stop Is asked once before the program starts and once after it has ended.
+    /// @param stop Is asked once before the program starts and once after it has ended; after one that Ctrl-C
+    ///             ended, again for a few milliseconds, as endo can learn of the press later than the
+    ///             program.
     /// @return Nothing if it was stopped; otherwise success for the exit code 0, or the error. That has the
     ///         code 1 if the system does not tell how the program ended.
     [[nodiscard]] std::optional<std::expected<void, CommandError>> exec(
         std::string_view program, std::span<std::string const> arguments, StopQuestion const& stop);
+
+    /// Runs a program that nobody watches, and waits for it. Its input and output are the null device, and it
+    /// is in a process group of its own, so Ctrl-C in a terminal does not reach it.
+    /// @param program The name or the path of the program.
+    /// @param arguments Its arguments.
+    /// @param stop Is asked all the time. If it says yes, the program and its group are ended, by force if
+    /// need
+    ///             be.
+    /// @param errors Receives the start of what the program writes as errors.
+    /// @return As exec().
+    [[nodiscard]] std::optional<std::expected<void, CommandError>> execDetached(
+        std::string_view program,
+        std::span<std::string const> arguments,
+        StopQuestion const& stop,
+        std::string& errors);
 
     /// @return The running processes, by their number. The own one is always there.
     [[nodiscard]] std::vector<ProcessInfo> list() const;
@@ -90,6 +108,16 @@ class Processes
     [[nodiscard]] std::expected<void, std::string> signal(int64_t signal, int64_t process);
 
   private:
+    /// Finds a program.
+    /// @return What to start, or why it cannot run.
+    [[nodiscard]] std::expected<platform::SpawnConfig, CommandError> configOf(
+        std::string_view program, std::span<std::string const> arguments) const;
+
+    /// Starts a program.
+    /// @return The process, or why it did not start.
+    [[nodiscard]] std::expected<core::platform::ProcessId, CommandError> start(
+        std::string_view program, platform::SpawnConfig const& config);
+
     Dependencies _dependencies; ///< What the functions work with.
 };
 

@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_set>
 #include <variant>
 
@@ -29,6 +30,9 @@ namespace
         { .surrounding = Surrounding::Function,
           .name = "a function",
           .hint = "use 'for' in place of the function, or write the loop inside of it" },
+        { .surrounding = Surrounding::Comprehension,
+          .name = "a comprehension",
+          .hint = "use a 'for' loop in place of it" },
         { .surrounding = Surrounding::Lazy,
           .name = "a 'lazy'",
           .hint = "write the loop inside of the 'lazy'" },
@@ -89,25 +93,44 @@ namespace
         void found(syntax::Expr const& expr, syntax::Name const& /*name*/)
         {
             auto const target = _input.file.resolved.targets.find(expr.id);
-            if (target == _input.file.resolved.targets.end())
+            if (target == _input.file.resolved.targets.end() || !isExit(target->second) || refuseExit(expr))
                 return;
-            auto const* const builtin = std::get_if<BuiltinRef>(&target->second);
-            if (builtin == nullptr || builtin->name != "exit")
-                return;
-            auto const isInside = std::ranges::any_of(
-                around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
-            if (isInside || _input.file.resolved.kind != typedtree::FileKind::Script)
-                _reports.error(expr.range,
-                               "'exit' is only allowed at the top level of a script",
-                               "return a result, and call 'exit' where it is used");
-            else if (!_called.contains(expr.id))
+            if (!_called.contains(expr.id))
                 _reports.error(
                     expr.range, "'exit' cannot be used as a value", "write it with its code: 'exit 1'");
+        }
+
+        /// `code.exit` is a call.
+        void found(syntax::Expr const& expr, syntax::Field const& /*field*/)
+        {
+            auto const member = _input.file.members.find(expr.id);
+            if (member != _input.file.members.end() && isExit(member->second.function))
+                std::ignore = refuseExit(expr);
         }
 
         // }}}
 
       private:
+        [[nodiscard]] static bool isExit(Target const& target)
+        {
+            auto const* const builtin = std::get_if<BuiltinRef>(&target);
+            return builtin != nullptr && builtin->name == "exit";
+        }
+
+        /// Reports an `exit` if its place is wrong.
+        /// @return Whether it is.
+        [[nodiscard]] bool refuseExit(syntax::Expr const& expr)
+        {
+            auto const isInside = std::ranges::any_of(
+                around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
+            if (!isInside && _input.file.resolved.kind == typedtree::FileKind::Script)
+                return false;
+            _reports.error(expr.range,
+                           "'exit' is only allowed at the top level of a script",
+                           "return a result, and call 'exit' where it is used");
+            return true;
+        }
+
         void checkLoop(syntax::Stmt const& statement, std::string_view word)
         {
             if (!around().empty() && around().back() == Surrounding::Loop)

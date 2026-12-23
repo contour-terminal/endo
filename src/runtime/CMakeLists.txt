@@ -1,8 +1,7 @@
 # Endo's future runtime on Isoline, which will replace CoreVM.
 #
 # The runtime module, which every compiled program is linked against, and sessions, which link and run such
-# programs. endo itself does not link any of it yet, which is why cmake/EndoThirdParties.cmake adds Isoline
-# only with ENDO_TESTING.
+# programs. endo itself links it only with ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 
 ## Assembles the WebAssembly text file @p wat with endo-assemble-wat and adds the resulting C++ source, which
 ## stays in the build folder, to @p target.
@@ -23,7 +22,7 @@ function(endo_embed_wat target wat)
                 "Cross-compiling endo needs the build tool endo-assemble-wat, built for this machine, but "
                 "ENDO_HOST_TOOLS_DIR (\"${ENDO_HOST_TOOLS_DIR}\") does not name a folder that holds it. "
                 "Build it first, without the toolchain file:\n"
-                "  cmake -S \"${CMAKE_SOURCE_DIR}\" -B <host-build> -DENDO_TESTING=ON\n"
+                "  cmake -S \"${CMAKE_SOURCE_DIR}\" -B <host-build> -DENDO_ISOLINE_SHELL=ON\n"
                 "  cmake --build <host-build> --target endo-assemble-wat\n"
                 "Then configure again with -DENDO_HOST_TOOLS_DIR=<host-build>/src/runtime")
         endif()
@@ -47,14 +46,14 @@ function(endo_embed_wat target wat)
     target_sources(${target} PRIVATE "${source}")
 endfunction()
 
-if(ENDO_TESTING)
-    if(NOT CMAKE_CROSSCOMPILING)
-        add_executable(endo-assemble-wat module/Assemble.cpp)
-        target_link_libraries(endo-assemble-wat PRIVATE isoline::text)
-        enable_sanitizers(endo-assemble-wat)
-        enable_clang_tidy(endo-assemble-wat)
-        enable_static_linking(endo-assemble-wat)
+if(ENDO_USE_ISOLINE AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(endo-assemble-wat module/Assemble.cpp)
+    target_link_libraries(endo-assemble-wat PRIVATE isoline::text)
+    enable_sanitizers(endo-assemble-wat)
+    enable_clang_tidy(endo-assemble-wat)
+    enable_static_linking(endo-assemble-wat)
 
+    if(ENDO_TESTING)
         # What the tool says about inputs it has to refuse: "<test>|<input>|<message>". The regular expression
         # replaces the check of the exit code, so that has a test of its own.
         set(refused
@@ -74,10 +73,16 @@ if(ENDO_TESTING)
             set_tests_properties(endo-assemble-wat-${name}-fails PROPERTIES WILL_FAIL ON)
         endforeach()
     endif()
+endif()
 
+if(ENDO_USE_ISOLINE)
     add_library(endo-runtime STATIC
         Bigint.cpp
         Bigint.hpp
+        BigintFunctions.cpp
+        BigintFunctions.hpp
+        CommandFunctions.cpp
+        CommandFunctions.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
@@ -88,11 +93,17 @@ if(ENDO_TESTING)
         Interrupts.hpp
         ModuleOrder.cpp
         ModuleOrder.hpp
+        NativeFunctions.cpp
+        NativeFunctions.hpp
         RuntimeModule.hpp
         Session.cpp
         Session.hpp
+        SessionHost.cpp
+        SessionHost.hpp
         SharedRuntime.cpp
         SharedRuntime.hpp
+        Values.cpp
+        Values.hpp
         natives/Calendar.cpp
         natives/Calendar.hpp
         natives/Clock.cpp
@@ -105,14 +116,18 @@ if(ENDO_TESTING)
         natives/Files.hpp
         natives/Json.cpp
         natives/Json.hpp
+        natives/Library.cpp
+        natives/Library.hpp
         natives/Markdown.cpp
         natives/Markdown.hpp
         natives/Paths.cpp
         natives/Paths.hpp
         natives/Processes.cpp
         natives/Processes.hpp
+        natives/Records.hpp
+        natives/RequestServer.cpp
+        natives/RequestServer.hpp
         natives/System.hpp
-        natives/SystemText.cpp
         natives/SystemText.hpp
         natives/Text.cpp
         natives/Text.hpp
@@ -123,12 +138,19 @@ if(ENDO_TESTING)
         target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
     endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-http endo-platform endo-typedtree isoline::core
-        PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
+    target_link_libraries(endo-runtime PUBLIC endo-commands endo-http endo-platform endo-typedtree isoline::core
+        PRIVATE core::net nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
+    if(APPLE)
+        # Isoline has thousands of inline functions, which an executable exports as weak symbols unless told
+        # otherwise. The dynamic loader looks each of them up in every library: 17 ms at every start.
+        target_link_options(endo-runtime INTERFACE "LINKER:-no_exported_symbols")
+    endif()
     enable_sanitizers(endo-runtime)
     enable_clang_tidy(endo-runtime)
+endif()
 
+if(ENDO_TESTING)
     add_executable(test-endo-runtime
         test_main.cpp
         Bigint_test.cpp
@@ -146,6 +168,7 @@ if(ENDO_TESTING)
         natives/Markdown_test.cpp
         natives/Paths_test.cpp
         natives/Processes_test.cpp
+        natives/RequestServer_test.cpp
         natives/Text_test.cpp
     )
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)

@@ -45,7 +45,8 @@ struct Sample
         { .name = "Net",
           .source = "type Port = i64 where self > 0\nlet listen (p: Port) = p + 1\nlet http = Port 80\n"
                     "let cell = ref http\ntype Vec<'a, 'n: i64> = { items: list<'a> }\n"
-                    "let first (v: Vec<i64, 3>) = v.items\n" },
+                    "let first (v: Vec<i64, 3>) = v.items\n"
+                    "type In<'a, 'p: Port> = { inner: list<'a> }\n" },
         { .name = "State",
           .source = "let cell = ref 1\nlet mut count = 1\n"
                     "let Level with\n    get () = cell.value\n    and set (v: i64) = cell <- v\n" },
@@ -143,6 +144,8 @@ TEST_CASE("Inference: wrong uses of other modules")
           "2:24 expected Net.Port, got i64 -> convert it with 'Net.Port'\n" },
         { "import Net\nlet r: ref<i64> = Net.cell", "2:19 expected ref<i64>, got ref<Net.Port>\n" },
         { "import Net\nlet s = \"a\"\nlet f (v: Net.Vec<i64, s>) = 1", "3:24 expected i64, got str\n" },
+        // The type of a value argument is one of the module.
+        { "import Net\nlet s = \"a\"\nlet f (v: Net.In<i64, s>) = 1", "3:23 expected Net.Port, got str\n" },
         { "import Net\nlet f (v: Net.Vec<i64>) = 1",
           "2:11 the type 'Net.Vec' needs 2 type arguments, but 1 is given\n" },
         // What can be changed
@@ -173,6 +176,47 @@ TEST_CASE("Inference: errors in a module are not reported again")
                                         "import Broken\nlet a = Broken.good");
     CAPTURE(source);
     CHECK_THAT(typeErrorsIn(source, importsOf(source)), Equals(""));
+}
+
+TEST_CASE("Inference: a mistake in the type of a module is not reported again")
+{
+    /// A declaration with a mistake, and a use that would be right without it.
+    struct WrongType
+    {
+        std::string_view declaration;
+        std::string_view use;
+    };
+
+    constexpr auto Match = std::string_view { "let f (x: A.U): i64 =\n    match x with\n    | A.One y -> 1\n"
+                                              "    | _ -> 2" };
+    constexpr auto MatchTwo = std::string_view { "let f (x: A.U): i64 =\n    match x with\n"
+                                                 "    | A.One (y, z) -> 1\n    | _ -> 2" };
+    auto const sample = GENERATE_COPY(values<WrongType>({
+        { "type U =\n    | One of Missing\n    | Two", Match },
+        { "type U =\n    | One of Missing\n    | Two", "let f () = A.One 1" },
+        { "type U =\n    | One of Missing\n    | Two", "let f (x: A.U) (y: A.U) = x == y" },
+        { "type U =\n    | One of (i64, Missing)\n    | Two", MatchTwo },
+        { "type U =\n    | One of (i64, Missing)\n    | Two", "let f () = A.One (1, 2)" },
+        { "type U =\n    | One of list<i64, i64>\n    | Two", Match },
+        { "type U =\n    | One of 'b\n    | Two", Match },
+        { "type U =\n    | One of 'b\n    | Two", "let f () = A.One 1" },
+        { "type U =\n    | One of i64\n    | One\n    | Two", Match },
+        { "type U<'a> =\n    | One of 'a\n    | Two\ntype U =\n    | Six",
+          "let f (x: A.U<i64>): i64 =\n    match x with\n    | A.One y -> y\n    | _ -> 2" },
+        { "type V = V where true\ntype U =\n    | One of V\n    | Two", Match },
+        { "type U = { one: Missing; two: i64 }", "let f (x: A.U) = x.one" },
+        { "type U = { one: Missing; two: i64 }", "let f (x: A.U) = { x with one = 1 }" },
+        { "type U = { one: Missing; two: i64 }", "let f () = { one = 1; two = 2 }" },
+        { "type U = { one: i64; one: str }", "let f () = { one = 1 }" },
+        { "type U = Missing where true", "let f () = A.U 1" },
+        { "type U = Missing where true", "let f () = A.tryU 1" },
+        { "type U = U where true", "let f () = A.U 1" },
+        { "type U = U where true", "let f () = A.tryU 1" },
+        { "type U = U where true", "let f (x: A.U) = x" },
+    }));
+    CAPTURE(sample.declaration, sample.use);
+    auto const imported = exportsOf({ { .name = "A", .source = sample.declaration } });
+    CHECK_THAT(typeErrorsIn(std::format("import A\n{}", sample.use), imported), Equals(""));
 }
 
 TEST_CASE("Inference: a module that is imported under two names is one module")

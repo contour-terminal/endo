@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,7 +41,22 @@ TEST_CASE("Lowering: '?'")
         // A lambda is a function of its own, and gives its own type.
         { .source = "let f = map (fun (o: option<i64>) -> Some (o? + 1))",
           .parts = { R"((exitWith function (case "None")))" } },
-        { .source = "let f (os: list<option<i64>>) = os |> map (Some (_?))", .parts = {} },
+        // So is one that is made for `_`, whatever the function or 'try' around it gives.
+        { .source = "let f (os: list<option<i64>>): i64 =\n    let r = os |> map (_? |> Some)\n    length r",
+          .parts = { R"((lambda (params (2 "" 1)) (captures) (notChecked) (case "Some" (match (local 2))",
+                     R"((exitWith function (case "None")))" } },
+        { .source = "let f (os: list<option<i64>>): result<str, i64> =\n"
+                    "    let r = os |> map (_? |> Some)\n"
+                    "    Error (length r)",
+          .parts = { R"((exitWith function (case "None")))" } },
+        { .source = "let f (os: list<option<i64>>) (o: option<i64>): i64 =\n"
+                    "    try\n"
+                    "        length (os |> map (_? |> Some)) + o?\n"
+                    "    with\n"
+                    "    | None -> 0",
+          .parts = { R"((exitWith function (case "None")))", R"((exitWith (try 0) (case "None")))" } },
+        { .source = "let r = [Some 1; None] |> map (_? |> Some)",
+          .parts = { R"((exitWith function (case "None")))" } },
         // The script ends.
         { .source = "let r: result<i64, str> = Ok 1\nprintln (r?)",
           .parts = { R"((exitWith function (case "Error" (local 1))))" } },
@@ -126,6 +143,23 @@ TEST_CASE("Lowering: 'try' and 'finally'")
     });
 }
 
+TEST_CASE("Lowering: 'let use' without a name at the top level")
+{
+    checkSamples({
+        // It has a number like the others, since the tree closes by number.
+        { .source = "let a = 1\nlet use _ = (File.open \"a\" \"r\")?\nlet b = a\nlet use _ = (File.open "
+                    "\"b\" \"r\")?",
+          .parts = { R"((value 1 "" private (type 1))",
+                     R"((value 2 "b" (type 0))",
+                     R"((value 3 "" private (type 1))",
+                     R"((cleanup (1 (builtin "File.close")) (3 (builtin "File.close"))))",
+                     "(initTopLevel 1 (match" } },
+        { .source = "module M =\n    let use _ = (File.open \"a\" \"r\")?\n    let use _ = (File.open \"b\" "
+                    "\"r\")?",
+          .parts = { R"((value 0 "" private (type 0)", R"((value 1 "" private (type 0))" } },
+    });
+}
+
 TEST_CASE("Lowering: what is closed")
 {
     checkSamples({
@@ -166,10 +200,165 @@ TEST_CASE("Lowering: what is closed")
                     "-> ()",
           .parts = { R"((block (cleanup (1 (builtin "File.close"))) (unit)))" } },
     });
-    CHECK(treeOf(R"(let use _ = (File.open "a" "r")?)")
-              .contains("not supported yet: 'let use' without a name"));
     CHECK(treeOf(R"(let use a = (File.open "a" "r") ?| (File.open "b" "r")?)",
                  "M.endo",
                  endo::typedtree::FileKind::Module)
               .contains("'?'"));
+}
+
+TEST_CASE("Lowering: two names of one value close it once")
+{
+    checkSamples({
+        { .source = "let f (path: str): i64 =\n    match File.open path \"r\" with\n    | Ok (h as k) -> 1\n"
+                    "    | Error _ -> 0",
+          .parts = { R"((arm (case "Ok" (as 1 "k" (bind 2 "h"))) (block (cleanup (2 (builtin "File.close"))) (int 1)))" } },
+        { .source =
+              "let f (path: str): i64 =\n    match File.open path \"r\" with\n    | Ok ((h as k) as l) -> 1\n"
+              "    | Error _ -> 0",
+          .parts = { R"((block (cleanup (3 (builtin "File.close"))) (int 1)))" } },
+        // A name for something that only holds the value does not close it.
+        { .source = "let f (path: str): i64 =\n    match File.open path \"r\" with\n    | (Ok h) as r -> 1\n"
+                    "    | Error _ -> 0",
+          .parts = { R"((block (cleanup (2 (builtin "File.close"))) (int 1)))" } },
+        // The alternatives can name them in another order.
+        { .source =
+              "type U = | A of FileHandle | B of FileHandle\nlet g (): U = unreachable\nlet f (): i64 =\n"
+              "    match g () with\n    | A (h as k) | B (k as h) -> 1",
+          .parts = { R"((block (cleanup (2 (builtin "File.close"))) (int 1)))" } },
+        { .source = "let g (): (FileHandle, FileHandle) = unreachable\nlet f (): i64 =\n"
+                    "    match g () with\n    | (a as b, c) -> 1",
+          .parts = { R"((block (cleanup (2 (builtin "File.close")) (3 (builtin "File.close"))) (int 1)))" } },
+    });
+}
+
+TEST_CASE("Lowering: a name in the subject owns a handle only if its type can hold one")
+{
+    constexpr auto Types = std::string_view { "type Fail = { why: str }\n"
+                                              "type R<'a> = { x: 'a; h: result<FileHandle, str> }\n"
+                                              "type Tree = | Leaf of i64 | Node of list<Tree>\n"
+                                              "type Files = | Nothing | More of FileHandle * Files\n"
+                                              "type Box<'a> = { inner: option<'a> }\n"
+                                              "let setup (): result<unit, Fail> = unreachable\n"
+                                              "let make (): result<FileHandle, Fail> = unreachable\n"
+                                              "let openIt (): result<FileHandle, str> = unreachable\n" };
+
+    struct Row
+    {
+        std::string_view parameters;
+        std::string_view body;
+        bool isClosed;
+    };
+
+    auto const rows = std::to_array<Row>({
+        { .parameters = "()",
+          .body =
+              "match (match setup () with | Ok () -> make () | Error e -> Error e) with | Ok h -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(xs: list<i64>)",
+          .body = "match { x = xs; h = openIt () } with | { x = _; h = Ok h } -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(xs: list<i64>)",
+          .body = "match Some (xs, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(t: Tree)",
+          .body = "match Some (t, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(b: Box<list<i64>>)",
+          .body = "match Some (b, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        // These can hold one, so the name may be its owner.
+        { .parameters = "(b: Box<FileHandle>)",
+          .body = "match Some b with | Some { inner = Some h } -> 1 | _ -> 0",
+          .isClosed = false },
+        { .parameters = "(fs: Files)",
+          .body = "match Some fs with | Some (More (h, _)) -> 1 | _ -> 0",
+          .isClosed = false },
+        { .parameters = "(r: R<i64>)",
+          .body = "match [r] with | [{ x = _; h = Ok h }] -> 1 | _ -> 0",
+          .isClosed = false },
+        // Nothing is known about a type parameter.
+        { .parameters = "(x: 'a)",
+          .body = "match Some (x, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = false },
+    });
+    for (auto const& [parameters, body, isClosed]: rows)
+    {
+        CAPTURE(parameters, body);
+        auto const shape = shapeOf(std::format("{}let f {}: i64 =\n    {}", Types, parameters, body));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains("(block (cleanup (") == isClosed);
+    }
+}
+
+TEST_CASE("Lowering: an arm closes only what is new")
+{
+    constexpr auto Closed = std::string_view { R"((block (cleanup ()" };
+    constexpr auto Types = std::string_view { "type S = { h: option<FileHandle> }\n"
+                                              "let make (): option<FileHandle> = unreachable\n"
+                                              "let P with\n    get (): option<FileHandle> = make ()\n"
+                                              "let k (c: bool) (path: str) (s: S) (o: option<FileHandle>) "
+                                              "(all: list<option<FileHandle>>) (g: FileHandle): " };
+
+    struct Row
+    {
+        std::string_view body;
+        std::string_view result;
+        bool isClosed;
+    };
+
+    auto const rows = std::to_array<Row>({
+        // What a name has, or a part of it, belongs to that name.
+        { .body = "match o with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match (o) with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match s.h with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match s with | { h = Some h } -> 1 | _ -> 0", .result = "i64", .isClosed = false },
+        { .body = "match all[0] with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match all with | (Some h) :: _ -> 1 | _ -> 0", .result = "i64", .isClosed = false },
+        { .body = "match o? with | h -> Some 1", .result = "option<i64>", .isClosed = false },
+        { .body = "match g with | h -> 1", .result = "i64", .isClosed = false },
+        // Also if it is put into something new.
+        { .body = "match (g, 1) with | (h, n) -> n", .result = "i64", .isClosed = false },
+        { .body = "match ((o, 1), 2) with | ((Some h, _), n) -> n | _ -> 0",
+          .result = "i64",
+          .isClosed = false },
+        { .body = "match Some g with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match (g |> Some) with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match [g] with | [h] -> 1 | _ -> 0", .result = "i64", .isClosed = false },
+        { .body = "match (if c then o else make ()) with | Some h -> 1 | None -> 0",
+          .result = "i64",
+          .isClosed = false },
+        // The result of a call or of a property is new.
+        { .body = "match make () with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = true },
+        { .body = "match (make ()) with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = true },
+        { .body = "match P with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = true },
+        { .body = "match (make ())? with | h -> Some 1", .result = "option<i64>", .isClosed = true },
+        { .body = "match (if c then make () else None) with | Some h -> 1 | None -> 0",
+          .result = "i64",
+          .isClosed = true },
+        { .body = "match [(make (), path)] with | [(Some h, _)] -> 1 | _ -> 0",
+          .result = "i64",
+          .isClosed = true },
+        { .body = "match (path, make ()) with | (_, Some h) -> 1 | _ -> 0",
+          .result = "i64",
+          .isClosed = true },
+    });
+    for (auto const& [body, result, isClosed]: rows)
+    {
+        CAPTURE(body);
+        auto const shape = shapeOf(std::format("{}{} =\n    {}", Types, result, body));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains(Closed) == isClosed);
+    }
+
+    checkSamples({
+        // Each part of a tuple has its own owner.
+        { .source = "let f (path: str): result<i64, str> =\n"
+                    "    let use h = (File.open path \"r\")?\n"
+                    "    match (h, File.open path \"r\") with\n"
+                    "    | (g, Ok n) -> Ok 1\n"
+                    "    | _ -> Ok 2",
+          .parts = { R"((arm (tuple (bind 4 "g") (case "Ok" (bind 5 "n"))) (block (cleanup (5 (builtin "File.close"))))" } },
+    });
 }

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <frontend/check/Scheme.hpp>
+#include <frontend/check/TypeConditions.hpp>
 #include <frontend/syntax/Syntax.hpp>
 
 namespace core::platform
@@ -113,6 +114,7 @@ struct ModuleType
     TypeForm form {};                      ///< What it is.
     std::vector<ParameterKind> parameters; ///< What its parameters stand for.
     std::vector<std::string> cases;        ///< Its cases; none if it is no union.
+    TypeConditions conditions;             ///< Which of its values have to fulfil a condition.
     /// What it is made of. Nothing before the types are inferred, and if its declaration has an error.
     std::optional<TypeParts> parts;
 };

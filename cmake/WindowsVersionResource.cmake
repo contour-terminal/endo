@@ -39,9 +39,8 @@ endif()
 ## reader -- Explorer, `Get-Command`, a crash reporter -- reports the synthesised
 ## 0.0.0.0. It also has no icon, and Explorer shows the generic one.
 ##
-## Templates (EndoVersionInfo.rc.in, endo.manifest.in) are read from @p target's
-## own source directory, so this works from anywhere. A no-op off Windows, so
-## call sites need no guard of their own.
+## The template EndoVersionInfo.rc.in is read from @p target's own source
+## directory. A no-op off Windows, so call sites need no guard of their own.
 ##
 ## @param target The executable to embed the metadata into.
 function(enable_windows_version_resource target)
@@ -95,13 +94,25 @@ function(enable_windows_version_resource target)
     target_compile_definitions(${target} PRIVATE
         $<$<AND:$<COMPILE_LANGUAGE:RC>,$<CONFIG:Debug>>:ENDO_RC_DEBUG_BUILD>)
 
+    enable_windows_manifest(${target})
+endfunction()
+
+## @brief Embeds endo's application manifest into @p target.
+##
+## It makes UTF-8 the code page of the process, on which every path made from a
+## narrow string depends. endo has it through enable_windows_version_resource();
+## a test program that runs the same code needs it as well. A no-op off Windows.
+##
+## @param target The executable to embed the manifest into.
+function(enable_windows_manifest target)
     # The manifest is only consumed by the MSVC-style linker, which embeds it via
-    # /MANIFESTINPUT -- so a MinGW build gets the resource above but no manifest,
-    # rather than a configured file nothing reads. Note the resource deliberately
-    # carries no RT_MANIFEST entry of its own; two would collide.
+    # /MANIFESTINPUT -- so a MinGW build gets no manifest, rather than a configured
+    # file nothing reads. Note the version resource deliberately carries no
+    # RT_MANIFEST entry of its own; two would collide.
     if(MSVC)
+        endo_require_version_record(ENDO_VERSION "enable_windows_manifest(${target})")
         set(_manifest "${CMAKE_CURRENT_BINARY_DIR}/endo.manifest")
-        configure_file("${_source_dir}/endo.manifest.in" "${_manifest}" @ONLY)
+        configure_file("${PROJECT_SOURCE_DIR}/src/shell/endo.manifest.in" "${_manifest}" @ONLY)
         target_sources(${target} PRIVATE "${_manifest}")
     endif()
 endfunction()

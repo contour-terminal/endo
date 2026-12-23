@@ -1014,6 +1014,11 @@ class Tree
     PatternId addPattern(Pattern pattern);
     /// Adds a mark.
     MarkId addMark(Mark mark);
+    /// Numbers the marks anew, see numberMarks().
+    /// @param order Marks for which contains() is true, each at most once. The first one gets the id 0, and
+    /// so
+    ///              on. All others are dropped, also from the expressions that have them.
+    void reorderMarks(std::span<MarkId const> order);
     /// Declares a top-level function or value. The ids are consecutive and start at 0.
     /// @param binding The function or value.
     /// @return Its id, which is the one that nextBindingId() gave before.

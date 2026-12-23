@@ -1,0 +1,629 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <array>
+#include <cstdint>
+#include <exception>
+#include <expected>
+#include <format>
+#include <new>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include <runtime/NativeFunctions.hpp>
+#include <runtime/Values.hpp>
+#include <runtime/natives/Json.hpp>
+#include <runtime/natives/Library.hpp>
+#include <runtime/natives/SystemText.hpp>
+#include <runtime/natives/Text.hpp>
+
+namespace endo::runtime
+{
+
+namespace api = isoline::api;
+
+namespace
+{
+    using Outcome = std::expected<void, api::Abrupt>;
+
+    /// Thrown to leave a native function when the program ends, for example because a function that it called
+    /// back failed. Never leaves a host function.
+    struct ProgramEnded
+    {
+        api::Abrupt reason; ///< How it ends.
+    };
+
+    /// A function value that a native function gets.
+    /// @tparam Signature Its type.
+    template <typename Signature>
+    struct FunctionValue
+    {
+        api::Ref value; ///< Lives as long as the call.
+    };
+
+    /// What a native function returns that Ctrl-C can stop: nothing if it did.
+    /// @tparam T Its result.
+    template <typename T>
+    struct Stoppable
+    {
+        std::optional<T> value;
+    };
+
+    /// One call of a native function, for those that need more than their arguments.
+    class Call
+    {
+      public:
+        Call(HostServices const& services, api::HostContext& context) noexcept:
+            _services { services }, _context { context }
+        {
+        }
+
+        [[nodiscard]] natives::Library& library() const { return *_services.library; }
+
+        [[nodiscard]] SessionHost& host() const { return _services.host; }
+
+        /// Writes what the program prints.
+        void write(Stream stream, std::string_view text) const
+        {
+            _services.interrupts.noteWritten(_services.host.write(stream, text));
+        }
+
+        /// Writes out what the program has printed so far.
+        void flush() const { _services.interrupts.noteWritten(_services.host.flush()); }
+
+        /// For a function that waits: writes out what the program has printed so far, now and at each
+        /// question.
+        /// @return The question whether Ctrl-C was pressed; must not outlive this object.
+        [[nodiscard]] natives::StopQuestion stop()
+        {
+            flush();
+            auto phase = std::array { api::Value { api::I32 {} } };
+            invoke(_services.calls.phase, {}, phase);
+            _phase = static_cast<InterruptPhase>(std::get<api::I32>(phase[0]).bits);
+            return [this] {
+                flush();
+                auto const answer = _services.interrupts.answer(_phase);
+                if (answer == InterruptAnswer::GoOn)
+                    return false;
+                _answer = answer;
+                return answer != InterruptAnswer::StopAfterCleanup;
+            };
+        }
+
+        /// Ends the program because stop() said so.
+        [[noreturn]] void end()
+        {
+            obey();
+            throw ValueMisuse {};
+        }
+
+        /// To be called at the end of every call. What a press means during cleanup does not depend on what
+        /// the function made of it.
+        void finish()
+        {
+            if (_answer == InterruptAnswer::StopAfterCleanup || _answer == InterruptAnswer::Abandon)
+                obey();
+        }
+
+        /// Calls a function value.
+        /// @param function The function.
+        /// @param arguments Its arguments; none for `()`.
+        /// @return Its result. Throws ProgramEnded if it does not return.
+        template <typename Result, typename... Arguments>
+        Result callBack(FunctionValue<Result(Arguments...)> const& function,
+                        std::type_identity_t<Arguments> const&... arguments)
+        {
+            // A native function can do this very often.
+            auto const scope = api::RootScope { _services.store };
+            auto const code = makeBytes(_services.store, describeArguments<Arguments...>(arguments...));
+            auto result = std::array { api::Value { api::Ref {} } };
+            invoke(_services.calls.callDescribed,
+                   std::array { api::Value { function.value }, api::Value { code } },
+                   result);
+            return Crossing<Result>::readGeneric(ValueReader { _services.store }, result[0]);
+        }
+
+        /// Keeps a function that completes the arguments of a command.
+        void keepCompleter(std::string const& command, api::Ref const& function)
+        {
+            auto kept = _services.store.own(function);
+            if (!kept)
+                throw std::bad_alloc {};
+            _services.completers.insert_or_assign(command, *std::move(kept));
+        }
+
+      private:
+        void obey()
+        {
+            auto const argument = [](auto value) {
+                return api::Value { api::I32 { static_cast<uint32_t>(std::to_underlying(value)) } };
+            };
+            invoke(_services.calls.obey, std::array { argument(_answer), argument(_phase) }, {});
+        }
+
+        void invoke(api::FuncAddr function,
+                    std::span<api::Value const> arguments,
+                    std::span<api::Value> results)
+        {
+            auto const reference = api::Ref { .kind = api::RefKind::Func, .address = function };
+            if (auto called = endo::runtime::callBack(_context, reference, arguments, results); !called)
+                throw ProgramEnded { called.error() };
+        }
+
+        HostServices const& _services;
+        api::HostContext& _context;
+        InterruptPhase _phase = InterruptPhase::Running;
+        InterruptAnswer _answer = InterruptAnswer::GoOn; ///< The last one that asked for something.
+    };
+
+    // ---- From functions of C++ to host functions
+
+    /// What the type @p T of a parameter is kept in.
+    template <typename T>
+    using Stored = std::conditional_t<std::is_same_v<std::remove_cvref_t<T>, std::string_view>,
+                                      std::string,
+                                      std::remove_cvref_t<T>>;
+
+    template <typename T>
+    struct IsStoppable: std::false_type
+    {
+    };
+
+    template <typename T>
+    struct IsStoppable<Stoppable<T>>: std::true_type
+    {
+        using Value = T;
+    };
+
+    /// The type that a native function returns in Endo's terms.
+    template <typename Result>
+    auto resultIdentity()
+    {
+        if constexpr (IsStoppable<Result>::value)
+            return std::type_identity<typename IsStoppable<Result>::Value> {};
+        else
+            return std::type_identity<Result> {};
+    }
+
+    template <typename Result>
+    using ResultOf = decltype(resultIdentity<Result>())::type;
+
+    /// Writes the result of a native function.
+    template <typename T>
+    void writeResult(HostServices const& services, T const& value, std::span<api::Value> results)
+    {
+        if constexpr (std::is_same_v<T, std::string>)
+        {
+            results[0] = makeBytes(services.store, value);
+        }
+        else if constexpr (Crossing<T>::Way == Passing::Direct)
+        {
+            results[0] = Crossing<T>::direct(value);
+        }
+        else
+        {
+            auto writer = ValueWriter {};
+            Crossing<T>::write(writer, value);
+            results[0] = makeBytes(services.store, std::move(writer).take());
+        }
+    }
+
+    /// Calls a native function and writes its result.
+    template <typename Result, typename Function>
+    void callAndWrite(HostServices const& services,
+                      Call& call,
+                      std::span<api::Value> results,
+                      Function const& function)
+    {
+        if constexpr (std::is_void_v<Result>)
+        {
+            function();
+        }
+        else if constexpr (IsStoppable<Result>::value)
+        {
+            auto result = function();
+            if (!result.value)
+                call.end();
+            writeResult(services, *result.value, results);
+        }
+        else
+        {
+            writeResult(services, function(), results);
+        }
+        call.finish();
+    }
+
+    /// Reads the arguments of a native function.
+    template <typename... Arguments, std::size_t... Positions>
+    std::tuple<Stored<Arguments>...> readArguments(HostServices const& services,
+                                                   std::span<api::Value const> args,
+                                                   std::index_sequence<Positions...> /*positions*/)
+    {
+        [[maybe_unused]] auto const reader = ValueReader { services.store };
+        return { Crossing<Stored<Arguments>>::read(reader, args[Positions])... };
+    }
+
+    /// Makes the host function around @p body, which may throw what this file and Values.hpp say.
+    template <typename Body>
+    auto makeNative(std::string_view name, Body body)
+    {
+        return [name, body](HostServices const& services) {
+            return api::makeHostFunction(
+                [name, body, services](api::HostContext& context,
+                                       std::span<api::Value const> args,
+                                       std::span<api::Value> results) noexcept -> Outcome {
+                    try
+                    {
+                        try
+                        {
+                            auto call = Call { services, context };
+                            body(services, call, args, results);
+                            return {};
+                        }
+                        catch (ProgramEnded const& ended)
+                        {
+                            return std::unexpected { ended.reason };
+                        }
+                        catch (std::length_error const&)
+                        {
+                            // A text or list with more elements than there can be bytes.
+                            return outOfMemory();
+                        }
+                        catch (std::bad_alloc const&)
+                        {
+                            return outOfMemory();
+                        }
+                        catch (std::exception const& error)
+                        {
+                            return hostFailure(services, name, error.what());
+                        }
+                    }
+                    catch (std::bad_alloc const&)
+                    {
+                        // Even the message found no room.
+                        return outOfMemory();
+                    }
+                });
+        };
+    }
+
+    /// The type of a native function in Endo.
+    template <typename Result, typename... Arguments>
+    std::string typeText()
+    {
+        auto text = std::string {};
+        ((text += Crossing<Stored<Arguments>>::name() + " -> "), ...);
+        return (sizeof...(Arguments) == 0 ? "unit -> " : text) + Crossing<ResultOf<Result>>::name();
+    }
+
+    /// The type of the host function for it.
+    template <typename Result, typename... Arguments>
+    api::FuncType hostType()
+    {
+        using Written = Crossing<ResultOf<Result>>;
+        auto type = api::FuncType { .params = { Crossing<Stored<Arguments>>::Type... }, .results = {} };
+        if constexpr (Written::Way == Passing::Direct)
+            type.results.push_back(Written::Type);
+        else if constexpr (Written::Way == Passing::Object)
+            type.results.push_back(AnyArray);
+        return type;
+    }
+
+    /// A row of the table: a function of C++ that needs only its arguments.
+    template <typename Result, typename... Arguments>
+    NativeFunction native(std::string_view name, Result (*function)(Arguments...))
+    {
+        auto const body = [function](HostServices const& services,
+                                     Call& call,
+                                     std::span<api::Value const> args,
+                                     std::span<api::Value> results) {
+            auto const arguments =
+                readArguments<Arguments...>(services, args, std::index_sequence_for<Arguments...> {});
+            callAndWrite<Result>(services, call, results, [&] { return std::apply(function, arguments); });
+        };
+        return { .type = typeText<Result, Arguments...>(),
+                 .function = { .name = std::string { name },
+                               .type = hostType<Result, Arguments...>(),
+                               .make = makeNative(name, body) } };
+    }
+
+    /// A row of the table: a function that also gets its Call.
+    template <typename Result, typename... Arguments>
+    NativeFunction native(std::string_view name, Result (*function)(Call&, Arguments...))
+    {
+        auto const body = [function](HostServices const& services,
+                                     Call& call,
+                                     std::span<api::Value const> args,
+                                     std::span<api::Value> results) {
+            auto const arguments =
+                readArguments<Arguments...>(services, args, std::index_sequence_for<Arguments...> {});
+            callAndWrite<Result>(services, call, results, [&] {
+                return std::apply([&](auto const&... each) { return function(call, each...); }, arguments);
+            });
+        };
+        return { .type = typeText<Result, Arguments...>(),
+                 .function = { .name = std::string { name },
+                               .type = hostType<Result, Arguments...>(),
+                               .make = makeNative(name, body) } };
+    }
+
+    /// A row for a value rather than a function.
+    template <typename Result>
+    NativeFunction nativeValue(std::string_view name, Result (*function)(Call&))
+    {
+        auto row = native(name, function);
+        row.type = Crossing<Result>::name();
+        return row;
+    }
+
+    // ---- What the table needs
+
+    using Text = std::string_view;
+    using Texts = std::vector<std::string> const&;
+    using std::expected;
+    using std::optional;
+    using std::string;
+    using std::vector;
+
+    /// The result, or out of memory if there is none because it would be too long.
+    string orOutOfMemory(optional<string> text)
+    {
+        if (!text)
+            throw std::bad_alloc {};
+        return *std::move(text);
+    }
+
+    int64_t httpServe(Call& call, int64_t port, FunctionValue<string(string)> handler)
+    {
+        if (port < 1 || !std::in_range<uint16_t>(port))
+            return 1;
+        // The server must not see what is thrown to end the program.
+        auto thrown = std::exception_ptr {};
+        auto const answer = [&](Text path) -> optional<string> {
+            try
+            {
+                return call.callBack(handler, natives::toValidUtf8(string { path }));
+            }
+            catch (...)
+            {
+                thrown = std::current_exception();
+                return std::nullopt;
+            }
+        };
+        auto const served = call.library().server.serve(static_cast<uint16_t>(port), answer, call.stop());
+        if (thrown)
+            std::rethrow_exception(thrown);
+        return served ? 0 : 1;
+    }
+} // namespace
+
+/// A function value. Its arguments and its result are what Values.hpp can write and read.
+template <typename Result, typename... Arguments>
+struct Crossing<FunctionValue<Result(Arguments...)>>
+{
+    static constexpr auto Type = AnyStruct;
+
+    static std::string name()
+    {
+        auto text = std::string {};
+        ((text += Crossing<Arguments>::name() + " -> "), ...);
+        return std::format("({}{})", sizeof...(Arguments) == 0 ? "unit -> " : text, Crossing<Result>::name());
+    }
+
+    static FunctionValue<Result(Arguments...)> read(ValueReader const& /*reader*/, api::Value const& value)
+    {
+        return { .value = ValueReader::as<api::Ref>(value) };
+    }
+};
+
+std::vector<NativeFunction> pureFunctions()
+{
+    using namespace natives;
+    // In the order of the catalogue.
+    return {
+        native("trim", trim),
+        native("toLower", toLower),
+        native("toUpper", toUpper),
+        native("contains", contains),
+        native("startsWith", startsWith),
+        native("endsWith", endsWith),
+        native(
+            "replace", +[](Text part, Text by, Text text) { return orOutOfMemory(replace(part, by, text)); }),
+        native("split", split),
+        native("lines", lines),
+        native(
+            "join", +[](Text separator, Texts texts) { return orOutOfMemory(join(separator, texts)); }),
+        native(
+            "repeat", +[](int64_t count, Text text) { return orOutOfMemory(repeat(count, text)); }),
+        native("bytes", bytes),
+        native("codepoints", codepoints),
+        native("graphemes", graphemes),
+        native("grapheme_length", graphemeLength),
+        native("parseI64", parseI64),
+        native("parseF64", parseF64),
+        native("formatNumber", formatNumber),
+        native("formatDateTime", formatDateTime),
+        native(
+            "formatMode", +[](FileMode mode) { return formatMode(mode.bits); }),
+        native(
+            "formatTimeSpan", +[](TimeSpan time) { return formatTimeSpan(time.milliseconds); }),
+        native(
+            "markdown", +[](Text text) { return Markdown { string { text } }; }),
+        native(
+            "Markdown.toHtml", +[](Markdown const& text) { return markdownToHtml(text.content); }),
+        native(
+            "Markdown.toText", +[](Markdown const& text) { return markdownToText(text.content); }),
+        native("Json.query", jsonQuery),
+        native("charRange", charRange),
+        native(
+            "isReadable", +[](FileMode mode) { return isReadable(mode.bits); }),
+        native(
+            "isWritable", +[](FileMode mode) { return isWritable(mode.bits); }),
+        native(
+            "isExecutable", +[](FileMode mode) { return isExecutable(mode.bits); }),
+        native("DateTime.fromEpoch", dateTimeFromEpoch),
+        native(
+            "Completion.register",
+            +[](Call& call,
+                Text command,
+                FunctionValue<vector<Completion>(vector<string>, string)> function) {
+                call.keepCompleter(string { command }, function.value);
+            }),
+        native(
+            "Completion.entry",
+            +[](Text text) {
+                return Completion { .text = string { text }, .description = {}, .detail = {} };
+            }),
+        native(
+            "Completion.described",
+            +[](Text text, Text description) {
+                return Completion { .text = string { text },
+                                    .description = string { description },
+                                    .detail = {} };
+            }),
+        native(
+            "Completion.detailed",
+            +[](Text text, Text description, Text detail) {
+                return Completion { .text = string { text },
+                                    .description = string { description },
+                                    .detail = string { detail } };
+            }),
+        native(
+            "Completion.text", +[](Completion const& completion) { return completion.text; }),
+    };
+}
+
+std::vector<NativeFunction> systemFunctions()
+{
+    using namespace natives;
+    // In the order of the catalogue, after one that belongs to the language.
+    return {
+        nativeValue(
+            "args", +[](Call& call) { return call.library().arguments; }),
+        native(
+            "env", +[](Call& call, Text name) { return call.library().environment.get(name); }),
+        native(
+            "Env.set",
+            +[](Call& call, Text name, Text value) {
+                if (auto const set = call.library().environment.set(name, value); !set)
+                    call.write(Stream::Error, set.error() + "\n");
+            }),
+        native(
+            "which", +[](Call& call, Text name) { return call.library().environment.which(name); }),
+        native(
+            "exec",
+            +[](Call& call, Text program, Texts arguments) -> Stoppable<expected<void, CommandError>> {
+                auto& processes = call.library().processes;
+                if (call.host().mode() != SessionHost::Mode::Detached)
+                    return { processes.exec(program, arguments, call.stop()) };
+                auto errors = string {};
+                auto result = processes.execDetached(program, arguments, call.stop(), errors);
+                call.write(Stream::Error, errors);
+                return { std::move(result) };
+            }),
+        native(
+            "ps", +[](Call& call) { return call.library().processes.list(); }),
+        native(
+            "ls", +[](Call& call, Text path) { return call.library().files.list(path); }),
+        native(
+            "Process.kill",
+            +[](Call& call, int64_t process) { return call.library().processes.kill(process); }),
+        native(
+            "Process.signal",
+            +[](Call& call, int64_t signal, int64_t process) {
+                return call.library().processes.signal(signal, process);
+            }),
+        native(
+            "rand",
+            +[](Call& call, int64_t first, int64_t last) {
+                return call.library().random.between(first, last);
+            }),
+        native(
+            "sleep",
+            +[](Call& call, TimeSpan time) {
+                if (call.library().clock.sleep(time.milliseconds, call.stop()) == WaitEnd::Stopped)
+                    call.end();
+            }),
+        native(
+            "time",
+            +[](Call& call, FunctionValue<Anything()> function) {
+                auto const start = call.library().clock.mark();
+                call.callBack(function);
+                return TimeSpan { call.library().clock.millisecondsSince(start) };
+            }),
+        native(
+            "fetch",
+            +[](Call& call, Text url) -> Stoppable<expected<string, string>> {
+                return { call.library().fetcher.fetch(url, call.stop()) };
+            }),
+        native("httpServe", httpServe),
+        native(
+            "Markdown.render",
+            +[](Call& call, Markdown const& text) {
+                call.write(Stream::Output, renderMarkdown(text.content, call.library().colors));
+            }),
+        native(
+            "File.open",
+            +[](Call& call, Text path, Text mode) {
+                return call.library().files.open(path, mode).transform([](Files::Handle handle) {
+                    return FileHandle { handle };
+                });
+            }),
+        native(
+            "File.close", +[](Call& call, FileHandle file) { call.library().files.close(file.number); }),
+        native(
+            "File.readLine",
+            +[](Call& call, FileHandle file) { return call.library().files.readLine(file.number); }),
+        native(
+            "File.readAll", +[](Call& call, Text path) { return call.library().files.readAll(path); }),
+        native(
+            "File.writeAll",
+            +[](Call& call, Text path, Text content) {
+                return call.library().files.writeAll(path, content);
+            }),
+        native(
+            "File.appendAll",
+            +[](Call& call, Text path, Text content) {
+                return call.library().files.appendAll(path, content);
+            }),
+        native(
+            "File.size", +[](Call& call, Text path) { return call.library().files.size(path); }),
+        native(
+            "File.exists", +[](Call& call, Text path) { return call.library().files.exists(path); }),
+        native(
+            "File.delete", +[](Call& call, Text path) { return call.library().files.remove(path); }),
+        native(
+            "Path.temporary_directory",
+            +[](Call& call) { return call.library().environment.temporaryDirectory(); }),
+        native(
+            "Path.join",
+            +[](Call& call, Text first, Text second) {
+                return pathJoin(call.library().pathStyle, first, second);
+            }),
+        native(
+            "Path.dirname",
+            +[](Call& call, Text path) { return pathDirname(call.library().pathStyle, path); }),
+        native(
+            "Path.basename",
+            +[](Call& call, Text path) { return pathBasename(call.library().pathStyle, path); }),
+        native(
+            "Path.normalize",
+            +[](Call& call, Text path) { return pathNormalize(call.library().pathStyle, path); }),
+        native(
+            "Path.isAbsolute",
+            +[](Call& call, Text path) { return pathIsAbsolute(call.library().pathStyle, path); }),
+        nativeValue(
+            "Path.separator", +[](Call& call) { return string { pathSeparator(call.library().pathStyle) }; }),
+        nativeValue(
+            "Path.delimiter", +[](Call& call) { return string { pathDelimiter(call.library().pathStyle) }; }),
+        native(
+            "DateTime.now", +[](Call& call) { return call.library().clock.now(); }),
+    };
+}
+
+} // namespace endo::runtime

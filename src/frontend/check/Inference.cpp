@@ -30,7 +30,7 @@ TypedFile infer(ResolvedFile file,
         return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
                                             : declared.meets(type, limit);
     } };
-    auto errors = TypeErrors { unifier };
+    auto errors = TypeErrors { unifier, result.resolved.misread };
     auto types = Inferrer { result.resolved, catalogue, imported, declared, unifier, errors }.run();
     writeTypes(result, types, declared, unifier, errors);
     result.commands = std::move(types.commands);

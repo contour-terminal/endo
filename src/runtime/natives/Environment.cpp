@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <core/platform/PathUtils.hpp>
-
-#include <algorithm>
 #include <array>
 #include <format>
-#include <ranges>
-#include <span>
 #include <tuple>
 #include <utility>
 
 #include <runtime/natives/Environment.hpp>
 #include <runtime/natives/SystemText.hpp>
-#include <runtime/natives/Text.hpp>
 
 namespace endo::runtime::natives
 {
@@ -21,12 +15,6 @@ namespace
     /// The variables that can name the directory for temporary files. The first one wins.
     constexpr auto TemporaryDirectoryVariables =
         std::array<std::string_view, 4> { "TMPDIR", "TMP", "TEMP", "TEMPDIR" };
-
-    /// A path from a variable, whose bytes may not be UTF-8.
-    std::optional<std::filesystem::path> rawPath(std::string_view text)
-    {
-        return text.empty() ? std::nullopt : toSystemPath(text);
-    }
 } // namespace
 
 Environment::Environment(core::platform::ProcessEnvironment& variables,
@@ -69,35 +57,15 @@ std::optional<std::string> Environment::which(std::string_view name) const
 
 std::optional<std::filesystem::path> Environment::findProgram(std::string_view name) const
 {
-    auto const names = fileNames(name);
-    auto const findIn = [&](std::filesystem::path const& directory) -> std::optional<std::filesystem::path> {
-        for (auto const& fileName: names)
-        {
-            auto const file = toSystemPath(fileName);
-            if (file && _files->isExecutableFile(directory / *file))
-                return directory / *file;
-        }
+    auto found = platform::locatePrograms(name, *_variables, *_files, rules(), platform::SearchExtent::First);
+    if (found.empty())
         return std::nullopt;
-    };
-
-    if (isPath(name))
-        return findIn({});
-    auto const path = _variables->get("PATH").value_or("");
-    for (auto const part: std::views::split(path, pathDelimiter(_conventions.pathStyle)))
-    {
-        auto const directory = rawPath(std::string_view { part });
-        if (!directory)
-            continue;
-        if (auto program = findIn(*directory))
-            return program;
-    }
-    return std::nullopt;
+    return std::move(found.front());
 }
 
 bool Environment::isPath(std::string_view name) const
 {
-    // Windows takes a `/` as well.
-    return name.contains('/') || name.contains(pathSeparator(_conventions.pathStyle));
+    return platform::isProgramPath(name, rules());
 }
 
 std::string Environment::temporaryDirectory() const
@@ -113,25 +81,12 @@ std::string Environment::temporaryDirectory() const
     return "/tmp";
 }
 
-std::vector<std::string> Environment::fileNames(std::string_view name) const
+platform::ProgramRules Environment::rules() const
 {
-    if (_conventions.programEndings.empty())
-        return { std::string { name } };
-
-    auto endings = split(";", get("PATHEXT").value_or(""));
-    std::erase_if(endings, [](std::string const& ending) { return !ending.starts_with('.'); });
-    if (endings.empty())
-        endings.assign(_conventions.programEndings.begin(), _conventions.programEndings.end());
-
-    auto const hasEnding = [&](std::string_view ending) {
-        return name.size() > ending.size()
-               && core::platform::equalsCaseInsensitive(name.substr(name.size() - ending.size()), ending);
-    };
-    if (std::ranges::any_of(endings, hasEnding))
-        return { std::string { name } };
-    for (auto& ending: endings)
-        ending.insert(0, name);
-    return endings;
+    auto result = _conventions.pathStyle == PathStyle::Windows ? platform::windowsProgramRules()
+                                                               : platform::ProgramRules {};
+    result.endings = _conventions.programEndings;
+    return result;
 }
 
 } // namespace endo::runtime::natives

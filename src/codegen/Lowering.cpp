@@ -28,11 +28,13 @@ namespace
     constexpr auto FirstInvented = uint32_t { 1 } << 31;
 
     /// The rules of all groups of nodes.
-    constexpr auto RuleGroups = std::array { numberRules,  stringRules,  dataRules, patternRules,
-                                             cleanupRules, controlRules, loopRules, functionRules };
+    constexpr auto RuleGroups =
+        std::array { numberRules,  stringRules, dataRules,     patternRules, cleanupRules,
+                     controlRules, loopRules,   functionRules, commandRules };
 
     /// The rules of all groups of built-ins.
-    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins, dataBuiltins };
+    constexpr auto BuiltinRuleGroups =
+        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
@@ -202,6 +204,12 @@ GlobalRef ModuleContext::moduleNumber()
     return _builder.importGlobal("module", "number", wasm::GlobalType { .type = wasm::I32 });
 }
 
+uint32_t ModuleContext::addCommand(CommandDescription command)
+{
+    _commands.push_back(std::move(command));
+    return static_cast<uint32_t>(_commands.size() - 1);
+}
+
 void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)
 {
     _declared.insert_or_assign(binding, std::move(target));
@@ -235,10 +243,11 @@ DataRef ModuleContext::literalData(std::string const& text)
         _literalData, text, [&] { return _builder.addData(std::as_bytes(std::span { text })); });
 }
 
-GlobalRef ModuleContext::literalGlobal(std::string const& text)
+GlobalRef ModuleContext::literalGlobal(std::string_view typeName, std::string const& text)
 {
-    return remembered(_literalGlobals, text, [&] {
-        auto const type = refOrNullTo(runtimeType("string"));
+    // No type has a space in its name.
+    return remembered(_literalGlobals, std::format("{} {}", typeName, text), [&] {
+        auto const type = refOrNullTo(runtimeType(typeName));
         return _builder.addGlobal(wasm::GlobalType { .type = type, .mutability = wasm::Mutability::Var },
                                   [&](ExpressionBuilder& initial) { pushDefault(initial, type); });
     });
@@ -434,11 +443,23 @@ LoopTargets const& Lowering::innermostLoop() const
 std::optional<typedtree::MarkId> Lowering::openMark(typedtree::Expr const& expr,
                                                     typedtree::MarkKind kind) const
 {
+    if (isRedirected(kind))
+        return typedtree::MarkId {};
     auto const mark = std::ranges::find(
         expr.marks, kind, [&](typedtree::MarkId id) { return _module.tree().mark(id).kind; });
     if (mark == expr.marks.end())
         throw BuilderMisuse { std::format("a node lacks its mark {}", typedtree::toString(kind)) };
     return _module.isProven(*mark) ? std::nullopt : std::optional { *mark };
+}
+
+Lowered Lowering::redirectChecks(std::span<typedtree::MarkKind const> kinds,
+                                 std::function<void()> instead,
+                                 std::function<Lowered()> const& body)
+{
+    _redirection = Redirection { .kinds = kinds, .instead = std::move(instead) };
+    auto lowered = body();
+    _redirection.reset();
+    return lowered;
 }
 
 void Lowering::fail(typedtree::MarkId mark)

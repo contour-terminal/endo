@@ -225,12 +225,7 @@ ExprId Lowerer::withLineEnd(ExprId text, SourceRange range)
 
 ExprId Lowerer::textOf(syntax::Expr const& expr)
 {
-    auto const type = typeOf(expr);
-    auto const value = lower(expr);
-    if (isText(type))
-        return value;
-    return callBuiltin(
-        "toText", { type }, { value }, primitive(Primitive::Str), valueOf(expr).range, Position::Inner);
+    return toText(lower(expr), valueOf(expr).range, Position::Inner);
 }
 
 Lowerer::Operand Lowerer::operandOf(syntax::CommandArgument const& argument)

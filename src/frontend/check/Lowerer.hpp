@@ -17,6 +17,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/ClauseFinder.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/NotLowered.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
@@ -76,8 +77,8 @@ class Lowerer
     /// A function or lambda that is being lowered, or `main`.
     struct Frame
     {
-        std::set<LocalId> captures;                 ///< The locals from outside that it uses.
-        std::set<typedtree::ClauseKind> notChecked; ///< The clauses in it that are left out.
+        std::set<LocalId> captures; ///< The locals from outside that it uses.
+        ClauseKinds notChecked;     ///< The clauses in it that are left out.
     };
 
     /// Copies of a function or value that is generic and stands inside a function. In the tree a local has
@@ -91,12 +92,16 @@ class Lowerer
             std::vector<LocalId> locals;   ///< The local of each definition.
         };
 
-        std::span<syntax::Binding const> bindings;          ///< One definition, or all of a `let rec`.
-        SourceRange range;                                  ///< The place of the definition.
-        syntax::Recursion recursion {};                     ///< Whether they can use themselves.
-        std::vector<uint32_t> variables;                    ///< The type variables of all of them.
+        std::span<syntax::Binding const> bindings; ///< One definition, or all of a `let rec`.
+        SourceRange range;                         ///< The place of the definition.
+        syntax::Recursion recursion {};            ///< Whether they can use themselves.
+        std::vector<uint32_t> variables;           ///< The type variables of all of them.
+        /// For each variable the place of the first one that is the same: each definition of a `let rec …
+        /// and` has numbers of its own.
+        std::vector<std::size_t> first;
         std::vector<Copy> copies;                           ///< Those that are needed so far.
         std::map<std::vector<TypeId>, std::size_t> numbers; ///< The number of each copy by its arguments.
+        std::optional<std::size_t> current;                 ///< The copy that is being lowered.
         std::size_t frame = 0; ///< The number of the frame that its block belongs to.
         std::size_t place = 0; ///< The number of the statement whose place they take.
     };
@@ -161,6 +166,9 @@ class Lowerer
 
     [[nodiscard]] bool isText(TypeId type) const;
     [[nodiscard]] Target const* targetOf(syntax::NodeId node) const;
+    /// @return The name of the top level that a node defines or uses; null if it is anything else, such as a
+    ///         case.
+    [[nodiscard]] TopLevelRef const* topLevelOf(syntax::NodeId node) const;
 
     /// Makes a new local in the current frame.
     [[nodiscard]] LocalId newLocal(TypeId type, bool isMutable = false);
@@ -174,16 +182,14 @@ class Lowerer
     /// Reports something and @return an expression that stands for it. There will be no tree.
     [[nodiscard]] ExprId lost(SourceRange range, std::string_view what);
 
-    void leaveOut(typedtree::ClauseKind kind) { _body.frames.back().notChecked.insert(kind); }
-
-    void leaveOut(syntax::Clauses const& clauses);
+    /// Notes that the current function has clauses without checks.
+    void leaveOut(ClauseKinds const& kinds);
     /// Notes that a value of a type is made whose condition is not checked, if it has one.
     /// @param caseName The case; empty for a record.
     void leaveOutConditionOf(TypeId type, std::string const& caseName = {});
-    [[nodiscard]] static bool hasCondition(syntax::TypeExpr const& type);
-    /// Notes the condition of a type, if it has one.
-    void leaveOutCondition(syntax::TypePtr const& type);
-    [[nodiscard]] static std::vector<typedtree::ClauseKind> clausesOf(Frame const& frame);
+    /// @return The conditions in the declaration of a type; null if nothing is known about it.
+    [[nodiscard]] TypeConditions const* findConditions(typedtree::NamedType const& type) const;
+    [[nodiscard]] static std::vector<typedtree::ClauseKind> notCheckedIn(Frame const& frame);
 
     // }}}
     // {{{ LowererTop.cpp: the top level
@@ -228,8 +234,26 @@ class Lowerer
     [[nodiscard]] ExprId closing(syntax::Expr const& expr,
                                  std::vector<typedtree::LocalCleanup> cleanup,
                                  Position position);
-    /// @return How to close those names of a pattern that must be closed.
-    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern);
+    /// @param subject What the pattern takes apart.
+    /// @return How to close the new values that the names of the pattern stand for, each value once.
+    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern,
+                                                                 syntax::Expr const& subject);
+    /// Adds one name for each new value in a pattern that must be closed.
+    void addCleanup(syntax::Pattern const& pattern,
+                    syntax::Expr const& subject,
+                    std::vector<typedtree::LocalCleanup>& cleanup);
+    /// @param type A type whose declarations are in the tree.
+    /// @return Whether a value of it can have one in it that must be closed. Nothing is known about a type
+    ///         variable, so it counts.
+    [[nodiscard]] bool canHoldClosable(TypeId type);
+    /// @return Whether the value of an expression, or a part of it, belongs to a name, which outlives the
+    /// arms
+    ///         of a `match` on it.
+    [[nodiscard]] bool belongsToName(syntax::Expr const& expr);
+    /// @return The expressions inside of another one that can give its value or a part of it; none if it
+    /// makes
+    ///         a value in any other way, such as by a call.
+    [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(syntax::Expr const& expr) const;
 
     /// A block that is being lowered.
     struct OpenBlock
@@ -261,11 +285,18 @@ class Lowerer
                      syntax::Binding const& binding,
                      SourceRange range,
                      OpenBlock& block);
+    /// @return Whether a last statement of a block becomes nothing: a clause, or a generic definition, which
+    ///         nobody can use there.
+    [[nodiscard]] bool leavesNothing(syntax::Stmt const& last) const;
+    /// @return The type variables that definitions have of their own.
+    [[nodiscard]] std::set<uint32_t> variablesOf(std::span<syntax::Binding const> bindings) const;
     /// @return Whether the definitions are generic; their copies are made at the end of the block.
     [[nodiscard]] bool deferGeneric(std::span<syntax::Binding const> bindings,
                                     SourceRange range,
                                     syntax::Recursion recursion,
                                     OpenBlock& block);
+    /// Finds out which variables of a group are the same, from the uses of its names inside of it.
+    void relateVariables(GenericGroup& group) const;
     /// Lowers the copies of a generic definition that are needed.
     [[nodiscard]] std::vector<ExprId> copiesOf(GenericGroup& group);
     /// Replaces the variables of a group. @return What leaveCopy() needs.
@@ -284,6 +315,21 @@ class Lowerer
 
     ExprId statement(syntax::Stmt const& statement, syntax::While const& loop);
     ExprId statement(syntax::Stmt const& statement, syntax::For const& loop);
+
+    /// What a loop goes over.
+    struct LoopHead
+    {
+        syntax::Pattern const& pattern; ///< What each element is bound to.
+        syntax::Expr const& source;     ///< Where the elements come from.
+        SourceRange bodyRange;          ///< The place of the body.
+    };
+
+    /// Lowers a loop over numbers, a list or a sequence.
+    /// @param place The place of the loop.
+    /// @param lowerBody Lowers the body; the names of the pattern are there while it runs.
+    [[nodiscard]] ExprId loopOver(LoopHead const& head,
+                                  SourceRange place,
+                                  std::function<ExprId()> const& lowerBody);
     ExprId statement(syntax::Stmt const& statement, syntax::Break const& node);
     ExprId statement(syntax::Stmt const& statement, syntax::Continue const& node);
     /// Those that are nothing when the program runs.
@@ -295,13 +341,52 @@ class Lowerer
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ModuleDecl const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ErrorStmt const& node);
 
-    template <typename Node>
-        requires NotLowered<Node>
-    std::nullopt_t statement(syntax::Stmt const& statement, Node const& /*node*/)
+    // }}}
+    // {{{ LowererSequence.cpp: what runs later, and comprehensions
+
+    /// What a `lazy` or `seq` consists of.
+    struct Deferred
     {
-        notSupported(statement.range, NotLoweredName<Node>);
-        return std::nullopt;
-    }
+        std::vector<LocalId> captures; ///< The locals from outside that the body uses.
+        ExprId body {};                ///< What runs later.
+    };
+
+    /// Lowers what runs later. What is left out in it is noted at the function around it.
+    [[nodiscard]] Deferred deferred(std::function<ExprId()> const& lowerBody);
+    ExprId visit(syntax::Expr const& expr, syntax::Lazy const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::Seq const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::Comprehension const& node, Position position);
+    ExprId statement(syntax::Stmt const& statement, syntax::Yield const& node);
+    /// Lowers the loops of a comprehension.
+    /// @param generators Those that are left, the outermost first.
+    /// @param place The place of the comprehension.
+    /// @param lowerBody Lowers what the innermost loop does.
+    [[nodiscard]] ExprId loopsOver(std::span<syntax::Generator const> generators,
+                                   SourceRange place,
+                                   std::function<ExprId()> const& lowerBody);
+
+    // }}}
+    // {{{ LowererProperty.cpp: properties
+
+    std::nullopt_t statement(syntax::Stmt const& statement, syntax::PropertyDecl const& property);
+    /// @return The name of a function or value of this file in the tree.
+    [[nodiscard]] static std::string nameInTree(ResolvedBinding const& binding);
+    /// @return Whether a name stands for a half of a property. For one of another module, whether it is a
+    ///         property at all: how it is used tells which half.
+    [[nodiscard]] bool isProperty(Target const& target, syntax::AccessorKind half) const;
+    [[nodiscard]] ExprId readProperty(syntax::Expr const& name, Target const& target, Position position);
+    /// @param expr The whole assignment.
+    [[nodiscard]] ExprId writeProperty(syntax::Expr const& expr,
+                                       Target const& target,
+                                       syntax::Expr const& value,
+                                       Position position);
+    /// Calls the function behind a half of a property.
+    [[nodiscard]] ExprId callAccessor(Target const& target,
+                                      syntax::AccessorKind half,
+                                      ExprId argument,
+                                      TypeId type,
+                                      SourceRange range,
+                                      Position position);
 
     // }}}
     // {{{ LowererFunction.cpp: functions and patterns
@@ -338,7 +423,7 @@ class Lowerer
                                 syntax::Expr const& body,
                                 TypeId type,
                                 SourceRange range,
-                                syntax::Clauses const* clauses,
+                                syntax::Binding const* definition,
                                 syntax::TypePtr const& result);
 
     /// Which names of a pattern get a local, and the locals of those that are not locals in the source.
@@ -427,13 +512,6 @@ class Lowerer
     ExprId visit(syntax::Expr const& expr, syntax::Unreachable const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::ErrorExpr const& node, Position position);
 
-    template <typename Node>
-        requires NotLowered<Node>
-    ExprId visit(syntax::Expr const& expr, Node const& /*node*/, Position /*position*/)
-    {
-        return lost(expr.range, NotLoweredName<Node>);
-    }
-
     [[nodiscard]] ExprId rangeCall(syntax::Range const& node,
                                    TypeId type,
                                    SourceRange range,
@@ -445,7 +523,10 @@ class Lowerer
     /// @return The number of a part of a tuple, as in `.0` or `.fst`.
     [[nodiscard]] static std::size_t tupleIndex(std::string_view name);
     [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
-    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
+    /// @param subject What the arms take apart; for a `try`, its body.
+    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms,
+                                                     syntax::Expr const& subject,
+                                                     Position position);
 
     /// The names and values of fields, as they are written.
     struct Fields
@@ -634,6 +715,8 @@ class Lowerer
                                 TypeId type,
                                 SourceRange range,
                                 std::vector<ExprId>& before);
+    /// @return A text as it is, and any other value as a text.
+    [[nodiscard]] ExprId toText(ExprId value, SourceRange range, Position position);
     [[nodiscard]] ExprId callBuiltin(std::string_view name,
                                      std::vector<TypeId> typeArguments,
                                      std::vector<ExprId> arguments,
@@ -660,9 +743,9 @@ class Lowerer
     typedtree::Tree _tree;
     TreeDeclarations _declarations;
     TreeUses _uses;
-    /// The types of the file with conditions of their own, by the name in the tree. The second name is that
-    /// of a case, or empty if the condition holds for all values.
-    std::set<std::pair<std::string, std::string>> _conditions;
+    std::map<std::string, TypeConditions>
+        _conditions;                         ///< Those of the types of the file, by the name in the tree.
+    std::map<TypeId, bool> _canHoldClosable; ///< The answers of canHoldClosable().
     TypeId _unit;
     std::vector<TopLevelInfo> _topLevel;             ///< By the number of the binding.
     Body _body;                                      ///< What the current function has.

@@ -18,8 +18,8 @@ namespace endo
 ///
 /// @note Deliberately *not* part of Shell::inlineCommandDescriptors(). `which` is
 ///       dispatched as a parser-level builtin (ast::BuiltinWhichStmt), so this descriptor
-///       carries no noStdinFn/withStdinFn — and InlineCommandDescriptor::execute()
-///       dereferences noStdinFn unconditionally. Keeping it out of the table means
+///       carries no function at all, and InlineCommandDescriptor::execute() needs one.
+///       Keeping it out of the table means
 ///       Shell::findInlineBuiltin() can never reach it.
 ///
 /// @return Reference to the static descriptor; valid for the program's lifetime.

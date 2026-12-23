@@ -10,6 +10,7 @@
 
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/Scheme.hpp>
+#include <frontend/syntax/LostNames.hpp>
 
 namespace endo::frontend
 {
@@ -53,7 +54,13 @@ namespace
         void check(syntax::Binding const& binding, std::string const& prefix)
         {
             auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node);
-            auto const* const type = name == nullptr ? nullptr : exportOf(prefix + name->name);
+            if (name == nullptr)
+            {
+                if (!binding.type)
+                    checkNames(*binding.target, prefix);
+                return;
+            }
+            auto const* const type = exportOf(prefix + name->name);
             if (type == nullptr || (binding.type && hasTypes(binding.parameters)))
                 return;
             if (!binding.parameters.empty())
@@ -65,11 +72,32 @@ namespace
                               : std::format("its type is {}", toString(plain(*type))));
                 return;
             }
-            if (std::holds_alternative<typedtree::FunctionType>(type->types[type->type])
-                && !isLambdaWithTypes(*binding.body))
+            if (isFunction(*type) && !isLambdaWithTypes(*binding.body))
                 report(binding.target->range,
                        name->name,
                        std::format("write let {}: {}", name->name, toString(plain(*type))));
+        }
+
+        /// `let (f, g) = …`: a type behind the pattern would do for all names, so the first one is reported.
+        void checkNames(syntax::Pattern const& pattern, std::string const& prefix)
+        {
+            auto isReported = false;
+            syntax::forEachName(pattern, [&](syntax::Pattern const& each) {
+                auto const& name = std::get<syntax::NamePattern>(each.node).name;
+                auto const* const type = exportOf(prefix + name);
+                if (isReported || type == nullptr || !isFunction(*type))
+                    return;
+                isReported = true;
+                report(each.range,
+                       name,
+                       std::format(
+                           "write a 'let' of its own for it: 'let {}: {}'", name, toString(plain(*type))));
+            });
+        }
+
+        [[nodiscard]] static bool isFunction(Scheme const& type)
+        {
+            return std::holds_alternative<typedtree::FunctionType>(type.types[type.type]);
         }
 
         /// `get (): i64 = …` or `set (value: i64) = …`, whose result always is `unit`.
