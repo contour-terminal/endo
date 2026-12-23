@@ -19,7 +19,7 @@ them. Everything else becomes nodes that exist already, or calls of built-ins.
 | `{a,b}` | an argument for each alternative |
 | `~` | a call of `Command.home` |
 | `& { A = "1" } cmd` | the form `set` in the `command`; a number or truth value goes through `toText` first |
-| `> file`, `2>&1` and so on | the form `redirect` in the stage |
+| `> file`, `2>&1` and so on | the form `redirect` in the stage; the file has to stand on the line of the operator, in quotes if its name starts with `#` or `//` |
 | a command as a statement | `match` on the result, with `exitWith` for `Error`, the same as `?` |
 | `args` | the built-in value `args`, as in version 1 |
 | `let export X = e` | a binding and a call of `Env.set`, as in version 1 |
