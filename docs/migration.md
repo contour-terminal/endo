@@ -22,6 +22,49 @@ to write instead. This page lists the changes in one place.
 3. Run `endo check FILE` for each of your scripts. It checks a file without running it.
 4. Allow each `.local-env.endo` again after you have changed it, with `dirconfig allow`.
 
+## Same text, another result
+
+Most changes give an error, so you cannot miss them. These three do not. Look for them in your files.
+
+**1. `|>` below an `if` or `match`.** A line that starts with `|>` in the column of the `if` or `match` applies
+to all of it. Before, it applied to the last branch only.
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let addTen x = x + 10
+
+let result =
+    if true then
+        1
+    else
+        2
+    |> addTen
+
+println result    # 11; before: 1
+```
+
+To apply it to the last branch only, write it in that branch: `2 |> addTen`.
+
+**2. The output of a command.** With `let`, you get a `result` and no longer the text alone.
+
+<!-- strict: commands -->
+<!-- endo-no-check -->
+```endo
+uses process
+
+let out = & echo hi
+println out       # Ok "hi"; before: hi
+
+let text = (& echo hi)?
+println text      # hi
+```
+
+**3. Numbers without a result.** `2 ** -1` was 0. An `i64` that got too large went on as a wrong number. Both
+stop the program now, with a message that names the place. See [Types](#types) for other ways.
+
 ## init.endo
 
 A mistake in `init.endo` does not keep the shell from starting. Endo prints the file, the line and
@@ -207,7 +250,8 @@ with
 ```
 
 To use the output, put the command in parentheses. The result is an `Ok` with the text or an `Error`. A
-`?` behind it takes the text out and ends the script on an error.
+`?` behind it takes the text out and ends the script on an error. `let out = & cmd` without parentheses gives
+the `result` too.
 
 <!-- before -->
 <!-- endo-no-check -->
@@ -237,6 +281,12 @@ println $"{branch}: {length files} files"
 | `cmd $x` | `& cmd (x)` for a value, `& cmd (env "X" ?\| "")` for a variable of the environment |
 | `<(cmd)` | a file, or a pipeline |
 
+- A pattern such as `*.txt` that matches nothing is an error and ends the script. Before, the command got the
+  pattern itself.
+- A comment behind a command needs a space: `& make // all`. With `//all` it is an error.
+- A function in a pipeline stands in parentheses, as `(lines)` above. Only the last one can give something other
+  than a text. Go on with `|>`: `(& cmd | (lines))? |> length`.
+
 ### Variables and arguments
 
 <!-- before -->
@@ -264,6 +314,7 @@ println home
 - `args` is the list of the arguments, in place of `$1`, `$2` and `$@`.
 - `env "NAME"` gives an option: the variable can be missing. `?|` gives the value for that case.
 - `"Hello, $name"` is an error. Write `$"Hello, {name}"`, or `\$` for a dollar sign.
+- An unknown escape in `"…"` is an error. Write `"\\d"`, or `'\d'` in single quotes, where nothing is replaced.
 - `$((1 + 2))` is `1 + 2`.
 - `export NAME=value` is `let export NAME = "value"`. `let global` is gone.
 
@@ -300,9 +351,35 @@ println (label 5)
 | `"=" * 40` | `repeat 40 "="` |
 
 - Numbers of different types never mix by themselves.
-- An `i64` that gets too large ends the program with a message. Use `checkedAdd` and its relatives to
-  handle that, or `bigint`.
-- `println 4.0` prints `4.0`, not `4`. Texts inside a record or list are printed with quotes.
+- An `i64` that gets too large, a negative exponent and `xs[i]` outside of the list end the program with a
+  message, as a division by zero does. `checkedAdd` and its relatives give an option instead. `bigint` has no
+  limit.
+- `-2 ** 2` is an error. Write `(-2) ** 2` or `-(2 ** 2)`.
+- `println 4.0` prints `4.0`, not `4`, also in `$"{x}"`. A text inside a record is printed with quotes, as inside
+  a list before.
+- `[1, 2; 3]` is an error. Use either commas or semicolons in a list.
+
+### Library
+
+| Before | After |
+|---|---|
+| `ls path \|> …` | `(ls path)? \|> …`, since it gives a `result`; for the current folder `ls "."` |
+| `ps \|> …` | `ps () \|> …` |
+| `Json.query path text`, which gave a list | gives a `result`: `Json.query path text ?\| []` |
+| `File.readLine f`, which gave an option | gives a `result` with an option in it |
+| `let use f = File.open p "r"` | `let use f = (File.open p "r")?` |
+| `exec "cmd" args` | `(exec "cmd" args)?` |
+| `time { … }` | `time fun () -> …`; the same for each `{ … }` as an argument that is a function |
+| `s \|> map f` for a sequence | `s \|> Seq.toList \|> map f`; for `take` there is `Seq.take` |
+| `length text`, which gave 0 | `grapheme_length text` |
+| `rand` | `rand low high` |
+| `formatNumber n` | `formatNumber "," n` |
+| `sleep 1` | `sleep 1s` |
+| `1KB / 1B` | `(1KB).bytes / (1B).bytes` |
+| `"n=" + 5` | `"n=" + toText 5`, or `$"n={5}"` |
+| `isReadable "file"`, also `isWritable` and `isExecutable` | they take the `mode` of a file that `ls` gives; for a path use `& test -r file` |
+
+`isReadable` with a path gave `true` even for a file that does not exist.
 
 ### Functions
 
@@ -328,17 +405,43 @@ println (firstOf [1; 2])
 ```
 
 - A function without parameters is called with `()`. The bare name works only at the prompt.
-- A function with `?` in it wraps its result itself, in `Some` or `Ok`.
+- `?` no longer wraps the result. Before, a function that ended with `(head xs)?` gave `Ok …` by itself, even for
+  an option. Now you write `Some (…)` or `Ok (…)`, as in the example.
 - `return` is gone. The last expression is the result.
-- A name must be defined above its first use.
+- A name must be defined above its first use. A function that calls itself needs `let rec`.
+- `...rest` is the last parameter.
+- A function inside another one cannot change a `let mut` around it. Use a `ref`: `let total = ref 0`, then
+  `total <- total.value + x`.
+- `exit` is allowed only at the top level of a script.
+- A function with a command on a line of its own gives a `result`, since the command can fail. Its last line is a
+  command or `Ok ()`:
+
+<!-- strict: commands -->
+<!-- endo-no-check -->
+```endo
+uses process
+
+let update () =
+    & echo pulled
+    & echo made
+    println "up to date"
+    Ok ()
+
+(update ())?
+```
 
 ### Values and matches
 
-- A value that nobody uses is an error in a file. Print it, or write `ignore (…)`. At the prompt, a
-  value is shown as before.
+- A value that nobody uses is an error in a file. Print it, or write `ignore (…)`. For a `result`, `let _ =` is
+  not enough. At the prompt, a value is shown as before.
+- The condition of an `if` is a `bool`, not a number or text. An `if` without `else` gives no value.
 - A `match` must have an arm for every case. The message names what is missing.
 - `shape.radius` works on a union only if every case has that field. Otherwise use `match`.
-- `==` and `<` compare values of the same type only.
+- `==` and `<` compare values of the same type only: `1 == 1.0` is an error. `<` and `sort` do not work on lists,
+  tuples and records. Use `sortBy`, as in `sortBy fst xs`.
+- A line with `|>` in the column of an `if` or `match` applies to all of it, see
+  [above](#same-text-another-result). So do `&&` and `||`, which were an error there before.
+- Indentation uses spaces. A tab is an error.
 
 ### Effects
 
@@ -403,6 +506,10 @@ import Helpers
 println (Helpers.shout "hello")
 ```
 
+- The types of an exported function must be written out. `let private` hides a definition from other files.
+- A module cannot have a `let export`.
+- A file cannot define a module with the name of one that it imports.
+
 A file sees only its own names, its imports and the library. It no longer sees what `init.endo` or the
 prompt defined. An `.endo` file that you run as a command runs in a process of its own. It can no longer
 change the directory or the variables of your session. At the prompt, `source file.endo` still does that.
@@ -451,8 +558,9 @@ Completion.register "deploy" deploy_complete
 
 ### JSON
 
-`open_json` and `open_csv` are gone. For JSON there is `Json.query`; it takes a path and a text. Typed
-readers for JSON and CSV are planned.
+In files, `open_json` and `open_csv` are gone, and so is `open-json "f" as { … }`. For JSON there is `Json.query`;
+it takes a path and a text. Typed readers for JSON and CSV are planned. At the prompt,
+`open-json "f" as { … }` stays.
 
 <!-- strict -->
 <!-- endo-no-check -->
@@ -484,6 +592,9 @@ Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `
 - **`>&2` works** and sends output to the errors.
 - **A pattern such as `*.txt` that matches nothing is an error.**
 
+- **A line that could mean two things is an error** that shows both spellings. An example is `2/x`, which could
+  be a division or a path.
+
 Endo does not have these forms of other shells, and says what to write:
 
 | Typed | Instead |
@@ -510,8 +621,8 @@ Endo does not have these forms of other shells, and says what to write:
 - **In editors:** at first there are error messages, hover, completion and go to definition. Other functions
   follow.
 - **AI features.** The `agent_…` properties have no effect, and the MCP functions give an error.
-- **`requires`, `ensures` and other conditions.** The language is made for them, but a file with one is an
-  error for now.
+- **`requires`, `ensures` and other conditions.** `endo check` reads them, but looks only at the names in them. A
+  program with one is refused when you run it.
 - **`<(…)` and `>(…)`.**
 
 `endo --check` and `--unused-detection` are replaced by `endo check FILE`.
