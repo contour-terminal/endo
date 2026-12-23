@@ -349,8 +349,10 @@ namespace
                                                    ? SessionBinding::Kind::Value
                                                    : SessionBinding::Kind::Function,
                                        .isExported = name.has_value() });
-        parts.hasCleanup = std::ranges::any_of(
-            tree.main().cleanup, [&](auto const& resource) { return outlivesProgram(tree, resource); });
+        for (auto const& resource: tree.main().cleanup)
+            if (outlivesProgram(tree, resource))
+                parts.closedLater.push_back(
+                    plainExportName(names[std::to_underlying(resource.binding)].value_or(std::string {})));
         return parts;
     }
 

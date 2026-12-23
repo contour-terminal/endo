@@ -166,6 +166,20 @@ namespace
         return position < items.size() ? &items[position] : nullptr;
     }
 
+    /// What outlives a prompt command and has to be closed.
+    struct OpenResources
+    {
+        api::Function close;            ///< Closes all of it.
+        std::vector<std::string> names; ///< What the values are exported as.
+    };
+
+    std::string withoutLineEnd(std::string text)
+    {
+        if (text.ends_with('\n'))
+            text.pop_back();
+        return text;
+    }
+
     /// What a message about a place in @p file starts with. A command typed at the prompt is in no file.
     std::string placeIn(std::string const& file, typedtree::SourceRange const& range)
     {
@@ -317,7 +331,7 @@ struct Session::State
     std::vector<ModuleRecord> records;                            ///< By module number.
     std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
     std::string message; ///< Of the `Error` that left the statements of the last prompt command, if one did.
-    std::map<std::string, api::Function, std::less<>> open; ///< What closes what outlives a session, by name.
+    std::map<std::string, OpenResources, std::less<>> open; ///< What closes what outlives a session, by name.
     bool isRunning = false;                                 ///< Whether a program is running.
 
     /// Creates a session that runs programs on an engine of the kind @p kind.
@@ -599,6 +613,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { std::string { "another program is still running" } };
     auto const running = Setting { isRunning };
     definitions.reset();
+    message.clear();
 
     if (named.contains(module.name)
         || std::ranges::contains(std::array { RuntimeName, HostName, ModuleName },
@@ -654,8 +669,10 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         for (auto const& value: module.session->endingValues)
             release(*instance, value);
         definitions = definitionsOf(*module.session, hostSide->defined);
-        if (module.session->hasCleanup)
-            open.emplace(module.name, instance->function(codegen::SessionCleanupName).value());
+        if (!module.session->closedLater.empty())
+            open.emplace(module.name,
+                         OpenResources { .close = instance->function(codegen::SessionCleanupName).value(),
+                                         .names = std::move(module.session->closedLater) });
     }
     if (module.session || (!module.name.empty() && ending && std::holds_alternative<Completed>(*ending)))
         named.emplace(std::move(module.name), *instance);
@@ -670,7 +687,12 @@ std::expected<Ending, std::string> Session::State::enterProgram(api::Function co
     auto const results =
         enter->call(*store, api::Ref { .kind = api::RefKind::Func, .address = program.address() });
     if (!results)
+    {
+        // An `Error` can have left before the cleanup was stopped. Recovering forgets it.
+        if (messages == Messages::Kept)
+            message = withoutLineEnd(lastWords().value_or(std::string {}));
         return recoverFrom(results.error(), firstFile);
+    }
     return lastWords().and_then([&](std::string words) {
         if (messages == Messages::Printed)
         {
@@ -679,9 +701,7 @@ std::expected<Ending, std::string> Session::State::enterProgram(api::Function co
                 static_cast<void>(hostSide->host.write(Stream::Error, words));
             return endingOf(*results);
         }
-        if (words.ends_with('\n'))
-            words.pop_back();
-        message = std::move(words);
+        message = withoutLineEnd(std::move(words));
         return endingOf(*results);
     });
 }
@@ -711,6 +731,7 @@ std::expected<Ending, std::string> Session::State::close(std::string_view name)
 {
     if (isRunning)
         return std::unexpected { std::string { "another program is still running" } };
+    message.clear();
     auto const found = open.find(name);
     if (found == open.end())
         return Completed {};
@@ -719,7 +740,7 @@ std::expected<Ending, std::string> Session::State::close(std::string_view name)
     auto const running = Setting { isRunning };
     if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    return enterProgram(closing.mapped(), Messages::Kept);
+    return enterProgram(closing.mapped().close, Messages::Kept);
 }
 
 std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit)
@@ -921,9 +942,17 @@ std::string const& Session::droppedMessage() const noexcept
 void Session::release(std::span<DefinitionName const> definitions)
 {
     for (auto const& [session, name]: definitions)
-        if (auto const found = _state->named.find(session);
-            found != _state->named.end() && typedtree::isSessionName(session))
-            _state->release(found->second, codegen::plainExportName(name));
+    {
+        auto const found = _state->named.find(session);
+        if (found == _state->named.end() || !typedtree::isSessionName(session))
+            continue;
+        auto const exported = codegen::plainExportName(name);
+        // Without its value, a resource would never be closed.
+        auto const open = _state->open.find(session);
+        if (open != _state->open.end() && std::ranges::contains(open->second.names, exported))
+            continue;
+        _state->release(found->second, exported);
+    }
 }
 
 void Session::setLastExitCode(int code) noexcept

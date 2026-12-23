@@ -109,7 +109,8 @@ Three things keep values from piling up:
 
 - A value without `outlivesCommand` is cleared when its command has ended, however it did.
 - `Session::release()` clears values that the front end says nothing can use any more, such as an `x` that a later `x`
-  hides and that no function uses. A released value that is read all the same fails a check.
+  hides. Functions count as users, and so do lambdas, `lazy` and `seq` in other values, and the functions given to
+  the shell: to complete arguments, or as one of its properties. A released value that is read all the same fails a check.
 - Constant strings and bigints that a command has evaluated stay, since functions may need them again.
 
 Resources of a `let use` that outlive their command are never released, only closed.

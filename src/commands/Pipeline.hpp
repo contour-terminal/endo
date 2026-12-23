@@ -221,7 +221,8 @@ using PipelineResult = std::variant<std::string, CommandError, Stopped, Abandone
 /// Runs a pipeline and waits for all of its stages.
 ///
 /// If it is a job, see Services::jobs, it can also be stopped. The error then has the code 148 on every
-/// system, although the number of `SIGTSTP` differs. A job that starts in the background gives an empty text.
+/// system, although the number of `SIGTSTP` differs. A job in the background gives an
+/// empty text, or the error of the last stage that did not start; the others run on.
 ///
 /// A command of the prompt, see PromptCommands.hpp, is done here before anything starts, so it can only come
 /// first. What it prints is what the next stage reads.

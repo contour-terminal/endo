@@ -979,3 +979,26 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
               == "2: wait: 'x' is not the number of a job; usage: wait [JOB...]");
     }
 }
+
+TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
+{
+    // As for a program that was built for another processor. The threads that wait can outlive the test.
+    static auto manager = endo::platform::testing::MockProcessManager {};
+    for (auto const working: { 0, 1 })
+    {
+        manager.onSpawn([working, spawned = 0](auto const&) mutable
+                            -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
+            if (++spawned > working)
+                return std::unexpected(core::platform::PlatformError::ExecFailed);
+            return core::platform::ProcessId { spawned };
+        });
+        auto fixture = Fixture {};
+        auto jobs = Jobs { manager, nullptr };
+        fixture.jobs = &jobs;
+        CHECK(fixture.run(Pipeline { .stages = { program({ "x" }), program({ "copy" }) },
+                                     .placement = Placement::Background })
+              == "126: cannot start 'P': exec failed");
+        // What has started runs on as a job.
+        CHECK(jobs.list().size() == static_cast<std::size_t>(working));
+    }
+}

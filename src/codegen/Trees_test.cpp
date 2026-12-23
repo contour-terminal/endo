@@ -1598,6 +1598,38 @@ TEST_CASE("Trees.values_of_prompt_commands_do_not_pile_up")
     CHECK(last == ending);
 }
 
+TEST_CASE("Trees.what_a_session_tells_of_the_command_before")
+{
+    auto host = TestHost {};
+    auto options = runtime::SessionOptions {};
+    options.engine = runtime::EngineKind::Interpreter;
+    auto session = runtime::Session::create(options, host);
+    REQUIRE(session.has_value());
+    auto const module =
+        compile(readTreeFile(fs::path { TreesFolder } / "prompt-command-left-with-a-failure-in-cleanup.tree")
+                    .tree,
+                {})
+            .value();
+    REQUIRE(session->run(module).has_value());
+    CHECK(session->droppedMessage() == "no luck");
+    CHECK(session->definitions().has_value());
+
+    // A command that is refused. The message has no file, as the command was typed.
+    auto const refused = session->run(module);
+    REQUIRE(!refused.has_value());
+    CHECK(refused.error() == "there is a module 'session:left-stuck' already");
+    CHECK(session->droppedMessage().empty());
+    CHECK(!session->definitions().has_value());
+
+    // Closing where nothing is open.
+    auto again = CompiledModule { module };
+    again.name = "session:left-again";
+    REQUIRE(session->run(again).has_value());
+    CHECK(session->droppedMessage() == "no luck");
+    CHECK(session->close("session:none") == runtime::Ending { Completed {} });
+    CHECK(session->droppedMessage().empty());
+}
+
 TEST_CASE("Trees.initialisation_order")
 {
     auto const module = [](std::string const& name, std::vector<std::string> imports) {
@@ -1625,6 +1657,11 @@ TEST_CASE("Trees.initialisation_order")
     other.file = "other/A.endo";
     CHECK(names({ module("", {}), module("", {}), module("A", {}), other })
           == "there are two modules named 'A': 'A.endo' and 'other/A.endo'");
+
+    // A command typed at the prompt has no file that a message could name.
+    auto typed = module("session:1", { "X" });
+    typed.file.clear();
+    CHECK(names({ typed }) == "the module 'X' is missing, which the command imports");
 
     // What the session has already is left out, given or not.
     auto const later = std::array { module("C", { "D" }), module("A", { "B", "C" }) };

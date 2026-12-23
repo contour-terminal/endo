@@ -457,6 +457,14 @@ TEST_CASE("Session.a_trap_while_a_module_is_linked_is_an_ending")
     CHECK(text(session.run(compiled(R"((func (export "main"))
               (global (ref $string) (array.new_default $string (i32.const 4000000))))")))
           == "abandoned: out of memory");
+    // A prompt command that ends like this could not be run at all: not even its types count.
+    auto typed = compiled(R"((func (export "main"))
+              (global (ref $string) (array.new_default $string (i32.const 4000000))))");
+    typed.name = "session:1";
+    typed.session.emplace();
+    CHECK(text(session.run(std::move(typed))) == "abandoned: out of memory");
+    CHECK(!session.definitions().has_value());
+    CHECK(!session.isLoaded("session:1"));
     CHECK(text(session.run(compiled(R"((func (export "main"))
               (func $start (call $begin_cleanup) (unreachable)) (start $start))")))
           == "abandoned: unreachable");
