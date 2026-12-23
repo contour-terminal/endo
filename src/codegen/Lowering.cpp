@@ -16,6 +16,9 @@ namespace
     /// The rules of all groups of nodes.
     constexpr auto RuleGroups = std::array { numberRules, controlRules, functionRules };
 
+    /// The rules of all groups of built-ins.
+    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins };
+
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
     /// The rules by the position of the kind in ExprKind; null for a kind without one.
@@ -51,6 +54,15 @@ std::unexpected<CompileError> notSupported(std::string_view what, std::optional<
 {
     return std::unexpected { CompileError { .message = std::format("not supported yet: {}", what),
                                             .range = range } };
+}
+
+LowerFunction builtinInPlace(std::string_view name)
+{
+    for (auto const group: BuiltinRuleGroups)
+        for (auto const& rule: group())
+            if (rule.name == name)
+                return rule.lower;
+    throw BuilderMisuse { std::format("the built-in '{}' has no rule", name) };
 }
 
 // ---- ModuleContext

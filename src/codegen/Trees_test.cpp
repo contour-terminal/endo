@@ -1245,6 +1245,37 @@ TEST_CASE("Trees.shifts")
     runTrees(failures);
 }
 
+TEST_CASE("Trees.shifts_are_compiled_in_place")
+{
+    auto const name = GENERATE(as<std::string> {}, "shiftLeft", "shiftRight");
+    auto const type = GENERATE(I8, I16, I32, I64, U8, U16, U32, U64);
+    INFO(name << " " << primitiveInfo(type).name);
+    auto program = Program {};
+    auto const id = program.primitive(type);
+    auto const shift = program.use(name,
+                                   program.fun({ program.variable(0), program.i64 }, program.variable(0)),
+                                   2,
+                                   { {} },
+                                   { ShiftAmount });
+    // The body, so a tail call: it returns all the same.
+    auto const value = program.node(
+        CallDirectExpr { .target = shift, .typeArguments = { id }, .position = CallPosition::Tail },
+        id,
+        { program.node(LocalExpr { LocalId { 0 } }, id), program.literal(I64, "1") });
+    program.function("f", { Program::param(0, id) }, value);
+    program.main({});
+    CHECK(program.messages() == test::Messages {});
+    auto const module = compile(program.tree, {});
+    REQUIRE(module.has_value());
+    auto const decoded = wasm::decodeModule(module->bytes, isoline::FeatureSet::wasm3());
+    REQUIRE(decoded.has_value());
+    // Neither a box nor a call.
+    CHECK(std::ranges::none_of(decoded->code.at(0).body, [](wasm::Instruction const& instruction) {
+        return instruction.opcode == wasm::Opcode::StructNew || instruction.opcode == wasm::Opcode::Call;
+    }));
+    CHECK(decoded->importedCount(wasm::ExternKind::Func) == 0);
+}
+
 // ---- Marks
 
 TEST_CASE("Trees.only_proven_marks_lose_their_check")

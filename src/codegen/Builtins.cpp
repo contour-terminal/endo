@@ -17,8 +17,8 @@ namespace
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
         { .name = "println", .home = RuntimeModule, .import = "println", .marks = {} },
-        { .name = "shiftLeft", .home = RuntimeModule, .import = "shift_left", .marks = ShiftMarks },
-        { .name = "shiftRight", .home = RuntimeModule, .import = "shift_right", .marks = ShiftMarks },
+        { .name = "shiftLeft", .home = InPlace, .import = {}, .marks = ShiftMarks },
+        { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMarks },
         { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },
     });
     static_assert(std::ranges::is_sorted(Builtins, {}, &Builtin::name));

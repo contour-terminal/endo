@@ -13,19 +13,22 @@ namespace endo::codegen
 /// Where a built-in is implemented.
 enum class BuiltinHome : uint8_t
 {
-    RuntimeModule, ///< In runtime.wat.
+    /// In runtime.wat. Its implementation takes the arguments in the representation of their declared types,
+    /// so a generic one takes boxes. If the built-in has marks, the number of the calling module follows, and
+    /// then for each mark its number, or ProvenMark.
+    RuntimeModule,
+    /// Nowhere: the code generator writes its code where it is called, with the function that a table of
+    /// BuiltinRule in Lowering*.cpp has for it. That function knows the types of the arguments, so nothing is
+    /// put into a box.
+    InPlace,
 };
 
 /// Describes a built-in.
-///
-/// Its implementation takes the arguments in the representation of their declared types, so a generic one
-/// takes boxes. If the built-in has marks, the number of the calling module follows, and then for each mark
-/// its number, or ProvenMark.
 struct Builtin
 {
     std::string_view name;                      ///< Its name in the catalogue.
     BuiltinHome home;                           ///< Where it is implemented.
-    std::string_view import;                    ///< What it is exported as there.
+    std::string_view import;                    ///< What it is exported as there; empty for InPlace.
     std::span<typedtree::MarkKind const> marks; ///< The marks that a call carries.
 };
 

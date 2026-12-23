@@ -28,6 +28,9 @@
 /// To add a kind of node, write a function `Lowered lowerX(Lowering&, typedtree::Expr const&, XExpr const&)`
 /// in the Lowering*.cpp of its group and a row `rule<XExpr, lowerX>()` in the table at the end of that file.
 /// A new file also needs its table declared below and listed in Lowering.cpp.
+///
+/// To compile a built-in in place, give it the home InPlace in Builtins.cpp, write a LowerFunction for its
+/// call and add a BuiltinRule to the table of the group, such as numberBuiltins().
 
 namespace endo::codegen
 {
@@ -278,8 +281,22 @@ template <typename Node, Lowered (*Function)(Lowering&, typedtree::Expr const&, 
             } };
 }
 
+/// Says how calls of a built-in with the home BuiltinHome::InPlace are lowered.
+struct BuiltinRule
+{
+    std::string_view name; ///< Its name in the catalogue.
+    LowerFunction lower;   ///< Writes the code of a call, whose arguments are the children of the expression.
+};
+
+/// Finds the function that lowers the calls of a built-in.
+/// @param name The name of a built-in with the home BuiltinHome::InPlace.
+/// @return The function.
+[[nodiscard]] LowerFunction builtinInPlace(std::string_view name);
+
 /// @return The rules for literals, arithmetic, comparison and logic.
 [[nodiscard]] std::span<LoweringRule const> numberRules() noexcept;
+/// @return The rules for built-ins that compute with numbers.
+[[nodiscard]] std::span<BuiltinRule const> numberBuiltins() noexcept;
 /// @return The rules for locals and control flow.
 [[nodiscard]] std::span<LoweringRule const> controlRules() noexcept;
 /// @return The rules for calls and function values.

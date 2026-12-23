@@ -42,6 +42,8 @@ namespace
         std::array<Opcode, 6> comparison {}; ///< By CompareOp.
         /// By ArithOp, as far as there is an instruction. Of integers it ignores that a result may not fit.
         std::array<std::optional<Opcode>, 6> arithmetic {};
+        std::optional<Opcode> shiftLeft;  ///< Of integers; ignores that bits may leave the type.
+        std::optional<Opcode> shiftRight; ///< Of integers; keeps the sign of a signed one.
     };
 
     static_assert(std::to_underlying(CompareOp::Ge) + 1 == 6 && std::to_underlying(ArithOp::Pow) + 1 == 6);
@@ -55,16 +57,24 @@ namespace
     constexpr auto Machines = std::array<MachineInfo, MachineCount> { {
         { .value = wasm::I32,
           .comparison = { I32Eq, I32Ne, I32LtS, I32LeS, I32GtS, I32GeS },
-          .arithmetic = { I32Add, I32Sub, I32Mul, I32DivS, I32RemS, None } },
+          .arithmetic = { I32Add, I32Sub, I32Mul, I32DivS, I32RemS, None },
+          .shiftLeft = I32Shl,
+          .shiftRight = I32ShrS },
         { .value = wasm::I32,
           .comparison = { I32Eq, I32Ne, I32LtU, I32LeU, I32GtU, I32GeU },
-          .arithmetic = { I32Add, I32Sub, I32Mul, I32DivU, I32RemU, None } },
+          .arithmetic = { I32Add, I32Sub, I32Mul, I32DivU, I32RemU, None },
+          .shiftLeft = I32Shl,
+          .shiftRight = I32ShrU },
         { .value = wasm::I64,
           .comparison = { I64Eq, I64Ne, I64LtS, I64LeS, I64GtS, I64GeS },
-          .arithmetic = { I64Add, I64Sub, I64Mul, I64DivS, I64RemS, None } },
+          .arithmetic = { I64Add, I64Sub, I64Mul, I64DivS, I64RemS, None },
+          .shiftLeft = I64Shl,
+          .shiftRight = I64ShrS },
         { .value = wasm::I64,
           .comparison = { I64Eq, I64Ne, I64LtU, I64LeU, I64GtU, I64GeU },
-          .arithmetic = { I64Add, I64Sub, I64Mul, I64DivU, I64RemU, None } },
+          .arithmetic = { I64Add, I64Sub, I64Mul, I64DivU, I64RemU, None },
+          .shiftLeft = I64Shl,
+          .shiftRight = I64ShrU },
         { .value = wasm::F32,
           .comparison = { F32Eq, F32Ne, F32Lt, F32Le, F32Gt, F32Ge },
           .arithmetic = { F32Add, F32Sub, F32Mul, F32Div, None, None } },
@@ -147,7 +157,10 @@ namespace
     {
         // Gives the error for a type without a representation.
         return representationOf(lowering.module(), type).transform([&](Representation const&) {
-            return numberOf(lowering, type).value();
+            auto const number = numberOf(lowering, type);
+            if (!number)
+                throw BuilderMisuse { "an operation on numbers has another type" };
+            return *number;
         });
     }
 
@@ -582,6 +595,50 @@ namespace
             });
     }
 
+    // ---- Built-ins
+
+    /// Drops the bits of the `i32` or `i64` on the stack that the integer type @p number does not have.
+    void emitTruncation(FunctionBuilder& code, Number const& number)
+    {
+        if (number.bits >= 32)
+            return;
+        if (number.isSigned())
+        {
+            code.emit(number.bits == 8 ? I32Extend8S : I32Extend16S);
+            return;
+        }
+        pushInteger(code, number, static_cast<int64_t>(number.most));
+        code.emit(I32And);
+    }
+
+    /// Lowers a shift. Children: the integer, and the amount, an `i64`.
+    template <std::optional<Opcode> MachineInfo::* Shift>
+    Lowered lowerShift(Lowering& lowering, Expr const& expr)
+    {
+        return requireNumber(lowering, expr.type).and_then([&](Number const& number) {
+            return lowering.lowerAll(expr.children).transform([&] {
+                auto& code = lowering.code();
+                auto const amount = code.temporary(wasm::I64);
+                code.emit(LocalSet, amount);
+                lowering.failIf(expr, MarkKind::ShiftAmount, [&] {
+                    // As an unsigned number, a negative amount is too large as well.
+                    code.emit(LocalGet, amount);
+                    code.constI64(number.bits);
+                    code.emit(I64GeU);
+                });
+                code.emit(LocalGet, amount);
+                emitConversion(code, Machine::I64, number.machine);
+                code.emit((number.info().*Shift).value());
+                emitTruncation(code, number);
+            });
+        });
+    }
+
+    constexpr auto BuiltinRules = std::to_array<BuiltinRule>({
+        { .name = "shiftLeft", .lower = lowerShift<&MachineInfo::shiftLeft> },
+        { .name = "shiftRight", .lower = lowerShift<&MachineInfo::shiftRight> },
+    });
+
     constexpr auto Rules = std::array {
         rule<IntExpr, lowerInt>(),         rule<FloatExpr, lowerFloat>(),     rule<BoolExpr, lowerBool>(),
         rule<UnitExpr, lowerUnit>(),       rule<ArithExpr, lowerArith>(),     rule<NegateExpr, lowerNegate>(),
@@ -593,6 +650,11 @@ namespace
 std::span<LoweringRule const> numberRules() noexcept
 {
     return Rules;
+}
+
+std::span<BuiltinRule const> numberBuiltins() noexcept
+{
+    return BuiltinRules;
 }
 
 } // namespace endo::codegen

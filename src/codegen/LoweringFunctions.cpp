@@ -70,12 +70,17 @@ namespace
         });
     }
 
-    /// The function that implements a built-in.
-    FunctionRef implementationOf(ModuleContext& module, Builtin const& builtin)
+    /// Pushes what a built-in of the runtime module takes after its arguments if it has marks.
+    void pushMarks(Lowering& lowering, Expr const& expr, Builtin const& builtin)
     {
-        if (builtin.home == BuiltinHome::RuntimeModule)
-            return module.runtimeFunction(builtin.import);
-        throw BuilderMisuse { "a built-in is implemented nowhere" };
+        if (builtin.marks.empty())
+            return;
+        lowering.code().emit(wasm::Opcode::GlobalGet, lowering.module().moduleNumber());
+        for (auto const kind: builtin.marks)
+        {
+            auto const mark = lowering.openMark(expr, kind);
+            lowering.code().constI32(mark ? static_cast<int32_t>(std::to_underlying(*mark)) : ProvenMark);
+        }
     }
 
     Lowered lowerBuiltinCall(Lowering& lowering,
@@ -92,19 +97,12 @@ namespace
             throw BuilderMisuse { std::format("the built-in '{}' has other marks than expected",
                                               reference.name) };
 
-        return targetOf(module, *used, implementationOf(module, *builtin))
+        if (builtin->home == BuiltinHome::InPlace)
+            return builtinInPlace(builtin->name)(lowering, expr);
+        return targetOf(module, *used, module.runtimeFunction(builtin->import))
             .and_then([&](CallTarget const& target) {
-                return lowerCall(lowering, expr, position, target, [&] {
-                    if (builtin->marks.empty())
-                        return;
-                    lowering.code().emit(wasm::Opcode::GlobalGet, module.moduleNumber());
-                    for (auto const kind: builtin->marks)
-                    {
-                        auto const mark = lowering.openMark(expr, kind);
-                        lowering.code().constI32(mark ? static_cast<int32_t>(std::to_underlying(*mark))
-                                                      : ProvenMark);
-                    }
-                });
+                return lowerCall(
+                    lowering, expr, position, target, [&] { pushMarks(lowering, expr, *builtin); });
             });
     }
 

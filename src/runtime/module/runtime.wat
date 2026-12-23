@@ -227,61 +227,6 @@
       (then (return (struct.get $box_i64 0 (ref.cast (ref $box_i64) (local.get $box))))))
     (struct.get $box_u64 0 (ref.cast (ref $box_u64) (local.get $box))))
 
-  ;; How many bits the type of the integer in a box has.
-  (func $width_of (param $box eqref) (result i32)
-    (if (i32.or
-          (ref.test (ref $box_i8) (local.get $box)) (ref.test (ref $box_u8) (local.get $box)))
-      (then (return (i32.const 8))))
-    (if (i32.or
-          (ref.test (ref $box_i16) (local.get $box)) (ref.test (ref $box_u16) (local.get $box)))
-      (then (return (i32.const 16))))
-    (if (i32.or
-          (ref.test (ref $box_i32) (local.get $box)) (ref.test (ref $box_u32) (local.get $box)))
-      (then (return (i32.const 32))))
-    (i32.const 64))
-
-  ;; A box of the same type as $like, with as many of the lowest bits of $value as fit.
-  (func $box_like (param $like eqref) (param $value i64) (result eqref) (local $low i32)
-    (local.set $low (i32.wrap_i64 (local.get $value)))
-    (if (ref.test (ref $box_i8) (local.get $like))
-      (then (return (struct.new $box_i8 (i32.extend8_s (local.get $low))))))
-    (if (ref.test (ref $box_i16) (local.get $like))
-      (then (return (struct.new $box_i16 (i32.extend16_s (local.get $low))))))
-    (if (ref.test (ref $box_i32) (local.get $like))
-      (then (return (struct.new $box_i32 (local.get $low)))))
-    (if (ref.test (ref $box_u8) (local.get $like))
-      (then (return (struct.new $box_u8 (i32.and (local.get $low) (i32.const 0xff))))))
-    (if (ref.test (ref $box_u16) (local.get $like))
-      (then (return (struct.new $box_u16 (i32.and (local.get $low) (i32.const 0xffff))))))
-    (if (ref.test (ref $box_u32) (local.get $like))
-      (then (return (struct.new $box_u32 (local.get $low)))))
-    (if (ref.test (ref $box_i64) (local.get $like))
-      (then (return (struct.new $box_i64 (local.get $value)))))
-    (struct.new $box_u64 (local.get $value)))
-
-  ;; Fails unless $amount is at least 0 and below the width of the integer in $box.
-  (func $check_shift (param $box eqref) (param $amount i64) (param $module i32) (param $mark i32)
-    (if (i32.eq (local.get $mark) (i32.const -1)) (then (return)))
-    ;; Read as unsigned, a negative amount is too large as well.
-    (if (i64.ge_u (local.get $amount) (i64.extend_i32_u (call $width_of (local.get $box))))
-      (then (throw $failure (local.get $module) (local.get $mark)))))
-
-  ;; The built-ins shiftLeft and shiftRight, which keeps the sign.
-  (func (export "shift_left")
-    (param $box eqref) (param $amount i64) (param $module i32) (param $mark i32) (result eqref)
-    (call $check_shift (local.get $box) (local.get $amount) (local.get $module) (local.get $mark))
-    (call $box_like (local.get $box) (i64.shl (call $integer_in (local.get $box)) (local.get $amount))))
-  (func (export "shift_right")
-    (param $box eqref) (param $amount i64) (param $module i32) (param $mark i32) (result eqref)
-    (local $value i64)
-    (call $check_shift (local.get $box) (local.get $amount) (local.get $module) (local.get $mark))
-    (local.set $value (call $integer_in (local.get $box)))
-    (call $box_like (local.get $box)
-      ;; Smaller unsigned numbers are not negative as 64 bits.
-      (if (result i64) (ref.test (ref $box_u64) (local.get $box))
-        (then (i64.shr_u (local.get $value) (local.get $amount)))
-        (else (i64.shr_s (local.get $value) (local.get $amount))))))
-
   ;; ---- Text
 
   ;; The value ().
