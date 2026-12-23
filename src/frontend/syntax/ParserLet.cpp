@@ -189,6 +189,13 @@ void Parser::failExportedFunction(SourceRange range)
     fail(range, "functions cannot be exported to the environment", "remove 'export'");
 }
 
+/// @return Whether the current token stands where the name of a definition without parameters does.
+bool Parser::isDefinedHere()
+{
+    auto const next = _cursor.next().kind;
+    return next == Token::Equal || next == Token::Colon;
+}
+
 /// Reads the words between `let` and the name.
 void Parser::parseLetModifiers(Let& let)
 {
@@ -196,6 +203,8 @@ void Parser::parseLetModifiers(Let& let)
     // parameter of a function.
     while (auto const* const modifier = findRow(LetModifiers, peek().word, &LetModifier::word))
     {
+        if (isDefinedHere())
+            failWordAsName();
         auto const isRepeatedKind = choose(let.kind, modifier->kind);
         auto const isRepeatedRecursion = choose(let.recursion, modifier->recursion);
         if (choose(let.visibility, modifier->visibility) || isRepeatedKind || isRepeatedRecursion)
@@ -242,6 +251,8 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     // `let x=1` is the habit of other shells.
     if (_dialect == Dialect::Prompt && !_failed)
         _cursor.splitEqual();
+    if ((peek().word == Word::True || peek().word == Word::False) && isDefinedHere())
+        failWordAsName();
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
     auto const isName = peek().isName() && !isBoundary(peek())
@@ -297,7 +308,17 @@ std::vector<Parameter> Parser::parseParameters()
     auto parameters = std::vector<Parameter> {};
     while ((peek().isName() || std::ranges::contains(ParameterStarts, peek().kind)) && !isBoundary(peek())
            && !startsClauseBehindParameters())
+    {
+        if (!parameters.empty() && parameters.back().kind == ParameterKind::Variadic)
+        {
+            // Without the others, a call has all arguments, and no error of its own.
+            fail(parameters.back().range,
+                 "a parameter with '...' takes all arguments that are left, so it has to be the last one",
+                 "move it behind the others");
+            break;
+        }
         parameters.push_back(parseParameter());
+    }
     return parameters;
 }
 

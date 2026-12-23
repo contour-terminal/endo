@@ -39,6 +39,7 @@ For the sample `average.endo` of the [start page](index.md#a-first-program):
 ok: 1 file, no errors
 not verified: 2 places still need a proof
 not checked yet: 1 clause
+not checked yet in any file: effects (uses), whether loops and recursion end
 ```
 
 With an error, the first line begins with `failed`, and the errors stand above it:
@@ -52,9 +53,11 @@ error: the two sides have different types: i64 and f64
 failed: 1 file, 1 error
 not counted because of errors in 1 file: places to prove, kinds not supported yet
 not checked yet: 1 clause
+not checked yet in any file: effects (uses), whether loops and recursion end
 ```
 
-A line that would count nothing is left out. These lines can follow the first one:
+The last line is always there. Any other line that would count nothing is left out. These lines can follow the first
+one:
 
 | Line | Meaning |
 |---|---|
@@ -63,10 +66,12 @@ A line that would count nothing is left out. These lines can follow the first on
 | `not supported yet: …` | names something that the checker cannot translate yet, such as `tryPort`. The file has no errors because of it, but cannot be translated |
 | `manual resources: 1` | values bound with `let manual`, which nothing closes by itself |
 | `not counted because of errors in …` | what is not known, since a file has errors |
+| `not checked yet in any file: …` | what `endo check` does not look at in any program, whatever the program declares: whether a `uses` is missing or incomplete, and whether loops and recursive functions end |
 
 In the conditions of such clauses, only the names are checked: an unknown name is an error. Types and fields are
 not, so `requires n > "a"` for a number `n` is not reported. Nothing says whether a condition holds. A program with
-a clause other than `uses` is refused when it is to run.
+a clause other than `uses`, or with any [type with a condition](type-system.md#types-with-a-condition), cannot run
+before `endo check` can check such conditions.
 
 `at least` stands in front of a number if a part of it is not known. Places in imported modules are counted too.
 
@@ -108,13 +113,15 @@ Checked](index.md#what-is-checked).
     }
   ],
   "modules": [],
-  "modulesKnown": true
+  "modulesKnown": true,
+  "notCheckedInAnyFile": ["effects (uses)", "whether loops and recursion end"]
 }
 ```
 
 - `files` has the files that were asked for, `modules` those that were only imported. Both have the same fields.
 - `diagnostics` has the errors and warnings, each with `severity`, `message`, `hint`, `file` and its place.
 - `duties` are the places behind the line `not verified`.
+- `notCheckedInAnyFile` has what the last line of the text names. It is the same for every program.
 - A field that ends with `Known` is `false` if the list next to it may be incomplete, because the file has errors.
 
 Errors in the programs are part of the object. Wrong usage and files that cannot be read go to the error output, and

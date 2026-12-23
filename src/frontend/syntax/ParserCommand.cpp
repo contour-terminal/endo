@@ -161,9 +161,12 @@ CommandExpr Parser::readCommand()
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
     if (_layout.place == Place::Head)
+    {
         fail(start,
              "a command in the head of an 'if', 'while', 'for' or 'match' needs parentheses",
              "put the command in parentheses: (& …)");
+        return errorExpr();
+    }
 
     auto command = CommandExpr {};
     auto opener = std::string_view { "&" };

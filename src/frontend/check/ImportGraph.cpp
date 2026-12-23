@@ -185,6 +185,11 @@ namespace
                 report(line.range, loaded.error());
                 return;
             }
+            if (!loaded->interfaceFile.empty())
+                current().warning(
+                    line.range,
+                    std::format("'{}' is not read, and not compared with the module", loaded->interfaceFile),
+                    "delete it");
             if (auto const known = _entered.find(loaded->path); known != _entered.end())
             {
                 if (known->second.stage == Stage::Finished)

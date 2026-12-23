@@ -63,7 +63,7 @@ constexpr auto Correct = "let ratio (a: i64) (b: i64): i64\n"
                          "    file\n";
 
 /// A correct program without a tree, and with one clause.
-constexpr auto NotSupported = "let p = tryPort 1\ntype Port = i64 where self > 0\n";
+constexpr auto NotSupported = "let p = tryPort 1\ntype Port = i64 where self > 0\nprintln p\n";
 
 constexpr auto WithTypeError = "let x: i64 = \"a\"\nprintln x\n";
 constexpr auto TypeErrorPlace = std::string_view { ":1:14\n  | let x: i64 = \"a\"\n                 ^^^\n" };
@@ -76,6 +76,14 @@ constexpr auto TypesUnknown = std::string_view {
 constexpr auto AllUnknown =
     std::string_view { "not counted because of errors in 1 file: places to prove, kinds not "
                        "supported yet, clauses, manual resources\n" };
+
+/// @param lines All but the last line of a summary.
+/// @return The summary with the line that each one ends with.
+[[nodiscard]] std::string complete(std::string_view lines)
+{
+    return std::format("{}not checked yet in any file: effects (uses), whether loops and recursion end\n",
+                       lines);
+}
 
 /// Takes no text, like a full disk.
 class FullBuffer: public std::streambuf
@@ -113,10 +121,10 @@ TEST_CASE("CheckCommand: the summary of a correct file")
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.empty());
     CHECK(outcome.out
-          == "ok: 1 file, no errors\n"
-             "not verified: 4 places still need a proof\n"
-             "not checked yet: 1 clause\n"
-             "manual resources: 1\n");
+          == complete("ok: 1 file, no errors\n"
+                      "not verified: 4 places still need a proof\n"
+                      "not checked yet: 1 clause\n"
+                      "manual resources: 1\n"));
     CHECK(outcome.status == 0);
 }
 
@@ -125,8 +133,17 @@ TEST_CASE("CheckCommand: lines about nothing are left out")
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo", "println \"a\"\n");
     auto const outcome = run(files, { "/p/a.endo" });
-    CHECK(outcome.out == "ok: 1 file, no errors\n");
+    CHECK(outcome.out == complete("ok: 1 file, no errors\n"));
     CHECK(outcome.status == 0);
+}
+
+TEST_CASE("CheckCommand: effects that a file does not declare are no silent 'ok'")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "let f (x: i64): i64 =\n    println \"side effect\"\n    x\nprintln (f 1)\n");
+    CHECK(run(files, { "/p/a.endo" }).out == complete("ok: 1 file, no errors\n"));
+    CHECK(nlohmann::json::parse(run(files, { "/p/a.endo", "--json" }).out).at("notCheckedInAnyFile")
+          == nlohmann::json { "effects (uses)", "whether loops and recursion end" });
 }
 
 TEST_CASE("CheckCommand: a type error")
@@ -137,7 +154,7 @@ TEST_CASE("CheckCommand: a type error")
     auto const outcome = run(files, { "sub/a.endo" });
     CHECK(outcome.err.starts_with("error: "));
     CHECK(outcome.err.contains("\n  --> sub/a.endo" + std::string { TypeErrorPlace }));
-    CHECK(outcome.out == std::format("failed: 1 file, 1 error\n{}", TypesUnknown));
+    CHECK(outcome.out == complete(std::format("failed: 1 file, 1 error\n{}", TypesUnknown)));
     CHECK(outcome.status == 1);
 }
 
@@ -181,8 +198,34 @@ TEST_CASE("CheckCommand: a warning is no error")
                   "println (f 1)\n");
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.starts_with("warning: this pattern is never reached\n"));
-    CHECK(outcome.out == "ok: 1 file, no errors, 1 warning\n");
+    CHECK(outcome.out == complete("ok: 1 file, no errors, 1 warning\n"));
     CHECK(outcome.status == 0);
+}
+
+TEST_CASE("CheckCommand: a name that nothing uses")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "let x = 42\n");
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.err
+          == "warning: 'x' is never used\n"
+             "  --> /p/a.endo:1:5\n"
+             "  | let x = 42\n"
+             "        ^\n"
+             "  fix: remove it, or let its name begin with '_'\n");
+    CHECK(outcome.out == complete("ok: 1 file, no errors, 1 warning\n"));
+    CHECK(outcome.status == 0);
+
+    auto const json = run(files, { "/p/a.endo", "--json" });
+    CHECK(json.err.empty());
+    CHECK(json.status == 0);
+    auto const report = nlohmann::json::parse(json.out);
+    auto const& diagnostics = report.at("files").at(0).at("diagnostics");
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.at(0).at("severity") == "warning");
+    CHECK(diagnostics.at(0).at("message") == "'x' is never used");
+    CHECK(diagnostics.at(0).at("line") == 1);
+    CHECK(diagnostics.at(0).at("column") == 5);
 }
 
 TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
@@ -190,24 +233,26 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo",
                   "let f (a: i64) (b: i64): i64 = a / b\nprintln (f 6 2)\n"
-                  "let p = tryPort 1\ntype Port = i64 where self > 0\n");
+                  "let p = tryPort 1\ntype Port = i64 where self > 0\nprintln p\n");
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.empty());
-    CHECK(outcome.out
-          == "ok: 1 file, no errors\n"
-             "not verified: number unknown, 1 file has no tree yet\n"
-             "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
-             "not checked yet: 1 clause\n");
+    CHECK(
+        outcome.out
+        == complete("ok: 1 file, no errors\n"
+                    "not verified: number unknown, 1 file has no tree yet\n"
+                    "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
+                    "not checked yet: 1 clause\n"));
     CHECK(outcome.status == 0);
 
     // The places that need a proof are known only for a file that has a tree.
     files.addFile("/p/b.endo", Correct);
-    CHECK(run(files, { "/p" }).out
-          == "ok: 2 files, no errors\n"
-             "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
-             "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
-             "not checked yet: 2 clauses\n"
-             "manual resources: 1\n");
+    CHECK(
+        run(files, { "/p" }).out
+        == complete("ok: 2 files, no errors\n"
+                    "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
+                    "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
+                    "not checked yet: 2 clauses\n"
+                    "manual resources: 1\n"));
 }
 
 TEST_CASE("CheckCommand: a command is nothing that is left to check")
@@ -216,7 +261,7 @@ TEST_CASE("CheckCommand: a command is nothing that is left to check")
     files.addFile("/p/a.endo", "& git status\nprintln \"a\"\n");
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.empty());
-    CHECK(outcome.out == "ok: 1 file, no errors\n");
+    CHECK(outcome.out == complete("ok: 1 file, no errors\n"));
     CHECK(outcome.status == 0);
 }
 
@@ -248,7 +293,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
                            "// \xFF\nlet good (n: i64): i64\n    requires n > 0\n    =\n    n\n"));
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.status == 1);
-    CHECK(outcome.out == std::format("failed: 1 file, 1 error\n{}", AllUnknown));
+    CHECK(outcome.out == complete(std::format("failed: 1 file, 1 error\n{}", AllUnknown)));
 
     auto const parsed = nlohmann::json::parse(run(files, { "/p/a.endo", "--json" }).out);
     for (auto const* const key: { "dutiesKnown", "kindsNotSupportedKnown", "notCheckedKnown", "manualKnown" })
@@ -257,26 +302,28 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
     // What can be parsed in another file is counted.
     files.addFile("/p/b.endo", Correct);
     CHECK(run(files, { "/p" }).out
-          == "failed: 2 files, 1 error\n"
-             "not verified: at least 4 places still need a proof, errors in 1 file\n"
-             "not supported yet: unknown, errors in 1 file\n"
-             "not checked yet: at least 1 clause, errors in 1 file\n"
-             "manual resources: at least 1, errors in 1 file\n");
+          == complete("failed: 2 files, 1 error\n"
+                      "not verified: at least 4 places still need a proof, errors in 1 file\n"
+                      "not supported yet: unknown, errors in 1 file\n"
+                      "not checked yet: at least 1 clause, errors in 1 file\n"
+                      "manual resources: at least 1, errors in 1 file\n"));
 
     // Only what has the same reason shares a line.
     files.addFile("/p/b.endo", WithTypeError);
     CHECK(run(files, { "/p" }).out
-          == "failed: 2 files, 2 errors\n"
-             "not counted because of errors in 2 files: places to prove, kinds not supported yet\n"
-             "not counted because of errors in 1 file: clauses, manual resources\n");
+          == complete("failed: 2 files, 2 errors\n"
+                      "not counted because of errors in 2 files: places to prove, kinds not supported yet\n"
+                      "not counted because of errors in 1 file: clauses, manual resources\n"));
     files.addFile("/p/b.endo", NotSupported);
-    CHECK(run(files, { "/p" }).out
-          == "failed: 2 files, 1 error\n"
-             "not verified: number unknown, errors in 1 file, 1 file has no tree yet\n"
-             "not supported yet: 'try' in front of the name of a type; there may be more inside them, errors "
-             "in 1 file\n"
-             "not checked yet: at least 1 clause, errors in 1 file\n"
-             "manual resources: number unknown, errors in 1 file\n");
+    CHECK(
+        run(files, { "/p" }).out
+        == complete(
+            "failed: 2 files, 1 error\n"
+            "not verified: number unknown, errors in 1 file, 1 file has no tree yet\n"
+            "not supported yet: 'try' in front of the name of a type; there may be more inside them, errors "
+            "in 1 file\n"
+            "not checked yet: at least 1 clause, errors in 1 file\n"
+            "manual resources: number unknown, errors in 1 file\n"));
 }
 
 TEST_CASE("CheckCommand: output that cannot be written")
@@ -315,7 +362,7 @@ TEST_CASE("CheckCommand: an imported module that is not there or cannot be read"
     CHECK(run(files, { "/p/Util.endo" }).status == 2);
 
     // Nobody knows what is in the modules.
-    CHECK(outcome.out == std::format("failed: 1 file, 1 error\n{}", AllUnknown));
+    CHECK(outcome.out == complete(std::format("failed: 1 file, 1 error\n{}", AllUnknown)));
     CHECK(run(files, { "/p/a.endo", "/q" })
               .out.contains(
                   "\nnot counted because of errors in 2 files: places to prove, kinds not supported yet, "
@@ -325,7 +372,7 @@ TEST_CASE("CheckCommand: an imported module that is not there or cannot be read"
     // It is counted by the file that imports it, which need not be one that was asked for.
     files.addFile("/r/c.endo", "import Middle\nprintln \"c\"\n");
     files.addFile("/r/Middle.endo", "import Nowhere\nlet a: i64 = 1\n");
-    CHECK(run(files, { "/r/c.endo" }).out.ends_with(AllUnknown));
+    CHECK(run(files, { "/r/c.endo" }).out.ends_with(complete(AllUnknown)));
 }
 
 TEST_CASE("CheckCommand: files that cannot be read")
@@ -404,7 +451,7 @@ TEST_CASE("CheckCommand: a folder")
           == std::vector<std::string> { "./.local-env.endo", "./a/z.endo", "./a.endo", "./b.endo" });
 
     // A folder that is given is searched, whatever its name is.
-    CHECK(run(files, { ".git" }).out == "ok: 1 file, no errors\n");
+    CHECK(run(files, { ".git" }).out == complete("ok: 1 file, no errors\n"));
 }
 
 TEST_CASE("CheckCommand: links in a folder")
@@ -483,8 +530,8 @@ TEST_CASE("CheckCommand: a module that several files import counts once")
     files.addFile("/p/Util.endo", "let half (n: i64): i64 = \"a\"\n");
     auto const faulty = run(files, { "a.endo", "b.endo", "Util.endo", "Util.endo" });
     CHECK(faulty.out
-          == "failed: 3 files, 1 error\n"
-             "not counted because of errors in 1 file: places to prove, kinds not supported yet\n");
+          == complete("failed: 3 files, 1 error\n"
+                      "not counted because of errors in 1 file: places to prove, kinds not supported yet\n"));
     CHECK(countOf(faulty.err, "  --> ") == 1);
     CHECK(faulty.err.contains("  --> Util.endo:1:26\n"));
     CHECK(faulty.status == 1);

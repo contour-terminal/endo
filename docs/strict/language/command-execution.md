@@ -111,7 +111,8 @@ let options = ["-n"; "5"]
 
 `// text` behind a command is a comment, and needs the space. `& a //note` and `& ls //` are errors, because
 `//server/share` and a comment cannot be told apart. A path like this goes into quotes. `# text` is a comment too. A
-`//` inside of a word, as in `https://example.org`, is part of the word.
+line of a longer command with only `//` on it is a comment as well. A `//` inside of a word, as in
+`https://example.org`, is part of the word.
 
 ## File Name Patterns
 
@@ -175,8 +176,8 @@ println words
 | `2>&1` | sends the error output to where the output goes at this point |
 | `&> file`, `&>> file` | both into the file |
 
-They count from left to right: `> all.txt 2>&1` puts both into the file. The target is one text, such as `> (path)`
-or `> $"{name}.log"`, and no pattern.
+They count from left to right: `> all.txt 2>&1` puts both into the file. The target stands on the same line as the
+sign. It is one text, such as `> (path)` or `> $"{name}.log"`, and no pattern.
 
 `<<`, `<<<`, `<(…)` and `>(…)` are only available at the prompt.
 

@@ -2,7 +2,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <string>
 #include <string_view>
 
@@ -96,6 +98,23 @@ TEST_CASE("A range over several lines shows the first one", "[frontend][diagnost
 {
     auto const range = SourceRange { .line = 1, .column = 5, .endLine = 2, .endColumn = 3 };
     CHECK(excerpt("foo (a\n b)", range) == "  | foo (a\n        ^^\n");
+}
+
+TEST_CASE("Of a very long line, only what is around the place is shown", "[frontend][diagnostics]")
+{
+    auto const many = [](std::size_t count, std::string_view text = "a") {
+        return std::views::repeat(text, count) | std::views::join | std::ranges::to<std::string>();
+    };
+    CHECK(excerpt(many(200), onLine(1, 1, 2)) == "  | " + many(200) + "\n    ^\n");
+    CHECK(excerpt("x" + many(999), onLine(1, 1, 2)) == "  | x" + many(199) + "…\n    ^\n");
+    CHECK(excerpt(many(500) + "x" + many(500), onLine(1, 501, 502))
+          == "  | …" + many(80) + "x" + many(119) + "…\n    " + many(81, " ") + "^\n");
+    CHECK(excerpt(many(500, "ü") + "x" + many(500, "好"), onLine(1, 501, 503))
+          == "  | …" + many(80, "ü") + "x" + many(119, "好") + "…\n    " + many(81, " ") + "^^^\n");
+    // Behind the end of the line
+    CHECK(excerpt(many(500), onLine(1, 501, 502)) == "  | …" + many(200) + "\n    " + many(201, " ") + "^\n");
+    // A range that is longer than what is shown
+    CHECK(excerpt(many(999), onLine(1, 1, 999)) == "  | " + many(200) + "…\n    " + many(201, "^") + "\n");
 }
 
 TEST_CASE("A range outside the source is shown without failing", "[frontend][diagnostics]")

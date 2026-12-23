@@ -101,8 +101,24 @@ println (first, second, third, name, age)
 
 ## Values That Are Not Needed
 
-A value that nothing uses is an error, so that a forgotten step is noticed. `ignore (f x)` drops it on purpose. That
-is also the only way to drop a `result`; `let _ = …` is not enough for one.
+A value that nothing uses is an error, so that a forgotten step is noticed. `ignore (f x)` drops it on purpose. For a
+`result`, `let _ = …` is not enough.
+
+A `result` inside of another value must be looked at too. After `let pair = (1, f x)`, a `let (a, _) = pair` alone is
+an error, since nothing looks at the `result` in `pair`. The same holds for a `match` in which no arm looks at it, as in
+`match f x with | _ -> 1`, and for `(f x, 1).1`.
+
+`endo check` does not notice every `result` that is lost. These count as a look at it, although they are none:
+
+- to read another field of a value with a name, as in `job.id`, or of what a function gives
+- to pass it to a function that does not use it, as in `[f x] |> length`
+- a pattern for the case, list or `option` around it: `| Some _ -> …`
+- a pattern of a `for`, or of a parameter, that leaves it out
+
+A name that nothing uses is a warning: `'total' is never used`. This holds for names inside of functions, for
+`private` definitions, and for values at the top level of a script. Parameters, functions of a script, `let use` and
+`let export` are not reported, nor is a name that starts with `_`, such as `_total`. If the file has errors, these
+warnings are left out.
 
 ## Properties
 
@@ -136,7 +152,7 @@ println celsius
 
 `let export NAME = value` defines a name and sets the environment variable for all programs that start later. The
 value is a text, a truth value or a number. After `let export mut NAME = …`, each `NAME <- …` sets the variable
-again. It is not available in modules.
+again. In a module, `let export` is an error.
 
 <!-- endo-no-check -->
 ```endo

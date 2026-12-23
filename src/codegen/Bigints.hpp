@@ -31,6 +31,10 @@ void emitBigintArithmetic(Lowering& lowering, typedtree::Expr const& expr, typed
 /// @param lowering The function under construction.
 void emitBigintNegation(Lowering& lowering);
 
+/// Drops the sign of a value.
+/// @param lowering The function under construction.
+void emitBigintMagnitude(Lowering& lowering);
+
 /// Compares two values.
 /// @param lowering The function under construction.
 /// @param op How to compare them.

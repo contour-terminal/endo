@@ -51,7 +51,6 @@
     #include <lsp/StrictLspServer.hpp>
 
     #include <filesystem>
-    #include <iostream>
     #include <ranges>
     #include <utility>
     #include <vector>
