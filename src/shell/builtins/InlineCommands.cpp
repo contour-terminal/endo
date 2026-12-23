@@ -72,8 +72,11 @@ int Shell::runCommand(commands::CommandDescription const& command,
 #endif
     auto context = commandContext(outputFd, inputFd, mayAsk ? _stopCommand : _neverStopCommand);
     auto const exitCode = command.run(context, args);
-    // A command only asks whether Ctrl-C was pressed. Now that it has ended, the press is dealt with.
-    if (exitCode == commands::StoppedExitCode)
+    // A command only asks whether Ctrl-C was pressed. Now that it has ended, the press is dealt with. A press
+    // during a program was for that program, whatever it made of it.
+    if (command.spawnsChild)
+        core::platform::SignalHandler::processSignalFd();
+    if (command.spawnsChild || exitCode == commands::StoppedExitCode)
         core::platform::SignalHandler::clearPendingSigint();
     if (context.reader && !context.reader->hasEnded() && !_currentProcessGroupPids.empty())
         _pipelineInputLeft = true;

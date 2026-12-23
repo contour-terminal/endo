@@ -1085,6 +1085,20 @@ TEST_CASE("shell.builtin.head_ends_an_endless_program")
     CHECK(TestShell()("false | head -n 1").exitCode == 1);
 }
 
+TEST_CASE("shell.builtin.timeout_forgets_a_sigint_its_program_handled")
+{
+    using core::platform::SignalHandler;
+    if (!std::filesystem::exists("/bin/sh"))
+        SKIP("no sh(1) on this platform");
+    TestShell shell;
+    SignalHandler::simulateSigint();
+    // In the foreground, the program gets Ctrl-C from the terminal and not from `timeout`.
+    shell("timeout --foreground 5 sh -c 'exit 0'");
+    CHECK(shell.exitCode == 0);
+    CHECK_FALSE(SignalHandler::hasPendingSigint());
+    SignalHandler::clearPendingSigint();
+}
+
 TEST_CASE("shell.builtin.grep_sigint_returns_130")
 {
     // Simulate SIGINT before grep reads stdin.
