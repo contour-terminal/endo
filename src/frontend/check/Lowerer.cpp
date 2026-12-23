@@ -73,8 +73,9 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     lowerTop(_file.resolved.file.statements);
     if (!_reported.empty())
         return std::nullopt;
-    _tree.setMain(
-        { .statements = std::move(_main), .notChecked = clausesOf(_body.frames.front()), .cleanup = {} });
+    _tree.setMain({ .statements = std::move(_main),
+                    .notChecked = clausesOf(_body.frames.front()),
+                    .cleanup = std::move(_cleanup) });
     return std::move(_tree);
 }
 

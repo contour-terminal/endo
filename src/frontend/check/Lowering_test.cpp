@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -144,13 +145,25 @@ TEST_CASE("Lowering: the trees of the documentation")
         CHECK(treeOf(read(name, "endo"), file, typedtree::FileKind::Script, modules) == read(name, "tree"));
     }
 
-    // Its source has a pattern that leaves out a field without saying so, which the language does not allow.
-    // With a `_` in the same space, one name stands one column further left.
     auto const replaced = [](std::string text, std::string_view old, std::string_view with) {
         auto const place = text.find(old);
         REQUIRE(place != std::string::npos);
         return text.replace(place, old.size(), with);
     };
+
+    // Its source was written when 'File.readLine' gave an option.
+    auto files = embeddedLibraryFiles();
+    auto const natives = std::ranges::find(files, "Natives.endoi", &LibraryFile::name);
+    REQUIRE(natives != files.end());
+    natives->content =
+        replaced(natives->content, "FileHandle -> result<option<str>, str>", "FileHandle -> option<str>");
+    auto const catalogue = Catalogue::load(files);
+    REQUIRE(catalogue);
+    CHECK(treeOf(read("cleanup", "endo"), "cleanup.endo", typedtree::FileKind::Script, {}, *catalogue)
+          == read("cleanup", "tree"));
+
+    // This one has a pattern that leaves out a field without saying so, which the language does not allow.
+    // With a `_` in the same space, one name stands one column further left.
     CHECK(treeOf(replaced(read("shapes", "endo"), "{ x = px }", "{x = px;_}"),
                  "shapes.endo",
                  typedtree::FileKind::Script,

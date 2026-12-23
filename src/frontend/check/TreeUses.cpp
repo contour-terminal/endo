@@ -197,6 +197,16 @@ typedtree::UsedFunction const* TreeUses::import(ImportRef const& target)
     return _tree.findUsedFunction(target);
 }
 
+std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
+{
+    auto const* const named = std::get_if<typedtree::NamedType>(&_tree.types()[type]);
+    auto const* const known =
+        named == nullptr || named->module != BuiltinModule ? nullptr : _catalogue.findType(named->name);
+    if (known == nullptr || known->closedBy.empty())
+        return std::nullopt;
+    return typedtree::toTarget(function(known->closedBy).target);
+}
+
 bool TreeUses::declareImported(TypeName const& name)
 {
     auto declaration = _declarations.declarationOf(name);

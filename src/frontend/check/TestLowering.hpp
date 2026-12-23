@@ -36,15 +36,17 @@ struct Lowered
 /// @param name The name of its file.
 /// @param kind What kind of file it is.
 /// @param imported The modules that it imports.
+/// @param catalogue The built-in functions.
 [[nodiscard]] inline Lowered lowered(std::string_view source,
                                      std::string name = "t.endo",
                                      typedtree::FileKind kind = typedtree::FileKind::Script,
-                                     ModuleExports const& imported = {})
+                                     ModuleExports const& imported = {},
+                                     Catalogue const& catalogue = Catalogue::builtIn())
 {
     auto diagnostics = Diagnostics { name };
     auto parsed = syntax::parse(std::string { source }, std::move(name), diagnostics);
-    auto names = resolve(std::move(parsed), kind, Catalogue::builtIn(), imported, diagnostics);
-    auto const file = infer(std::move(names), Catalogue::builtIn(), imported, diagnostics);
+    auto names = resolve(std::move(parsed), kind, catalogue, imported, diagnostics);
+    auto const file = infer(std::move(names), catalogue, imported, diagnostics);
     auto result = Lowered {};
     auto const isKnown = [&](syntax::StmtPtr const& statement) {
         auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
@@ -53,7 +55,7 @@ struct Lowered
     result.isChecked =
         !diagnostics.hasErrors() && std::ranges::all_of(file.resolved.file.statements, isKnown);
     if (result.isChecked)
-        result.tree = lower(file, Catalogue::builtIn(), imported, diagnostics);
+        result.tree = lower(file, catalogue, imported, diagnostics);
     auto const all = diagnostics.all();
     result.diagnostics.assign(all.begin(), all.end());
     return result;
@@ -82,9 +84,10 @@ struct Lowered
 [[nodiscard]] inline std::string treeOf(std::string_view source,
                                         std::string name = "t.endo",
                                         typedtree::FileKind kind = typedtree::FileKind::Script,
-                                        ModuleExports const& imported = {})
+                                        ModuleExports const& imported = {},
+                                        Catalogue const& catalogue = Catalogue::builtIn())
 {
-    auto const result = lowered(source, std::move(name), kind, imported);
+    auto const result = lowered(source, std::move(name), kind, imported, catalogue);
     if (!result.tree)
         return messages(result.diagnostics);
     auto const mistakes = mistakesOf(*result.tree);

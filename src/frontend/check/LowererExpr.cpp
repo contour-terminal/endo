@@ -31,16 +31,6 @@ namespace
         { .name = "trd", .index = 2 },
     });
 
-    /// @return The number of a part of a tuple, as in `.0` or `.fst`.
-    [[nodiscard]] std::size_t tupleIndex(std::string_view name)
-    {
-        if (auto const* const known = syntax::findRow(TupleParts, name, &TuplePart::name))
-            return known->index;
-        auto index = std::size_t { 0 };
-        std::from_chars(name.data(), name.data() + name.size(), index);
-        return index;
-    }
-
     /// @return A range from the start of one to the end of another.
     [[nodiscard]] SourceRange join(SourceRange first, SourceRange last)
     {
@@ -231,10 +221,10 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Index const& node, Posit
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Field const& node, Position position)
 {
+    if (node.access == syntax::FieldAccess::Optional)
+        return optionalField(expr, node, position);
     if (targetOf(expr.id) != nullptr || _file.members.contains(expr.id))
         return finish(functionOf(expr), typeOf(expr), expr.range, position);
-    if (node.access == syntax::FieldAccess::Optional)
-        return lost(expr.range, not_lowered::OptionalFields);
     return member(lower(*node.base), node.name, typeOf(expr), expr.range);
 }
 
@@ -248,6 +238,15 @@ ExprId Lowerer::member(ExprId value, std::string const& name, TypeId type, Sourc
     if (isWrapped(base) && isCaseTest(name))
         return caseTest(value, name, range);
     return add(typedtree::FieldExpr { name }, type, range, { value });
+}
+
+std::size_t Lowerer::tupleIndex(std::string_view name)
+{
+    if (auto const* const known = syntax::findRow(TupleParts, name, &TuplePart::name))
+        return known->index;
+    auto index = std::size_t { 0 };
+    std::from_chars(name.data(), name.data() + name.size(), index);
+    return index;
 }
 
 ExprId Lowerer::tuplePart(ExprId value, std::string_view name, SourceRange range)
@@ -320,7 +319,8 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, P
     {
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        result.push_back({ .pattern = parts, .guard = guard, .body = lower(*arm.body, position) });
+        auto const body = closing(*arm.body, cleanupOf(*arm.pattern), position);
+        result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;
 }

@@ -116,6 +116,13 @@ class Lowerer
         std::unordered_map<TypeId, TypeId> types; ///< The types that were asked for so far.
     };
 
+    /// Where `?` leads to.
+    struct Exit
+    {
+        std::optional<typedtree::TryId> target; ///< The `try`; nothing for the function.
+        TypeId type {};                         ///< The option or result that leaves with it.
+    };
+
     /// What is known inside one function at the top level, or in `main`.
     struct Body
     {
@@ -123,6 +130,8 @@ class Lowerer
         std::unordered_map<LocalId, LocalId> names;        ///< For locals of the source, that of the tree.
         std::unordered_map<LocalId, GenericName> generics; ///< The locals of the source that are generic.
         std::vector<Frame> frames; ///< The function and the lambdas around this place.
+        std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
+        uint32_t tryCount = 0;     ///< The number of `try`s so far.
         Replacement replacement;   ///< That of the current copy.
     };
 
@@ -200,6 +209,7 @@ class Lowerer
     void top(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void topFunction(syntax::Let const& let, syntax::Binding const& binding, TopLevelRef target);
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
+    void closeAtEnd(syntax::Pattern const& target);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
     void exportVariable(syntax::Pattern const& name, SourceRange range);
     [[nodiscard]] std::vector<typedtree::Generic> genericsOf(syntax::NodeId name) const;
@@ -212,13 +222,21 @@ class Lowerer
                                syntax::Expr const* last,
                                SourceRange range,
                                TypeId type,
-                               Position position);
+                               Position position,
+                               std::vector<typedtree::LocalCleanup> cleanup = {});
+    /// Lowers an expression and closes what is bound around it.
+    [[nodiscard]] ExprId closing(syntax::Expr const& expr,
+                                 std::vector<typedtree::LocalCleanup> cleanup,
+                                 Position position);
+    /// @return How to close those names of a pattern that must be closed.
+    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern);
 
     /// A block that is being lowered.
     struct OpenBlock
     {
-        std::vector<std::vector<ExprId>> statements; ///< Those of the tree for each one of the source.
-        std::deque<GenericGroup> groups;             ///< Its generic definitions.
+        std::vector<std::vector<ExprId>> statements;  ///< Those of the tree for each one of the source.
+        std::deque<GenericGroup> groups;              ///< Its generic definitions.
+        std::vector<typedtree::LocalCleanup> cleanup; ///< What is closed at its end.
 
         /// Adds to what the current statement of the source becomes.
         void add(ExprId statement) { statements.back().push_back(statement); }
@@ -233,14 +251,16 @@ class Lowerer
 
     void local(syntax::Stmt const& statement, syntax::ExprStmt const& node, OpenBlock& block);
     void local(syntax::Stmt const& statement, syntax::Let const& let, OpenBlock& block);
-    void letValue(syntax::Let const& let,
-                  syntax::Binding const& binding,
-                  SourceRange range,
-                  OpenBlock& block);
-    void letParts(syntax::Let const& let,
-                  syntax::Binding const& binding,
-                  SourceRange range,
-                  OpenBlock& block);
+    /// @return The local that has the value.
+    LocalId letValue(syntax::Let const& let,
+                     syntax::Binding const& binding,
+                     SourceRange range,
+                     OpenBlock& block);
+    /// @return The local that has the whole value.
+    LocalId letParts(syntax::Let const& let,
+                     syntax::Binding const& binding,
+                     SourceRange range,
+                     OpenBlock& block);
     /// @return Whether the definitions are generic; their copies are made at the end of the block.
     [[nodiscard]] bool deferGeneric(std::span<syntax::Binding const> bindings,
                                     SourceRange range,
@@ -422,6 +442,8 @@ class Lowerer
     /// @param value The value in front of it.
     /// @param type The type of what is read.
     [[nodiscard]] ExprId member(ExprId value, std::string const& name, TypeId type, SourceRange range);
+    /// @return The number of a part of a tuple, as in `.0` or `.fst`.
+    [[nodiscard]] static std::size_t tupleIndex(std::string_view name);
     [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
     [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
 
@@ -455,6 +477,31 @@ class Lowerer
                                         WrappedCase which,
                                         std::optional<LocalId> local,
                                         SourceRange range);
+
+    /// Calls something while a `?` in it leads to a new place.
+    template <typename Work>
+    auto within(Exit exit, Work const& work)
+    {
+        _body.exits.push_back(exit);
+        auto result = work();
+        _body.exits.pop_back();
+        return result;
+    }
+
+    /// Takes the value out of an option or result. `None` or `Error` leaves for the innermost exit.
+    [[nodiscard]] ExprId valueOrExit(ExprId wrapped, SourceRange range);
+    ExprId visit(syntax::Expr const& expr, syntax::TryWith const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::TryFinally const& node, Position position);
+    [[nodiscard]] ExprId optionalField(syntax::Expr const& expr,
+                                       syntax::Field const& node,
+                                       Position position);
+    /// @param base The type of the value in front of the `?.`, without the option.
+    /// @return Whether what stands behind a `?.` is an option itself.
+    [[nodiscard]] bool isOptionMember(syntax::Expr const& expr, syntax::Field const& node, TypeId base);
+    /// @return The type of a function as it is declared, with its variables.
+    [[nodiscard]] TypeId declaredTypeOf(Target const& function);
+    /// @return A declared type with type arguments for its variables.
+    [[nodiscard]] TypeId instantiated(TypeId type, std::span<TypeId const> arguments);
     /// @return `.isSome` and the like.
     [[nodiscard]] ExprId caseTest(ExprId value, std::string_view name, SourceRange range);
     [[nodiscard]] static bool isCaseTest(std::string_view name);
@@ -518,6 +565,8 @@ class Lowerer
     [[nodiscard]] Application applicationOf(syntax::Expr const& expr);
     /// @return An expression as a function without arguments.
     [[nodiscard]] Application functionOf(syntax::Expr const& expr);
+    /// @return A function that is written like a field, with the value in front of the `.`
+    [[nodiscard]] Application functionOf(syntax::Expr const& expr, MemberUse const& member, ExprId value);
     /// @param expr The name, which also has the type arguments.
     [[nodiscard]] Application functionOf(syntax::Expr const& expr, Target const& target);
     /// @return The value of an expression as a function without arguments.
@@ -578,12 +627,13 @@ class Lowerer
     /// of a case, or empty if the condition holds for all values.
     std::set<std::pair<std::string, std::string>> _conditions;
     TypeId _unit;
-    std::vector<TopLevelInfo> _topLevel;  ///< By the number of the binding.
-    Body _body;                           ///< What the current function has.
-    std::vector<LocalId> _placeholders;   ///< What `_` stands for, the innermost last.
-    std::vector<ExprId> _main;            ///< The statements of `main` so far.
-    std::set<std::string_view> _reported; ///< What was reported as not supported.
-    std::size_t _exprCount = 0;           ///< The number of expressions in the tree.
+    std::vector<TopLevelInfo> _topLevel;             ///< By the number of the binding.
+    Body _body;                                      ///< What the current function has.
+    std::vector<LocalId> _placeholders;              ///< What `_` stands for, the innermost last.
+    std::vector<ExprId> _main;                       ///< The statements of `main` so far.
+    std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
+    std::set<std::string_view> _reported;            ///< What was reported as not supported.
+    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

@@ -132,11 +132,6 @@ void Lowerer::top(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& m
 
 void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
 {
-    if (let.kind == syntax::LetKind::Use)
-    {
-        notSupported(statement.range, not_lowered::Use);
-        return;
-    }
     for (auto const& binding: let.bindings)
     {
         auto const* const target = targetOf(binding.target->id);
@@ -147,7 +142,21 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
             topFunction(let, binding, *topLevel);
         else
             topValue(let, binding, let.bindings.size() == 1 ? statement.range : binding.range);
+        if (let.kind == syntax::LetKind::Use)
+            closeAtEnd(*binding.target);
     }
+}
+
+void Lowerer::closeAtEnd(syntax::Pattern const& target)
+{
+    auto const close = _uses.closingFunctionOf(typeOf(target.id));
+    if (!close || !std::holds_alternative<syntax::NamePattern>(target.node))
+        notSupported(target.range, not_lowered::UnnamedUse);
+    else if (_file.resolved.kind == typedtree::FileKind::Module)
+        notSupported(target.range, not_lowered::ModuleUse);
+    else
+        _cleanup.push_back(
+            { .binding = std::get<TopLevelRef>(*targetOf(target.id)).binding, .close = *close });
 }
 
 std::vector<typedtree::Generic> Lowerer::genericsOf(syntax::NodeId name) const
@@ -170,7 +179,9 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     auto parameters = bindParameters(whole == nullptr ? binding.parameters : whole->parameters);
     if (whole != nullptr)
         leaveOutCondition(whole->type);
-    auto const body = functionBody(parameters, bodyExpr);
+    auto const result = resultOf(typeOf(binding.target->id), parameters.params.size());
+    auto const body =
+        within({ .target = {}, .type = result }, [&] { return functionBody(parameters, bodyExpr); });
 
     auto function = typedtree::Function { .params = std::move(parameters.params),
                                           .body = body,

@@ -80,7 +80,8 @@ ExprId Lowerer::lambda(std::span<syntax::Parameter const> parameters,
             leaveOut(*clauses);
         leaveOutCondition(result);
         auto bound = bindParameters(parameters);
-        auto const lowered = functionBody(bound, body);
+        auto const exit = Exit { .target = {}, .type = resultOf(type, bound.params.size()) };
+        auto const lowered = within(exit, [&] { return functionBody(bound, body); });
         return std::pair { std::move(bound.params), lowered };
     });
 }

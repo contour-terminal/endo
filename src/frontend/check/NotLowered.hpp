@@ -23,8 +23,6 @@ struct NotLoweredNode
 inline constexpr auto NotLoweredNodes = std::tuple {
     // Expressions
     NotLoweredNode<syntax::Comprehension> { "comprehensions" },
-    NotLoweredNode<syntax::TryWith> { "'try' with 'with'" },
-    NotLoweredNode<syntax::TryFinally> { "'finally'" },
     NotLoweredNode<syntax::Lazy> { "'lazy'" },
     NotLoweredNode<syntax::Seq> { "'seq'" },
     NotLoweredNode<syntax::CommandExpr> { "commands" },
@@ -36,11 +34,10 @@ inline constexpr auto NotLoweredNodes = std::tuple {
 /// What else is not handled yet: one use of something that is handled otherwise.
 namespace not_lowered
 {
-    inline constexpr auto OptionalFields = std::string_view { "'?.'" };
-    inline constexpr auto Propagation = std::string_view { "'?'" };
-    inline constexpr auto Default = std::string_view { "'?|'" };
     inline constexpr auto TryToMake = std::string_view { "'try' in front of the name of a type" };
-    inline constexpr auto Use = std::string_view { "'let use'" };
+    /// The tree names what the file itself closes by its number at the top level.
+    inline constexpr auto UnnamedUse = std::string_view { "'let use' without a name at the top level" };
+    inline constexpr auto ModuleUse = std::string_view { "'let use' at the top level of a module" };
     inline constexpr auto RecursiveValues = std::string_view { "'let rec' of a value that is no 'fun'" };
     inline constexpr auto BuiltinTypes = std::string_view { "this built-in type" };
     /// These are limits that stay.

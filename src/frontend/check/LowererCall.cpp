@@ -96,16 +96,22 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr)
     if (auto const* const target = targetOf(inner.id))
         return functionOf(inner, *target);
     auto const member = _file.members.find(inner.id);
-    if (member == _file.members.end())
+    auto const* const field = std::get_if<syntax::Field>(&inner.node);
+    if (member == _file.members.end() || field == nullptr || field->access == syntax::FieldAccess::Optional)
         // A name without a target has an error, so it stands for nothing.
         return applicationOfValue(std::holds_alternative<syntax::Name>(inner.node) ? unitAt(inner.range)
                                                                                    : lower(inner));
 
     // The value in front of the `.` is one of the arguments.
-    auto const value = lower(*std::get<syntax::Field>(inner.node).base);
-    auto result = functionOf(inner, member->second.function);
-    result.receiver = member->second.receiver;
-    result.given.push_back({ .value = value, .slot = member->second.receiver });
+    auto const value = lower(*field->base);
+    return functionOf(inner, member->second, value);
+}
+
+Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, MemberUse const& member, ExprId value)
+{
+    auto result = functionOf(expr, member.function);
+    result.receiver = member.receiver;
+    result.given.push_back({ .value = value, .slot = member.receiver });
     return result;
 }
 

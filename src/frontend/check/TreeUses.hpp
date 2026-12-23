@@ -47,6 +47,11 @@ class TreeUses
     /// @return Its entry; null if its type is too large.
     typedtree::UsedFunction const* import(ImportRef const& target);
 
+    /// Lists the function that closes values of a type.
+    /// @param type A type of the tree.
+    /// @return The function; nothing if such a value need not be closed.
+    [[nodiscard]] std::optional<typedtree::Target> closingFunctionOf(typedtree::TypeId type);
+
     /// Lists the types from elsewhere that a type is made of, also those in their fields.
     /// @param type A type of the tree.
     /// @return Whether all of them have a form in the tree.
