@@ -185,7 +185,8 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> WindowsP
 
     auto const lock = std::scoped_lock { _mutex };
     _processHandles.insert_or_assign(pid, ProcessHandle { pi.hProcess, HandleCloser {} });
-    if (config.processGroup.has_value())
+    // 0 stands for a new group. Nobody could name that here, so it would only collect members.
+    if (config.processGroup.value_or(0) != 0)
         _groupMembers[*config.processGroup].push_back(pid);
 
     return pid;
