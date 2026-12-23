@@ -148,7 +148,9 @@ class NotingShell final: public commands::PromptCommands
 {
   public:
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
-        commands::PromptRequest request, std::span<std::string const> /*arguments*/) override
+        commands::PromptRequest request,
+        std::span<std::string const> /*arguments*/,
+        commands::OutputPlace /*place*/) override
     {
         ++requests;
         return std::format("request {}\n", std::to_underlying(request));
@@ -534,7 +536,8 @@ class TestProperties final: public runtime::ShellProperties
   public:
     explicit TestProperties(TestHost& host) noexcept: _host { host } {}
 
-    [[nodiscard]] bool set(std::string_view name, runtime::PropertyValue const& value) noexcept override
+    [[nodiscard]] runtime::PropertyChange set(std::string_view name,
+                                              runtime::PropertyValue const& value) noexcept override
     {
         auto const text =
             std::visit(core::Overloaded {
@@ -546,7 +549,7 @@ class TestProperties final: public runtime::ShellProperties
                        value);
         _host.output += std::format("{} is {}\n", name, text);
         _values.insert_or_assign(std::string { name }, value);
-        return true;
+        return runtime::PropertyChange::Made;
     }
 
     [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override

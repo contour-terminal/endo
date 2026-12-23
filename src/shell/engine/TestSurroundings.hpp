@@ -113,7 +113,9 @@ class TestShell final: public commands::PromptCommands
     explicit TestShell(SourceRequests& requests) noexcept: _requests { &requests } {}
 
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
-        commands::PromptRequest request, std::span<std::string const> arguments) override
+        commands::PromptRequest request,
+        std::span<std::string const> arguments,
+        commands::OutputPlace /*place*/) override
     {
         if (request == commands::PromptRequest::Source)
             return _requests->add(arguments.front());
@@ -238,7 +240,7 @@ struct SessionText
 
 /// Makes a tree of a prompt command, whose types have these numbers: 0 `unit`, 1 `i64`, 2 `str`, 3 `bool`,
 /// 6 the built-in `Error`, 7 `result<unit, Error>`, 8 `str -> unit`, 9 `str -> str -> unit`, 18
-/// the type `Door` of the command itself, if it declares one.
+/// the type `Door` of the command itself, if it declares one, 26 `str -> 'a -> unit`.
 inline typedtree::Tree sessionTree(SessionText const& text)
 {
     return treeOf(std::format(R"((tree 4 "{}" session "session:{}"
@@ -246,7 +248,8 @@ inline typedtree::Tree sessionTree(SessionText const& text)
     (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (named "builtin" "Completion")) (11 (list 10))
     (12 (fun 2 11)) (13 (list 2)) (14 (fun 13 12)) (15 (fun 14 0)) (16 (fun 2 15)) (17 (fun 2 10))
     (18 (named "session:{}" "Door")) (19 (fun 18 0))
-    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)) (23 (fun 2 2)) (24 (fun 2 23)) (25 (fun 1 23)))
+    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)) (23 (fun 2 2)) (24 (fun 2 23)) (25 (fun 1 23))
+    (26 (fun 2 5)))
   (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2)) {}
     (builtin "println" (type 5) (arity 1) (generics ())) {} {})
   {}

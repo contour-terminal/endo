@@ -67,12 +67,12 @@ namespace
     [[nodiscard]] std::vector<Diagnostic> notSupportedIn(frontend::CheckResult const& file)
     {
         auto reasons = std::vector<Diagnostic> {};
-        for (auto const& [range, what]: file.notChecked)
-            if (what.starts_with(frontend::NotLoweredPrefix))
+        for (auto const& place: file.notChecked)
+            if (place.what.starts_with(frontend::NotLoweredPrefix))
                 reasons.push_back({ .severity = Severity::Error,
-                                    .message = what,
+                                    .message = place.what,
                                     .file = file.file,
-                                    .range = range,
+                                    .range = place.range,
                                     .hint = {} });
         return reasons;
     }

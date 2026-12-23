@@ -1047,7 +1047,9 @@ struct Assume
 /// Stands where a statement could not be read. The error has been reported.
 struct ErrorStmt
 {
-    std::vector<std::string> names; ///< What it seems to define. It is no error to use these names.
+    /// What it seems to define. It is no error to use these names. In a block, it stands behind the statement
+    /// with the error, also if there are none.
+    std::vector<std::string> names;
 };
 
 /// A statement.
@@ -1079,6 +1081,30 @@ struct Stmt
 // }}}
 // {{{ Files
 
+/// How a comment is written.
+enum class CommentForm : uint8_t
+{
+    Line,  ///< `# text` or `// text`, up to the end of the line.
+    Block, ///< `(* text *)`, also over several lines, and with others in it.
+};
+
+/// What stands on the lines of a comment besides it. Other comments do not count.
+enum class CommentPlace : uint8_t
+{
+    OwnLine,    ///< Nothing.
+    BehindCode, ///< Something in front of it, and maybe behind it too.
+    BeforeCode, ///< Something behind it only.
+};
+
+/// A comment. No node of the tree has it.
+struct Comment
+{
+    SourceRange range;     ///< Where it stands, with its `#`, `//` or `(*` and `*)`.
+    CommentForm form {};   ///< How it is written.
+    CommentPlace place {}; ///< Whether it has its lines for itself.
+    std::string text;      ///< As written, with `#` and so on; line breaks are `\n`.
+};
+
 /// A member that makes the struct around it movable, but not copyable. A `std::vector<std::unique_ptr<…>>`
 /// claims to be copyable although its elements are not. A `std::vector` of such structs believes that and
 /// copies them when it grows, if moving them can throw, as with the maps of Microsoft's standard library.
@@ -1099,7 +1125,10 @@ struct File
     std::vector<StmtPtr> statements; ///< The statements at the top level.
     std::optional<EffectList> uses;  ///< The effects of the statements; none if not written.
     uint32_t nodeCount;              ///< The number of nodes; every NodeId is below it.
-    MoveOnly moveOnly {};            ///< Without it, File would seem to be copyable.
+    /// All comments, in the order of their places. In what the parser skips after an error, they are found as
+    /// if there were only expressions, so a `#` in a word of a command can be taken for one.
+    std::vector<Comment> comments;
+    MoveOnly moveOnly {}; ///< Without it, File would seem to be copyable.
 };
 
 static_assert(!std::is_copy_constructible_v<File> && std::is_nothrow_move_constructible_v<File>);

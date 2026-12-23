@@ -90,6 +90,9 @@ struct Catalogue
             if (line.starts_with("val "))
             {
                 line.remove_prefix(4);
+                // Programs cannot name those, but the code generator knows them like all others.
+                if (constexpr auto Private = std::string_view { "private " }; line.starts_with(Private))
+                    line.remove_prefix(Private.size());
                 auto name = takeUntil(line, " : ");
                 auto beforeMarks = takeUntil(line, " marks ");
                 auto type = std::string_view { beforeMarks };
@@ -582,6 +585,8 @@ TEST_CASE("Library.values_cross")
               .expected = R"(Ok [{ name = "file"; size = 1.5 KB; mode = rw-r--r--; )"
                           R"(mtime = 2023-11-14 22:13:20; isDir = false; isSymlink = false; target = ""; )"
                           R"(path = "/w/file" }])" },
+            { .build = [](Program& p) { return p.of("Shell.bind", { p.text("ctrl+y"), p.text("yank") }); },
+              .expected = R"(Error { code = 126; message = "Shell.bind: there is no shell here" })" },
             { .build = [](Program& p) { return p.of("ps", {}); },
               .expected =
                   R"([{ pid = 7; ppid = 1; user = "me"; cpu = 1.5; mem = 2 KB; command = "endo" }])" },

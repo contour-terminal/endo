@@ -9,15 +9,9 @@
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/EndoVersion.hpp.in
                ${CMAKE_CURRENT_BINARY_DIR}/EndoVersion.hpp @ONLY)
 
-add_library(endo-shell STATIC
-    # Core
-    Shell.hpp
-    Shell.cpp
+# What today's shell and the one on Isoline share. Nothing here knows CoreVM.
+add_library(endo-shell-common STATIC
     Error.hpp
-    Job.hpp
-    Job.cpp
-    LastExitCode.hpp
-    ProcessGroup.hpp
     TTY.hpp
     TTY.cpp
     ShellIntegrationSequences.hpp
@@ -26,20 +20,53 @@ add_library(endo-shell STATIC
     ContextSignalling.cpp
     ShellIntegration.hpp
     ShellIntegration.cpp
+    history/History.hpp
+    history/History.cpp
+    history/PersistentHistory.hpp
+    history/PersistentHistory.cpp
+    history/RequiredPaths.hpp
+    history/RequiredPaths.cpp
+    output/FileTypeStyle.hpp
+    output/FileTypeStyle.cpp
+    output/TableFormatter.hpp
+    output/TableFormatter.cpp
+    ui/PromptColorResolver.hpp
+    ui/PromptColorResolver.cpp
+    ui/PromptCommandHelp.hpp
+    ui/PromptConfig.hpp
+    ui/PromptPresets.hpp
+    ui/PromptPresets.cpp
+)
+target_include_directories(endo-shell-common PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform core::tui yaml-cpp::yaml-cpp)
+if(WIN32)
+    target_sources(endo-shell-common PRIVATE platform/WindowsTestPTY.cpp platform/WindowsTTY.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(endo-shell-common PUBLIC util) # forkpty()
+endif()
+enable_sanitizers(endo-shell-common)
+enable_clang_tidy(endo-shell-common)
+
+add_library(endo-shell STATIC
+    # Core
+    Shell.hpp
+    Shell.cpp
+    Job.hpp
+    Job.cpp
+    LastExitCode.hpp
+    ProcessGroup.hpp
 
     # UI (Prompt, Syntax Highlighting, Grapheme Handling)
     ui/Prompt.hpp
     ui/Prompt.cpp
+    ui/LineLanguage.hpp
+    ui/CoreVmLineLanguage.hpp
+    ui/CoreVmLineLanguage.cpp
     ui/PromptComponent.hpp
     ui/PromptComponent.cpp
-    ui/PromptColorResolver.hpp
-    ui/PromptColorResolver.cpp
-    ui/PromptConfig.hpp
     ui/PromptLayoutEngine.hpp
     ui/PromptLayoutEngine.cpp
     ui/PromptModule.hpp
-    ui/PromptPresets.hpp
-    ui/PromptPresets.cpp
     ui/Gradient.hpp
     ui/Gradient.cpp
     ui/RichConsoleReport.hpp
@@ -122,12 +149,6 @@ add_library(endo-shell STATIC
     completion/GitSpec.cpp
 
     # History
-    history/History.hpp
-    history/History.cpp
-    history/PersistentHistory.hpp
-    history/PersistentHistory.cpp
-    history/RequiredPaths.hpp
-    history/RequiredPaths.cpp
 
     # Structured Output
     output/OutputDefinition.hpp
@@ -135,16 +156,12 @@ add_library(endo-shell STATIC
     output/OutputDefinitionRegistry.cpp
     output/OutputParser.hpp
     output/OutputParser.cpp
-    output/FileTypeStyle.hpp
-    output/FileTypeStyle.cpp
     output/CoreVMTable.hpp
     output/CoreVMTable.cpp
     output/MarkdownOutput.hpp
     output/MarkdownOutput.cpp
     output/MistakeFormatter.hpp
     output/MistakeFormatter.cpp
-    output/TableFormatter.hpp
-    output/TableFormatter.cpp
     output/TableOutput.hpp
     output/TableOutput.cpp
 
@@ -220,14 +237,6 @@ if(NOT ENDO_BUILTIN_CRARHDUMP)
     )
 endif()
 
-# Platform-specific implementations
-if(WIN32)
-    target_sources(endo-shell PRIVATE
-        platform/WindowsTTY.cpp
-        platform/WindowsTestPTY.cpp
-    )
-endif()
-
 find_package(Threads REQUIRED)
 
 # Platform-specific libraries
@@ -235,13 +244,10 @@ if(WIN32)
     target_link_libraries(endo-shell PUBLIC endo core::tui psapi)
 else()
     target_link_libraries(endo-shell PUBLIC endo core::tui Threads::Threads)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_link_libraries(endo-shell PUBLIC util) # forkpty() on Linux
-    endif()
 endif()
 
 target_link_libraries(endo-shell PRIVATE endo-frontend)
-target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
+target_link_libraries(endo-shell PUBLIC endo-shell-common endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
     target_link_libraries(endo-shell PUBLIC CoreVM-wasm)
@@ -258,6 +264,9 @@ if(ENDO_ISOLINE_SHELL)
         engine/EngineCommand.hpp engine/EngineCommand.cpp
         engine/CommandsWithoutShell.hpp
         engine/ProcessHost.hpp engine/ProcessHost.cpp
+        engine/PromptLineReader.hpp engine/PromptLineReader.cpp
+        engine/ShellCommandWords.hpp engine/ShellCommandWords.cpp
+        engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
         engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
         engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
         interactive/InputLine.hpp interactive/ShellSession.hpp
@@ -272,7 +281,7 @@ if(ENDO_ISOLINE_SHELL)
     else()
         target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
     endif()
-    target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
+    target_link_libraries(endo-shell PUBLIC endo-ide PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -315,6 +324,9 @@ add_executable(endo-bin
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp endo-dap)
+if(ENDO_ISOLINE_SHELL)
+    target_link_libraries(endo-bin PUBLIC endo-lsp-strict)
+endif()
 enable_static_linking(endo-bin)
 
 if(ENDO_TESTING)
@@ -357,6 +369,14 @@ if(ENDO_TESTING)
         ui/SyntaxHighlighter_test.cpp
     )
 
+    if(ENDO_ISOLINE_SHELL)
+        target_sources(test-endo-shell PRIVATE
+            engine/ShellCommandWords_test.cpp
+            engine/StrictLineLanguage_test.cpp
+        )
+        target_link_libraries(test-endo-shell endo-engine)
+    endif()
+
     if(NOT ENDO_BUILTIN_CRARHDUMP)
         target_sources(test-endo-shell PUBLIC
             CrashHandler_test.cpp
@@ -387,7 +407,8 @@ if(ENDO_TESTING)
         enable_clang_tidy(test-endo-display)
         enable_static_linking(test-endo-display)
 
-        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp)
+        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp
+            interactive/ShellVariables_test.cpp)
         target_link_libraries(test-endo-interactive endo-shell core::testing Catch2::Catch2)
         add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
         set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)
@@ -417,6 +438,9 @@ if(ENDO_TESTING)
     # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
     # library and the commands share one object: all native ones work with the environment of the process.
     if(ENDO_ISOLINE_SHELL)
+        # Compares with today's shell, so it goes with it.
+        target_sources(test-endo-shell PRIVATE engine/SameAsBefore_test.cpp)
+        target_link_libraries(test-endo-shell endo-engine)
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
             "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"

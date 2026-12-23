@@ -6,6 +6,8 @@
 
 #include <core/platform/Types.hpp>
 
+#include <utility>
+
 #include <platform/InstallPaths.hpp>
 
 namespace endo::engine
@@ -15,7 +17,7 @@ program::System::Surroundings surroundingsOf(TTY& tty,
                                              SixelCapabilityProvider& sixel,
                                              core::platform::ProcessEnvironment& variables,
                                              core::platform::WorkingDirectory& directory,
-                                             std::span<char const* const> arguments)
+                                             std::vector<std::string> arguments)
 {
     auto const size = tty.getSize().value_or(TerminalSize {});
     return {
@@ -32,7 +34,7 @@ program::System::Surroundings surroundingsOf(TTY& tty,
         .endoProgram = platform::executablePath().value_or("endo"),
         .colors = core::platform::isTerminal(tty.outputFd()) ? runtime::natives::Colors::Yes
                                                              : runtime::natives::Colors::No,
-        .arguments = { arguments.begin(), arguments.end() },
+        .arguments = std::move(arguments),
         .languages = { endoLanguageDefinition() },
     };
 }

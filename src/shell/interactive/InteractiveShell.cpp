@@ -23,7 +23,10 @@ namespace
       public:
         explicit Listener(ShellSession& session) noexcept: _session { &session } {}
 
-        void colorSchemeChanged(core::tui::ColorScheme scheme) override { _session->setColorScheme(scheme); }
+        [[nodiscard]] PromptConfig colorSchemeChanged(core::tui::ColorScheme scheme) override
+        {
+            return _session->setColorScheme(scheme);
+        }
 
         [[nodiscard]] std::vector<std::string> takeNews() override { return _session->takeNews(); }
 

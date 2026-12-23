@@ -7,6 +7,7 @@
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -18,8 +19,11 @@
 
 namespace endo
 {
+class History;
+class LineLanguage;
+class ShellIntegration;
 class TTY;
-}
+} // namespace endo
 
 namespace endo::interactive
 {
@@ -29,12 +33,22 @@ namespace endo::interactive
 class PromptSession final: public ShellSession
 {
   public:
+    /// Where the lines come from.
+    enum class Use : uint8_t
+    {
+        Typed, ///< A user types them.
+        Text,  ///< `endo -c`: no history, no files of the session, and no job can be stopped.
+    };
+
     /// What it works with; all of it must outlive the session.
     struct Parts
     {
         TTY& tty;                                           ///< Where programs read and write.
         core::platform::ProcessEnvironment& variables;      ///< The environment variables.
         core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
+        ShellIntegration& integration;                      ///< What tells the terminal variables.
+        Use use = Use::Typed;                               ///< Where the lines come from.
+        std::vector<std::string> arguments = {};            ///< What programs see as `args`.
         engine::SessionPlaces places;                       ///< Where init.endo and the others are.
         std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
         std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.
@@ -51,11 +65,17 @@ class PromptSession final: public ShellSession
     PromptSession& operator=(PromptSession&&) = delete;
     ~PromptSession() override;
 
+    /// @return What knows the language of the lines; lives as long as the session.
+    [[nodiscard]] LineLanguage& language() noexcept;
+
+    /// @return The earlier lines; live as long as the session.
+    [[nodiscard]] History const& history() const noexcept;
+
     [[nodiscard]] std::optional<int> start() override;
     [[nodiscard]] PromptLook look() override;
     [[nodiscard]] std::vector<std::string> takeNews() override;
     [[nodiscard]] LineResult run(std::string const& line) override;
-    void setColorScheme(core::tui::ColorScheme scheme) override;
+    PromptConfig setColorScheme(core::tui::ColorScheme scheme) override;
     [[nodiscard]] TerminalState terminal() const override;
     void end(TerminalState terminal) override;
 

@@ -48,7 +48,9 @@ Parser::Parser(std::string source, std::string fileName, WordScope const* scope,
 
 File Parser::parseFile()
 {
-    auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
+    auto file = File {
+        .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0, .comments = {}
+    };
     readFirst();
     _layout = blockLayout();
     if (peek().word == Word::Uses && peek().range.column == 1 && startsClause(peek()))
@@ -66,9 +68,11 @@ File Parser::parseFile()
         endStatement();
         if (_failed)
             recoverIn(file.statements, statement);
+        _isQuiet = false;
     }
     reportUnclosedComment();
     file.nodeCount = _nodeCount;
+    file.comments = _cursor.comments();
     return file;
 }
 

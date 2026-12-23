@@ -291,7 +291,7 @@ void PromptLines::leaveAll()
     show(_engine->leaveAll());
 }
 
-int PromptLines::runInput(LineReader const& readLine, runtime::Host& host)
+int PromptLines::runInput(LineSource const& readLine, runtime::Host& host)
 {
     auto exitCode = EXIT_SUCCESS;
     auto shellExit = std::optional<int> {};
