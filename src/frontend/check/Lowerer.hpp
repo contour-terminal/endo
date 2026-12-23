@@ -236,21 +236,38 @@ class Lowerer
     /// @return How to close the new values that the names of the pattern stand for, each value once.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern,
                                                                  syntax::Expr const& subject);
-    /// Adds one name for each new value in a pattern that must be closed.
-    void addCleanup(syntax::Pattern const& pattern,
-                    syntax::Expr const& subject,
-                    std::vector<typedtree::LocalCleanup>& cleanup);
+
+    /// What is known about the values in a pattern that must be closed.
+    struct Closables
+    {
+        std::vector<typedtree::LocalCleanup> cleanup; ///< One name for each new value.
+        /// For each name what its value belongs to; null if it is new. See ownerOf().
+        std::map<LocalId, syntax::Expr const*> owners;
+
+        /// A name whose value is new in one alternative and belongs to something in another.
+        struct Mixed
+        {
+            syntax::Pattern const* name = nullptr;
+            syntax::Expr const* owner = nullptr;
+        };
+
+        std::optional<Mixed> mixed; ///< The first such name.
+    };
+
+    /// Adds the values in a pattern that must be closed.
+    void addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found);
     /// @param type A type whose declarations are in the tree.
-    /// @return Whether a value of it can have one in it that must be closed. Nothing is known about a type
-    ///         variable, so it counts.
+    /// @return Whether a value of it can have one in it that must be closed, and that a pattern can take out.
+    ///         Nothing is known about a type variable, so it counts; a function does not.
     [[nodiscard]] bool canHoldClosable(TypeId type);
-    /// @return Whether the value of an expression, or a part of it, belongs to a name, which outlives the
-    /// arms
-    ///         of a `match` on it.
-    [[nodiscard]] bool belongsToName(syntax::Expr const& expr);
+    /// @return The name, or the field or element of one, that the value of an expression or a part of it
+    ///         belongs to, and that outlives the arms of a `match` on it; null if the value is new.
+    [[nodiscard]] syntax::Expr const* ownerOf(syntax::Expr const& expr);
+    /// @param kept What ownerOf() found.
+    /// @return The name in it that has the value.
+    [[nodiscard]] std::string_view rootName(syntax::Expr const& kept) const;
     /// @return The expressions inside of another one that can give its value or a part of it; none if it
-    /// makes
-    ///         a value in any other way, such as by a call.
+    ///         makes a value in any other way, such as by a call.
     [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(syntax::Expr const& expr) const;
 
     /// A block that is being lowered.
@@ -722,6 +739,7 @@ class Lowerer
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
+    std::set<syntax::NodeId> _mixedPatterns;         ///< Those reported because of Closables::mixed.
     std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
 };
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
 #include <iterator>
 #include <ranges>
@@ -116,20 +117,27 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
 std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern,
                                                         syntax::Expr const& subject)
 {
-    auto result = std::vector<typedtree::LocalCleanup> {};
-    addCleanup(pattern, subject, result);
+    auto found = Closables {};
+    addClosables(pattern, subject, found);
+    // The copies of a generic function have the same patterns.
+    if (found.mixed && _mixedPatterns.insert(pattern.id).second)
+        _diagnostics.error(
+            pattern.range,
+            std::format("one alternative takes '{}' from '{}', which keeps it, and another one "
+                        "takes a new value that is closed here",
+                        std::get<syntax::NamePattern>(found.mixed->name->node).name,
+                        rootName(*found.mixed->owner)),
+            "write an arm for each of them");
     // The tree wants the order in which it binds them; there, `as` comes first.
-    std::ranges::sort(result, {}, &typedtree::LocalCleanup::local);
-    return result;
+    std::ranges::sort(found.cleanup, {}, &typedtree::LocalCleanup::local);
+    return std::move(found.cleanup);
 }
 
-void Lowerer::addCleanup(syntax::Pattern const& pattern,
-                         syntax::Expr const& subject,
-                         std::vector<typedtree::LocalCleanup>& cleanup)
+void Lowerer::addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found)
 {
     if (auto const* const paren = std::get_if<syntax::Paren>(&subject.node))
     {
-        addCleanup(pattern, *paren->inner, cleanup);
+        addClosables(pattern, *paren->inner, found);
         return;
     }
     auto const isName = std::holds_alternative<syntax::NamePattern>(pattern.node)
@@ -143,25 +151,58 @@ void Lowerer::addCleanup(syntax::Pattern const& pattern,
         if (parts != nullptr && values != nullptr)
         {
             for (auto const& [part, value]: std::views::zip(parts->elements, values->elements))
-                addCleanup(*part, *value, cleanup);
+                addClosables(*part, *value, found);
             return;
         }
         syntax::forEachChild(pattern, [&](auto const& child) {
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
-                addCleanup(child, subject, cleanup);
+                addClosables(child, subject, found);
         });
         return;
     }
-    if (belongsToName(subject))
-        return;
     // All names in it are names of this one value. Another alternative may have listed one of them.
+    auto const* const owner = ownerOf(subject);
     auto locals = std::vector<LocalId> {};
     for (auto const* const name: namesOf(pattern))
-        locals.push_back(_body.names.at(std::get<LocalRef>(*targetOf(name->id)).local));
+    {
+        auto const local = _body.names.at(std::get<LocalRef>(*targetOf(name->id)).local);
+        locals.push_back(local);
+        auto const* const known = found.owners.emplace(local, owner).first->second;
+        if (!found.mixed && (known == nullptr) != (owner == nullptr))
+            found.mixed = { .name = name, .owner = owner == nullptr ? known : owner };
+    }
     auto const isListed = std::ranges::any_of(
-        cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
-    if (!isListed)
-        cleanup.push_back({ .local = locals.front(), .close = *close });
+        found.cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
+    if (owner == nullptr && !isListed)
+        found.cleanup.push_back({ .local = locals.front(), .close = *close });
+}
+
+std::string_view Lowerer::rootName(syntax::Expr const& kept) const
+{
+    auto const* source = &kept;
+    while (true)
+    {
+        if (auto const* const name = std::get_if<syntax::Name>(&source->node))
+            return name->name;
+        if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+        {
+            source = paren->inner.get();
+        }
+        else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
+        {
+            source = index->base.get();
+        }
+        else if (auto const* const field = std::get_if<syntax::Field>(&source->node))
+        {
+            if (targetOf(source->id) != nullptr)
+                return field->name; // `M.x`
+            source = field->base.get();
+        }
+        else
+        {
+            return "_";
+        }
+    }
 }
 
 bool Lowerer::canHoldClosable(TypeId type)
@@ -188,11 +229,8 @@ bool Lowerer::canHoldClosable(TypeId type)
             auto const& kind = _tree.types()[next];
             if (std::holds_alternative<typedtree::TypeVariable>(kind) && place == Place::Use)
                 return true;
-            if (auto const* const function = std::get_if<typedtree::FunctionType>(&kind))
-            {
-                left.emplace_back(function->result, place); // It takes the parameter, but does not have it.
-                continue;
-            }
+            if (std::holds_alternative<typedtree::FunctionType>(kind))
+                continue; // No pattern takes anything out of a function.
             for (auto const part: typedtree::partsOf(kind))
                 left.emplace_back(part, place);
             auto const* const named = std::get_if<typedtree::NamedType>(&kind);
@@ -216,18 +254,21 @@ bool Lowerer::canHoldClosable(TypeId type)
     return _canHoldClosable.emplace(type, search()).first->second;
 }
 
-bool Lowerer::belongsToName(syntax::Expr const& expr)
+syntax::Expr const* Lowerer::ownerOf(syntax::Expr const& expr)
 {
     // `None` is a name too, but not that of a value which something else closes.
     auto const* const target = targetOf(expr.id);
     if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !canHoldClosable(typeOf(expr)))
-        return false;
+        return nullptr;
     auto const isPropertyRead = [&](Target const& name) {
         return isProperty(name, syntax::AccessorKind::Get);
     };
-    return isKept(_file, expr, isPropertyRead)
-           || std::ranges::any_of(valuesIn(expr),
-                                  [&](syntax::Expr const* value) { return belongsToName(*value); });
+    if (isKept(_file, expr, isPropertyRead))
+        return &expr;
+    for (auto const* const value: valuesIn(expr))
+        if (auto const* const owner = ownerOf(*value))
+            return owner;
+    return nullptr;
 }
 
 std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) const

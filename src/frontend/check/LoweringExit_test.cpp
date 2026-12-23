@@ -266,6 +266,17 @@ TEST_CASE("Lowering: a name in the subject owns a handle only if its type can ho
         { .parameters = "(b: Box<list<i64>>)",
           .body = "match Some (b, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
           .isClosed = true },
+        // A function can give one, but no pattern takes it out of the function.
+        { .parameters = "(open: str -> FileHandle)",
+          .body = "match { x = open; h = openIt () } with | { x = _; h = Ok h } -> 1 | _ -> 0",
+          .isClosed = true },
+        { .parameters = "(close: FileHandle -> unit)",
+          .body = "match Some (close, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
+          .isClosed = true },
+        // What a call of it gives is new.
+        { .parameters = "(open: str -> FileHandle)",
+          .body = "match Some (open \"a\") with | Some h -> 1 | _ -> 0",
+          .isClosed = true },
         // These can hold one, so the name may be its owner.
         { .parameters = "(b: Box<FileHandle>)",
           .body = "match Some b with | Some { inner = Some h } -> 1 | _ -> 0",
@@ -289,6 +300,55 @@ TEST_CASE("Lowering: a name in the subject owns a handle only if its type can ho
         CHECK(shape.contains("(arm "));
         CHECK(shape.contains("(block (cleanup (") == isClosed);
     }
+}
+
+TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")
+{
+    constexpr auto Types = std::string_view { "type S = { o: option<FileHandle> }\n"
+                                              "let openIt (): result<FileHandle, str> = unreachable\n"
+                                              "let f (o: option<FileHandle>) (s: S): i64 =\n    " };
+    auto const treeOfBody = [&](std::string_view body) {
+        return treeOf(std::format("{}{}", Types, body));
+    };
+    CHECK(treeOfBody("match (o, openIt ()) with\n    | (Some h, Error _) | (None, Ok h) -> 1\n    | _ -> 0")
+          == "5:7 one alternative takes 'h' from 'o', which keeps it, and another one takes a new value that "
+             "is "
+             "closed here -> write an arm for each of them\n");
+    // In the other order, and with a part of a name.
+    CHECK(treeOfBody("match (openIt (), s.o) with\n    | (Ok h, None) | (Error _, Some h) -> 1\n    | _ -> 0")
+          == "5:7 one alternative takes 'h' from 's', which keeps it, and another one takes a new value that "
+             "is "
+             "closed here -> write an arm for each of them\n");
+    // Deeper inside, with a second name.
+    CHECK(
+        treeOfBody(
+            "match ((o, openIt ()), 1) with\n    | (((Some (h as k), Error _) | (None, Ok (h as k))), _) -> "
+            "1\n    | _ -> 0")
+            .contains("one alternative takes 'h' from 'o'"));
+    // The value of a module is named without the module.
+    CHECK(treeOf("let openIt (): result<FileHandle, str> = unreachable\n"
+                 "module M =\n    let own: option<FileHandle> = None\n"
+                 "let n =\n    match (M.own, openIt ()) with\n    | (Some h, Error _) | (None, Ok h) -> 1\n  "
+                 "  | _ -> 0")
+              .contains("one alternative takes 'h' from 'own'"));
+    // The copies of a generic function report it once.
+    CHECK(treeOf(std::format(
+              "{}let g x =\n        match (o, openIt ()) with\n        | (Some h, Error _) | (None, "
+              "Ok h) -> x\n        | _ -> x\n    ignore (g \"a\")\n    g 1",
+              Types))
+          == "6:11 one alternative takes 'h' from 'o', which keeps it, and another one takes a new value "
+             "that is "
+             "closed here -> write an arm for each of them\n");
+    // All are kept, or all are new.
+    CHECK(treeOfBody("match (o, s.o) with\n    | (Some h, None) | (None, Some h) -> 1\n    | _ -> 0")
+              .contains("(or "));
+    CHECK(treeOfBody(
+              "match (openIt (), openIt ()) with\n    | (Ok h, Error _) | (Error _, Ok h) -> 1\n    | _ -> 0")
+              .contains("(cleanup ("));
+    CHECK(
+        treeOfBody(
+            "match (o, openIt ()) with\n    | (Some h, Error _) -> 1\n    | (None, Ok h) -> 1\n    | _ -> 0")
+            .contains("(cleanup ("));
 }
 
 TEST_CASE("Lowering: an arm closes only what is new")
