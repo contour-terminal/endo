@@ -9,6 +9,12 @@ add_library(endo-frontend STATIC
     catalogue/Catalogue.hpp
     catalogue/Catalogue.cpp
     catalogue/LibraryFile.hpp
+    check/FileKind.hpp
+    check/FileKind.cpp
+    check/ImportGraph.hpp
+    check/ImportGraph.cpp
+    check/Modules.hpp
+    check/Modules.cpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
     check/Scheme.hpp
@@ -44,7 +50,7 @@ add_library(endo-frontend STATIC
     syntax/TokenCursor.cpp
 )
 
-target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer PRIVATE unicode::unicode)
+target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer core::platform PRIVATE core::base unicode::unicode)
 target_include_directories(endo-frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # The built-in functions and types. The files belong to the runtime, but it is not needed to read them.
@@ -67,6 +73,9 @@ if(ENDO_TESTING)
         Diagnostic_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
+        check/FileKind_test.cpp
+        check/ImportGraph_test.cpp
+        check/Modules_test.cpp
         check/RepeatedNames_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp

@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/syntax/Syntax.hpp>
+
+namespace core::platform
+{
+class FileSystem;
+}
+
+namespace endo::frontend
+{
+
+// {{{ What a module offers
+
+/// A function or value of a module.
+struct ModuleValue
+{
+    syntax::Visibility visibility {}; ///< Whether other files can use it.
+};
+
+/// What other files can know about a module.
+struct ModuleInterface
+{
+    std::string name; ///< Its name in the whole program, see ImportedModule::name.
+    /// Its functions and values, the private ones too. In an inline module a name starts with that of the
+    /// module, as in `Inner.x`.
+    std::map<std::string, ModuleValue, std::less<>> values;
+    /// The cases of each of its types; none for a type that is no union. The names are like those of values.
+    std::map<std::string, std::vector<std::string>, std::less<>> types;
+    /// Names that it would define if it had no errors, see syntax::ErrorStmt. Their use is no further error.
+    std::vector<std::string> lostNames;
+};
+
+/// The modules that a file imports, by their names in that file. A module that is imported under two names is
+/// there twice, with the same interface. A failed import is not there; it has been reported.
+using ModuleExports = std::map<std::string, std::shared_ptr<ModuleInterface const>, std::less<>>;
+
+// }}}
+// {{{ Where modules come from
+
+/// Where a module was found.
+enum class ModulePlace : uint8_t
+{
+    NextToImporter, ///< In the folder of the file that imports it, or below that.
+    SearchPath,     ///< In one of the search paths, or below it.
+};
+
+/// The source of a module.
+struct LoadedModule
+{
+    std::string name;           ///< The name that was asked for.
+    std::filesystem::path path; ///< The file, as ModuleSource::canonical() gives it.
+    ModulePlace place {};       ///< Where it was found.
+    std::string source;         ///< Its text.
+};
+
+/// Why a module could not be loaded.
+struct ImportError
+{
+    std::string message; ///< What is wrong.
+    std::vector<std::filesystem::path>
+        searched;     ///< The files that were looked for, if none of them is there.
+    std::string hint; ///< What to write instead; empty if there is no suggestion.
+};
+
+/// @param path The path of a file.
+/// @return Its text for a message, in UTF-8 and with `/` on every platform.
+[[nodiscard]] std::string pathForMessage(std::filesystem::path const& path);
+
+/// Finds modules.
+class ModuleSource
+{
+  public:
+    ModuleSource() = default;
+    ModuleSource(ModuleSource const&) = delete;
+    ModuleSource(ModuleSource&&) = delete;
+    ModuleSource& operator=(ModuleSource const&) = delete;
+    ModuleSource& operator=(ModuleSource&&) = delete;
+    virtual ~ModuleSource() = default;
+
+    /// Looks next to the importing file first, then in the search paths. The name of the file must match
+    /// exactly, also on a file system that ignores case.
+    /// @param moduleName The name as in the program. `Tools.Text` is the file `Tools/Text.endo`.
+    /// @param importer The file with the import.
+    /// @return The module, or why there is none.
+    [[nodiscard]] virtual std::expected<LoadedModule, ImportError> load(
+        std::string_view moduleName, std::filesystem::path const& importer) = 0;
+
+    /// @param path The path of a file.
+    /// @return The one path by which that file is told apart from others.
+    [[nodiscard]] virtual std::filesystem::path canonical(std::filesystem::path const& path) const = 0;
+};
+
+/// Finds modules in a file system. It remembers what is in a folder, so make one for each check of a program.
+class FileModuleSource final: public ModuleSource
+{
+  public:
+    /// @param fs The file system; must outlive this object.
+    /// @param searchPaths The folders to look in, in this order. They need not exist.
+    FileModuleSource(core::platform::FileSystem const& fs, std::vector<std::filesystem::path> searchPaths);
+
+    [[nodiscard]] std::expected<LoadedModule, ImportError> load(
+        std::string_view moduleName, std::filesystem::path const& importer) override;
+    [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
+
+  private:
+    /// A folder to look in.
+    struct Base
+    {
+        std::filesystem::path folder; ///< The folder.
+        ModulePlace place {};         ///< What it is for the importing file.
+    };
+
+    /// The names in a folder, or why it cannot be read.
+    using Listing = std::expected<std::set<std::string, std::less<>>, std::string>;
+
+    /// Whether a file is in a folder.
+    enum class Presence : uint8_t
+    {
+        Missing, ///< It is not there, or its name is spelled in another way.
+        Present, ///< It is there.
+    };
+
+    [[nodiscard]] std::vector<Base> basesFor(std::filesystem::path const& importer) const;
+    [[nodiscard]] Listing const& listingOf(std::filesystem::path const& folder);
+    [[nodiscard]] std::expected<Presence, ImportError> look(std::filesystem::path const& folder,
+                                                            std::filesystem::path const& file);
+    [[nodiscard]] std::vector<std::filesystem::path> otherSpellings(std::filesystem::path const& folder,
+                                                                    std::filesystem::path const& file);
+    [[nodiscard]] ImportError missing(std::string_view moduleName,
+                                      std::vector<Base> const& bases,
+                                      std::filesystem::path const& file);
+
+    core::platform::FileSystem const& _fs;
+    std::vector<std::filesystem::path> _searchPaths;
+    std::map<std::filesystem::path, Listing> _listings;
+};
+
+// }}}
+
+} // namespace endo::frontend

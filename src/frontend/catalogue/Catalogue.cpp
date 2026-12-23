@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/RepeatedNames.hpp>
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -35,7 +36,6 @@ using typedtree::TypeId;
 namespace
 {
     constexpr auto NativesExtension = std::string_view { ".endoi" };
-    constexpr auto EndoExtension = std::string_view { ".endo" };
 
     /// The file whose names stand for themselves.
     constexpr auto PreludeName = std::string_view { "Prelude" };
