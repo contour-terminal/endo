@@ -34,8 +34,9 @@ echo (n * 2)                 # a value as an argument of a command
 - `sort`, `head`, `find`, `sum` and the like are the command at the start of a line. For the function
   of that name, write `(sort xs)` or `xs |> sort`.
 - Inside a function, an `if` or a loop, a command needs `&`, also at the prompt.
-- `type`, `open`, `seq` or `import` followed by something else is a program, as in `seq 1 5` or
-  `import shot.png`.
+- `type`, `open` or `seq` followed by something else is a program, as in `seq 1 5`.
+- `import` at the start of a command always reads a module. `import shot.png` is an error; to run the
+  program of that name, write `& import shot.png`.
 
 ## Names from line to line
 
@@ -157,13 +158,13 @@ Closing the terminal window ends background jobs too. `a && b &` is an error.
 An alias is a function with `...rest`. It takes words, as a command does:
 
 ```endo-prompt
-let ll ...args = & "ls" -l ...args
+let ll ...args = & ls -l ...args
 ll notes.txt
 ```
 
-`"ls"` in quotes is the program of your system; `ls` without quotes is the built-in one, which has
-fewer options. Such a function cannot stand in a pipe or before a redirect. Write the program there,
-or give the value of the function to another one with `|>`.
+With options such as `-l`, `ls` is the program of your system, also in an alias. Such a function
+cannot stand in a pipe or before a redirect. Write the program there, or give the value of the
+function to another one with `|>`.
 
 ## Several lines
 
@@ -193,10 +194,10 @@ Enter on the empty line runs it. Shift+Enter or Alt+Enter adds a line in other p
 | `[ -f x ]`, `[[ … ]]` | `test -f x`, or `File.exists "x"` |
 | `! cmd`; `!ok` | `cmd \|\| …`; `not ok` |
 | `if …; then … fi`, `for … do … done` | `if … then`, `for x in xs do`, with indented blocks |
-| `alias ll='ls -l'` | `let ll ...args = & "ls" -l ...args` |
+| `alias ll='ls -l'` | `let ll ...args = & ls -l ...args` |
 | `set X Y` | `export X=Y`; there are no shell options |
 | `source setup.sh` | `source-env setup.sh`; `source` reads Endo files only |
-| `import Shot` runs ImageMagick | `import Shot` always reads a module; `import shot.png` is still the program |
+| `import shot.png` runs ImageMagick | `& import shot.png`; `import` always reads a module |
 
 Endo does not have some built-in commands of bash and zsh, such as `umask`, `pushd` or `trap`. For
 each it says what to write.
