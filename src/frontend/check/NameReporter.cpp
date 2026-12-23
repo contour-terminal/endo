@@ -202,7 +202,7 @@ std::string NameReporter::moduleHint(std::string const& module, std::string_view
             return static_cast<char>(std::tolower(letter));
         });
         // `String.length` is what was `string_length`.
-        auto const removed =
+        auto const* const removed =
             syntax::findRow(removedFunctions(), std::format("{}_{}", lower, name), &RemovedFunction::name);
         if (removed != nullptr)
             return std::format("write {}", removed->replacement);
