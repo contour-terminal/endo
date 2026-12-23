@@ -3,6 +3,7 @@
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/TestSurroundings.hpp>
 
+#include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
@@ -19,12 +20,15 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -228,10 +232,36 @@ struct Fixture
         trees.lines.insert_or_assign("line", FakeLine { .parts = std::move(parts) });
         return lines.runLine("line");
     }
+};
+
+/// The real front end and engine together.
+struct RealPrompt
+{
+    TestSurroundings around;
+    Engine engine = Engine::create(around.get()).value();
+    endo::frontend::PromptFrontEnd frontEnd { endo::frontend::Catalogue::builtIn(),
+                                              core::platform::NativeFileSystem::instance(),
+                                              {} };
+    std::unique_ptr<PromptTrees> trees = treesOf(frontEnd);
+    KeptMessages messages;
+    PromptLines lines { engine, *trees, around.system.directory, messages, around.requests };
+
+    /// @return The exit code, what the line printed, and the messages.
+    std::string run(std::string const& line)
+    {
+        // As while the line is typed; it must not change anything.
+        std::ignore = frontEnd.look(line);
+        std::ignore = frontEnd.examine(line, { .line = 1, .column = 1 }, "/");
+        auto text = std::format("{} ", lines.runLine(line).exitCode) + around.output.take();
+        for (auto const& message: messages.take())
+            text += message + "; ";
+        return text;
+    }
 
     /// Runs an input of these lines, whose end or failure follows.
     int runInput(std::vector<std::string> input, bool isReadable = true)
     {
+        auto feed = endo::frontend::PromptFeed { frontEnd };
         auto next = input.begin();
         return lines.runInput(
             [&]() -> std::expected<std::string, endo::commands::ReadError> {
@@ -243,6 +273,7 @@ struct Fixture
                     return std::unexpected { endo::commands::ReadError::Failed };
                 return std::string {};
             },
+            feed,
             around.host);
     }
 };
@@ -378,25 +409,27 @@ TEST_CASE("PromptLines.folders")
 
 TEST_CASE("PromptLines.input")
 {
-    auto fixture = Fixture {};
-    auto& [around, engine, trees, messages, lines] = fixture;
-    trees.lines = { { "", { .status = InputStatus::Empty, .parts = {} } },
-                    { "if x", { .status = InputStatus::Incomplete, .parts = {} } } };
-    trees.lines["if x\ny"].parts.emplace_back(printing("joined", "joined"));
-    trees.lines["last"].parts.emplace_back(
-        sessionTree({ .name = "last", .statements = runProgram("exit 3") }));
-    trees.lines["leave"].parts.emplace_back(treeFile("prompt-commands-that-fail/exit"));
+    auto prompt = RealPrompt {};
+    auto const block = std::vector<std::string> {
+        "let x = 1\n", "if x > 5 then\r\n", "    println \"big\"\n", "else\n", "    println \"small\"\n"
+    };
+    CHECK(prompt.runInput(block) == 0);
+    CHECK(prompt.around.output.take() == "small\n");
+    CHECK(prompt.runInput({ "\n", "println \"a\"\r\n", "& ls /missing/folder" }) == 1);
+    CHECK(prompt.around.host.isFlushed);
+    CHECK(prompt.around.output.take() == "a\n");
+    CHECK(prompt.messages.take().size() == 1);
 
-    CHECK(fixture.runInput({ "\n", "if x\n", "y\r\n", "last" }) == 3);
-    CHECK(around.host.isFlushed);
-    CHECK(around.output.take() == "joined\n");
-    CHECK(messages.take().empty());
+    // What is not whole at the end does not run, and of a block with a mistake, no line does.
+    CHECK(prompt.runInput({ "println \"a\"\n", "if true then\n" }) == 1);
+    CHECK(prompt.around.output.take() == "a\n");
+    CHECK(prompt.messages.take().size() == 1);
+    CHECK(prompt.runInput({ "if nothing then\n", "    println \"never\"\n" }) == 1);
+    CHECK(prompt.around.output.take().empty());
+    CHECK_FALSE(prompt.messages.take().empty());
 
-    CHECK(fixture.runInput({ "if x\n" }) == 1);
-    CHECK(messages.take() == Texts { "a mistake in 'if x'" });
-    CHECK(fixture.runInput({ "\n" }, false) == 1);
-    CHECK(messages.take() == Texts { "endo: the input cannot be read" });
-    CHECK(fixture.runInput({ "leave\n", "never\n" }) == 1);
+    CHECK(prompt.runInput({ "\n" }, false) == 1);
+    CHECK(prompt.messages.take() == Texts { "endo: the input cannot be read" });
 }
 
 TEST_CASE("PromptLines.source")
@@ -618,4 +651,52 @@ TEST_CASE("PromptLines.follower")
     };
     CHECK(run({ next("three"), next("never") }).end == PartEnd::Stopped);
     CHECK(around.output.take() == "three\n");
+}
+
+TEST_CASE("PromptLines.functions_with_words")
+{
+    auto prompt = RealPrompt {};
+    CHECK(prompt.run("let ll ...args = & echo ...args") == "0 ");
+    // They get what a command gets.
+    for (auto const* const words: { ".",
+                                    "./x",
+                                    ".*",
+                                    ".git",
+                                    "?.txt",
+                                    ".. b",
+                                    "...",
+                                    "-a 'x  y'",
+                                    "{a,b}x",
+                                    "$?",
+                                    "a$(echo b)",
+                                    "# none",
+                                    "" })
+    {
+        CAPTURE(words);
+        CHECK(prompt.run(std::format("ll {}", words)) == prompt.run(std::format("& echo {}", words)));
+    }
+    CHECK(prompt.run("ll .git") == "0 .git\n");
+    CHECK(prompt.run("ll ./x && ll .y; ll z") == "0 ./x\n.y\nz\n");
+
+    // A definition counts from the next part on, and the function of an older one stays usable.
+    CHECK(prompt.run("let old ...args = (ll) args") == "0 ");
+    CHECK(prompt.run("let ll ...args = & echo new ...args; ll .a") == "0 new .a\n");
+    CHECK(prompt.run("old .a") == "0 .a\n");
+    CHECK(prompt.run("let at (first: str) ...rest = & echo (first + \":\") ...rest; at .git .x (1 + 2)")
+          == "0 .git: .x 3\n");
+    // Behind a `|`, the program runs, and a warning says so once.
+    CHECK(prompt.run("let cat ...args = & echo wrong ...args") == "0 ");
+    CHECK(prompt.run("echo a | cat")
+          == "0 a\na function with '...rest' is not used behind a '|'; this runs the program 'cat' in 'echo "
+             "a | cat'; ");
+    CHECK(prompt.run("& echo a | cat") == "0 a\n");
+    CHECK(prompt.run("cat a") == "0 wrong a\n");
+    auto const both = std::string { "let tr ...args = & echo ...args; echo a | tr a b" };
+    CHECK(prompt.run(both)
+          == std::format(
+              "0 b\na function with '...rest' is not used behind a '|'; this runs the program 'tr' in '{}'; ",
+              both));
+    // One that fails ends what depends on it.
+    CHECK(prompt.run("let no ...args = & false ...args").starts_with("0 "));
+    CHECK(prompt.run("no .a && ll b || ll .c").contains("new .c\n"));
 }

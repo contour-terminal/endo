@@ -344,6 +344,10 @@ void Parser::checkSubstitutedFunction()
     if (!at(Token::Identifier))
         return;
     auto const name = std::string_view { peek().text };
+    if (auto const why = _scope->whyUndefined(name); !why.empty())
+        fail(peek().range,
+             undefinedMessage(shownCode(name), why),
+             std::format("write it again, or $(& {}) for a program of that name", shownCode(name)));
     auto const meaning = _scope->meaningOf(name);
     if (meaning.origin != WordOrigin::User || !std::ranges::contains(Functions, meaning.kind))
         return;

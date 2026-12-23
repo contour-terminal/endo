@@ -19,6 +19,7 @@
 
 #include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/prompt/PromptFeed.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <runtime/Host.hpp>
 #include <typedtree/Tree.hpp>
@@ -33,6 +34,13 @@ class PromptFrontEnd;
 
 namespace endo::engine
 {
+
+/// @param status What can be done with an input.
+/// @return Whether it can run.
+[[nodiscard]] constexpr bool canRun(frontend::InputStatus status) noexcept
+{
+    return status == frontend::InputStatus::Ready || status == frontend::InputStatus::Open;
+}
 
 /// A line or file that a PromptTrees has read. See frontend::PromptInput, which has the same functions.
 class InputTrees
@@ -232,9 +240,10 @@ class PromptLines
 
     /// Runs all lines of an input, joining those that belong together, and leaves all layers at its end.
     /// @param readLine Reads the input.
+    /// @param feed Knows which lines belong together.
     /// @param host Where the output of the lines goes; is flushed after each of them.
     /// @return The exit code of the shell.
-    [[nodiscard]] int runInput(LineSource const& readLine, runtime::Host& host);
+    [[nodiscard]] int runInput(LineSource const& readLine, frontend::PromptFeed& feed, runtime::Host& host);
 
     /// Leaves all layers and shows what was not closed properly. For the end of the shell.
     void leaveAll();

@@ -48,6 +48,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/PromptFeed.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
@@ -250,8 +251,9 @@ int runLines(TTY& tty)
     auto lines = PromptLines { *engine, *trees, services.workingDirectory, messages, requests };
 
     // Read without a buffer: what follows a line belongs to the commands in it.
+    auto feed = frontend::PromptFeed { frontEnd };
     return lines.runInput(
-        [&] { return commands::readSingleLine(services.standard.input, [] { return false; }); }, host);
+        [&] { return commands::readSingleLine(services.standard.input, [] { return false; }); }, feed, host);
 }
 
 int runFile(std::string_view path,

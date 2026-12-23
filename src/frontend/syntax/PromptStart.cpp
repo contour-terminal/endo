@@ -2,16 +2,22 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <format>
+#include <optional>
 #include <ranges>
+#include <string>
+#include <utility>
 
 #include <frontend/Utf8.hpp>
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/syntax/DroppedSyntax.hpp>
+#include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptOperand.hpp>
 #include <frontend/syntax/PromptStart.hpp>
 #include <frontend/syntax/PromptStartHints.hpp>
 #include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -305,9 +311,15 @@ namespace
         return isUserValue(start) && isPipe(withoutBlanks(behindName(start)));
     }
 
+    [[nodiscard]] bool isVariadicCall(Start const& start)
+    {
+        return isUserFunction(start) && start.meaning.kind == WordKind::VariadicFunction;
+    }
+
+    /// One with `...rest` can have words in front of the `|`, so the parser reports it.
     [[nodiscard]] bool isPipedFunction(Start const& start)
     {
-        return isUserFunction(start) && isPipe(withoutBlanks(behindName(start)));
+        return isUserFunction(start) && !isVariadicCall(start) && isPipe(withoutBlanks(behindName(start)));
     }
 
     /// `x = 3`
@@ -323,11 +335,6 @@ namespace
         return isUserFunction(start) && start.meaning.kind == WordKind::UnitFunction
                && (endsPart(next) || startsLineComment(next) || next.starts_with("|>")
                    || next.starts_with('&'));
-    }
-
-    [[nodiscard]] bool isVariadicCall(Start const& start)
-    {
-        return isUserFunction(start) && start.meaning.kind == WordKind::VariadicFunction;
     }
 
     /// @param text What follows a value and blanks.
@@ -556,6 +563,13 @@ namespace
 
     // }}}
 
+    /// `else`, `done` and the like, unless the user has defined a value of that name.
+    [[nodiscard]] bool isBlockWord(Start const& start)
+    {
+        auto const* const word = findBlockWord(start.text);
+        return word != nullptr && !word->message.empty() && start.meaning.origin != WordOrigin::User;
+    }
+
     /// A rule: what a part looks like, and what it is then.
     struct StartRule
     {
@@ -653,6 +667,57 @@ namespace
         rule(isLibraryName, StartKind::Value),
         rule(isAnything, StartKind::Command),
     });
+
+    /// @return The first rule of D2 that fits.
+    [[nodiscard]] StartRule const& ruleOf(Start const& start)
+    {
+        // The last rule matches everything.
+        return *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });
+    }
+
+    /// The names in scope, and those whose definition failed as if they were values.
+    class ScopeWithUndefined final: public WordScope
+    {
+      public:
+        /// @param scope The names in scope; must outlive this object.
+        explicit ScopeWithUndefined(WordScope const& scope) noexcept: _scope { &scope } {}
+
+        [[nodiscard]] WordMeaning meaningOf(std::string_view name) const override
+        {
+            if (_scope->whyUndefined(name).empty())
+                return _scope->meaningOf(name);
+            if (_asked.empty())
+                _asked = name;
+            return { .kind = WordKind::Value, .origin = WordOrigin::User };
+        }
+
+        /// @return The first such name that a rule has asked for; empty if there was none.
+        [[nodiscard]] std::string const& asked() const noexcept { return _asked; }
+
+      private:
+        WordScope const* _scope;
+        mutable std::string _asked; ///< Only notes a question, as the interface is constant.
+    };
+
+    /// Finds a part that would not be a command if the definition of a name in it had not failed: `ok`, or
+    /// `n-1`, but not `ok-tool`. A program of that name must not run instead.
+    /// @param start The part.
+    /// @param kind What it is.
+    /// @return The error; nothing if it is a command all the same.
+    [[nodiscard]] std::optional<PromptStart> undefinedStart(Start const& start, StartKind kind)
+    {
+        if ((kind != StartKind::Command && kind != StartKind::StructuredList) || isMarkedCommand(start))
+            return std::nullopt;
+        auto const scope = ScopeWithUndefined { start.scope };
+        auto const asIfDefined = ruleOf(readStart(start.text, scope)).kind;
+        if (scope.asked().empty() || asIfDefined == kind || asIfDefined == StartKind::Command)
+            return std::nullopt;
+        return PromptStart {
+            .kind = StartKind::Ambiguous,
+            .message = undefinedMessage(shownCode(scope.asked()), start.scope.whyUndefined(scope.asked())),
+            .hint = std::format("write it again, or & {} for a program of that name", shownCode(start.word))
+        };
+    }
 } // namespace
 
 PromptStart classifyStart(std::string_view text, WordScope const& scope)
@@ -665,8 +730,16 @@ PromptStart classifyStart(std::string_view text, WordScope const& scope)
                  .message = filled(dropped->message, what),
                  .hint = filled(dropped->hint, what) };
     }
-    // The last rule matches everything.
-    auto const& found = *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });
+    if (isBlockWord(start))
+    {
+        auto const& word = *findBlockWord(start.text);
+        return { .kind = StartKind::Ambiguous,
+                 .message = std::string { word.message },
+                 .hint = std::string { word.hint } };
+    }
+    auto const& found = ruleOf(start);
+    if (auto undefined = undefinedStart(start, found.kind))
+        return *std::move(undefined);
     if (found.hint == nullptr)
         return { .kind = found.kind, .message = {}, .hint = {} };
     auto const subject = start.name.empty() ? start.word : start.name;

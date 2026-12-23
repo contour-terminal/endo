@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -92,6 +93,14 @@ BareForm bareFormOf(typedtree::Type const& type)
     return row == BareForms.end() ? BareForm::Other : row->form;
 }
 
+std::string missingArgumentMessage(syntax::Expr const& value, std::string_view type)
+{
+    auto const* const name = std::get_if<syntax::Name>(&value.node);
+    return std::format("{} needs an argument: {}",
+                       name == nullptr ? std::string { "this function" } : std::format("'{}'", name->name),
+                       type);
+}
+
 ExprId Lowerer::failure(SourceRange range)
 {
     auto const wrapped = resultWithError(_unit);
@@ -150,7 +159,11 @@ void Lowerer::lowerBareValue(syntax::Expr const& expr)
         { .form = BareForm::Function, .effect = &Lowerer::shown },
         { .form = BareForm::Other, .effect = &Lowerer::shown },
     });
-    auto const value = lower(expr);
+    auto value = lower(expr);
+    // A command that ends in a function: if it fails, its code counts, and otherwise the value is a bare one.
+    if (auto const command = _file.commands.find(expr.id);
+        command != _file.commands.end() && command->second == CommandPlace::Value)
+        value = valueOrExit(value, expr.range);
     auto const form = bareFormOf(_tree.types()[_tree.expr(value).type]);
     auto const* const row = std::ranges::find(Effects, form, &EffectRow::form);
     _main.push_back(row->effect == nullptr ? value : (this->*row->effect)(value, expr.range));

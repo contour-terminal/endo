@@ -2,24 +2,19 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Syntax.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 #include <frontend/syntax/WordScope.hpp>
 
 /// A line of the prompt as a list of parts: rules D1 and D9 of docs/internals/prompt.md.
 namespace endo::frontend::syntax
 {
-
-/// Whose rules a source follows.
-enum class Dialect : uint8_t
-{
-    File,   ///< A file. A command starts with `&`.
-    Prompt, ///< A typed line. A command starts with its name, and the names in scope decide what one is.
-};
 
 /// When a part runs, given how the parts in front of it ended.
 enum class Joiner : uint8_t
@@ -58,8 +53,21 @@ struct LinePart
     PartRole role {};         ///< What it is.
     Deciding deciding {};     ///< Whether its success decides about the next part.
     NameChange nameChange {}; ///< Whether it can change the names in scope.
-    SourceRange range;        ///< Where it stands, without what separates it from others.
-    File file;                ///< Its tree, with one statement. The nodes have the places of the whole line.
+    /// For a construct such as `let` or `if`: the lines below belong to it if they start behind this column.
+    /// Nothing if no line belongs to it only because it is indented.
+    std::optional<uint32_t> blockColumn;
+    SourceRange range; ///< Where it stands, without what separates it from others.
+    File file;         ///< Its tree, with one statement. The nodes have the places of the whole line.
+};
+
+/// A token of a line, for showing the line.
+struct LineToken
+{
+    Token kind {};               ///< What it is; Token::String for a whole string.
+    Word word {};                ///< The meaning of the word, if it has one.
+    SourceRange range;           ///< Where it stands.
+    bool isBareWord = false;     ///< Whether it is a word of a command.
+    bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
 };
 
 /// What parseLine() returns.
@@ -68,6 +76,8 @@ struct ParsedLine
     std::vector<LinePart>
         parts;                 ///< The parts, in order. After an error, the last one is that with the error.
     bool isIncomplete = false; ///< Whether more text is needed. The diagnostics then say why.
+    /// All tokens, also those behind an error. A string stands in front of what is in its holes.
+    std::vector<LineToken> tokens;
 };
 
 /// Divides a line into its parts and reads each. Stops at the first error.
@@ -93,5 +103,10 @@ struct ParsedLine
 /// @return The source with everything in front of a place replaced by blanks, line breaks kept. So the places
 ///         in the rest stay the same.
 [[nodiscard]] std::string sourceFrom(std::string_view source, SourceRange const& place);
+
+/// @param source The text of a line.
+/// @param place Where a part of it stands.
+/// @return The source from that place on.
+[[nodiscard]] std::string_view textFrom(std::string_view source, SourceRange const& place);
 
 } // namespace endo::frontend::syntax

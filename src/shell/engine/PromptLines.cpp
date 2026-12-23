@@ -170,7 +170,7 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
     show(input.diagnostics(), source);
     if (status == InputStatus::Empty)
         return { .status = status };
-    if (status != InputStatus::Ready)
+    if (!canRun(status))
     {
         _engine->setLastExitCode(EXIT_FAILURE);
         return { .status = status, .exitCode = EXIT_FAILURE, .end = PartEnd::Failed };
@@ -291,16 +291,26 @@ void PromptLines::leaveAll()
     show(_engine->leaveAll());
 }
 
-int PromptLines::runInput(LineSource const& readLine, runtime::Host& host)
+int PromptLines::runInput(LineSource const& readLine, frontend::PromptFeed& feed, runtime::Host& host)
 {
     auto exitCode = EXIT_SUCCESS;
     auto shellExit = std::optional<int> {};
-    // The lines that belong together, without the last line break.
-    auto text = std::string {};
-    auto isIncomplete = false;
+    auto const runWhatIsWhole = [&] {
+        while (auto const text = shellExit ? std::nullopt : feed.next())
+        {
+            auto const result = runLine(*text);
+            if (result.status == InputStatus::Incomplete)
+                refuseIncomplete(*text);
+            // Also for what follows outside of the shell, such as somebody who reads along.
+            std::ignore = host.flush();
+            if (result.status != InputStatus::Empty)
+                exitCode = result.status == InputStatus::Incomplete ? EXIT_FAILURE : result.exitCode;
+            shellExit = result.shellExit;
+        }
+    };
     while (!shellExit)
     {
-        auto const line = readLine();
+        auto line = readLine();
         if (!line)
         {
             _messages->show("endo: the input cannot be read");
@@ -309,29 +319,14 @@ int PromptLines::runInput(LineSource const& readLine, runtime::Host& host)
         }
         if (line->empty())
             break;
-        if (isIncomplete)
-            text += '\n';
-        text += *line;
         for (auto const end: { '\n', '\r' })
-            if (text.ends_with(end))
-                text.pop_back();
-
-        auto const result = runLine(text);
-        // Also for what follows outside of the shell, such as somebody who reads along.
-        std::ignore = host.flush();
-        isIncomplete = result.status == InputStatus::Incomplete;
-        if (isIncomplete)
-            continue;
-        text.clear();
-        if (result.status != InputStatus::Empty)
-            exitCode = result.exitCode;
-        shellExit = result.shellExit;
+            if (line->ends_with(end))
+                line->pop_back();
+        feed.add(*std::move(line));
+        runWhatIsWhole();
     }
-    if (isIncomplete && !shellExit)
-    {
-        refuseIncomplete(text);
-        exitCode = EXIT_FAILURE;
-    }
+    feed.end();
+    runWhatIsWhole();
     leaveAll();
     std::ignore = host.flush();
     return shellExit.value_or(exitCode);

@@ -367,6 +367,24 @@ TEST_CASE("PromptStart: a name without a definition is a program", "[frontend][p
     }
 }
 
+TEST_CASE("PromptStart: a word that goes on with a construct is no program", "[frontend][prompt][start]")
+{
+    auto const scope = TestWordScope { "" };
+    for (std::string const word: { "and", "do", "done", "elif", "else", "fi", "finally", "then", "with" })
+    {
+        CAPTURE(word);
+        for (auto const* const behind: { "", " echo a", " println \"a\"" })
+        {
+            auto const start = classifyStart(word + behind, scope);
+            CHECK(infoOf(start.kind).name == "Ambiguous");
+            CHECK(start.message.starts_with("'" + word + "' "));
+            CHECK_FALSE(start.hint.empty());
+        }
+        CHECK(infoOf(classifyStart(word + "-tool a", scope).kind).name == "Command");
+        CHECK(infoOf(classifyStart("& " + word, scope).kind).name == "Command");
+    }
+}
+
 TEST_CASE("PromptStart: the hint shows how to write each reading", "[frontend][prompt][start]")
 {
     auto const cases = std::vector<AmbiguousCase> {

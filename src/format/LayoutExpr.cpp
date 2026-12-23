@@ -270,6 +270,17 @@ void Layouter::layout(BuiltinName const& node, Expr const& /*expr*/)
     _out.write(node.name);
 }
 
+void Layouter::layout(WordList const& node, Expr const& /*expr*/)
+{
+    auto isFirst = true;
+    for (auto const& word: node.words)
+    {
+        if (!std::exchange(isFirst, false))
+            _out.write(" ");
+        argument(word);
+    }
+}
+
 void Layouter::layout(ValueParameter const& node, Expr const& /*expr*/)
 {
     _out.write("'" + node.name);

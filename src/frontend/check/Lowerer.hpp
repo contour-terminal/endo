@@ -733,6 +733,7 @@ class Lowerer
     struct StagePlan;
     struct CommandPlan;
     ExprId visit(syntax::Expr const& expr, syntax::CommandExpr const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::WordList const& node, Position position);
     /// Lowers the stages from one on. A function among them divides them into several nodes `command`.
     /// @param input What the first of them reads, if a function computes it.
     [[nodiscard]] ExprId stagesFrom(Pipeline& pipeline,

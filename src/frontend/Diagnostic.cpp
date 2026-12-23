@@ -252,14 +252,16 @@ std::optional<Excerpt> excerptOf(SourceRange const& range, std::string_view sour
 std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source)
 {
     auto const& range = diagnostic.range;
-    auto text = std::format("{}: {}\n  --> {}",
+    auto text = std::format("{}: {}\n  --> {}{}",
                             nameOf(diagnostic.severity),
                             printable(diagnostic.message),
-                            printable(diagnostic.file));
+                            printable(diagnostic.file),
+                            // A typed line has no name.
+                            diagnostic.file.empty() || range.line == 0 ? "" : ":");
 
     if (auto const excerpt = excerptOf(range, source))
         text +=
-            std::format(":{}:{}\n  | {}\n    {}\n", range.line, range.column, excerpt->line, excerpt->marks);
+            std::format("{}:{}\n  | {}\n    {}\n", range.line, range.column, excerpt->line, excerpt->marks);
     else
         text += '\n';
 

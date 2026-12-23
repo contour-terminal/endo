@@ -57,7 +57,8 @@ class PromptInput
     /// @param folder The working directory now. Imports of a typed line are looked for there; a file ignores
     ///               it.
     /// @return The part; nothing at the end; or errors that appeared only now. After errors the caller shows
-    ///         them, sets `$?` to 1 and calls next(PartEnd::Failed, …).
+    ///         them, sets `$?` to 1 and calls next(PartEnd::Failed, …), which then gives nothing: a mistake
+    ///         ends the line, also in front of a `||`.
     [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
         PartEnd previous, std::filesystem::path const& folder);
 
@@ -86,7 +87,10 @@ class PromptFrontEnd
     PromptFrontEnd& operator=(PromptFrontEnd&&) = delete;
     ~PromptFrontEnd();
 
-    /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing.
+    /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing. What a
+    /// faulty line would have defined is noted: as long as nothing else has such a name, its use is an error,
+    /// so that no program of that name runs instead. The same for an incomplete text whose last line is
+    /// empty.
     /// @param source The text without its last line break; several lines have breaks only between them.
     /// @param folder The working directory.
     [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);
@@ -142,6 +146,16 @@ class PromptFrontEnd
 
     /// Looks at a line while it is typed. Changes nothing.
     [[nodiscard]] PromptView look(std::string_view source) const;
+
+    /// For whoever reads lines one by one, such as PromptFeed: they must not run a text while the next line
+    /// belongs to it. Changes nothing.
+    /// @param source The text so far, without its last line break.
+    /// @param line The next line, without its line break.
+    /// @return Whether the line belongs to the last part of the text, as an indented one or an `else` below
+    /// an
+    ///         `if` does. Always for an empty line: only the one behind it can tell. Behind a mistake in the
+    ///         syntax this is a guess, so that no rest of a faulty block runs.
+    [[nodiscard]] bool goesOnWith(std::string_view source, std::string_view line) const;
 
     /// Reads and checks the part of a line around a place, for completion and hover. Changes nothing. The
     /// names of earlier commands count as in readLine().

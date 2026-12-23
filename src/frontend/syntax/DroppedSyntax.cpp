@@ -260,6 +260,17 @@ namespace
         return std::string { shownCode(partOf(text)) };
     }
 
+    /// `!ok`
+    [[nodiscard]] bool isNegatedName(std::string_view text)
+    {
+        return !dottedName(text.substr(1)).empty();
+    }
+
+    [[nodiscard]] std::string negatedName(std::string_view text)
+    {
+        return std::string { shownCode(dottedName(text.substr(1))) };
+    }
+
     /// `\ls`
     [[nodiscard]] bool isEscapedName(std::string_view text)
     {
@@ -318,6 +329,12 @@ namespace
                      .hint = "Ctrl-R searches the history" },
           .matches = hasHistoryWord },
         { .entry = { .start = "! ",
+                     .message = "'!' does not negate a command",
+                     .hint = "write the command, then '||' and what to run if it fails" } },
+        { .entry = { .start = "!", .message = "'!' does not negate a value", .hint = "write not {}" },
+          .matches = isNegatedName,
+          .subject = negatedName },
+        { .entry = { .start = "!",
                      .message = "'!' does not negate a command",
                      .hint = "write the command, then '||' and what to run if it fails" } },
         { .entry = { .start = "if ",

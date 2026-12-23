@@ -71,6 +71,13 @@ TEST_CASE("formatDiagnostic names warnings and notes and omits an empty fix", "[
              "     ^\n");
 }
 
+TEST_CASE("formatDiagnostic shows only the place of a typed line", "[frontend][diagnostics]")
+{
+    auto diagnostics = Diagnostics { "" };
+    diagnostics.error(onLine(1, 1, 2), "m");
+    CHECK(formatDiagnostic(diagnostics.all().front(), "x") == "error: m\n  --> 1:1\n  | x\n    ^\n");
+}
+
 TEST_CASE("The caret stays under its character", "[frontend][diagnostics]")
 {
     // A two byte character is one column.
