@@ -85,7 +85,7 @@ jobs:
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release -DENDO_STATIC_CXX_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+      run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     # ── Build & Test ──
 
@@ -118,12 +118,15 @@ jobs:
       if: runner.os == 'macOS'
       run: ls -l ${{ matrix.build_dir }}/endo-*.dmg ${{ matrix.build_dir }}/src/shell/endo
 
-    # A library from Homebrew would make the package run only where the same one is installed.
-    - name: Check what the executable needs
+    # A library from Homebrew would make the package run only where the same one is installed. The install rules
+    # copy them beside endo, so what is installed is looked at, not what is built.
+    - name: Check what the installed endo needs
       if: runner.os == 'macOS'
       run: |
-        otool -L ${{ matrix.build_dir }}/src/shell/endo
-        ! otool -L ${{ matrix.build_dir }}/src/shell/endo | grep -E '^\s+(/opt/homebrew|/usr/local|@rpath)/'
+        cmake --install ${{ matrix.build_dir }} --prefix "$RUNNER_TEMP/package"
+        otool -L "$RUNNER_TEMP"/package/bin/endo "$RUNNER_TEMP"/package/lib/*.dylib | tee "$RUNNER_TEMP/needed.txt"
+        if grep -E '^\s+(/opt/homebrew|/usr/local|@rpath|@loader_path)/' "$RUNNER_TEMP/needed.txt"; then exit 1; fi
+        "$RUNNER_TEMP"/package/bin/endo --version
 
     - name: Upload DMG installer
       if: runner.os == 'macOS'

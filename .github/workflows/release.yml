@@ -146,7 +146,7 @@ jobs:
         uses: ssrobins/install-cmake@v1
 
       - name: Configure
-        run: cmake --preset clang-release -DENDO_STATIC_CXX_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+        run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
       - name: Build
         run: cmake --build --preset clang-release
@@ -156,11 +156,14 @@ jobs:
         run: ctest --output-on-failure
         timeout-minutes: 5
 
-      # A library from Homebrew would make the package run only where the same one is installed.
-      - name: Check what the executable needs
+      # A library from Homebrew would make the package run only where the same one is installed. The install rules
+      # copy them beside endo, so what is installed is looked at, not what is built.
+      - name: Check what the installed endo needs
         run: |
-          otool -L build/clang-release/src/shell/endo
-          ! otool -L build/clang-release/src/shell/endo | grep -E '^\s+(/opt/homebrew|/usr/local|@rpath)/'
+          cmake --install build/clang-release --prefix "$RUNNER_TEMP/package"
+          otool -L "$RUNNER_TEMP"/package/bin/endo "$RUNNER_TEMP"/package/lib/*.dylib | tee "$RUNNER_TEMP/needed.txt"
+          if grep -E '^\s+(/opt/homebrew|/usr/local|@rpath|@loader_path)/' "$RUNNER_TEMP/needed.txt"; then exit 1; fi
+          "$RUNNER_TEMP"/package/bin/endo --version
 
       - name: Build DMG installer
         working-directory: build/clang-release
