@@ -64,7 +64,7 @@ bool Inferrer::reportMissingConversion(syntax::Expr const& expr, TermId expected
     auto write = TermWriter { _unifier };
     _errors.report(valueOf(expr).range,
                    std::format("expected {}, got {}", write(expected), write(actual)),
-                   std::format("convert it with '{}'", alias->name.name));
+                   std::format("convert it with '{}'", toString(alias->name)));
     return true;
 }
 

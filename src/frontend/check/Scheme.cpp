@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <frontend/check/Scheme.hpp>
+#include <frontend/check/Target.hpp>
 
 namespace endo::frontend
 {
@@ -96,7 +97,8 @@ namespace
 
         [[nodiscard]] std::string operator()(typedtree::NamedType const& type) const
         {
-            return type.arguments.empty() ? type.name : generic(type.name, type.arguments);
+            auto const name = toString(TypeName { .module = type.module, .name = type.name });
+            return type.arguments.empty() ? name : generic(name, type.arguments);
         }
 
       private:
@@ -120,6 +122,12 @@ namespace
 std::string_view toString(TypeLimit limit) noexcept
 {
     return LimitNames.at(std::to_underlying(limit));
+}
+
+std::string toString(TypeName const& name)
+{
+    auto const isOther = !name.module.empty() && name.module != BuiltinModule;
+    return isOther ? std::format("{}.{}", name.module, name.name) : name.name;
 }
 
 std::string toString(Scheme const& scheme)

@@ -280,25 +280,18 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
     auto arguments = std::vector<TermId> {};
     for (auto const index: std::views::iota(std::size_t { 0 }, node.arguments.size()))
     {
-        if (parameters != nullptr && index < parameters->size() && (*parameters)[index] != nullptr)
+        if (parameters != nullptr && index < parameters->size() && (*parameters)[index])
             checkValueArgument(*node.arguments[index], *(*parameters)[index]);
         else
             arguments.push_back(typeFrom(*node.arguments[index]));
     }
     if (name == nullptr)
         return _unifier.any(); // The name has been reported.
-    auto const isOwn = name->module.empty();
-    if (!isOwn && name->module != BuiltinModule)
-    {
-        if (_typeUse == TypeUse::Check)
-            notSupported(type.range, not_supported::Imports);
-        return _unifier.any();
-    }
-
-    if (isOwn && parameters == nullptr)
+    auto const isBuiltin = name->module == BuiltinModule;
+    if (!isBuiltin && parameters == nullptr)
         return _unifier.any(); // The declaration has been reported.
     auto const* const constructor =
-        isOwn ? nullptr : syntax::findRow(TypeConstructorInfos, name->name, &TypeConstructorInfo::name);
+        !isBuiltin ? nullptr : syntax::findRow(TypeConstructorInfos, name->name, &TypeConstructorInfo::name);
     auto const declaredArity = parameters == nullptr ? std::size_t { 0 } : parameters->size();
     auto const arity = constructor == nullptr ? declaredArity : constructor->arity;
     if (node.arguments.size() != arity)
@@ -306,7 +299,7 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
         if (_typeUse == TypeUse::Check)
             _errors.report(type.range,
                            std::format("the type '{}' needs {} type argument{}, but {} {} given",
-                                       name->name,
+                                       toString(typeName),
                                        arity == 0 ? "no" : std::to_string(arity),
                                        arity == 1 ? "" : "s",
                                        node.arguments.size(),
@@ -315,7 +308,7 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
     }
     if (constructor != nullptr)
         return _unifier.make(constructor->kind, std::move(arguments));
-    if (auto const known = isOwn ? std::nullopt : primitiveNamed(name->name))
+    if (auto const known = !isBuiltin ? std::nullopt : primitiveNamed(name->name))
         return primitive(*known);
     return _unifier.named(typeName, std::move(arguments));
 }
@@ -375,7 +368,7 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::ValueArgument const
     return _unifier.any();
 }
 
-void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, syntax::TypeExpr const& type)
+void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, TermId type)
 {
     if (std::holds_alternative<syntax::ErrorType>(argument.node))
         return;
@@ -384,8 +377,7 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, syntax::Type
         if (_typeUse == TypeUse::Check)
         {
             ++_conditions;
-            within({ .kind = ExitKind::Nothing, .name = "a type" },
-                   [&] { check(*value->value, typeFrom(type)); });
+            within({ .kind = ExitKind::Nothing, .name = "a type" }, [&] { check(*value->value, type); });
             --_conditions;
         }
         return;
@@ -399,11 +391,23 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, syntax::Type
     {
         // It has the type of the first place where it is used.
         if (!has(&TickNames::values))
-            _tickNames.back().values.emplace(parameter->name, typeFrom(type));
+            _tickNames.back().values.emplace(parameter->name, type);
         return;
     }
     auto const* const named = std::get_if<syntax::NamedType>(&argument.node);
-    auto const isReported = named != nullptr && targetOf(argument.id) == nullptr;
+    auto const* const target = named == nullptr ? nullptr : targetOf(argument.id);
+    if (target != nullptr && !std::holds_alternative<TypeRef>(*target))
+    {
+        // The name of a value, as the `size` in `Vec<i64, size>`.
+        auto const* const scheme = _typeUse == TypeUse::Check ? schemeOf(*target) : nullptr;
+        if (scheme == nullptr)
+            return;
+        auto const actual = _unifier.instantiate(*scheme, _level).type;
+        if (auto const isSame = _aliases.fit(type, actual); !isSame)
+            _errors.mismatch(argument.range, type, actual, isSame.error());
+        return;
+    }
+    auto const isReported = named != nullptr && target == nullptr;
     if (_typeUse == TypeUse::Check && !isReported)
         _errors.report(argument.range, "a value is needed here, and this is a type");
 }

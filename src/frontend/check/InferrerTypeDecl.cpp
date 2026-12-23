@@ -37,6 +37,16 @@ namespace
         }
     }
 
+    /// @param typeOf Gives the type of a parameter that stands for a value.
+    template <typename TypeOf>
+    [[nodiscard]] TypeParameters parametersOf(syntax::TypeDecl const& type, TypeOf const& typeOf)
+    {
+        return type.parameters | std::views::transform([&](syntax::TypeParameter const& parameter) {
+                   return parameter.type ? std::optional { typeOf(parameter) } : std::nullopt;
+               })
+               | std::ranges::to<TypeParameters>();
+    }
+
     /// Calls a function for each type that is written in a declaration.
     template <typename Visit>
     void forEachPart(syntax::TypeDecl const& type, Visit const& visit)
@@ -56,13 +66,20 @@ namespace
 void Inferrer::declareTypes()
 {
     declareBuiltinRecords();
+    declareImports();
     auto const& statements = _file.file.statements;
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
-        _declared.addName(name, type.parameters | std::views::transform([](auto const& parameter) {
-                                    return parameter.type.get();
-                                }) | std::ranges::to<TypeParameters>());
+        _declared.addName(name, parametersOf(type, [&](auto const&) { return _unifier.any(); }));
     });
     _typeUse = TypeUse::Declare;
+    // Only now, since the type of a value can be one of these types.
+    forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        std::ignore = enterTypeParameters(type);
+        _declared.addName(name, parametersOf(type, [&](syntax::TypeParameter const& parameter) {
+                              return _tickNames.back().values.at(parameter.name);
+                          }));
+        _tickNames.pop_back();
+    });
     auto aliases = std::vector<std::pair<syntax::TypeDecl const*, DeclaredAlias>> {};
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
         if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))

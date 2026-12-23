@@ -163,6 +163,92 @@ namespace
         return {};
     }
 
+    /// @return A type in its final form, with a table of its own; nothing if a part of it is not known.
+    [[nodiscard]] std::optional<Scheme> schemeFrom(Unifier& unifier, InferredScheme const& scheme)
+    {
+        auto result = Scheme {};
+        auto converter = TypeConverter { unifier, result.types };
+        converter.addVariables(scheme.variables);
+        auto const type = converter.convert(scheme.type);
+        if (!type)
+            return std::nullopt;
+        result.type = *type;
+        for (auto const variable: scheme.variables)
+            result.variables.push_back(limitsFrom(unifier.state(variable).limits));
+        return result;
+    }
+
+    /// Converts what the types are made of that a file declares.
+    class DeclarationOutput
+    {
+      public:
+        DeclarationOutput(DeclaredTypes const& declared, Unifier& unifier):
+            _declared { declared }, _unifier { unifier }
+        {
+        }
+
+        [[nodiscard]] std::map<std::string, TypeParts, std::less<>> run()
+        {
+            auto types = std::map<std::string, TypeParts, std::less<>> {};
+            auto const addAll = [&](auto const& declared) {
+                for (auto const& [name, type]: declared)
+                    if (name.module.empty())
+                        types.emplace(
+                            name.name,
+                            TypeParts { .valueTypes = valueTypesOf(name), .definition = partsOf(type) });
+            };
+            addAll(_declared.records());
+            addAll(_declared.unions());
+            addAll(_declared.aliases());
+            return types;
+        }
+
+      private:
+        [[nodiscard]] std::vector<std::optional<Scheme>> valueTypesOf(TypeName const& name)
+        {
+            return *_declared.parametersOf(name)
+                   | std::views::transform([&](std::optional<TermId> const& parameter) {
+                         return parameter.and_then([&](TermId type) {
+                             return schemeFrom(_unifier, { .type = type, .variables = {} });
+                         });
+                     })
+                   | std::ranges::to<std::vector>();
+        }
+
+        [[nodiscard]] std::vector<TypePart> partsOf(std::vector<DeclaredField> const& fields)
+        {
+            return fields | std::views::transform([&](DeclaredField const& field) {
+                       return TypePart { .name = field.name, .type = schemeFrom(_unifier, field.type) };
+                   })
+                   | std::ranges::to<std::vector>();
+        }
+
+        [[nodiscard]] std::vector<TypePart> partsOf(DeclaredRecord const& type)
+        {
+            return partsOf(type.fields);
+        }
+
+        [[nodiscard]] std::vector<CaseParts> partsOf(DeclaredUnion const& type)
+        {
+            return type.cases | std::views::transform([&](DeclaredCase const& each) {
+                       return CaseParts { .name = each.name,
+                                          .parts = partsOf(each.parts),
+                                          .make = schemeFrom(_unifier, each.make) };
+                   })
+                   | std::ranges::to<std::vector>();
+        }
+
+        [[nodiscard]] ConversionParts partsOf(DeclaredAlias const& type)
+        {
+            return { .base = schemeFrom(_unifier, type.base),
+                     .make = schemeFrom(_unifier, type.make),
+                     .tryToMake = schemeFrom(_unifier, type.tryToMake) };
+        }
+
+        DeclaredTypes const& _declared;
+        Unifier& _unifier;
+    };
+
     /// Goes over a file and converts the types of its parts.
     class TypeOutput
     {
@@ -374,16 +460,8 @@ namespace
             auto const* const scheme = schemeAt(binding.node);
             if (scheme == nullptr || _unifier.isTooLarge(scheme->type))
                 return;
-            auto result = Scheme {};
-            auto converter = TypeConverter { _unifier, result.types };
-            converter.addVariables(scheme->variables);
-            auto const type = converter.convert(scheme->type);
-            if (!type)
-                return;
-            result.type = *type;
-            for (auto const variable: scheme->variables)
-                result.variables.push_back(limitsFrom(_unifier.state(variable).limits));
-            _file.exports.emplace(binding.name, std::move(result));
+            if (auto result = schemeFrom(_unifier, *scheme))
+                _file.exports.emplace(binding.name, *std::move(result));
         }
 
         TypedFile& _file;
@@ -398,9 +476,14 @@ namespace
     };
 } // namespace
 
-void writeTypes(TypedFile& file, InferredTypes const& types, Unifier& unifier, TypeErrors& errors)
+void writeTypes(TypedFile& file,
+                InferredTypes const& types,
+                DeclaredTypes const& declared,
+                Unifier& unifier,
+                TypeErrors& errors)
 {
     TypeOutput { file, types, unifier, errors }.run();
+    file.declared = DeclarationOutput { declared, unifier }.run();
 }
 
 } // namespace endo::frontend

@@ -689,9 +689,9 @@ std::string TermWriter::write(TermId id, uint32_t depth)
         default: break;
     }
     auto const* const info = syntax::findRow(TypeConstructorInfos, kind, &TypeConstructorInfo::kind);
-    auto const name = info == nullptr ? std::string_view { _unifier.nameOf(id).name } : info->name;
+    auto const name = info == nullptr ? toString(_unifier.nameOf(id)) : std::string { info->name };
     auto const arguments = _unifier.parts(id);
-    return arguments.empty() ? std::string { name } : std::format("{}<{}>", name, writeAll(arguments, depth));
+    return arguments.empty() ? name : std::format("{}<{}>", name, writeAll(arguments, depth));
 }
 
 std::string TermWriter::writeAll(std::span<TermId const> ids, uint32_t depth)

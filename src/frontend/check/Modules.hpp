@@ -11,8 +11,10 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
+#include <frontend/check/Scheme.hpp>
 #include <frontend/syntax/Syntax.hpp>
 
 namespace core::platform
@@ -25,10 +27,93 @@ namespace endo::frontend
 
 // {{{ What a module offers
 
+/// What a name of a module stands for.
+enum class ValueKind : uint8_t
+{
+    Value,     ///< A function or value.
+    ReadOnly,  ///< A property with only a `get`.
+    WriteOnly, ///< A property with only a `set`.
+    ReadWrite, ///< A property with both.
+};
+
 /// A function or value of a module.
 struct ModuleValue
 {
     syntax::Visibility visibility {}; ///< Whether other files can use it.
+    ValueKind kind {};                ///< What it is.
+    /// The number of parameters in front of `...rest`; nothing if the function has no such parameter.
+    std::optional<uint32_t> fixedArguments;
+    /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
+    /// error.
+    std::optional<Scheme> type;
+};
+
+/// What a type is.
+enum class TypeForm : uint8_t
+{
+    Other,  ///< One of the language that is none of the others, as `str` or `list`.
+    Number, ///< A number type.
+    Record, ///< A record.
+    Union,  ///< A union.
+    Named,  ///< A name for another type, its base; often with a condition.
+};
+
+/// @return Whether the name of such a type is also a function that converts to it, `f64 n` or `Port x`.
+[[nodiscard]] constexpr bool isCallable(TypeForm form) noexcept
+{
+    return form == TypeForm::Number || form == TypeForm::Named;
+}
+
+/// What a parameter of a type stands for.
+enum class ParameterKind : uint8_t
+{
+    Type,  ///< A type, as `'a`.
+    Value, ///< A value, as `'n: i64`.
+};
+
+/// A field of a record, or something that a case of a union holds.
+struct TypePart
+{
+    std::string name; ///< Its name; can be empty in a case.
+    /// Its type, as that of a function that takes a value of the whole type and returns the part. Nothing if
+    /// it has an error.
+    std::optional<Scheme> type;
+};
+
+/// What a case of a union is made of.
+struct CaseParts
+{
+    std::string name;            ///< Its name.
+    std::vector<TypePart> parts; ///< What it holds.
+    std::optional<Scheme> make;  ///< Its type as a function or value; nothing after an error.
+};
+
+/// What a named type can be converted from and to. Each is nothing after an error.
+struct ConversionParts
+{
+    std::optional<Scheme> base;      ///< Of a function that takes a value and returns it as one of the base.
+    std::optional<Scheme> make;      ///< Of the function `Port`.
+    std::optional<Scheme> tryToMake; ///< Of the function `tryPort`.
+};
+
+/// What a type is made of. In a TypedFile, the types of the file itself have an empty module; in a
+/// ModuleInterface they have its name.
+struct TypeParts
+{
+    /// For each parameter that stands for a value the type of that; nothing for the others.
+    std::vector<std::optional<Scheme>> valueTypes;
+    std::variant<std::vector<TypePart>, std::vector<CaseParts>, ConversionParts>
+        definition; ///< The fields of a record, the cases of a union, or the functions of a named type.
+};
+
+/// A type of a module.
+struct ModuleType
+{
+    TypeForm form {};                      ///< What it is.
+    std::vector<ParameterKind> parameters; ///< What its parameters stand for.
+    std::vector<std::string> cases;        ///< Its cases; none if it is no union.
+    /// What it is made of. Nothing before the types are inferred, and if its declaration has an error.
+    std::optional<TypeParts> parts;
 };
 
 /// What other files can know about a module.
@@ -38,10 +123,13 @@ struct ModuleInterface
     /// Its functions and values, the private ones too. In an inline module a name starts with that of the
     /// module, as in `Inner.x`.
     std::map<std::string, ModuleValue, std::less<>> values;
-    /// The cases of each of its types; none for a type that is no union. The names are like those of values.
-    std::map<std::string, std::vector<std::string>, std::less<>> types;
+    /// Its types. The names are like those of values.
+    std::map<std::string, ModuleType, std::less<>> types;
     /// Names that it would define if it had no errors, see syntax::ErrorStmt. Their use is no further error.
     std::vector<std::string> lostNames;
+    /// The modules that it imports itself. Its types and functions can mention their types, whether or not
+    /// the file at hand imports them too.
+    std::vector<std::shared_ptr<ModuleInterface const>> imports;
 };
 
 /// The modules that a file imports, by their names in that file. A module that is imported under two names is

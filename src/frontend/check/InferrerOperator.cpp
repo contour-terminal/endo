@@ -236,7 +236,11 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
         give(expr, expected, unit);
         return;
     }
-    if (field != nullptr)
+    if (target != nullptr && std::holds_alternative<ImportRef>(*target))
+        _errors.report(node.left->range,
+                       "another file cannot change this",
+                       "write a function for it in the module, or make it a 'ref' there");
+    else if (field != nullptr)
         _errors.report(node.left->range,
                        "a field cannot be changed",
                        "make a copy with another value, as in { p with x = 1 }");

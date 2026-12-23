@@ -3,7 +3,6 @@
 #include <array>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -19,23 +18,77 @@ namespace
 {
     constexpr auto LostNames = std::array { NameKind::Lost };
     constexpr auto Values = std::array { NameKind::Value };
+    constexpr auto ValuesAndCases = std::array { NameKind::Value, NameKind::Case };
     constexpr auto Modules = std::array { NameKind::Module };
     constexpr auto Types = std::array { NameKind::Type };
     constexpr auto Containers = std::array { NameKind::Module, NameKind::Type };
+    constexpr auto Heads = std::array { NameKind::Value, NameKind::Module, NameKind::Type };
 
-    /// Looks in one table. Nothing if the name is not there.
-    [[nodiscard]] std::optional<Lookup> findIn(NameTable const& table,
-                                               std::string_view name,
-                                               std::span<NameKind const> kinds,
-                                               Audience audience)
+    /// @param entry A meaning of the first part of a name.
+    /// @param parts The name.
+    /// @return Whether the entry counts for this name: with `import Tools.Text` there is a module `Tools`,
+    /// but
+    ///         only for the names that start with `Tools.Text`.
+    [[nodiscard]] bool isDefinedFor(NameEntry const& entry, std::span<std::string_view const> parts)
     {
-        if (auto const match = table.find(name, kinds, audience); match.entry != nullptr)
-            return Lookup { .result = match.other == nullptr ? LookupResult::Found : LookupResult::Ambiguous,
-                            .entry = match.entry,
-                            .other = match.other };
-        if (table.isUnknown() || table.find(name, LostNames, audience).entry != nullptr)
-            return Lookup { .result = LookupResult::Lost };
-        return std::nullopt;
+        auto const* module = &entry;
+        for (auto const part: parts.subspan(1))
+        {
+            if (module->kind != NameKind::Module || !module->inside->isOnlyPath())
+                return true;
+            module = module->inside->find(part, Modules, Audience::Module).entry;
+            if (module == nullptr)
+                return false;
+        }
+        return module->kind != NameKind::Module || !module->inside->isOnlyPath();
+    }
+
+    /// @return Whether a table would define a name if there were no errors.
+    [[nodiscard]] bool isLostIn(NameTable const& table, std::string_view name)
+    {
+        return table.find(name, LostNames, Audience::Public).entry != nullptr;
+    }
+
+    /// Selects one of the meanings that a name has in one place.
+    /// @param entries At least one.
+    /// @param kinds The first of them that there is counts.
+    [[nodiscard]] Lookup selected(std::span<NameEntry const* const> entries, std::span<NameKind const> kinds)
+    {
+        auto const& home = entries.front()->home;
+        auto const other =
+            std::ranges::find_if(entries, [&](NameEntry const* entry) { return entry->home != home; });
+        if (other != entries.end())
+            return { .result = LookupResult::Ambiguous, .entry = entries.front(), .other = *other };
+        auto const kind = *std::ranges::find_if(
+            kinds, [&](NameKind wanted) { return std::ranges::contains(entries, wanted, &NameEntry::kind); });
+        auto const first = std::ranges::find(entries, kind, &NameEntry::kind);
+        auto const second = std::ranges::find_if(first, entries.end(), [&](NameEntry const* entry) {
+            return entry->kind == kind && !isSameDefinition(**first, *entry);
+        });
+        if (second != entries.end())
+            return { .result = LookupResult::Ambiguous, .entry = *first, .other = *second };
+        return { .result = LookupResult::Found, .entry = *first };
+    }
+
+    /// Looks for the meanings of the first part of a name.
+    /// @param tables The tables of one place.
+    [[nodiscard]] std::vector<NameEntry const*> meaningsIn(std::span<NameTable const* const> tables,
+                                                           std::span<std::string_view const> parts,
+                                                           std::span<NameKind const> kinds,
+                                                           Audience audience)
+    {
+        auto entries = std::vector<NameEntry const*> {};
+        for (auto const* const table: tables)
+        {
+            auto const found = table->all().find(parts.front());
+            if (found == table->all().end())
+                continue;
+            for (auto const& entry: found->second)
+                if (std::ranges::contains(kinds, entry.kind) && isVisible(entry, audience)
+                    && isDefinedFor(entry, parts))
+                    entries.push_back(&entry);
+        }
+        return entries;
     }
 } // namespace
 
@@ -77,72 +130,31 @@ Audience NameLookup::audienceFor(NameTable const& table) const
     return std::ranges::contains(_frames, &table, &Frame::own) ? Audience::Module : Audience::Public;
 }
 
-std::optional<Lookup> NameLookup::findOpened(Frame const& frame,
-                                             std::string_view name,
-                                             std::span<NameKind const> kinds,
-                                             Audience audience)
+NameLookup::Place NameLookup::openedPlace(Audience audience) const
 {
-    for (auto const& kind: kinds)
-    {
-        auto match = frame.opened.find(name, { &kind, 1 }, audience);
-        for (auto const* const table: frame.openTables)
-        {
-            auto const more = table->find(name, { &kind, 1 }, audience);
-            for (auto const* const entry: { more.entry, more.other })
-                if (entry != nullptr && match.entry == nullptr)
-                    match.entry = entry;
-                else if (entry != nullptr && match.other == nullptr
-                         && !isSameDefinition(*match.entry, *entry))
-                    match.other = entry;
-        }
-        if (match.entry != nullptr)
-            return Lookup { .result = match.other == nullptr ? LookupResult::Found : LookupResult::Ambiguous,
-                            .entry = match.entry,
-                            .other = match.other };
-    }
-    auto const isLostIn = [&](NameTable const* table) {
-        return table->find(name, LostNames, audience).entry != nullptr;
-    };
-    if (isLostIn(&frame.opened) || std::ranges::any_of(frame.openTables, isLostIn))
-        return Lookup { .result = LookupResult::Lost };
-    return std::nullopt;
-}
-
-/// @return All different meanings of one kind that a name has in what a module opens.
-std::vector<NameEntry const*> NameLookup::openedHeads(Frame const& frame,
-                                                      std::string_view name,
-                                                      NameKind kind)
-{
-    auto heads = std::vector<NameEntry const*> {};
-    auto known = std::set<std::string> {};
-    auto const addFrom = [&](NameTable const& table) {
-        auto const found = table.all().find(name);
-        if (found == table.all().end())
-            return;
-        for (auto const& entry: found->second)
-        {
-            if (entry.kind == kind && known.insert(definitionKey(entry)).second)
-                heads.push_back(&entry);
-        }
-    };
-    addFrom(frame.opened);
-    for (auto const* const table: frame.openTables)
-        addFrom(*table);
-    return heads;
-}
-
-Lookup NameLookup::findFirst(std::string_view name, std::span<NameKind const> kinds) const
-{
+    auto place = Place { .tables = {}, .audience = audience };
     for (auto const& frame: _frames | std::views::reverse)
     {
-        if (auto const found = findIn(*frame.own, name, kinds, Audience::Module))
-            return *found;
-        if (auto const found = findOpened(frame, name, kinds, Audience::Public))
-            return *found;
+        place.tables.push_back(&frame.opened);
+        place.tables.append_range(frame.openTables);
     }
-    if (auto const found = findIn(_builtins, name, kinds, Audience::Public))
-        return *found;
+    return place;
+}
 
+/// @return The places of the table above find(), in that order.
+std::vector<NameLookup::Place> NameLookup::places() const
+{
+    auto places = std::vector<Place> {};
+    for (auto const& frame: _frames | std::views::reverse)
+        places.push_back({ .tables = { frame.own }, .audience = Audience::Module });
+    places.push_back(openedPlace(Audience::Public));
+    places.push_back({ .tables = { &_builtins }, .audience = Audience::Public });
+    return places;
+}
+
+/// @return Why there is no meaning of a name that no place defines.
+Lookup NameLookup::explainMissing(std::string_view name, std::span<NameKind const> kinds) const
+{
     auto const isValue = std::ranges::contains(kinds, NameKind::Value);
     if (isValue && std::ranges::any_of(_frames, [&](Frame const& frame) {
             return frame.own->later().contains(name);
@@ -150,149 +162,120 @@ Lookup NameLookup::findFirst(std::string_view name, std::span<NameKind const> ki
         return { .result = LookupResult::Later };
     if (std::ranges::any_of(_frames, &Frame::hasUnknownNames))
         return { .result = LookupResult::Lost };
-    for (auto const& frame: _frames | std::views::reverse)
-        if (auto const match = findOpened(frame, name, kinds, Audience::Module);
-            match && match->entry != nullptr)
-            return { .result = LookupResult::Private, .entry = match->entry };
+    auto const hidden =
+        meaningsIn(openedPlace(Audience::Module).tables, std::array { name }, kinds, Audience::Module);
+    if (!hidden.empty())
+        return { .result = LookupResult::Private, .entry = hidden.front() };
     return { .result = LookupResult::Missing };
 }
 
+/// Finds the first place that defines a name, or the first part of one.
+Lookup NameLookup::findFirst(std::span<std::string_view const> parts, std::span<NameKind const> kinds) const
+{
+    auto const name = parts.front();
+    auto const isDotted = parts.size() > 1;
+    auto const isValue = std::ranges::contains(kinds, NameKind::Value);
+    auto const wanted = isDotted ? std::span { Heads }.subspan(isValue ? 0 : 1) : kinds;
+    for (auto const& place: places())
+    {
+        auto const entries = meaningsIn(place.tables, parts, wanted, place.audience);
+        auto const isLost = [&](NameTable const* table) {
+            return isLostIn(*table, name) || (place.audience == Audience::Module && table->isUnknown());
+        };
+        if (!entries.empty())
+            return isDotted ? findMember(entries, parts, kinds) : selected(entries, kinds);
+        if (std::ranges::any_of(place.tables, isLost))
+            return { .result = LookupResult::Lost };
+    }
+    return explainMissing(name, isDotted ? wanted : kinds);
+}
+
+/// Looks for the other parts of a name in what its first part stands for.
+/// @param heads What the first part stands for in one place; at least one.
+Lookup NameLookup::findMember(std::span<NameEntry const* const> heads,
+                              std::span<std::string_view const> parts,
+                              std::span<NameKind const> kinds) const
+{
+    auto const head = selected(heads, Heads);
+    if (head.result == LookupResult::Found && head.entry->kind == NameKind::Value)
+        return head;
+    auto result = std::optional<Lookup> {};
+    for (auto const kind: Heads)
+        for (auto const* const entry: heads)
+            if (entry->kind == kind && (!result || result->result == LookupResult::Missing))
+            {
+                auto const found = kind == NameKind::Value ? Lookup { .result = LookupResult::Found }
+                                                           : findBelow(*entry, parts, kinds, 1);
+                if (!result || found.result != LookupResult::Missing)
+                    result = found;
+            }
+    if (result->result == LookupResult::Lost)
+        return *result;
+    if (result->result == LookupResult::Missing)
+        if (auto const* const builtin = _builtins.find(parts.front(), Modules, Audience::Public).entry)
+            if (auto const found = findBelow(*builtin, parts, kinds, 1); found.result == LookupResult::Found)
+                return found;
+    return head.result == LookupResult::Ambiguous ? head : *result;
+}
+
+/// Looks for the rest of a name in a module or type.
+/// @param head What the parts so far stand for.
+/// @param used The number of these parts.
 Lookup NameLookup::findBelow(NameEntry const& head,
                              std::span<std::string_view const> parts,
-                             std::span<NameKind const> kinds) const
+                             std::span<NameKind const> kinds,
+                             std::size_t used) const
 {
+    auto const& table = *head.inside;
+    auto const tables = std::array { &table };
+    auto const rest = parts.subspan(used);
+    auto const audience = audienceFor(table);
     auto const isValue = std::ranges::contains(kinds, NameKind::Value);
     // In front of the last part there can be a value with fields.
-    auto const inFront = isValue ? std::span<NameKind const> { Values } : kinds.first(0);
-    auto const* table = head.inside.get();
-    auto container = head.kind;
-    auto used = std::size_t { 1 };
-    auto inType = std::optional<Lookup> {}; // the last part as a case of a type with the name of a module
-    for (auto const& part: parts.subspan(1))
-    {
-        ++used;
-        auto const audience = audienceFor(*table);
-        auto const isLast = used == parts.size();
-        auto const wanted = isLast ? kinds : inFront;
-        auto found =
-            findIn(*table, part, wanted, audience).value_or(Lookup { .result = LookupResult::Missing });
-        found.used = used;
-        found.module = table;
-        found.container = container;
-        if (found.result != LookupResult::Missing)
-            return found;
-        if (!isLast)
-        {
-            auto const inner = table->find(part, Containers, audience);
-            auto const type = table->find(part, Types, audience);
-            if (type.entry != nullptr && type.entry != inner.entry && type.entry->inside
-                && used + 1 == parts.size())
-                if (auto const unionCase = findIn(*type.entry->inside, parts.back(), kinds, Audience::Public))
-                {
-                    inType = unionCase;
-                    inType->used = parts.size();
-                    inType->module = type.entry->inside.get();
-                    inType->container = NameKind::Type;
-                }
-            if (inner.entry != nullptr && inner.entry->inside)
+    auto const wanted = rest.size() == 1 ? kinds : std::span { Values }.first(isValue ? 1 : 0);
+    auto const at = [&](Lookup found) {
+        found.used = used + 1;
+        found.module = &table;
+        found.container = head.kind;
+        return found;
+    };
+    if (auto const entries = meaningsIn(tables, rest.first(1), wanted, audience); !entries.empty())
+        return at(selected(entries, wanted));
+    if (table.isUnknown() || isLostIn(table, rest.front()))
+        return at({ .result = LookupResult::Lost });
+
+    auto failure = std::optional<Lookup> {};
+    if (rest.size() > 1)
+        for (auto const& kind: Containers)
+            for (auto const* const inner: meaningsIn(tables, rest, { &kind, 1 }, audience))
             {
-                table = inner.entry->inside.get();
-                container = inner.entry->kind;
-                continue;
+                auto const found = findBelow(*inner, parts, kinds, used + 1);
+                if (found.result != LookupResult::Missing)
+                    return found;
+                if (!failure)
+                    failure = found;
             }
-        }
-        if (isValue && table->later().contains(part))
-        {
-            found.result = LookupResult::Later;
-        }
-        else if (auto const hidden = table->find(part, wanted, Audience::Module); hidden.entry != nullptr)
-        {
-            found.result = LookupResult::Private;
-            found.entry = hidden.entry;
-        }
-        return isLast ? inType.value_or(found) : found;
-    }
-    return { .result = LookupResult::Missing };
+    if (failure)
+        return *failure;
+    if (isValue && table.later().contains(rest.front()))
+        return at({ .result = LookupResult::Later });
+    if (auto const hidden = meaningsIn(tables, rest.first(1), wanted, Audience::Module); !hidden.empty())
+        return at({ .result = LookupResult::Private, .entry = hidden.front() });
+    return at({ .result = LookupResult::Missing });
 }
 
 Lookup NameLookup::find(std::span<std::string_view const> parts, std::span<NameKind const> kinds) const
 {
-    auto const name = parts.front();
-    if (parts.size() == 1)
-        return findFirst(name, kinds);
-    if (std::ranges::contains(kinds, NameKind::Value))
-        if (auto const value = findFirst(name, Values);
-            value.result != LookupResult::Missing && value.result != LookupResult::Lost)
-            return value;
-
-    // Only a case can be meant to be in a union.
-    auto const isCase = parts.size() == 2 && std::ranges::contains(kinds, NameKind::Case)
-                        && syntax::isCapitalized(parts.back());
-    auto failure = std::optional<Lookup> {};
-    auto hasCandidate = false;
-    auto const search = [&](auto const& headsOf) -> std::optional<Lookup> {
-        for (auto const kind: Containers)
-        {
-            auto const heads = headsOf(kind);
-            if (auto found = findBelowOne(heads, parts, kinds, failure))
-                return found;
-            hasCandidate = hasCandidate || (!heads.empty() && (kind == NameKind::Module || isCase));
-        }
-        return std::nullopt;
+    if (parts.size() > 1 || !std::ranges::contains(kinds, NameKind::Value))
+        return findFirst(parts, kinds);
+    auto const isFound = [](Lookup const& found) {
+        return found.result == LookupResult::Found || found.result == LookupResult::Ambiguous;
     };
-    auto const headsIn = [&](NameTable const& table) {
-        return [&](NameKind kind) {
-            auto const* const head = table.find(name, { &kind, 1 }, Audience::Module).entry;
-            return head == nullptr ? std::vector<NameEntry const*> {} : std::vector { head };
-        };
-    };
-    for (auto const& frame: _frames | std::views::reverse)
-    {
-        if (auto const found = search(headsIn(*frame.own)))
-            return *found;
-        if (hasCandidate)
-            break;
-        if (auto const found = search([&](NameKind kind) { return openedHeads(frame, name, kind); }))
-            return *found;
-        if (hasCandidate)
-            break;
-    }
-    if (auto const found = search(headsIn(_builtins)))
-        return *found;
-    return failure ? *failure : findFirst(name, Modules);
-}
-
-/// Looks for a member in candidates that are equally close.
-/// @param failure Receives why there is none, unless it holds something that tells more.
-/// @return The member, an error if two candidates have it, or nothing if none has it.
-std::optional<Lookup> NameLookup::findBelowOne(std::span<NameEntry const* const> heads,
-                                               std::span<std::string_view const> parts,
-                                               std::span<NameKind const> kinds,
-                                               std::optional<Lookup>& failure) const
-{
-    auto result = std::optional<Lookup> {};
-    auto const* resultHead = static_cast<NameEntry const*>(nullptr);
-    for (auto const* const head: heads)
-    {
-        auto const found = findBelow(*head, parts, kinds);
-        if (found.result == LookupResult::Lost)
-            return found;
-        auto const hasMember = found.result != LookupResult::Missing && found.result != LookupResult::Later
-                               && found.result != LookupResult::Private;
-        if (hasMember && result)
-            return Lookup { .result = LookupResult::Ambiguous, .entry = resultHead, .other = head };
-        if (hasMember)
-        {
-            result = found;
-            resultHead = head;
-        }
-        else if (!failure
-                 || (failure->result == LookupResult::Missing && found.result != LookupResult::Missing))
-        {
-            failure = found;
-        }
-    }
-    return result;
+    auto const value = findFirst(parts, ValuesAndCases);
+    if (isFound(value) || !std::ranges::contains(kinds, NameKind::Type))
+        return value;
+    auto const type = findFirst(parts, Types);
+    return isFound(type) ? type : value;
 }
 
 void NameLookup::consider(ClosestName& closest, std::span<NameKind const> kinds) const
@@ -313,7 +296,8 @@ void considerNames(ClosestName& closest,
                    Audience audience)
 {
     for (auto const& [name, entries]: table.all())
-        if (table.find(name, kinds, audience).entry != nullptr)
+        if (auto const* const entry = table.find(name, kinds, audience).entry;
+            entry != nullptr && isDefinedFor(*entry, std::array { std::string_view { name } }))
             closest.consider(name);
 }
 

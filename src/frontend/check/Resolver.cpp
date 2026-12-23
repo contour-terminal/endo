@@ -33,11 +33,12 @@ namespace endo::frontend
 
 namespace
 {
-    constexpr auto ValueKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Conversion };
+    constexpr auto ValueKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
     constexpr auto OpenKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
     constexpr auto CaseKinds = std::array { NameKind::Case };
     constexpr auto TypeKinds = std::array { NameKind::Type };
-    constexpr auto ConversionKinds = std::array { NameKind::Conversion };
+    /// What a script was called with; a module has none.
+    constexpr auto ScriptArguments = std::string_view { "args" };
     constexpr auto ModuleKinds = std::array { NameKind::Module };
 
     constexpr auto StartsLikeCommand = std::string_view { "commands in files start with '&'" };
@@ -65,6 +66,16 @@ namespace
                                 || (let != syntax::LetKind::Mutable && isLambda(*binding.body)
                                     && std::holds_alternative<syntax::NamePattern>(binding.target->node));
         return isFunction ? DefinitionKind::Function : DefinitionKind::Value;
+    }
+
+    /// @return The number of parameters in front of `...rest`; nothing if there is no such parameter.
+    [[nodiscard]] std::optional<uint32_t> fixedArgumentsOf(syntax::Binding const& binding)
+    {
+        auto const rest =
+            std::ranges::find(binding.parameters, syntax::ParameterKind::Variadic, &syntax::Parameter::kind);
+        if (rest == binding.parameters.end())
+            return std::nullopt;
+        return static_cast<uint32_t>(rest - binding.parameters.begin());
     }
 
     /// Finds the names of a file. The statements are visited in order, one after the other; only what is
@@ -125,10 +136,10 @@ namespace
         {
             for (auto const& statement: statements)
             {
-                std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
-                _errors.unmute();
                 forEachDefinedName(*statement,
                                    [&](std::string_view name) { _lookup.current().later().remove(name); });
+                std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
+                _errors.unmute();
             }
         }
 
@@ -179,7 +190,7 @@ namespace
             auto const& name = property.name.name;
             checkDefinedOnce(name, property.name.range, property);
             auto entry =
-                NameEntry { .kind = NameKind::Value, .visibility = property.visibility, .inside = {} };
+                NameEntry { .kind = NameKind::Value, .visibility = property.visibility, .isProperty = true };
             for (auto const& accessor: property.accessors)
             {
                 auto const isGetter = accessor.kind == syntax::AccessorKind::Get;
@@ -319,6 +330,7 @@ namespace
             bindPattern(*binding.target, [&](std::string_view name, syntax::NodeId node) {
                 auto const target = addBinding(
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
+                _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -517,8 +529,8 @@ namespace
                 return std::nullopt;
             auto type = parts | std::ranges::to<std::vector>();
             type.back().remove_prefix(Prefix.size());
-            auto const found = _lookup.find(type, ConversionKinds);
-            if (found.result != LookupResult::Found)
+            auto const found = _lookup.find(type, TypeKinds);
+            if (found.result != LookupResult::Found || !isCallable(found.entry->form))
                 return std::nullopt;
             return std::get<TypeRef>(*found.entry->target);
         }
@@ -558,6 +570,23 @@ namespace
             if (found.result == LookupResult::Found)
             {
                 auto const& node = *nodes[found.used - 1];
+                if (found.entry->target == Target { BuiltinRef { std::string { ScriptArguments } } }
+                    && _result.kind == typedtree::FileKind::Module)
+                {
+                    _errors.add(node.range,
+                                ScriptArguments,
+                                std::format("only a script has '{}'", ScriptArguments),
+                                "pass it as a parameter");
+                    return;
+                }
+                if (!canBeValue(*found.entry))
+                {
+                    _reporter.reportTypeAsValue(node.range,
+                                                std::span { parts }.first(found.used),
+                                                *found.entry,
+                                                _callee == nodes.back() ? IsCalled::Yes : IsCalled::No);
+                    return;
+                }
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
@@ -592,6 +621,12 @@ namespace
             }
         }
 
+        /// @return Whether a name in an expression can have this meaning.
+        [[nodiscard]] static bool canBeValue(NameEntry const& entry) noexcept
+        {
+            return entry.kind != NameKind::Type || isCallable(entry.form);
+        }
+
         /// @return What a value refers to; nothing if it is a property that lacks that function.
         [[nodiscard]] std::optional<Target> targetOf(NameEntry const& entry, Access access) const
         {
@@ -599,11 +634,7 @@ namespace
                 return entry.target;
             if (entry.setter)
                 return entry.setter;
-            auto const* const own = std::get_if<TopLevelRef>(&*entry.target);
-            auto const isGetter =
-                own != nullptr
-                && _result.bindings[static_cast<std::size_t>(own->binding)].kind == BindingKind::Getter;
-            return isGetter ? std::nullopt : entry.target;
+            return entry.isProperty ? std::nullopt : entry.target;
         }
 
         // }}}
@@ -634,14 +665,8 @@ namespace
                                            std::size_t index,
                                            std::string_view name) const
         {
-            if (type != nullptr && type->declaration != nullptr)
-            {
-                auto const& parameters = type->declaration->parameters;
-                return index < parameters.size() && parameters[index].type != nullptr;
-            }
-            // Types of the language have no parameters for values. Of an imported type it is not known.
-            if (type != nullptr && std::get<TypeRef>(*type->target).module == BuiltinModule)
-                return false;
+            if (type != nullptr)
+                return index < type->parameters.size() && type->parameters[index] == ParameterKind::Value;
             auto const parts = partsOf(name);
             return find(parts, TypeKinds).result != LookupResult::Found
                    && (_locals.find(parts.front()) != nullptr
@@ -658,6 +683,11 @@ namespace
                 return;
             }
             auto const found = find(parts, ValueKinds);
+            if (found.result == LookupResult::Found && !canBeValue(*found.entry))
+            {
+                _reporter.reportTypeAsValue(argument.range, parts, *found.entry, IsCalled::No);
+                return;
+            }
             auto const target =
                 found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;
             if (target)
@@ -740,6 +770,7 @@ namespace
                     return;
                 }
             }
+            _callee = call.callee.get();
             walkChildren(call);
         }
 
@@ -925,7 +956,8 @@ namespace
         {
             reportMisplaced(statement, "type");
             _errors.forgive(type.name.name);
-            for (auto const& name: casesOf(&type))
+            auto const description = describe(type);
+            for (auto const& name: description.cases)
                 _errors.forgive(name);
         }
 
@@ -1015,6 +1047,7 @@ namespace
         std::map<std::pair<NameTable const*, std::string_view>, Definition> _definitions;
         std::string_view _parameter; ///< The parameter whose type is visited; empty if there is none.
         uint32_t _localCount = 0;    ///< The locals so far, in the current function or in `main`.
+        syntax::Expr const* _callee = nullptr; ///< What the last visited call calls.
         NameReporter _reporter;
     };
 
@@ -1054,11 +1087,34 @@ ResolvedFile resolve(syntax::File file,
     return result;
 }
 
+namespace
+{
+    /// @return What a definition is for other files, if there is no other half of it.
+    [[nodiscard]] ValueKind kindOf(BindingKind kind)
+    {
+        // In the order of BindingKind.
+        constexpr auto Kinds = std::to_array<ValueKind>(
+            { ValueKind::Value, ValueKind::Value, ValueKind::ReadOnly, ValueKind::WriteOnly });
+        return std::span { Kinds }[static_cast<std::size_t>(kind)];
+    }
+} // namespace
+
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
-    auto interface = ModuleInterface { .name = std::move(name), .values = {}, .types = {}, .lostNames = {} };
+    auto interface = ModuleInterface {
+        .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
+    };
     for (auto const& binding: file.bindings)
-        interface.values.insert_or_assign(binding.name, ModuleValue { .visibility = binding.visibility });
+    {
+        // A module defines each name once, so a second binding is the other half of a property.
+        auto const isNew = !interface.values.contains(binding.name);
+        interface.values.insert_or_assign(
+            binding.name,
+            ModuleValue { .visibility = binding.visibility,
+                          .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
+                          .fixedArguments = binding.fixedArguments,
+                          .type = {} });
+    }
     addTypesTo(file.file.statements, interface);
     return interface;
 }

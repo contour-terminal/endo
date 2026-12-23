@@ -70,14 +70,6 @@ inline constexpr auto TypeConstructorInfos = std::to_array<TypeConstructorInfo>(
     { .kind = TermKind::Seq, .name = "seq", .arity = 1 },
 });
 
-/// The name of a type that a file or the catalogue declares.
-struct TypeName
-{
-    std::string module; ///< As in typedtree::NamedType.
-    std::string name;   ///< The name in there.
-    auto operator<=>(TypeName const&) const = default;
-};
-
 // }}}
 // {{{ Limits
 

@@ -26,10 +26,8 @@ class NameTable;
 /// What a name stands for.
 enum class NameKind : uint8_t
 {
-    Value, ///< A function, value or property.
-    Case,  ///< A case of a union.
-    /// A type as a function, `f64 n` or `Port x`. Such a type is also there as a Type.
-    Conversion,
+    Value,  ///< A function, value or property.
+    Case,   ///< A case of a union.
     Type,   ///< A type.
     Module, ///< A module.
     Lost,   ///< Unknown because of an error that has been reported.
@@ -45,15 +43,12 @@ struct NameEntry
     syntax::Visibility visibility {}; ///< Where it can be seen.
     /// The members of a module, or the cases of a type, which can be none; null for all others.
     std::shared_ptr<NameTable> inside;
-    /// The declaration of a type; null if it is not known, as for an imported one.
-    syntax::TypeDecl const* declaration = nullptr;
-};
-
-/// Whether a type can be used as a function.
-enum class TypeUse : uint8_t
-{
-    TypeOnly, ///< It cannot, as `list` or a record.
-    Callable, ///< It converts to that type: a number type, or a named type over a base.
+    std::string home;        ///< The origin() of the module that defines it.
+    bool isProperty = false; ///< Whether it is a property. A half that is not there cannot be used.
+    TypeForm form {};        ///< Of a type: what it is.
+    /// Of a type: what its parameters stand for. For a type of the language they are left out, since it has
+    /// none for values.
+    std::vector<ParameterKind> parameters;
 };
 
 /// @param entry A module or type.
@@ -68,6 +63,19 @@ enum class Audience : uint8_t
 {
     Public, ///< Those that are not private.
     Module, ///< All.
+};
+
+/// @return Whether a search takes a meaning into account.
+[[nodiscard]] constexpr bool isVisible(NameEntry const& entry, Audience audience) noexcept
+{
+    return audience == Audience::Module || entry.visibility != syntax::Visibility::Private;
+}
+
+/// Why there is a module.
+enum class ModuleReason : uint8_t
+{
+    Definition, ///< It is defined or imported.
+    Path,       ///< It is only a part of a longer name, as `Tools` in `import Tools.Text`.
 };
 
 /// What a search in a table found.
@@ -100,17 +108,13 @@ class NameTable
     void replaceValue(std::string_view name, NameEntry entry);
 
     /// Finds the module `name` in this one, and adds it if it is not there.
-    [[nodiscard]] NameTable& module(std::string_view name);
+    [[nodiscard]] NameTable& module(std::string_view name, ModuleReason reason = ModuleReason::Definition);
 
     /// Adds a module, or the names in it if this one has a module of that name.
     void addModule(std::string_view name, std::shared_ptr<NameTable> const& table);
 
     /// Adds a type and its cases, also as names of their own.
-    void addType(std::string_view name,
-                 TypeRef const& type,
-                 std::span<std::string const> cases,
-                 TypeUse use,
-                 syntax::TypeDecl const* declaration = nullptr);
+    void addType(std::string_view name, TypeRef const& type, ModuleType const& description);
 
     /// Adds all names of another table.
     void addAll(NameTable const& other);
@@ -140,6 +144,9 @@ class NameTable
 
     [[nodiscard]] NameCounts const& later() const noexcept { return _later; }
 
+    /// @return Whether the module is there only because of the names in it, see ModuleReason::Path.
+    [[nodiscard]] bool isOnlyPath() const noexcept { return _isOnlyPath; }
+
     /// States that nothing is known about the names, because the module could not be loaded.
     void setUnknown() noexcept { _isUnknown = true; }
 
@@ -156,6 +163,7 @@ class NameTable
     std::set<std::pair<std::string, std::string>> _containers;
     NameCounts _later;
     bool _isUnknown = false;
+    bool _isOnlyPath = false;
 };
 
 /// Where a name such as `Inner.x` belongs.
@@ -168,15 +176,14 @@ struct NamePlace
 /// Finds, or adds, the modules in front of a name.
 /// @param root Where the first part belongs.
 /// @param path The name.
-[[nodiscard]] NamePlace placeOf(NameTable& root, std::string_view path);
+/// @param reason Why these modules are there.
+[[nodiscard]] NamePlace placeOf(NameTable& root,
+                                std::string_view path,
+                                ModuleReason reason = ModuleReason::Definition);
 
-/// @param declaration A type; may be null.
-/// @return Its cases; none if it is no union.
-[[nodiscard]] std::vector<std::string> casesOf(syntax::TypeDecl const* declaration);
-
-/// @param declaration A type; may be null.
-/// @return Whether it can be used as a function.
-[[nodiscard]] TypeUse useOf(syntax::TypeDecl const* declaration);
+/// @param declaration A type.
+/// @return What other files can know about it.
+[[nodiscard]] ModuleType describe(syntax::TypeDecl const& declaration);
 
 /// @param catalogue The built-in functions and types.
 /// @return Their names, and those that are part of the language.

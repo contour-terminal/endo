@@ -158,14 +158,14 @@ void Inferrer::severalRecords(SourceRange range,
                               std::span<DeclaredRecord const* const> records,
                               std::string_view which)
 {
-    auto const names =
-        records
-        | std::views::transform([](auto const* record) { return std::string_view { record->name.name }; })
-        | std::ranges::to<std::vector>();
+    auto const names = records
+                       | std::views::transform([](auto const* record) { return toString(record->name); })
+                       | std::ranges::to<std::vector>();
+    auto const texts = names | std::ranges::to<std::vector<std::string_view>>();
     auto write = TermWriter { _unifier };
     auto const first = write(_unifier.part(records.front()->fields.front().type.type, 0));
     _errors.report(range,
-                   std::format("several record types have {}: {}", which, joined(names)),
+                   std::format("several record types have {}: {}", which, joined(texts)),
                    std::format("add a type annotation, as in (x: {})", first));
 }
 
