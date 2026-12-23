@@ -19,16 +19,7 @@ cd_alias_unit_function.endo  not supported yet: commands
 cd_extra_args_rejected.endo  the checker does not check the arguments or redirections of the built-in command 'cd'
 cd_redirect_rejected.endo  the checker does not check the arguments or redirections of the built-in command 'cd'
 cd_splat_rejected.endo  the checker does not check the arguments or redirections of the built-in command 'cd'
-clip_args.endo  not supported yet: the directive 'expect-clipboard'
-clip_denied.endo  not supported yet: the directive 'mock-clipboard'
 clip_help.endo  not supported yet: commands
-clip_mime_osc52_refused.endo  not supported yet: the directive 'mock-clipboard'
-clip_mime_osc5522.endo  not supported yet: the directive 'expect-clipboard'; not supported yet: the directive 'mock-clipboard'
-clip_no_terminal.endo  not supported yet: the directive 'mock-clipboard'
-clip_primary.endo  not supported yet: the directive 'expect-clipboard'; not supported yet: the directive 'mock-clipboard'
-clip_stdin.endo  not supported yet: the directive 'expect-clipboard'
-clip_substitution.endo  not supported yet: the directive 'expect-clipboard'
-clip_unconfirmed.endo  not supported yet: the directive 'mock-clipboard'
 cp_recursive.endo  not supported yet: commands
 cut_chars.endo  not supported yet: commands
 cut_fields.endo  not supported yet: commands

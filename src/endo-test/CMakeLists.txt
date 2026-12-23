@@ -17,6 +17,7 @@ if(ENDO_TESTING)
         TestExecutor.hpp TestExecutor.cpp
         TestReporter.hpp TestReporter.cpp
         IsolineRunner.hpp IsolineRunner.cpp
+        MockClipboard.hpp MockClipboard.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         Shard.hpp
@@ -61,6 +62,7 @@ if(ENDO_TESTING)
         Shard.hpp Shard_test.cpp
         SkipLists_test.cpp
         IsolineRunner.hpp IsolineRunner.cpp
+        MockClipboard.hpp MockClipboard.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         SkipLists.hpp SkipLists.cpp
@@ -68,7 +70,7 @@ if(ENDO_TESTING)
         TestFileParser.hpp TestFileParser.cpp
         TestReporter.hpp TestReporter.cpp
     )
-    target_link_libraries(test-endo-test PRIVATE endo-program core::testing Catch2::Catch2)
+    target_link_libraries(test-endo-test PRIVATE endo-program core::testing core::tui Catch2::Catch2)
     target_compile_definitions(test-endo-test PRIVATE
         ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME test-endo-test COMMAND test-endo-test)

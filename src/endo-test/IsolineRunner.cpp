@@ -2,6 +2,7 @@
 #include "IsolineRunner.hpp"
 
 #include <core/Environment.hpp>
+#include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
@@ -31,6 +32,7 @@
 #include <variant>
 #include <vector>
 
+#include "MockClipboard.hpp"
 #include "MockSystem.hpp"
 #include "OutputCheck.hpp"
 #include "TestProcesses.hpp"
@@ -63,14 +65,6 @@ namespace
     };
 
     constexpr auto MissingDirectives = std::array {
-        MissingDirective { .name = "expect-clipboard",
-                           .isUsed =
-                               [](TestFile const& t) {
-                                   return !t.expectedClipboard.empty() || t.expectedClipboardType.has_value()
-                                          || t.expectedClipboardTarget.has_value();
-                               } },
-        MissingDirective { .name = "mock-clipboard",
-                           .isUsed = [](TestFile const& t) { return t.mockClipboard.has_value(); } },
         // With `# source-file:`, the prompts are the parts of one program.
         MissingDirective {
             .name = "session-separator",
@@ -358,7 +352,8 @@ namespace
         runtime::Ending ending;
         std::string output;
         std::string errors;
-        std::optional<std::string> variableMismatch; ///< See variableMismatch().
+        std::optional<std::string> variableMismatch;  ///< See variableMismatch().
+        std::optional<std::string> clipboardMismatch; ///< See checkClipboardExpectations().
     };
 
     /// The variables that name the home directory, on one system or another.
@@ -454,6 +449,16 @@ namespace
         if (!programs.empty())
             surroundings.conventions.knownPrograms = &programs;
 
+        // `clip` talks to a scripted terminal, never to the one running the tests.
+        auto const terminalName = test.mockClipboard.value_or(std::string { DefaultClipboardTerminal });
+        auto clipboard = mockClipboardTerminal(terminalName);
+        if (!clipboard)
+            return std::unexpected { std::format("Unknown mock-clipboard terminal \"{}\"", terminalName) };
+        auto clipboardClock = core::platform::ManualClock {};
+        surroundings.makeClipboard = [&clipboard, &clipboardClock] {
+            return core::tui::ClipboardWriter { clipboard->factory(clipboardClock), clipboardClock };
+        };
+
         auto system = program::System { std::move(surroundings) };
         auto host = FileHost { output, errors };
         return system.createSession(host)
@@ -462,7 +467,8 @@ namespace
                 return Execution { .ending = std::move(ending),
                                    .output = output.content(),
                                    .errors = errors.content(),
-                                   .variableMismatch = variableMismatch(test, environment) };
+                                   .variableMismatch = variableMismatch(test, environment),
+                                   .clipboardMismatch = checkClipboardExpectations(test, *clipboard) };
             });
     }
 
@@ -508,6 +514,7 @@ namespace
         auto const [code, message] = program::exitOf(execution->ending, test.relativePath);
         auto mismatch = mismatchOf(test, execution->output, code, execution->errors + message)
                             .or_else([&] { return execution->variableMismatch; })
+                            .or_else([&] { return execution->clipboardMismatch; })
                             .or_else([&] { return missingWarning(test, warnings); });
         for (auto const& expr: test.expectExprs)
             if (!mismatch)

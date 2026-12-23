@@ -80,7 +80,7 @@ Test File Format:
     # only-on: posix|windows     Skip the test on other systems (isoline mode)
     # expect-warning: <substring> Expected warning (isoline mode); -v shows those that are not expected
     # expect-env: KEY=VALUE      Verify environment variable after execution
-    # mock-clipboard: <terminal> Terminal `clip` talks to (shell mode): osc52, osc5522, deny, silent, none
+    # mock-clipboard: <terminal> Terminal `clip` talks to (shell and strict tests): osc52, osc5522, deny, silent, none
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)
     # expect-clipboard-type: <t> Expected MIME type of the last copy (empty for OSC 52)
     # expect-clipboard-target: <s> Expected selection of the last copy: clipboard or primary

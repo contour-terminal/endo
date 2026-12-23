@@ -8,4 +8,4 @@
 
 uses console, process
 
-& clip text
+& clip text 2>&1
