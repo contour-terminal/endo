@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -17,6 +18,9 @@ namespace endo::format
 
 namespace
 {
+    /// The operators that can end a line and are written in front of the next one.
+    constexpr auto TrailingOperators = std::to_array<std::string_view>({ "|>", "&&", "||" });
+
     namespace syntax = frontend::syntax;
 
     /// A comment with its place in the code.
@@ -120,8 +124,10 @@ namespace
         return std::nullopt;
     }
 
-    /// @return Whether a statement has a `(* … *)` with code in front of it and behind it on its line. The
-    ///         formatter has no place for some of these, which is a mistake of nobody.
+    /// @return Whether a statement has a comment between two words of its code that can have no place in
+    /// another
+    ///         layout: a `(* … *)` with code behind it on its line, or a comment behind an operator that ends
+    ///         a line, which the formatter writes in front of the next one. That is a mistake of nobody.
     [[nodiscard]] bool hasCommentInCode(frontend::SourceLines const& lines,
                                         syntax::File const& file,
                                         syntax::Stmt const& statement)
@@ -130,16 +136,26 @@ namespace
             file.comments, statement.range.line, {}, [](syntax::Comment const& each) {
                 return each.range.line;
             });
+        auto const columnOffset = [&](frontend::SourcePosition position) {
+            return lines.offsetOf(position) - lines.offsetOf({ .line = position.line, .column = 1 });
+        };
         return std::ranges::any_of(
             std::ranges::subrange { first, file.comments.end() }
                 | std::views::take_while(
                     [&](syntax::Comment const& each) { return each.range.line <= statement.range.endLine; }),
             [&](syntax::Comment const& each) {
-                if (each.form != syntax::CommentForm::Block || each.place != syntax::CommentPlace::BehindCode)
+                if (each.place != syntax::CommentPlace::BehindCode)
+                    return false;
+                auto code =
+                    lines.line(each.range.line).substr(0, columnOffset(frontend::startOf(each.range)));
+                code = code.substr(0, code.find_last_not_of(" \t") + 1);
+                if (std::ranges::any_of(TrailingOperators,
+                                        [&](std::string_view word) { return code.ends_with(word); }))
+                    return true;
+                if (each.form != syntax::CommentForm::Block)
                     return false;
                 auto const rest = lines.line(each.range.endLine);
-                auto const end = lines.offsetOf(frontend::endOf(each.range))
-                                 - lines.offsetOf({ .line = each.range.endLine, .column = 1 });
+                auto const end = columnOffset(frontend::endOf(each.range));
                 return end < rest.size()
                        && rest.substr(end).find_first_not_of(" \t") != std::string_view::npos;
             });

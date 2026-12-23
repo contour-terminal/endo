@@ -64,10 +64,33 @@ void Layouter::stage(Stage const& each)
     redirectsBefore(_source.source().size() + 1);
 }
 
-void Layouter::layout(CommandExpr const& node, Expr const& /*expr*/)
+void Layouter::layout(CommandExpr const& node, Expr const& expr)
 {
     _out.write("& ");
-    if (!node.env.empty())
+    if (!node.env.empty() && !_out.isTrying()
+        && _out.hasCommentBetween(startOffset(expr.range), endOffset(expr.range)))
+    {
+        // A comment in the block needs the variables on lines of their own.
+        _out.write("{");
+        _out.indent();
+        auto from = startOffset(expr.range);
+        for (auto const& variable: node.env)
+        {
+            _out.newline();
+            commentsBeforeWord(variable.name, from);
+            _out.write(variable.name);
+            _out.write(" = ");
+            expression(*variable.value);
+            from = endOffset(variable.value->range);
+            _out.commentsBehind(sourceBehind(from));
+        }
+        _out.newline();
+        commentsBeforeWord("}", from);
+        _out.dedent();
+        _out.newline();
+        _out.write("} ");
+    }
+    else if (!node.env.empty())
     {
         _out.write("{ ");
         auto separator = std::string_view {};

@@ -309,7 +309,16 @@ void Layouter::layout(Let const& let)
 void Layouter::clause(Clause const& clause)
 {
     comments(clause.range);
-    _out.write(ClauseWords[indexOf(clause.kind)]);
+    auto const word = ClauseWords[indexOf(clause.kind)];
+    // With a comment in it, a condition is laid out as a body is, which has a place for the comment.
+    if (!_out.isTrying()
+        && _out.hasCommentBetween(startOffset(clause.range), endOffset(clause.condition->range)))
+    {
+        _out.write(word.substr(0, word.size() - 1));
+        body(*clause.condition);
+        return;
+    }
+    _out.write(word);
     head(*clause.condition);
 }
 
