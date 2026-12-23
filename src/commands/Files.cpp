@@ -741,8 +741,9 @@ int runCp(Context& context, std::span<std::string const> arguments)
     auto exitCode = 0;
     for (auto const& source: sources)
     {
-        auto const target =
-            intoDirectory ? destination / std::filesystem::path(source).filename() : destination;
+        // `foo/` goes into the directory as `foo`, `foo/.` and `foo/..` go there without a name of their own.
+        auto const name = lastPart(source);
+        auto const target = intoDirectory && name != "." && name != ".." ? destination / name : destination;
         auto const copied = copyOperand(context, source, target, options);
         if (!copied)
             return exitCodeOf(copied.error());

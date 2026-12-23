@@ -6,6 +6,7 @@
 #include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/TerminalChannel.hpp>
 
+#include <tuple>
 #include <utility>
 
 #include <commands/PipeSupport.hpp>
@@ -46,12 +47,14 @@ System::System(Surroundings surroundings):
         .random = core::systemRandom(),
         .conventions = _surroundings.conventions,
         .colors = _surroundings.colors,
-        .arguments = {},
+        .arguments = _surroundings.arguments,
         .streams = { .input = _surroundings.standard.input,
                      .output = _surroundings.standard.output,
                      .errors = _surroundings.standard.errors },
     } }
 {
+    for (auto& language: _surroundings.languages)
+        std::ignore = _highlighters.registerLanguage(std::move(language));
 }
 
 std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host)

@@ -79,6 +79,21 @@ class Processes
     [[nodiscard]] std::optional<std::expected<void, CommandError>> exec(
         std::string_view program, std::span<std::string const> arguments, StopQuestion const& stop);
 
+    /// Runs a program that nobody watches, and waits for it. Its input and output are the null device, and it
+    /// is in a process group of its own, so Ctrl-C in a terminal does not reach it.
+    /// @param program The name or the path of the program.
+    /// @param arguments Its arguments.
+    /// @param stop Is asked all the time. If it says yes, the program and its group are ended, by force if
+    /// need
+    ///             be.
+    /// @param errors Receives the start of what the program writes as errors.
+    /// @return As exec().
+    [[nodiscard]] std::optional<std::expected<void, CommandError>> execDetached(
+        std::string_view program,
+        std::span<std::string const> arguments,
+        StopQuestion const& stop,
+        std::string& errors);
+
     /// @return The running processes, by their number. The own one is always there.
     [[nodiscard]] std::vector<ProcessInfo> list() const;
 
@@ -94,6 +109,16 @@ class Processes
     [[nodiscard]] std::expected<void, std::string> signal(int64_t signal, int64_t process);
 
   private:
+    /// Finds a program.
+    /// @return What to start, or why it cannot run.
+    [[nodiscard]] std::expected<platform::SpawnConfig, CommandError> configOf(
+        std::string_view program, std::span<std::string const> arguments) const;
+
+    /// Starts a program.
+    /// @return The process, or why it did not start.
+    [[nodiscard]] std::expected<core::platform::ProcessId, CommandError> start(
+        std::string_view program, platform::SpawnConfig const& config);
+
     Dependencies _dependencies; ///< What the functions work with.
 };
 

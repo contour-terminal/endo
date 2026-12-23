@@ -126,14 +126,18 @@ namespace
         {
         }
 
-        void write(runtime::Stream stream, std::string_view text) noexcept override
+        [[nodiscard]] platform::WriteResult write(runtime::Stream stream,
+                                                  std::string_view text) noexcept override
         {
             auto const& file = stream == runtime::Stream::Output ? *_output : *_errors;
             // If the disk is full, the comparison of the output fails.
-            static_cast<void>(platform::writeAll(file.handle(), text));
+            return platform::writeAll(file.handle(), text);
         }
 
-        void flush() noexcept override {}
+        [[nodiscard]] platform::WriteResult flush() noexcept override
+        {
+            return platform::WriteResult::Complete;
+        }
 
         [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
 

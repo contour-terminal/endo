@@ -529,6 +529,8 @@ cp [-rfnvR] [--recursive] [--force] [--no-clobber] [--verbose] [--] source... de
 
 **Description:** Copies SOURCE to DEST, or multiple SOURCE(s) to an existing DIRECTORY. By default,
 overwrites existing destination files. Copying a directory requires the `-r` flag.
+If DEST is an existing directory, a copied directory goes into it under its own name, also when SOURCE ends with a
+slash: `cp -r foo/ dir` makes `dir/foo`, as GNU `cp` does. `cp -r foo/. dir` copies only what is in `foo`.
 
 **Options:**
 

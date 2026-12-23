@@ -34,12 +34,13 @@ namespace
 class TestHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream stream, std::string_view text) noexcept override
+    platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
         (stream == runtime::Stream::Output ? output : errors) += text;
+        return platform::WriteResult::Complete;
     }
 
-    void flush() noexcept override {}
+    platform::WriteResult flush() noexcept override { return platform::WriteResult::Complete; }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
 

@@ -87,8 +87,9 @@ struct Exit
 
 /// @param ending How a program ended.
 /// @param file The file of the program, for the messages about failures whose place is not known.
-/// @return The exit code: 0 if it ran to its end, its own if it ended itself, 130 after Ctrl-C, and 1 in
-///         every other case, which the message explains.
+/// @return The exit code: 0 if it ran to its end, its own if it ended itself, 130 after Ctrl-C, 141 if
+///         it was stopped because nobody reads its output any more, and 1 in every other case, which the
+///         message explains.
 [[nodiscard]] Exit exitOf(runtime::Ending const& ending, std::string_view file);
 
 } // namespace endo::program

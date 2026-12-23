@@ -53,12 +53,17 @@ namespace
 class OutputHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream /*stream*/, std::string_view text) noexcept override
+    endo::platform::WriteResult write(runtime::Stream /*stream*/, std::string_view text) noexcept override
     {
         std::fwrite(text.data(), 1, text.size(), stdout);
+        return endo::platform::WriteResult::Complete;
     }
 
-    void flush() noexcept override { std::fflush(stdout); }
+    endo::platform::WriteResult flush() noexcept override
+    {
+        std::fflush(stdout);
+        return endo::platform::WriteResult::Complete;
+    }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
 };

@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+#include <commands/BuiltinProcess.hpp>
 #include <dap/DapServer.hpp>
 
 #if defined(_WIN32)
@@ -287,14 +288,19 @@ int main(int argc, char const* argv[])
     auto const args = std::span(argv, static_cast<size_t>(argc));
     auto const programName = args.empty() ? "endo"sv : std::string_view(args[0]);
 
+    // A built-in command in a process of its own, for a job. It needs neither the shell nor an engine.
+    if (!args.empty())
+        if (auto const exitCode = endo::commands::runBuiltinProcess(args.subspan(1)))
+            return *exitCode;
+
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
         return endo::format::runFormatCommand(args.subspan(2));
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    // Handle `endo --engine=isoline FILE` before general argument parsing
-    if (args.size() == 3 && std::string_view(args[1]) == "--engine=isoline"sv)
-        return endo::engine::runFile(args[2]);
+    // Handle `endo --engine=isoline FILE ARGUMENTS` before general argument parsing
+    if (args.size() >= 3 && std::string_view(args[1]) == "--engine=isoline"sv)
+        return endo::engine::runFile(args[2], args.subspan(3));
 #endif
 
     // Handle `endo agent <subcommand>` before general argument parsing

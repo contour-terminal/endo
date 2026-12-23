@@ -914,19 +914,7 @@ Shell::Shell(TTY& tty,
 
     // Teach the highlighters endo's own language, for .endo files, ```endo fences, agent-mode
     // code blocks and diffs, and the history listings.
-    auto const endoLanguage = _highlighters.registerLanguage(core::tui::LanguageDefinition {
-        .name = "endo",
-        .extensions = { ".endo" },
-        .fenceTags = { "endo" },
-        .highlight = [](std::string_view line, core::tui::HighlightState /*state*/)
-            -> std::pair<core::tui::HighlightMap, core::tui::HighlightState> {
-            auto const endoMap = endo::computeHighlightMap(line);
-            auto map = core::tui::HighlightMap(line.size(), core::tui::HighlightCategory::Default);
-            for (std::size_t i = 0; i < endoMap.size() && i < map.size(); ++i)
-                map[i] = static_cast<core::tui::HighlightCategory>(endoMap[i]);
-            return { std::move(map), core::tui::HighlightState::Normal };
-        },
-    });
+    auto const endoLanguage = _highlighters.registerLanguage(endoLanguageDefinition());
     // A fresh registry refuses only a name, extension or tag core::tui already ships, and it
     // ships none of endo's.
     assert(endoLanguage.has_value() && "core::tui claims a name, extension or fence tag of endo's");
