@@ -1,4 +1,0 @@
-config_C.endo  not supported yet: the directive 'source-file'
-config_build_config.endo  not supported yet: the directive 'source-file'
-fallback_empty.endo  not supported yet: the directive 'source-file'
-options.endo  not supported yet: the directive 'source-file'

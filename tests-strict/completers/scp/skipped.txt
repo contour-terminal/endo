@@ -1,2 +1,0 @@
-host_completion.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-option_completion.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'

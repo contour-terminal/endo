@@ -1,4 +1,0 @@
-fallback_empty.endo  not supported yet: the directive 'source-file'
-options.endo  not supported yet: the directive 'source-file'
-run_options.endo  not supported yet: the directive 'source-file'
-subcommands.endo  not supported yet: the directive 'source-file'

@@ -1,7 +1,0 @@
-dash_F_expects_file.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-dash_i_expects_file.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-dash_t_expects_file.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-host_completion.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-host_then_dash_i.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-normal_arg_not_file.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
-option_completion.endo  not supported yet: the directive 'aux-file'; not supported yet: the directive 'source-file'
