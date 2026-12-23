@@ -17,8 +17,8 @@
 #include <isoline/api/Store.hpp>
 #include <isoline/api/Types.hpp>
 #include <isoline/binary/Types.hpp>
-#include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
+#include <runtime/SessionHost.hpp>
 
 namespace endo::runtime
 {
@@ -51,7 +51,7 @@ using KeptFunctions = std::map<std::string, isoline::api::OwnedRoot, std::less<>
 struct HostServices
 {
     isoline::api::Store& store; ///< The store of the program that calls.
-    Host& host;                 ///< The session's surroundings.
+    SessionHost& host;          ///< The session's surroundings.
     Interrupts& interrupts;     ///< The rules for Ctrl-C.
     std::string& complaint;     ///< Why a host function failed; see hostFailure().
     /// Describes a failed check by the number of its module and of its mark there: place and kind.

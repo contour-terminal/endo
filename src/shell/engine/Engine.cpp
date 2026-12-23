@@ -192,6 +192,8 @@ namespace
                               },
                               [](runtime::Exited const& exited) { return exited.code; },
                               [](runtime::Cancelled const&) { return CancelledExitCode; },
+                              // Only calls of kept functions end like this, not programs.
+                              [](runtime::LimitReached const&) { return EXIT_FAILURE; },
                               [&](runtime::Abandoned const& abandoned) {
                                   std::println(stderr, "{}: {}", file, abandoned.reason);
                                   return EXIT_FAILURE;

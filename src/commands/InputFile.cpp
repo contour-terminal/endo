@@ -8,6 +8,7 @@
 #include <fcntl.h>
 
 #include <commands/InputFile.hpp>
+#include <commands/Opening.hpp>
 
 namespace endo::commands
 {
@@ -63,10 +64,16 @@ std::expected<std::unique_ptr<InputFile>, std::string> InputFile::open(Context& 
         !files.isRegularFile(path) && !files.isDirectory(path) && (isDevice || files.exists(path));
     if (isPipeOrDevice)
     {
-        auto const handle = context.processes.openFile(path, O_RDONLY);
+        auto const handle = openUnlessStopped(context.processes, path, O_RDONLY, context.stop);
         if (!handle)
-            return std::unexpected(std::string { toString(handle.error()) });
-        return std::unique_ptr<InputFile> { new InputFile { context, *handle } };
+        {
+            // As when writing is stopped, so that runCommand() returns 130.
+            context.written = platform::WriteResult::Stopped;
+            return std::unexpected("interrupted");
+        }
+        if (!*handle)
+            return std::unexpected(std::string { toString(handle->error()) });
+        return std::unique_ptr<InputFile> { new InputFile { context, **handle } };
     }
 
     auto stream = files.openRead(path);

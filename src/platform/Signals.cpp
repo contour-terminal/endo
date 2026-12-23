@@ -45,6 +45,15 @@ std::span<NamedSignal const> namedSignals()
             { .number = SIGPIPE, .name = "PIPE" },
             { .number = SIGALRM, .name = "ALRM" },
             { .number = SIGTERM, .name = "TERM" },
+            // These stop a program, let it go on, or only tell it something. Windows has none of them.
+            { .number = SIGCONT, .name = "CONT" },
+            { .number = SIGSTOP, .name = "STOP" },
+            { .number = SIGTSTP, .name = "TSTP" },
+            { .number = SIGTTIN, .name = "TTIN" },
+            { .number = SIGTTOU, .name = "TTOU" },
+            { .number = SIGCHLD, .name = "CHLD" },
+            { .number = SIGWINCH, .name = "WINCH" },
+            { .number = SIGURG, .name = "URG" },
 #endif
         });
         std::ranges::sort(rows, {}, &NamedSignal::number);

@@ -110,6 +110,7 @@ struct TestLibrary
     core::platform::testing::TestWorkingDirectory directory { "/w" };
     FakeEntryReader entries;
     platform::testing::MockProcessManager manager;
+    platform::ProcessManager& programs = manager; ///< Starts the programs of `exec`.
     platform::testing::MockProcessProvider provider;
     FakeProcessControl control;
     FakeDownloader downloader;
@@ -121,7 +122,7 @@ struct TestLibrary
                                  .files = files,
                                  .directory = directory,
                                  .entries = entries,
-                                 .manager = manager,
+                                 .manager = programs,
                                  .provider = provider,
                                  .control = control,
                                  .downloader = downloader,
@@ -134,7 +135,11 @@ struct TestLibrary
                                  .arguments = { "first", "second" } } };
 
     /// Makes the program `/bin/tool`, which PATH finds, and the file `/w/file` with two lines.
-    TestLibrary()
+    TestLibrary(): TestLibrary { nullptr } {}
+
+    /// @param processes Starts the programs of `exec`; null for `manager`.
+    explicit TestLibrary(platform::ProcessManager* processes):
+        programs { processes != nullptr ? *processes : manager }
     {
         files.addDirectory("/w");
         files.setCurrentPath("/w");

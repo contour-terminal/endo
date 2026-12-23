@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
@@ -400,6 +401,7 @@ std::string describe(runtime::Ending const& ending)
                           [](runtime::RuntimeFailure const& failure) { return failure.message; },
                           [](runtime::Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
+                          [](runtime::LimitReached const&) { return std::string { "limit reached" }; },
                           [](runtime::Abandoned const& abandoned) { return abandoned.reason; },
                       },
                       ending);
@@ -497,7 +499,7 @@ struct Machine
     }
 
     Surroundings surroundings;
-    runtime::testing::TestLibrary system;
+    runtime::testing::TestLibrary system { &commands::testing::nativeProcesses() };
     TestHost host;
     bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
@@ -1119,6 +1121,213 @@ TEST_CASE("Trees.functions_of_the_front_end_that_run_commands")
         CHECK(machine.host.output == output);
         CHECK(machine.host.errors == errors);
     }
+}
+
+namespace
+{
+
+/// How a test calls a kept function.
+constexpr auto Name = "tool";
+
+/// Runs a program that keeps a function to complete arguments.
+/// @param build Builds the statements in front of its result, which has the text of the argument.
+void keepFunction(runtime::Session& session, std::function<std::vector<ExprId>(Program&)> const& build)
+{
+    auto program = Program {};
+    auto const& str = program.str;
+    auto const completion = program.builtinRecord("Completion",
+                                                  { { .name = "text", .type = str },
+                                                    { .name = "description", .type = str },
+                                                    { .name = "detail", .type = str } });
+    auto const completions = program.list(completion);
+    auto const entry = program.builtin("Completion.entry", program.fun({ str }, completion), 1);
+    auto const parameters = std::vector { program.list(str), str };
+    auto const keep = program.builtin(
+        "Completion.register", program.fun({ str, program.fun(parameters, completions) }, program.unit), 2);
+    auto body = build(program);
+    body.push_back(program.node(
+        ListExpr {}, completions, { program.callOf(entry, completion, { program.local(1, str) }) }));
+    auto const function = program.lambda({ Program::param(0, parameters[0]), Program::param(1, str) },
+                                         program.block(std::move(body)));
+    program.statements.push_back(program.callOf(keep, program.unit, { program.text(Name), function }));
+    auto const ending = session.run(compiled(program));
+    INFO((ending ? describe(*ending) : ending.error()));
+    REQUIRE(ending.has_value());
+    REQUIRE(std::holds_alternative<Completed>(*ending));
+}
+
+/// Calls the function that keepFunction() has kept.
+auto callFunction(runtime::Session& session, std::chrono::milliseconds limit)
+{
+    auto const* const function = session.completer(Name);
+    REQUIRE(function != nullptr);
+    auto result = session.call<std::vector<runtime::natives::Completion>>(
+        *function, limit, std::vector<std::string> { "first" }, std::string { "text" });
+    INFO((result ? std::string {} : result.error()));
+    REQUIRE(result.has_value());
+    return *std::move(result);
+}
+
+/// A loop without an end.
+ExprId endlessLoop(Program& program)
+{
+    return program.node(WhileExpr {}, program.unit, { program.flag(), program.nothing() });
+}
+
+/// Runs `endo-test-program` with arguments, and drops the result.
+ExprId runProgram(Program& program, std::vector<std::string> const& arguments)
+{
+    auto stage = CommandStage { .runs = ExternalProgram { program.text("endo-test-program") },
+                                .range = Program::Range,
+                                .arguments = {},
+                                .redirects = {} };
+    for (auto const& argument: arguments)
+        stage.arguments.push_back({ .value = program.text(argument), .pattern = {} });
+    auto const command = program.node(
+        CommandExpr { .mode = CommandMode::Print, .variables = {}, .input = {}, .stages = { stage } },
+        program.result(program.unit, program.error()));
+    return program.let(2, command);
+}
+
+/// Runs `endo-test-program` with `exec` and binds the result to a local.
+ExprId execProgram(Program& program, uint32_t local, TypeId error, std::vector<std::string> const& arguments)
+{
+    auto const texts = program.list(program.str);
+    auto const result = program.result(program.unit, error);
+    auto elements = std::vector<ExprId> {};
+    for (auto const& argument: arguments)
+        elements.push_back(program.text(argument));
+    auto const exec = program.use("exec", program.fun({ program.str, texts }, result), 2, {});
+    return program.let(
+        local,
+        program.callOf(
+            exec, result, { program.text(ENDO_TEST_PROGRAM), program.node(ListExpr {}, texts, elements) }));
+}
+
+} // namespace
+
+TEST_CASE("Trees.kept_functions")
+{
+    struct Row
+    {
+        std::string name;
+        std::function<std::vector<ExprId>(Program&)> build;
+        std::string ending;
+        std::string errors;
+        std::vector<runtime::CtrlC> interrupts;
+        std::chrono::milliseconds limit { 10'000 };
+    };
+
+    using enum runtime::CtrlC;
+    constexpr auto Short = std::chrono::milliseconds { 100 };
+    auto const setup = GENERATE(from_range(Setups));
+    auto& machine = machineFor(setup);
+    for (auto const& [name, build, expected, errors, interrupts, limit]: {
+             Row { .name = "prints, also by a command",
+                   .build =
+                       [](Program& p) {
+                           return std::vector { p.println(p.text("printed")), runProgram(p, { "both" }) };
+                       },
+                   .ending = "completed",
+                   .errors = "errors\n",
+                   .interrupts = {} },
+             Row { .name = "fails",
+                   .build =
+                       [](Program& p) {
+                           return std::vector { p.println(
+                               p.arith(ArithOp::Div, p.integer(), p.integer("0"))) };
+                       },
+                   .ending = "failure of divisionByZero in test.endo, line 1",
+                   .errors = {},
+                   .interrupts = {} },
+             Row { .name = "loops",
+                   .build = [](Program& p) { return std::vector { endlessLoop(p) }; },
+                   .ending = "limit reached",
+                   .errors = {},
+                   .interrupts = {},
+                   .limit = Short },
+             Row { .name = "loops in its cleanup too",
+                   .build =
+                       [](Program& p) {
+                           return std::vector { p.node(
+                               TryFinallyExpr {}, p.unit, { endlessLoop(p), endlessLoop(p) }) };
+                       },
+                   .ending = "limit reached",
+                   .errors = {},
+                   .interrupts = {},
+                   .limit = Short },
+             Row { .name = "runs a program for long",
+                   .build = [](Program& p) { return std::vector { runProgram(p, { "wait", "30000" }) }; },
+                   .ending = "limit reached",
+                   .errors = {},
+                   .interrupts = {},
+                   .limit = Short },
+             Row { .name = "exec",
+                   .build =
+                       [](Program& p) {
+                           auto const error = p.error();
+                           return std::vector { execProgram(p, 2, error, { "both" }),
+                                                execProgram(p, 3, error, { "wait", "30000" }) };
+                       },
+                   .ending = "limit reached",
+                   .errors = "errors\n",
+                   .interrupts = {},
+                   .limit = std::chrono::seconds { 2 } },
+             Row { .name = "Ctrl-C in a loop",
+                   .build = [](Program& p) { return std::vector { endlessLoop(p) }; },
+                   .ending = "cancelled",
+                   .errors = {},
+                   .interrupts = { NotPressed, Pressed } },
+             Row { .name = "Ctrl-C while a program runs",
+                   .build = [](Program& p) { return std::vector { runProgram(p, { "wait", "30000" }) }; },
+                   .ending = "cancelled",
+                   .errors = {},
+                   .interrupts = { NotPressed, NotPressed, NotPressed, NotPressed, NotPressed, Pressed } },
+         })
+    {
+        INFO(setup.name << ": " << name);
+        machine.reset();
+        machine.system.files.addExecutable(ENDO_TEST_PROGRAM);
+        keepFunction(*machine.session, build);
+        machine.host.reset(interrupts);
+        auto const start = std::chrono::steady_clock::now();
+        auto const result = callFunction(*machine.session, limit);
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 8 });
+        CHECK(describe(result.ending) == expected);
+        CHECK(result.errors == errors);
+        CHECK(result.value.has_value() == (expected == "completed"));
+        if (result.value)
+            CHECK(result.value->front().text == "text");
+        CHECK(machine.host.output.empty());
+        CHECK(machine.host.errors.empty());
+        CHECK(machine.surroundings.takeOutput().empty());
+        CHECK(machine.surroundings.takeErrors().empty());
+    }
+}
+
+TEST_CASE("Trees.a_kept_function_called_often_leaves_nothing_behind")
+{
+    // There is less room than one module, one handle or the smallest object for each call would need.
+    auto host = TestHost {};
+    auto system = runtime::testing::TestLibrary {};
+    auto limits = runtime::defaultLimits();
+    limits.maxInstances = 2;
+    limits.maxHostRoots = 1'000;
+    limits.maxGcHeapBytes = 200'000;
+    auto session = runtime::Session::create({ .limits = limits, .library = &system.library }, host);
+    INFO((session ? std::string {} : session.error()));
+    REQUIRE(session.has_value());
+    keepFunction(*session, [](Program&) { return std::vector<ExprId> {}; });
+    auto const* const function = session->completer(Name);
+    REQUIRE(function != nullptr);
+    auto const arguments = std::vector<std::string> {};
+    auto failed = 0;
+    for ([[maybe_unused]] auto const call: std::views::iota(0, 20'000))
+        if (auto const result = session->call<std::vector<runtime::natives::Completion>>(
+                *function, std::chrono::seconds { 10 }, arguments, std::string {});
+            !result || !result->value)
+            ++failed;
+    CHECK(failed == 0);
 }
 
 TEST_CASE("Trees.initialisation_order")

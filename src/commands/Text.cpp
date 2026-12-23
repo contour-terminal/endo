@@ -27,10 +27,15 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/InputFile.hpp>
+#include <commands/Opening.hpp>
 #include <commands/Rendering.hpp>
+#include <platform/Process.hpp>
+#include <platform/Streams.hpp>
 
 namespace endo::commands
 {
@@ -1207,6 +1212,87 @@ int runTr(Context& context, std::span<std::string const> arguments)
 // tee
 // ---------------------------------------------------------------------------
 
+namespace
+{
+    /// A file that `tee` writes to.
+    class CopyTarget
+    {
+      public:
+        /// Opens a file. Only a named pipe or a device is opened by its handle, as InputFile does: the file
+        /// system does not model them, and opening a pipe can take for ever.
+        /// @return The file, or nothing if that failed. If it was stopped, Context::written says so.
+        [[nodiscard]] static std::optional<CopyTarget> open(Context& context,
+                                                            std::string const& file,
+                                                            core::platform::WriteMode mode)
+        {
+            auto const path = core::platform::resolveDevicePath(file);
+            auto const& files = context.files;
+            auto const isDevice = path != std::filesystem::path(file);
+            auto const isPipeOrDevice =
+                !files.isRegularFile(path) && !files.isDirectory(path) && (isDevice || files.exists(path));
+            if (!isPipeOrDevice)
+            {
+                auto stream = files.openWrite(path, mode);
+                return stream ? std::optional { CopyTarget { *std::move(stream) } } : std::nullopt;
+            }
+            auto const start = mode == core::platform::WriteMode::Append ? O_APPEND : O_TRUNC;
+            auto const handle =
+                openUnlessStopped(context.processes, path, O_WRONLY | O_CREAT | start, context.stop);
+            if (!handle)
+                context.written = platform::WriteResult::Stopped;
+            if (!handle || !*handle)
+                return std::nullopt;
+            return CopyTarget { std::make_unique<OpenHandle>(context.processes, **handle) };
+        }
+
+        /// Writes to the file. Errors are left out, as everywhere in `tee`.
+        /// @return False if it was stopped. Context::written then says so.
+        [[nodiscard]] bool write(Context& context, std::string_view text) const
+        {
+            if (_stream)
+            {
+                _stream->write(text.data(), static_cast<std::streamsize>(text.size()));
+                return true;
+            }
+            if (platform::writeAll(_handle->get(), text, context.stop) != platform::WriteResult::Stopped)
+                return true;
+            context.written = platform::WriteResult::Stopped;
+            return false;
+        }
+
+      private:
+        /// Closes a handle in the end.
+        class OpenHandle
+        {
+          public:
+            OpenHandle(platform::ProcessManager& processes, core::platform::NativeHandle handle) noexcept:
+                _processes { &processes }, _handle { handle }
+            {
+            }
+
+            ~OpenHandle() { _processes->closeHandle(_handle); }
+
+            OpenHandle(OpenHandle const&) = delete;
+            OpenHandle(OpenHandle&&) = delete;
+            OpenHandle& operator=(OpenHandle const&) = delete;
+            OpenHandle& operator=(OpenHandle&&) = delete;
+
+            [[nodiscard]] core::platform::NativeHandle get() const noexcept { return _handle; }
+
+          private:
+            platform::ProcessManager* _processes;
+            core::platform::NativeHandle _handle;
+        };
+
+        explicit CopyTarget(std::unique_ptr<std::ostream> stream) noexcept: _stream { std::move(stream) } {}
+
+        explicit CopyTarget(std::unique_ptr<OpenHandle> handle) noexcept: _handle { std::move(handle) } {}
+
+        std::unique_ptr<std::ostream> _stream; ///< One of the two is null.
+        std::unique_ptr<OpenHandle> _handle;
+    };
+} // namespace
+
 int runTee(Context& context, std::span<std::string const> arguments)
 {
     auto mode = core::platform::WriteMode::Truncate;
@@ -1229,16 +1315,17 @@ int runTee(Context& context, std::span<std::string const> arguments)
             files.emplace_back(argument);
     }
 
-    auto streams = std::vector<std::unique_ptr<std::ostream>> {};
+    auto targets = std::vector<CopyTarget> {};
     for (auto const& file: files)
     {
-        auto stream = context.files.openWrite(core::platform::resolveDevicePath(file), mode);
-        if (!stream)
+        auto target = CopyTarget::open(context, file, mode);
+        if (!target)
         {
-            context.error(std::format("tee: {}: Permission denied", file));
-            return 1;
+            auto const isStopped = context.written == platform::WriteResult::Stopped;
+            context.error(std::format("tee: {}: {}", file, isStopped ? "interrupted" : "Permission denied"));
+            return 1; // runCommand() makes 130 of it if it was stopped.
         }
-        streams.push_back(std::move(*stream));
+        targets.push_back(*std::move(target));
     }
 
     while (true)
@@ -1248,8 +1335,9 @@ int runTee(Context& context, std::span<std::string const> arguments)
             return exitCodeOf(block.error());
         if (!*block)
             return 0;
-        for (auto const& stream: streams)
-            stream->write((*block)->data(), static_cast<std::streamsize>((*block)->size()));
+        for (auto const& target: targets)
+            if (!target.write(context, **block))
+                return 0;
         if (!context.write(**block))
             return 0;
     }
