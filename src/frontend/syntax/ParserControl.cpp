@@ -12,21 +12,35 @@ namespace endo::frontend::syntax
 /// `{ name = value; … }`, `{ record with name = value; … }` or a block.
 ExprPtr Parser::parseBraces()
 {
-    auto const opening = Opening { .text = "{", .range = peek().range };
+    auto const start = peek().range;
     take();
-    if (at(Token::BraceClose))
-        fail(spanFrom(opening.range), "there is nothing between the braces", "write () for no value");
+    return startsField() ? parseRecord(start) : parseBracedBlock(start);
+}
 
-    // It is a record if a field comes first. A field can have the name of a keyword.
-    if (at(Token::Identifier))
-    {
-        auto const next = _cursor.next().kind;
-        if (next == Token::Equal || next == Token::Colon || (next == Token::Semicolon && peek().isName()))
-        {
-            auto fields = parseFields(opening);
-            return make<Expr>(spanFrom(opening.range), Record { .fields = std::move(fields) });
-        }
-    }
+/// @return Whether a field of a record starts at the current token. It can have the name of a keyword.
+bool Parser::startsField()
+{
+    if (!at(Token::Identifier))
+        return false;
+    auto const next = _cursor.next().kind;
+    return next == Token::Equal || next == Token::Colon || (next == Token::Semicolon && peek().isName());
+}
+
+/// Reads the fields of a record.
+/// @param start The brace, which has been taken.
+ExprPtr Parser::parseRecord(SourceRange const& start)
+{
+    auto fields = parseFields({ .text = "{", .range = start });
+    return make<Expr>(spanFrom(start), Record { .fields = std::move(fields) });
+}
+
+/// Reads statements, or `record with` and fields.
+/// @param start The brace, which has been taken.
+ExprPtr Parser::parseBracedBlock(SourceRange const& start)
+{
+    auto const opening = Opening { .text = "{", .range = start };
+    if (at(Token::BraceClose))
+        fail(spanFrom(start), "there is nothing between the braces", "write () for no value");
 
     auto first = Item {};
     {

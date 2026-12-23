@@ -4,6 +4,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <format>
+#include <string>
+#include <string_view>
+
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
@@ -596,10 +600,36 @@ TEST_CASE("A line that begins with an operator further right belongs to a body",
         { "let r = match a with\n        | 0 -> b\n        | _ -> match d with\n               | _ -> c\n"
           "               |> f",
           "(let r (match a (arm 0 b) (arm _ (|> (match d (arm _ c)) f))))" },
-        { "if a then b else let x = 1 in x\n    |> f x", "(if a b (in (let x 1) (|> x (call f x))))" },
+        { "if a then b else let x = 1 in x\n    |> f x", "(|> (if a b (in (let x 1) x)) (call f x))" },
         // The text of a string does not start a line.
         { "let r = if a == \"\n\" then b else c\n    |> f", "(let r (|> (if (== a \"\\n\") b c) f))" },
     })));
+}
+
+TEST_CASE("A line that begins with an operator means the same at every indentation", "[frontend][parser]")
+{
+    // The value of a definition starts on its line, on a line of its own, and on one further right.
+    auto const& [value, printed] = GENERATE(values<Sample>({
+        { "a ?| b\n  |> f", "(|> (?| a b) f)" },
+        { "a ?| b\n  && c", "(&& (?| a b) c)" },
+        { "a ?| b\n  || c", "(|| (?| a b) c)" },
+        { "x <- a ?| b\n  |> f", "(<- x (|> (?| a b) f))" },
+        { "if a then b else c\n  |> f", "(|> (if a b c) f)" },
+        { "match a with | _ -> c\n  |> f", "(|> (match a (arm _ c)) f)" },
+        { "try a with | _ -> c\n  |> f", "(|> (try a with (arm _ c)) f)" },
+        { "try a finally c\n  |> f", "(|> (try a finally c) f)" },
+        { "fun x -> x\n  |> f", "(|> (lambda x x) f)" },
+    }));
+    auto const indentation = GENERATE(std::string_view { "" }, "\n    ", "\n            ");
+
+    auto source = std::string { "let r = " };
+    source += indentation;
+    auto const lineBreak = value.find('\n');
+    source += value.substr(0, lineBreak);
+    source += indentation.empty() ? "\n    " : indentation;
+    source += value.substr(lineBreak + 1);
+    CAPTURE(source);
+    CHECK(outcome(source) == std::format("(let r {})", printed));
 }
 
 TEST_CASE("Lines that begin with an operator in brackets", "[frontend][parser]")

@@ -41,6 +41,7 @@ inline constexpr auto DeceptiveCharacters = std::array {
     CharacterRange { .first = 0x200B, .last = 0x200F, .look = CharacterLook::Invisible },
     CharacterRange { .first = 0x2060, .last = 0x2060, .look = CharacterLook::Invisible },
     CharacterRange { .first = 0xFEFF, .last = 0xFEFF, .look = CharacterLook::Invisible },
+    CharacterRange { .first = 0x061C, .last = 0x061C, .look = CharacterLook::DirectionChange },
     CharacterRange { .first = 0x202A, .last = 0x202E, .look = CharacterLook::DirectionChange },
     CharacterRange { .first = 0x2066, .last = 0x2069, .look = CharacterLook::DirectionChange },
 };

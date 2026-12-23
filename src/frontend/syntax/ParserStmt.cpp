@@ -113,6 +113,10 @@ Parser::Item Parser::parseItem()
     };
 
     _layout.anchor = peek().serial;
+    // A statement that begins a line is the first body on it, so that the lines below it mean the same as
+    // when it stands behind a `=`.
+    if (peek().isFirstOnLine)
+        _layout.operators.line = peek().serial;
     auto const* const rule = findRow(Rules, peek().word, &StatementRule::word);
     if (rule != nullptr)
         return (this->*rule->parse)();
@@ -306,6 +310,7 @@ Parser::Item Parser::parseWhile()
     take();
     auto condition = parseHead(Head, opening);
     auto body = parseBody("do", opening);
+    failOperatorBehindLoop(opening);
     return itemOf(make<Stmt>(spanFrom(opening.range),
                              While { .condition = std::move(condition), .body = std::move(body) }));
 }
@@ -321,6 +326,7 @@ Parser::Item Parser::parseFor()
     expectWord(Word::In, "in", "after the name in", opening);
     auto source = parseHead(Head, opening);
     auto body = parseBody("do", opening);
+    failOperatorBehindLoop(opening);
     return itemOf(make<Stmt>(
         spanFrom(opening.range),
         For { .pattern = std::move(pattern), .source = std::move(source), .body = std::move(body) }));

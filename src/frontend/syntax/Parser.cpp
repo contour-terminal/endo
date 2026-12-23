@@ -12,8 +12,7 @@ namespace endo::frontend::syntax
 namespace
 {
     /// The operators that continue the line above even in the column of the block.
-    constexpr auto ContinuingOperators =
-        std::array { Token::ForwardPipe, Token::Pipe, Token::AmpAmp, Token::PipePipe };
+    constexpr auto ContinuingOperators = std::array { Token::ForwardPipe, Token::AmpAmp, Token::PipePipe };
 } // namespace
 
 File parse(std::string source, std::string fileName, Diagnostics& diagnostics)
@@ -67,10 +66,17 @@ bool Parser::isBoundary(SyntaxToken const& token) const noexcept
         return false;
     if (token.startsDefinition())
         return true;
-    if (std::ranges::contains(ContinuingOperators, token.kind))
+    if (token.kind == Token::Pipe || isOperatorOnNewLine(token))
         return token.layoutColumn < _layout.operators.leastColumn
                || token.layoutColumn == _layout.operators.outerColumn;
     return token.layoutColumn <= _layout.column;
+}
+
+/// @return Whether a token begins a line and is an operator that continues the line above even in the column
+///         of the block.
+bool Parser::isOperatorOnNewLine(SyntaxToken const& token) noexcept
+{
+    return token.isFirstOnLine && std::ranges::contains(ContinuingOperators, token.kind);
 }
 
 /// @return Whether a token can be a further part of a construct, such as `else` or `| pattern`. On a new
@@ -146,7 +152,7 @@ Parser::Layout Parser::bracketLayout(Semicolon semicolon) const noexcept
              .exprColumn = 0,
              .anchor = peek().serial,
              .semicolon = semicolon,
-             .firstArms = _armColumns.size() };
+             .firstArms = static_cast<uint32_t>(_armColumns.size()) };
 }
 
 /// @return The layout inside of braces: lines in the column of the current token or further left start
@@ -160,7 +166,7 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
              .anchor = token.serial,
              .semicolon = semicolon,
              .operators = { .leastColumn = token.layoutColumn },
-             .firstArms = _armColumns.size() };
+             .firstArms = static_cast<uint32_t>(_armColumns.size()) };
 }
 
 Parser::Nesting::Nesting(Parser& parser): _parser { parser }

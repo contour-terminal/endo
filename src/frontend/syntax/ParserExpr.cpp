@@ -231,11 +231,27 @@ ExprPtr Parser::parseOperators(Precedence loosest)
     {
         if (info->precedence < LoosestInPlaceholder)
             left = bindPlaceholders(std::move(left), placeholders);
+        // The condition goes on, so the word behind it cannot be missing on the lines above.
+        if (_layout.place == Place::Head && peek().isFirstOnLine)
+            _headLine.reset();
         left = parseRightSide(*info, start, std::move(left));
         info = operatorHere();
     }
     return loosest <= LoosestInPlaceholder ? bindPlaceholders(std::move(left), placeholders)
                                            : std::move(left);
+}
+
+/// @param expr What stands in front of the operator that has been read last.
+/// @return Whether an `else` or `elif` follows that belongs to an `if` at the start of the expression.
+bool Parser::isElseBehind(Expr const& expr) const noexcept
+{
+    auto const* first = &expr;
+    while (auto const* const binary = std::get_if<Binary>(&first->node))
+        first = binary->left.get();
+    auto const* const conditional = std::get_if<If>(&first->node);
+    return conditional != nullptr && !conditional->otherwise
+           && (startsBranch(Word::Else, first->range.column)
+               || startsBranch(Word::Elif, first->range.column));
 }
 
 /// Reads an operator and its right operand.
@@ -247,6 +263,8 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info, SourceRange const& star
              "only a variable made with 'let mut', and the 'value' of a 'ref', can be changed");
     if (isSubtraction(peek()))
         _cursor.splitMinus();
+    auto const operatorRange = peek().range;
+    auto const isOnNewLine = isOperatorOnNewLine(peek());
     take();
     // The function behind a `|>` at the end of a line may stand in the column of the block.
     if (info.op == BinaryOp::Pipe && continuesConstruct(peek()) && !peek().startsDefinition())
@@ -255,6 +273,8 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info, SourceRange const& star
         return parseRange(start, std::move(left));
     auto const loosest = info.associativity == Right ? info.precedence : above(info.precedence);
     auto right = parseOperators(loosest);
+    if (isOnNewLine && isElseBehind(*left))
+        failSplitIf(peek(), operatorRange);
     return make<Expr>(spanFrom(start),
                       Binary { .op = *info.op, .left = std::move(left), .right = std::move(right) });
 }
@@ -292,21 +312,30 @@ ExprPtr Parser::parseApplication()
     auto const start = peek().range;
     auto expr = parsePostfix();
     if (startsArgument())
-    {
-        auto arguments = std::vector<ExprPtr> {};
-        while (startsArgument())
-        {
-            // If a word such as `then` is missing, this is probably the body.
-            if (_layout.place == Place::Head && peek().isFirstOnLine && !_headLine)
-                _headLine = _cursor.previousRange();
-            arguments.push_back(parseArgument());
-        }
-        expr = make<Expr>(spanFrom(start),
-                          Call { .callee = std::move(expr), .arguments = std::move(arguments) });
-    }
-    if (!at(Token::QuestionPipe) || isBoundary(peek()))
-        return expr;
+        expr = parseArguments(start, std::move(expr));
+    if (at(Token::QuestionPipe) && !isBoundary(peek()))
+        expr = parseFallback(start, std::move(expr));
+    return expr;
+}
 
+/// Reads the arguments of a function, at least one.
+ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee)
+{
+    auto arguments = std::vector<ExprPtr> {};
+    while (startsArgument())
+    {
+        // If a word such as `then` is missing, this is probably the body.
+        if (_layout.place == Place::Head && peek().isFirstOnLine && !_headLine)
+            _headLine = _cursor.previousRange();
+        arguments.push_back(parseArgument());
+    }
+    return make<Expr>(spanFrom(start),
+                      Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+}
+
+/// Reads a `?|` and what stands behind it.
+ExprPtr Parser::parseFallback(SourceRange const& start, ExprPtr expr)
+{
     take();
     auto const scope = LayoutScope { *this, bodyLayout(BodyRole::Part) };
     auto fallback = parseExpr();

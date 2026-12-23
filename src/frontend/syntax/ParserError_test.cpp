@@ -41,7 +41,10 @@ void checkMistake(Mistake const& mistake)
 {
     auto const result = parsed(mistake.source);
     CAPTURE(mistake.source, shown(result, mistake.source));
-    REQUIRE(result.diagnostics.size() == 1);
+    // A REQUIRE that fails throws, and AddressSanitizer then stops the whole program with a false alarm.
+    CHECK(result.diagnostics.size() == 1);
+    if (result.diagnostics.size() != 1)
+        return;
     auto const& error = result.diagnostics.front();
     CHECK_THAT(error.message, ContainsSubstring(std::string { mistake.message }));
     CHECK(error.range.line == mistake.line);
@@ -315,6 +318,14 @@ TEST_CASE("A missing 'then' or 'do' is reported where the condition ends", "[fro
           9,
           "expected 'do' after the condition of the 'while' at 1:1, but found '<-'",
           "" },
+        // An operator at the start of a line continues the condition.
+        { "while a\n  && b\n    x <- 1",
+          2,
+          7,
+          "expected 'do' after the condition of the 'while' at 1:1",
+          "" },
+        { "while f a\n    b\n    && c\n    x <- 1", 3, 9, "expected 'do' after the condition of", "" },
+        { "if xs\n   |> isEmpty\n    f x", 2, 14, "expected 'then' after the condition of", "" },
         // The condition of the inner `if` is complete.
         { "while (if a\n  b then c)\n    x <- 1",
           2,
@@ -359,6 +370,27 @@ TEST_CASE("Lines and arms that fit nowhere", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("Indented lines with an operator behind a body on the line", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "while p do f\n    |> g", 2, 5, "a 'while' has no value", "put the body on lines of its own" },
+        { "let h x =\n    while p do f\n      |> g\n    x", 3, 7, "a 'while' has no value", "of its own" },
+        { "for x in xs do f\n    && g", 2, 5, "a 'for' has no value", "put the body on lines of its own" },
+        { "if a then b\n    |> f\nelse c", 2, 5, "this line belongs to the whole 'if'", "lines of its own" },
+        { "if a then b\n|> f\nelse c", 2, 1, "this line belongs to the whole 'if'", "lines of its own" },
+        { "if q then\n    if a then b\n      |> f\n    else c",
+          3,
+          7,
+          "whole 'if', but the 'else' at 4:5",
+          "" },
+        { "let r =\n    if a then b\n      |> f\n    elif c then d",
+          3,
+          7,
+          "this line belongs to the whole 'if', but the 'elif' at 4:5 still belongs to it",
+          "lines of its own" },
+    })));
+}
+
 TEST_CASE("Characters that look like others or like nothing", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
@@ -377,6 +409,8 @@ TEST_CASE("Characters that look like others or like nothing", "[frontend][parser
         { "f\u2060 x", 1, 2, "invisible character U+2060", "" },
         { "f\n\uFEFFx", 2, 1, "invisible character U+FEFF", "" },
         { "f a\u202Eb", 1, 4, "invisible character U+202E", "" },
+        { "f a\u061Cb", 1, 4, "invisible character U+061C", "direction" },
+        { "f \"a\u061Cb\"", 1, 5, "invisible character U+061C", "direction" },
         { "let \u2066a = 1", 1, 5, "invisible character U+2066", "" },
         { "5\u200B", 1, 2, "invisible character U+200B", "" },
         // In strings and comments, those that change the direction.

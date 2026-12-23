@@ -106,8 +106,8 @@ struct SyntaxToken
     uint32_t layoutColumn = 0;      ///< Its column for comparing indentation. A tab reaches the next
                                     ///< stop, and a comment before the first token does not count.
     uint32_t lineColumn = 0;        ///< The layoutColumn of the first token on its line.
-    std::size_t lineSerial = 0;     ///< The serial of the first token on its line.
-    std::size_t serial = 0;         ///< Counts the tokens of the file.
+    uint32_t lineSerial = 0;        ///< The serial of the first token on its line.
+    uint32_t serial = 0;            ///< Counts the tokens of the file.
     bool isFirstOnLine = false;     ///< Whether no other token stands before it on its line.
     bool hasSpaceBefore = false;    ///< Whether it does not touch the token before it.
     bool hasTabInIndent = false;    ///< Whether it is the first on its line, behind a tab.
@@ -216,9 +216,9 @@ class TokenCursor
     SourceRange _previousRange { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 };
     std::string _previousText;
     SourceRange _lastRead;           ///< The range of the last token that was read; line 0 after a restart.
-    std::size_t _serial = 0;         ///< The number of tokens read so far.
+    uint32_t _serial = 0;            ///< The number of tokens read so far.
     uint32_t _lineColumn = 0;        ///< The layoutColumn of the last token that was first on its line.
-    std::size_t _lineSerial = 0;     ///< The serial of that token.
+    uint32_t _lineSerial = 0;        ///< The serial of that token.
     CommentChain _comments;          ///< The last comments that were read.
     std::size_t _inspectedLines = 0; ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;          ///< Whether the lexer still has its first token.

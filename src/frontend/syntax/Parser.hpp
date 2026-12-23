@@ -101,7 +101,7 @@ class Parser
     {
         uint32_t leastColumn = 0; ///< Those that start here or further right, ...
         uint32_t outerColumn = 0; ///< ... except in this column, where the whole expression starts.
-        std::size_t line = 0;     ///< The line on which the innermost body starts, as the serial of its
+        uint32_t line = 0;        ///< The line on which the innermost body starts, as the serial of its
                                   ///< first token; 0 if there is no body in the block or brackets.
     };
 
@@ -115,17 +115,17 @@ class Parser
     /// Further right than every column.
     static constexpr auto NoColumn = std::numeric_limits<uint32_t>::max();
 
-    /// The rules for line breaks at the current place.
+    /// The rules for line breaks at the current place. Every level of nesting saves one, so it is small.
     struct Layout
     {
         uint32_t column;      ///< A line that starts here or further left ends an expression. 0 in brackets.
         uint32_t blockColumn; ///< The column of the block around it. Bodies have to be further right.
         uint32_t exprColumn;  ///< Where the statement, or the element in brackets, starts.
-        std::size_t anchor;   ///< The token that starts the current statement; it ends nothing.
+        uint32_t anchor;      ///< The token that starts the current statement; it ends nothing.
         Semicolon semicolon;  ///< What a `;` does.
         OperatorLines operators {};    ///< The lines that begin with an operator.
         uint32_t ifColumn = NoColumn;  ///< The leftmost `if` that an `else` can belong to.
-        std::size_t firstArms = 0;     ///< The first of _armColumns that counts.
+        uint32_t firstArms = 0;        ///< The first of _armColumns that counts.
         Place place = Place::Anywhere; ///< Where in a construct this is.
     };
 
@@ -263,6 +263,7 @@ class Parser
 
     void take();
     [[nodiscard]] bool isBoundary(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] static bool isOperatorOnNewLine(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool continuesConstruct(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool atWord(Word word) const noexcept;
     [[nodiscard]] SourceRange spanFrom(SourceRange const& start) const noexcept;
@@ -304,7 +305,9 @@ class Parser
     void expect(Token kind, std::string_view relation, Opening const& opening, std::string_view hint = {});
     void inspectToken();
     void reportUnclosedComment();
-    void recover(std::size_t statement);
+    void recover(uint32_t statement);
+    void failSplitIf(SyntaxToken const& token, SourceRange const& operatorRange);
+    void failOperatorBehindLoop(Opening const& opening);
 
     // }}}
     // {{{ Nodes
@@ -393,10 +396,13 @@ class Parser
     [[nodiscard]] ExprPtr parseGuard();
     [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;
     [[nodiscard]] OperatorInfo const* operatorHere() const noexcept;
+    [[nodiscard]] bool isElseBehind(Expr const& expr) const noexcept;
     [[nodiscard]] ExprPtr parseRightSide(OperatorInfo const& info, SourceRange const& start, ExprPtr left);
     [[nodiscard]] ExprPtr parseRange(SourceRange const& start, ExprPtr first);
     [[nodiscard]] ExprPtr parsePrefix();
     [[nodiscard]] ExprPtr parseApplication();
+    [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee);
+    [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument() const noexcept;
     [[nodiscard]] ExprPtr parseArgument();
     [[nodiscard]] ExprPtr parsePostfix();
@@ -426,6 +432,9 @@ class Parser
     // {{{ Constructs that hold blocks (ParserControl.cpp)
 
     [[nodiscard]] ExprPtr parseBraces();
+    [[nodiscard]] ExprPtr parseRecord(SourceRange const& start);
+    [[nodiscard]] ExprPtr parseBracedBlock(SourceRange const& start);
+    [[nodiscard]] bool startsField();
     [[nodiscard]] std::vector<FieldInit> parseFields(Opening const& opening);
     [[nodiscard]] bool startsBranch(Word word, uint32_t ifColumn) const noexcept;
     [[nodiscard]] ExprPtr parseIf();

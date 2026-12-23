@@ -284,6 +284,32 @@ void Parser::failMissingBody(std::string_view opener, Opening const& opening)
          "write it on the same line, or on the lines below and further right");
 }
 
+/// Fails because a line with an operator applies to a whole `if`, whose next branch stands behind it.
+/// @param token The `else` or `elif`.
+/// @param operatorRange The operator.
+void Parser::failSplitIf(SyntaxToken const& token, SourceRange const& operatorRange)
+{
+    fail(operatorRange,
+         std::format("this line belongs to the whole 'if', but the {} at {}:{} still belongs to it",
+                     describe(token),
+                     token.range.line,
+                     token.range.column),
+         "to continue the body, put the body on lines of its own, and start this line in the same column");
+}
+
+/// Fails if the current token is an operator that would apply to a loop, which has no value.
+/// @param opening The loop.
+void Parser::failOperatorBehindLoop(Opening const& opening)
+{
+    auto const& token = peek();
+    if (isOperatorOnNewLine(token) && !isBoundary(token) && token.layoutColumn > _layout.column)
+        fail(
+            token.range,
+            std::format(
+                "this line belongs to the whole '{}', but a '{}' has no value", opening.text, opening.text),
+            "to continue the body, put the body on lines of its own, and start this line in the same column");
+}
+
 void Parser::failNotSupported(std::string_view what)
 {
     if (!_failed)
@@ -430,7 +456,7 @@ void Parser::reportUnclosedComment()
 /// Goes on after an error, at the next line that starts a statement in the first column. It continues
 /// with a fresh lexer, since the error may have left the old one inside of a string.
 /// @param statement The first token of the statement with the error.
-void Parser::recover(std::size_t statement)
+void Parser::recover(uint32_t statement)
 {
     auto const& token = _cursor.current();
     auto const isNextStatement = token.isFirstOnLine && token.range.column == 1 && token.serial != statement;
