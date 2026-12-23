@@ -5,6 +5,7 @@ add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp
+    catalogue/BuiltinCommands.hpp
     catalogue/Catalogue.hpp
     catalogue/Catalogue.cpp
     catalogue/LibraryFile.hpp
