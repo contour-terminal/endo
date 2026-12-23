@@ -2,7 +2,6 @@
 #
 # description: Let export expression
 # expect: 3
-# skip: 'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
 # mode: check
 
 uses console, env
