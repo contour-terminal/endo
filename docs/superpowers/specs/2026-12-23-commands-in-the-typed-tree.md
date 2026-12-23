@@ -118,7 +118,8 @@ The checker turns each word into arguments.
 | `*.{c,h}` | two arguments, `pattern` with `"*.c"` and `pattern` with `"*.h"` |
 
 - **Braces** are expanded by the checker, from left to right. `{a..b}` takes two integers or two letters; anything else with
-  `..` is an error, and so are more than 10,000 words. **(call)**
+  `..` is an error, and so is an argument that becomes more than 10,000 words. If an end is written with zeros in front,
+  all numbers get that width: `{08..10}` is `08`, `09`, `10`. **(call)**
 - **Braces in a word with a hole:** the value of the hole is bound once, by a `let` in a `block` around the `command`. All
   other operands of the `command` that are not constant are then bound in the same way, so that the order of evaluation
   stays. **(call: the second sentence)**
@@ -172,7 +173,7 @@ These built-ins are new in the catalogue. **(call: all)**
 That nothing starts if step 3, 4 or 5 fails is a **(call)**: a pipeline that cannot work should have no effects.
 
 - **Where stages run.** A `program` is a process of its own. A `builtinCommand` runs inside Endo, at the same time as the
-  other stages; it does not wait for the whole output of the stage before it, unless it has to, as `sort` does. The host gives each a thread.
+  other stages; it does not wait for the whole output of the stage before it, unless it has to, as `sort` does. The host may give each a thread or a process of its own.
 - **Pipes** carry bytes, unchanged and not decoded. Each has a limited buffer, and a stage that writes to a full one waits.
 - **Input.** The first stage reads the `input` if there is one, otherwise the standard input of Endo. The `input` is
   written as UTF-8. If the stage stops reading, the rest is dropped without an error.
@@ -282,9 +283,11 @@ on half a text)**
 
 - The function gets the text as `capture` gives it, without one line break at the end. `Command.endLine` gives it back,
   because commands work on lines. The call has the range of the function stage. **(call)**
+- If two function stages follow each other, there is no `command` between them, and the second one gets the value of the
+  first unchanged, without `Command.endLine`.
 - The function expression is evaluated when its turn comes, after the stages before it. **(call)**
 - If a function stage divides a command with variables, each value is first bound by a `let`, so that it is evaluated once,
-  before anything starts. Every `command` of the pipeline gets all of the `set` forms.
+  before anything starts. Constants need no `let` and stay in place. Every `command` of the pipeline gets all of the `set` forms.
 
 `& cat a.txt | (toUpper) | sort` has these parts, without types and ranges:
 

@@ -6,6 +6,30 @@ This document tracks the implementation status of F# language features as define
 
 ---
 
+## The strict language
+
+A new language for `.endo` files, beside the one described in the rest of this document, which stays what `endo FILE` runs
+until the switch. Design: `docs/superpowers/specs/2026-12-22-strict-verified-language-design.md`. Pages:
+`docs/strict/language/`.
+
+- [x] Parser for the whole grammar, also for the parts that are not checked yet
+- [x] Names, modules, imports and visibility
+- [x] Types: numbers with a size, records, unions, generics, options and results
+- [x] Cases missing in a `match`, and results that are ignored, are errors
+- [x] Translation into the typed tree, with a mark at each place that needs a proof
+- [x] Commands and pipelines in files
+- [~] `endo check`: without `--forbid`, `--fresh` and `--signatures`
+- [~] Named types with a condition are checked as plain types; `tryPort` is not supported yet
+- [ ] Effects: `uses` is read, not checked
+- [ ] Every recursion and loop ends, or says `uses diverge`
+- [ ] Contracts: `requires`, `ensures`, `where` and the others are read, not checked, and a program with one does not run
+- [ ] Verification: nothing is proven
+- [~] Running programs in it: a part runs from the text form of the tree, in a build with `ENDO_ISOLINE_SHELL`
+- [ ] Prompt, formatter and LSP
+- [ ] The switch
+
+---
+
 ## Expressions
 
 - [x] Immutable bindings: `let x = 42`

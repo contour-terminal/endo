@@ -194,9 +194,9 @@ so its function needs `uses fs.read, env` (`env` for `HOME`).
   `toText` gives, as for an argument `(expr)` and `let export`. Here-documents, process substitution, `&&`, `||`, `$?` and
   background jobs are prompt-only. **(call)**
 
-**Built-ins.** `cd`, `rm`, `cp`, `ls`, `ps` and the rest are also available as typed functions in
-files. Either way they have their own effects: deleting a file needs `uses fs.write`, not
-`uses process`. Structured output recognition of commands such as `docker ps` is prompt-only until
+**Built-ins.** `cd`, `rm`, `cp` and the other built-in commands are commands in files too, written with `&`. A typed
+function exists only where the library declares one, such as `ls`, `ps` or `File.delete`. Either way they have their own
+effects: deleting a file needs `uses fs.write`, not `uses process`. Structured output recognition of commands such as `docker ps` is prompt-only until
 typed functions replace it. `exit n` is allowed only in a script's top-level code. **(call: the last
 two sentences)**
 
@@ -344,7 +344,8 @@ let zipSame (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = …
 - **Conditions:** `T where cond` may appear wherever a type may. `self` names the value; for a
   parameter, its own name works too. Conditions follow the rules for clauses.
 - **Dependence:** a parameter's type may mention earlier parameters, and a return type may mention all
-  of them. A record's own `where` relates its fields; field types cannot mention other fields.
+  of them. A record's own `where` relates its fields, written with `self` as for any other type, as in
+  `where self.low <= self.high`; field types cannot mention other fields.
   Conditions in types cannot read a `let mut` or a `ref`. **(call: the last two sentences)**
 - **Value parameters:** types may take values, as `'n: bigint` does above. **(call: the details)**
   - They are written with a tick, like type variables, so a misspelt name cannot silently become a new
