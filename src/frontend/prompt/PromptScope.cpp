@@ -262,7 +262,8 @@ PromptScope::PromptScope(Catalogue const& catalogue):
 {
 }
 
-WordMeaning PromptScope::meaningOf(std::string_view name) const
+/// @return What a name means now; nothing if it has no meaning, or if fields of a value follow in it.
+std::optional<NameEntry> PromptScope::find(std::string_view name) const
 {
     constexpr auto Kinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type, NameKind::Module };
     auto file = NameTable {};
@@ -271,18 +272,48 @@ WordMeaning PromptScope::meaningOf(std::string_view name) const
                        | std::views::transform([](auto part) { return std::string_view { part }; })
                        | std::ranges::to<std::vector>();
     if (parts.empty())
-        return {};
+        return std::nullopt;
     auto const found = NameLookup { _library, file, later, &_table }.find(parts, Kinds);
-    // What follows a value are its fields, and no name in scope.
     if (found.result != LookupResult::Found || found.used != parts.size())
+        return std::nullopt;
+    return *found.entry;
+}
+
+WordMeaning PromptScope::meaningOf(std::string_view name) const
+{
+    auto const entry = find(name);
+    if (!entry)
         return {};
-    auto const& entry = *found.entry;
-    auto const isLibrary = entry.home.starts_with(BuiltinModule);
-    auto const kind = isLibrary ? kindInLibrary(entry) : kindOfSession(parts.front(), entry);
+    auto const isLibrary = entry->home.starts_with(BuiltinModule);
+    auto const kind =
+        isLibrary ? kindInLibrary(*entry) : kindOfSession(name.substr(0, name.find('.')), *entry);
+    auto const* const value = isLibrary ? nullptr : valueOf(name, *entry);
     return { .kind = kind,
              .origin = isLibrary ? WordOrigin::Library : WordOrigin::User,
-             .exported =
-                 entry.visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No };
+             .exported = entry->visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No,
+             .fixedArguments = value == nullptr ? 0 : value->fixedArguments.value_or(0) };
+}
+
+std::string PromptScope::commandOf(std::string_view name) const
+{
+    auto const entry = find(name);
+    auto const* const value = entry ? valueOf(name, *entry) : nullptr;
+    return value == nullptr ? std::string {} : value->command;
+}
+
+/// @param name A name, with its module if it has one.
+/// @param entry What it means.
+/// @return The function or value of an earlier command that it is, or null.
+ModuleValue const* PromptScope::valueOf(std::string_view name, NameEntry const& entry) const
+{
+    auto const* const target = entry.target ? std::get_if<ImportRef>(&*entry.target) : nullptr;
+    auto const meanings = _meanings.find(name.substr(0, name.find('.')));
+    if (target == nullptr || meanings == _meanings.end())
+        return nullptr;
+    for (auto const& meaning: meanings->second)
+        if (target->module == meaning.session->name)
+            return &meaning.session->values.at(target->name);
+    return nullptr;
 }
 
 /// @param entry A meaning of the library.

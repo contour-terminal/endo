@@ -252,6 +252,7 @@ if(ENDO_TESTING)
         check/Rules_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
+        prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
         prompt/PromptScope_test.cpp

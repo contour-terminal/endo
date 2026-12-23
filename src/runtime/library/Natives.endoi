@@ -123,6 +123,10 @@ val Prompt.lastExitCode : i64
 /// `$(command)` alone.
 val Prompt.words : str -> list<str>
 
+/// The paths that a pattern for file names matches, or an `Error` if there are none. Only the prompt has it, for the
+/// words of functions with `...rest`.
+val Prompt.expand : str -> result<list<str>, Error>
+
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
 /// Entries that disappear meanwhile are left out.
