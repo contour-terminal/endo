@@ -130,12 +130,13 @@ Catalogue const& catalogue()
 class TestHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream stream, std::string_view text) noexcept override
+    endo::platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
         (stream == runtime::Stream::Output ? output : errors) += text;
+        return endo::platform::WriteResult::Complete;
     }
 
-    void flush() noexcept override {}
+    endo::platform::WriteResult flush() noexcept override { return endo::platform::WriteResult::Complete; }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
     {
@@ -422,6 +423,7 @@ std::string text(std::expected<runtime::Ending, std::string> const& ending)
                           [](runtime::RuntimeFailure const& it) { return it.message; },
                           [](runtime::Exited const& it) { return std::format("exit {}", it.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
+                          [](runtime::NobodyReads const&) { return std::string { "nobody reads" }; },
                           [](runtime::Abandoned const& it) { return it.reason; },
                       },
                       *ending);

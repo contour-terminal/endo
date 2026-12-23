@@ -10,8 +10,8 @@ endo --engine=isoline FILE.tree
 It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
-it sets with `Env.set` reaches the programs it starts. Two things are missing so far: Ctrl-C ends `endo` at once, without
-cleanup, and a program goes on when nobody reads its output any more, as in `endo --engine=isoline FILE.tree | head`.
+it sets with `Env.set` reaches the programs it starts. One thing is missing so far: Ctrl-C ends `endo` at once, without
+cleanup.
 
 ## What it costs
 

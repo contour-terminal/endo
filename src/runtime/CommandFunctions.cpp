@@ -240,18 +240,21 @@ namespace
     {
         auto needed = services.commands.value();
         needed.takeInterrupt = [&] {
-            switch (services.interrupts.answer(phase))
+            switch (services.interrupts.answerCtrlC(phase))
             {
                 case InterruptAnswer::GoOn: break;
                 case InterruptAnswer::Cancel: return commands::Interrupt::Noted;
                 case InterruptAnswer::Abandon: return commands::Interrupt::Abandon;
                 case InterruptAnswer::StopAfterCleanup:
                     // The user was warned, and the command goes on.
-                    services.host.flush();
+                    services.interrupts.noteWritten(services.host.flush());
                     answer = InterruptAnswer::StopAfterCleanup;
                     break;
             }
             return commands::Interrupt::None;
+        };
+        needed.readerIsGone = [&] {
+            services.interrupts.noteWritten(platform::WriteResult::Closed);
         };
         return commands::run(pipeline, needed);
     }
@@ -279,10 +282,13 @@ namespace
         }
 
         // The command writes to the same places.
-        services.host.flush();
+        services.interrupts.noteWritten(services.host.flush());
+        auto const phase = static_cast<InterruptPhase>(numberAt(3));
         auto answer = InterruptAnswer::GoOn;
-        auto const result =
-            runPipeline(services, *pipeline, static_cast<InterruptPhase>(numberAt(3)), answer);
+        auto const result = runPipeline(services, *pipeline, phase, answer);
+        // At once, since a program that runs one command after the other asks too rarely.
+        if (answer == InterruptAnswer::GoOn)
+            answer = services.interrupts.answerReader(phase);
 
         auto const finish = [&](uint32_t hasFailed, int64_t code, std::string_view text) -> Outcome {
             auto const array = newText(services.store, text);

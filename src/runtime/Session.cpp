@@ -608,7 +608,10 @@ std::expected<Ending, std::string> Session::State::endingOf(
             };
         }
         case EndingKind::Exit: return Exited { .code = first };
-        case EndingKind::Cancelled: return Cancelled {};
+        case EndingKind::Cancelled:
+            if (hostSide->interrupts.stopReason() == StopReason::NobodyReads)
+                return NobodyReads {};
+            return Cancelled {};
         case EndingKind::Foreign: break;
     }
     return std::unexpected { std::string { "the program threw an exception of its own" } };

@@ -144,6 +144,10 @@ struct Services
     /// Whether Ctrl-C was pressed since the last question, by the caller's rules for normal running and for
     /// cleanup. Must not be empty.
     std::function<Interrupt()> takeInterrupt;
+
+    /// Called by run() before it returns, if a built-in command could not write because nobody reads the
+    /// standard output any more. That is no failure of the command. Empty if it does not matter.
+    std::function<void()> readerIsGone = {};
 };
 
 /// Ctrl-C was pressed again during cleanup.

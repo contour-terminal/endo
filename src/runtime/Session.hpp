@@ -58,6 +58,12 @@ struct Cancelled
     bool operator==(Cancelled const&) const = default;
 };
 
+/// The program was stopped because nobody reads its output any more. Its cleanup has run.
+struct NobodyReads
+{
+    bool operator==(NobodyReads const&) const = default;
+};
+
 /// The program was stopped on the spot, without its cleanup: it ran out of memory or stack, or the user
 /// abandoned the cleanup.
 struct Abandoned
@@ -67,7 +73,7 @@ struct Abandoned
 };
 
 /// How a program ended.
-using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, Abandoned>;
+using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, NobodyReads, Abandoned>;
 
 /// How a call of a kept function ended.
 /// @tparam Result What it returns.

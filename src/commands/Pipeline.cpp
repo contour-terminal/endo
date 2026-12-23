@@ -513,6 +513,7 @@ namespace
         bool needsReader = false;    ///< Whether it has not failed if the next stage ended before it.
         bool wasInterrupted = false; ///< Whether Ctrl-C ended it.
         bool hasReadInput = false;   ///< Whether it is known to have read its input to the end.
+        bool lacksReader = false;    ///< Whether nobody reads the standard output of endo it wrote to.
         std::uint64_t exitTime = 0;  ///< Of a program, see platform::WaitResult.
         std::size_t endedBefore = 0; ///< How many stages were known to have ended before it.
     };
@@ -779,6 +780,10 @@ namespace
         }
         if (!started)
             return started.error();
+        if (_services->readerIsGone && std::ranges::any_of(_state->endings, [](auto const& ending) {
+                return ending && ending->lacksReader;
+            }))
+            _services->readerIsGone();
         return stopped ? *std::move(stopped) : result();
     }
 
@@ -933,6 +938,9 @@ namespace
             }
             auto ending = endingOfCommand(stage, context, exitCode);
             ending.wasInterrupted = wasInterrupted(platform::WaitResult { .exitCode = exitCode });
+            ending.lacksReader =
+                _pipeline->mode == OutputMode::Print && !stage.writesToPipe
+                && outcomeOf(context.written, stage.isOutputConnected) == WriteOutcome::NotNeeded;
             ending.hasReadInput = stage.isInputConnected && context.reader && context.reader->hasEnded();
             return ending;
         }

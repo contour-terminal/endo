@@ -344,15 +344,18 @@ if(ENDO_TESTING)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
 
-    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows: "<test>|<tree>|<exit code>|<output>".
+    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows: 
+    # "<test>|<tree>|<exit code>|<output>|<whether somebody reads the output>".
     # The program of engine-environment sees a variable that Env.set has set.
     if(ENDO_ISOLINE_SHELL)
         set(_engine_tests
-            "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally"
-            "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$")
+            "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
+            "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
+            "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
+            "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
     else()
         set(_engine_tests
-            "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline")
+            "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline|read")
     endif()
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")
@@ -360,6 +363,7 @@ if(ENDO_TESTING)
         list(GET _row 1 _tree)
         list(GET _row 2 _exit)
         list(GET _row 3 _text)
+        list(GET _row 4 _output)
         add_test(
             NAME ${_name}
             COMMAND ${CMAKE_COMMAND}
@@ -367,6 +371,7 @@ if(ENDO_TESTING)
                 -DTREE=${CMAKE_SOURCE_DIR}/${_tree}
                 -DEXPECT_EXIT=${_exit}
                 "-DEXPECT_TEXT=${_text}"
+                -DOUTPUT=${_output}
                 -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
         )
         set_tests_properties(${_name} PROPERTIES

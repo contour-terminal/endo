@@ -65,7 +65,14 @@ namespace
 
         [[nodiscard]] natives::Library& library() const { return *_services.library; }
 
-        [[nodiscard]] Host& host() const { return _services.host; }
+        /// Writes what the program prints.
+        void write(Stream stream, std::string_view text) const
+        {
+            _services.interrupts.noteWritten(_services.host.write(stream, text));
+        }
+
+        /// Writes out what the program has printed so far.
+        void flush() const { _services.interrupts.noteWritten(_services.host.flush()); }
 
         /// The question whether Ctrl-C was pressed; must not outlive this object.
         [[nodiscard]] natives::StopQuestion stop()
@@ -498,7 +505,7 @@ std::vector<NativeFunction> systemFunctions()
             "Env.set",
             +[](Call& call, Text name, Text value) {
                 if (auto const set = call.library().environment.set(name, value); !set)
-                    call.host().write(Stream::Error, set.error() + "\n");
+                    call.write(Stream::Error, set.error() + "\n");
             }),
         native(
             "which", +[](Call& call, Text name) { return call.library().environment.which(name); }),
@@ -506,7 +513,7 @@ std::vector<NativeFunction> systemFunctions()
             "exec",
             +[](Call& call, Text program, Texts arguments) -> Stoppable<expected<void, CommandError>> {
                 // Otherwise what was printed before could appear after what the program prints.
-                call.host().flush();
+                call.flush();
                 return { call.library().processes.exec(program, arguments, call.stop()) };
             }),
         native(
@@ -548,7 +555,7 @@ std::vector<NativeFunction> systemFunctions()
         native(
             "Markdown.render",
             +[](Call& call, Markdown const& text) {
-                call.host().write(Stream::Output, renderMarkdown(text.content, call.library().colors));
+                call.write(Stream::Output, renderMarkdown(text.content, call.library().colors));
             }),
         native(
             "File.open",

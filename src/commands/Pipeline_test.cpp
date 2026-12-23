@@ -207,6 +207,7 @@ class Fixture
             .closedPipeRule = closedPipeRule,
             .captureLimit = captureLimit,
             .takeInterrupt = takeInterrupt,
+            .readerIsGone = [this] { ++timesWithoutReader; },
         };
         if (startThread)
             services.startThread = startThread;
@@ -240,6 +241,7 @@ class Fixture
     std::function<std::thread(std::function<void()>)> startThread; ///< If not the usual way.
     ClosedPipeRule closedPipeRule = nativeClosedPipeRule();
     std::size_t captureLimit = 1'000'000;
+    int timesWithoutReader = 0; ///< How often nobody read the standard output.
     NativeHandle input;
     NativeHandle output;
     NativeHandle errors;
@@ -467,12 +469,14 @@ TEST_CASE("commands.Pipeline.nobodyReads")
     CHECK(fixture.run({ program({ "exit", "3" }), command("cat") }) == "3: 'P' failed with exit code 3");
 
     // The standard output of endo is closed.
+    CHECK(fixture.timesWithoutReader == 0);
     auto const pipe = endo::platform::createPipe();
     REQUIRE(pipe);
     (*pipe)->closeReader();
     auto const previous = std::exchange(fixture.output, (*pipe)->writer());
     fixture.closedPipeRule = nativeClosedPipeRule();
     CHECK(fixture.run({ command("echo", { "x" }) }, OutputMode::Print) == "ok: ");
+    CHECK(fixture.timesWithoutReader == 1);
     if (!Windows)
         CHECK(fixture.run({ program({ "endless" }) }, OutputMode::Print)
               == "141: 'P' was ended by signal 13");

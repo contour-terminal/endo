@@ -5,11 +5,13 @@
 #include <string_view>
 #include <utility>
 
+#include <platform/Streams.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/RuntimeModule.hpp>
 
 using namespace endo::runtime;
+using endo::platform::WriteResult;
 
 namespace
 {
@@ -24,13 +26,14 @@ class PressingHost final: public Host
     /// @return What was written to standard error so far.
     [[nodiscard]] std::string const& errors() const { return _errors; }
 
-    void write(Stream stream, std::string_view text) noexcept override
+    WriteResult write(Stream stream, std::string_view text) noexcept override
     {
         if (stream == Stream::Error)
             _errors += text;
+        return WriteResult::Complete;
     }
 
-    void flush() noexcept override {}
+    WriteResult flush() noexcept override { return WriteResult::Complete; }
 
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
@@ -98,6 +101,35 @@ TEST_CASE("Interrupts.presses_during_cleanup")
     CHECK(fixture.pressIn(Cleanup) == Abandon);
     CHECK(fixture.host.errors() == Interrupts::Warning);
     CHECK(fixture.interrupts.isCleanupAbandoned());
+}
+
+TEST_CASE("Interrupts.nobody_reads")
+{
+    auto fixture = Fixture {};
+    auto& interrupts = fixture.interrupts;
+    interrupts.noteWritten(WriteResult::Failed);
+    CHECK(interrupts.answer(Running) == GoOn);
+
+    // Until the program ends, and then no more.
+    interrupts.noteWritten(WriteResult::Closed);
+    CHECK(interrupts.answerCtrlC(Running) == GoOn);
+    CHECK(interrupts.answer(Running) == Cancel);
+    CHECK(interrupts.answer(Running) == Cancel);
+    CHECK(interrupts.stopReason() == StopReason::NobodyReads);
+    CHECK(interrupts.answer(UnwindingStart) == GoOn);
+    interrupts.noteWritten(WriteResult::Closed);
+    CHECK(interrupts.answer(Cleanup) == GoOn);
+
+    interrupts.startProgram();
+    CHECK(interrupts.answer(Running) == GoOn);
+    interrupts.noteWritten(WriteResult::Closed);
+    CHECK(interrupts.answer(Cleanup) == StopAfterCleanup);
+    CHECK(interrupts.answer(Cleanup) == GoOn);
+    CHECK(fixture.host.errors().empty());
+
+    // Ctrl-C counts more, and this is the first press.
+    CHECK(fixture.pressIn(Cleanup) == StopAfterCleanup);
+    CHECK(interrupts.stopReason() == StopReason::CtrlC);
 }
 
 TEST_CASE("Interrupts.every_program_is_warned_anew")
