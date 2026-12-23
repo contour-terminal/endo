@@ -60,6 +60,8 @@ class Lowerer
     {
         uint32_t arity = 0;     ///< The number of parameters; 0 for a value.
         bool isMutable = false; ///< Whether it can be assigned.
+        /// The environment variable that has its value as text; empty if there is none.
+        std::string exportedAs;
         /// For a function with a `...rest`: how many parameters stand in front of it.
         std::optional<uint32_t> fixedArguments;
     };
@@ -215,7 +217,13 @@ class Lowerer
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
     void closeAtEnd(syntax::Pattern const& target);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
-    void exportVariable(syntax::Pattern const& name, SourceRange range);
+    /// Writes the value of a name at the top level into its environment variable.
+    /// @param target A name for which TopLevelInfo::exportedAs is set.
+    /// @param type Its type.
+    /// @param name Where the name is written.
+    /// @param range The place of the whole.
+    [[nodiscard]] ExprId setVariable(
+        TopLevelRef target, TypeId type, SourceRange name, SourceRange range, Position position);
     [[nodiscard]] std::vector<typedtree::Generic> genericsOf(syntax::NodeId name) const;
 
     // }}}

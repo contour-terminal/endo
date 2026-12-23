@@ -48,6 +48,8 @@ void Lowerer::collect(syntax::Let const& let)
             auto const number = std::to_underlying(std::get<TopLevelRef>(*target).binding);
             auto& info = _topLevel.at(number);
             info.isMutable = let.kind == syntax::LetKind::Mutable;
+            if (let.visibility == syntax::Visibility::Exported)
+                info.exportedAs = std::get<syntax::NamePattern>(name.node).name;
             if (_file.resolved.bindings.at(number).kind != BindingKind::Function)
                 return;
             auto const* const whole = wholeLambda(binding);
@@ -216,7 +218,8 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
     {
         _main.push_back(initialise(target, value, range));
         if (isExported && std::holds_alternative<syntax::NamePattern>(target.node))
-            exportVariable(target, range);
+            _main.push_back(
+                setVariable(*topLevelOf(target.id), typeOf(target.id), target.range, range, Position::Inner));
         return;
     }
 
@@ -238,21 +241,21 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
     _main.push_back(takeApart(value, parts, behind(std::move(statements), last), range));
     if (isExported)
         for (auto const* const name: found)
-            exportVariable(*name, range);
+            _main.push_back(
+                setVariable(*topLevelOf(name->id), typeOf(name->id), name->range, range, Position::Inner));
 }
 
-void Lowerer::exportVariable(syntax::Pattern const& name, SourceRange range)
+ExprId Lowerer::setVariable(
+    TopLevelRef target, TypeId type, SourceRange name, SourceRange range, Position position)
 {
-    auto const text = add(typedtree::StringExpr { std::get<syntax::NamePattern>(name.node).name },
-                          primitive(typedtree::Primitive::Str),
-                          name.range);
-    auto const value = add(
-        typedtree::TopLevelExpr { .target = std::get<TopLevelRef>(*targetOf(name.id)), .typeArguments = {} },
-        typeOf(name.id),
-        name.range);
+    auto const text =
+        add(typedtree::StringExpr { _topLevel.at(std::to_underlying(target.binding)).exportedAs },
+            primitive(typedtree::Primitive::Str),
+            name);
+    auto const value = add(typedtree::TopLevelExpr { .target = target, .typeArguments = {} }, type, name);
     // The environment has only texts; the name itself keeps its type.
-    auto const content = toText(value, name.range, Position::Inner);
-    _main.push_back(callBuiltin("Env.set", {}, { text, content }, _unit, range, Position::Inner));
+    auto const content = toText(value, name, Position::Inner);
+    return callBuiltin("Env.set", {}, { text, content }, _unit, range, position);
 }
 
 } // namespace endo::frontend

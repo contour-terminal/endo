@@ -123,8 +123,8 @@ none and its whole right side is a `fun`, whose parameters then count; otherwise
 or mutable; only values can be mutable. A binding marked `private` is not exported. A binding also has
 `outlivesCommand`, which is false in every file and used by the prompt later. A binding of an inline module is a
 top-level binding named `Module.name`.
-In a tree of kind `module`, each name occurs once among the top-level bindings, private ones included, so an import
-always means one binding. In a script or session, a later binding can have the name of an earlier one; a program
+In a tree of kind `module`, each name but the empty one occurs once among the top-level bindings, private ones
+included, so an import always means one binding. In a script or session, a later binding can have the name of an earlier one; a program
 then means the later one, and each keeps its number. The validator does not check this.
 
 ### Declarations
@@ -223,7 +223,8 @@ functions passed to it in the same order and equally often.
 [`notChecked`](#unchecked-clauses) list and a clause `(cleanup (n target)…)`, always written after it, with `n`
 a binding number and `target` the closing function: the top-level bindings that `let use` closes, in binding
 order. They are closed in reverse when the script ends, by any way in which cleanup runs; a binding that never
-got its value is not closed. Modules have none.
+got its value is not closed. Modules have none. `let use _` is a private value with an empty name, since it needs
+a number to be closed by.
 
 `(initTopLevel …)` stands where a value gets its value, in modules
 too; there is exactly one for each value, and none for a function. Imported modules initialise once,
@@ -386,8 +387,9 @@ The body is pure, so whether a second traversal runs it again is open.
 | `[a..s..b]` | a call of `rangeStep` with first, distance and last, `rangeStep a s b` |
 | `['a'..'e']` | a call of `charRange` with two arguments of type `str`, `charRange "a" "e"` |
 | `5MB`, `1.5h` | calls of `Size.fromBytes` and `TimeSpan.fromMilliseconds` with the computed whole number |
-| `let export X = e` | a binding followed by a call of `Env.set` |
-| a property | one or two functions |
+| `let export X = e` | a binding followed by a call of `Env.set`; a value that is no `str` goes through `toText` |
+| `X <- e` for a `let export mut X` | the `assign`, followed by the same call of `Env.set`, wherever it stands |
+| a property `x` | one or two functions: `x` for its `get`, `x.set` for its `set` |
 | a binding in an inline module | a top-level binding named `Module.name` |
 | `force` | a call of the built-in `force` |
 | `args` | the built-in value `args`, of type `list<str>` |
