@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/KillCommand.hpp>
-#include <shell/commands/TimeoutCommand.hpp>
 
 #include <format>
+
+#include <commands/KillCommand.hpp>
+#include <commands/TimeoutCommand.hpp>
 
 namespace endo::kill_cmd
 {

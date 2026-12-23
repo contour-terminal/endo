@@ -95,7 +95,7 @@ class CommandResolver
     /// @brief Searches $PATH for the first executable matching @p command.
     ///
     /// On POSIX, also verifies execute permission bits.
-    /// On Windows, applies PATHEXT (see @ref candidateNames for the exact rule).
+    /// On Windows, applies PATHEXT (see platform::searchPath() for the exact rule).
     /// Stops at the first match.
     ///
     /// @param command  Bare command name (no path separators).
@@ -121,28 +121,6 @@ class CommandResolver
 
     /// @brief Refreshes the PATH cache if $PATH (or, on Windows, $PATHEXT) has changed.
     void refreshCacheIfNeeded() const;
-
-    /// @brief Searches $PATH for executables matching @p command.
-    /// @param command   Bare command name (no path separators).
-    /// @param firstOnly Stop after the first match (used by findInPath()).
-    /// @return Full path strings for the matches found (may be empty).
-    [[nodiscard]] std::vector<std::string> search(std::string_view command, bool firstOnly) const;
-
-    /// @brief Builds the candidate file names (relative to each PATH directory) for @p command.
-    ///
-    /// POSIX: always just @p command itself.
-    /// Windows (cmd.exe / PowerShell semantics):
-    ///   - if @p command already carries an extension, it is used verbatim and PATHEXT is
-    ///     not applied (an explicitly typed name is never augmented);
-    ///   - otherwise the bare name is expanded to `command + ext` for each PATHEXT entry and
-    ///     the extensionless name is never probed — this is what stops an extensionless
-    ///     `docker` shim from shadowing the real `docker.exe`.
-    ///
-    /// @param env     Environment provider, used to read PATHEXT on Windows (unused on POSIX).
-    /// @param command Bare command name.
-    /// @return Ordered list of candidate file names.
-    [[nodiscard]] static std::vector<std::string> candidateNames(core::Environment const& env,
-                                                                 std::string_view command);
 };
 
 } // namespace endo

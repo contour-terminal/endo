@@ -45,8 +45,7 @@ struct InlineCommandDescriptor: commands::CommandDescription
     // it is first used, so this struct's layout would differ between translation units.
     using ShellFunction = int (*)(Shell& shell,
                                   CoreVM::CoreStringArray const& args,
-                                  core::platform::NativeHandle outputFd,
-                                  core::platform::NativeHandle stdinFd);
+                                  core::platform::NativeHandle outputFd);
 
     ShellFunction shellFunction = nullptr; ///< Implementation, if it is the shell's own; else null.
 

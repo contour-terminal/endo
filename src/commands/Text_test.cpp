@@ -1,161 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <core/platform/Clock.hpp>
-#include <core/platform/testing/InMemoryFileSystem.hpp>
-#include <core/platform/testing/TestWorkingDirectory.hpp>
-#include <core/testing/Environment.hpp>
-#include <core/tui/ClipboardWriter.hpp>
-#include <core/tui/GenericSyntaxHighlighter.hpp>
-
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
-#include <array>
 #include <chrono>
-#include <cstdint>
-#include <expected>
-#include <functional>
 #include <initializer_list>
-#include <memory>
-#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
-#include <vector>
 
-#include <commands/Table.hpp>
-#include <platform/Pipe.hpp>
-#include <platform/Streams.hpp>
-#include <platform/testing/MockProcessManager.hpp>
-#include <platform/testing/MockProcessProvider.hpp>
-
-#if !defined(_WIN32)
-    #include <csignal>
-#endif
+#include <commands/TestServices.hpp>
 
 using namespace endo::commands;
-using endo::platform::InputState;
-using endo::platform::Pipe;
+using namespace endo::commands::testing;
 using endo::platform::WriteResult;
-
-namespace
-{
-
-using Arguments = std::vector<std::string>;
-
-std::unique_ptr<Pipe> newPipe()
-{
-    auto pipe = endo::platform::createPipe();
-    REQUIRE(pipe.has_value());
-    return std::move(*pipe);
-}
-
-/// Reads what is in a pipe, or waits up to ten seconds for something to arrive.
-std::string readSome(Pipe const& pipe)
-{
-    if (endo::platform::waitForInput(pipe.reader(), std::chrono::seconds { 10 }) != InputState::Ready)
-        return "(nothing arrived)";
-    auto buffer = std::array<char, 4096> {};
-    auto const count = core::platform::platformRead(pipe.reader(), buffer.data(), buffer.size());
-    return { buffer.data(), static_cast<std::size_t>(std::max<std::intptr_t>(count, 0)) };
-}
-
-/// Reads a pipe to its end.
-std::string readAll(Pipe const& pipe)
-{
-    auto result = std::string {};
-    while (true)
-    {
-        auto const next = readSome(pipe);
-        if (next.empty())
-            return result;
-        result += next;
-    }
-}
-
-/// Everything commands share. Two commands may use it at the same time.
-class Services
-{
-  public:
-    Services()
-    {
-#if !defined(_WIN32)
-        // As a process that runs pipelines has to: writing to a closed pipe is an error then, not the end.
-        std::signal(SIGPIPE, SIG_IGN);
-#endif
-    }
-
-    /// Runs a command.
-    /// @return Its exit code, and what its last write ended with.
-    std::pair<int, WriteResult> run(Arguments const& arguments,
-                                    core::platform::NativeHandle input,
-                                    core::platform::NativeHandle output,
-                                    core::platform::NativeHandle errors)
-    {
-        auto const* const command = findCommand(arguments.front());
-        if (command == nullptr)
-            return { -1, WriteResult::Failed };
-        auto context = Context { .files = files,
-                                 .workingDirectory = _workingDirectory,
-                                 .environment = _environment,
-                                 .variables = _variables,
-                                 .processes = _processes,
-                                 .processList = _processList,
-                                 .highlighters = _highlighters,
-                                 .clipboard = _clipboard,
-                                 .input = input,
-                                 .output = output,
-                                 .errors = errors,
-                                 .stop = stop };
-        auto const exitCode = command->run(context, arguments);
-        return { exitCode, context.written };
-    }
-
-    core::platform::testing::InMemoryFileSystem files;
-    std::function<bool()> stop = [] {
-        return false;
-    };
-
-  private:
-    core::platform::testing::TestWorkingDirectory _workingDirectory;
-    core::testing::FakeEnvironment _environment;
-    endo::platform::EnvironmentOverlay _variables;
-    endo::platform::testing::MockProcessManager _processes;
-    endo::platform::testing::MockProcessProvider _processList;
-    core::tui::SyntaxHighlighterRegistry _highlighters;
-    core::tui::ClipboardWriter _clipboard { [] -> core::tui::TerminalChannelResult {
-                                               return std::unexpected(
-                                                   core::tui::TerminalChannelError::NoTerminal);
-                                           },
-                                            core::platform::defaultSteadyClock() };
-};
-
-/// What a command that got all of its input at once did.
-struct Outcome
-{
-    int exitCode = 0;
-    std::string output;
-    std::string errors;
-
-    bool operator==(Outcome const&) const = default;
-};
-
-Outcome runWith(Services& services, Arguments const& arguments, std::string_view inputText = {})
-{
-    auto const input = newPipe();
-    auto const output = newPipe();
-    auto const errors = newPipe();
-    REQUIRE(endo::platform::writeAll(input->writer(), inputText) == WriteResult::Complete);
-    input->closeWriter();
-    auto const exitCode = services.run(arguments, input->reader(), output->writer(), errors->writer()).first;
-    output->closeWriter();
-    errors->closeWriter();
-    return { .exitCode = exitCode, .output = readAll(*output), .errors = readAll(*errors) };
-}
-
-} // namespace
 
 TEST_CASE("An endless command ends once head has its lines", "[commands]")
 {
@@ -200,6 +59,7 @@ TEST_CASE("Filters give out each line before their input ends", "[commands]")
              { "uniq" },
              { "tr", "a", "b" },
              { "cat", "-E" },
+             { "grep", "[0-9]" },
              { "tee" },
          })
     {
@@ -232,6 +92,8 @@ TEST_CASE("Commands that read end with 130 when asked to", "[commands]")
     for (auto const& arguments: std::initializer_list<Arguments> {
              { "cat" },
              { "cut", "-f", "1" },
+             { "clip" },
+             { "grep", "x" },
              { "head" },
              { "sort" },
              { "tail" },

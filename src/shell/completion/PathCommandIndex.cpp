@@ -16,7 +16,7 @@ namespace
 {
     /// @brief Returns the command name a $PATH entry would be invoked by, if it is executable.
     ///
-    /// This is the forward direction of CommandResolver::candidateNames(): that maps a typed
+    /// This is the forward direction of CommandResolver::searchPath(): that maps a typed
     /// name to the files worth probing, this maps a file back to the name that reaches it.
     ///
     /// @param fs         Filesystem used to test executability.

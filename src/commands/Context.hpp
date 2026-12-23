@@ -16,6 +16,7 @@
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
 #include <platform/Streams.hpp>
+#include <platform/SystemInformation.hpp>
 
 namespace endo::commands
 {
@@ -50,8 +51,11 @@ struct Context
     platform::EnvironmentOverlay const& variables;      ///< `& { A = "1" }`; only `timeout` hands them on.
     platform::ProcessManager& processes;                ///< Starts programs and sends signals.
     platform::ProcessProvider const& processList;       ///< All processes of the system.
-    core::tui::SyntaxHighlighterRegistry const& highlighters;            ///< Languages to highlight.
-    core::tui::ClipboardWriter& clipboard;                               ///< Copies to the clipboard.
+    platform::SystemInformation const& system;          ///< Names, the user, the time.
+    core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.
+    /// Copies to the clipboard. The only one that must not be shared: it remembers what the terminal
+    /// answered.
+    core::tui::ClipboardWriter& clipboard;
     core::platform::NativeHandle input = core::platform::InvalidHandle;  ///< Standard input.
     core::platform::NativeHandle output = core::platform::InvalidHandle; ///< Standard output.
     core::platform::NativeHandle errors = core::platform::InvalidHandle; ///< Standard error.

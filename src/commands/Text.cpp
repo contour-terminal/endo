@@ -38,46 +38,6 @@ namespace endo::commands
 namespace
 {
     // -----------------------------------------------------------------------
-    // Arguments
-    // -----------------------------------------------------------------------
-
-    /// Takes the first of the @p rest of the arguments, which must not be empty.
-    [[nodiscard]] std::string_view takeNext(std::span<std::string const>& rest)
-    {
-        auto const next = std::string_view { rest.front() };
-        rest = rest.subspan(1);
-        return next;
-    }
-
-    /// Whether @p argument is made of short options, such as `-rn`.
-    [[nodiscard]] bool isShortOptions(std::string_view argument)
-    {
-        return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
-    }
-
-    /// The arguments of a command that knows no option but `-h` and `--help`.
-    /// @return Its operands, or nothing if help is wanted.
-    [[nodiscard]] std::optional<std::vector<std::string>> operandsUnlessHelp(
-        std::span<std::string const> arguments)
-    {
-        auto operands = std::vector<std::string> {};
-        auto rest = arguments.subspan(1);
-        while (!rest.empty())
-        {
-            auto const argument = takeNext(rest);
-            if (argument == "--")
-            {
-                operands.insert(operands.end(), rest.begin(), rest.end());
-                break;
-            }
-            if (argument == "--help" || argument == "-h")
-                return std::nullopt;
-            operands.emplace_back(argument);
-        }
-        return operands;
-    }
-
-    // -----------------------------------------------------------------------
     // Lines
     // -----------------------------------------------------------------------
 

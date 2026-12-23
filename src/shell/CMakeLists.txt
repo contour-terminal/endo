@@ -193,29 +193,13 @@ add_library(endo-shell STATIC
     commands/PsCommand.cpp
     commands/LsCommand.hpp
     commands/LsCommand.cpp
-    commands/FindExpression.hpp
-    commands/FindExpression.cpp
     commands/FindCommand.hpp
     commands/FindCommand.cpp
-    commands/GrepCommand.hpp
-    commands/GrepCommand.cpp
-    commands/TimeoutCommand.hpp
-    commands/TimeoutCommand.cpp
     commands/JobProvider.hpp
     commands/JobsCommand.hpp
     commands/JobsCommand.cpp
     commands/BindCommand.hpp
     commands/BindCommand.cpp
-    commands/KillCommand.hpp
-    commands/KillCommand.cpp
-    commands/PkillCommand.hpp
-    commands/PkillCommand.cpp
-    commands/PgrepCommand.hpp
-    commands/PgrepCommand.cpp
-    commands/PidofCommand.hpp
-    commands/PidofCommand.cpp
-    commands/ProcessMatch.hpp
-    commands/ProcessMatch.cpp
     completion/ProcessNameQueryProvider.hpp
     completion/ProcessNameQueryProvider.cpp
 )
@@ -308,12 +292,6 @@ if(ENDO_TESTING)
         ShellIntegration_test.cpp
         output/TableFormatter_test.cpp
         DirectoryConfig_test.cpp
-        commands/FindExpression_test.cpp
-        commands/GrepCommand_test.cpp
-        commands/TimeoutCommand_test.cpp
-        commands/PkillCommand_test.cpp
-        commands/PgrepCommand_test.cpp
-        commands/PidofCommand_test.cpp
         ui/Prompt_test.cpp
         ui/PromptComponent_test.cpp
         ui/PromptPresets_test.cpp

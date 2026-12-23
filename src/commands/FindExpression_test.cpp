@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/FindExpression.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
 #include <vector>
+
+#include <commands/FindExpression.hpp>
 
 using namespace endo::find;
 namespace fs = std::filesystem;

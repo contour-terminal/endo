@@ -7,17 +7,40 @@ add_library(endo-commands STATIC
     Commands.hpp
     Context.cpp
     Context.hpp
+    Files.cpp
+    Find.cpp
+    FindExpression.cpp
+    FindExpression.hpp
+    GlobText.hpp
+    Grep.cpp
+    GrepCommand.cpp
+    GrepCommand.hpp
     InlineArgParser.cpp
     InlineArgParser.hpp
+    KillCommand.cpp
+    KillCommand.hpp
     Patterns.cpp
     Patterns.hpp
+    PgrepCommand.cpp
+    PgrepCommand.hpp
+    PidofCommand.cpp
+    PidofCommand.hpp
+    PkillCommand.cpp
+    PkillCommand.hpp
+    ProcessMatch.cpp
+    ProcessMatch.hpp
+    Processes.cpp
     Reader.cpp
     Reader.hpp
     Rendering.cpp
     Rendering.hpp
+    StopCheck.hpp
+    System.cpp
     Table.cpp
     Table.hpp
     Text.cpp
+    TimeoutCommand.cpp
+    TimeoutCommand.hpp
 )
 target_include_directories(endo-commands PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-commands PUBLIC endo-platform core::base core::platform core::tui)
@@ -28,10 +51,20 @@ if(ENDO_TESTING)
     add_executable(test-endo-commands
         test_main.cpp
         CatRenderMode_test.cpp
+        Files_test.cpp
+        FindExpression_test.cpp
+        GrepCommand_test.cpp
         InlineArgParser_test.cpp
         Patterns_test.cpp
+        PgrepCommand_test.cpp
+        PidofCommand_test.cpp
+        PkillCommand_test.cpp
+        Processes_test.cpp
         Reader_test.cpp
+        System_test.cpp
+        TestServices.hpp
         Text_test.cpp
+        TimeoutCommand_test.cpp
     )
     target_link_libraries(test-endo-commands endo-commands core::testing Catch2::Catch2)
     add_test(NAME test-endo-commands COMMAND test-endo-commands)

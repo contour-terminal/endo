@@ -62,4 +62,20 @@ struct ParsedInlineArgs
 /// @return The number, or std::nullopt if the text is anything else.
 [[nodiscard]] std::optional<int> parseNumber(std::string_view text) noexcept;
 
+/// @brief Takes the first of the remaining arguments.
+/// @param rest The remaining arguments, at least one.
+/// @return The argument. It is no longer in @p rest.
+[[nodiscard]] std::string_view takeNext(std::span<std::string const>& rest);
+
+/// @brief Tells whether an argument is made of short options, such as `-rn`.
+/// @param argument The argument.
+/// @return Whether it has at least one letter after a single dash.
+[[nodiscard]] bool isShortOptions(std::string_view argument) noexcept;
+
+/// @brief Reads the arguments of a command that knows no option but `-h` and `--help`.
+/// @param arguments The command's name, then its arguments.
+/// @return Its operands, or std::nullopt if help is wanted.
+[[nodiscard]] std::optional<std::vector<std::string>> operandsUnlessHelp(
+    std::span<std::string const> arguments);
+
 } // namespace endo::commands

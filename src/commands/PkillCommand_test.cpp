@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/PkillCommand.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
 #include <vector>
+
+#include <commands/PkillCommand.hpp>
 
 using namespace endo::pkill_cmd;
 

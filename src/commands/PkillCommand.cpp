@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/commands/PkillCommand.hpp>
-#include <shell/commands/ProcessMatch.hpp>
-#include <shell/commands/TimeoutCommand.hpp>
 
 #include <format>
 #include <string_view>
+
+#include <commands/PkillCommand.hpp>
+#include <commands/ProcessMatch.hpp>
+#include <commands/TimeoutCommand.hpp>
 
 namespace endo::pkill_cmd
 {

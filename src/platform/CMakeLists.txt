@@ -16,7 +16,10 @@ add_library(endo-platform STATIC
     ProcessProvider.cpp
     ProjectFileTree.hpp
     ProjectFileTree.cpp
+    ProgramSearch.hpp
+    ProgramSearch.cpp
     Streams.hpp
+    SystemInformation.hpp
     InstallPaths.hpp
     InstallPaths.cpp
     windows/CommandLine.hpp
@@ -34,6 +37,7 @@ if(WIN32)
         windows/HandleInheritance.hpp
         windows/HandleInheritance.cpp
         windows/Streams.cpp
+        windows/SystemInformation.cpp
         windows/WindowsProcess.cpp
         windows/WindowsPipe.cpp
         windows/WindowsProcessProvider.hpp
@@ -60,7 +64,7 @@ endif()
 # Running a program and capturing its output: one implementation per platform family.
 if(NOT WIN32)
     target_sources(endo-platform PRIVATE posix/CaptureOutput.cpp posix/DescriptorInheritance.hpp
-        posix/EnvironmentAccess.hpp posix/Streams.cpp)
+        posix/EnvironmentAccess.hpp posix/Streams.cpp posix/SystemInformation.cpp)
 endif()
 
 target_include_directories(endo-platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -77,7 +81,6 @@ enable_clang_tidy(endo-platform)
 if(ENDO_TESTING)
     add_executable(test-endo-platform
         test_main.cpp
-        InterruptThrottle_test.cpp
         CaptureOutput_test.cpp
         CommandLine_test.cpp
         EnvironmentBlock_test.cpp
