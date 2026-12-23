@@ -5,17 +5,21 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
+#include <format>
 #include <memory>
 #include <new>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
+#include <commands/DetachedStreams.hpp>
+#include <commands/Endings.hpp>
 #include <commands/Patterns.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/SystemText.hpp>
@@ -24,6 +28,7 @@
 #include <runtime/CommandFunctions.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/RuntimeModule.hpp>
+#include <runtime/SessionHost.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::runtime
@@ -232,28 +237,53 @@ namespace
     /// @param services The session's services, with those for commands.
     /// @param pipeline The pipeline.
     /// @param phase What the program is doing.
-    /// @param answer Becomes StopAfterCleanup if the program is to stop after its cleanup.
+    /// @param answer Becomes StopAfterCleanup if the program is to stop after its cleanup, and Abandon if it
+    ///               is to stop at once.
     commands::PipelineResult runPipeline(HostServices const& services,
                                          commands::Pipeline const& pipeline,
                                          InterruptPhase phase,
                                          InterruptAnswer& answer)
     {
         auto needed = services.commands.value();
-        needed.takeInterrupt = [&] {
-            switch (services.interrupts.answer(phase))
+        // A kept function takes all its programs with it when it ends.
+        auto const isDetached = services.host.mode() == SessionHost::Mode::Detached;
+        needed.takeInterrupt = [&, isDetached] {
+            switch (services.interrupts.answerForCommand(phase))
             {
                 case InterruptAnswer::GoOn: break;
-                case InterruptAnswer::Cancel: return commands::Interrupt::Noted;
-                case InterruptAnswer::Abandon: return commands::Interrupt::Abandon;
+                case InterruptAnswer::Cancel:
+                    return isDetached ? commands::Interrupt::End : commands::Interrupt::Noted;
+                case InterruptAnswer::Abandon:
+                    answer = InterruptAnswer::Abandon;
+                    return isDetached ? commands::Interrupt::End : commands::Interrupt::Abandon;
                 case InterruptAnswer::StopAfterCleanup:
                     // The user was warned, and the command goes on.
-                    services.host.flush();
+                    services.interrupts.noteWritten(services.host.flush());
                     answer = InterruptAnswer::StopAfterCleanup;
                     break;
             }
             return commands::Interrupt::None;
         };
-        return commands::run(pipeline, needed);
+        if (!isDetached)
+        {
+            needed.readerIsGone = [&] {
+                services.interrupts.noteWritten(platform::WriteResult::Closed);
+            };
+            return commands::run(pipeline, needed);
+        }
+
+        auto const streams = commands::DetachedStreams::open(needed.processes);
+        if (!streams)
+            return commands::CommandError { .code = commands::NotStarted,
+                                            .message = std::format("cannot start the commands: {}",
+                                                                   streams.error()) };
+        needed.standard = (*streams)->handles();
+        needed.terminal = {};
+        needed.jobs = nullptr;
+        needed.programGroup = commands::ProgramGroup::Own;
+        auto result = commands::run(pipeline, needed);
+        std::ignore = services.host.write(Stream::Error, (*streams)->finish());
+        return result;
     }
 
     /// The host function `run_command`, which can throw std::bad_alloc.
@@ -279,10 +309,13 @@ namespace
         }
 
         // The command writes to the same places.
-        services.host.flush();
+        services.interrupts.noteWritten(services.host.flush());
+        auto const phase = static_cast<InterruptPhase>(numberAt(3));
         auto answer = InterruptAnswer::GoOn;
-        auto const result =
-            runPipeline(services, *pipeline, static_cast<InterruptPhase>(numberAt(3)), answer);
+        auto const result = runPipeline(services, *pipeline, phase, answer);
+        // At once, since a program that runs one command after the other asks too rarely.
+        if (answer == InterruptAnswer::GoOn)
+            answer = services.interrupts.answerReader(phase);
 
         auto const finish = [&](uint32_t hasFailed, int64_t code, std::string_view text) -> Outcome {
             auto const array = newText(services.store, text);
@@ -299,7 +332,8 @@ namespace
                 [&](std::string const& output) { return finish(0, 0, output); },
                 [&](commands::CommandError const& error) { return finish(1, error.code, error.message); },
                 [&](commands::Stopped const&) {
-                    answer = InterruptAnswer::Cancel;
+                    if (answer != InterruptAnswer::Abandon)
+                        answer = InterruptAnswer::Cancel;
                     return finish(1, 0, {});
                 },
                 [&](commands::Abandoned const&) {

@@ -1,0 +1,14 @@
+; println args
+(tree 3 "arguments.endo" script
+  (types
+    (0 str)
+    (1 (list 0))
+    (2 unit)
+    (3 (var 0))
+    (4 (fun 3 2)))
+  (uses
+    (builtin "args" (type 1) (arity 0) (generics))
+    (builtin "println" (type 4) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 2 @1:1-1:13 (typeArgs 1)
+      (builtin "args" 1 @1:9-1:13 (typeArgs)))))

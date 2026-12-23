@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Clock.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include <platform/Streams.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/RuntimeModule.hpp>
 
 using namespace endo::runtime;
+using endo::platform::WriteResult;
 
 namespace
 {
@@ -24,13 +29,14 @@ class PressingHost final: public Host
     /// @return What was written to standard error so far.
     [[nodiscard]] std::string const& errors() const { return _errors; }
 
-    void write(Stream stream, std::string_view text) noexcept override
+    WriteResult write(Stream stream, std::string_view text) noexcept override
     {
         if (stream == Stream::Error)
             _errors += text;
+        return WriteResult::Complete;
     }
 
-    void flush() noexcept override {}
+    WriteResult flush() noexcept override { return WriteResult::Complete; }
 
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
@@ -46,7 +52,8 @@ class PressingHost final: public Host
 struct Fixture
 {
     PressingHost host;
-    Interrupts interrupts { host };
+    core::ManualClock clock { core::SteadyTimePoint {} };
+    Interrupts interrupts { host, clock };
 
     /// What a program that asks in @p phase is told after a press.
     InterruptAnswer pressIn(InterruptPhase phase)
@@ -100,6 +107,38 @@ TEST_CASE("Interrupts.presses_during_cleanup")
     CHECK(fixture.interrupts.isCleanupAbandoned());
 }
 
+TEST_CASE("Interrupts.nobody_reads")
+{
+    auto fixture = Fixture {};
+    auto& interrupts = fixture.interrupts;
+    interrupts.noteWritten(WriteResult::Failed);
+    CHECK(interrupts.answer(Running) == GoOn);
+
+    // A press that a command has dealt with.
+    CHECK(fixture.pressIn(Running) == Cancel);
+
+    // Until the program ends, and then no more.
+    interrupts.noteWritten(WriteResult::Closed);
+    CHECK(interrupts.answerForCommand(Running) == GoOn);
+    CHECK(interrupts.answer(Running) == Cancel);
+    CHECK(interrupts.answer(Running) == Cancel);
+    CHECK(interrupts.reason() == Interrupts::Reason::NobodyReads);
+    CHECK(interrupts.answer(UnwindingStart) == GoOn);
+    interrupts.noteWritten(WriteResult::Closed);
+    CHECK(interrupts.answer(Cleanup) == GoOn);
+
+    interrupts.startProgram();
+    CHECK(interrupts.answer(Running) == GoOn);
+    interrupts.noteWritten(WriteResult::Closed);
+    CHECK(interrupts.answer(Cleanup) == StopAfterCleanup);
+    CHECK(interrupts.answer(Cleanup) == GoOn);
+    CHECK(fixture.host.errors().empty());
+
+    // This is the first press during cleanup, and what ended the program stays.
+    CHECK(fixture.pressIn(Cleanup) == StopAfterCleanup);
+    CHECK(interrupts.reason() == Interrupts::Reason::NobodyReads);
+}
+
 TEST_CASE("Interrupts.every_program_is_warned_anew")
 {
     auto fixture = Fixture {};
@@ -109,4 +148,42 @@ TEST_CASE("Interrupts.every_program_is_warned_anew")
     fixture.interrupts.startProgram();
     CHECK(!fixture.interrupts.isCleanupAbandoned());
     CHECK(fixture.pressIn(Cleanup) == StopAfterCleanup);
+}
+
+TEST_CASE("Interrupts.a_time_limit")
+{
+    constexpr auto Limit = std::chrono::milliseconds { 100 };
+    auto fixture = Fixture {};
+    auto& interrupts = fixture.interrupts;
+    interrupts.startProgram(Limit);
+    CHECK(interrupts.answer(Running) == GoOn);
+    fixture.clock.advance(Limit);
+    CHECK(interrupts.answer(Running) == Cancel);
+    CHECK(interrupts.reason() == Interrupts::Reason::Limit);
+    // The time of the cleanup starts with it, however long it took to get there.
+    fixture.clock.advance(Interrupts::CleanupLimit);
+    CHECK(interrupts.answer(UnwindingStart) == GoOn);
+    CHECK(interrupts.answer(Cleanup) == GoOn);
+    fixture.clock.advance(Interrupts::CleanupLimit);
+    CHECK(interrupts.answer(Cleanup) == Abandon);
+
+    // A cleanup that runs when the limit is reached goes on for a while.
+    interrupts.startProgram(Limit);
+    fixture.clock.advance(Limit);
+    CHECK(interrupts.answer(Cleanup) == StopAfterCleanup);
+    CHECK(interrupts.answer(Cleanup) == GoOn);
+    fixture.clock.advance(Interrupts::CleanupLimit);
+    CHECK(interrupts.answer(Cleanup) == Abandon);
+    CHECK(fixture.host.errors().empty());
+
+    // The first reason counts.
+    interrupts.startProgram(Limit);
+    CHECK(fixture.pressIn(Running) == Cancel);
+    fixture.clock.advance(Limit);
+    CHECK(interrupts.answer(Running) == Cancel);
+    CHECK(interrupts.reason() == Interrupts::Reason::Press);
+
+    interrupts.startProgram();
+    fixture.clock.advance(Limit);
+    CHECK(interrupts.answer(Running) == GoOn);
 }

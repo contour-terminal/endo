@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <commands/Context.hpp>
 #include <commands/Pipeline.hpp>
@@ -43,6 +44,10 @@ class System
         commands::StandardHandles standard;                             ///< What commands read and write.
         std::filesystem::path endoProgram;                              ///< Runs `.endo` files.
         runtime::natives::Colors colors = runtime::natives::Colors::No; ///< Whether to print with colors.
+        std::vector<std::string> arguments;                             ///< What the program sees as `args`.
+        /// Languages that commands highlight beside those that core::tui knows. Their names must be new to
+        /// it.
+        std::vector<core::tui::LanguageDefinition> languages;
     };
 
     /// @param surroundings What differs between those who run programs.

@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -130,12 +131,17 @@ Catalogue const& catalogue()
 class TestHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream stream, std::string_view text) noexcept override
+    endo::platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
         (stream == runtime::Stream::Output ? output : errors) += text;
+        return endo::platform::WriteResult::Complete;
     }
 
-    void flush() noexcept override {}
+    endo::platform::WriteResult flush() noexcept override
+    {
+        flushed = output;
+        return endo::platform::WriteResult::Complete;
+    }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
     {
@@ -144,6 +150,7 @@ class TestHost final: public runtime::Host
 
     std::string output;
     std::string errors;
+    std::string flushed;             ///< The output at the last flush().
     std::function<bool()> isPressed; ///< Whether Ctrl-C is pressed when the program asks.
 };
 
@@ -422,6 +429,8 @@ std::string text(std::expected<runtime::Ending, std::string> const& ending)
                           [](runtime::RuntimeFailure const& it) { return it.message; },
                           [](runtime::Exited const& it) { return std::format("exit {}", it.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
+                          [](runtime::NobodyReads const&) { return std::string { "nobody reads" }; },
+                          [](runtime::LimitReached const&) { return std::string { "limit reached" }; },
                           [](runtime::Abandoned const& it) { return it.reason; },
                       },
                       *ending);
@@ -611,6 +620,19 @@ TEST_CASE("Library.objects_of_the_host_are_those_of_the_program")
     CHECK(machine.host.output == "1970\nOk Some \"one\"\n");
 }
 
+TEST_CASE("Library.output_is_written_before_the_program_waits")
+{
+    auto machine = Machine { eachEngine() };
+    auto program = Program {};
+    program.print(program.text("a"));
+    program.statements.push_back(
+        program.of("sleep", { program.of("TimeSpan.fromSeconds", { program.integer("2") }) }));
+    machine.host.isPressed = [&] {
+        return machine.host.flushed == "a\n";
+    };
+    CHECK(machine.run(program) == "cancelled");
+}
+
 TEST_CASE("Library.functions_are_called_back")
 {
     auto machine = Machine { eachEngine() };
@@ -727,7 +749,8 @@ TEST_CASE("Library.open_files_live_on_in_a_session")
     auto const* const kept = machine.session.completer("git");
     REQUIRE(kept != nullptr);
     CHECK(machine.session
-              .call<std::vector<natives::Completion>>(*kept, std::vector<std::string> {}, std::string {})
+              .call<std::vector<natives::Completion>>(
+                  *kept, std::chrono::seconds { 10 }, std::vector<std::string> {}, std::string {})
               .has_value());
 
     auto reading = Program {};
@@ -740,8 +763,27 @@ TEST_CASE("Library.open_files_live_on_in_a_session")
     CHECK(machine.run(reading) == "completed");
     CHECK(machine.host.output == "Ok Some \"one\"\n");
 
-    // After a trap no cleanup has run, so they are closed. The first file has the number 1.
+    // A kept function that traps closes only the file that it has opened itself, which has the number 2.
+    auto keeping = Program {};
+    auto const large = keeping.of("repeat", { keeping.integer("1099511627776"), keeping.text("a") });
+    auto const failing = keeping.lambda(
+        { Program::param(0, keeping.list(keeping.str)), Program::param(1, keeping.str) },
+        keeping.block({ keeping.let(2, keeping.of("File.open", { keeping.text("file"), keeping.text("r") })),
+                        keeping.let(3, large),
+                        keeping.listOf(keeping.typeOf("Completion"), {}) }));
+    keeping.statements = { keeping.of("Completion.register", { keeping.text("fails"), failing }) };
+    REQUIRE(machine.run(keeping) == "completed");
+    auto const trapped =
+        machine.session.call<std::vector<natives::Completion>>(*machine.session.completer("fails"),
+                                                               std::chrono::seconds { 10 },
+                                                               std::vector<std::string> {},
+                                                               std::string {});
+    REQUIRE(trapped.has_value());
+    CHECK(text(trapped->ending) == "out of memory");
     CHECK(machine.system.library.files.readLine(1));
+    CHECK_FALSE(machine.system.library.files.readLine(2));
+
+    // After any other program that traps, all are closed.
     auto trapping = Program {};
     trapping.print(trapping.of("repeat", { trapping.integer("1099511627776"), trapping.text("a") }));
     REQUIRE(machine.run(trapping) == "out of memory");
@@ -778,7 +820,7 @@ TEST_CASE("Library.kept_functions")
     using Suggestions = std::vector<natives::Completion>;
     auto const complete = [&](std::string const& start) {
         return machine.session.call<Suggestions>(
-            *completer, std::vector<std::string> { "commit", "-m" }, start);
+            *completer, std::chrono::seconds { 10 }, std::vector<std::string> { "commit", "-m" }, start);
     };
     auto const called = complete("ab");
     REQUIRE(called.has_value());

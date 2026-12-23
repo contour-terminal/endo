@@ -8,22 +8,18 @@ on:
   pull_request:
     branches: [ "master" ]
   workflow_dispatch:
-    inputs:
-      isoline_shell:
-        description: 'Build endo with Isoline (ENDO_ISOLINE_SHELL) on every platform but the .deb'
-        type: boolean
-        default: false
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   LLVM_VERSION: "22"
   # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
   LLVM_WINDOWS_VERSION: "22.1.8"
-  # Only a run started by hand can switch this on; the job with the sanitizers always builds with it.
-  ISOLINE_SHELL: ${{ inputs.isoline_shell && 'ON' || 'OFF' }}
+  # Whether endo is built with Isoline (ENDO_ISOLINE_SHELL): everywhere but for tags and in the .deb, so that every
+  # platform is seen before endo switches to it. release.yml builds without it.
+  ISOLINE_SHELL: ${{ startsWith(github.ref, 'refs/tags/') && 'OFF' || 'ON' }}
 
 jobs:
   build:
@@ -127,7 +123,7 @@ jobs:
 
   # The AI agent features are experimental and off by default (ENDO_ENABLE_AGENT), in CI and in
   # releases as well. This job checks with sanitizers and clang-tidy, and makes sure that the features
-  # really are absent. It is also the one that builds endo with Isoline (ENDO_ISOLINE_SHELL).
+  # really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
     name: "Linux x86_64 (sanitizers, clang-tidy)"

@@ -5,6 +5,7 @@
 
     #include <algorithm>
     #include <array>
+    #include <cerrno>
     #include <ctime>
     #include <string>
     #include <vector>
@@ -39,31 +40,44 @@ namespace
             return static_cast<double>(std::time(nullptr) - boottime.tv_sec);
         return 0.0;
     }
+
+    /// All processes as the system describes them; none only if it refuses to tell.
+    std::vector<kinfo_proc> allProcesses()
+    {
+        // New processes can start between asking for the size and reading, and then not all of them fit. So
+        // there is room for more, and for even more each time that was not enough.
+        for (auto const room: { size_t { 64 }, size_t { 1'024 }, size_t { 16'384 }, size_t { 262'144 } })
+        {
+            int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+            auto size = size_t { 0 };
+            if (sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0)
+                return {};
+            auto result = std::vector<kinfo_proc>((size / sizeof(kinfo_proc)) + room);
+            size = result.size() * sizeof(kinfo_proc);
+            if (sysctl(mib, 3, result.data(), &size, nullptr, 0) == 0)
+            {
+                result.resize(size / sizeof(kinfo_proc));
+                return result;
+            }
+            if (errno != ENOMEM)
+                return {};
+        }
+        return {};
+    }
 } // namespace
 
 std::vector<ProcessEntry> DarwinProcessProvider::listProcesses() const
 {
     // Step 1: Get all kinfo_proc entries via sysctl(KERN_PROC_ALL)
-    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
-    size_t bufSize = 0;
-    if (sysctl(mib, 3, nullptr, &bufSize, nullptr, 0) != 0)
-        return {};
-
-    auto buffer = std::vector<char>(bufSize);
-    if (sysctl(mib, 3, buffer.data(), &bufSize, nullptr, 0) != 0)
-        return {};
-
-    auto const count = bufSize / sizeof(struct kinfo_proc);
-    auto const* procs = reinterpret_cast<struct kinfo_proc const*>(buffer.data());
+    auto const processes = allProcesses();
 
     auto const uptimeSeconds = getSystemUptimeSeconds();
 
     std::vector<ProcessEntry> entries;
-    entries.reserve(count);
+    entries.reserve(processes.size());
 
-    for (size_t i = 0; i < count; ++i)
+    for (auto const& kp: processes)
     {
-        auto const& kp = procs[i];
         auto const pid = static_cast<int64_t>(kp.kp_proc.p_pid);
 
         if (pid <= 0)

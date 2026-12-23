@@ -3,6 +3,7 @@
 #include <shell/SixelCapability.hpp>
 #include <shell/TTY.hpp>
 #include <shell/engine/Engine.hpp>
+#include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
@@ -10,6 +11,7 @@
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
@@ -17,16 +19,20 @@
 #include <format>
 #include <iterator>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
 #include <codegen/Compiler.hpp>
+#include <commands/Pipeline.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/check/Modules.hpp>
 #include <platform/InstallPaths.hpp>
+#include <platform/Streams.hpp>
 #include <program/Library.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
@@ -42,24 +48,64 @@ namespace
     /// What the names of files with a typed tree end with. Every other file has source.
     constexpr auto TreeExtension = std::string_view { ".tree" };
 
-    /// Lets a program use the standard streams of this process.
+    /// Lets a program use the standard streams of this process. Output for anything but a terminal is
+    /// collected and written in large pieces, but always before errors that come after it.
     class ProcessHost final: public runtime::Host
     {
       public:
-        void write(runtime::Stream stream, std::string_view text) noexcept override
+        /// @param streams Where to write to.
+        explicit ProcessHost(commands::StandardHandles const& streams):
+            _streams { streams }, _mostKept { core::platform::isTerminal(streams.output) ? 0 : MostKept }
         {
-            auto* const file = stream == runtime::Stream::Output ? stdout : stderr;
-            std::fwrite(text.data(), 1, text.size(), file);
+            _kept.reserve(_mostKept);
         }
 
-        void flush() noexcept override
+        ProcessHost(ProcessHost const&) = delete;
+        ProcessHost(ProcessHost&&) = delete;
+        ProcessHost& operator=(ProcessHost const&) = delete;
+        ProcessHost& operator=(ProcessHost&&) = delete;
+
+        ~ProcessHost() override { std::ignore = ProcessHost::flush(); }
+
+        [[nodiscard]] platform::WriteResult write(runtime::Stream stream,
+                                                  std::string_view text) noexcept override
         {
-            std::fflush(stdout);
-            std::fflush(stderr);
+            if (stream == runtime::Stream::Error)
+            {
+                auto const output = flush();
+                auto const errors = platform::writeAll(_streams.errors, text);
+                return output == platform::WriteResult::Closed ? output : errors;
+            }
+            if (text.size() <= _mostKept - _kept.size())
+            {
+                _kept += text;
+                return platform::WriteResult::Complete;
+            }
+            if (auto const result = flush(); result != platform::WriteResult::Complete)
+                return result;
+            if (text.size() > _mostKept)
+                return platform::writeAll(_streams.output, text);
+            _kept += text;
+            return platform::WriteResult::Complete;
+        }
+
+        [[nodiscard]] platform::WriteResult flush() noexcept override
+        {
+            auto const result = platform::writeAll(_streams.output, _kept);
+            _kept.clear();
+            return result;
         }
 
         /// Never reports a press: nothing catches Ctrl-C yet, so it ends the process at once.
         [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+
+      private:
+        /// How many bytes of output are kept at most.
+        static constexpr auto MostKept = std::size_t { 64 } * 1024;
+
+        commands::StandardHandles _streams;
+        std::size_t _mostKept; ///< How much is kept: nothing for a terminal.
+        std::string _kept;     ///< Output to be written. Has all of its memory from the start.
     };
 
 #if defined(_WIN32)
@@ -71,10 +117,12 @@ namespace
     /// The surroundings of a program that has the terminal of endo.
     /// @param tty The terminal.
     /// @param sixel Knows whether it shows pictures; must outlive the program.
+    /// @param arguments What the program was started with.
     [[nodiscard]] program::System::Surroundings surroundingsOf(TTY& tty,
                                                                SixelCapabilityProvider& sixel,
                                                                core::platform::ProcessEnvironment& variables,
-                                                               core::platform::WorkingDirectory& directory)
+                                                               core::platform::WorkingDirectory& directory,
+                                                               std::span<char const* const> arguments)
     {
         auto const size = tty.getSize().value_or(TerminalSize {});
         return {
@@ -91,6 +139,8 @@ namespace
             .endoProgram = platform::executablePath().value_or("endo"),
             .colors = core::platform::isTerminal(tty.outputFd()) ? runtime::natives::Colors::Yes
                                                                  : runtime::natives::Colors::No,
+            .arguments = { arguments.begin(), arguments.end() },
+            .languages = { endoLanguageDefinition() },
         };
     }
 
@@ -153,7 +203,7 @@ namespace
 
 } // namespace
 
-int runFile(std::string_view path)
+int runFile(std::string_view path, std::span<char const* const> arguments)
 {
     auto program = path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path);
     if (!program)
@@ -167,10 +217,13 @@ int runFile(std::string_view path)
     auto const variables = core::platform::nativeProcessEnvironment();
     auto const directory = core::platform::nativeWorkingDirectory();
     auto sixel = TerminalSixelCapability { tty, *variables };
-    auto system = program::System { surroundingsOf(tty, sixel, *variables, *directory) };
-    auto host = ProcessHost {};
+    auto surroundings = surroundingsOf(tty, sixel, *variables, *directory, arguments);
+    auto host = ProcessHost { surroundings.standard };
+    auto system = program::System { std::move(surroundings) };
     auto const ending = system.createSession(host).and_then(
         [&](runtime::Session session) { return program::run(session, *std::move(program)); });
+    // What the program printed comes before why it failed.
+    std::ignore = host.flush();
     if (!ending)
     {
         print({ std::format("endo: {}", ending.error()) });

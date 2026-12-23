@@ -65,15 +65,28 @@ namespace
 
         [[nodiscard]] natives::Library& library() const { return *_services.library; }
 
-        [[nodiscard]] Host& host() const { return _services.host; }
+        [[nodiscard]] SessionHost& host() const { return _services.host; }
 
-        /// The question whether Ctrl-C was pressed; must not outlive this object.
+        /// Writes what the program prints.
+        void write(Stream stream, std::string_view text) const
+        {
+            _services.interrupts.noteWritten(_services.host.write(stream, text));
+        }
+
+        /// Writes out what the program has printed so far.
+        void flush() const { _services.interrupts.noteWritten(_services.host.flush()); }
+
+        /// For a function that waits: writes out what the program has printed so far, now and at each
+        /// question.
+        /// @return The question whether Ctrl-C was pressed; must not outlive this object.
         [[nodiscard]] natives::StopQuestion stop()
         {
+            flush();
             auto phase = std::array { api::Value { api::I32 {} } };
             invoke(_services.calls.phase, {}, phase);
             _phase = static_cast<InterruptPhase>(std::get<api::I32>(phase[0]).bits);
             return [this] {
+                flush();
                 auto const answer = _services.interrupts.answer(_phase);
                 if (answer == InterruptAnswer::GoOn)
                     return false;
@@ -498,16 +511,20 @@ std::vector<NativeFunction> systemFunctions()
             "Env.set",
             +[](Call& call, Text name, Text value) {
                 if (auto const set = call.library().environment.set(name, value); !set)
-                    call.host().write(Stream::Error, set.error() + "\n");
+                    call.write(Stream::Error, set.error() + "\n");
             }),
         native(
             "which", +[](Call& call, Text name) { return call.library().environment.which(name); }),
         native(
             "exec",
             +[](Call& call, Text program, Texts arguments) -> Stoppable<expected<void, CommandError>> {
-                // Otherwise what was printed before could appear after what the program prints.
-                call.host().flush();
-                return { call.library().processes.exec(program, arguments, call.stop()) };
+                auto& processes = call.library().processes;
+                if (call.host().mode() != SessionHost::Mode::Detached)
+                    return { processes.exec(program, arguments, call.stop()) };
+                auto errors = string {};
+                auto result = processes.execDetached(program, arguments, call.stop(), errors);
+                call.write(Stream::Error, errors);
+                return { std::move(result) };
             }),
         native(
             "ps", +[](Call& call) { return call.library().processes.list(); }),
@@ -548,7 +565,7 @@ std::vector<NativeFunction> systemFunctions()
         native(
             "Markdown.render",
             +[](Call& call, Markdown const& text) {
-                call.host().write(Stream::Output, renderMarkdown(text.content, call.library().colors));
+                call.write(Stream::Output, renderMarkdown(text.content, call.library().colors));
             }),
         native(
             "File.open",

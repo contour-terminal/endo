@@ -30,6 +30,10 @@ namespace
     /// The exit code of a program that Ctrl-C ended.
     constexpr auto CancelledExitCode = 130;
 
+    /// The exit code of a program that was stopped because nobody reads its output: that of one that ended by
+    /// `SIGPIPE`.
+    constexpr auto NobodyReadsExitCode = 141;
+
     [[nodiscard]] bool isError(Diagnostic const& diagnostic)
     {
         return diagnostic.severity == Severity::Error;
@@ -217,6 +221,9 @@ Exit exitOf(runtime::Ending const& ending, std::string_view file)
             },
             [](runtime::Exited const& exited) { return Exit { .code = exited.code, .message = {} }; },
             [](runtime::Cancelled const&) { return Exit { .code = CancelledExitCode, .message = {} }; },
+            [](runtime::NobodyReads const&) { return Exit { .code = NobodyReadsExitCode, .message = {} }; },
+            // Only calls of kept functions end like this, not programs.
+            [](runtime::LimitReached const&) { return Exit { .code = EXIT_FAILURE, .message = {} }; },
             [&](runtime::Abandoned const& abandoned) {
                 return failed(std::format("{}: {}", file, abandoned.reason));
             },
