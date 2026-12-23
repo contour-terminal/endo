@@ -84,6 +84,8 @@ if(ENDO_TESTING)
         HostFunctions.hpp
         Interrupts.cpp
         Interrupts.hpp
+        ModuleOrder.cpp
+        ModuleOrder.hpp
         RuntimeModule.hpp
         Session.cpp
         Session.hpp

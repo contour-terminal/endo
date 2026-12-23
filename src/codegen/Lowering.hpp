@@ -62,13 +62,30 @@ using Lowered = std::expected<void, CompileError>;
                                      std::span<typedtree::ClauseKind const> clauses,
                                      std::optional<typedtree::SourceRange> range);
 
+class ModuleContext;
+
 /// A function that generated code can call directly.
 struct CallTarget
 {
-    FunctionRef function;                   ///< The function.
+    FunctionRef function {};                ///< The function.
     std::vector<Representation> parameters; ///< What it takes. Those of layout Nothing are not passed.
     Representation result;                  ///< What it returns.
 };
+
+/// The WebAssembly type of a function.
+/// @param parameters What it takes.
+/// @param result What it returns.
+/// @return The type.
+[[nodiscard]] wasm::FuncType signatureOf(std::span<Representation const> parameters,
+                                         Representation const& result);
+
+/// How a function that another module or the runtime module implements is called.
+/// @param module The module under construction.
+/// @param used The function, as the tree lists it.
+/// @return What it takes and returns, still without the function; or the error that a type is not supported
+///         yet.
+[[nodiscard]] std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
+                                                                  typedtree::UsedFunction const& used);
 
 class LocalStorage;
 
@@ -208,6 +225,10 @@ class LocalStorage
     /// How the values look.
     /// @return The representation.
     [[nodiscard]] Representation const& representation() const noexcept { return _representation; }
+
+    /// The global it lives in.
+    /// @return The global; nothing if it lives elsewhere or nowhere.
+    [[nodiscard]] std::optional<GlobalRef> global() const noexcept;
 
     /// Pushes the value.
     /// @param code The function under construction.

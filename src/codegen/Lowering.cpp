@@ -6,6 +6,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -120,6 +121,37 @@ LowerFunction builtinInPlace(std::string_view name)
     return rule->second;
 }
 
+wasm::FuncType signatureOf(std::span<Representation const> parameters, Representation const& result)
+{
+    auto signature = wasm::FuncType {};
+    for (auto const& parameter: parameters)
+        if (parameter.layout != Layout::Nothing)
+            signature.params.push_back(parameter.value);
+    if (result.layout != Layout::Nothing)
+        signature.results.push_back(result.value);
+    return signature;
+}
+
+std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
+                                                    typedtree::UsedFunction const& used)
+{
+    auto target = CallTarget {};
+    auto type = used.type;
+    for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, used.arity))
+    {
+        auto const& curried = std::get<typedtree::FunctionType>(module.tree().types()[type]);
+        auto parameter = representationOf(module, curried.parameter);
+        if (!parameter)
+            return std::unexpected { std::move(parameter).error() };
+        target.parameters.push_back(*parameter);
+        type = curried.result;
+    }
+    return representationOf(module, type).transform([&](Representation const& result) {
+        target.result = result;
+        return std::move(target);
+    });
+}
+
 // ---- ModuleContext
 
 ModuleContext::ModuleContext(typedtree::Tree const& tree,
@@ -228,6 +260,12 @@ wasm::ValueType LocalStorage::slotType(Representation const& representation) noe
     if (type.kind == wasm::ValueKind::Ref)
         type.nullable = wasm::Nullable::Yes;
     return type;
+}
+
+std::optional<GlobalRef> LocalStorage::global() const noexcept
+{
+    auto const* const place = std::get_if<GlobalRef>(&_place);
+    return place != nullptr ? std::optional { *place } : std::nullopt;
 }
 
 void LocalStorage::read(FunctionBuilder& code) const
