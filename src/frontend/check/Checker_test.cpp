@@ -25,6 +25,7 @@
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 

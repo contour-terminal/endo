@@ -14,6 +14,7 @@
 
 #include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <typedtree/TestTree.hpp>
