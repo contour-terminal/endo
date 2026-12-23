@@ -120,6 +120,109 @@ TEST_CASE("A dollar sign in a string has to be meant", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("A backslash in a string starts an escape", "[frontend][parser]")
+{
+    constexpr auto Single = std::string_view { "write \\\\ for a backslash" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { R"("a\d")", 1, 3, "'\\d' is no escape", "write \\\\d for a backslash" },
+        { R"($"a\d {x}")", 1, 4, "'\\d' is no escape", "write \\\\d for a backslash" },
+        { R"($"{x}\d")", 1, 6, "'\\d' is no escape", "write \\\\d for a backslash" },
+        { "\"\u00E9\n \\\u00E9\"", 2, 2, "'\\\u00E9' is no escape", "write \\\\\u00E9 for a backslash" },
+        { R"("\{")", 1, 2, "'\\{' is no escape", "write \\\\{ for a backslash" },
+        { R"("\d \w $x")", 1, 2, "'\\d' is no escape", "" },
+        { R"("$x \d")", 1, 2, "'$x' is not replaced in this string", "" },
+        { R"(match x with | "\d" -> 1)", 1, 17, "'\\d' is no escape", "" },
+        { R"(& grep "\d+" a)", 1, 9, "'\\d' is no escape", "write \\\\d for a backslash" },
+        { R"(($"\u{41}b", $"\d"))", 1, 16, "'\\d' is no escape", "" },
+        { "($\"\\u{41}\n\\u{42}\", $\"\\d\")", 2, 12, "'\\d' is no escape", "" },
+        { "\"a\\\nb\"", 1, 3, "a single '\\' is no escape", Single },
+        { "\"\\\u200B\"", 1, 2, "a single '\\' is no escape", Single },
+        { "\"\\\xFF\"", 1, 2, "a single '\\' is no escape", Single },
+    })));
+}
+
+TEST_CASE("The hint for a path of Windows shows all of it", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { R"("C:\dir\new")", 1, 4, "'\\d' is no escape", R"(write C:\\dir\\new for this path)" },
+        { R"("in C:\new\dir now")", 1, 11, "'\\d' is no escape", R"(write C:\\new\\dir for this path)" },
+        { R"("C:\\a\dir")", 1, 7, "'\\d' is no escape", R"(write C:\\a\\dir for this path)" },
+        { R"("\\server\share")", 1, 10, "'\\s' is no escape", R"(write \\\\server\\share for this path)" },
+        { R"("\"C:\dir\"")", 1, 6, "'\\d' is no escape", R"(write C:\\dir for this path)" },
+        { R"("'C:\dir'")", 1, 5, "'\\d' is no escape", R"(write C:\\dir for this path)" },
+        { R"("C:\users\x")", 1, 4, "'\\u' is no escape", R"(write C:\\users\\x for this path)" },
+        { R"($"C:\dir\{x}\new")", 1, 5, "'\\d' is no escape", R"(write C:\\dir\\{x}\\new for this path)" },
+        { R"($"C:\dir\{f "a"}")", 1, 5, "'\\d' is no escape", R"(write \\d for a backslash)" },
+        { R"("C:\dir\$x")", 1, 4, "'\\d' is no escape", R"(write \\d for a backslash)" },
+        { R"("ab:\dir")", 1, 5, "'\\d' is no escape", R"(write \\d for a backslash)" },
+    })));
+}
+
+TEST_CASE("The hint for a long path of Windows shows only the escape", "[frontend][parser]")
+{
+    auto const source = std::format(R"("C:\dir{}\x")", std::string(100, 'a'));
+    checkMistake(
+        { .source = source, .line = 1, .column = 4, .message = "", .hint = R"(write \\d for a backslash)" });
+}
+
+TEST_CASE("Mistakes in the code point of a character", "[frontend][parser]")
+{
+    constexpr auto Digits = std::string_view { R"(one to six hexadecimal digits, as in \u{e9})" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { R"("a\u")", 1, 3, "'\\u' is no escape", "as in \\u{e9}, or \\\\u for a backslash" },
+        { R"("\u0041")", 1, 2, "'\\u' is no escape", "as in \\u{e9}, or \\\\u for a backslash" },
+        { R"("\u{}")", 1, 2, "no digits", Digits },
+        { R"("\u{0000041}")", 1, 2, "more than six digits", Digits },
+        { R"("\u{4g}")", 1, 2, "'g' is no hexadecimal digit", Digits },
+        { R"("\u{+41}")", 1, 2, "'+' is no hexadecimal digit", Digits },
+        { "\"\\u{\u200B}\"", 1, 2, R"('\u{200b}' is no hexadecimal digit)", Digits },
+        { R"("\u{41")", 1, 2, "a '}' is missing", "write \\u{41}" },
+        { R"("\u{41 b} c")", 1, 2, "a '}' is missing", "write \\u{41}" },
+        { R"("\u{")", 1, 2, "a '}' is missing", Digits },
+        { R"("\u{d800}")", 1, 2, "'\\u{d800}' is no character", "d800 to dfff" },
+        { R"("\u{DFFF}")", 1, 2, "'\\u{DFFF}' is no character", "d800 to dfff" },
+        { R"("\u{110000}")", 1, 2, "'\\u{110000}' is no character", "\\u{10ffff}" },
+        { R"("\u{} \u{} \d")", 1, 2, "no digits", "" },
+        { R"($"\u {x}")", 1, 3, "'\\u' is no escape", "" },
+        { R"($"\u{}")", 1, 3, "no digits", Digits },
+        { R"($"\u{}{x}\u{41}")", 1, 3, "no digits", Digits },
+        { R"($"\u{{41}}")", 1, 3, "'{' is no hexadecimal digit", Digits },
+        { R"($"\u{41")", 1, 3, "a '}' is missing", "write \\u{41}" },
+        { R"($"\u{")", 1, 3, "a '}' is missing", Digits },
+        { R"($"\u{{x}")", 1, 3, "'{' is no hexadecimal digit", Digits },
+        { R"($"\u{41{x}")", 1, 3, "a '}' is missing", "write \\u{41}" },
+        { R"($"\u{zz 'a' {x}")", 1, 3, "a '}' is missing", Digits },
+        { R"($"{x}\u{d800}")", 1, 6, "'\\u{d800}' is no character", "" },
+    })));
+}
+
+TEST_CASE("A string with a wrong escape still has a value", "[frontend][parser]")
+{
+    auto const [source, expected] = GENERATE(values<std::pair<std::string_view, std::string_view>>({
+        { R"("a\d\n")", R"("a\\d\n")" },
+        { R"("a\u{110000}b")", "\"a\uFFFDb\"" },
+        { R"("a\u{}b")", "\"a\uFFFDb\"" },
+        { R"("a\u{41")", "\"a\uFFFD\"" },
+        { R"("a\u")", R"("a\\u")" },
+        { R"($"a\u{41{x}")", "(interpolate \"a\uFFFD\" x)" },
+        { R"($"a\u{{x}}b")", "(interpolate \"a\uFFFD{x}b\")" },
+    }));
+    auto const result = parsed(source);
+    CAPTURE(source);
+    CHECK(result.diagnostics.size() == 1);
+    CHECK(print(result.file) == expected);
+}
+
+TEST_CASE("Hints escape what cannot be seen", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { R"("\u{7}\u{1b}\n$b")", 1, 15, R"(use $"\u{7}\u{1b}\n{b}")", "" },
+        { R"("\u{0}\u{7f}\u{9f}\u{a0}$b")", 1, 25, "use $\"\\u{0}\\u{7f}\\u{9f}\u00A0{b}\"", "" },
+        { R"("\u{202e}{$b")", 1, 11, R"(use $"\u{202e}{{{b}")", "" },
+        { "& a $'\x07'", 1, 5, "", R"("\u{7}")" },
+    })));
+}
+
 TEST_CASE("Something is missing", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({

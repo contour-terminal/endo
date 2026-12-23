@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: \u{…} is the character with this code point, also in an interpolated string
+# expect: Aé€😀
+# expect: 1: é{2}
+# expect: true
+# expect: \u{41}
+# expect:
+# mode: check
+
+uses console
+
+let one = 1
+
+println "\u{41}\u{e9}\u{20AC}\u{01f600}"
+println $"{one}: \u{e9}{{{one + 1}}}"
+println ("\u{a}" == "\n")
+println '\u{41}'

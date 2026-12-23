@@ -40,7 +40,7 @@ print (fact 5)
     | Some (x, 'y'), false when x > 1 && !y ->
         let mut z = x
         z <- z ** 2
-        $"a{z + 1}b{{c}}{f "x"}"
+        $"a{z + 1}b{{c}}\u{e9}{f "x\u{41}"}"
     | _ -> (* a
  comment *) 'other'
 )",
