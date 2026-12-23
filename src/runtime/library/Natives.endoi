@@ -1,0 +1,394 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The built-in types, and the built-in functions that the runtime implements. There are these lines:
+#
+#   val name<'a: limit> : type marks kind      a function or value. `uses` stands in its type.
+#   type Name closed by function               a type without visible parts, whose values must be closed
+#   type Name = …                              any type declaration of the language
+#
+# Limits of a type variable: `comparable`, `ordered` and `functionFree` as for functions written in Endo;
+# `integer` is any integer type of a fixed size, `number` is any number type. The marks of a function are
+# what has to be proven for each call; what is not proven is checked when the call runs.
+#
+# Indices, lengths and counts are `i64`.
+
+# --- Types ---
+
+/// Why a command failed.
+type Error = { code: i64; message: str }
+
+/// A number of bytes.
+type Size = { bytes: i64 }
+
+/// A duration.
+type TimeSpan = { milliseconds: i64 }
+
+/// A point in time in UTC. `epoch` is the number of seconds since the start of 1970.
+type DateTime = { year: i64; month: i64; day: i64; hour: i64; minute: i64; second: i64; epoch: i64 }
+
+/// The permissions of a file, as on Unix.
+type FileMode = { bits: i64 }
+
+/// An entry of a directory. `target` is where a symbolic link points to, and empty for others.
+type FileInfo = {
+    name: str
+    size: Size
+    mode: FileMode
+    mtime: DateTime
+    isDir: bool
+    isSymlink: bool
+    target: str
+    path: str
+}
+
+/// A running process. `cpu` is in percent.
+type ProcessInfo = { pid: i64; ppid: i64; user: str; cpu: f64; mem: Size; command: str }
+
+/// A text in Markdown.
+type Markdown = { content: str }
+
+/// A suggestion for the command line. `description` and `detail` are empty if there is none.
+type Completion = { text: str; description: str; detail: str }
+
+/// An open file.
+type FileHandle closed by File.close
+
+# --- Output ---
+
+/// Prints a value.
+val print : 'a -> unit uses console
+
+/// Prints a value and a line break.
+val println : 'a -> unit uses console
+
+# --- System ---
+
+/// The value of an environment variable, or `None` if it is not set.
+val env : str -> option<str> uses env
+
+/// Sets an environment variable: name, value.
+val Env.set : str -> str -> unit uses env
+
+/// The path of a program that `PATH` leads to, or `None`.
+val which : str -> option<str> uses env, fs.read
+
+/// Runs a program with arguments and waits for it. Its output is not captured.
+val exec : str -> list<str> -> result<unit, Error> uses process
+
+/// Ends the script with an exit code, after cleaning up. Only for the top-level code of a script.
+val exit : i64 -> unit
+
+/// The running processes.
+val ps : unit -> list<ProcessInfo> uses env
+
+/// The entries of a directory. An empty list if it cannot be read.
+val ls : str -> list<FileInfo> uses fs.read
+
+/// Asks a process to end: its number.
+val Process.kill : i64 -> result<unit, str> uses process
+
+/// Sends a signal to a process: number of the signal, number of the process.
+val Process.signal : i64 -> i64 -> result<unit, str> uses process
+
+/// A random number between a lowest and a highest value, both included. The lowest one if the highest is
+/// below it.
+val rand : i64 -> i64 -> i64 uses random
+
+/// Waits.
+val sleep : TimeSpan -> unit uses clock
+
+/// Runs a function and measures how long it takes.
+val time : (unit -> 'a) -> TimeSpan uses clock
+
+# --- Network ---
+
+/// Downloads a URL into a file in the working directory. Returns the name of the file.
+val fetch : str -> result<str, str> uses net, fs.write
+
+/// Serves HTTP on a port of this computer until it is interrupted. The function gets the path of a request
+/// and returns the body of the answer. Returns 0, or 1 if the port is not available.
+val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge
+
+# --- Text ---
+
+/// Two texts, one after the other.
+val concat : str -> str -> str
+
+/// A value as `println` shows it.
+val toText : 'a -> str
+
+/// A text without the white space at its start and end.
+val trim : str -> str
+
+/// A text in lower case.
+val toLower : str -> str
+
+/// A text in upper case.
+val toUpper : str -> str
+
+/// Whether the first text occurs in the second.
+val contains : str -> str -> bool
+
+/// Whether the second text starts with the first.
+val startsWith : str -> str -> bool
+
+/// Whether the second text ends with the first.
+val endsWith : str -> str -> bool
+
+/// Replaces every occurrence of the first text by the second, in the third. Nothing if the first is empty.
+val replace : str -> str -> str -> str
+
+/// The parts of the second text between the occurrences of the first. If the first is empty, the
+/// graphemes of the second.
+val split : str -> str -> list<str>
+
+/// The lines of a text, without line breaks. A line break at the end starts no further line.
+val lines : str -> list<str>
+
+/// All texts of a list with the first argument between them.
+val join : str -> list<str> -> str
+
+/// A text a number of times. Empty if the number is negative.
+val repeat : str -> i64 -> str
+
+/// The bytes of a text in UTF-8.
+val bytes : str -> list<i64>
+
+/// The numbers of the Unicode code points of a text.
+val codepoints : str -> list<i64>
+
+/// The characters of a text as a reader sees them.
+val graphemes : str -> list<str>
+
+/// The number of bytes of a text in UTF-8.
+val byte_length : str -> i64
+
+/// The number of Unicode code points of a text.
+val codepoint_length : str -> i64
+
+/// The number of characters of a text as a reader sees them.
+val grapheme_length : str -> i64
+
+/// Reads a whole number in decimal, or says why the text is none.
+val parseI64 : str -> result<i64, str>
+
+/// Reads a floating point number, or says why the text is none.
+val parseF64 : str -> result<f64, str>
+
+/// A number with a separator between each three digits: separator, number.
+val formatNumber : str -> i64 -> str
+
+/// The time so many seconds after the start of 1970, as `2023-11-14 22:13:20`.
+val formatDateTime : i64 -> str
+
+/// Permissions as `rwxr-xr-x`.
+val formatMode : FileMode -> str
+
+/// A duration as `1m 30s`.
+val formatTimeSpan : TimeSpan -> str
+
+/// Takes a text as Markdown.
+val markdown : str -> Markdown
+
+/// Prints Markdown with colors.
+val Markdown.render : Markdown -> unit uses console
+
+/// Markdown as HTML.
+val Markdown.toHtml : Markdown -> str
+
+/// Markdown without its formatting.
+val Markdown.toText : Markdown -> str
+
+/// The values at a path such as `.items[].name` in a JSON text, as text: path, JSON. An empty list if
+/// there are none or the text is no JSON.
+val Json.query : str -> str -> list<str>
+
+# --- Numbers ---
+
+/// The sum of all elements, 0 for an empty list.
+val sum<'n: number> : list<'n> -> 'n marks overflow
+
+/// The sum of all elements, or `None` if it does not fit the type.
+val checkedSum<'n: integer> : list<'n> -> option<'n>
+
+# Arithmetic whose exact result may not fit the type: `None`, or for `wrapping` only the bits that fit, or
+# for `saturating` the nearest value of the type. Without `checked`, the divisor must not be 0, nor the
+# exponent negative.
+
+val checkedAdd<'n: integer> : 'n -> 'n -> option<'n>
+val checkedSub<'n: integer> : 'n -> 'n -> option<'n>
+val checkedMul<'n: integer> : 'n -> 'n -> option<'n>
+val checkedDiv<'n: integer> : 'n -> 'n -> option<'n>
+val checkedNeg<'n: integer> : 'n -> option<'n>
+val checkedPow<'n: integer> : 'n -> 'n -> option<'n>
+
+val wrappingAdd<'n: integer> : 'n -> 'n -> 'n
+val wrappingSub<'n: integer> : 'n -> 'n -> 'n
+val wrappingMul<'n: integer> : 'n -> 'n -> 'n
+val wrappingDiv<'n: integer> : 'n -> 'n -> 'n marks divisionByZero
+val wrappingNeg<'n: integer> : 'n -> 'n
+val wrappingPow<'n: integer> : 'n -> 'n -> 'n marks negativeExponent
+
+val saturatingAdd<'n: integer> : 'n -> 'n -> 'n
+val saturatingSub<'n: integer> : 'n -> 'n -> 'n
+val saturatingMul<'n: integer> : 'n -> 'n -> 'n
+val saturatingDiv<'n: integer> : 'n -> 'n -> 'n marks divisionByZero
+val saturatingNeg<'n: integer> : 'n -> 'n
+val saturatingPow<'n: integer> : 'n -> 'n -> 'n marks negativeExponent
+
+/// Moves the bits of a number to the left: number, by how many.
+val shiftLeft<'n: integer> : 'n -> i64 -> 'n marks shiftAmount
+
+/// Moves the bits of a number to the right: number, by how many. Keeps the sign.
+val shiftRight<'n: integer> : 'n -> i64 -> 'n marks shiftAmount
+
+# A number of any type as an integer, or `None` if it does not fit. The fraction of a float is dropped
+# first; not-a-number and the infinities never fit.
+
+val tryI8<'n: number> : 'n -> option<i8>
+val tryI16<'n: number> : 'n -> option<i16>
+val tryI32<'n: number> : 'n -> option<i32>
+val tryI64<'n: number> : 'n -> option<i64>
+val tryU8<'n: number> : 'n -> option<u8>
+val tryU16<'n: number> : 'n -> option<u16>
+val tryU32<'n: number> : 'n -> option<u32>
+val tryU64<'n: number> : 'n -> option<u64>
+
+# --- Lists ---
+
+/// The integers from the first to the last, both included. An empty list if the last is below the first.
+val range<'n: integer> : 'n -> 'n -> list<'n>
+
+/// The integers from the first to at most the last, with a distance: first, distance, last. An empty list if
+/// the distance is 0 or leads away from the last.
+val rangeStep<'n: integer> : 'n -> 'n -> 'n -> list<'n>
+
+/// The characters from the first to the last, both included, by their Unicode code points. An empty list
+/// if the last is below the first.
+val charRange : str -> str -> list<str>
+
+/// The elements in order, the smallest first.
+val sort<'a: ordered> : list<'a> -> list<'a>
+
+# --- Files ---
+
+/// Opens a file: path, mode. The mode is `r` to read, `w` to write a new file, `a` to append, or `rw`.
+val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write
+
+/// Closes a file.
+val File.close : FileHandle -> unit uses fs.write
+
+/// Reads the next line, or `None` at the end of the file.
+val File.readLine : FileHandle -> option<str> uses fs.read
+
+/// Reads a whole file.
+val File.readAll : str -> result<str, str> uses fs.read
+
+/// Writes a new file, or replaces one: path, content.
+val File.writeAll : str -> str -> result<unit, str> uses fs.write
+
+/// Writes to the end of a file: path, content.
+val File.appendAll : str -> str -> result<unit, str> uses fs.write
+
+/// The number of bytes of a file.
+val File.size : str -> result<i64, str> uses fs.read
+
+/// Whether there is a file or directory with a path.
+val File.exists : str -> bool uses fs.read
+
+/// Removes a file.
+val File.delete : str -> result<unit, str> uses fs.write
+
+/// The permissions with these bits, such as 493 for `rwxr-xr-x`.
+val FileMode.fromBits : i64 -> FileMode
+
+/// Whether anybody may read.
+val isReadable : FileMode -> bool
+
+/// Whether anybody may write.
+val isWritable : FileMode -> bool
+
+/// Whether anybody may execute.
+val isExecutable : FileMode -> bool
+
+# --- Paths ---
+
+/// The directory for temporary files.
+val Path.temporary_directory : unit -> str uses env
+
+/// The second path as seen from the first. The second one if it is absolute.
+val Path.join : str -> str -> str
+
+/// A path without its last part. Empty if there is only one.
+val Path.dirname : str -> str
+
+/// The last part of a path.
+val Path.basename : str -> str
+
+/// A path without `.` and `..`, as far as that can be told from the text.
+val Path.normalize : str -> str
+
+/// Whether a path starts at the root.
+val Path.isAbsolute : str -> bool
+
+/// What stands between the parts of a path.
+val Path.separator : str
+
+/// What stands between the paths in `PATH`.
+val Path.delimiter : str
+
+# --- Sizes and times ---
+
+/// So many bytes.
+val Size.fromBytes : i64 -> Size
+
+/// So many times 1024 bytes.
+val Size.fromKB : i64 -> Size marks overflow
+
+/// So many times 1024 kilobytes.
+val Size.fromMB : i64 -> Size marks overflow
+
+/// So many times 1024 megabytes.
+val Size.fromGB : i64 -> Size marks overflow
+
+/// So many times 1024 gigabytes.
+val Size.fromTB : i64 -> Size marks overflow
+
+/// So many milliseconds.
+val TimeSpan.fromMilliseconds : i64 -> TimeSpan
+
+/// So many seconds.
+val TimeSpan.fromSeconds : i64 -> TimeSpan marks overflow
+
+/// So many minutes.
+val TimeSpan.fromMinutes : i64 -> TimeSpan marks overflow
+
+/// So many hours.
+val TimeSpan.fromHours : i64 -> TimeSpan marks overflow
+
+/// So many days.
+val TimeSpan.fromDays : i64 -> TimeSpan marks overflow
+
+/// The current time.
+val DateTime.now : unit -> DateTime uses clock
+
+/// The time so many seconds after the start of 1970.
+val DateTime.fromEpoch : i64 -> DateTime
+
+# --- Completion ---
+
+/// Sets the function that completes the arguments of a command: command, function. The function gets the
+/// arguments before the cursor and the start of the one at the cursor.
+val Completion.register : str -> (list<str> -> str -> list<Completion>) -> unit uses state
+
+/// A suggestion: text.
+val Completion.entry : str -> Completion
+
+/// A suggestion with a short description: text, description.
+val Completion.described : str -> str -> Completion
+
+/// A suggestion with a description and a longer explanation: text, description, detail.
+val Completion.detailed : str -> str -> str -> Completion
+
+/// The text of a suggestion.
+val Completion.text : Completion -> str

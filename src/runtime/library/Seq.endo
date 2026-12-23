@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The built-in functions for sequences, which are written in Endo. Their names start with `Seq.`
+#
+# A sequence may be endless, or never find its next element, so whatever runs one may not finish.
+
+/// Runs a sequence until it has given enough elements. Does not ask for more than that, so an endless
+/// sequence is fine.
+/// @return A sequence of the first `count` elements, or of all if there are fewer. It is empty if `count` is
+///         negative.
+let take (count: i64) (elements: seq<'a>): seq<'a>
+    uses diverge
+  =
+    let mut missing = count
+    let mut taken: list<'a> = []
+    if missing > 0 then
+        for element in elements do
+            taken <- element :: taken
+            missing <- missing - 1
+            if missing <= 0 then break
+    let result = reverse taken
+    seq { yield! result }
+
+/// Runs a sequence to its end.
+/// @return Its elements.
+let toList (elements: seq<'a>): list<'a>
+    uses diverge
+  =
+    let mut taken: list<'a> = []
+    for element in elements do
+        taken <- element :: taken
+    reverse taken
+
+/// Runs a sequence to its end and calls a function with each element, as soon as it is there.
+let each (action: 'a -> unit) (elements: seq<'a>): unit
+    uses diverge
+  =
+    for element in elements do
+        action element
