@@ -20,7 +20,7 @@ if(ENDO_TESTING)
         PromptLines_test.cpp
         TestSurroundings.hpp
     )
-    target_link_libraries(test-endo-engine endo-engine endo-runtime core::testing Catch2::Catch2)
+    target_link_libraries(test-endo-engine endo-engine endo-codegen endo-runtime core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-engine PRIVATE
         ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
         ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"

@@ -23,6 +23,7 @@ namespace endo::runtime
 {
 class Host;
 class ShellProperties;
+class ValueDisplay;
 
 namespace natives
 {
@@ -85,6 +86,8 @@ struct Surroundings
     runtime::natives::Library& library; ///< The system, for the library.
     commands::Services services;        ///< The system, for commands. Must know the same variables.
     runtime::ShellProperties* properties = nullptr; ///< The properties of the shell; null if there are none.
+    /// Shows the values of bare expressions; null if they are printed as text.
+    runtime::ValueDisplay* display = nullptr;
 };
 
 /// The session of a prompt. Belongs to the thread that made it.
@@ -145,8 +148,18 @@ class Engine
         std::string const& prefix,
         std::chrono::milliseconds limit);
 
-    /// Closes what the commands of a layer have left open, the last first, and unsets the variables that a
-    /// config has added. `$?` stays as it is.
+    /// Calls the function that a program has set as a property of the shell, such as the one that makes the
+    /// prompt. Nothing that it prints gets out.
+    /// @param name The property, such as `Prompt.indicator`.
+    /// @param limit How long it may take. After that it ends with all programs that it has started.
+    /// @return What it returned; nothing if no function is set; or how it ended. Then the message says why,
+    /// or
+    ///         is what was written as errors.
+    [[nodiscard]] std::expected<std::optional<std::string>, Outcome> callProperty(
+        std::string_view name, std::chrono::milliseconds limit);
+
+    /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
+    /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is.
     /// @param layer The layer.
     /// @return Completed; or how the first one ended that was not closed properly. The others are closed all
     ///         the same.

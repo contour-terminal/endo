@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <set>
 #include <tuple>
@@ -84,16 +86,39 @@ namespace
     {
         return ending ? outcomeOf(*ending) : abandoned(ending.error());
     }
+
+    /// What a call gave, or how it ended.
+    template <typename Result>
+    std::expected<Result, Outcome> resultOf(std::expected<runtime::CallResult<Result>, std::string> called)
+    {
+        if (!called)
+            return std::unexpected { abandoned(called.error()) };
+        if (called->value)
+            return *std::move(called->value);
+        auto outcome = outcomeOf(called->ending);
+        // What its commands have written says more than that one of them failed.
+        if (outcome.message.empty())
+            outcome.message = std::move(called->errors);
+        return std::unexpected { std::move(outcome) };
+    }
 } // namespace
 
 struct Engine::State
 {
-    /// What the commands of a layer have left behind.
+    /// A function that a directory config has set as a property of the shell.
+    struct SetFunction
+    {
+        std::shared_ptr<isoline::api::OwnedRoot const> own;      ///< The one that the layer has set last.
+        std::shared_ptr<isoline::api::OwnedRoot const> previous; ///< The one from before; null if none.
+    };
+
+    /// All that a layer has left behind.
     struct LayerContents
     {
         /// The names of those that can have left something open, in the order they ran.
         std::vector<std::string> sessions;
         std::vector<std::string> variables; ///< Those that they have added to the environment.
+        std::map<std::string, SetFunction, std::less<>> functions; ///< By the name of the property.
     };
 
     runtime::Host* host;                             ///< Never null.
@@ -109,6 +134,13 @@ struct Engine::State
     /// Compiles and runs the modules that are not loaded.
     /// @return Completed; or how the first one ended that did not run to its end.
     [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
+
+    /// Notes what a directory config has changed.
+    /// @param variablesBefore The names of the variables before it ran.
+    /// @param functionsBefore The functions of properties before it ran.
+    void noteChanges(LayerContents& contents,
+                     std::set<std::string> const& variablesBefore,
+                     runtime::ShellFunctions const& functionsBefore) const;
 
     /// See Engine::leave().
     [[nodiscard]] Outcome leave(frontend::Layer layer);
@@ -155,7 +187,32 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
         [](auto const& numbers) { return numbers | std::ranges::to<std::vector>(); });
     if (canStayOpen && outcome.counted)
         layers[layer].sessions.emplace_back(tree.moduleName());
+    // Its cleanup ended it in another way than the `Error` that it was leaving with.
+    if (auto const& dropped = session.droppedMessage(); !dropped.empty())
+        outcome.message +=
+            std::format("{}it was leaving with: {}", outcome.message.empty() ? "" : "\n", dropped);
     return outcome;
+}
+
+void Engine::State::noteChanges(LayerContents& contents,
+                                std::set<std::string> const& variablesBefore,
+                                runtime::ShellFunctions const& functionsBefore) const
+{
+    std::ranges::copy_if(environment->keys(),
+                         std::back_inserter(contents.variables),
+                         [&](std::string const& name) { return !variablesBefore.contains(name); });
+    for (auto const& [name, function]: session.shellFunctions())
+    {
+        auto const before = functionsBefore.find(name);
+        auto const previous = before != functionsBefore.end() ? before->second : nullptr;
+        if (function == previous)
+            continue;
+        // If the layer had set it already, what was there before that counts.
+        auto const [entry, isNew] =
+            contents.functions.try_emplace(name, SetFunction { .own = function, .previous = previous });
+        if (!isNew)
+            entry->second.own = function;
+    }
 }
 
 Outcome Engine::State::leave(frontend::Layer layer)
@@ -172,6 +229,20 @@ Outcome Engine::State::leave(frontend::Layer layer)
             result = std::move(outcome);
     for (auto const& name: contents.variables)
         std::ignore = environment->unset(name);
+
+    auto functions = session.shellFunctions();
+    for (auto const& [name, change]: contents.functions)
+    {
+        auto const current = functions.find(name);
+        // One that was set since then stays.
+        if (current == functions.end() || current->second != change.own)
+            continue;
+        if (change.previous)
+            current->second = change.previous;
+        else
+            functions.erase(current);
+    }
+    session.setShellFunctions(std::move(functions));
     return result;
 }
 
@@ -182,6 +253,7 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
     options.library = &surroundings.library;
     options.commands.emplace(surroundings.services);
     options.properties = surroundings.properties;
+    options.display = surroundings.display;
     return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {
         return Engine { std::make_unique<State>(State { .host = &surroundings.host,
                                                         .environment = &surroundings.services.environment,
@@ -205,11 +277,10 @@ Outcome Engine::run(typedtree::Tree const& tree,
     auto const isConfig = layer != frontend::Layer::Prompt;
     auto const before =
         isConfig ? _state->environment->keys() | std::ranges::to<std::set>() : std::set<std::string> {};
+    auto const functionsBefore = isConfig ? _state->session.shellFunctions() : runtime::ShellFunctions {};
     auto outcome = _state->run(tree, modules, layer);
     if (isConfig)
-        std::ranges::copy_if(_state->environment->keys(),
-                             std::back_inserter(_state->layers[layer].variables),
-                             [&](std::string const& name) { return !before.contains(name); });
+        _state->noteChanges(_state->layers[layer], before, functionsBefore);
     if (isConfig && outcome.kind != Kind::Completed)
     {
         std::ignore = _state->leave(layer);
@@ -231,9 +302,12 @@ void Engine::setLastExitCode(int code) noexcept
     _state->session.setLastExitCode(code);
 }
 
-void Engine::release(std::span<frontend::ReleasedDefinition const> /*definitions*/)
+void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)
 {
-    // The session cannot do that yet: its values stay until its end, which costs only memory.
+    _state->session.release(definitions | std::views::transform([](frontend::ReleasedDefinition const& each) {
+                                return runtime::DefinitionName { .session = each.session, .name = each.name };
+                            })
+                            | std::ranges::to<std::vector>());
 }
 
 std::expected<std::vector<Completion>, Outcome> Engine::complete(std::string_view command,
@@ -244,23 +318,30 @@ std::expected<std::vector<Completion>, Outcome> Engine::complete(std::string_vie
     auto const* const function = _state->session.completer(command);
     if (function == nullptr)
         return {};
-    auto called =
-        _state->session.call<std::vector<runtime::natives::Completion>>(*function, limit, arguments, prefix);
-    if (!called)
-        return std::unexpected { abandoned(called.error()) };
-    if (!called->value)
-    {
-        auto outcome = outcomeOf(called->ending);
-        // What its commands have written says more than that one of them failed.
-        if (outcome.message.empty())
-            outcome.message = std::move(called->errors);
-        return std::unexpected { std::move(outcome) };
-    }
-    return *std::move(called->value) | std::views::transform([](runtime::natives::Completion& each) {
-        return Completion { .text = std::move(each.text),
-                            .description = std::move(each.description),
-                            .detail = std::move(each.detail) };
-    }) | std::ranges::to<std::vector>();
+    return resultOf(_state->session.call<std::vector<runtime::natives::Completion>>(
+                        *function, limit, arguments, prefix))
+        .transform([](std::vector<runtime::natives::Completion> const& found) {
+            return found | std::views::transform([](runtime::natives::Completion const& each) {
+                       return Completion { .text = each.text,
+                                           .description = each.description,
+                                           .detail = each.detail };
+                   })
+                   | std::ranges::to<std::vector>();
+        });
+}
+
+std::expected<std::optional<std::string>, Outcome> Engine::callProperty(std::string_view name,
+                                                                        std::chrono::milliseconds limit)
+{
+    auto const& functions = _state->session.shellFunctions();
+    auto const found = functions.find(name);
+    if (found == functions.end())
+        return std::nullopt;
+    // Keeps the function, whatever the call does.
+    auto const function = found->second;
+    return resultOf(_state->session.call<std::string>(*function, limit)).transform([](std::string text) {
+        return std::optional { std::move(text) };
+    });
 }
 
 Outcome Engine::leave(frontend::Layer layer)

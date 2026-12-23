@@ -41,8 +41,11 @@
 #include <vector>
 
 #include <codegen/Compiler.hpp>
+#include <commands/CommandError.hpp>
+#include <commands/Jobs.hpp>
 #include <commands/PipeSupport.hpp>
 #include <commands/Pipeline.hpp>
+#include <commands/PromptCommands.hpp>
 #include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
@@ -356,6 +359,20 @@ namespace
 
         ProcessHost* _host;
     };
+
+    /// The commands of the prompt that need a shell: there is none.
+    class NoShell final: public commands::PromptCommands
+    {
+      public:
+        [[nodiscard]] std::expected<std::string, commands::CommandError> run(
+            commands::PromptRequest /*request*/, std::span<std::string const> /*arguments*/) override
+        {
+            return std::unexpected { commands::CommandError {
+                .code = EXIT_FAILURE, .message = "this command needs the interactive shell" } };
+        }
+
+        void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override {}
+    };
 } // namespace
 
 int runLines()
@@ -367,6 +384,11 @@ int runLines()
         wasPressed = true;
     };
     auto host = ProcessHost { services.standard };
+    // Without a terminal of their own: `&` works, Ctrl-Z does not.
+    auto jobs = commands::Jobs { services.processes, nullptr };
+    services.jobs = &jobs;
+    auto shell = NoShell {};
+    services.promptCommands = &shell;
     auto engine = Engine::create({ .host = host, .library = system.library(), .services = services });
     if (!engine)
     {

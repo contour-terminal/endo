@@ -22,6 +22,7 @@
 #include <string_view>
 #include <utility>
 
+#include <commands/Jobs.hpp>
 #include <commands/SystemText.hpp>
 #include <commands/TestServices.hpp>
 #include <platform/PosixCompat.hpp>
@@ -133,6 +134,7 @@ struct TestSurroundings
                                    .output = output.handle(),
                                    .errors = errors.handle() },
                      .takeInterrupt = {},
+                     .jobs = &jobs,
                  } };
     }
 
@@ -141,6 +143,7 @@ struct TestSurroundings
     WrittenFile output { directory / "output" };
     WrittenFile errors { directory / "errors" };
     TestHost host { output, errors };
+    commands::Jobs jobs { commands::testing::nativeProcesses(), nullptr };
 
   private:
     WrittenFile _input { directory / "input" };
@@ -177,6 +180,7 @@ struct SessionText
     std::string modules;      ///< The `module` entries of `uses`.
     std::string records;      ///< Its `record` entries, besides `Error`.
     std::string uses;         ///< The rest of them, besides `println`.
+    std::string commands;     ///< Its `command` entries, which come last.
     std::string declarations; ///< Of types and bindings.
     std::string cleanup;      ///< The entries of `cleanup` in `main`.
     std::string statements;   ///< The top-level statements.
@@ -191,9 +195,10 @@ inline typedtree::Tree sessionTree(SessionText const& text)
   (types (0 unit) (1 i64) (2 str) (3 bool) (4 (var 0)) (5 (fun 4 0)) (6 (named "builtin" "Error"))
     (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (named "builtin" "Completion")) (11 (list 10))
     (12 (fun 2 11)) (13 (list 2)) (14 (fun 13 12)) (15 (fun 14 0)) (16 (fun 2 15)) (17 (fun 2 10))
-    (18 (named "session:{}" "Door")) (19 (fun 18 0)))
+    (18 (named "session:{}" "Door")) (19 (fun 18 0))
+    (20 (fun 0 2)) (21 (fun 20 0)) (22 (fun 2 21)))
   (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2)) {}
-    (builtin "println" (type 5) (arity 1) (generics ())) {})
+    (builtin "println" (type 5) (arity 1) (generics ())) {} {})
   {}
   (main (notChecked) (cleanup {}) {})))",
                               text.file,
@@ -202,6 +207,7 @@ inline typedtree::Tree sessionTree(SessionText const& text)
                               text.modules,
                               text.records,
                               text.uses,
+                              text.commands,
                               text.declarations,
                               text.cleanup,
                               text.statements));
@@ -232,15 +238,17 @@ inline typedtree::Tree printingLastExitCode(std::string const& name)
 /// A statement that runs `endo-test-program` and leaves with its `Error`, as a command line does.
 /// @param arguments Its arguments, divided by blanks.
 /// @param local The first of two free numbers of locals.
-inline std::string runProgram(std::string_view arguments, int local = 0)
+/// @param placement `background`, or empty.
+inline std::string runProgram(std::string_view arguments, int local = 0, std::string_view placement = "")
 {
     auto texts = std::string { R"((string "endo-test-program" 2 @1:1-1:9))" };
     for (auto const word: arguments | std::views::split(' '))
         texts += std::format(R"((string "{}" 2 @1:1-1:9))", std::string_view { word });
-    return std::format(R"((match 0 @1:1-1:9 (command print 7 @1:1-1:9 (program @1:1-1:9 {}))
+    return std::format(R"((match 0 @1:1-1:9 (command print {} 7 @1:1-1:9 (program @1:1-1:9 {}))
         (arm (case "Ok" 7 @1:1-1:9 (bind {} "" 0 @1:1-1:9)) (local {} 0 @1:1-1:9))
         (arm (case "Error" 7 @1:1-1:9 (bind {} "" 6 @1:1-1:9))
           (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9 (local {} 6 @1:1-1:9))))))",
+                       placement,
                        texts,
                        local,
                        local,
