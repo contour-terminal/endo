@@ -24,8 +24,8 @@ namespace
     {
       public:
         /// @param body The block of the sequence.
-        /// @return The nodes of the statements.
-        [[nodiscard]] static std::vector<syntax::Yield const*> in(syntax::Expr const& body)
+        /// @return What was found.
+        [[nodiscard]] static YieldFinder in(syntax::Expr const& body)
         {
             auto finder = YieldFinder {};
             finder._todo.push_back(&body);
@@ -33,10 +33,19 @@ namespace
             {
                 auto const* const next = finder._todo.back();
                 finder._todo.pop_back();
+                if (std::holds_alternative<syntax::If>(next->node)
+                    || std::holds_alternative<syntax::Match>(next->node))
+                    finder._branches.push_back(next->id);
                 std::visit([&](auto const& node) { finder.look(node); }, next->node);
             }
-            return std::move(finder._found);
+            return finder;
         }
+
+        /// @return The statements.
+        [[nodiscard]] std::span<syntax::Yield const* const> found() const { return _found; }
+
+        /// @return Each `if` and `match` in which such a statement can be.
+        [[nodiscard]] std::span<syntax::NodeId const> branches() const { return _branches; }
 
       private:
         void look(syntax::Paren const& node) { _todo.push_back(node.inner.get()); }
@@ -79,6 +88,7 @@ namespace
 
         std::vector<syntax::Expr const*> _todo;
         std::vector<syntax::Yield const*> _found;
+        std::vector<syntax::NodeId> _branches;
     };
 } // namespace
 
@@ -94,8 +104,11 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Seq const& node, TermId e
     auto const errorsBefore = _errors.count();
     auto const sequence = _sequences.size();
     _sequences.push_back(branchesOf(elementOf(expected, TermKind::Seq)));
-    for (auto const* const yield: YieldFinder::in(*node.body))
+    auto const yields = YieldFinder::in(*node.body);
+    for (auto const* const yield: yields.found())
         _yields.emplace(yield, sequence);
+    if (!yields.found().empty())
+        _branchesWithYield.insert(yields.branches().begin(), yields.branches().end());
 
     within({ .kind = ExitKind::Nothing, .name = "a 'seq'" }, [&] {
         auto const type = infer(*node.body);
@@ -126,7 +139,8 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
     }
     if (node.kind == syntax::YieldKind::Element)
     {
-        auto const [type, isExpected] = _sequences[sequence->second];
+        auto const type = _sequences[sequence->second].type;
+        auto const isExpected = _sequences[sequence->second].isExpected;
         if (isExpected)
         {
             check(*node.value, type);
@@ -155,7 +169,8 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
         _unifier.giveUp(source);
         return;
     }
-    auto& [type, isExpected] = _sequences[sequence->second];
+    auto& type = _sequences[sequence->second].type;
+    auto const isExpected = _sequences[sequence->second].isExpected;
     auto const both = isExpected ? std::nullopt : _aliases.join(type, _unifier.part(source, 0));
     if (both)
         type = *both;

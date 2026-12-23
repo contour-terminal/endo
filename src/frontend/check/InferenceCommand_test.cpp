@@ -86,6 +86,27 @@ constexpr auto TypeSamples = std::to_array<Sample>({
     { .source = "let f d = & { LANG = \"C\"; DIR = d } make", .expected = "str -> result<unit, Error>" },
     { .source = "let f (d: str) = & $\"{d}/tool\" x", .expected = "str -> result<unit, Error>" },
 
+    // A 'try' whose body ends in a command gives nothing, and so do its arms.
+    { .source = "let f () =\n    try & a\n    with\n    | Error _ -> & b\n    Ok ()",
+      .expected = "unit -> result<unit, Error>" },
+    { .source = "let f c =\n    try\n        if c then & a\n        else & b\n    with\n    | Error _ -> & "
+                "b\n    Ok ()",
+      .expected = "bool -> result<unit, Error>" },
+    { .source = "let f () =\n    try\n        & a\n        Ok ()\n    with\n    | Error _ -> & b\n    Ok ()",
+      .expected = "unit -> result<unit, Error>" },
+    { .source = "let f () =\n    try println 1\n    finally\n        try & a\n        with\n        | Error "
+                "_ -> ()",
+      .expected = "unit -> unit" },
+
+    // Functions in a pipeline whose result is open or has a condition
+    { .source = "let f () = & a | (fun _ -> exit 1)", .expected = "unit -> result<unit, Error>" },
+    { .source = "let f g = & a | (g)", .expected = "(str -> unit) -> result<unit, Error>" },
+    { .source = "let f g = (& a | (g) | sort)", .expected = "(str -> str) -> result<str, Error>" },
+    { .source = "type Name = str where self != \"\"\nlet f (g: str -> Name) = (& a | (g) | sort)",
+      .expected = "(str -> Name) -> result<str, Error>" },
+    { .source = "type Name = str where self != \"\"\nlet f (g: str -> Name) = & a | (g)",
+      .expected = "(str -> Name) -> result<unit, Error>" },
+
     // Built-in commands
     { .source = "let f () =\n    & cd /tmp\n    & \"exit\" 1", .expected = "unit -> result<unit, Error>" },
     { .source = "let f () = & a exit cd", .expected = "unit -> result<unit, Error>" },
@@ -114,8 +135,51 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
           "function give result<unit, Error>, or put the command in parentheses and use 'match'\n" },
     { .source = "[\"a\"] |> each (fun x -> & a (x))",
       .expected =
-          "1:25 a command that ends a function gives result<unit, Error>, but unit is needed -> let the "
-          "function give result<unit, Error>, or put the command in parentheses and use 'match'\n" },
+          "1:25 a command that ends a function gives result<unit, Error>, but unit is needed -> put the "
+          "command in parentheses and use 'match'\n" },
+    { .source = "[\"a\"] |> each (fun x ->\n    & a (x)\n    println 1)",
+      .expected = "2:5 a failing command passes an error of the type Error on, but the function gives unit "
+                  "-> put the "
+                  "command in parentheses and use 'match'\n" },
+    { .source = "type E = { c: i64 }\nlet f (): result<i64, E> =\n    & a\n    Ok 1",
+      .expected =
+          "3:5 a failing command passes an error of the type Error on, but the function gives result<i64, E> "
+          "-> put the command in parentheses and use 'match'\n" },
+    { .source = "type E = { c: i64 }\nlet f (): result<unit, E> = & a",
+      .expected = "2:29 a command that ends a function gives result<unit, Error>, but result<unit, E> is "
+                  "needed -> put "
+                  "the command in parentheses and use 'match'\n" },
+    { .source = "let v with get () = \"a\" and set v = & a (v)",
+      .expected = "1:37 a command that ends a function gives result<unit, Error>, but unit is needed -> put "
+                  "the command in "
+                  "parentheses and use 'match'\n" },
+    { .source = "let v with get () = \"a\" and set v =\n    & a (v)\n    println v",
+      .expected = "2:5 a failing command passes an error of the type Error on, but the function gives unit "
+                  "-> put the "
+                  "command in parentheses and use 'match'\n" },
+
+    // A 'try' at the end of a function
+    { .source = "let f () =\n    try & a\n    with\n    | Error _ -> & b",
+      .expected = "2:5 expected result<'a, Error>, got unit -> write Ok () behind the whole 'try', on a line "
+                  "of its own\n" },
+    { .source = "let f (): result<unit, Error> =\n    try & a\n    with\n    | Error _ -> & b",
+      .expected = "2:5 expected result<unit, Error>, got unit -> write Ok () behind the whole 'try', on a "
+                  "line of its own\n" },
+    { .source = "let f (): result<unit, Error> =\n    try & a\n    with\n    | Error _ -> println 1",
+      .expected = "2:5 expected result<unit, Error>, got unit -> write Ok () behind the whole 'try', on a "
+                  "line of its own\n" },
+    { .source = "let f () =\n    try & a\n    with\n    | Error _ -> Ok ()",
+      .expected =
+          "4:18 the branches have different types: unit and result<unit, 'a> -> write Ok () behind the whole "
+          "'try', on a line of its own\n" },
+    { .source = "let f () =\n    try\n        & a\n        Ok ()\n    with\n    | Error _ -> & b",
+      .expected =
+          "6:18 the branches have different types: unit and result<unit, Error> -> write Ok () behind the "
+          "whole 'try', on a line of its own\n" },
+
+    // Built-in commands
+    { .source = "& read \"name\"",
+      .expected = "1:8 'read' does not set a variable in files -> write 'let name = (& read)?'\n" },
     { .source = "let f (): unit =\n    & a\n    println 1",
       .expected =
           "2:5 a failing command passes an error of the type Error on, but the function gives unit -> "
@@ -216,6 +280,8 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
       .expected = "1:3 'cd' must be the only command of its pipeline -> write it on a line of its own\n" },
     { .source = "& cat a | cd /tmp | cd /",
       .expected = "1:11 'cd' must be the only command of its pipeline -> write it on a line of its own\n" },
+    { .source = "& cd /tmp | (println)",
+      .expected = "1:3 'cd' must be the only command of its pipeline -> write it on a line of its own\n" },
     { .source = "& read name",
       .expected = "1:8 'read' does not set a variable in files -> write 'let name = (& read)?'\n" },
     { .source = "& read -r -p \"Name\" name other",
