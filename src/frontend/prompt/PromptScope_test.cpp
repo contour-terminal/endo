@@ -14,6 +14,8 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/prompt/PromptScope.hpp>
+#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/Syntax.hpp>
 #include <typedtree/TestTree.hpp>
 
 using Catch::Matchers::ContainsSubstring;
@@ -143,6 +145,31 @@ TEST_CASE("PromptScope: the newest definition counts", "[frontend][prompt][scope
     // What the file defines itself, or in a function, comes first.
     CHECK(sessions.check("let f x = x + 1") == "i64 -> i64");
     CHECK(sessions.check("let x = 1.5\nlet a = x") == "f64");
+}
+
+TEST_CASE("PromptScope: '$NAME' behind 'let export'", "[frontend][prompt][scope][words]")
+{
+    auto sessions = Sessions {};
+    /// @return What is reported for a line, or its tree.
+    auto const typed = [&](std::string_view text) {
+        auto diagnostics = Diagnostics { "" };
+        auto const line = parseLine(std::string { text }, sessions.scope, diagnostics);
+        if (auto const all = diagnostics.all(); !all.empty())
+            return messages({ all.begin(), all.end() });
+        return print(line.parts.at(0).file);
+    };
+    constexpr auto IsValue = "is a value here, and no variable of the environment";
+
+    sessions.add("session:1", "let export NAME = \"a\"\nlet export mut CHANGED = \"a\"\nlet name = \"a\"");
+    CHECK(sessions.scope.meaningOf("NAME").exported == WordExport::Yes);
+    CHECK_THAT(typed("echo $NAME"), ContainsSubstring("(call env \"NAME\")"));
+    CHECK_THAT(typed("echo \"$NAME ${CHANGED}\""), ContainsSubstring("(call env \"CHANGED\")"));
+    CHECK_THAT(typed("echo $name"), ContainsSubstring(IsValue));
+    CHECK_THAT(typed("println \"$name\""), ContainsSubstring(IsValue));
+    // The newest definition counts.
+    sessions.add("session:2", "let NAME = \"b\"\nlet export name = \"b\"");
+    CHECK_THAT(typed("echo $NAME"), ContainsSubstring(IsValue));
+    CHECK_THAT(typed("echo $name"), ContainsSubstring("(call env \"name\")"));
 }
 
 TEST_CASE("PromptScope: layers", "[frontend][prompt][scope]")

@@ -18,6 +18,7 @@
 namespace endo::frontend
 {
 
+using syntax::WordExport;
 using syntax::WordKind;
 using syntax::WordMeaning;
 using syntax::WordOrigin;
@@ -293,7 +294,10 @@ WordMeaning PromptScope::meaningOf(std::string_view name) const
     auto const& entry = *found.entry;
     auto const isLibrary = entry.home.starts_with(BuiltinModule);
     auto const kind = isLibrary ? kindInLibrary(entry) : kindOfSession(parts.front(), entry);
-    return { .kind = kind, .origin = isLibrary ? WordOrigin::Library : WordOrigin::User };
+    return { .kind = kind,
+             .origin = isLibrary ? WordOrigin::Library : WordOrigin::User,
+             .exported =
+                 entry.visibility == syntax::Visibility::Exported ? WordExport::Yes : WordExport::No };
 }
 
 /// @param entry A meaning of the library.
