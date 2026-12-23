@@ -29,6 +29,10 @@ namespace
         std::array<std::string_view, 2> cases; ///< Its cases.
     };
 
+    /// The types of the language that convert a number when they are used as functions.
+    constexpr auto NumberTypes = std::to_array<std::string_view>(
+        { "bigint", "f32", "f64", "i16", "i32", "i64", "i8", "u16", "u32", "u64", "u8" });
+
     constexpr auto LanguageUnions = std::to_array<LanguageUnion>({
         { .type = "option", .cases = { "None", "Some" } },
         { .type = "result", .cases = { "Error", "Ok" } },
@@ -44,25 +48,44 @@ namespace
     }
 } // namespace
 
-NamePlace placeOf(NameTable& root, std::string_view path)
+NamePlace placeOf(NameTable& root, std::string_view path, ModuleReason reason)
 {
     auto* table = &root;
     for (auto dot = path.find('.'); dot != std::string_view::npos; dot = path.find('.'))
     {
-        table = &table->module(path.substr(0, dot));
+        table = &table->module(path.substr(0, dot), reason);
         path.remove_prefix(dot + 1);
     }
     return { .table = *table, .name = path };
 }
 
-std::vector<std::string> casesOf(syntax::TypeDecl const* declaration)
+ModuleType describe(syntax::TypeDecl const& declaration)
 {
-    auto const* const cases =
-        declaration == nullptr ? nullptr : std::get_if<syntax::UnionDecl>(&declaration->definition);
-    if (cases == nullptr)
-        return {};
-    return cases->cases | std::views::transform([](auto const& item) { return item.name.name; })
-           | std::ranges::to<std::vector>();
+    // In the order of the alternatives of TypeDecl::definition.
+    constexpr auto Forms = std::array { TypeForm::Record, TypeForm::Union, TypeForm::Named };
+    static_assert(Forms.size() == std::variant_size_v<decltype(syntax::TypeDecl::definition)>);
+    auto type = ModuleType { .form = std::span { Forms }[declaration.definition.index()] };
+    for (auto const& parameter: declaration.parameters)
+        type.parameters.push_back(parameter.type == nullptr ? ParameterKind::Type : ParameterKind::Value);
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&declaration.definition))
+        for (auto const& each: choice->cases)
+            type.cases.push_back(each.name.name);
+    return type;
+}
+
+std::string definitionKey(NameEntry const& entry)
+{
+    if (entry.kind == NameKind::Module)
+        return std::format("module {}", entry.inside->origin());
+    auto const& type = std::get<TypeRef>(*entry.target);
+    return std::format("type {} {}", type.module, type.name);
+}
+
+bool isSameDefinition(NameEntry const& left, NameEntry const& right)
+{
+    if (left.kind != right.kind || left.target != right.target || left.setter != right.setter)
+        return false;
+    return left.kind != NameKind::Module || left.inside->origin() == right.inside->origin();
 }
 
 std::string NameTable::pathOf(std::string_view name) const
@@ -78,13 +101,22 @@ void NameTable::add(std::string_view name, NameEntry entry)
     auto& entries = found->second;
     if (entry.path.empty())
         entry.path = pathOf(name);
-    // Two meanings are enough to know that a name is ambiguous, so a name that thousands have costs no time.
+    if (entry.home.empty())
+        entry.home = _origin;
+    // All modules and types are needed, since only those with the right member count.
+    if (entry.kind == NameKind::Module || entry.kind == NameKind::Type)
+    {
+        if (_containers.emplace(name, definitionKey(entry)).second)
+            entries.push_back(std::move(entry));
+        return;
+    }
+    // Two others are enough to know that the name is ambiguous, so one that thousands have costs no time.
     auto others = std::size_t { 0 };
     for (auto const& other: entries)
     {
         if (other.kind != entry.kind || other.visibility != entry.visibility)
             continue;
-        if (++others == 2 || (other.target == entry.target && other.setter == entry.setter))
+        if (isSameDefinition(other, entry) || ++others == 2)
             return;
     }
     entries.push_back(std::move(entry));
@@ -97,13 +129,18 @@ void NameTable::replaceValue(std::string_view name, NameEntry entry)
     add(name, std::move(entry));
 }
 
-NameTable& NameTable::module(std::string_view name)
+NameTable& NameTable::module(std::string_view name, ModuleReason reason)
 {
     constexpr auto Modules = std::array { NameKind::Module };
     if (auto const match = find(name, Modules, Audience::Module); match.entry != nullptr)
-        return *match.entry->inside;
-    auto table = std::make_shared<NameTable>(pathOf(name));
+    {
+        auto& known = *match.entry->inside;
+        known._isOnlyPath = known._isOnlyPath && reason == ModuleReason::Path;
+        return known;
+    }
+    auto table = std::make_shared<NameTable>(pathOf(name), std::format("{}.{}", _origin, name));
     auto& result = *table;
+    result._isOnlyPath = reason == ModuleReason::Path;
     add(name, { .kind = NameKind::Module, .inside = std::move(table) });
     return result;
 }
@@ -117,21 +154,31 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
         add(name, { .kind = NameKind::Module, .inside = table });
         return;
     }
-    match.entry->inside->addAll(*table);
+    auto& known = *match.entry->inside;
+    known.addAll(*table);
+    known._isOnlyPath = false;
     if (table->isUnknown())
-        match.entry->inside->setUnknown();
+        known.setUnknown();
 }
 
-void NameTable::addType(std::string_view name, TypeRef const& type, std::span<std::string const> cases)
+void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType const& description)
 {
-    auto inside = cases.empty() ? nullptr : std::make_shared<NameTable>(pathOf(name));
-    for (auto const& item: cases)
+    auto inside = std::make_shared<NameTable>(pathOf(name));
+    for (auto const& item: description.cases)
     {
         auto const target = CaseRef { .type = type, .name = item };
-        inside->add(item, { .kind = NameKind::Case, .target = target });
-        add(item, { .kind = NameKind::Case, .path = inside->pathOf(item), .target = target });
+        auto const entry = NameEntry {
+            .kind = NameKind::Case, .path = inside->pathOf(item), .target = target, .home = _origin
+        };
+        inside->add(item, entry);
+        add(item, entry);
     }
-    add(name, { .kind = NameKind::Type, .target = type, .inside = std::move(inside) });
+    add(name,
+        { .kind = NameKind::Type,
+          .target = type,
+          .inside = std::move(inside),
+          .form = description.form,
+          .parameters = description.parameters });
 }
 
 void NameTable::addAll(NameTable const& other)
@@ -163,11 +210,9 @@ NameMatch NameTable::find(std::string_view name, std::span<NameKind const> kinds
         return {};
     for (auto const kind: kinds)
     {
-        auto matches =
-            found->second | std::views::filter([&](NameEntry const& entry) {
-                return entry.kind == kind
-                       && (audience == Audience::Module || entry.visibility != syntax::Visibility::Private);
-            });
+        auto matches = found->second | std::views::filter([&](NameEntry const& entry) {
+                           return entry.kind == kind && isVisible(entry, audience);
+                       });
         auto const first = matches.begin();
         if (first == matches.end())
             continue;
@@ -179,7 +224,7 @@ NameMatch NameTable::find(std::string_view name, std::span<NameKind const> kinds
 
 NameTable namesOf(Catalogue const& catalogue)
 {
-    auto names = NameTable {};
+    auto names = NameTable { {}, std::format("{}:", BuiltinModule) };
     auto const builtin = [](std::string_view name) {
         return NameEntry { .kind = NameKind::Value, .target = BuiltinRef { std::string { name } } };
     };
@@ -190,31 +235,39 @@ NameTable namesOf(Catalogue const& catalogue)
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }
-    auto const addType = [&](std::string_view name, std::vector<std::string> const& cases) {
-        names.addType(name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, cases);
+    auto const addType = [&](std::string_view name, ModuleType const& description) {
+        names.addType(
+            name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, description);
     };
     for (auto const name: languageTypes())
-        addType(name, languageCases(name));
+        addType(name,
+                { .form = std::ranges::contains(NumberTypes, name) ? TypeForm::Number : TypeForm::Other,
+                  .cases = languageCases(name) });
     for (auto const& type: catalogue.types())
-        addType(type.name, casesOf(type.declaration));
+        addType(type.name, type.declaration == nullptr ? ModuleType {} : describe(*type.declaration));
     return names;
 }
 
 std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string path)
 {
-    auto names = std::make_shared<NameTable>(std::move(path));
+    auto names = std::make_shared<NameTable>(std::move(path), std::format("{}:", interface.name));
     for (auto const& [name, value]: interface.values)
     {
         auto const place = placeOf(*names, name);
+        auto const target = Target { ImportRef { .module = interface.name, .name = name } };
+        auto const isRead = value.kind != ValueKind::WriteOnly;
+        auto const isWritten = value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite;
         place.table.add(place.name,
                         { .kind = NameKind::Value,
-                          .target = ImportRef { .module = interface.name, .name = name },
-                          .visibility = value.visibility });
+                          .target = isRead ? std::optional { target } : std::nullopt,
+                          .setter = isWritten ? std::optional { target } : std::nullopt,
+                          .visibility = value.visibility,
+                          .isProperty = value.kind != ValueKind::Value });
     }
-    for (auto const& [name, cases]: interface.types)
+    for (auto const& [name, type]: interface.types)
     {
         auto const place = placeOf(*names, name);
-        place.table.addType(place.name, { .module = interface.name, .name = name }, cases);
+        place.table.addType(place.name, { .module = interface.name, .name = name }, type);
     }
     for (auto const& name: interface.lostNames)
     {

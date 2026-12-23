@@ -17,8 +17,9 @@
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/BuiltinSchemes.hpp>
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/DeclaredTypes.hpp>
-#include <frontend/check/NotSupported.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/TypeAliases.hpp>
 #include <frontend/check/TypeErrors.hpp>
@@ -35,10 +36,13 @@ struct InferredTypes
     std::vector<std::optional<TermId>> typeOf;
     /// What the variables stand for at each use of something generic.
     std::unordered_map<syntax::NodeId, std::vector<TermId>> typeArguments;
-    /// The type of each name that a definition gives, by the node of its NamePattern.
+    /// The type of each name that a definition gives, by the node of its NamePattern. For a property it is
+    /// the type of its value, by the nodes of `get` and `set`.
     std::unordered_map<syntax::NodeId, InferredScheme> definitions;
     /// The fields that are a function of a built-in type or of the file, by their nodes.
     std::unordered_map<syntax::NodeId, MemberUse> members;
+    /// Where each command stands.
+    std::unordered_map<syntax::NodeId, CommandPlace> commands;
     /// The type variables of type declarations, and those whose definition has an error. It is no further
     /// error that they are not known.
     std::unordered_set<TermId> reported;
@@ -48,20 +52,24 @@ struct InferredTypes
 ///
 /// Every expression is visited once, with the type that is expected of it. That type can be unknown; then the
 /// visit makes it known. The parts of a file are in several source files: InferrerDefinition.cpp has
-/// definitions and types as written, InferrerPattern.cpp patterns, InferrerStatement.cpp statements,
-/// InferrerExpr.cpp expressions, InferrerBranch.cpp what has several branches, InferrerOperator.cpp
-/// operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp records and fields,
-/// InferrerUnion.cpp unions and types with a condition, and InferrerExit.cpp what can fail.
+/// definitions and types as written, InferrerProperty.cpp properties, InferrerPattern.cpp patterns,
+/// InferrerStatement.cpp statements, InferrerExpr.cpp expressions, InferrerBranch.cpp what has several
+/// branches, InferrerOperator.cpp operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp
+/// records and fields, InferrerUnion.cpp unions and types with a condition, InferrerExit.cpp what can fail,
+/// InferrerImport.cpp what other files define,
+/// InferrerSequence.cpp what runs later or gives several values, and InferrerCommand.cpp commands.
 class Inferrer
 {
   public:
     /// @param file The file.
     /// @param catalogue The built-in names.
+    /// @param imported The modules that the file imports; must outlive this object.
     /// @param declared Receives the types with a name.
     /// @param unifier Receives the types.
     /// @param errors Receives the errors.
     Inferrer(ResolvedFile const& file,
              Catalogue const& catalogue,
+             ModuleExports const& imported,
              DeclaredTypes& declared,
              Unifier& unifier,
              TypeErrors& errors);
@@ -104,8 +112,8 @@ class Inferrer
     /// Gives an expression the type of what its name refers to.
     void use(syntax::Expr const& expr, TermId expected);
     /// @return The type of what a target refers to; null after an error, which has been reported.
-    [[nodiscard]] InferredScheme const* schemeOf(syntax::Expr const& expr, Target const& target);
-    [[nodiscard]] InferredScheme const* schemeOfType(syntax::Expr const& expr, TypeRef const& type);
+    [[nodiscard]] InferredScheme const* schemeOf(Target const& target);
+    [[nodiscard]] InferredScheme const* schemeOfType(TypeRef const& type);
 
     // }}}
     // {{{ Helpers
@@ -126,7 +134,6 @@ class Inferrer
     [[nodiscard]] bool reportMissingConversion(syntax::Expr const& expr, TermId expected, TermId actual);
     /// Marks an expression as wrong, after an error.
     void giveUp(syntax::Expr const& expr, TermId expected);
-    void notSupported(SourceRange range, std::string_view what);
     /// Adds a limit to the type of an expression, or reports that it does not meet it.
     void limit(syntax::Expr const& expr, TermId type, TypeLimit limit);
 
@@ -151,16 +158,40 @@ class Inferrer
     /// Enters or leaves the part of the program where the parameters of a definition are known.
     void swapLocals(Head& head);
     void inferBody(syntax::Binding const& binding, Head& head);
+    /// @return Whether a name refers to a case of a union, or to a type that is used as a function.
+    [[nodiscard]] bool isCase(syntax::Expr const& expr) const;
+    /// @return Whether an expression is a function or literal, so that its type can be generic. A
+    ///         call is none: it can make a `ref`, which has to have one type.
+    [[nodiscard]] bool isFunctionOrLiteral(syntax::Expr const& expr) const;
+    /// @return Whether the type of a definition can be generic.
+    [[nodiscard]] bool isGeneric(syntax::Let const& let, syntax::Binding const& binding) const;
+    /// Records the type arguments of the uses of a group in itself, now that its types are final.
+    /// @param firstOpenUse How many open uses there were before the group.
+    void closeUses(syntax::Let const& let, std::size_t firstOpenUse);
+    /// Reports a definition that cannot stand in a `let rec`.
+    void notRecursive(syntax::Pattern const& pattern);
     /// Defines the names of a definition, with their final types.
     void finish(syntax::Let const& let, syntax::Binding const& binding, Head const& head);
     void finishGeneric(syntax::Pattern const& pattern, Head const& head);
     void finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type);
+    /// Reports type variables with a tick in the type of a value, which cannot be generic.
+    /// @return The type that the value gets.
+    [[nodiscard]] TermId withoutTickNames(SourceRange range, TermId type);
+    /// Checks that the value of a `let export` can be an environment variable.
+    void checkExported(syntax::Pattern const& pattern, TermId type);
+
+    /// What must be a text or can become one, for the messages.
+    struct Textual
+    {
+        std::string_view what; ///< How it is called.
+        std::string_view hint; ///< What to write instead; empty if it depends on the type only.
+    };
+
+    /// Checks that a value is a text, a truth value or a number.
+    void checkTextual(SourceRange range, TermId type, Textual const& textual);
+    /// Checks that a `get` has no parameters, and that a `set` gives no value.
+    void checkAccessor(syntax::Accessor const& accessor, Head const& head);
     [[nodiscard]] TermId parameterType(syntax::Parameter const& parameter);
-    void checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result);
-    /// Checks a condition.
-    void checkClause(syntax::Expr const& condition);
-    /// Checks a condition in which one more name is known.
-    void checkCondition(syntax::Expr const& condition, std::string const& name, TermId type);
 
     // }}}
     // {{{ Patterns
@@ -198,6 +229,13 @@ class Inferrer
     /// Finds out what the types with a name are made of, before anything else is looked at.
     void declareTypes();
     void declareBuiltinRecords();
+    /// Declares the types of the modules that the file imports, and of those that they import.
+    void declareImports();
+    void declareImported(ModuleInterface const& module, TypeOrigin origin);
+    /// @return A type of another file, or a function that fits everywhere if it has an error there.
+    [[nodiscard]] InferredScheme importPart(std::optional<Scheme> const& type);
+    /// Defines the functions and values of other files that the file uses.
+    void defineImports();
     void declareRecord(syntax::TypeDecl const& type, syntax::RecordDecl const& record, TypeName const& name);
     /// Reads a part of a type.
     /// @param self The type.
@@ -293,11 +331,13 @@ class Inferrer
     /// What a type is read for.
     enum class TypeUse : uint8_t
     {
-        Check,   ///< Its errors are reported, and its conditions are looked at.
+        Check,   ///< Its errors are reported.
         Declare, ///< It is a part of a declaration that is looked at again later.
     };
 
     [[nodiscard]] TermId typeFrom(syntax::TypeExpr const& type);
+    /// @return Whether a `ref` can hold values of a type; otherwise it has been reported.
+    [[nodiscard]] bool checkContent(SourceRange range, TermId content);
     [[nodiscard]] TermId typeOr(syntax::TypePtr const& type, TermId otherwise);
     [[nodiscard]] TermId visit(syntax::TypeExpr const& type, syntax::NamedType const& node);
     [[nodiscard]] TermId visit(syntax::TypeExpr const& type, syntax::TickType const& node);
@@ -311,24 +351,23 @@ class Inferrer
     /// Checks a value that is an argument of a type.
     /// @param argument The value.
     /// @param type The type that it must have.
-    void checkValueArgument(syntax::TypeExpr const& argument, syntax::TypeExpr const& type);
+    void checkValueArgument(syntax::TypeExpr const& argument, TermId type);
 
     // }}}
     // {{{ Statements
 
     void visitAll(std::span<syntax::StmtPtr const> statements);
     void statement(syntax::Stmt const& statement);
-    void checkLoopBody(syntax::Clauses const& clauses, syntax::Expr const& body);
     /// Checks an expression whose value is not used.
     void checkUnused(syntax::Expr const& expr);
     void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node);
     void visit(syntax::Stmt const& statement, syntax::Let const& let);
+    void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& property);
     void visit(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void visit(syntax::Stmt const& statement, syntax::While const& loop);
     void visit(syntax::Stmt const& statement, syntax::For const& loop);
-    void visit(syntax::Stmt const& statement, syntax::Assert const& node);
-    void visit(syntax::Stmt const& statement, syntax::Assume const& node);
+    void visit(syntax::Stmt const& statement, syntax::Yield const& node);
 
     // These have no types.
     void visit(syntax::Stmt const& /*statement*/, syntax::ImportStmt const& /*node*/) {}
@@ -341,11 +380,10 @@ class Inferrer
 
     void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& /*node*/) {}
 
-    template <NotSupported Node>
-    void visit(syntax::Stmt const& statement, Node const& /*node*/)
-    {
-        notSupported(statement.range, NotSupportedName<Node>);
-    }
+    // Conditions have no types yet: the integers in them are unlimited, and of any types.
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/) {}
+
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/) {}
 
     // }}}
     // {{{ Expressions
@@ -369,6 +407,7 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::Tuple const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::List const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Range const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Comprehension const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Record const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Update const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Interpolation const& node, TermId expected);
@@ -382,17 +421,13 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::Match const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::TryWith const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::TryFinally const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Lazy const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Seq const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::LetIn const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Block const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::CommandExpr const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Unreachable const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::ErrorExpr const& node, TermId expected);
-
-    template <NotSupported Node>
-    void visit(syntax::Expr const& expr, Node const& /*node*/, TermId expected)
-    {
-        notSupported(expr.range, NotSupportedName<Node>);
-        giveUp(expr, expected);
-    }
 
     /// Visits an operand.
     /// @return Its type; for one with a condition the type that it is made of.
@@ -408,9 +443,12 @@ class Inferrer
     /// Visits one more expression that has the same type as others before it.
     /// @param type The type of those before it; a variable if it is the first one.
     [[nodiscard]] Joined inferNext(syntax::Expr const& expr, TermId type);
-    /// @return The type of the elements of a list, if that is known from what is expected; else a new
-    /// variable.
-    [[nodiscard]] TermId elementOf(TermId expected);
+    /// @param kind A type with one part, such as a list.
+    /// @return The type of its part, if that is known from what is expected; else a new variable.
+    [[nodiscard]] TermId elementOf(TermId expected, TermKind kind);
+    /// Visits the list or sequence that a loop or comprehension goes over.
+    /// @return The type of its elements.
+    [[nodiscard]] TermId checkSource(syntax::Expr const& source);
 
     /// The type that several branches have in common.
     struct Branches
@@ -452,10 +490,19 @@ class Inferrer
     /// What a `?` leaves.
     enum class ExitKind : uint8_t
     {
-        Nothing,  ///< It is an error to use it here.
+        Nothing,  ///< It is an error to use it here, and so are commands.
+        Cleanup,  ///< It is an error to use it here, in a `finally` part.
         Function, ///< A function or lambda.
         Try,      ///< The body of a `try … with`.
-        Script,   ///< The whole script, which then ends.
+        File,     ///< The whole script or session file, which then ends.
+    };
+
+    /// What is known about the `?` and failing commands that leave a function.
+    enum class ExitUse : uint8_t
+    {
+        Unused,   ///< There is none so far.
+        Used,     ///< There is one, so the function must give an option or a result.
+        Reported, ///< That the function gives something else has been reported.
     };
 
     /// Where a `?` leads to.
@@ -463,7 +510,8 @@ class Inferrer
     {
         ExitKind kind {};      ///< What it leaves.
         TermId type {};        ///< What it must give: the result of the function, or what the `try` handles.
-        std::string_view name; ///< For Nothing: what is around it, for the message.
+        std::string_view name; ///< For Nothing and Cleanup: what is around it, for the message.
+        ExitUse use {};        ///< For Function.
     };
 
     /// Runs a function in which a `?` leads to another place.
@@ -475,10 +523,25 @@ class Inferrer
     [[nodiscard]] std::optional<TermId> wrappedType(syntax::Expr const& operand,
                                                     TermId type,
                                                     std::string_view sign);
+    /// Reports that a function that a `?` or a failing command leaves ends with something else than an option
+    /// or a result.
+    /// @return Whether that is what is wrong. It is reported once for each function.
+    [[nodiscard]] bool reportEnd(syntax::Expr const& expr, TermId expected, TermId actual);
+
+    /// What passes a failure on, for the message if that is not possible.
+    struct Leaving
+    {
+        std::string_view what; ///< It.
+        std::string_view hint; ///< What to write instead.
+    };
+
     /// Makes the place where a `?` leads to take what it passes on.
     /// @param wrapped The type of its operand.
     /// @return Whether that is possible; otherwise it has been reported.
-    [[nodiscard]] bool leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit);
+    [[nodiscard]] bool leaveWith(syntax::Expr const& expr,
+                                 TermId wrapped,
+                                 Exit const& exit,
+                                 Leaving const& leaving);
     /// Adds the type of a value that is taken out of an expression to those of some branches.
     void addValue(syntax::Expr const& expr, TermId value, Branches& branches);
     /// Finds the value of the body of a `try`, and what its arms handle.
@@ -491,6 +554,36 @@ class Inferrer
     void optionalField(syntax::Expr const& expr, syntax::Field const& node, TermId expected);
     /// Checks that what `let use` or `let manual` defines is a value that must be closed.
     void checkClosable(syntax::Let const& let, syntax::Pattern const& pattern, TermId type);
+
+    // }}}
+    // {{{ Commands
+
+    /// What becomes of the value of a function in a pipeline.
+    enum class StageUse : uint8_t
+    {
+        Input,   ///< The next command reads it.
+        Printed, ///< It is printed.
+        Value,   ///< It is the value of the whole.
+    };
+
+    /// Checks a name or target, or an argument that is a word.
+    void checkWord(syntax::CommandArgument const& word);
+    void checkCommandArgument(syntax::CommandArgument const& argument);
+    /// Checks a list whose elements are arguments.
+    void checkSplat(syntax::Expr const& list);
+    void checkRedirect(syntax::Redirect const& redirect);
+    void checkProgram(syntax::ProgramStage const& stage);
+    /// @return The type of the value that the function gives.
+    [[nodiscard]] TermId checkFunctionStage(syntax::FunctionStage const& stage, StageUse use);
+    /// Checks which commands can stand together.
+    void checkPipeline(syntax::CommandExpr const& node);
+    /// Makes the result of a command that of the function that it ends.
+    /// @param printed Its type.
+    /// @param captured The type that it would have in parentheses.
+    void giveResult(syntax::Expr const& expr, TermId expected, TermId printed, TermId captured);
+    /// Makes the function, `try` or file around a command take its error.
+    /// @param printed The type of its result.
+    void leaveOnFailure(syntax::Expr const& expr, TermId expected, TermId printed);
 
     // }}}
     // {{{ Operators
@@ -511,6 +604,17 @@ class Inferrer
     [[nodiscard]] bool areMixedIntegers(TermId left, TermId right) const;
     /// @return Whether an operand is a number; otherwise it has been reported.
     [[nodiscard]] bool requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign);
+    /// Checks an operator if one of its operands is a size or a time.
+    /// @param sign How the operator is written.
+    /// @param left The type of the left operand.
+    /// @param right The type of the right operand.
+    /// @return Whether it is; what is wrong has been reported then.
+    [[nodiscard]] bool quantityArithmetic(syntax::Expr const& expr,
+                                          syntax::Binary const& node,
+                                          std::string_view sign,
+                                          TermId left,
+                                          TermId right,
+                                          TermId expected);
     /// Reports a wrong operand if one of the two is a text.
     void wrongTextOperator(syntax::Expr const& expr, syntax::Binary const& node, std::string_view sign);
 
@@ -521,6 +625,7 @@ class Inferrer
 
     ResolvedFile const& _file;
     Catalogue const& _catalogue;
+    ModuleExports const& _imported;
     DeclaredTypes& _declared;
     Unifier& _unifier;
     TypeErrors& _errors;
@@ -531,6 +636,7 @@ class Inferrer
     uint32_t _level = 0;                              ///< How deep the current definition or statement is.
     Locals _locals;                                   ///< Those of the current function or `main`.
     std::vector<std::optional<Definition>> _topLevel; ///< By BindingId.
+    std::map<ImportRef, Definition> _importedValues;  ///< What the file uses of other files.
     std::vector<OpenUse> _openUses;
     /// The functions at the top level that are defined so far, the last one of each name.
     std::map<std::string, typedtree::BindingId, std::less<>> _functionsByName;
@@ -539,15 +645,18 @@ class Inferrer
     /// The names with a tick that a definition uses.
     struct TickNames
     {
+        uint32_t level {};                                 ///< The level of the definition.
         std::map<std::string, TermId, std::less<>> types;  ///< The type variables.
         std::map<std::string, TermId, std::less<>> values; ///< The value parameters, each with its type.
     };
 
     /// Those of the definitions around the current place, the innermost last.
-    std::vector<TickNames> _tickNames { 1 };
-    std::vector<Exit> _exits; ///< Where a `?` leads to, the innermost place last.
-    uint32_t _conditions = 0; ///< How many conditions of types and clauses are around the current place.
-    std::vector<std::pair<std::string, TermId>> _conditionNames; ///< What ConditionRef refers to.
+    std::vector<TickNames> _tickNames;
+    std::vector<Exit> _exits;         ///< Where a `?` leads to, the innermost place last.
+    std::vector<Branches> _sequences; ///< The type of the elements of each `seq`, as they were found.
+    /// The `yield`s that stand where they can, with the index of their `seq`.
+    std::unordered_map<syntax::Yield const*, std::size_t> _yields;
+    uint32_t _conditions = 0;          ///< How many value arguments of types are around the current place.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
     std::unordered_map<syntax::NodeId, syntax::Expr const*> _pipedInto;

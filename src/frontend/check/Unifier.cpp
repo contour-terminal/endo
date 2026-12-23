@@ -399,8 +399,9 @@ Unifier::Result Unifier::unifyParts(TermId left, TermId right)
     auto const isOneOpen = one.kind == TermKind::Variable;
     auto const isOtherOpen = other.kind == TermKind::Variable;
     if (isOneOpen && isOtherOpen)
-        // The older one stays, so that the way to it is short.
-        return left < right ? join(right, left) : join(left, right);
+        // The one that more variables lead to stays, so that no way to it is long.
+        return _variables[one.detail].rank < _variables[other.detail].rank ? join(left, right)
+                                                                           : join(right, left);
     if (isOneOpen)
         return bind(left, right);
     if (isOtherOpen)
@@ -436,6 +437,7 @@ Unifier::Result Unifier::join(TermId variable, TermId other)
     auto& joined = change(other);
     joined.level = std::min(joined.level, from.level);
     joined.numbers = numbers;
+    joined.rank = std::max(joined.rank, from.rank + 1);
     joined.limits = joined.limits | from.limits;
     change(variable).bound = other;
     return {};
@@ -560,7 +562,32 @@ InferredScheme Unifier::generalise(TermId id, uint32_t level)
         if (state.level == GenericLevel)
             result.variables.push_back(part);
     }
+    if (!result.variables.empty())
+        result.type = shareParts(id);
     return result;
+}
+
+TermId Unifier::shareParts(TermId id)
+{
+    auto shared = std::unordered_map<TermId, TermId> {};
+    auto known = std::map<std::tuple<TermKind, uint32_t, std::vector<TermId>>, TermId> {};
+    for (auto const part: partsFirst(id, ClosedTypes::Whole))
+    {
+        auto const& term = _terms[index(part)];
+        if (term.isClosed || term.parts.empty())
+        {
+            shared.emplace(part, part);
+            continue;
+        }
+        auto parts = std::vector<TermId> {};
+        for (auto const inner: term.parts)
+            parts.push_back(shared.at(resolve(inner)));
+        auto const [entry, isNew] = known.try_emplace({ term.kind, term.detail, parts }, part);
+        if (isNew && parts != term.parts)
+            entry->second = add({ .kind = term.kind, .detail = term.detail, .parts = std::move(parts) });
+        shared.emplace(part, entry->second);
+    }
+    return shared.at(resolve(id));
 }
 
 InferredScheme Unifier::instantiate(InferredScheme const& scheme, uint32_t level)
@@ -662,9 +689,9 @@ std::string TermWriter::write(TermId id, uint32_t depth)
         default: break;
     }
     auto const* const info = syntax::findRow(TypeConstructorInfos, kind, &TypeConstructorInfo::kind);
-    auto const name = info == nullptr ? std::string_view { _unifier.nameOf(id).name } : info->name;
+    auto const name = info == nullptr ? toString(_unifier.nameOf(id)) : std::string { info->name };
     auto const arguments = _unifier.parts(id);
-    return arguments.empty() ? std::string { name } : std::format("{}<{}>", name, writeAll(arguments, depth));
+    return arguments.empty() ? name : std::format("{}<{}>", name, writeAll(arguments, depth));
 }
 
 std::string TermWriter::writeAll(std::span<TermId const> ids, uint32_t depth)

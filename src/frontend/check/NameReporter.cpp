@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ClosestName.hpp>
 #include <frontend/check/FileKind.hpp>
@@ -40,6 +41,23 @@ namespace
         { .before = "float", .name = "f64" },
         { .before = "int", .name = "i64" },
         { .before = "string", .name = "str" },
+    });
+
+    /// Modules that functions have in other languages, and which here stand without a module.
+    constexpr auto UnneededModules = std::to_array<std::string_view>({ "Array", "List", "String" });
+
+    /// What to write instead of a type that cannot be called.
+    struct TypeHint
+    {
+        TypeForm form;         ///< What the type is.
+        std::string_view name; ///< Its name; empty for all others of this form.
+        std::string_view text; ///< The hint.
+    };
+
+    constexpr auto TypeHints = std::to_array<TypeHint>({
+        { .form = TypeForm::Other, .name = "str", .text = "convert a value with 'toText'" },
+        { .form = TypeForm::Record, .name = {}, .text = "it is a record, write its fields in braces" },
+        { .form = TypeForm::Union, .name = {}, .text = "it is a union, write one of its cases" },
     });
 
     /// What a file with the name of a script is.
@@ -107,16 +125,23 @@ std::vector<std::string_view> partsOf(std::string_view name)
     return parts;
 }
 
-std::string NameReporter::closestTo(std::string_view name, std::span<NameKind const> kinds) const
+bool NameReporter::takeSearch()
 {
+    return _searches++ < MaxSearches;
+}
+
+std::string NameReporter::closestTo(std::string_view name, std::span<NameKind const> kinds)
+{
+    auto const [position, isNew] = _closest.try_emplace({ std::string { name }, kinds.front() });
+    if (!isNew || !takeSearch())
+        return position->second;
     auto closest = ClosestName { name };
-    if (!_errors.shouldSuggest())
-        return {};
     if (std::ranges::contains(kinds, NameKind::Value))
         for (auto const local: _locals.names())
             closest.consider(local);
     _lookup.consider(closest, kinds);
-    return closest.best();
+    position->second = closest.best();
+    return position->second;
 }
 
 bool NameReporter::isKnown(std::string_view name) const
@@ -125,16 +150,91 @@ bool NameReporter::isKnown(std::string_view name) const
            || _lookup.find(std::array { name }, Values).result == LookupResult::Found;
 }
 
-bool NameReporter::isLikelyProgram(std::string_view name) const
+void NameReporter::reportTypeAsValue(SourceRange range,
+                                     std::span<std::string_view const> parts,
+                                     NameEntry const& type,
+                                     IsCalled isCalled)
+{
+    auto const name = joined(parts);
+    auto const rows = std::span { TypeHints };
+    auto const row = std::ranges::find_if(rows, [&](TypeHint const& hint) {
+        return hint.form == type.form && (hint.name.empty() || hint.name == name);
+    });
+    _errors.add(
+        range,
+        parts.front(),
+        std::format("'{}' is a type, not a {}", name, isCalled == IsCalled::Yes ? "function" : "value"),
+        row == rows.end() ? std::string_view {} : row->text);
+}
+
+bool NameReporter::isLikelyProgram(std::string_view name)
 {
     auto const isRemoved = syntax::findRow(removedFunctions(), name, &RemovedFunction::name) != nullptr;
+    auto const isRenamed = syntax::findRow(RenamedTypes, name, &RenamedType::before) != nullptr;
     auto const isUpper = [](char letter) {
         return letter >= 'A' && letter <= 'Z';
     };
-    auto const dash = name.find('-');
-    return !isRemoved && std::ranges::none_of(name, isUpper) && !std::ranges::contains(ClauseWords, name)
-           && (dash == std::string_view::npos || !isKnown(name.substr(0, dash)))
-           && closestTo(name, Values).empty();
+    if (isRemoved || isRenamed || std::ranges::any_of(name, isUpper)
+        || std::ranges::contains(ClauseWords, name) || knownStart(name) > 0)
+        return false;
+    return findBuiltinCommand(name) != nullptr || closestTo(name, Values).empty();
+}
+
+std::size_t NameReporter::knownStart(std::string_view name) const
+{
+    constexpr auto MaxDashes = 16;
+    auto end = name.size();
+    for ([[maybe_unused]] auto const attempt: std::views::iota(0, MaxDashes))
+    {
+        if (isKnown(name.substr(0, end)))
+            return end;
+        end = name.substr(0, end).rfind('-');
+        if (end == std::string_view::npos)
+            break;
+    }
+    return 0;
+}
+
+/// @return A name such as `a-b-c` as a subtraction, `a - b - c`; with `a-b - c` if there is an `a-b`.
+std::string NameReporter::separated(std::string_view name) const
+{
+    auto text = std::string {};
+    while (!name.empty())
+    {
+        auto const known = knownStart(name);
+        auto const end = known > 0 ? known : std::min(name.find('-'), name.size());
+        std::format_to(std::back_inserter(text), "{}{}", text.empty() ? "" : " - ", name.substr(0, end));
+        name.remove_prefix(std::min(end + 1, name.size()));
+    }
+    return text;
+}
+
+/// @param module A module that is not known.
+/// @param name The name that was looked for in it.
+/// @param isMember Whether `name` can be a function; else it is the module.
+std::string NameReporter::moduleHint(std::string const& module, std::string_view name, bool isMember)
+{
+    constexpr auto Modules = std::array { NameKind::Module };
+    constexpr auto Functions = std::array { NameKind::Value };
+    auto const last = partsOf(module).back();
+    if (auto const closest = closestTo(last, Modules); !closest.empty())
+        return didYouMean(closest);
+    if (isMember && std::ranges::contains(UnneededModules, last))
+    {
+        auto lower = std::string { last };
+        std::ranges::transform(lower, lower.begin(), [](unsigned char letter) {
+            return static_cast<char>(std::tolower(letter));
+        });
+        // `String.length` is what was `string_length`.
+        auto const* const removed =
+            syntax::findRow(removedFunctions(), std::format("{}_{}", lower, name), &RemovedFunction::name);
+        if (removed != nullptr)
+            return std::format("write {}", removed->replacement);
+        auto const found = _lookup.find(std::array { name }, Functions);
+        if (found.result == LookupResult::Found && std::holds_alternative<BuiltinRef>(*found.entry->target))
+            return std::format("write {}", name);
+    }
+    return std::format("write import {} first", module);
 }
 
 bool NameReporter::reportModuleWord(syntax::Call const& call)
@@ -147,6 +247,7 @@ bool NameReporter::reportModuleWord(syntax::Call const& call)
     if (word->name == "open")
     {
         _errors.add(argument.range,
+                    name,
                     std::format("'{}' is not the name of a module", name),
                     "the name of a module starts with a capital letter");
         return true;
@@ -157,6 +258,7 @@ bool NameReporter::reportModuleWord(syntax::Call const& call)
     auto const* const text = syntax::findRow(FileTexts, kind, &FileText::kind);
     _errors.add(
         argument.range,
+        name,
         std::format("'{}' is {} and cannot be imported", name, text == nullptr ? "no module" : text->text),
         std::format("the file of a module has a name with a capital first letter, such as {}{}",
                     capitalized(name),
@@ -170,18 +272,28 @@ bool NameReporter::reportOpen(SourceRange range, std::string_view name, std::spa
     auto const found = std::ranges::find(innermostFirst, name, &OpenDefinition::name);
     if (found == innermostFirst.end())
         return false;
+    if (found->kind == DefinitionKind::Property)
+    {
+        _errors.add(range,
+                    name,
+                    std::format("'{}' is used in its own definition", name),
+                    "a 'set' can read it if the 'get' stands in front of it");
+        return true;
+    }
     auto const isFunction = found->kind == DefinitionKind::Function;
     if (!found->isCurrent)
         _errors.add(range,
+                    name,
                     std::format("'{}' cannot be used in the 'let' that defines it", name),
                     isFunction ? "to let the functions use each other, write let rec"
                                : "write a definition of its own for it, above this line");
     else if (isFunction)
         _errors.add(range,
+                    name,
                     std::format("unknown name '{}'", name),
                     std::format("to use a function in its own definition, write let rec {}", name));
     else
-        _errors.add(range, std::format("'{}' is used in its own definition", name));
+        _errors.add(range, name, std::format("'{}' is used in its own definition", name));
     return true;
 }
 
@@ -191,24 +303,31 @@ bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
     {
         _errors.add(
             range,
+            name,
             std::format("'{}' was removed", name),
             syntax::filled(removed->kind == ReplacementKind::Function ? "write {}" : "write it as in {}",
                            removed->replacement));
         return true;
     }
+    if (auto const* const renamed = syntax::findRow(RenamedTypes, name, &RenamedType::before))
+    {
+        _errors.add(
+            range, name, std::format("unknown name '{}'", name), std::format("write {}", renamed->name));
+        return true;
+    }
     if (std::ranges::contains(ClauseWords, name))
     {
         _errors.add(range,
+                    name,
                     std::format("unknown name '{}'", name),
                     "write the clause on a line of its own, in front of the '='");
         _errors.mute(); // The rest of the clause has names that are only known in a clause.
         return true;
     }
-    if (auto const dash = name.find('-'); dash != std::string::npos && isKnown(name.substr(0, dash)))
+    if (knownStart(name) > 0)
     {
-        _errors.add(range,
-                    std::format("unknown name '{}'", name),
-                    std::format("write {} - {}", name.substr(0, dash), name.substr(dash + 1)));
+        _errors.add(
+            range, name, std::format("unknown name '{}'", name), std::format("write {}", separated(name)));
         return true;
     }
     return false;
@@ -225,31 +344,32 @@ void NameReporter::reportMissing(SourceRange range,
     auto const name = parts[lookup.used - 1];
     if (lookup.module != nullptr)
     {
-        _errors.add(range,
-                    std::format("the {} '{}' has no {}'{}'",
-                                textOf(lookup.container),
-                                lookup.module->path(),
-                                lookup.container == NameKind::Type ? "case " : "",
-                                name),
-                    [&] {
-                        auto closest = ClosestName { name };
-                        if (_errors.shouldSuggest())
-                            considerNames(closest, *lookup.module, kinds, Audience::Public);
-                        return didYouMean(closest.best());
-                    });
+        _errors.add(
+            range,
+            parts.front(),
+            std::format("the {} '{}' has no {}'{}'",
+                        textOf(lookup.container),
+                        lookup.module->path(),
+                        lookup.container == NameKind::Type && syntax::isCapitalized(name) ? "case " : "",
+                        name),
+            [&] {
+                auto closest = ClosestName { name };
+                if (takeSearch())
+                    considerNames(closest, *lookup.module, kinds, Audience::Public);
+                return didYouMean(closest.best());
+            });
         return;
     }
     if (kinds.front() == NameKind::Module || (parts.size() > 1 && syntax::isCapitalized(name)))
     {
-        constexpr auto Modules = std::array { NameKind::Module };
-        auto const module = joined(kinds.front() == NameKind::Module ? parts : parts.first(parts.size() - 1));
-        _errors.add(range, std::format("unknown module '{}'", module), [&] {
-            auto const closest = closestTo(name, Modules);
-            return closest.empty() ? std::format("write import {} first", module) : didYouMean(closest);
+        auto const isModule = kinds.front() == NameKind::Module;
+        auto const module = joined(isModule ? parts : parts.first(parts.size() - 1));
+        _errors.add(range, name, std::format("unknown module '{}'", module), [&] {
+            return moduleHint(module, parts.back(), isValue);
         });
         return;
     }
-    _errors.add(range, std::format("unknown {} '{}'", textOf(kinds.front()), name), [&] {
+    _errors.add(range, name, std::format("unknown {} '{}'", textOf(kinds.front()), name), [&] {
         if (auto const* const renamed = syntax::findRow(RenamedTypes, name, &RenamedType::before);
             renamed != nullptr && kinds.front() == NameKind::Type)
             return std::format("write {}", renamed->name);
@@ -264,8 +384,9 @@ void NameReporter::report(SourceRange range,
                           std::span<OpenDefinition const> open)
 {
     auto const isUndefined = lookup.result == LookupResult::Missing || lookup.result == LookupResult::Later;
-    if (isUndefined && lookup.module == nullptr && std::ranges::contains(kinds, NameKind::Value)
-        && reportOpen(range, parts.front(), open))
+    auto const isInCurrent = lookup.module == nullptr || lookup.module == &_lookup.current();
+    if (isUndefined && isInCurrent && std::ranges::contains(kinds, NameKind::Value)
+        && reportOpen(range, parts[lookup.used - 1], open))
         return;
     switch (lookup.result)
     {
@@ -274,6 +395,7 @@ void NameReporter::report(SourceRange range,
         case LookupResult::Missing: reportMissing(range, parts, kinds, lookup); return;
         case LookupResult::Later:
             _errors.add(range,
+                        parts.front(),
                         std::format("'{}' is defined further down", joined(parts.first(lookup.used))),
                         "move its definition above this line");
             return;
@@ -281,18 +403,21 @@ void NameReporter::report(SourceRange range,
             auto const path = std::string_view { lookup.entry->path };
             auto const dot = path.rfind('.');
             _errors.add(range,
+                        parts.front(),
                         std::format("'{}' is private in the module '{}'",
                                     path.substr(dot + 1),
                                     path.substr(0, std::min(dot, path.size()))));
             return;
         }
         case LookupResult::Ambiguous:
-            _errors.add(range,
-                        syntax::filled(lookup.entry->kind == NameKind::Case
-                                           ? "more than one type has a case '{}'"
-                                           : "'{}' is in more than one opened module",
-                                       parts[lookup.used - 1]),
-                        std::format("write {} or {}", lookup.entry->path, lookup.other->path));
+            _errors.add(
+                range,
+                parts.front(),
+                syntax::filled(lookup.entry->kind == NameKind::Case && lookup.other->kind == NameKind::Case
+                                   ? "more than one type has a case '{}'"
+                                   : "'{}' is in more than one opened module",
+                               parts[lookup.used - 1]),
+                std::format("write {} or {}", lookup.entry->path, lookup.other->path));
             return;
     }
 }

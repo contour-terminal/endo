@@ -79,6 +79,32 @@ namespace
         auto const beyond = uint64_t { 1 } << (bits - 1);
         return isNegative ? beyond : beyond - 1;
     }
+
+    /// @return The same text for equal numbers; `-0.0` equals `0.0`.
+    template <typename Float>
+    [[nodiscard]] std::string floatKey(Float value)
+    {
+        return std::format("{}", value == Float { 0 } ? Float { 0 } : value);
+    }
+
+    /// @return The same text for equal whole numbers.
+    [[nodiscard]] std::string wholeKey(std::string_view text, uint64_t factor)
+    {
+        auto const number = wholeNumber(text);
+        auto const sign = std::string_view { number.isNegative && number.magnitude != 0 ? "-" : "" };
+        if (number.magnitude)
+            return std::format("{}{}", sign, *number.magnitude * factor);
+        if (number.isNegative)
+            text.remove_prefix(1);
+        auto const base = radixOf(text);
+        text.remove_prefix(base.prefix.size());
+        text.remove_prefix(std::min(text.find_first_not_of('0'), text.size()));
+        auto digits = std::string { text };
+        for (auto& digit: digits)
+            if (digit >= 'A' && digit <= 'F')
+                digit = static_cast<char>(digit - 'A' + 'a');
+        return std::format("{}{}{}", sign, base.prefix, digits);
+    }
 } // namespace
 
 NumberForm formOf(std::string_view text)
@@ -180,6 +206,23 @@ int64_t amountOf(std::string_view text, syntax::Unit unit)
     // Without a sign first, since the smallest number has no positive counterpart.
     auto const amount = number.magnitude.value_or(0) * factor;
     return static_cast<int64_t>(number.isNegative ? uint64_t { 0 } - amount : amount);
+}
+
+std::string valueKey(std::string_view text, Primitive type)
+{
+    if (primitiveInfo(type).numberClass != NumberClass::Float)
+        return wholeKey(text, 1);
+    auto const terminated = std::string { text };
+    return type == Primitive::F32 ? floatKey(std::strtof(terminated.c_str(), nullptr))
+                                  : floatKey(std::strtod(terminated.c_str(), nullptr));
+}
+
+std::string valueKey(std::string_view text, syntax::Unit unit)
+{
+    auto const factor = UnitFactors.at(std::to_underlying(unit));
+    if (formOf(text) == NumberForm::Whole)
+        return wholeKey(text, factor);
+    return floatKey(std::strtod(std::string { text }.c_str(), nullptr) * static_cast<double>(factor));
 }
 
 } // namespace endo::frontend

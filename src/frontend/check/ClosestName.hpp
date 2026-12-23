@@ -12,7 +12,7 @@ namespace endo::frontend
 class ClosestName
 {
   public:
-    /// @param name The misspelt name.
+    /// @param name The misspelt name. For one with more than 64 characters nothing is found.
     explicit ClosestName(std::string_view name);
 
     /// Compares a name with the misspelt one. If several are equally close, the first one counts.

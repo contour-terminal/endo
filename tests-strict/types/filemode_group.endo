@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: FileMode.group is what the group may do, as an octal digit
+# expect: 5
+# expect: 5
+# expect: 0
+# expect:
+# mode: check
+
+uses console
+
+let mode = FileMode.fromBits 493
+
+println mode.group
+println (FileMode.group mode)
+println (FileMode.fromBits 0).group

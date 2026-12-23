@@ -94,6 +94,15 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
       .type = "'a -> (('a, i64), ('a, str))" },
     { .source = "let f (g: i64 -> str) = g 1", .type = "(i64 -> str) -> str" },
     { .source = "let f (x: i64 where self > 0) = x", .type = "i64 -> i64" },
+    // Conditions are not looked at yet: their integers have rules of their own.
+    { .source = "let f (n: u8) xs\n    requires n <= length xs\n    requires n < 99999999999999999999\n"
+                "    ensures result > 1.5\n    decreases (n, xs)\n    = [n] @ xs",
+      .type = "u8 -> list<u8> -> list<u8>" },
+    { .source = "let f (n: u8 where self < 99999999999999999999) = n", .type = "u8 -> u8" },
+    { .source = "let f (n: u8) (m: i64) =\n    assert n < m\n    assume n < m because \"it is\"\n    n",
+      .type = "u8 -> i64 -> u8" },
+    { .source = "let f (n: u8) (m: i64) =\n    while m > 0 do\n        invariant n < m\n        ()",
+      .type = "u8 -> i64 -> unit" },
     { .source = "let f (n: i64)\n    requires n > 0\n    ensures result > n\n    = n + 1",
       .type = "i64 -> i64" },
     { .source = "let first x ...rest = x", .type = "'a -> list<'b> -> 'a" },
@@ -113,6 +122,14 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
     { .source = "let rec f x = g x\nand g y = f y", .type = "'a -> 'b" },
     // A number in a cell is settled at the end of the statement, too.
     { .source = "let r = ref []\nr <- [1]\nlet f () = r.value", .type = "unit -> list<i64>" },
+    // A type variable can be named in any part of a definition.
+    { .source = "let f x =\n    ignore ((fun (y: 'b) -> y) x)\n    x", .type = "'a -> 'a" },
+    { .source = "let f () =\n"
+                "    let g (x: 'a) = x == x\n"
+                "    let h (x: 'a) = x\n"
+                "    (g 1, h (fun y -> y + 1))",
+      .type = "unit -> (bool, i64 -> i64)" },
+    { .source = "let f (x: 'a) = x\nlet g (x: 'a) (y: 'a) = 1", .type = "'a -> 'a -> i64" },
     // Tuples, lists and strings
     { .source = "let p = (1, \"a\", 2.5)", .type = "(i64, str, f64)" },
     { .source = "let (a, b) = (1, \"a\")", .type = "str" },
@@ -138,6 +155,8 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
       .type = "i64 -> i64" },
     { .source = "let f xs =\n    for x in xs do\n        println (x + 0.5)", .type = "list<f64> -> unit" },
     { .source = "let f () =\n    exit 1\n    2", .type = "unit -> i64" },
+    { .source = "let f (xs: seq<u8>) y =\n    for x in xs do\n        println (x + y)",
+      .type = "seq<u8> -> u8 -> unit" },
     // `ref` and mutable values
     { .source = "let mk x = ref x", .type = "'a -> ref<'a> with 'a: functionFree" },
     { .source = "let set r v = r <- v", .type = "ref<'a> -> 'a -> unit" },
@@ -155,6 +174,8 @@ struct ErrorSample
 };
 
 constexpr auto ErrorSamples = std::to_array<ErrorSample>({
+    { .source = R"(let f (a: i64) c = if c then a elif c then "a" else "b")",
+      .message = "the branches have different types: i64 and str" },
     // Numbers
     { .source = "let x: u8 = 300", .message = "1:13 300 does not fit in u8" },
     { .source = "let x: u8 = -1", .message = "-1 does not fit in u8" },
@@ -182,6 +203,18 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let x = str 1",
       .message = "'str' is a type, not a function -> convert a value with 'toText'" },
     { .source = "let xs = [0.5..1.5]", .message = "expected" },
+    { .source = "let xs = ['a'..'b'..'c']", .message = "expected i64, got str" },
+    { .source = "let xs = [1..true..5]", .message = "1:14 expected i64, got bool" },
+    { .source = "let xs = [1..\"a\"]", .message = "1:14 expected i64, got str" },
+    { .source = "let x = u8 \"1\"", .message = "1:12 expected a number, got str" },
+    { .source = "let x: u8 = -1", .message = "-> write a type that has negative numbers, as in (x: i64)" },
+    { .source = "let x: i8 = -129",
+      .message = "-> write a number closer to 0, or a type that is large enough" },
+    { .source = "let f (a: u8) (b: i64) = a + b", .message = "convert one side, as in 'i64 n'" },
+    { .source = "let f (n: i64) = n / 0.5", .message = "convert one side, as in 'f64 n'" },
+    { .source = "let f (n: bigint) = 0.5 * n", .message = "convert one side, as in 'f64 n'" },
+    { .source = "let f (a: i64) (b: bigint) = a + b", .message = "convert one side, as in 'bigint n'" },
+    { .source = "let f (a: f32) (b: f64) = a + b", .message = "convert one side, as in 'f64 n'" },
     // Functions
     { .source = "let f x = x x", .message = "would contain itself" },
     { .source = "let f (x: i64) = x\nlet y = f 1 2", .message = "2:13 this argument is too much" },
@@ -203,6 +236,7 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let mk x = ref x\nlet r = mk (fun y -> y + 1)", .message = "cannot hold a function" },
     { .source = "let r = ref (fun x -> x + 1)", .message = "cannot hold a function" },
     { .source = "let mut f = fun x -> x + 1", .message = "cannot hold a function" },
+    { .source = "let mut xs = []\nxs <- [fun x -> x + 1]", .message = "a 'let mut' at the top level" },
     { .source = "let b = ref 1 == ref 1", .message = "values of the type ref<i64> cannot be compared" },
     { .source = "let b = true < false", .message = "values of the type bool cannot be compared" },
     { .source = "let b = [1] < [2]", .message = "values of the type list<i64> cannot be compared" },
@@ -213,6 +247,9 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
       .message = "1:28 the branches have different types: i64 and str" },
     { .source = "let f c: i64 = if c then 1 else \"a\"", .message = "1:33 expected i64, got str" },
     { .source = "let f c = if c then 1", .message = "expected unit, got i64" },
+    { .source = "if 1 then ()", .message = "1:4 expected bool, got i64" },
+    { .source = "while true do\n    1", .message = "2:5 expected unit, got i64" },
+    { .source = "for x in [1] do\n    x", .message = "2:5 expected unit, got i64" },
     { .source = "while 1 do\n    println 1", .message = "expected bool, got i64" },
     { .source = "for x in 5 do\n    println x", .message = "expected list<'a>, got i64" },
     // `ref` and mutable values
@@ -228,14 +265,6 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let r: ref<list<'a>> = ref []", .message = "only functions and literals can have" },
     { .source = "let f () = ignore None", .message = "add a type annotation" },
     { .source = "let (a, b) = (1, 2, 3)", .message = "expected (i64, i64, i64), got ('a, 'b)" },
-});
-
-/// Sources with something that is not handled yet, one for each row of the list and each other use.
-constexpr auto NotSupportedSources = std::to_array<std::string_view>({
-    "let xs = [for x in [1] -> x]",
-    "let f x = lazy x",
-    "let f x = seq { yield x }",
-    "let f () = (& git log)",
 });
 
 } // namespace
@@ -256,17 +285,8 @@ TEST_CASE("Inference: errors")
     CHECK(std::ranges::count(messages, '\n') == 1);
 }
 
-TEST_CASE("Inference: what is not supported yet is reported")
-{
-    auto const source = GENERATE(from_range(NotSupportedSources));
-    CAPTURE(source);
-    CHECK_THAT(typeErrorsIn(source), ContainsSubstring("not supported yet: "));
-}
-
 TEST_CASE("Inference: a correct program has no errors")
 {
-    // Until everything is supported: no errors but that something is not.
-    constexpr auto NotSupportedYet = std::string_view { "not supported yet" };
     auto complete = std::size_t { 0 };
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
@@ -277,11 +297,7 @@ TEST_CASE("Inference: a correct program has no errors")
             continue;
         CAPTURE(program.name);
         auto const result = inferred(program.source);
-        auto others = result.diagnostics | std::views::filter([&](Diagnostic const& diagnostic) {
-                          return !diagnostic.message.starts_with(NotSupportedYet);
-                      })
-                      | std::ranges::to<std::vector>();
-        CHECK(testing::messages(others).empty());
+        CHECK(testing::messages(result.diagnostics).empty());
         complete += result.diagnostics.empty() ? 1 : 0;
     }
     CAPTURE(complete);
@@ -323,6 +339,24 @@ TEST_CASE("Inference: an error causes no others")
           == "1:23 expected str, got i64 -> convert it with 'toText'\n2:11 expected i64, got str\n");
     CHECK(typeErrorsIn("let x = 1 + 1.0\nlet y = x + 1\nlet z: str = x\nprintln [x]")
           == "1:9 the two sides have different types: i64 and f64 -> convert one side: write 1.0\n");
+    // What the branches give has any type then.
+    CHECK(typeErrorsIn("let f c =\n    let x = if c then \"a\" else 1\n    (x + 1, x + \"b\")")
+          == "2:32 the branches have different types: str and i64\n");
+    // One annotation makes both types known.
+    CHECK_THAT(typeErrorsIn("let f x y = (x, y)\nlet g = f []"), ContainsSubstring("2:11 the type of this"));
+    CHECK(std::ranges::count(typeErrorsIn("let f x y = (x, y)\nlet g = f []"), '\n') == 1);
+    CHECK(std::ranges::count(typeErrorsIn("let a = ref []\nlet b = ref []"), '\n') == 2);
+    // The 'a of a statement is not that of a later definition.
+    CHECK(
+        std::ranges::count(typeErrorsIn("println (fun (x: 'a) -> x)\nlet g (z: 'a) = z\nprintln (g 1)"), '\n')
+        == 1);
+    CHECK(std::ranges::count(
+              typeErrorsIn("println (fun (x: 'a) -> x == x)\nlet g (z: 'a) = z\nignore (g (fun y -> y + 1))"),
+              '\n')
+          == 1);
+    // What is expected of a call tells what its arguments are.
+    CHECK(typeErrorsIn("let id x = x\nlet y: str = id 5")
+          == "2:17 expected str, got i64 -> convert it with 'toText'\n");
 }
 
 TEST_CASE("Inference: every expression and pattern has a type")

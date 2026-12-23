@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <ranges>
 #include <string>
@@ -77,6 +79,60 @@ TEST_CASE_METHOD(Fixture, "Unifier: nothing changes if two types cannot be equal
         types.make(TermKind::Tuple, { types.primitive(Primitive::I64), types.primitive(Primitive::Str) });
     CHECK_FALSE(types.unify(left, right));
     CHECK(types.kind(variable) == TermKind::Variable);
+}
+
+TEST_CASE_METHOD(Fixture, "Unifier: what an outer variable becomes is not generic")
+{
+    auto const outer = types.variable(1);
+    auto const bound = types.variable(2);
+    REQUIRE(types.unify(outer, list(bound)));
+    CHECK(types.state(bound).level == 1);
+
+    auto const older = types.variable(2);
+    REQUIRE(types.unify(older, types.variable(1)));
+    CHECK(types.state(older).level == 1);
+    CHECK(types.generalise(older, 1).variables.empty());
+}
+
+TEST_CASE_METHOD(Fixture, "Unifier: the way through many equal variables is short")
+{
+    // Each variable becomes equal to the next one, in both orders, and then all are looked at. That takes
+    // well below a second. With a way as long as the list it would be minutes, so the load of the machine
+    // does not matter for the deadline.
+    constexpr auto Deadline = std::chrono::seconds { 20 };
+    auto const start = std::chrono::steady_clock::now();
+    auto const isInTime = [&] {
+        return std::chrono::steady_clock::now() - start < Deadline;
+    };
+    for (auto const isNewFirst: { false, true })
+    {
+        auto const variables = std::views::iota(std::size_t { 0 }, Deep)
+                               | std::views::transform([&](std::size_t) { return types.variable(1); })
+                               | std::ranges::to<std::vector>();
+        auto const areJoined = std::ranges::all_of(
+            std::views::iota(std::size_t { 1 }, Deep) | std::views::reverse, [&](std::size_t index) {
+                auto const one = variables[isNewFirst ? index : index - 1];
+                auto const other = variables[isNewFirst ? index - 1 : index];
+                return types.unify(one, other).has_value() && isInTime();
+            });
+        CHECK(areJoined);
+        auto const all = types.resolve(variables.front());
+        CHECK(std::ranges::all_of(variables,
+                                  [&](TermId id) { return types.resolve(id) == all && isInTime(); }));
+    }
+}
+
+TEST_CASE_METHOD(Fixture, "Unifier: equal parts of a generic type are there once")
+{
+    constexpr auto Count = std::size_t { 3000 };
+    auto const variable = types.variable(1);
+    auto parts = std::vector<TermId> {};
+    for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, Count))
+        parts.push_back(types.make(TermKind::Option, { list(variable) }));
+    auto const generic = types.generalise(types.make(TermKind::Tuple, std::move(parts)), 0);
+    auto const copy = types.instantiate(generic, 1);
+    CHECK(types.parts(copy.type).size() == Count);
+    CHECK(types.partsFirst(copy.type).size() == 4);
 }
 
 TEST_CASE_METHOD(Fixture, "Unifier: a type cannot contain itself")

@@ -47,11 +47,13 @@ namespace
 
 Inferrer::Inferrer(ResolvedFile const& file,
                    Catalogue const& catalogue,
+                   ModuleExports const& imported,
                    DeclaredTypes& declared,
                    Unifier& unifier,
                    TypeErrors& errors):
     _file { file },
     _catalogue { catalogue },
+    _imported { imported },
     _declared { declared },
     _unifier { unifier },
     _errors { errors },
@@ -60,6 +62,7 @@ Inferrer::Inferrer(ResolvedFile const& file,
 {
     _result.typeOf.resize(file.file.nodeCount);
     _topLevel.resize(file.bindings.size());
+    _result.commands = commandPlacesIn(file.file);
 }
 
 // {{{ Names
@@ -96,6 +99,11 @@ Inferrer::Definition const* Inferrer::definitionOf(Target const& target) const
         auto const known = _locals.find(local->local);
         return known == _locals.end() ? nullptr : &known->second;
     }
+    if (auto const* const import = std::get_if<ImportRef>(&target))
+    {
+        auto const known = _importedValues.find(*import);
+        return known == _importedValues.end() ? nullptr : &known->second;
+    }
     auto const* const topLevel = std::get_if<TopLevelRef>(&target);
     if (topLevel == nullptr)
         return nullptr;
@@ -103,23 +111,19 @@ Inferrer::Definition const* Inferrer::definitionOf(Target const& target) const
     return known ? &*known : nullptr;
 }
 
-InferredScheme const* Inferrer::schemeOf(syntax::Expr const& expr, Target const& target)
+InferredScheme const* Inferrer::schemeOf(Target const& target)
 {
-    auto const unsupported = [&](std::string_view what) -> InferredScheme const* {
-        notSupported(expr.range, what);
-        return nullptr;
-    };
     return std::visit(Overloaded {
                           [&](BuiltinRef const& ref) { return _builtins.value(ref.name); },
                           [&](CaseRef const& ref) { return caseScheme(ref); },
-                          [&](TypeRef const& ref) { return schemeOfType(expr, ref); },
+                          [&](TypeRef const& ref) { return schemeOfType(ref); },
                           [&](TryRef const& ref) -> InferredScheme const* {
                               auto const* const alias =
                                   _declared.findAlias({ .module = ref.type.module, .name = ref.type.name });
                               return alias == nullptr ? nullptr : &alias->tryToMake;
                           },
-                          [&](ImportRef const& /*ref*/) { return unsupported(not_supported::Imports); },
-                          // Without a definition: it had an error.
+                          // Without a definition: it had an error. A ConditionRef belongs to a condition, and
+                          // these are not looked at yet.
                           [&](auto const& ref) -> InferredScheme const* {
                               auto const* const definition = definitionOf(ref);
                               return definition == nullptr ? nullptr : &definition->scheme;
@@ -128,21 +132,13 @@ InferredScheme const* Inferrer::schemeOf(syntax::Expr const& expr, Target const&
                       target);
 }
 
-InferredScheme const* Inferrer::schemeOfType(syntax::Expr const& expr, TypeRef const& type)
+InferredScheme const* Inferrer::schemeOfType(TypeRef const& type)
 {
     if (auto const* const alias = _declared.findAlias({ .module = type.module, .name = type.name }))
         return &alias->make;
-    auto const name = TypeName { .module = type.module, .name = type.name };
-    auto const isOwn = type.module != BuiltinModule;
-    if (isOwn && _declared.findRecord(name) == nullptr && _declared.findUnion(name) == nullptr)
-        return nullptr; // Its declaration has an error.
-    auto const primitive = isOwn ? std::nullopt : primitiveNamed(type.name);
-    if (primitive && _unifier.isNumber(_unifier.primitive(*primitive)))
-        return &_builtins.conversion(*primitive);
-    _errors.report(expr.range,
-                   std::format("'{}' is a type, not a function", type.name),
-                   primitive == Primitive::Str ? "convert a value with 'toText'" : "");
-    return nullptr;
+    // Any other type that can be called is a number type, unless its declaration has an error.
+    auto const primitive = type.module == BuiltinModule ? primitiveNamed(type.name) : std::nullopt;
+    return primitive ? &_builtins.conversion(*primitive) : nullptr;
 }
 
 void Inferrer::use(syntax::Expr const& expr, TermId expected)
@@ -153,17 +149,7 @@ void Inferrer::use(syntax::Expr const& expr, TermId expected)
         giveUp(expr, expected);
         return;
     }
-    if (auto const* const condition = std::get_if<ConditionRef>(target))
-    {
-        auto const names = _conditionNames | std::views::reverse;
-        auto const known = std::ranges::find(names, condition->name, &std::pair<std::string, TermId>::first);
-        if (known == names.end())
-            giveUp(expr, expected);
-        else
-            give(expr, expected, known->second);
-        return;
-    }
-    auto const* const scheme = schemeOf(expr, *target);
+    auto const* const scheme = schemeOf(*target);
     if (scheme == nullptr)
     {
         giveUp(expr, expected);
@@ -186,8 +172,9 @@ void Inferrer::give(syntax::Expr const& expr, TermId expected, TermId actual)
     auto const result = _aliases.fit(expected, actual);
     if (result)
         return;
-    if (reportMissingConversion(expr, expected, actual))
+    if (reportMissingConversion(expr, expected, actual) || reportEnd(expr, expected, actual))
     {
+        _unifier.giveUp(actual);
         giveUp(expr, expected);
         return;
     }
@@ -217,11 +204,6 @@ void Inferrer::giveUp(syntax::Expr const& expr, TermId expected)
 {
     _result.typeOf[std::to_underlying(expr.id)] = _unifier.any();
     _unifier.giveUp(expected);
-}
-
-void Inferrer::notSupported(SourceRange range, std::string_view what)
-{
-    _errors.report(range, std::format("not supported yet: {}", what));
 }
 
 void Inferrer::limit(syntax::Expr const& expr, TermId type, TypeLimit limit)
@@ -346,7 +328,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::List const& node, TermId 
         check(*node.elements.front(), expected);
         return;
     }
-    auto type = elementOf(expected);
+    auto type = elementOf(expected, TermKind::List);
     for (auto const& each: node.elements)
     {
         auto const [both, actual] = inferNext(*each, type);

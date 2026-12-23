@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A break in a function inside of a loop
+# expect-error: 'break' cannot leave a function
+# mode: check
+
+uses console
+
+for x in [1; 2] do
+    each (fun y -> if y > x then break) [1; 2; 3]

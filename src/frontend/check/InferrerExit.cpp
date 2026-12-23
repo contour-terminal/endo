@@ -51,7 +51,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
 {
     auto const type = inferPlain(*node.operand);
     auto const exit = _exits.back();
-    if (exit.kind == ExitKind::Nothing)
+    if (exit.kind == ExitKind::Nothing || exit.kind == ExitKind::Cleanup)
     {
         _errors.report(expr.range, std::format("'?' cannot be used in {}", exit.name), "use 'match'");
         giveUp(expr, expected);
@@ -79,8 +79,9 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Result)
         expect(type, _unifier.make(TermKind::Result, { fresh(), _unifier.part(target, 1) }));
     auto const wrapped = wrappedType(*node.operand, type, "?");
-    if (!wrapped || !leaveWith(expr, *wrapped, exit))
+    if (!wrapped || !leaveWith(expr, *wrapped, exit, { .what = "'?'", .hint = "use 'match'" }))
     {
+        _exits.back().use = ExitUse::Reported;
         giveUp(expr, expected);
         return;
     }
@@ -93,25 +94,52 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     give(expr, expected, value);
 }
 
-bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit)
+bool Inferrer::reportEnd(syntax::Expr const& expr, TermId expected, TermId actual)
 {
-    if (exit.kind == ExitKind::Script)
+    auto& exit = _exits.back();
+    if (exit.kind != ExitKind::Function || exit.use == ExitUse::Unused
+        || _unifier.resolve(expected) != _unifier.resolve(exit.type))
+        return false;
+    if (exit.use == ExitUse::Reported)
         return true;
+    auto const type = _aliases.plain(expected);
+    auto const isOption = _unifier.kind(type) == TermKind::Option;
+    if (!isOption && _unifier.kind(type) != TermKind::Result)
+        return false;
+    auto const wrapper = isOption ? std::string_view { "Some" } : std::string_view { "Ok" };
+    auto write = TermWriter { _unifier };
+    _errors.report(valueOf(expr).range,
+                   std::format("expected {}, got {}", write(expected), write(actual)),
+                   _unifier.is(actual, Primitive::Unit)
+                       ? std::format("write {} () behind it, on a line of its own", wrapper)
+                       : std::format("end with {} (…)", wrapper));
+    exit.use = ExitUse::Reported;
+    return true;
+}
+
+bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit, Leaving const& leaving)
+{
+    if (exit.kind == ExitKind::File)
+        return true;
+    auto& use = _exits.back().use;
+    use = use == ExitUse::Reported ? use : ExitUse::Used;
     auto const isOption = _unifier.kind(wrapped) == TermKind::Option;
     auto const needed = isOption ? _unifier.make(TermKind::Option, { fresh() })
                                  : _unifier.make(TermKind::Result, { fresh(), _unifier.part(wrapped, 1) });
     auto const target = _aliases.plain(exit.type);
     if (_aliases.fit(target, needed))
         return true;
+    use = ExitUse::Reported;
     auto write = TermWriter { _unifier };
     auto const passed = isOption ? std::string { "None" }
                                  : std::format("an error of the type {}", write(_unifier.part(wrapped, 1)));
     _errors.report(expr.range,
-                   std::format("'?' passes {} on, but the {} {}",
+                   std::format("{} passes {} on, but the {} {}",
+                               leaving.what,
                                passed,
                                exit.kind == ExitKind::Try ? "'try' handles" : "function gives",
                                write(target)),
-                   "use 'match'");
+                   std::string { leaving.hint });
     return false;
 }
 
@@ -234,7 +262,7 @@ TermId Inferrer::valueOfTry(syntax::Expr const& body, TermId type, TermId handle
 void Inferrer::visit(syntax::Expr const& /*expr*/, syntax::TryFinally const& node, TermId expected)
 {
     check(*node.body, expected);
-    within({ .kind = ExitKind::Nothing, .name = "a 'finally' part" },
+    within({ .kind = ExitKind::Cleanup, .name = "a 'finally' part" },
            [&] { check(*node.cleanup, primitive(Primitive::Unit)); });
 }
 
@@ -253,6 +281,13 @@ void Inferrer::checkClosable(syntax::Let const& let, syntax::Pattern const& patt
     auto const kind = _unifier.kind(type);
     if (kind == TermKind::Any || isClosable(type))
         return;
+    if (kind == TermKind::Variable && !_unifier.isNumber(type))
+    {
+        _errors.report(
+            pattern.range, "the type of this is not known", "add a type annotation, as in (h: FileHandle)");
+        _unifier.giveUp(type);
+        return;
+    }
     auto const isWrapped = kind == TermKind::Option || kind == TermKind::Result;
     auto write = TermWriter { _unifier };
     _errors.report(pattern.range,

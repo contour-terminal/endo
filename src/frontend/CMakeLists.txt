@@ -13,8 +13,12 @@ add_library(endo-frontend STATIC
     check/BuiltinSchemes.cpp
     check/ClosestName.hpp
     check/ClosestName.cpp
+    check/CommandPlaces.hpp
+    check/CommandPlaces.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
+    check/Exhaustiveness.hpp
+    check/Exhaustiveness.cpp
     check/FileKind.hpp
     check/FileKind.cpp
     check/FileNames.hpp
@@ -25,12 +29,17 @@ add_library(endo-frontend STATIC
     check/Inference.cpp
     check/Inferrer.hpp
     check/InferrerBranch.cpp
+    check/InferrerCommand.cpp
     check/InferrerDefinition.cpp
     check/InferrerExit.cpp
     check/InferrerExpr.cpp
+    check/InferrerImport.cpp
     check/InferrerOperator.cpp
     check/InferrerPattern.cpp
+    check/InferrerProperty.cpp
+    check/InferrerQuantity.cpp
     check/InferrerRecord.cpp
+    check/InferrerSequence.cpp
     check/InferrerStatement.cpp
     check/InferrerTypeDecl.cpp
     check/InferrerUnion.cpp
@@ -57,13 +66,28 @@ add_library(endo-frontend STATIC
     check/NameTable.hpp
     check/NameTable.cpp
     check/NotLowered.hpp
-    check/NotSupported.hpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/PatternMatrix.hpp
+    check/PatternMatrix.cpp
+    check/PatternShape.hpp
+    check/PatternShape.cpp
+    check/Reports.hpp
     check/RepeatedNames.hpp
     check/RepeatedNames.cpp
     check/Resolver.hpp
     check/Resolver.cpp
+    check/RuleCaptures.cpp
+    check/RuleExports.cpp
+    check/RuleParts.hpp
+    check/RulePlaces.cpp
+    check/RuleRecursiveTypes.cpp
+    check/RuleResources.cpp
+    check/RuleUnused.cpp
+    check/RuleWalk.hpp
+    check/RuleYields.cpp
+    check/Rules.hpp
+    check/Rules.cpp
     check/Scheme.hpp
     check/Scheme.cpp
     check/Target.hpp
@@ -77,6 +101,8 @@ add_library(endo-frontend STATIC
     check/TypeOutput.cpp
     check/Unifier.hpp
     check/Unifier.cpp
+    check/UnionCases.hpp
+    check/UnionCases.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -132,18 +158,25 @@ if(ENDO_TESTING)
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
         check/ClosestName_test.cpp
+        check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
         check/Inference_test.cpp
         check/InferenceAlias_test.cpp
+        check/InferenceCommand_test.cpp
         check/InferenceExit_test.cpp
+        check/InferenceModule_test.cpp
+        check/InferenceProperty_test.cpp
+        check/InferenceSound_test.cpp
         check/InferenceRecord_test.cpp
+        check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
+        check/Rules_test.cpp
         check/Unifier_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp

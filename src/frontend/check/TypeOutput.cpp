@@ -40,7 +40,7 @@ namespace
         }
     }
 
-    /// Converts the types of one definition at the top level.
+    /// Converts the types of one definition at the top level, or of a generic one inside of it.
     class TypeConverter
     {
       public:
@@ -48,50 +48,90 @@ namespace
         /// @param types Receives them.
         TypeConverter(Unifier& unifier, TypeTable& types): _unifier { unifier }, _types { types } {}
 
+        /// @param outer Converts the types around the definition; must outlive this object. Its variables are
+        ///        known in here too, and those of this one get the numbers behind them.
+        explicit TypeConverter(TypeConverter& outer):
+            _unifier { outer._unifier }, _types { outer._types }, _outer { &outer }
+        {
+        }
+
+        TypeConverter(TypeConverter const&) = delete;
+        TypeConverter(TypeConverter&&) = delete;
+        TypeConverter& operator=(TypeConverter const&) = delete;
+        TypeConverter& operator=(TypeConverter&&) = delete;
+        ~TypeConverter() = default;
+
         /// Gives the variables of something generic their numbers, unless they have one.
         /// @return The numbers.
         std::vector<uint32_t> addVariables(std::span<TermId const> variables)
         {
-            return variables | std::views::transform([&](TermId variable) {
-                       return _numbers.try_emplace(variable, static_cast<uint32_t>(_numbers.size()))
-                           .first->second;
-                   })
-                   | std::ranges::to<std::vector>();
+            auto numbers = std::vector<uint32_t> {};
+            for (auto const variable: variables)
+            {
+                auto const known = numberOf(variable);
+                numbers.push_back(known ? *known : _numbers.emplace(variable, nextNumber()).first->second);
+            }
+            return numbers;
         }
 
         /// @return The type; none if a part of it is not known, or has an error.
         [[nodiscard]] std::optional<TypeId> convert(TermId type)
         {
             type = _unifier.resolve(type);
-            if (auto const known = _known.find(type); known != _known.end())
-                return known->second;
+            if (auto const* const known = find(type))
+                return *known;
             for (auto const part: _unifier.partsFirst(type))
-                if (!_known.contains(part))
+                if (find(part) == nullptr)
                     _known.emplace(part, convertPart(part));
-            return _known.at(type);
+            return *find(type);
         }
 
         /// @return Whether a type is a variable without a number.
         [[nodiscard]] bool isUnknown(TermId type) const
         {
             auto const kind = _unifier.kind(type);
-            return (kind == TermKind::Variable || kind == TermKind::Rigid) && !_numbers.contains(type);
+            return (kind == TermKind::Variable || kind == TermKind::Rigid) && !numberOf(type);
         }
 
       private:
+        [[nodiscard]] uint32_t nextNumber() { return _outer == nullptr ? _count++ : _outer->nextNumber(); }
+
+        /// @return The number of a variable that is known here.
+        [[nodiscard]] std::optional<uint32_t> numberOf(TermId variable) const
+        {
+            for (auto const* converter = this; converter != nullptr; converter = converter->_outer)
+                if (auto const number = converter->_numbers.find(variable);
+                    number != converter->_numbers.end())
+                    return number->second;
+            return std::nullopt;
+        }
+
+        /// @return What a type was converted to; null if it has not been looked at.
+        [[nodiscard]] std::optional<TypeId> const* find(TermId type) const
+        {
+            if (auto const known = _known.find(type); known != _known.end())
+                return &known->second;
+            // What is not known outside can have a variable of this definition.
+            for (auto const* converter = _outer; converter != nullptr; converter = converter->_outer)
+                if (auto const known = converter->_known.find(type);
+                    known != converter->_known.end() && known->second)
+                    return &known->second;
+            return nullptr;
+        }
+
         [[nodiscard]] std::optional<TypeId> convertPart(TermId type)
         {
             auto const kind = _unifier.kind(type);
             if (kind == TermKind::Any || isUnknown(type))
                 return std::nullopt;
             if (kind == TermKind::Variable || kind == TermKind::Rigid)
-                return _types.intern(typedtree::TypeVariable { _numbers.at(type) });
+                return _types.intern(typedtree::TypeVariable { *numberOf(type) });
             if (kind == TermKind::Primitive)
                 return _types.intern(typedtree::PrimitiveType { _unifier.primitiveOf(type) });
             auto parts = std::vector<TypeId> {};
             for (auto const part: _unifier.parts(type))
             {
-                auto const known = _known.at(_unifier.resolve(part));
+                auto const& known = *find(_unifier.resolve(part));
                 if (!known)
                     return std::nullopt;
                 parts.push_back(*known);
@@ -105,6 +145,8 @@ namespace
 
         Unifier& _unifier;
         TypeTable& _types;
+        TypeConverter* _outer = nullptr; ///< Converts the types around this definition.
+        uint32_t _count = 0;             ///< The number of variables, if there is nothing around it.
         std::unordered_map<TermId, uint32_t> _numbers;
         std::unordered_map<TermId, std::optional<TypeId>> _known;
     };
@@ -120,6 +162,92 @@ namespace
                 return { limit };
         return {};
     }
+
+    /// @return A type in its final form, with a table of its own; nothing if a part of it is not known.
+    [[nodiscard]] std::optional<Scheme> schemeFrom(Unifier& unifier, InferredScheme const& scheme)
+    {
+        auto result = Scheme {};
+        auto converter = TypeConverter { unifier, result.types };
+        converter.addVariables(scheme.variables);
+        auto const type = converter.convert(scheme.type);
+        if (!type)
+            return std::nullopt;
+        result.type = *type;
+        for (auto const variable: scheme.variables)
+            result.variables.push_back(limitsFrom(unifier.state(variable).limits));
+        return result;
+    }
+
+    /// Converts what the types are made of that a file declares.
+    class DeclarationOutput
+    {
+      public:
+        DeclarationOutput(DeclaredTypes const& declared, Unifier& unifier):
+            _declared { declared }, _unifier { unifier }
+        {
+        }
+
+        [[nodiscard]] std::map<std::string, TypeParts, std::less<>> run()
+        {
+            auto types = std::map<std::string, TypeParts, std::less<>> {};
+            auto const addAll = [&](auto const& declared) {
+                for (auto const& [name, type]: declared)
+                    if (name.module.empty())
+                        types.emplace(
+                            name.name,
+                            TypeParts { .valueTypes = valueTypesOf(name), .definition = partsOf(type) });
+            };
+            addAll(_declared.records());
+            addAll(_declared.unions());
+            addAll(_declared.aliases());
+            return types;
+        }
+
+      private:
+        [[nodiscard]] std::vector<std::optional<Scheme>> valueTypesOf(TypeName const& name)
+        {
+            return *_declared.parametersOf(name)
+                   | std::views::transform([&](std::optional<TermId> const& parameter) {
+                         return parameter.and_then([&](TermId type) {
+                             return schemeFrom(_unifier, { .type = type, .variables = {} });
+                         });
+                     })
+                   | std::ranges::to<std::vector>();
+        }
+
+        [[nodiscard]] std::vector<TypePart> partsOf(std::vector<DeclaredField> const& fields)
+        {
+            return fields | std::views::transform([&](DeclaredField const& field) {
+                       return TypePart { .name = field.name, .type = schemeFrom(_unifier, field.type) };
+                   })
+                   | std::ranges::to<std::vector>();
+        }
+
+        [[nodiscard]] std::vector<TypePart> partsOf(DeclaredRecord const& type)
+        {
+            return partsOf(type.fields);
+        }
+
+        [[nodiscard]] std::vector<CaseParts> partsOf(DeclaredUnion const& type)
+        {
+            return type.cases | std::views::transform([&](DeclaredCase const& each) {
+                       return CaseParts { .name = each.name,
+                                          .parts = partsOf(each.parts),
+                                          .make = schemeFrom(_unifier, each.make) };
+                   })
+                   | std::ranges::to<std::vector>();
+        }
+
+        [[nodiscard]] ConversionParts partsOf(DeclaredAlias const& type)
+        {
+            return { .base = schemeFrom(_unifier, type.base),
+                     .make = schemeFrom(_unifier, type.make),
+                     .tryToMake = schemeFrom(_unifier, type.tryToMake) };
+        }
+
+        DeclaredTypes const& _declared;
+        Unifier& _unifier;
+    };
 
     /// Goes over a file and converts the types of its parts.
     class TypeOutput
@@ -184,6 +312,19 @@ namespace
             visitChildren(binding, hasOwn ? own : _main);
         }
 
+        /// The variables of a generic definition are not known outside of it, not even in its group.
+        void visitLocal(syntax::Binding const& binding, TypeConverter& around)
+        {
+            auto const* const scheme = schemeAt(binding.target->id);
+            if (scheme == nullptr || scheme->variables.empty())
+            {
+                visitChildren(binding, around);
+                return;
+            }
+            auto own = TypeConverter { around };
+            visitChildren(binding, own);
+        }
+
         [[nodiscard]] InferredScheme const* schemeAt(syntax::NodeId node) const
         {
             auto const scheme = _inferred.definitions.find(node);
@@ -200,11 +341,12 @@ namespace
         void visit(Node const& node, TypeConverter& converter)
         {
             if constexpr (std::is_same_v<Node, syntax::Stmt>)
-                // The definitions of a group can use the variables of each other.
                 if (auto const* const let = std::get_if<syntax::Let>(&node.node))
+                {
                     for (auto const& binding: let->bindings)
-                        if (auto const* const scheme = schemeAt(binding.target->id))
-                            converter.addVariables(scheme->variables);
+                        visitLocal(binding, converter);
+                    return;
+                }
             if constexpr (std::is_same_v<Node, syntax::Pattern>)
                 if (auto const* const scheme = schemeAt(node.id);
                     scheme != nullptr && !scheme->variables.empty())
@@ -251,26 +393,53 @@ namespace
         void noteUnknown(SourceRange range, TermId type, TypeConverter const& converter)
         {
             auto const parts = _unifier.partsFirst(type);
+            auto const place =
+                Unknown { .range = range, .type = type, .parts = static_cast<uint32_t>(parts.size()) };
+            auto first = std::optional<TermId> {};
             for (auto const part: parts)
             {
                 if (!converter.isUnknown(part) || _inferred.reported.contains(part))
                     continue;
-                auto const size = static_cast<uint32_t>(parts.size());
-                auto const [entry, isNew] =
-                    _unknown.try_emplace(part, Unknown { .range = range, .type = type, .parts = size });
-                if (!isNew && size < entry->second.parts)
-                    entry->second = { .range = range, .type = type, .parts = size };
+                auto const [entry, isNew] = _unknown.try_emplace(part, place);
+                if (!isNew && place.parts < entry->second.parts)
+                    entry->second = place;
+                if (first)
+                    _sameMistake.insert_or_assign(mistakeOf(part), mistakeOf(*first));
+                else
+                    first = part;
             }
+        }
+
+        /// @return One of the variables that are reported together, always the same one: those that occur in
+        ///         one type. An annotation at one place mostly makes all of them known.
+        [[nodiscard]] TermId mistakeOf(TermId variable)
+        {
+            auto next = _sameMistake.try_emplace(variable, variable).first;
+            while (next->second != next->first)
+            {
+                auto const further = _sameMistake.find(next->second);
+                next->second = further->second;
+                next = further;
+            }
+            return next->first;
         }
 
         void reportUnknown()
         {
-            auto places = std::vector<Unknown> {};
-            for (auto const& [variable, place]: _unknown)
-                places.push_back(place);
             auto const position = [](Unknown const& place) {
                 return std::pair { place.range.line, place.range.column };
             };
+            auto smallest = std::unordered_map<TermId, Unknown> {};
+            for (auto const& [variable, place]: _unknown)
+            {
+                auto const [entry, isNew] = smallest.try_emplace(mistakeOf(variable), place);
+                auto const order = [&](Unknown const& each) {
+                    return std::pair { each.parts, position(each) };
+                };
+                if (!isNew && order(place) < order(entry->second))
+                    entry->second = place;
+            }
+            auto places = std::views::values(smallest) | std::ranges::to<std::vector>();
             std::ranges::sort(places, {}, position);
             auto const others = std::ranges::unique(places, {}, position);
             places.erase(others.begin(), others.end());
@@ -291,16 +460,8 @@ namespace
             auto const* const scheme = schemeAt(binding.node);
             if (scheme == nullptr || _unifier.isTooLarge(scheme->type))
                 return;
-            auto result = Scheme {};
-            auto converter = TypeConverter { _unifier, result.types };
-            converter.addVariables(scheme->variables);
-            auto const type = converter.convert(scheme->type);
-            if (!type)
-                return;
-            result.type = *type;
-            for (auto const variable: scheme->variables)
-                result.variables.push_back(limitsFrom(_unifier.state(variable).limits));
-            _file.exports.emplace(binding.name, std::move(result));
+            if (auto result = schemeFrom(_unifier, *scheme))
+                _file.exports.emplace(binding.name, *std::move(result));
         }
 
         TypedFile& _file;
@@ -309,14 +470,20 @@ namespace
         TypeErrors& _errors;
         TypeConverter _main; ///< For what is not in a definition with variables of its own.
         std::unordered_map<TermId, Unknown> _unknown;
+        std::unordered_map<TermId, TermId> _sameMistake; ///< See mistakeOf().
         bool _hasTooLarge =
             false; ///< Whether that has been reported for the current statement or definition.
     };
 } // namespace
 
-void writeTypes(TypedFile& file, InferredTypes const& types, Unifier& unifier, TypeErrors& errors)
+void writeTypes(TypedFile& file,
+                InferredTypes const& types,
+                DeclaredTypes const& declared,
+                Unifier& unifier,
+                TypeErrors& errors)
 {
     TypeOutput { file, types, unifier, errors }.run();
+    file.declared = DeclarationOutput { declared, unifier }.run();
 }
 
 } // namespace endo::frontend

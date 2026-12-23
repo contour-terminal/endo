@@ -36,26 +36,38 @@ struct Resolved
 
 /// Parses and resolves a source.
 /// @param source The source.
+/// @param imported The modules that it can import.
+/// @param kind What kind of file the source is.
+[[nodiscard]] inline Resolved resolvedWith(std::string_view source,
+                                           ModuleExports const& imported,
+                                           typedtree::FileKind kind = typedtree::FileKind::Script)
+{
+    auto diagnostics = Diagnostics { "t.endo" };
+    auto file = resolve(syntax::parse(std::string { source }, "t.endo", diagnostics),
+                        kind,
+                        Catalogue::builtIn(),
+                        imported,
+                        diagnostics);
+    auto const all = diagnostics.all();
+    return { .file = std::move(file), .diagnostics = { all.begin(), all.end() } };
+}
+
+/// Parses and resolves a source.
+/// @param source The source.
 /// @param modules The modules that it can import; each one can import those in front of it.
-[[nodiscard]] inline Resolved resolved(std::string_view source, std::vector<TestModule> const& modules = {})
+/// @param kind What kind of file the source is.
+[[nodiscard]] inline Resolved resolved(std::string_view source,
+                                       std::vector<TestModule> const& modules = {},
+                                       typedtree::FileKind kind = typedtree::FileKind::Script)
 {
     auto exports = ModuleExports {};
-    auto const resolveOne = [&](std::string_view text, std::string name, Diagnostics& diagnostics) {
-        auto file = syntax::parse(std::string { text }, std::move(name), diagnostics);
-        return resolve(
-            std::move(file), typedtree::FileKind::Script, Catalogue::builtIn(), exports, diagnostics);
-    };
     for (auto const& module: modules)
     {
-        auto diagnostics = Diagnostics { std::string { module.name } };
-        auto const file = resolveOne(module.source, std::string { module.name }, diagnostics);
+        auto const file = resolvedWith(module.source, exports, typedtree::FileKind::Module).file;
         exports.emplace(module.name,
                         std::make_shared<ModuleInterface>(interfaceOf(file, std::string { module.name })));
     }
-    auto diagnostics = Diagnostics { "t.endo" };
-    auto file = resolveOne(source, "t.endo", diagnostics);
-    auto const all = diagnostics.all();
-    return { .file = std::move(file), .diagnostics = { all.begin(), all.end() } };
+    return resolvedWith(source, exports, kind);
 }
 
 /// @return One line for each diagnostic: its place, the message and, behind `->`, the hint.

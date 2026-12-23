@@ -48,4 +48,16 @@ enum class NumberForm : uint8_t
 /// @return How many bytes or milliseconds it is, rounded to a whole number.
 [[nodiscard]] int64_t amountOf(std::string_view text, syntax::Unit unit);
 
+/// Tells numbers apart that are written in different ways: `0x10` and `16` are the same.
+/// @param text A number as in syntax::NumberLit.
+/// @param type Its number type, which it fits.
+/// @return A text that is the same for equal numbers. Whole numbers beyond 64 bits can have one for each
+///         base in which they are written.
+[[nodiscard]] std::string valueKey(std::string_view text, typedtree::Primitive type);
+
+/// @param text A number as in syntax::NumberLit.
+/// @param unit The unit behind it.
+/// @return A text that is the same for equal sizes, and for equal times.
+[[nodiscard]] std::string valueKey(std::string_view text, syntax::Unit unit);
+
 } // namespace endo::frontend

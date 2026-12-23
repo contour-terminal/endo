@@ -145,6 +145,8 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
     auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
     auto const left = inferPlain(*node.left);
     auto const right = inferPlain(*node.right);
+    if (quantityArithmetic(expr, node, info->sign, left, right, expected))
+        return;
     auto const text = primitive(Primitive::Str);
     if (_unifier.is(left, Primitive::Str) || _unifier.is(right, Primitive::Str))
     {
@@ -234,7 +236,11 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
         give(expr, expected, unit);
         return;
     }
-    if (field != nullptr)
+    if (target != nullptr && std::holds_alternative<ImportRef>(*target))
+        _errors.report(node.left->range,
+                       "another file cannot change this",
+                       "write a function for it in the module, or make it a 'ref' there");
+    else if (field != nullptr)
         _errors.report(node.left->range,
                        "a field cannot be changed",
                        "make a copy with another value, as in { p with x = 1 }");
@@ -268,7 +274,7 @@ void Inferrer::compose(syntax::Expr const& expr, syntax::Binary const& node, Ter
 
 void Inferrer::cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const element = elementOf(expected);
+    auto const element = elementOf(expected, TermKind::List);
     check(*node.left, element);
     checkRest(expr, node, _unifier.make(TermKind::List, { element }), expected);
 }
@@ -283,7 +289,7 @@ void Inferrer::checkRest(syntax::Expr const& expr, syntax::Binary const& node, T
 
 void Inferrer::append(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const type = _unifier.make(TermKind::List, { elementOf(expected) });
+    auto const type = _unifier.make(TermKind::List, { elementOf(expected, TermKind::List) });
     check(*node.left, type);
     checkRest(expr, node, type, expected);
 }

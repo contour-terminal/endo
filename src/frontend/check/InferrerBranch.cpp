@@ -27,10 +27,10 @@ Inferrer::Joined Inferrer::inferNext(syntax::Expr const& expr, TermId type)
     return { .type = _aliases.join(type, actual), .actual = actual };
 }
 
-TermId Inferrer::elementOf(TermId expected)
+TermId Inferrer::elementOf(TermId expected, TermKind kind)
 {
     auto const type = _aliases.plain(expected);
-    if (_unifier.kind(type) == TermKind::List && _unifier.kind(_unifier.part(type, 0)) != TermKind::Variable)
+    if (_unifier.kind(type) == kind && _unifier.kind(_unifier.part(type, 0)) != TermKind::Variable)
         return _unifier.part(type, 0);
     return fresh();
 }
@@ -58,9 +58,15 @@ void Inferrer::addBranch(SourceRange range, TermId type, Branches& branches)
         return;
     }
     auto write = TermWriter { _unifier };
+    auto const isOne = [&](auto const& matches) {
+        return matches(branches.type) || matches(type);
+    };
+    auto const hasNoResult = isOne([&](TermId id) { return _unifier.kind(id) == TermKind::Result; })
+                             && isOne([&](TermId id) { return _unifier.is(id, Primitive::Unit); });
     _errors.report(
         range,
-        std::format("the branches have different types: {} and {}", write(branches.type), write(type)));
+        std::format("the branches have different types: {} and {}", write(branches.type), write(type)),
+        hasNoResult ? "write Ok () in the one that gives no result, on a line behind the rest" : "");
     _unifier.giveUp(type);
     _unifier.giveUp(branches.type);
     branches.type = _unifier.any();

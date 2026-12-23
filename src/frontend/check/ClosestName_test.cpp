@@ -43,4 +43,7 @@ TEST_CASE("ClosestName: only names that are close count", "[frontend][resolver]"
     CHECK(closestTo("ab", { "a", "abc" }).empty());
     CHECK(closestTo("abc", { "xyz" }).empty());
     CHECK(closestTo("abc", {}).empty());
+    CHECK(closestTo("abcd", { "abce", "abcf" }) == "abce");
+    CHECK(closestTo(std::string(64, 'a'), { std::string(63, 'a') }).size() == 63);
+    CHECK(closestTo(std::string(65, 'a'), { std::string(64, 'a') }).empty());
 }

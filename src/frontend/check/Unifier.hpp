@@ -70,14 +70,6 @@ inline constexpr auto TypeConstructorInfos = std::to_array<TypeConstructorInfo>(
     { .kind = TermKind::Seq, .name = "seq", .arity = 1 },
 });
 
-/// The name of a type that a file or the catalogue declares.
-struct TypeName
-{
-    std::string module; ///< As in typedtree::NamedType.
-    std::string name;   ///< The name in there.
-    auto operator<=>(TypeName const&) const = default;
-};
-
 // }}}
 // {{{ Limits
 
@@ -151,6 +143,7 @@ struct VariableState
     uint32_t level {};           ///< How deep in the program it belongs, see Unifier::generalise().
     NumberMask numbers {};       ///< Which number types it can be.
     LimitSet limits;             ///< What its type must allow.
+    uint32_t rank {};            ///< The most steps from a variable that is equal to it.
     std::string name;            ///< The name of a Rigid, without the tick.
 };
 
@@ -310,7 +303,6 @@ class Unifier
     [[nodiscard]] TermId apply(InferredScheme const& scheme, std::span<TermId const> arguments);
 
     /// Gives each number type a value that is still open and deeper than a level: `i64`, or `f64` if only
-    /// that is possible.
     /// that is possible. At level 0 there is no definition around that could tell more, so all of them get
     /// it.
     /// @param first How many such variables there were before, see numberCount().
@@ -352,6 +344,8 @@ class Unifier
     [[nodiscard]] Result bind(TermId variable, TermId type);
     [[nodiscard]] Result join(TermId variable, TermId other);
     [[nodiscard]] Result require(TermId id, LimitSet limits);
+    /// Makes equal parts of a type the same, so that each use copies them once.
+    [[nodiscard]] TermId shareParts(TermId id);
     [[nodiscard]] bool meets(Term const& term, TypeLimit limit) const;
     /// What to do with a type without unknown parts.
     enum class ClosedTypes : uint8_t

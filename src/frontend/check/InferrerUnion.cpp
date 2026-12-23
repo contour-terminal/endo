@@ -55,6 +55,23 @@ std::optional<TermId> Inferrer::unionField(syntax::Expr const& expr,
     return common;
 }
 
+bool Inferrer::checkContent(SourceRange range, TermId content)
+{
+    if (_typeUse == TypeUse::Declare)
+        return true; // It is looked at again.
+    for (auto const part: _unifier.partsFirst(content))
+        if (!_unifier.meetsItself(part, TypeLimit::FunctionFree))
+        {
+            _errors.mismatch(
+                range,
+                content,
+                content,
+                { .kind = UnifyError::Kind::Limit, .limit = TypeLimit::FunctionFree, .culprit = part });
+            return false;
+        }
+    return true;
+}
+
 bool Inferrer::reportMissingConversion(syntax::Expr const& expr, TermId expected, TermId actual)
 {
     auto const* const alias =
@@ -64,7 +81,7 @@ bool Inferrer::reportMissingConversion(syntax::Expr const& expr, TermId expected
     auto write = TermWriter { _unifier };
     _errors.report(valueOf(expr).range,
                    std::format("expected {}, got {}", write(expected), write(actual)),
-                   std::format("convert it with '{}'", alias->name.name));
+                   std::format("convert it with '{}'", toString(alias->name)));
     return true;
 }
 
