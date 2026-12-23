@@ -127,9 +127,10 @@ class Engine
     /// leaves nothing open and nothing defined: what it has opened is closed, its new variables are unset,
     /// and none of its definitions counts. Variables that it has changed or removed stay so.
     /// @param tree The tree, of kind session.
-    /// @param modules The modules it needs. Those that ran to their end before are not run again. A directory
-    ///                config gets the variables back that they had set and that are missing now, also if
-    ///                they are not given here.
+    /// @param modules The modules it needs. Those that ran to their end before are not run again. But if
+    /// leaving
+    ///                a config has unset variables that they had set, those are set again, also if the
+    ///                modules are not given here.
     /// @param layer What its resources and variables belong to.
     /// @return How it ended; if a module did not run to its end, how that ended.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,

@@ -112,7 +112,8 @@ Three things keep values from piling up:
 - `Session::release()` clears values that the front end says nothing can use any more, such as an `x` that a later `x`
   hides. Functions count as users, and so do lambdas, `lazy` and `seq` in other values, and the functions given to
   the shell: to complete arguments, or as one of its properties. A released value that is read all the same fails a check.
-- Constant strings and bigints that a command has evaluated stay, since functions may need them again.
+- Constant strings and bigints that a command has evaluated stay, since functions may need them again. So to release
+  the `x` of `let x = "text"` frees nothing.
 
 Resources of a `let use` that outlive their command are never released, only closed.
 

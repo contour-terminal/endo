@@ -574,4 +574,34 @@ TEST_CASE("Engine.newer_variables_than_those_of_modules")
     (callDirect (builtin "env") 2 @1:1-1:9 (typeArgs) (string "HOST" 1 @1:1-1:9))))))");
     CHECK(enter("Db", { &db, 1 }, Config) == "completed 0 ");
     CHECK(prompt.around.output.take() == "Some \"here\"\nconfig\n");
+
+    // What the user has unset stays so, when the config is left and entered again.
+    REQUIRE(variables.unset("HOST"));
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(enter("Common", {}, Config) == "completed 0 ");
+    CHECK_FALSE(variables.get("HOST"));
+}
+
+TEST_CASE("Engine.variables_of_modules_for_a_typed_line")
+{
+    auto prompt = Prompt {};
+    auto& variables = prompt.around.system.variables;
+    auto lines = 0;
+    auto const enter = [&](std::span<Tree const> modules, Layer layer) {
+        return prompt.run(sessionTree({ .name = std::format("line-{}", ++lines),
+                                        .modules = R"((module "Common"))",
+                                        .statements = printText("line") }),
+                          modules,
+                          layer);
+    };
+    auto const common = moduleTree("Common", setVariable("HOST", "here"));
+    CHECK(enter({ &common, 1 }, Config) == "completed 0 ");
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(enter({}, Layer::Prompt) == "completed 0 ");
+    CHECK(variables.get("HOST") == "here");
+
+    // Once only: it is the user's now.
+    REQUIRE(variables.unset("HOST"));
+    CHECK(enter({}, Layer::Prompt) == "completed 0 ");
+    CHECK_FALSE(variables.get("HOST"));
 }
