@@ -39,6 +39,9 @@ namespace
     /// terminal first.
     constexpr auto StopPatience = std::chrono::milliseconds { 500 };
 
+    /// How often to look whether somebody else lets a stopped process go on.
+    constexpr auto ContinueInterval = std::chrono::milliseconds { 200 };
+
     /// The process of a stage.
     struct StageProcess
     {
@@ -91,8 +94,10 @@ namespace
             return true;
         }
 
-        /// Sends a signal to the whole job. While one of its processes has not been waited for, its group
-        /// cannot belong to anybody else.
+        /// Sends a signal to the whole job, unless all of its processes are known to have ended.
+        ///
+        /// The last one can have ended an instant ago, between wait() and the note about it in follow(). The
+        /// signal then reaches nobody: the system does not give the number of the group to others so soon.
         void send(int signal) const
         {
             if (group == core::platform::InvalidProcessId || living().empty())
@@ -111,7 +116,33 @@ namespace
             for (auto& process: processes)
                 process.stopSignal = 0;
             send(SIGCONT);
+            hasChanged.notify_all();
         }
+    };
+
+    /// Lets the threads of a job begin once this is gone, whether its processes have started or an exception
+    /// came in between. They would wait for ever otherwise.
+    class StartNotice
+    {
+      public:
+        explicit StartNotice(JobProgress& progress) noexcept: _progress { &progress } {}
+
+        ~StartNotice()
+        {
+            {
+                auto const lock = std::scoped_lock { _progress->mutex };
+                _progress->isStarted = true;
+            }
+            _progress->hasChanged.notify_all();
+        }
+
+        StartNotice(StartNotice const&) = delete;
+        StartNotice(StartNotice&&) = delete;
+        StartNotice& operator=(StartNotice const&) = delete;
+        StartNotice& operator=(StartNotice&&) = delete;
+
+      private:
+        JobProgress* _progress;
     };
 
     /// Waits for the process of a stage until it has ended, and notes what becomes of it.
@@ -123,12 +154,27 @@ namespace
         auto const process = job.processes[index].id;
         while (process != core::platform::InvalidProcessId && !job.endings[index])
         {
+            auto const isRunning = [&] {
+                return job.processes[index].stopSignal == 0;
+            };
+            // Somebody else can let a stopped process go on, which only a repeated look tells everywhere.
+            auto const flags = job.hasChanged.wait_for(lock, ContinueInterval, isRunning)
+                                   ? platform::WaitFlags { platform::WaitFlag::Untraced }
+                                   : platform::WaitFlags { platform::WaitFlag::Untraced }
+                                         | platform::WaitFlag::Continued | platform::WaitFlag::NoHang;
             lock.unlock();
-            auto const result = job.manager->wait(process, platform::WaitFlag::Untraced);
+            auto const result = job.manager->wait(process, flags);
             lock.lock();
+            if (result && result->running)
+                continue;
             if (result && result->stopped)
             {
                 job.processes[index].stopSignal = result->signal;
+            }
+            else if (result && result->continued)
+            {
+                // Not only `fg` and `bg` do that, but everybody who sends the signal.
+                job.processes[index].stopSignal = 0;
             }
             else
             {
@@ -139,6 +185,7 @@ namespace
                     // Endo cannot know whether the key was pressed, so only the signal itself counts.
                     ending.wasInterrupted = result->signaled ? result->signal == InterruptSignal
                                                              : result->exitCode == WindowsInterrupted;
+                    ending.wasSignaled = result->signaled;
                     ending.exitTime = result->exitTime;
                 }
                 noteEnding(job.endings, index, std::move(ending));
@@ -184,6 +231,46 @@ struct Jobs::Job
     std::optional<JobState> told;       ///< What the user knows of it.
 };
 
+/// The time in which a job owns the terminal. Endo has it again in the end, also after an exception.
+class Jobs::TerminalTurn
+{
+  public:
+    /// What becomes of the settings that the job has made.
+    enum class Settings : std::uint8_t
+    {
+        Undo,
+        Keep,
+    };
+
+    /// @param terminal The terminal, which endo still owns; null if the job does not get it.
+    explicit TerminalTurn(JobTerminal* terminal):
+        _terminal { terminal }, _shellMode { terminal != nullptr ? terminal->mode() : nullptr }
+    {
+    }
+
+    ~TerminalTurn() { end(Settings::Undo); }
+
+    TerminalTurn(TerminalTurn const&) = delete;
+    TerminalTurn(TerminalTurn&&) = delete;
+    TerminalTurn& operator=(TerminalTurn const&) = delete;
+    TerminalTurn& operator=(TerminalTurn&&) = delete;
+
+    /// Takes the terminal back. Does nothing the second time.
+    void end(Settings settings)
+    {
+        auto* const terminal = std::exchange(_terminal, nullptr);
+        if (terminal == nullptr)
+            return;
+        terminal->takeBack();
+        if (_shellMode && settings == Settings::Undo)
+            terminal->setMode(*_shellMode);
+    }
+
+  private:
+    JobTerminal* _terminal; ///< Null once the turn is over.
+    std::unique_ptr<TerminalMode> _shellMode;
+};
+
 /// Why waiting for a job is over.
 enum class Jobs::Outcome : std::uint8_t
 {
@@ -214,8 +301,10 @@ PipelineResult Jobs::start(JobPlan plan, InterruptSource const& interrupts)
     progress.closedPipeRule = plan.closedPipeRule;
     progress.manager = _processes;
 
-    // First, since a process that nobody waits for would never be known to have ended.
+    auto turn = TerminalTurn { plan.placement == Placement::Foreground ? _terminal : nullptr };
     auto failure = std::optional<CommandError> {};
+    auto notice = std::optional<StartNotice> { std::in_place, progress };
+    // First, since a process that nobody waits for would never be known to have ended.
     try
     {
         for (auto const index: std::views::iota(std::size_t { 0 }, plan.stages.size()))
@@ -228,20 +317,15 @@ PipelineResult Jobs::start(JobPlan plan, InterruptSource const& interrupts)
                                      std::format("cannot start the commands: {}", error.code().message())) };
     }
 
-    auto shellMode = _terminal != nullptr ? _terminal->mode() : nullptr;
     if (!failure)
         startStages(*job, plan);
-    {
-        auto const lock = std::scoped_lock { progress.mutex };
-        progress.isStarted = true;
-    }
-    progress.hasChanged.notify_all();
+    notice.reset();
     if (failure)
         return *failure;
 
     job->input.remove();
     if (plan.placement == Placement::Foreground)
-        return finishInForeground(std::move(job), std::move(shellMode), interrupts);
+        return finishInForeground(std::move(job), turn, interrupts);
     insert(std::move(job));
     return std::string {};
 }
@@ -294,45 +378,48 @@ void Jobs::startStages(Job& job, JobPlan& plan)
 }
 
 PipelineResult Jobs::finishInForeground(std::unique_ptr<Job> job,
-                                        std::unique_ptr<TerminalMode> shellMode,
+                                        TerminalTurn& turn,
                                         InterruptSource const& interrupts)
 {
     auto const outcome = watch(*job, interrupts);
     auto result = PipelineResult {};
     auto wasInterrupted = false;
+    auto settings = TerminalTurn::Settings::Undo;
     if (outcome == Outcome::Ended)
     {
         auto const lock = std::scoped_lock { job->progress->mutex };
         result = resultOf(job->progress->endings);
         wasInterrupted = std::ranges::any_of(job->progress->endings,
                                              [](auto const& ending) { return ending->wasInterrupted; });
+        // Only programs that end well may change the settings for good, as `stty` does. In front of `| head`,
+        // one can be ended by a signal although the pipeline has not failed.
+        auto const wasSignaled = std::ranges::any_of(job->progress->endings,
+                                                     [](auto const& ending) { return ending->wasSignaled; });
+        if (std::holds_alternative<std::string>(result) && !wasSignaled)
+            settings = TerminalTurn::Settings::Keep;
     }
-
-    if (_terminal != nullptr)
+    else if (_terminal != nullptr)
     {
-        auto jobMode = _terminal->mode();
-        _terminal->takeBack();
-        // Only a program that ends well may change the settings for good, as `stty` does.
-        auto const hasEndedWell = outcome == Outcome::Ended && std::holds_alternative<std::string>(result);
-        if (shellMode && !hasEndedWell)
-            _terminal->setMode(*shellMode);
-        if (outcome != Outcome::Ended)
-            job->mode = std::move(jobMode);
+        job->mode = _terminal->mode();
     }
+    turn.end(settings);
 
     if (outcome == Outcome::Ended)
     {
         auto press = Interrupt::Noted;
         if (wasInterrupted && interrupts.note)
             interrupts.note();
-        // This also forgets a press that the programs have dealt with.
+        // One that no program has seen is still there: it came right before or after the job had the
+        // terminal.
         if (!wasInterrupted || interrupts.note)
             press = interrupts.take();
-        if (press == Interrupt::Abandon)
-            return Abandoned {};
-        if (wasInterrupted && press == Interrupt::Noted)
-            return Stopped {};
-        return result;
+        switch (press)
+        {
+            case Interrupt::Abandon: return Abandoned {};
+            case Interrupt::Noted:
+            case Interrupt::End: return Stopped {};
+            case Interrupt::None: return result;
+        }
     }
     auto const& kept = insert(std::move(job));
     return outcome == Outcome::Stopped ? PipelineResult { stoppedError(kept.text) } : Abandoned {};
@@ -416,9 +503,13 @@ PipelineResult Jobs::continueInForeground(std::optional<int> number, InterruptSo
     if (!selected)
         return selected.error();
     auto job = extract(**selected);
-    auto shellMode = _terminal != nullptr ? _terminal->mode() : nullptr;
+    auto turn = TerminalTurn { _terminal };
     {
         auto const lock = std::scoped_lock { job->progress->mutex };
+        // A Ctrl-C from before was not meant for this command.
+        for (auto& ending: job->progress->endings)
+            if (ending)
+                ending->wasInterrupted = false;
         auto const hasEnded = job->progress->state() == JobState::Ended;
         if (!hasEnded && _terminal != nullptr)
         {
@@ -432,7 +523,7 @@ PipelineResult Jobs::continueInForeground(std::optional<int> number, InterruptSo
     }
     job->mode.reset();
     job->told.reset();
-    return finishInForeground(std::move(job), std::move(shellMode), interrupts);
+    return finishInForeground(std::move(job), turn, interrupts);
 }
 
 std::expected<JobInfo, CommandError> Jobs::continueInBackground(std::optional<int> number)

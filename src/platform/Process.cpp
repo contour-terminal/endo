@@ -31,6 +31,11 @@
     #if defined(__linux__)
         #include <linux/close_range.h>
     #endif
+    #if defined(__APPLE__)
+        #include <sys/proc.h>
+
+        #include <libproc.h>
+    #endif
 #endif
 
 namespace endo::platform
@@ -71,6 +76,25 @@ namespace
         auto info = siginfo_t {};
         return waitid(P_PID, static_cast<id_t>(pid), &info, WSTOPPED | WNOHANG | WNOWAIT) == 0
                && info.si_pid == pid;
+    }
+
+    // On a busy computer, macOS often loses what WCONTINUED should report, so its process list is asked.
+    #if defined(__APPLE__)
+    constexpr auto ReportContinued = 0;
+    #else
+    constexpr auto ReportContinued = WCONTINUED;
+    #endif
+
+    /// Whether a child whose stop was reported goes on, where `waitpid` cannot be relied on to say so.
+    [[nodiscard]] bool hasSilentlyContinued([[maybe_unused]] core::platform::ProcessId pid)
+    {
+    #if defined(__APPLE__)
+        auto info = proc_bsdinfo {};
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)
+               && info.pbi_status != SSTOP;
+    #else
+        return false;
+    #endif
     }
 
     /// Waits until the program of a child has started.
@@ -279,6 +303,8 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
         waitFlags |= WNOHANG;
     if (flags.test(WaitFlag::Untraced))
         waitFlags |= WUNTRACED;
+    if (flags.test(WaitFlag::Continued))
+        waitFlags |= ReportContinued;
 
     int wstatus = 0;
     auto waitResult = waitpid(pid, &wstatus, waitFlags);
@@ -291,6 +317,8 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
 
     if (waitResult == 0 && flags.test(WaitFlag::NoHang))
     {
+        if (flags.test(WaitFlag::Continued) && hasSilentlyContinued(pid))
+            return WaitResult { .continued = true };
         // No state change yet (WNOHANG case)
         return WaitResult { .running = true };
     }
@@ -310,6 +338,10 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
     {
         result.stopped = true;
         result.signal = WSTOPSIG(wstatus);
+    }
+    else if (WIFCONTINUED(wstatus))
+    {
+        result.continued = true;
     }
     return result;
 }

@@ -7,6 +7,7 @@
 /// A line is one of:
 ///
 /// - `jobs`, `news`, `fg [N]`, `bg [N]`, `wait [N]`: see Jobs.
+/// - `continue N`: sends SIGCONT to the job as another program would, and waits until endo has noticed.
 /// - `echo?`: whether the terminal echoes keys.
 /// - A pipeline of built-in commands and `P`, the program of the tests (also as an argument), with ` | `
 /// between them and ` &` at the
@@ -22,6 +23,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <expected>
@@ -34,6 +36,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -45,6 +48,7 @@
 #include <commands/PipeSupport.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/Table.hpp>
+#include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
 #include <platform/SystemInformation.hpp>
@@ -171,6 +175,15 @@ class Shell
         {
             auto const job = _jobs.continueInBackground(number);
             return job ? describe(std::vector { *job }) : describe(PipelineResult { job.error() });
+        }
+        if (action == "continue")
+        {
+            auto const group = _jobs.groupOf(number.value_or(1));
+            if (!group || !nativeProcesses().sendSignal(-*group, SIGCONT))
+                return "not sent";
+            while (_jobs.list().front().state == JobState::Stopped)
+                std::this_thread::sleep_for(std::chrono::milliseconds { 10 });
+            return describe(_jobs.list());
         }
         return runPipeline(line, words);
     }

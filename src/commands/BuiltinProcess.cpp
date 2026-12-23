@@ -7,9 +7,12 @@
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 #include <core/tui/TerminalChannel.hpp>
 
+#include <atomic>
+#include <csignal>
 #include <exception>
 #include <format>
 #include <functional>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -47,6 +50,9 @@ namespace
             core::platform::standardError(), std::format("endo: {}\n", message), [] { return false; });
     }
 
+    /// How often Ctrl-C was pressed, for a command that goes on nevertheless.
+    std::atomic<int> interrupts = 0;
+
     /// Runs a command with everything the system has.
     int runNatively(CommandDescription const& command, std::span<std::string const> arguments)
     {
@@ -56,7 +62,17 @@ namespace
         auto const highlighters = core::tui::SyntaxHighlighterRegistry {};
         auto clipboard = core::tui::ClipboardWriter { &core::tui::openControllingTerminal,
                                                       core::platform::defaultSteadyClock() };
-        // Ctrl-C ends the whole process.
+        // Ctrl-C ends the process. Only `timeout` has to go on: its program gets the key as well and may
+        // handle it, and would then run without a limit and in no job.
+        if (command.spawnsChild)
+            std::signal(InterruptSignal, [](int) { ++interrupts; });
+        auto hasProgramBeenInterrupted = false;
+        auto const hooks = ShellHooks { .jobGroup = [](int) { return std::nullopt; },
+                                        .childEnded =
+                                            [&](platform::WaitResult const& result, int) {
+                                                hasProgramBeenInterrupted =
+                                                    result.signaled && result.signal == InterruptSignal;
+                                            } };
         auto const stop = std::function<bool()> { [] { return false; } };
         // It has inherited the variables of `& { A = "1" }` already.
         auto const variables = platform::EnvironmentOverlay {};
@@ -75,8 +91,15 @@ namespace
                                  .terminal = nativeTerminalProperties(core::platform::standardInput(),
                                                                       core::platform::standardOutput()),
                                  .stop = stop,
+                                 .shell = &hooks,
                                  .childGroup = ChildGroup::Shared };
         auto const exitCode = runCommand(command, context, arguments);
+        if (hasProgramBeenInterrupted && interrupts != 0)
+        {
+            // Ends the same way, since that is how endo learns of the key.
+            std::signal(InterruptSignal, SIG_DFL);
+            std::raise(InterruptSignal);
+        }
         if (context.written != platform::WriteResult::Failed)
             return exitCode;
         complain(std::format("'{}' could not write its output", command.name));

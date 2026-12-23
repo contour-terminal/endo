@@ -104,6 +104,9 @@ enum class WaitFlag // NOLINT(performance-enum-size)
     None = 0,
     NoHang = 1 << 0,   ///< Return immediately if no state change (WNOHANG)
     Untraced = 1 << 1, ///< Also report stopped processes (WUNTRACED)
+    /// Also report that a process goes on whose stop was reported (WCONTINUED). Only for wait(), and only
+    /// together with NoHang: on macOS, a wait that has begun does not learn of it.
+    Continued = 1 << 2,
 };
 
 /// Type-safe flags for wait operations.

@@ -284,6 +284,9 @@ namespace
             context.error(std::format("kill: {}: {}", target, toString(sent.error())));
             return false;
         }
+        // A stopped job would get these only once it goes on. One that runs does not mind.
+        if (signal == SIGTERM || signal == SIGHUP)
+            std::ignore = context.processes.sendSignal(groupOf(*group), SIGCONT);
         return true;
     }
 } // namespace
