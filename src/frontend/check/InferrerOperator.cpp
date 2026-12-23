@@ -100,6 +100,15 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Unary const& node, TermId
     }
 }
 
+void Inferrer::giveUpOperand(syntax::Expr const& operand, TermId type)
+{
+    // In its own group, a recursive function has the type of its definition, which can have a mistake too.
+    auto const* const target = targetOf(valueOf(operand).id);
+    auto const* const definition = target == nullptr ? nullptr : definitionOf(*target);
+    if (definition == nullptr || !definition->open)
+        _unifier.giveUp(type);
+}
+
 bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign)
 {
     auto const number = freshNumber(AllNumbers);
@@ -115,7 +124,7 @@ bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::stri
         auto write = TermWriter { _unifier };
         _errors.report(valueOf(operand).range, std::format("'{}' needs numbers, got {}", sign, write(type)));
     }
-    _unifier.giveUp(type);
+    giveUpOperand(operand, type);
     return false;
 }
 
@@ -156,8 +165,8 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         if (node.op != syntax::BinaryOp::Add)
         {
             wrongTextOperator(expr, node, info->sign);
-            _unifier.giveUp(left);
-            _unifier.giveUp(right);
+            giveUpOperand(*node.left, left);
+            giveUpOperand(*node.right, right);
             giveUp(expr, expected);
             return;
         }
@@ -211,8 +220,8 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
             _errors.differentSides(expr, left, right);
         else
             _errors.mismatch(*node.right, left, right, isSame.error());
-        _unifier.giveUp(left);
-        _unifier.giveUp(right);
+        giveUpOperand(*node.left, left);
+        giveUpOperand(*node.right, right);
     }
     // Behind a mistake, it may not be meant as a comparison: `n requires n > 0` is a clause.
     if (_unifier.kind(_aliases.plain(left)) == TermKind::Any)

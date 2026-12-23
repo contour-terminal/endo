@@ -24,7 +24,7 @@ them. Everything else becomes nodes that exist already, or calls of built-ins.
 | `args` | the built-in value `args`, as in version 1 |
 | `let export X = e` | a binding and a call of `Env.set`, as in version 1 |
 | `&&`, `\|\|`, `cmd &`, `$?` | not in files |
-| `// note` on the line of a command | a comment, which needs a space behind `//`; `//x`, `//*` and `//` alone are errors, since they could be meant as arguments |
+| `// note` on the line of a command, or on a line of its own further right than the command | a comment, which needs a space behind `//`; `//x`, `//*` and `//` alone are errors, since they could be meant as arguments |
 
 **No generated code runs while a `command` runs.** All operands are evaluated before it, and functions are called after
 it. So a port can implement it as one call into its host. **(call: function stages are not nodes, for this reason)**

@@ -623,6 +623,8 @@ class Inferrer
     void checkRest(syntax::Expr const& expr, syntax::Binary const& node, TermId list, TermId expected);
     /// @return Whether two types are different integer types in a condition, which can mix them.
     [[nodiscard]] bool areMixedIntegers(TermId left, TermId right) const;
+    /// Lets the type of a wrong operand cause no further errors.
+    void giveUpOperand(syntax::Expr const& operand, TermId type);
     /// @return Whether an operand is a number; otherwise it has been reported.
     [[nodiscard]] bool requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign);
     /// Checks an operator if one of its operands is a size or a time.

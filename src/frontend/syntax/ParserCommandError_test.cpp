@@ -339,6 +339,45 @@ TEST_CASE("A path behind a redirect is no comment", "[frontend][parser][command]
                    .message = "put a path that starts with it in quotes" });
 }
 
+TEST_CASE("A comment on a line of its own in a command needs a space", "[frontend][parser][command]")
+{
+    constexpr auto Path = std::string_view { "'//' starts a comment" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "& cp a\n    //srv/x\n    b", 2, 5, Path },
+        { "& cp a\n    //srv/x", 2, 5, Path },
+        { "& cp a\n    //srv/x\nlet y = 1", 2, 5, Path },
+        { "& cp a\n    // c\n    //*\n    b", 3, 5, Path },
+        { "& cp a\n//b\n    //c\n    d", 3, 5, Path },
+        { "& a |\n    //x\n    b", 2, 5, Path },
+        { "& a >\n    //x\n    b", 2, 5, Path },
+        { "let f () =\n    & a\n        //x\n    2", 3, 9, Path },
+        { "& { A = \"b\"\n    //x\n    B = \"c\" } d", 2, 5, Path },
+        { "(& a\n//x\n)", 2, 1, Path },
+    })));
+    auto const* const source = GENERATE("& a\n//x\n& b",
+                                        "& a\n    // x\n    b",
+                                        "& a\n    #x\n    b",
+                                        "let f () =\n    & a\n    //x\n    & b",
+                                        "let f () =\n    & a\n//x\nlet g = 1",
+                                        "match x with\n| A -> & a\n//x\n| B -> & b",
+                                        "match x with\n| A ->\n    & a\n    //x\n| B -> & b",
+                                        "if a then\n    & b\n//x\nelse\n    & c",
+                                        "& a (f\n    //x\n    1)");
+    CAPTURE(source);
+    CHECK(parsed(source).diagnostics.empty());
+}
+
+TEST_CASE("A set at the end of a command takes the bracket of the list", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "[& a x[]]", 1, 10, "the end of 'x[]]' was read as a set" },
+        { "[& a x[!]]\nlet y = 1", 1, 11, "write a space in front of the last ']'" },
+        { "[& a x[a]", 1, 10, "the elements of a list are separated by ';'" },
+    })));
+    CHECK(parsed("[& a x[] ]").diagnostics.empty());
+    CHECK(parsed("[& a \"x[]\"]").diagnostics.empty());
+}
+
 TEST_CASE("The hint for a word in front of a backslash at the end of a line", "[frontend][parser][command]")
 {
     checkMistake(GENERATE(values<Mistake>({
