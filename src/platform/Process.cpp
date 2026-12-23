@@ -281,7 +281,10 @@ std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wa
         waitFlags |= WUNTRACED;
 
     int wstatus = 0;
-    pid_t const waitResult = waitpid(pid, &wstatus, waitFlags);
+    auto waitResult = waitpid(pid, &wstatus, waitFlags);
+    // A signal such as Ctrl-C can interrupt it, which says nothing about the child.
+    while (waitResult == -1 && errno == EINTR)
+        waitResult = waitpid(pid, &wstatus, waitFlags);
 
     if (waitResult == -1)
         return std::unexpected(core::platform::PlatformError::WaitFailed);
@@ -441,7 +444,7 @@ void PosixProcessManager::closeExtraHandlesExcept(
     {
         auto kept = Last;
         for (auto const fd: keepOpen)
-            if (fd >= 0 && static_cast<unsigned>(fd) >= first)
+            if (std::cmp_greater_equal(fd, first))
                 kept = std::min(kept, static_cast<unsigned>(fd));
         if (kept > first)
             close_range(first, kept == Last ? Last : kept - 1, 0);

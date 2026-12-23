@@ -126,9 +126,7 @@ auto captureOutput(std::string_view program,
     if (!executable)
         return std::unexpected(PlatformError::ProgramNotFound);
 
-    // cmd.exe looks for a bare name in the working directory first, so it gets the path of a batch file.
-    auto const commandLine = buildCommandLine(
-        isBatchFile(program) ? core::toUtf8(*executable) : std::string { program }, arguments);
+    auto const commandLine = buildCommandLine(commandLineName(*executable, program), arguments);
     if (!commandLine)
         return std::unexpected(commandLine.error());
     auto const isBatch = commandLine->reader == CommandLineReader::CommandProcessor;
