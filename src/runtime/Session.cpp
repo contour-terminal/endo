@@ -247,7 +247,7 @@ struct Session::State
 {
     EngineKind kind;
     /// Why the session interprets although no engine was asked for; empty if it does not.
-    std::string interpretedBecause {};
+    std::string interpretedBecause;
     api::Engine engine;
     api::ThreadPreparation thread; ///< Holds for the thread that created the session.
     std::unique_ptr<api::HeapMemoryAllocator> allocator;
@@ -340,6 +340,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
 
     auto state = std::make_unique<State>(State {
         .kind = kind,
+        .interpretedBecause = {},
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
