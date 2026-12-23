@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An operator with an i64 and an f64
+# expect-error: convert one side
+# mode: check
+
+uses console
+
+let count = 3
+let price = 2.5
+
+println (count * price)

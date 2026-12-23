@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Named fields parse correctly and match still works
+# expect: 42
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of radius: i64
+    | Point
+
+let s = Circle 42
+
+let r =
+    match s with
+    | Circle r -> r
+    | Point -> 0
+
+print r

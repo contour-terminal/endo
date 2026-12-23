@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Sum in parentheses
+# expect: 5
+# expect:
+# mode: check
+
+uses console
+
+println (2 + 3)

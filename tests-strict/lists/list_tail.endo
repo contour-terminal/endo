@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: tail of an empty list is empty
+# expect: [2; 3]
+# expect: []
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println (tail [1; 2; 3])
+println (tail [1])
+println (tail empty)

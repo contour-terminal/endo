@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A literal that is too large for its type
+# expect-error: 300 does not fit in u8
+# mode: check
+
+uses console
+
+let level: u8 = 300
+
+println level

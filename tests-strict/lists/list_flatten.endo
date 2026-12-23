@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: flatten joins the lists of a list, some of them empty
+# expect: [1; 2; 3]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<list<i64>> = []
+
+println (flatten [[1; 2]; []; [3]])
+println (flatten empty)

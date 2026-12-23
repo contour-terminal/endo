@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A misspelt name
+# expect-error: unknown name 'totl'
+# mode: check
+
+uses console
+
+let total = 3
+
+println totl

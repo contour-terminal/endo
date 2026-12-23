@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Nested non-recursive function
+# expect: 11
+# mode: check
+
+uses console
+
+let f (x: i64)
+    requires x < 1000
+  =
+    let g (y: i64)
+        requires y < 1000
+      = y + 1
+    print (g x)
+
+f 10

@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Build lazy sequences with seq { yield …; yield! … }
+# expect: First 3 numbers:
+# expect: 1
+# expect: 2
+# expect: 3
+# expect: All numbers:
+# expect: 1
+# expect: 2
+# expect: 3
+# expect: 4
+# expect: 5
+# expect: 6
+# expect: 7
+# expect: 8
+# expect: Doubled and taken:
+# expect: 2
+# expect: 4
+# expect: 6
+# expect:
+# mode: check
+
+uses console, diverge
+
+# A sequence may be endless, so running one counts as code that may not finish.
+
+# --- Basic sequence ---
+let numbers: seq<bigint> = seq {
+    yield 1
+    yield 2
+    yield 3
+    yield 4
+    yield 5
+}
+
+println "First 3 numbers:"
+numbers |> Seq.take 3 |> Seq.toList |> each println
+
+# --- Infinite-style sequence with yield! ---
+# Build a longer sequence by splicing
+let more = seq {
+    yield 6
+    yield 7
+    yield 8
+}
+
+let all = seq {
+    yield 1
+    yield 2
+    yield 3
+    yield 4
+    yield 5
+    yield! more
+}
+
+println "All numbers:"
+all |> Seq.toList |> each println
+
+# --- Pipeline operations on sequences ---
+println "Doubled and taken:"
+numbers |> Seq.take 3 |> Seq.toList |> map (_ * 2) |> each println

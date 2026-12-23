@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String field via let destructuring
+# expect: Bob
+# mode: check
+
+uses console
+
+type Person = { name: str; age: i64 }
+
+let p = { name = "Bob"; age = 25 }
+
+let { name; age } = p
+
+print name

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Properties of a list
+# expect: 3
+# expect: Some 30
+# expect: [20; 30]
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+let xs = [10; 20; 30]
+
+println xs.length
+println xs.last
+println xs.tail
+println xs.isEmpty

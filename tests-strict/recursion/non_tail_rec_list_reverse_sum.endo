@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Sum of a list that adds the last element first
+# expect: Some 15
+# mode: check
+
+uses console
+
+let rec rsum (xs: list<i64>): option<i64> =
+    match xs with
+    | [] -> Some 0
+    | h :: t -> checkedAdd (rsum t)? h
+
+print (rsum [1; 2; 3; 4; 5])

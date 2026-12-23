@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: forall is true for an empty list
+# expect: true
+# expect: false
+# expect: true
+# expect:
+# mode: check
+
+uses console
+
+let numbers = [1; 2; 3]
+let empty: list<i64> = []
+
+println (forall (_ > 0) numbers)
+println (forall (_ > 2) numbers)
+println (forall (_ > 0) empty)

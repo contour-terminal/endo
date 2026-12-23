@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A lambda that uses a let mut of the function around it
+# expect-error: use a 'ref'
+# mode: check
+
+uses console
+
+let scaled (xs: list<f64>) =
+    let mut factor = 2.0
+    factor <- factor + 1.0
+    map (fun x -> x * factor) xs
+
+println (scaled [1.0; 2.0])

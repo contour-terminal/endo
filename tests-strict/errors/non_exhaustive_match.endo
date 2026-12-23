@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A match on an option without an arm for None
+# expect-error: missing: None
+# mode: check
+
+uses console
+
+let describe (age: option<i64>) =
+    match age with
+    | Some years -> $"{years} years"
+
+println (describe (Some 30))

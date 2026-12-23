@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Named product types with field access, update, and pattern matching
+# expect: alice.name = Alice
+# expect: alice.age = 30
+# expect: bob.name = Bob
+# expect: age sum = 55
+# expect: older_alice.age = 31
+# expect: alice.age still = 30
+# expect: bob next birthday age = 26
+# expect: Hello, Alice!
+# expect: Hello, Bob!
+# expect: alice is adult: true
+# expect: get_name alice = Alice
+# expect: Alice is experienced
+# expect: Bob is young
+# expect: destructured name = Alice
+# expect: destructured age = 30
+# expect: alice age via pipeline = 30
+# expect: alice = { name = "Alice"; age = 30 }
+# expect: bob = { name = "Bob"; age = 25 }
+# expect:
+# mode: check
+
+uses console
+
+// Define a record type
+type Person = { name: str; age: i64 }
+
+// Create record values
+let alice = { name = "Alice"; age = 30 }
+
+let bob = { name = "Bob"; age = 25 }
+
+// Field access
+print "alice.name = "
+println alice.name
+print "alice.age = "
+println alice.age
+print "bob.name = "
+println bob.name
+
+// Field access in expressions
+print "age sum = "
+println (alice.age + bob.age)
+
+// Record update (creates a new record, original unchanged)
+let older_alice = { alice with age = 31 }
+
+print "older_alice.age = "
+println older_alice.age
+print "alice.age still = "
+println alice.age
+
+// Update with expression
+let next_birthday = { bob with age = bob.age + 1 }
+
+print "bob next birthday age = "
+println next_birthday.age
+
+// Records passed to functions
+let greet (p: Person) = $"Hello, {p.name}!"
+
+println (greet alice)
+println (greet bob)
+
+// p must be a Person: no other visible record has a field age
+let is_adult p = p.age >= 18
+
+print "alice is adult: "
+println (is_adult alice)
+
+// Record pattern matching
+let get_name (p: Person) =
+    match p with
+    | { name; age } -> name
+
+print "get_name alice = "
+println (get_name alice)
+
+// Pattern matching with guards
+let describe (p: Person) =
+    match p with
+    | { name; age } when age >= 30 -> $"{name} is experienced"
+    | { name; age } -> $"{name} is young"
+
+println (describe alice)
+println (describe bob)
+
+// Record destructuring in let bindings
+let { name; age } = alice
+
+print "destructured name = "
+println name
+print "destructured age = "
+println age
+
+// Records in pipelines
+let get_age p = p.age
+
+print "alice age via pipeline = "
+println (alice |> get_age)
+
+// Print whole records
+print "alice = "
+println alice
+print "bob = "
+println bob

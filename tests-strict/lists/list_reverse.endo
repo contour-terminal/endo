@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: reverse of a list and of an empty list
+# expect: [3; 2; 1]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println (reverse [1; 2; 3])
+println (reverse empty)

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: As pattern: bind the entire value while also matching
+# expect: 42
+# mode: check
+
+uses console
+
+let x = 42
+
+let r =
+    match x with
+    | n as val -> val
+
+print r

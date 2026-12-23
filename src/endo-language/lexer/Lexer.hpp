@@ -315,14 +315,52 @@ class StringSource final: public Source
     size_t _offset = 0;
 };
 
+/// The mode in which a lexer reads its first token.
+enum class LexerStart : uint8_t
+{
+    Shell,  ///< Words, as at the shell prompt.
+    FSharp, ///< Operators are tokens of their own, as after enterFSharpExpr().
+};
+
+/// What a ' starts in F# mode. In shell mode it always starts a string.
+enum class TickMeaning : uint8_t
+{
+    Guess,    ///< A type name such as 'a, unless a closing quote follows the name.
+    String,   ///< A single quoted string.
+    TypeName, ///< A type name, if a lower case letter follows; otherwise a string.
+};
+
+/// How a lexer is set up. It reads the first token while it is constructed, so what the first token
+/// depends on has to be known by then.
+struct LexerOptions
+{
+    bool collectComments = false;                 ///< Whether comments are kept, see Lexer::comments().
+    LexerStart start = LexerStart::Shell;         ///< The mode in which the first token is read.
+    TickMeaning tickMeaning = TickMeaning::Guess; ///< What a ' starts in F# mode, from the first token on.
+};
+
 class Lexer
 {
   public:
     /// Constructs a lexer and produces the first token.
     /// @param source The source to lex.
     /// @param collectComments When true, enables comment trivia collection from the start.
-    explicit Lexer(std::unique_ptr<Source> source, bool collectComments = false):
-        _source { std::move(source) }, _collectComments { collectComments }
+    /// @param start The mode in which the first token is read.
+    explicit Lexer(std::unique_ptr<Source> source,
+                   bool collectComments = false,
+                   LexerStart start = LexerStart::Shell):
+        Lexer { std::move(source), LexerOptions { .collectComments = collectComments, .start = start } }
+    {
+    }
+
+    /// Constructs a lexer and produces the first token.
+    /// @param source The source to lex.
+    /// @param options How the lexer is set up.
+    Lexer(std::unique_ptr<Source> source, LexerOptions options):
+        _source { std::move(source) },
+        _fsharpDepth { options.start == LexerStart::FSharp ? 1 : 0 },
+        _tickMeaning { options.tickMeaning },
+        _collectComments { options.collectComments }
     {
         nextChar();
         nextToken();
@@ -366,6 +404,15 @@ class Lexer
 
     /// Sets the F# nesting depth directly (for save/restore around shell contexts)
     void setFSharpDepth(int depth) noexcept { _fsharpDepth = depth; }
+
+    /// Sets what a ' starts in F# mode.
+    ///
+    /// The setting applies to the tokens that are read from the source after this call. The current
+    /// token has been read already, and so have pushed back tokens: they stay as they are. To have the
+    /// token after the current one read differently, call this before nextToken(). The first token is
+    /// read by the constructor: what holds for it is LexerOptions::tickMeaning.
+    /// @param meaning The meaning from now on.
+    void setTickMeaning(TickMeaning meaning) noexcept { _tickMeaning = meaning; }
 
     /// Returns true if there was whitespace (space, tab, or comment) before the current token.
     [[nodiscard]] bool hasPrecedingSpace() const noexcept { return _precedingSpace; }
@@ -430,7 +477,8 @@ class Lexer
     int _dquoteSubstDepth = 0;   // Nesting depth for $() and backticks inside double quotes
     int _arithDepth = 0;         // Nesting depth for $(()), operators are reserved when > 0
     int _fsharpDepth = 0;        // Nesting depth for F# expressions, operators are tokens when > 0
-    bool _inFString = false;     // State: inside an F#-style interpolated string
+    TickMeaning _tickMeaning = TickMeaning::Guess; // What a ' starts in F# mode
+    bool _inFString = false;                       // State: inside an F#-style interpolated string
     int _fstringBraceDepth = 0;  // Brace nesting depth inside expression holes (0 = string content)
     std::string _fragmentBuffer; // Buffer for accumulating string fragments
     std::vector<TokenInfo> _pushedBackTokens; // Stack of tokens pushed back for re-reading
