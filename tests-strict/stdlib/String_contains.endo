@@ -1,0 +1,12 @@
+# description: String.contains checks substring
+# module-path: STDLIB
+# expect: true
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+import String
+println (String.contains "ell" "hello")
+println (String.contains "xyz" "hello")

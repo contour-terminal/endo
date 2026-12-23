@@ -1,0 +1,9 @@
+# description: String.byte_length returns UTF-8 byte count
+# module-path: STDLIB
+# expect: 5
+# mode: check
+
+uses console
+
+import String
+print (String.byte_length "café")

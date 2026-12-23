@@ -1,0 +1,9 @@
+# description: String.graphemes returns list of grapheme clusters
+# module-path: STDLIB
+# expect: ["c"; "a"; "f"; "é"]
+# mode: check
+
+uses console
+
+import String
+print (String.graphemes "café")
