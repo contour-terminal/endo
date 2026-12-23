@@ -310,8 +310,11 @@ class Shell final: public core::platform::SignalCallback
     /// Reports status of completed/stopped background jobs to the user.
     void reportJobStatus();
 
+  private:
     CoreVmLineLanguage
         _promptLanguage; ///< The language of the prompt; in front of it, since it is used there.
+
+  public:
     Prompt prompt { _promptLanguage };
     std::vector<ProcessGroup> processGroups;
     JobTable jobTable; ///< Table of background jobs

@@ -38,7 +38,9 @@ namespace
     LineColors colorsOf(TTY const& tty, core::Environment const& variables)
     {
         auto const isWithout = !variables.get("NO_COLOR").value_or("").empty();
-        return tty.isStderrTerminal() && !isWithout ? LineColors { &highlightColors } : LineColors {};
+        if (!tty.isStderrTerminal() || isWithout)
+            return {};
+        return &highlightColors;
     }
 } // namespace
 
