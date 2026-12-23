@@ -42,6 +42,7 @@ int main(int argc, char const* argv[])
 #if defined(_WIN32)
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
 #endif
     auto const arguments = std::span { argv, static_cast<std::size_t>(argc) }.subspan(1);
     auto const action = std::string_view { arguments.empty() ? "" : arguments.front() };
