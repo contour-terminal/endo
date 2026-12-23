@@ -49,6 +49,9 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl con
     for (auto const& accessor: property.accessors)
     {
         heads.push_back(headOf(accessor.function));
+        // It is missing after an error of the parser.
+        if (heads.back().parameters.empty())
+            heads.back().parameters.push_back(_unifier.any());
         checkAccessor(accessor, heads.back());
     }
 
