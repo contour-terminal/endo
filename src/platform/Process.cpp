@@ -444,7 +444,7 @@ void PosixProcessManager::closeExtraHandlesExcept(
     {
         auto kept = Last;
         for (auto const fd: keepOpen)
-            if (fd >= 0 && static_cast<unsigned>(fd) >= first)
+            if (std::cmp_greater_equal(fd, first))
                 kept = std::min(kept, static_cast<unsigned>(fd));
         if (kept > first)
             close_range(first, kept == Last ? Last : kept - 1, 0);
