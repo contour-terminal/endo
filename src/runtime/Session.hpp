@@ -226,16 +226,17 @@ class Session
     [[nodiscard]] std::optional<std::span<typedtree::BindingId const>> definitions() const noexcept;
 
     /// @return The text of the `Error` that had left the statements of the prompt command run or closed last,
-    ///         when its cleanup ended it in another way, such as by a failed check. Its ending does not say
-    ///         so, and nothing has printed it: only the shell knows what to show. Empty if there was none.
-    ///         Valid until the next program.
+    ///         when its cleanup ended it in another way, such as by a failed check or a trap. Its ending does
+    ///         not say so, and nothing has printed it: only the shell knows what to show. Empty if there was
+    ///         none. Valid until the next program.
     [[nodiscard]] std::string const& droppedMessage() const noexcept;
 
     /// Lets go of the values of definitions that nothing can use any more, so that their memory can be
     /// reused. Whoever calls this has to know that: a value that is read all the same fails a check. Must not
     /// be called while a program runs.
-    /// @param definitions The definitions. Functions, numbers and names that there are not, or not any more,
-    ///                    are ignored.
+    /// @param definitions The definitions. Ignored are functions, numbers, names that there are not, or not
+    /// any
+    ///                    more, and resources that close() has still to close.
     void release(std::span<DefinitionName const> definitions);
 
     /// Sets what `$?` is for the programs that run from now on; 0 at first. The session does not change it by

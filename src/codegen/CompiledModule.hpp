@@ -105,8 +105,9 @@ struct SessionParts
     std::vector<SessionBinding> bindings; ///< By number.
     /// What the module exports the values as that end with the session, as far as they hold memory.
     std::vector<std::string> endingValues;
-    /// Whether the module exports a function that closes what outlives the session, as SessionCleanupName.
-    bool hasCleanup = false;
+    /// What the module exports the values as that outlive the session and have to be closed. If there are
+    /// any, it also exports a function that closes them, as SessionCleanupName.
+    std::vector<std::string> closedLater;
 };
 
 /// A file, or a command typed at the prompt, as a WebAssembly module.

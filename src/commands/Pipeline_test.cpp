@@ -947,6 +947,19 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         CHECK(fixture.run(Pipeline { .stages = { command("jobs") }, .placement = Placement::Background })
               == "126: 'jobs' cannot run in the background");
     }
+    SECTION("they have no effect if the rest cannot start")
+    {
+        REQUIRE(fixture.environment.set("A", "1"));
+        CHECK(fixture
+                  .run({ command(
+                           "unset",
+                           { "A" },
+                           { { .kind = RedirectKind::Output, .target = fixture.path("no/such/file") } }) },
+                       OutputMode::Print)
+                  .starts_with("126: cannot open "));
+        CHECK(fixture.run({ command("unset", { "A" }), programNamed("nosuchprogram") }).starts_with("127: "));
+        CHECK(fixture.environment.get("A") == "1");
+    }
     SECTION("variables")
     {
         REQUIRE(fixture.environment.set("A", "1"));
@@ -973,9 +986,39 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         CHECK(fixture.run(background) == "ok: ");
         CHECK(fixture.run({ command("wait", { "%1" }) }) == "3: 'P' failed with exit code 3");
         CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
+        CHECK(fixture.run({ command("fg", { "9" }) }).starts_with("1: "));
+        // One that does not exist is not passed over, but the others are waited for.
+        background.text = "third";
+        background.stages = { program({ "exit", "0" }) };
+        CHECK(fixture.run(background) == "ok: ");
+        CHECK(fixture.run({ command("wait", { "9", "3", "8" }) }) == "1: there is no job 9");
+        CHECK(fixture.run({ command("jobs") }) == "ok: [2]+ Running\tsecond");
         CHECK(fixture.run({ command("bg") }) == "1: job 2 is not stopped");
         CHECK(fixture.run({ command("wait") }) == "ok: ");
         CHECK(fixture.run({ command("wait", { "x" }) })
               == "2: wait: 'x' is not the number of a job; usage: wait [JOB...]");
+    }
+}
+
+TEST_CASE("commands.Pipeline.backgroundThatDoesNotStart")
+{
+    // As for a program that was built for another processor. The threads that wait can outlive the test.
+    static auto manager = endo::platform::testing::MockProcessManager {};
+    for (auto const working: { 0, 1 })
+    {
+        manager.onSpawn([working, spawned = 0](auto const&) mutable
+                            -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
+            if (++spawned > working)
+                return std::unexpected(core::platform::PlatformError::ExecFailed);
+            return core::platform::ProcessId { spawned };
+        });
+        auto fixture = Fixture {};
+        auto jobs = Jobs { manager, nullptr };
+        fixture.jobs = &jobs;
+        CHECK(fixture.run(Pipeline { .stages = { program({ "x" }), program({ "copy" }) },
+                                     .placement = Placement::Background })
+              == "126: cannot start 'P': exec failed");
+        // What has started runs on as a job.
+        CHECK(jobs.list().size() == static_cast<std::size_t>(working));
     }
 }

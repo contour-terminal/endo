@@ -332,8 +332,9 @@ PipelineResult Jobs::start(JobPlan plan, InterruptSource const& interrupts)
                                      std::format("cannot start the commands: {}", error.code().message())) };
     }
 
+    auto notStartedLast = std::optional<CommandError> {};
     if (!failure)
-        startStages(*job, plan);
+        notStartedLast = startStages(*job, plan);
     notice.reset();
     if (failure)
         return *failure;
@@ -341,13 +342,16 @@ PipelineResult Jobs::start(JobPlan plan, InterruptSource const& interrupts)
     job->input.remove();
     if (plan.placement == Placement::Foreground)
         return finishInForeground(std::move(job), turn, interrupts);
-    insert(std::move(job));
-    return std::string {};
+    // Without any process there is nothing to wait for. Else the others run on.
+    if (job->progress->group != core::platform::InvalidProcessId)
+        insert(std::move(job));
+    return notStartedLast ? PipelineResult { *std::move(notStartedLast) } : std::string {};
 }
 
-void Jobs::startStages(Job& job, JobPlan& plan)
+std::optional<CommandError> Jobs::startStages(Job& job, JobPlan& plan)
 {
     auto& progress = *job.progress;
+    auto last = std::optional<CommandError> {};
     for (auto const index: std::views::iota(std::size_t { 0 }, plan.stages.size()))
     {
         auto& stage = plan.stages[index];
@@ -372,7 +376,9 @@ void Jobs::startStages(Job& job, JobPlan& plan)
         auto const lock = std::scoped_lock { progress.mutex };
         if (!process)
         {
-            noteEnding(progress.endings, index, notStarted(stage.summary.name, process.error()));
+            auto ending = notStarted(stage.summary.name, process.error());
+            last = ending.error;
+            noteEnding(progress.endings, index, std::move(ending));
             continue;
         }
         progress.processes[index].id = *process;
@@ -390,6 +396,7 @@ void Jobs::startStages(Job& job, JobPlan& plan)
         auto const lock = std::scoped_lock { progress.mutex };
         noteEnding(progress.endings, index, std::move(ending));
     }
+    return last;
 }
 
 PipelineResult Jobs::finishInForeground(std::unique_ptr<Job> job,

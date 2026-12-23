@@ -226,7 +226,7 @@ namespace
 
     Outcome showTable(HostServices const& services,
                       std::span<api::Value const> args,
-                      std::span<api::Value> /*results*/)
+                      std::span<api::Value> results)
     {
         auto const numberAt = [&](std::size_t position) {
             return static_cast<int32_t>(std::get<api::I32>(args[position]).bits);
@@ -240,10 +240,30 @@ namespace
 
         auto table = Table { .columns = description->columns, .rows = {} };
         table.rows.resize(*count / table.columns.size());
+        // Long lists take their time here, so Ctrl-C counts as in a loop of the program.
+        constexpr auto Interval = uint32_t { 1024 };
+        auto const phase = static_cast<InterruptPhase>(numberAt(4));
+        auto answer = InterruptAnswer::GoOn;
+        auto steps = uint32_t { 0 };
+        auto const hasToEnd = [&] {
+            return answer == InterruptAnswer::Cancel || answer == InterruptAnswer::Abandon;
+        };
+        auto const isStopped = [&] {
+            if (!hasToEnd() && ++steps % Interval == 0)
+                if (auto const given = services.interrupts.answer(phase); given != InterruptAnswer::GoOn)
+                    answer = given;
+            return hasToEnd();
+        };
+        auto const finish = [&] -> Outcome {
+            results[0] = api::I32 { std::to_underlying(answer) };
+            return {};
+        };
         auto next = uint32_t { 0 };
         for (auto& row: table.rows)
             for ([[maybe_unused]] auto const& column: table.columns)
             {
+                if (isStopped())
+                    return finish();
                 auto const scope = api::RootScope { services.store };
                 auto const cell = services.store.arrayGet(cells, next++);
                 if (!cell)
@@ -254,13 +274,15 @@ namespace
         {
             auto row = table.rows.begin();
             ValueReader { services.store }.forEach(args[3], [&](api::Value const& file) {
-                if (row != table.rows.end())
+                if (!isStopped() && row != table.rows.end())
                     (row++)->file = fileOf(ValueReader { services.store }, file);
             });
         }
+        if (hasToEnd())
+            return finish();
         services.interrupts.noteWritten(services.host.flush());
         services.interrupts.noteWritten(services.display->table(table));
-        return {};
+        return finish();
     }
 
     Outcome formatCell(HostServices const& services,
@@ -303,7 +325,8 @@ std::vector<HostFunction> promptFunctions()
         guarded("prompt_show_text", { .params = { AnyArray }, .results = {} }, showText),
         guarded("prompt_show_markdown", { .params = { AnyArray }, .results = {} }, showMarkdown),
         guarded("prompt_shows_tables", { .params = {}, .results = { I32 } }, showsTables),
-        guarded(ShowTableName, { .params = { I32, I32, AnyArray, AnyList }, .results = {} }, showTable),
+        guarded(
+            ShowTableName, { .params = { I32, I32, AnyArray, AnyList, I32 }, .results = { I32 } }, showTable),
         guarded("prompt_format_cell",
                 { .params = { { .kind = api::ValueKind::F64 } }, .results = { AnyArray } },
                 formatCell),

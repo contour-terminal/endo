@@ -1185,7 +1185,45 @@ namespace
             refusal);
     }
 
-    /// Runs a pipeline whose first stage is a command of the prompt.
+    /// Runs a pipeline for which everything is prepared.
+    PipelineResult runPrepared(Pipeline const& pipeline, Services& services, Plan plan)
+    {
+        if (isJob(pipeline, services))
+            return runJob(pipeline, services, std::move(plan));
+        return Run { pipeline, services, std::move(plan) }.execute();
+    }
+
+    /// Does the work of a command of the prompt that is the only stage and writes to the standard output.
+    PipelineResult runAlone(Stage const& stage, std::span<std::string const> arguments, Services& services)
+    {
+        auto result = runPromptCommand(stage.name, arguments, services);
+        auto const* const text = std::get_if<std::string>(&result);
+        if (text == nullptr)
+            return result;
+        auto const written = platform::writeAll(services.standard.output, *text);
+        if (written == platform::WriteResult::Closed && services.readerIsGone)
+            services.readerIsGone();
+        if (written == platform::WriteResult::Failed)
+            return CommandError { .code = 1,
+                                  .message = std::format("'{}' could not write its output", stage.name) };
+        return std::string {};
+    }
+
+    /// Sets the input of a job that was prepared with an empty one.
+    std::expected<void, CommandError> fillStoredInput(Plan const& plan,
+                                                      std::string_view text,
+                                                      Services const& services)
+    {
+        // The job has the file open already, so it has to stay the same one.
+        auto const file = services.processes.openFile(plan.storedInput.path(), O_WRONLY);
+        if (!file || platform::writeAll(own(*file)->handle(), text) != platform::WriteResult::Complete)
+            return std::unexpected(
+                CommandError { .code = NotStarted, .message = "cannot store the input of the commands" });
+        return {};
+    }
+
+    /// Runs a pipeline whose first stage is a command of the prompt. That has an effect only once everything
+    /// else is ready to start.
     PipelineResult runFromPrompt(Pipeline const& pipeline, Services& services)
     {
         auto const& first = pipeline.stages.front();
@@ -1195,25 +1233,13 @@ namespace
         auto const arguments = expandArguments(first.arguments, services);
         if (!arguments)
             return resultOf(arguments.error());
-        auto result = runPromptCommand(first.name, *arguments, services);
-        auto* const text = std::get_if<std::string>(&result);
-        if (text == nullptr)
-            return result;
-
         auto const isAlone = pipeline.stages.size() == 1;
         if (isAlone && first.redirects.empty() && pipeline.mode == OutputMode::Print)
-        {
-            auto const written = platform::writeAll(services.standard.output, *text);
-            if (written == platform::WriteResult::Closed && services.readerIsGone)
-                services.readerIsGone();
-            if (written == platform::WriteResult::Failed)
-                return CommandError { .code = 1,
-                                      .message = std::format("'{}' could not write its output", first.name) };
-            return std::string {};
-        }
-        // Everything else is as if `cat` had written the text.
+            return runAlone(first, *arguments, services);
+
+        // The rest runs as if `cat` had written the text.
         auto rest = pipeline;
-        rest.input = std::move(*text);
+        rest.input.emplace();
         if (first.redirects.empty() && !isAlone)
         {
             rest.stages.erase(rest.stages.begin());
@@ -1226,7 +1252,19 @@ namespace
             std::erase_if(stage.redirects,
                           [](Redirect const& redirect) { return redirect.kind == RedirectKind::Input; });
         }
-        return run(rest, services);
+        auto plan = prepare(rest, services);
+        if (!plan)
+            return resultOf(std::move(plan.error()));
+
+        auto result = runPromptCommand(first.name, *arguments, services);
+        auto* const text = std::get_if<std::string>(&result);
+        if (text == nullptr)
+            return result;
+        rest.input = std::move(*text);
+        if (isJob(rest, services))
+            if (auto const filled = fillStoredInput(*plan, *rest.input, services); !filled)
+                return filled.error();
+        return runPrepared(rest, services, *std::move(plan));
     }
 
     bool isFromPrompt(Stage const& stage)
@@ -1248,9 +1286,7 @@ PipelineResult run(Pipeline const& pipeline, Services& services)
     auto plan = prepare(pipeline, services);
     if (!plan)
         return resultOf(std::move(plan.error()));
-    if (isJob(pipeline, services))
-        return runJob(pipeline, services, *std::move(plan));
-    return Run { pipeline, services, *std::move(plan) }.execute();
+    return runPrepared(pipeline, services, *std::move(plan));
 }
 
 } // namespace endo::commands
