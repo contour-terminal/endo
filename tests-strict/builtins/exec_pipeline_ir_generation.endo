@@ -2,6 +2,7 @@
 #
 # description: IR generation succeeds for piped exec
 # mode: check
+# only-on: posix
 
 uses console, process
 

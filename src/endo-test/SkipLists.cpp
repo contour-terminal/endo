@@ -79,7 +79,8 @@ std::expected<void, std::string> SkipLists::write(fs::path const& testDir,
     auto lines = std::map<std::string, std::set<std::string>> {}; // By folder.
     for (auto const& result: results)
     {
-        if (result.testFile->mode != TestMode::Isoline || result.outcome != TestOutcome::Skip)
+        if (result.testFile->mode != TestMode::Isoline || result.outcome != TestOutcome::Skip
+            || result.isForOtherSystem)
             continue;
         auto const [folder, file] = placeOf(result.testFile->relativePath);
         lines[folder].insert(std::format("{}{}{}\n", file, Separator, joinReasons(result.skipReasons)));
@@ -108,7 +109,8 @@ std::expected<void, std::string> SkipLists::write(fs::path const& testDir,
 
 TestResult SkipLists::judge(TestResult result) const
 {
-    if (result.testFile->mode != TestMode::Isoline)
+    // The lists are the same on every system.
+    if (result.testFile->mode != TestMode::Isoline || result.isForOtherSystem)
         return result;
     auto const path = pathOf(result);
     auto const isListed = _tests.contains(path);

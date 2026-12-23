@@ -3,6 +3,7 @@
 # description: exec inside match arm (parenthesized to disambiguate from |)
 # expect: test
 # mode: check
+# only-on: posix
 
 uses process
 

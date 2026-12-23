@@ -4,6 +4,7 @@
 # expect: hello
 # expect: 
 # mode: check
+# only-on: posix
 
 uses process
 

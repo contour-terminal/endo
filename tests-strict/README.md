@@ -31,7 +31,9 @@ files, so `endo format` skips the folder in CI.
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
-  exceptions. `examples/file_io.endo` and `stdlib/file_read_line.endo` write a file to `/tmp` and delete it again.
+  exceptions. A test runs in an empty folder of its own, where it can write files.
+- A test that needs a program such as `/bin/echo` has `# only-on: posix`. Windows skips it, without an entry in
+  `skipped.txt`.
 
 ## What changed in the conversion
 

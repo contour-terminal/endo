@@ -82,6 +82,14 @@ namespace
     /// The value of `# mock-system:` that MockSystem stands for.
     constexpr auto StructuredSystem = std::string_view { "structured" };
 
+    /// The values of `# only-on:`, and which of them stands for this system.
+    constexpr auto SystemNames = std::array<std::string_view, 2> { "posix", "windows" };
+#if defined(_WIN32)
+    constexpr auto ThisSystem = SystemNames[1];
+#else
+    constexpr auto ThisSystem = SystemNames[0];
+#endif
+
     /// The value of `# module-path:` that stands for the folder of the library that comes with endo.
     constexpr auto StandardLibraryPath = std::string_view { "STDLIB" };
 
@@ -521,7 +529,9 @@ namespace
         for (auto const& source: sources)
             for (auto const part: source | std::views::split('\n'))
             {
-                auto const line = std::string_view { part };
+                auto line = std::string_view { part };
+                if (line.ends_with('\r')) // As on Windows.
+                    line.remove_suffix(1);
                 if (line.starts_with(Uses))
                     effects.append(effects.empty() ? "" : ", ").append(line.substr(Uses.size()));
                 else
@@ -582,6 +592,16 @@ namespace
             return failed("expect-error and expect/expect-exit are mutually exclusive");
         if (test.mockSystem && *test.mockSystem != StructuredSystem)
             return failed(std::format("There is no mock-system '{}'", *test.mockSystem));
+
+        if (test.onlyOn)
+        {
+            if (!std::ranges::contains(std::span { SystemNames }, *test.onlyOn))
+                return failed(std::format("There is no system '{}' for only-on", *test.onlyOn));
+            if (*test.onlyOn != ThisSystem)
+                return { .outcome = TestOutcome::Skip,
+                         .skipReasons = { std::format("only on {}", *test.onlyOn) },
+                         .isForOtherSystem = true };
+        }
 
         auto missing = std::vector<std::string> {};
         for (auto const& [name, isUsed]: MissingDirectives)

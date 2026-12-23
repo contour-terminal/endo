@@ -80,6 +80,10 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
 
     while (std::getline(file, line))
     {
+        // A line can end as on Windows, on every system.
+        if (line.ends_with('\r'))
+            line.pop_back();
+
         // An auxiliary file and its markers leave empty lines, so that the places in the main file stay.
         auto const isMarker = parseDirective(line, "aux-file") || parseDirective(line, "main-file");
         if (!isMarker && !inAuxFile)
@@ -217,6 +221,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 auto sv = *val;
                 if (auto eqPos = sv.find('='); eqPos != std::string_view::npos)
                     result.mockWhichPaths.emplace_back(sv.substr(0, eqPos), sv.substr(eqPos + 1));
+                continue;
+            }
+            if (auto val = parseDirective(line, "only-on"))
+            {
+                result.onlyOn = std::string(*val);
                 continue;
             }
             if (auto val = parseDirective(line, "mock-system"))
