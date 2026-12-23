@@ -20,7 +20,7 @@
 ; expect: guard 1
 ; expect: guard 2
 ; expect: last
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 str)
     (1 (result 0 0))

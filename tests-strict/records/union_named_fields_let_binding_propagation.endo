@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Field access works through a second binding
+# expect: 7
+# mode: check
+
+uses console
+
+type Shape =
+    | Circle of radius: i64
+    | Ring of radius: i64 * width: i64
+
+let c = Circle 7
+
+let x = c
+
+print x.radius

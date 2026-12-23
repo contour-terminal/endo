@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A statement whose value is dropped
+# expect-error: value is not used
+# mode: check
+
+uses console
+
+let double (x: f64) = x * 2.0
+
+double 4.0
+println "done"

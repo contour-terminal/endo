@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Elements of a tuple by name and by number
+# expect: 10
+# expect: 20
+# expect: 30
+# expect: 20
+# expect:
+# mode: check
+
+uses console
+
+let t = (10, 20, 30)
+
+println t.fst
+println t.snd
+println t.trd
+println t.1

@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions, lambdas, closures, partial application, and pipelines
+# expect: 10
+# expect: 7
+# expect: 14
+# expect: 15
+# expect: 7
+# expect: 70
+# expect: 105
+# expect: 15
+# expect: 24
+# expect: 10
+# expect: 11
+# expect: 15
+# expect: 11
+# expect: 21
+# expect: 3
+# expect: 7
+# expect:
+# mode: check
+
+uses console
+
+// bigint has no limits, so these functions work for every argument. Arithmetic on i64 needs a bound,
+// as in temperature.endo, or a checked operation, as in calculator.endo.
+
+// Named functions
+let double (x: bigint) = x * 2
+
+println (double 5)
+
+let add (x: bigint) (y: bigint) = x + y
+
+println (add 3 4)
+
+let compute (x: bigint) (y: bigint) = (x + y) * 2
+
+println (compute 3 4)
+
+// Lambda expressions (anonymous functions)
+let triple: bigint -> bigint = _ * 3
+
+println (triple 5)
+
+let seven = (fun (x: bigint) (y: bigint) -> x + y) 3 4
+
+println seven
+
+// Closures capture variables from enclosing scope
+let multiplier: bigint = 10
+
+let scale: bigint -> bigint = _ * multiplier
+
+println (scale 7)
+
+let offset: bigint = 100
+
+let addOffset (x: bigint) = x + offset
+
+println (addOffset 5)
+
+// Partial application (currying)
+let add5 = add 5
+
+println (add5 10)
+
+let mul (x: bigint) (y: bigint) (z: bigint) = x * y * z
+
+let mul2 = mul 2
+
+let mul2x3 = mul2 3
+
+println (mul2x3 4)
+
+// Pipelines: value |> function
+println (5 |> double)
+
+let inc (x: bigint) = x + 1
+
+println (5 |> double |> inc)
+
+println (10 |> add 5)
+
+// Pipelines with inline lambdas
+println (bigint 5 |> (_ * 2) |> (_ + 1))
+
+// Let-in expressions (scoped bindings)
+println (let x = 7 in x * 3)
+
+let r =
+    let a = 1 in
+        let b = 2 in a + b
+
+println r
+
+// Functions as values
+let f = add
+
+println (f 3 4)

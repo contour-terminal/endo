@@ -1,0 +1,60 @@
+# The front end of the strict language: it reads source and produces the typed tree of
+# src/typedtree. It must not depend on CoreVM; src/CMakeLists.txt checks that.
+
+add_library(endo-frontend STATIC
+    Diagnostic.hpp
+    Diagnostic.cpp
+    Utf8.hpp
+    syntax/Command.hpp
+    syntax/CommandWord.hpp
+    syntax/CommandWord.cpp
+    syntax/Parser.hpp
+    syntax/Parser.cpp
+    syntax/ParserCommand.cpp
+    syntax/ParserControl.cpp
+    syntax/ParserDecl.cpp
+    syntax/ParserError.cpp
+    syntax/ParserExpr.cpp
+    syntax/ParserLet.cpp
+    syntax/ParserLiteral.cpp
+    syntax/ParserPattern.cpp
+    syntax/ParserStmt.cpp
+    syntax/ParserType.cpp
+    syntax/Printer.hpp
+    syntax/Printer.cpp
+    syntax/Syntax.hpp
+    syntax/Table.hpp
+    syntax/TokenCursor.hpp
+    syntax/TokenCursor.cpp
+)
+
+target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer PRIVATE unicode::unicode)
+target_include_directories(endo-frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+
+# Enable sanitizers and clang-tidy for the production library (always).
+enable_sanitizers(endo-frontend)
+enable_clang_tidy(endo-frontend)
+
+# Unit tests
+if(ENDO_TESTING)
+    add_executable(test-endo-frontend
+        test_main.cpp
+        Diagnostic_test.cpp
+        LexerOptions_test.cpp
+        syntax/Corpus_test.cpp
+        syntax/ParserCommand_test.cpp
+        syntax/ParserCommandError_test.cpp
+        syntax/ParserDecl_test.cpp
+        syntax/ParserDeclError_test.cpp
+        syntax/ParserExpr_test.cpp
+        syntax/ParserLayout_test.cpp
+        syntax/ParserError_test.cpp
+        syntax/ParserRobust_test.cpp
+    )
+    target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
+    target_compile_definitions(test-endo-frontend PRIVATE
+        ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict")
+    add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
+    enable_sanitizers(test-endo-frontend)
+    enable_clang_tidy(test-endo-frontend)
+endif()

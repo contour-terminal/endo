@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Generic union with unit constructor match
+# expect: empty
+# mode: check
+
+uses console
+
+type Box<'a> =
+    | Wrap of 'a
+    | Empty
+
+let b: Box<i64> = Empty
+
+match b with
+| Wrap _ -> print "wrapped"
+| Empty -> print "empty"

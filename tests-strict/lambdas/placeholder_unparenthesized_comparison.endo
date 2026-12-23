@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholder lambda without parentheses
+# expect: true
+# mode: check
+
+uses console
+
+let isPositive = _ > 0
+
+print (isPositive 5)

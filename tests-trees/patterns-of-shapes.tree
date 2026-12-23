@@ -13,7 +13,7 @@
 ; expect: 1
 ; expect: -7
 ; expect: -1
-(tree 1 "shapes.endo" script
+(tree 2 "shapes.endo" script
   (types
     (0 i64)
     (1 f64)

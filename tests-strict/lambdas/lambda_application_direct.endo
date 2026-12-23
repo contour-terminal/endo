@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Placeholder lambda applied directly
+# expect: 10.0
+# mode: check
+
+uses console
+
+print ((_ * 2.0) 5.0)

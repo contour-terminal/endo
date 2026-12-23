@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Recursive function invoked via pipeline
+# expect: 0
+# mode: check
+
+uses console
+
+let rec countdown (n: i64)
+    requires n >= 0
+  =
+    match n with
+    | 0 -> 0
+    | _ -> countdown (n - 1)
+
+print (10 |> countdown)

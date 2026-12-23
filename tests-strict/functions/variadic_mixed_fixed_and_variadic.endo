@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Fixed parameter and a variadic one that collects the remaining arguments into a list
+# expect: 1
+# expect: [2; 3]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let first x ...rest = x
+
+let others x ...rest = rest
+
+println (first 1 2 3)
+println (others 1 2 3)
+
+let none: list<i64> = others 1
+
+println none

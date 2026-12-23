@@ -1,6 +1,6 @@
 ; Declares a record and two unions.
 ; expect: 2
-(tree 1 "Shapes.endo" module
+(tree 2 "Shapes.endo" module
   (types
     (0 i64)
     (1 (named "Shapes" "Point"))

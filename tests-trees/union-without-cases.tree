@@ -1,6 +1,6 @@
 ; No value of it exists, but a parameter can have the type.
 ; expect: compiled
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 (named "" "Never"))
     (1 i64)

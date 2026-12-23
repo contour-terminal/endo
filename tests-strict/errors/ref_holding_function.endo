@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A ref whose content is a function
+# expect-error: cannot hold a function
+# mode: check
+
+uses console
+
+let double (x: f64) = x * 2.0
+
+let handler = ref double
+
+println (handler.value 3.0)

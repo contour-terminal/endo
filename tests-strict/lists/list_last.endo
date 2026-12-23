@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: last gives None for an empty list
+# expect: Some 30
+# expect: Some 42
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println (last [10; 20; 30])
+println (last [42])
+println (last empty)

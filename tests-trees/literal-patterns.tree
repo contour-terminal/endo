@@ -38,7 +38,7 @@
 ; expect: yes
 ; expect: other
 ; expect: unit
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i8)
     (1 str)

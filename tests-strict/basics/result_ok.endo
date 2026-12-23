@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Result ok
+# expect: Ok 5
+# expect:
+# mode: check
+
+uses console
+
+let success: result<i64, str> = Ok 5
+
+println success

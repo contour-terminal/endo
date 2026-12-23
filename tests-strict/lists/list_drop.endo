@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: drop gives an empty list if there are fewer elements
+# expect: [4; 5]
+# expect: [1; 2; 3; 4; 5]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+let numbers = [1; 2; 3; 4; 5]
+
+println (drop 3 numbers)
+println (drop 0 numbers)
+println (drop 10 numbers)

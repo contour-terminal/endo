@@ -1,7 +1,7 @@
 ; Such a tree breaks a rule that the validator cannot check: the program stops.
 ; expect-abandoned: unreachable
 ; expect: before
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 unit)
     (1 str)

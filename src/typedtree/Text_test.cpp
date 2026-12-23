@@ -232,7 +232,7 @@ TEST_CASE("Text.the_writer_numbers_types_locals_and_marks")
                    t.let(3, t.lambda({ TestTree::param(5, t.str) }, first, { LocalId { 9 } })),
                    t.local(9, t.i64),
                }));
-    auto const expected = std::string_view { R"((tree 1 "test.endo" script
+    auto const expected = std::string_view { R"((tree 2 "test.endo" script
   (types
     (0 i64)
     (1 (fun 0 0))
@@ -295,24 +295,26 @@ TEST_CASE("Text.the_writer_sorts_uses")
     t.tree.useModule("M");
     // Modules stand as the `import` lines do. The rest is sorted by module and name, compared by bytes,
     // and the types of these entries are numbered in that order.
-    auto const expected = std::string_view { R"((tree 1 "test.endo" script
+    auto const expected = std::string_view { R"((tree 2 "test.endo" script
   (types
-    (0 (var 0))
-    (1 i64)
-    (2 (fun 1 1))
-    (3 bool)
-    (4 str))
+    (0 i64)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 0 0))
+    (4 bool))
   (uses
     (module "N")
     (module "M")
     (opaque "Z" "T" 0)
     (opaque "b" "A" 0)
-    (opaque "builtin" "Error" 0)
-    (builtin "y" (type 0) (arity 0) (generics (comparable functionFree)))
-    (builtin "z" (type 2) (arity 1) (generics) (marks overflow negativeExponent))
-    (import "M" "z" (type 3) (arity 0) (generics))
-    (import "M" "é" (type 4) (arity 0) (generics))
-    (import "N" "a" (type 1) (arity 0) (generics)))
+    (record "builtin" "Error" 0
+      (field "code" 0)
+      (field "message" 1))
+    (builtin "y" (type 2) (arity 0) (generics (comparable functionFree)))
+    (builtin "z" (type 3) (arity 1) (generics) (marks overflow negativeExponent))
+    (import "M" "z" (type 4) (arity 0) (generics))
+    (import "M" "é" (type 1) (arity 0) (generics))
+    (import "N" "a" (type 0) (arity 0) (generics)))
   (main (notChecked) (cleanup)))
 )" };
     CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
@@ -320,8 +322,8 @@ TEST_CASE("Text.the_writer_sorts_uses")
     CHECK(toText(read(expected)) == expected);
 
     // The reader takes the entries of a group in any order.
-    auto const first = std::string_view { "    (import \"M\" \"z\" (type 3) (arity 0) (generics))\n" };
-    auto const second = std::string_view { "    (import \"M\" \"é\" (type 4) (arity 0) (generics))\n" };
+    auto const first = std::string_view { "    (import \"M\" \"z\" (type 4) (arity 0) (generics))\n" };
+    auto const second = std::string_view { "    (import \"M\" \"é\" (type 1) (arity 0) (generics))\n" };
     auto const swapped = replaced(expected,
                                   std::string { first } + std::string { second },
                                   std::string { second } + std::string { first });
@@ -481,7 +483,7 @@ TEST_CASE("Text.flags_of_bindings")
         .cleanup = {},
     });
     auto const written = toText(t.tree);
-    CHECK(written.starts_with("(tree 1 \"test.endo\" session\n"));
+    CHECK(written.starts_with("(tree 2 \"test.endo\" session\n"));
     CHECK(written.contains("  (value 0 \"v\" mutable private outlivesCommand (type 0) (generics))\n"));
     CHECK(written.contains("  (function 1 \"f\" private outlivesCommand (type 1) (arity 1) (generics) "
                            "(params (0 \"x\" 0)) (captures) (notChecked \"requires\" \"assume\")\n"));

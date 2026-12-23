@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: exists is false for an empty list
+# expect: true
+# expect: false
+# expect: false
+# expect:
+# mode: check
+
+uses console
+
+let numbers = [1; 2; 3; 4; 5]
+let empty: list<i64> = []
+
+println (exists (_ > 3) numbers)
+println (exists (_ > 10) numbers)
+println (exists (_ > 0) empty)

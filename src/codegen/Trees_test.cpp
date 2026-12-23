@@ -668,8 +668,9 @@ Expectations readExpectations(std::string const& text)
             || name.substr(2).find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != std::string_view::npos)
             continue;
         INFO(line);
-        auto const directive = std::ranges::find(Directives, name.substr(2), &Directive::name);
-        REQUIRE(directive != Directives.end());
+        auto const directives = std::span { Directives };
+        auto const directive = std::ranges::find(directives, name.substr(2), &Directive::name);
+        REQUIRE(directive != directives.end());
         directive->apply(expectations, line.substr(std::min(colon + 2, line.size())));
     }
     return expectations;
@@ -781,6 +782,24 @@ TEST_CASE("Trees.files")
         {
             runTreeFiles(path);
         }
+    }
+}
+
+TEST_CASE("Trees.programs_of_the_front_end")
+{
+    // Written by the checker for the sources beside them.
+    auto const fizzbuzz =
+        std::string { "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n" };
+    for (auto const& [name, output]:
+         { std::pair { "gcd", std::string { "6\n" } }, std::pair { "fizzbuzz", fizzbuzz } })
+    {
+        INFO(name);
+        auto const file =
+            readTreeFile(fs::path { ENDO_TREES_OF_THE_FRONT_END } / std::format("{}.tree", name));
+        auto const module = compile(file.tree, {});
+        REQUIRE(module.has_value());
+        for (auto const& setup: Setups)
+            machineFor(setup).run(*module, { .output = output });
     }
 }
 

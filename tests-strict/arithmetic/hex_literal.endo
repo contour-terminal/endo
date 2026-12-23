@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Hex literal
+# expect: 255
+# mode: check
+
+uses console
+
+print 0xFF

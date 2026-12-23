@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: isEmpty as a function
+# expect: false
+# expect: true
+# expect:
+# mode: check
+
+uses console
+
+let empty: list<i64> = []
+
+println (isEmpty [1; 2])
+println (isEmpty empty)

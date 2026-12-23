@@ -7,7 +7,7 @@
 ; expect: y
 ; expect: 3
 ; expect: 4
-(tree 1 "test.endo" script
+(tree 2 "test.endo" script
   (types
     (0 i64)
     (1 unit)

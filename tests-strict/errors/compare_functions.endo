@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two functions compared with ==
+# expect-error: cannot be compared
+# mode: check
+
+uses console
+
+let double (x: f64) = x * 2.0
+let half (x: f64) = x / 2.0
+
+println (double == half)

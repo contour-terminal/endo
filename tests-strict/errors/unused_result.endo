@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A result that nobody looks at
+# expect-error: result is not used
+# mode: check
+
+uses console
+
+let half (x: f64): result<f64, str> =
+    if x > 0.0 then Ok (x / 2.0)
+    else Error "not positive"
+
+half 4.0
+println "done"
