@@ -39,6 +39,8 @@ class LinkSource final: public ModuleSource
         return link == links.end() ? path : link->second;
     }
 
+    void forgetFiles() override {}
+
     std::map<std::filesystem::path, std::filesystem::path> links; ///< From each link to its file.
 };
 

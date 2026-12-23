@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <frontend/Analysis.hpp>
+#include <frontend/check/Checker.hpp>
 
 namespace endo::frontend
 {
@@ -13,11 +14,11 @@ namespace endo::frontend
 /// A checked file with what it imports.
 struct AnalysedFile
 {
-    std::filesystem::path path;                                     ///< Its path as it was given.
-    TypedFile typed;                                                ///< The file.
-    ImportGraph modules;                                            ///< The modules that it needs.
-    std::vector<std::shared_ptr<ModuleInterface const>> interfaces; ///< What each of these offers.
-    ModuleExports imported; ///< The interfaces of those that it imports itself, by their names in it.
+    std::filesystem::path path; ///< Its path as it was given.
+    ExaminedFile examined;      ///< What the checker knows about it.
+    /// What each module of the program offers, in the order of ImportGraph::modules. Null for one that cannot
+    /// be read.
+    std::vector<std::shared_ptr<ModuleInterface const>> interfaces;
 };
 
 /// The names in a file and what they stand for.

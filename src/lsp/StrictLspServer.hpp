@@ -37,7 +37,7 @@ class OpenModules final: public frontend::ModuleSource
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
     [[nodiscard]] std::vector<std::string> namesIn(std::string_view folder,
                                                    std::filesystem::path const& importer) override;
-    void filesChanged() override;
+    void forgetFiles() override;
 
   private:
     frontend::ModuleSource& _files;

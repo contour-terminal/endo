@@ -28,7 +28,12 @@ class KeptModules final: public ModuleSource
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
     [[nodiscard]] std::vector<std::string> namesIn(std::string_view folder,
                                                    std::filesystem::path const& importer) override;
-    void filesChanged() override;
+
+    /// Lets the other source forget, but keeps the modules: only filesChanged() and textChanged() end that.
+    void forgetFiles() override { _source.forgetFiles(); }
+
+    /// Says that any files and folders can have changed, so that all modules are read again.
+    void filesChanged();
 
     /// Says that only some files have changed.
     /// @param paths The files and folders that are new, different or gone. If one of them is not a module

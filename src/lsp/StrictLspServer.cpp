@@ -68,9 +68,9 @@ std::vector<std::string> OpenModules::namesIn(std::string_view folder, std::file
     return _files.namesIn(folder, importer);
 }
 
-void OpenModules::filesChanged()
+void OpenModules::forgetFiles()
 {
-    _files.filesChanged();
+    _files.forgetFiles();
 }
 
 // }}}

@@ -16,46 +16,62 @@
 
 #include <frontend/Analysis.hpp>
 #include <frontend/AnalysisNames.hpp>
-#include <frontend/check/Exhaustiveness.hpp>
-#include <frontend/check/FileKind.hpp>
-#include <frontend/check/Resolver.hpp>
-#include <frontend/check/Rules.hpp>
 #include <frontend/check/TreeUses.hpp>
-#include <frontend/syntax/Parser.hpp>
 
 namespace endo::frontend
 {
 
 struct Analysis::Data
 {
+    /// Finds the names in a file.
+    Data(AnalysedFile checked, Catalogue const& builtins):
+        lines { std::move(checked.examined.source) },
+        file { std::move(checked) },
+        names { namesIn(file, builtins) },
+        catalogue { builtins }
+    {
+    }
+
+    Data(Data const&) = delete;
+    Data(Data&&) = delete;
+    Data& operator=(Data const&) = delete;
+    Data& operator=(Data&&) = delete;
+
+    /// Each interface owns those that it refers to. A chain of imports can be longer than the calls of
+    /// destructors that fit on the stack, so the last one goes first.
+    ~Data()
+    {
+        file.examined.imported.clear();
+        while (!file.interfaces.empty())
+            file.interfaces.pop_back();
+    }
+
     SourceLines lines;
     AnalysedFile file;
-    std::vector<Diagnostic> diagnostics;
     AnalysedNames names;
     Catalogue const& catalogue;
 };
 
 namespace
 {
-    /// @param imports Modules by their names in a file.
-    /// @param interfaces What the modules of the program offer.
-    /// @return What these modules offer.
-    [[nodiscard]] ModuleExports exportsOf(
-        ModuleImports const& imports, std::vector<std::shared_ptr<ModuleInterface const>> const& interfaces)
+    /// @return What each module of a program offers, see AnalysedFile::interfaces.
+    [[nodiscard]] std::vector<std::shared_ptr<ModuleInterface const>> interfacesOf(ExaminedFile const& file)
     {
-        auto exports = ModuleExports {};
-        for (auto const& [name, index]: imports)
-            exports.emplace(name, interfaces[index]);
-        return exports;
-    }
-
-    /// @return Whether two lists of diagnostics are equal.
-    [[nodiscard]] bool areEqual(std::span<Diagnostic const> left, std::span<Diagnostic const> right)
-    {
-        auto const parts = [](Diagnostic const& each) {
-            return std::tie(each.severity, each.message, each.file, each.range, each.hint);
-        };
-        return std::ranges::equal(left, right, {}, parts, parts);
+        // An interface has those of the modules that it imports, and these theirs.
+        auto found = std::map<std::string_view, std::shared_ptr<ModuleInterface const>> {};
+        auto open = file.imported | std::views::values | std::ranges::to<std::vector>();
+        while (!open.empty())
+        {
+            auto const next = std::move(open.back());
+            open.pop_back();
+            if (found.try_emplace(next->name, next).second)
+                open.append_range(next->imports);
+        }
+        return file.modules.modules | std::views::transform([&](ImportedModule const& module) {
+                   auto const known = found.find(module.name);
+                   return known == found.end() ? nullptr : known->second;
+               })
+               | std::ranges::to<std::vector>();
     }
 
     // {{{ Places
@@ -187,9 +203,11 @@ namespace
     /// @return What a module of the program offers; null if there is none of that name.
     [[nodiscard]] ModuleInterface const* interfaceNamed(AnalysedFile const& file, std::string_view name)
     {
-        auto const found = std::ranges::find(
-            file.interfaces, name, [](auto const& module) -> std::string const& { return module->name; });
-        return found == file.interfaces.end() ? nullptr : found->get();
+        auto const& modules = file.examined.modules.modules;
+        auto const found = std::ranges::find(modules, name, &ImportedModule::name);
+        return found == modules.end()
+                   ? nullptr
+                   : file.interfaces[static_cast<std::size_t>(found - modules.begin())].get();
     }
 
     /// Finds the types of symbols.
@@ -219,17 +237,18 @@ namespace
                 std::ranges::lower_bound(_names.names, symbol.definition->range, {}, &NameAt::range);
             if (found == _names.names.end() || found->symbol != &symbol || !found->node)
                 return std::nullopt;
-            return definedTypeAt(_file.typed, *found->node);
+            return definedTypeAt(_file.examined.typed, *found->node);
         }
 
         [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& symbol, TopLevelRef const& ref) const
         {
-            auto const& binding = _file.typed.resolved.bindings[static_cast<std::size_t>(ref.binding)];
+            auto const& binding =
+                _file.examined.typed.resolved.bindings[static_cast<std::size_t>(ref.binding)];
             // Exports have only the last definition of a name, but the pattern of a property is its `get`.
             if (symbol.kind != SymbolKind::Property)
-                return definedTypeAt(_file.typed, binding.node);
-            auto const type = _file.typed.exports.find(binding.name);
-            return type == _file.typed.exports.end() ? std::nullopt : std::optional { type->second };
+                return definedTypeAt(_file.examined.typed, binding.node);
+            auto const type = _file.examined.typed.exports.find(binding.name);
+            return type == _file.examined.typed.exports.end() ? std::nullopt : std::optional { type->second };
         }
 
         [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& /*symbol*/, ImportRef const& ref) const
@@ -283,8 +302,8 @@ namespace
         {
             if (type.module.empty())
             {
-                auto const own = _file.typed.declared.find(type.name);
-                return own == _file.typed.declared.end() ? nullptr : &own->second;
+                auto const own = _file.examined.typed.declared.find(type.name);
+                return own == _file.examined.typed.declared.end() ? nullptr : &own->second;
             }
             auto const* const module = interfaceNamed(_file, type.module);
             if (module == nullptr)
@@ -321,27 +340,27 @@ SourceLines const& Analysis::lines() const noexcept
 
 std::span<Diagnostic const> Analysis::diagnostics() const noexcept
 {
-    return _data->diagnostics;
+    return _data->file.examined.diagnostics;
 }
 
 syntax::File const& Analysis::tree() const noexcept
 {
-    return _data->file.typed.resolved.file;
+    return _data->file.examined.typed.resolved.file;
 }
 
 TypedFile const& Analysis::typed() const noexcept
 {
-    return _data->file.typed;
+    return _data->file.examined.typed;
 }
 
 ImportGraph const& Analysis::modules() const noexcept
 {
-    return _data->file.modules;
+    return _data->file.examined.modules;
 }
 
 ModuleExports const& Analysis::imported() const noexcept
 {
-    return _data->file.imported;
+    return _data->file.examined.imported;
 }
 
 ModuleInterface const* Analysis::moduleNamed(std::string_view name) const
@@ -393,7 +412,7 @@ std::span<Symbol const> Analysis::symbols() const noexcept
 
 std::optional<Scheme> Analysis::typeOf(syntax::NodeId node) const
 {
-    return typeAt(_data->file.typed, node);
+    return typeAt(_data->file.examined.typed, node);
 }
 
 std::optional<Scheme> Analysis::typeOf(Symbol const& symbol) const
@@ -402,74 +421,17 @@ std::optional<Scheme> Analysis::typeOf(Symbol const& symbol) const
 }
 
 Analyzer::Analyzer(Catalogue const& catalogue, ModuleSource& modules):
-    _catalogue { catalogue }, _modules { modules }
+    _catalogue { catalogue }, _modules { modules }, _checker { catalogue, _modules }
 {
-}
-
-/// Finds out what a module offers, unless that is known. Its errors are added to its own diagnostics.
-std::shared_ptr<ModuleInterface const> Analyzer::check(ImportedModule& module, ModuleExports imported)
-{
-    auto const reported = module.diagnostics.all();
-    if (auto const found = _checked.find(module.path); found != _checked.end())
-    {
-        auto const& known = found->second;
-        if (known.name == module.name && known.source == module.source && known.imported == imported
-            && areEqual(known.loading, reported))
-        {
-            module.diagnostics = known.diagnostics;
-            return known.interface;
-        }
-    }
-
-    auto loading = std::vector<Diagnostic> { reported.begin(), reported.end() };
-    auto names = resolve(
-        std::move(module.file), typedtree::FileKind::Module, _catalogue, imported, module.diagnostics);
-    auto typed = infer(std::move(names), _catalogue, imported, module.diagnostics);
-    auto interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, module.name, imported));
-    module.file = std::move(typed.resolved.file);
-    ++_checkedModules;
-    _checked.insert_or_assign(module.path,
-                              CheckedModule { .name = module.name,
-                                              .source = module.source,
-                                              .loading = std::move(loading),
-                                              .imported = std::move(imported),
-                                              .diagnostics = module.diagnostics,
-                                              .interface = interface });
-    return interface;
-}
-
-/// Takes all steps from the source to the types and rules, here and nowhere else.
-AnalysedFile Analyzer::check(std::filesystem::path path, std::string source, Diagnostics& diagnostics)
-{
-    auto file = syntax::parse(std::move(source), pathForMessage(path), diagnostics);
-    auto graph = loadImports(file, path, _modules, diagnostics);
-    auto interfaces = std::vector<std::shared_ptr<ModuleInterface const>> {};
-    for (auto& module: graph.modules)
-        interfaces.push_back(check(module, exportsOf(module.imports, interfaces)));
-    auto imported = exportsOf(graph.imports, interfaces);
-    auto names = resolve(std::move(file), fileKindOf(path), _catalogue, imported, diagnostics);
-    auto typed = infer(std::move(names), _catalogue, imported, diagnostics);
-    checkExhaustiveness(typed, diagnostics);
-    checkRules(typed, _catalogue, diagnostics);
-    return { .path = std::move(path),
-             .typed = std::move(typed),
-             .modules = std::move(graph),
-             .interfaces = std::move(interfaces),
-             .imported = std::move(imported) };
 }
 
 Analysis Analyzer::analyze(std::filesystem::path path, std::string source)
 {
-    auto diagnostics = Diagnostics { pathForMessage(path) };
-    auto lines = SourceLines { source };
-    auto file = check(std::move(path), std::move(source), diagnostics);
-    auto names = namesIn(file, _catalogue);
-    auto const all = diagnostics.all();
+    auto examined = _checker.examine(std::move(source), path);
+    auto interfaces = interfacesOf(examined);
     return Analysis { std::make_unique<Analysis::Data const>(
-        std::move(lines),
-        std::move(file),
-        std::vector<Diagnostic> { all.begin(), all.end() },
-        std::move(names),
+        AnalysedFile {
+            .path = std::move(path), .examined = std::move(examined), .interfaces = std::move(interfaces) },
         _catalogue) };
 }
 

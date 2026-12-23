@@ -211,12 +211,13 @@ class ModuleSource
         return {};
     }
 
-    /// Forgets all that is remembered of files and folders, because some of them may have changed.
-    virtual void filesChanged() {}
+    /// Forgets what it remembers of the files, so that load() finds what has changed. A source that asks
+    /// another one passes this on.
+    virtual void forgetFiles() = 0;
 };
 
-/// Finds modules in a file system. It remembers what is in a folder, so make one for each check of a program,
-/// or call filesChanged().
+/// Finds modules in a file system. It remembers what is in a folder until forgetFiles() is called; Checker
+/// does that for each program.
 class FileModuleSource final: public ModuleSource
 {
   public:
@@ -231,7 +232,7 @@ class FileModuleSource final: public ModuleSource
     [[nodiscard]] std::vector<std::string> namesIn(std::string_view folder,
                                                    std::filesystem::path const& importer) override;
 
-    void filesChanged() override { _listings.clear(); }
+    void forgetFiles() override { _listings.clear(); }
 
   private:
     /// A folder to look in.

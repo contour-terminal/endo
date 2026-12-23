@@ -51,7 +51,7 @@ class CountingSource final: public ModuleSource
         return _source.canonical(path);
     }
 
-    void filesChanged() override { _source.filesChanged(); }
+    void forgetFiles() override { _source.forgetFiles(); }
 
     std::size_t loads = 0; ///< How often.
 

@@ -161,19 +161,19 @@ namespace
         NameFinder(AnalysedFile const& file, Catalogue const& catalogue):
             _file { file }, _catalogue { catalogue }
         {
-            auto const& resolved = file.typed.resolved;
+            auto const& resolved = file.examined.typed.resolved;
             addDefinitions(resolved.file.statements, {}, _own);
             for (auto const index:
                  std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(resolved.bindings.size())))
                 _bindings.insert_or_assign(resolved.bindings[index].name, index);
-            for (auto const index: std::views::iota(std::size_t { 0 }, file.modules.modules.size()))
-                _modules.emplace(file.modules.modules[index].name, index);
+            for (auto const index: std::views::iota(std::size_t { 0 }, file.examined.modules.modules.size()))
+                _modules.emplace(file.examined.modules.modules[index].name, index);
         }
 
         [[nodiscard]] AnalysedNames run() &&
         {
             constexpr auto End = SourcePosition { .line = UINT32_MAX, .column = 1 };
-            walkAll(_file.typed.resolved.file.statements, End);
+            walkAll(_file.examined.typed.resolved.file.statements, End);
             return sorted();
         }
 
@@ -215,7 +215,8 @@ namespace
             auto const found = definitions.find(std::pair { kind, std::move(name) });
             if (found == definitions.end())
                 return std::nullopt;
-            return DefinitionPlace { .file = isOwn ? _file.path : _file.modules.modules[module->second].path,
+            return DefinitionPlace { .file = isOwn ? _file.path
+                                                   : _file.examined.modules.modules[module->second].path,
                                      .range = found->second };
         }
 
@@ -223,7 +224,7 @@ namespace
         {
             auto const [found, isNew] = _definitions.try_emplace(module);
             if (isNew)
-                addDefinitions(_file.modules.modules[module].file.statements, {}, found->second);
+                addDefinitions(_file.examined.modules.modules[module].file.statements, {}, found->second);
             return found->second;
         }
 
@@ -243,7 +244,7 @@ namespace
         [[nodiscard]] std::size_t symbolOf(TopLevelRef const& ref, std::string_view /*name*/)
         {
             auto const index = static_cast<std::size_t>(ref.binding);
-            auto const& bindings = _file.typed.resolved.bindings;
+            auto const& bindings = _file.examined.typed.resolved.bindings;
             auto const& binding = bindings[index];
             auto const isProperty =
                 binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter;
@@ -269,7 +270,8 @@ namespace
         {
             return symbolFor(std::format("import {} {}", ref.module, ref.name), [&] {
                 auto kind = SymbolKind::Value;
-                if (auto const module = _modules.find(ref.module); module != _modules.end())
+                if (auto const module = _modules.find(ref.module);
+                    module != _modules.end() && _file.interfaces[module->second])
                 {
                     auto const& values = _file.interfaces[module->second]->values;
                     if (auto const value = values.find(ref.name); value != values.end())
@@ -395,8 +397,8 @@ namespace
             auto length = path.size();
             while (length != std::string_view::npos && length > 0)
             {
-                if (auto const found = _file.modules.imports.find(path.substr(0, length));
-                    found != _file.modules.imports.end())
+                if (auto const found = _file.examined.modules.imports.find(path.substr(0, length));
+                    found != _file.examined.modules.imports.end())
                     return std::pair { found->second,
                                        std::string { path.substr(std::min(length + 1, path.size())) } };
                 length = path.rfind('.', length - 1);
@@ -414,7 +416,7 @@ namespace
             if (auto const imported = importedModule(path))
             {
                 auto const& [index, inner] = *imported;
-                auto const& module = _file.modules.modules[index];
+                auto const& module = _file.examined.modules.modules[index];
                 if (inner.empty())
                     return symbolOfModule(
                         "import " + module.name,
@@ -460,7 +462,10 @@ namespace
             }
             if (auto const imported = importedModule(path))
             {
-                auto const& interface = *_file.interfaces[imported->first];
+                auto const* const known = _file.interfaces[imported->first].get();
+                if (known == nullptr)
+                    return std::nullopt;
+                auto const& interface = *known;
                 auto const whole = joined(imported->second, name);
                 if (interface.values.contains(whole))
                     return ImportRef { .module = interface.name, .name = whole };
@@ -530,7 +535,7 @@ namespace
         /// Notes a name with modules in front of it that starts a node.
         void noteWhole(syntax::NodeId node, SourceRange const& range, std::string_view name)
         {
-            auto const& targets = _file.typed.resolved.targets;
+            auto const& targets = _file.examined.typed.resolved.targets;
             auto const target = targets.find(node);
             if (target == targets.end())
                 return;
@@ -546,13 +551,13 @@ namespace
         [[nodiscard]] std::optional<TypeRef> namedTypeOf(
             syntax::NodeId node, syntax::FieldAccess access = syntax::FieldAccess::Direct) const
         {
-            auto const found = _file.typed.typeOf.find(node);
-            if (found == _file.typed.typeOf.end())
+            auto const found = _file.examined.typed.typeOf.find(node);
+            if (found == _file.examined.typed.typeOf.end())
                 return std::nullopt;
-            auto const* type = &_file.typed.types[found->second];
+            auto const* type = &_file.examined.typed.types[found->second];
             if (auto const* const option = std::get_if<typedtree::OptionType>(type);
                 option != nullptr && access == syntax::FieldAccess::Optional)
-                type = &_file.typed.types[option->value];
+                type = &_file.examined.typed.types[option->value];
             auto const* const named = std::get_if<typedtree::NamedType>(type);
             return named == nullptr
                        ? std::nullopt
@@ -572,7 +577,7 @@ namespace
                    syntax::NamePattern const& name,
                    SourceRange const& visible)
         {
-            auto const& targets = _file.typed.resolved.targets;
+            auto const& targets = _file.examined.typed.resolved.targets;
             auto const target = targets.find(pattern.id);
             if (target == targets.end())
                 return;
@@ -639,7 +644,7 @@ namespace
 
         void visit(syntax::Expr const& expr, syntax::Field const& field, SourcePosition limit)
         {
-            auto const& targets = _file.typed.resolved.targets;
+            auto const& targets = _file.examined.typed.resolved.targets;
             auto const range = nameAtEnd(expr.range, field.name);
             if (auto const target = targets.find(expr.id); target != targets.end())
             {
@@ -658,7 +663,8 @@ namespace
                 return;
             }
             walk(*field.base, limit);
-            if (auto const member = _file.typed.members.find(expr.id); member != _file.typed.members.end())
+            if (auto const member = _file.examined.typed.members.find(expr.id);
+                member != _file.examined.typed.members.end())
                 note(range, NameRole::Use, symbolOf(member->second.function, field.name), expr.id);
             else if (auto const type = namedTypeOf(field.base->id, field.access))
                 note(range, NameRole::Use, symbolOfField(*type, field.name), expr.id);
@@ -764,7 +770,7 @@ namespace
         {
             if (_depth > 0)
                 return false;
-            auto const& resolved = _file.typed.resolved;
+            auto const& resolved = _file.examined.typed.resolved;
             auto const target = resolved.targets.find(binding.target->id);
             auto const* const top =
                 target == resolved.targets.end() ? nullptr : std::get_if<TopLevelRef>(&target->second);
@@ -805,7 +811,7 @@ namespace
             for (auto const index: std::views::iota(std::size_t { 0 }, property.accessors.size()))
             {
                 auto const& accessor = property.accessors[index];
-                auto const& targets = _file.typed.resolved.targets;
+                auto const& targets = _file.examined.typed.resolved.targets;
                 auto const target = targets.find(accessor.function.target->id);
                 if (index == 0 && target != targets.end())
                 {

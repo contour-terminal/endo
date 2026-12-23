@@ -33,7 +33,7 @@ std::vector<std::string> KeptModules::namesIn(std::string_view folder, std::file
 void KeptModules::filesChanged()
 {
     _kept.clear();
-    _source.filesChanged();
+    _source.forgetFiles();
 }
 
 void KeptModules::textChanged(std::filesystem::path const& path)
@@ -65,7 +65,7 @@ void KeptModules::filesChanged(std::span<std::filesystem::path const> paths)
     });
     if (isLink || known.size() < changed.size())
         _kept.clear();
-    _source.filesChanged();
+    _source.forgetFiles();
 }
 
 } // namespace endo::frontend

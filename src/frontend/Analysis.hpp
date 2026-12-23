@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -17,6 +16,7 @@
 #include <frontend/KeptModules.hpp>
 #include <frontend/SourcePosition.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Checker.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
@@ -96,8 +96,6 @@ struct NameAt
     std::optional<syntax::NodeId> node; ///< The expression, pattern or type that is this name, if one is.
 };
 
-struct AnalysedFile;
-
 /// The result of Analyzer::analyze(). It can be moved, and pointers into it stay valid then.
 class Analysis
 {
@@ -115,8 +113,7 @@ class Analysis
     [[nodiscard]] SourceLines const& lines() const noexcept;
 
     /// @return The errors and warnings in this file, in the order in which the steps report them; a note
-    ///         belongs to the one in front of it. The errors of an imported module are in modules(), but not
-    ///         those of the rules and of patterns.
+    ///         belongs to the one in front of it. Those of an imported module are in modules().
     [[nodiscard]] std::span<Diagnostic const> diagnostics() const noexcept;
 
     /// @return The syntax tree. File::comments has all comments.
@@ -223,30 +220,12 @@ class Analyzer
     void textChanged(std::filesystem::path const& path) { _modules.textChanged(path); }
 
     /// @return How many times a module was checked, without the sources that were analysed.
-    [[nodiscard]] std::size_t checkedModules() const noexcept { return _checkedModules; }
+    [[nodiscard]] std::size_t checkedModules() const noexcept { return _checker.checkedModules(); }
 
   private:
-    /// A module that has been checked.
-    struct CheckedModule
-    {
-        std::string name;                                 ///< Its name in the program.
-        std::string source;                               ///< Its text.
-        std::vector<Diagnostic> loading;                  ///< What was reported before it was checked.
-        ModuleExports imported;                           ///< What it imports.
-        Diagnostics diagnostics;                          ///< All that was reported.
-        std::shared_ptr<ModuleInterface const> interface; ///< What other files can know about it.
-    };
-
-    [[nodiscard]] std::shared_ptr<ModuleInterface const> check(ImportedModule& module,
-                                                               ModuleExports imported);
-    [[nodiscard]] AnalysedFile check(std::filesystem::path path,
-                                     std::string source,
-                                     Diagnostics& diagnostics);
-
     Catalogue const& _catalogue;
     KeptModules _modules;
-    std::map<std::filesystem::path, CheckedModule> _checked; ///< The last form of each module, by its path.
-    std::size_t _checkedModules = 0;
+    Checker _checker; ///< Asks _modules, so it comes behind it.
 };
 
 } // namespace endo::frontend
