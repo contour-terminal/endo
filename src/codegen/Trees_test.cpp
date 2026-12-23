@@ -905,6 +905,30 @@ TEST_CASE("Trees.a_hundred_modules")
     }
 }
 
+TEST_CASE("Trees.places_in_sequences")
+{
+    // A node with a yield is cut into pieces, which still have its range.
+    auto const file = readTreeFile(fs::path { TreesFolder } / "sequence-with-yield-all-before-more.tree");
+    auto const module = compile(file.tree, {});
+    REQUIRE(module.has_value());
+    auto places = 0;
+    for (auto const index: std::views::iota(uint32_t { 0 }))
+    {
+        auto const id = ExprId { index };
+        if (!file.tree.contains(id))
+            break;
+        auto const& expr = file.tree.expr(id);
+        auto const isYield =
+            std::holds_alternative<YieldExpr>(expr.kind) || std::holds_alternative<YieldAllExpr>(expr.kind);
+        if (!isYield && !std::holds_alternative<ForRangeExpr>(expr.kind))
+            continue;
+        INFO(textOf(expr.range));
+        CHECK(std::ranges::contains(module->positions, expr.range, &SourcePosition::range));
+        ++places;
+    }
+    CHECK(places == 8);
+}
+
 TEST_CASE("Trees.what_the_session_needs_to_know")
 {
     auto const at = [](uint32_t line, uint32_t column, uint32_t endColumn) {
