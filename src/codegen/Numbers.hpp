@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+#include <codegen/FunctionBuilder.hpp>
+#include <codegen/Lowering.hpp>
+#include <typedtree/Tree.hpp>
+
+/// @file Numbers.hpp
+/// How generated code computes with each number type of the tree.
+
+namespace endo::codegen
+{
+
+/// What generated code computes a number type with. Integers of at most 32 bits are kept as `i32`, extended
+/// by their sign or by zeros.
+enum class Machine : uint8_t
+{
+    SmallSigned,   ///< Signed, at most 32 bits.
+    SmallUnsigned, ///< Unsigned, at most 32 bits; also `bool`.
+    I64,           ///< Signed, 64 bits.
+    U64,           ///< Unsigned, 64 bits.
+    F32,           ///< Floating point, 32 bits.
+    F64,           ///< Floating point, 64 bits.
+};
+
+/// How many there are.
+inline constexpr auto MachineCount = std::size_t { std::to_underlying(Machine::F64) } + 1;
+
+/// The instructions of one Machine.
+struct MachineInfo
+{
+    wasm::ValueType value {};                  ///< The WebAssembly type.
+    std::array<wasm::Opcode, 6> comparison {}; ///< By CompareOp.
+    /// By ArithOp, as far as there is an instruction. Of integers it ignores that a result may not fit.
+    std::array<std::optional<wasm::Opcode>, 6> arithmetic {};
+    std::optional<wasm::Opcode> shiftLeft;  ///< Of integers; ignores that bits may leave the type.
+    std::optional<wasm::Opcode> shiftRight; ///< Of integers; keeps the sign of a signed one.
+};
+
+/// @param machine What computes a number type.
+/// @return Its instructions.
+[[nodiscard]] MachineInfo const& machineInfo(Machine machine);
+
+/// A number type of a fixed size, or `bool`.
+struct Number
+{
+    std::string_view name; ///< Its name.
+    Machine machine;       ///< What computes it.
+    uint8_t bits;          ///< How many bits it has.
+    int64_t least;         ///< The smallest value of an integer type.
+    uint64_t most;         ///< The largest value of an integer type.
+
+    /// @return The instructions that compute it.
+    [[nodiscard]] MachineInfo const& info() const { return machineInfo(machine); }
+
+    /// @return Whether it is `f32` or `f64`.
+    [[nodiscard]] bool isFloat() const { return machine == Machine::F32 || machine == Machine::F64; }
+
+    /// @return Whether it has at most 32 bits and is no float.
+    [[nodiscard]] bool isSmall() const
+    {
+        return machine == Machine::SmallSigned || machine == Machine::SmallUnsigned;
+    }
+
+    /// @return Whether it is a signed integer.
+    [[nodiscard]] bool isSigned() const { return machine == Machine::SmallSigned || machine == Machine::I64; }
+};
+
+/// The number that a type of the tree is.
+/// @param lowering The function under construction.
+/// @param type The type.
+/// @return The number; or nothing if it is none of a fixed size.
+[[nodiscard]] std::optional<Number> numberOf(Lowering& lowering, typedtree::TypeId type);
+
+/// The number type of an operation of the tree.
+/// @param lowering The function under construction.
+/// @param type The type of its operands.
+/// @return The type; or the error that it is not supported yet.
+[[nodiscard]] std::expected<Number, CompileError> requireNumber(Lowering& lowering, typedtree::TypeId type);
+
+/// Pushes an integer.
+/// @param code The function under construction.
+/// @param number Its type.
+/// @param value The integer; of `u64`, the one with the same bits.
+void pushInteger(FunctionBuilder& code, Number const& number, int64_t value);
+
+/// Compares the two values on the stack.
+/// @param code The function under construction.
+/// @param number Their type.
+/// @param op How to compare them.
+void emitComparison(FunctionBuilder& code, Number const& number, typedtree::CompareOp op);
+
+} // namespace endo::codegen

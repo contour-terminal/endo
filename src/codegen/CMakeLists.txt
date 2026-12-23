@@ -16,6 +16,8 @@ if(ENDO_TESTING)
         LoweringNumbers.cpp
         ModuleBuilder.cpp
         ModuleBuilder.hpp
+        Numbers.cpp
+        Numbers.hpp
         Representation.cpp
         Representation.hpp
         RuntimeTypes.cpp
