@@ -4,7 +4,9 @@
 #include <core/testing/ScopedWorkingDirectory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <initializer_list>
 #include <string>
@@ -189,6 +191,36 @@ TEST_CASE("cp -r with relative paths and links", "[commands]")
     CHECK(files.readFile("backup/file") == "text");
     CHECK(runWith(services, { "cp", "from/fileLink", "copy" }) == Outcome {});
     CHECK_FALSE(files.isSymlink("copy"));
+}
+
+TEST_CASE("cp -r into a directory", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto const current = core::testing::ScopedWorkingDirectory { directory.path() };
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.createDirectories("from/sub").has_value());
+    REQUIRE(files.createDirectories("to").has_value());
+    REQUIRE(files.writeFile("from/file", "text").has_value());
+
+    struct Row
+    {
+        std::string source;
+        std::string copy; ///< Where the file is afterwards.
+    };
+
+    auto const row = GENERATE(Row { .source = "from", .copy = "to/from/file" },
+                              Row { .source = "from/", .copy = "to/from/file" },
+                              Row { .source = "from//", .copy = "to/from/file" },
+                              Row { .source = "from/.", .copy = "to/file" },
+                              // Not to/.., which is where the source is.
+                              Row { .source = "from/sub/..", .copy = "to/file" });
+    CAPTURE(row.source);
+    auto services = Services {};
+    services.fileSystem = &files;
+    CHECK(runWith(services, { "cp", "-r", row.source, "to" }) == Outcome {});
+    CHECK(files.readFile(row.copy) == "text");
+    CHECK(std::ranges::distance(std::filesystem::directory_iterator { directory.path() }) == 2);
+    CHECK(files.exists("to/file") != files.exists("to/from"));
 }
 
 TEST_CASE("cp -r does not replace a file by a link to it", "[commands]")
