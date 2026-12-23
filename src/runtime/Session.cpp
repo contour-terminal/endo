@@ -779,8 +779,13 @@ std::expected<Ending, std::string> Session::State::endingOf(
         case EndingKind::Failed: return Failed { .code = first, .message = std::exchange(message, {}) };
         case EndingKind::Exit: return Exited { .code = first };
         case EndingKind::Cancelled:
-            if (hostSide->interrupts.reason() == Interrupts::Reason::Limit)
-                return LimitReached {};
+            switch (hostSide->interrupts.reason())
+            {
+                case Interrupts::Reason::Limit: return LimitReached {};
+                case Interrupts::Reason::NobodyReads: return NobodyReads {};
+                case Interrupts::Reason::None:
+                case Interrupts::Reason::Press: break;
+            }
             return Cancelled {};
         case EndingKind::Foreign: break;
     }

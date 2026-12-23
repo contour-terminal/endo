@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: fold takes the start, the function and the list, and combines from the left
+# expect: 4
+# expect: <abc
+# expect: 42
+# expect:
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+let empty: list<bigint> = []
+
+println (fold 10 (fun left x -> left - x) numbers)
+println (fold "<" (fun text word -> $"{text}{word}") ["a"; "b"; "c"])
+println (fold 42 (fun left x -> left - x) empty)

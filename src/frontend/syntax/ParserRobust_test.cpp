@@ -100,7 +100,9 @@ TEST_CASE("Nesting has a limit", "[frontend][parser]")
     REQUIRE(result.diagnostics.size() == 1);
     CHECK_THAT(result.diagnostics.front().message,
                ContainsSubstring("nested too deeply, split this expression"));
-    REQUIRE(result.file.statements.size() == 2);
+    auto const* const last = std::get_if<Let>(&result.file.statements.back()->node);
+    REQUIRE(last != nullptr);
+    CHECK(std::get<NamePattern>(last->bindings.front().target->node).name == "ok");
     CHECK(isSound(result.file));
 }
 

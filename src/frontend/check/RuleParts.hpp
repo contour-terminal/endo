@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Inference.hpp>
+#include <frontend/check/Reports.hpp>
+#include <frontend/syntax/Syntax.hpp>
+
+/// The parts of checkRules(). Each one goes through the file on its own.
+namespace endo::frontend
+{
+
+/// What a rule looks at.
+struct RuleInput
+{
+    TypedFile const& file;      ///< The file.
+    Catalogue const& catalogue; ///< The built-in functions and types.
+};
+
+/// @param node An expression or pattern.
+/// @return The type that inference found for it, or null if it has none.
+[[nodiscard]] typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node);
+
+/// @return Whether a value of a type must be closed.
+[[nodiscard]] bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type);
+
+/// Reports values that a statement gives and nobody uses.
+void checkUnusedValues(RuleInput const& input, Reports& reports);
+
+/// Reports a `let mut` that a function inside of its block uses.
+void checkCapturedVariables(RuleInput const& input, Reports& reports);
+
+/// Reports what may not stand where it does: `exit`, `break`, `continue` and commands.
+void checkPlaces(RuleInput const& input, Reports& reports);
+
+/// Reports a `yield` in a part of a `seq` that closes values at its end. Every other wrong place of a `yield`
+/// is an error of inference.
+void checkYields(RuleInput const& input, Reports& reports);
+
+/// Reports values that must be closed and are bound by a plain `let`.
+void checkClosedValues(RuleInput const& input, Reports& reports);
+
+/// Reports types that contain themselves in the argument of a function. With such a type, a program could
+/// loop without a visible recursion.
+void checkRecursiveTypes(RuleInput const& input, Reports& reports);
+
+/// Reports functions that a module exports without their types.
+void checkExportedFunctions(RuleInput const& input, Reports& reports);
+
+} // namespace endo::frontend

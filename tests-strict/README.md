@@ -5,9 +5,11 @@ A first set of programs in the strict language, most of them converted from `tes
 [design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The language".
 How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
 
-For now, only the test `Corpus_test.cpp` in `src/frontend/syntax/` reads these files: each must parse without a
-message, unless it states an error of the parser. Nothing checks their types or runs them yet. `endo-test` learns
-`# mode: check` later. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
+For now, only the tests `syntax/Corpus_test.cpp`, `check/Resolver_test.cpp` and `check/Program_test.cpp` in
+`src/frontend/` read these files: each must parse, its names must refer to something, and its types must fit, also
+those of the modules that it imports, unless it states an error. A new program with a mistake in a name also goes into
+the list in `Resolver_test.cpp`. Nothing runs them yet.
+`endo-test` learns `# mode: check` later. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
 
 ## Adding a file
 
@@ -19,7 +21,7 @@ message, unless it states an error of the parser. Nothing checks their types or 
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
-  exceptions. `examples/file_io.endo` writes a file to `/tmp` and deletes it again.
+  exceptions. `examples/file_io.endo` and `stdlib/file_read_line.endo` write a file to `/tmp` and delete it again.
 
 ## What changed in the conversion
 
@@ -69,7 +71,11 @@ every feature, and some features appear more than once. Some files combine sever
 - in `lists/`, one file for each of the functions `reduce`, `find`, `exists`, `forall`, `sort`, `sortBy`, `distinct`,
   `reverse`, `take`, `drop`, `zip`, `flatten`, `nth`, `last`, `replicate`, `tail` and `isEmpty`, each with an edge case
   such as an empty list; `lists/list_groupBy_pipeline` has one now too;
-- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`.
+- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`;
+- `lists/list_fold`, `lists/list_fold_pipeline`, `lists/list_sort_nan`, `lists/char_range_edges`, `arithmetic/checked_mod`,
+  `arithmetic/try_bigint` and the folder `stdlib/`: the order of arguments and the edge cases of built-in functions, as
+  `src/runtime/library/` states them. Some differ from what today's `endo` does, for example `File.readLine` and
+  `Json.query`, which return a `result`.
 
 Not converted from these folders:
 

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include <frontend/syntax/Natives.hpp>
+#include <frontend/syntax/Parser.hpp>
+
+namespace endo::frontend::syntax
+{
+
+namespace
+{
+    // These words have a meaning only in such files, so the table of words does not have them.
+    constexpr auto ValWord = std::string_view { "val" };
+    constexpr auto MarksWord = std::string_view { "marks" };
+    constexpr auto ClosedWord = std::string_view { "closed" };
+    constexpr auto ByWord = std::string_view { "by" };
+} // namespace
+
+NativesFile parseNatives(std::string source, std::string fileName, Diagnostics& diagnostics)
+{
+    return Parser { std::move(source), std::move(fileName), diagnostics }.parseNativesFile();
+}
+
+NativesFile Parser::parseNativesFile()
+{
+    auto file = NativesFile {};
+    // No strings stand in these files.
+    auto const ticks = TickScope { *this, TickMeaning::TypeName };
+    readFirst();
+    _layout = blockLayout();
+    while (!at(Token::EndOfInput))
+    {
+        auto const statement = peek().serial;
+        parseNativeItem(file);
+        endStatement();
+        if (_failed)
+            std::ignore = recover(statement);
+    }
+    reportUnclosedComment();
+    return file;
+}
+
+/// Reads one declaration and adds it to the file.
+void Parser::parseNativeItem(NativesFile& file)
+{
+    if (peek().text == ValWord)
+        file.values.push_back(parseNativeValue());
+    else if (peek().word != Word::Type)
+        failExpected("'val' or 'type'");
+    else if (_cursor.ahead(2).text == ClosedWord)
+        file.closedTypes.push_back(parseClosedType());
+    else
+        file.types.push_back(parseTypeDecl().stmt);
+}
+
+/// `val name<'a: limit> : type marks kind, kind`
+NativeValue Parser::parseNativeValue()
+{
+    auto const opening = Opening { .text = ValWord, .range = peek().range };
+    take();
+    auto name = parseMemberName("the name of the function");
+    auto parameters =
+        at(Token::Less) && !isBoundary(peek()) ? parseTypeParameters() : std::vector<TypeParameter> {};
+    if (!at(Token::Colon))
+        failExpected("':' and a type", "after the name in", opening);
+    auto type = parseTypeAnnotation();
+    auto marks = std::vector<Identifier> {};
+    if (peek().text == MarksWord && !isBoundary(peek()))
+        do
+        {
+            take(); // the `marks` or `,`
+            marks.push_back(parseIdentifier("a kind of mark"));
+        } while (at(Token::Comma));
+    return { .range = spanFrom(opening.range),
+             .name = std::move(name),
+             .parameters = std::move(parameters),
+             .type = std::move(type),
+             .marks = std::move(marks) };
+}
+
+/// `type Name closed by function`
+ClosedType Parser::parseClosedType()
+{
+    auto const start = peek().range;
+    take();
+    auto name = parseIdentifier("the name of the type");
+    take(); // the `closed`
+    if (peek().text != ByWord)
+        failExpected("'by' and the function that closes it");
+    take();
+    auto closedBy = parseMemberName("the function that closes it");
+    return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+}
+
+/// A name with the modules in front of it.
+/// @param what What it names, for an error.
+Identifier Parser::parseMemberName(std::string_view what)
+{
+    auto const start = peek().range;
+    if (!peek().isName() || isBoundary(peek()))
+        failExpected(what);
+    auto name = parseDottedName();
+    return { .range = spanFrom(start), .name = std::move(name) };
+}
+
+} // namespace endo::frontend::syntax

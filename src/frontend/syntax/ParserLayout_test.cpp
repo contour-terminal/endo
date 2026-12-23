@@ -928,3 +928,15 @@ TEST_CASE("Lines that begin with an operator in brackets", "[frontend][parser]")
         { "{ if a then b\n  else c\n  |> f }", "(block (|> (if a b c) f))" },
     })));
 }
+
+TEST_CASE("Lines that no other test tells from their neighbours", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        // The inner block starts further left than the arms, so a line in the column of the arms is one.
+        { "match x with\n    | A ->\n  if p then\n    & a\n    | B -> c",
+          "(match x (arm A (if p (command (run a)))) (arm B c))" },
+        // In brackets, a stage of a command may stand further left than the body.
+        { "f (fun x ->\n      & a\n  | b)", "(call f (lambda x (command (run a) (run b))))" },
+        { "[ let y = 1 in\n     & a\n   | b ]", "(list (in (let y 1) (command (run a) (run b))))" },
+    })));
+}

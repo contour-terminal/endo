@@ -49,7 +49,7 @@ namespace
                 auto const text = readText(services.store, std::get<api::Ref>(args[1]));
                 if (!text)
                     return hostFailure(services, "write", "the text is not an array of bytes");
-                services.host.write(static_cast<Stream>(stream), *text);
+                services.interrupts.noteWritten(services.host.write(static_cast<Stream>(stream), *text));
                 return {};
             });
     }
@@ -59,7 +59,8 @@ namespace
     {
         return api::makeTypedHostFunction<void(int32_t, int32_t)>(
             [services](int32_t module, int32_t mark) noexcept {
-                services.host.write(Stream::Error, services.describeFailure(module, mark));
+                services.interrupts.noteWritten(
+                    services.host.write(Stream::Error, services.describeFailure(module, mark)));
             });
     }
 

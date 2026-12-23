@@ -21,6 +21,8 @@ namespace endo::runtime
 /// - The first press during cleanup prints a warning. The program ends once the cleanup is done.
 /// - The next one abandons the cleanup.
 ///
+/// If nobody reads its output any more, the program is stopped as by a press, once and without a warning.
+///
 /// With a time limit also:
 ///
 /// - When it is reached, this counts as a press, but without a warning.
@@ -40,9 +42,10 @@ class Interrupts
     /// What ended a program first.
     enum class Reason : uint8_t
     {
-        None,  ///< Nothing of what is decided here.
-        Press, ///< Ctrl-C.
-        Limit, ///< The time limit.
+        None,        ///< Nothing of what is decided here.
+        Press,       ///< Ctrl-C.
+        Limit,       ///< The time limit.
+        NobodyReads, ///< Nobody reads its output any more.
     };
 
     /// @param host Knows about Ctrl-C and prints the warning; must outlive this object.
@@ -53,10 +56,29 @@ class Interrupts
     /// @param limit How long it may run; nothing for as long as it wants.
     void startProgram(std::optional<std::chrono::milliseconds> limit = std::nullopt) noexcept;
 
+    /// Notes how writing the output of a program ended.
+    /// @param result What the host said.
+    void noteWritten(platform::WriteResult result) noexcept
+    {
+        if (result == platform::WriteResult::Closed && _reader == Reader::Present)
+            _reader = Reader::Gone;
+    }
+
     /// Answers a program that asks for Ctrl-C.
     /// @param phase What the program is doing.
     /// @return What it is to do now.
     [[nodiscard]] InterruptAnswer answer(InterruptPhase phase) noexcept;
+
+    /// As answer(), but does not mind whether somebody reads the output: for a command, which finds that out
+    /// itself.
+    /// @param phase What the program is doing.
+    /// @return What it is to do now.
+    [[nodiscard]] InterruptAnswer answerForCommand(InterruptPhase phase) noexcept;
+
+    /// As answer(), but only about the reader of the output.
+    /// @param phase What the program is doing.
+    /// @return What it is to do now.
+    [[nodiscard]] InterruptAnswer answerReader(InterruptPhase phase) noexcept;
 
     /// @return Whether the program was told to abandon its cleanup.
     [[nodiscard]] bool isCleanupAbandoned() const noexcept { return _state == State::Abandoned; }
@@ -76,6 +98,14 @@ class Interrupts
         Abandoned,
     };
 
+    /// Whether somebody reads the output.
+    enum class Reader : uint8_t
+    {
+        Present,
+        Gone, ///< Not any more, and the program goes on so far.
+        Done, ///< Not any more, and the program is ending because of that or of something else.
+    };
+
     /// Answers a press.
     [[nodiscard]] InterruptAnswer answerPress(InterruptPhase phase) noexcept;
 
@@ -88,7 +118,8 @@ class Interrupts
     Host* _host;                                    ///< Never null.
     core::IClock const* _clock;                     ///< Never null.
     State _state = State::NotWarned;                ///< Of the program that is running.
-    Reason _reason = Reason::None;                  ///< The same.
+    Reader _reader = Reader::Present;               ///< Of its output.
+    Reason _reason = Reason::None;                  ///< Why it is ending.
     std::optional<core::SteadyTimePoint> _deadline; ///< For what the program does now.
     bool _isDeadlineOfCleanup = false;              ///< Whether that is the last one.
 };

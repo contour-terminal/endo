@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Process.kill and Process.signal refuse numbers that name no process or signal
+# expect: error
+# expect: error
+# expect: error
+# expect: error
+# expect: error
+# expect:
+# mode: check
+
+uses console, process
+
+let show (sent: result<unit, str>): str =
+    match sent with
+    | Ok _ -> "sent"
+    | Error _ -> "error"
+
+println (Process.kill 0 |> show)
+println (Process.kill (-1) |> show)
+println (Process.kill 9223372036854775807 |> show)
+println (Process.signal 0 (-1) |> show)
+println (Process.signal 100000 1 |> show)

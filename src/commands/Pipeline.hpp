@@ -181,6 +181,10 @@ struct Services
     /// goes on: `& rm -r tmp` in a cleanup has to do its work. For the second press it answers Abandon.
     std::function<Interrupt()> takeInterrupt;
 
+    /// Called by run() before it returns, if a built-in command could not write because nobody reads the
+    /// standard output any more. That is no failure of the command. Empty if it does not matter.
+    std::function<void()> readerIsGone;
+
     /// Notes a Ctrl-C that endo did not see, so that the next takeInterrupt() answers as for any other. While
     /// a job owns the terminal, the key only reaches the job. If empty, such a press counts as
     /// Interrupt::Noted.

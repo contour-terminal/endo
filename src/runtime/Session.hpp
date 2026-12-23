@@ -74,6 +74,12 @@ struct Cancelled
     bool operator==(Cancelled const&) const = default;
 };
 
+/// The program was stopped because nobody reads its output any more. Its cleanup has run.
+struct NobodyReads
+{
+    bool operator==(NobodyReads const&) const = default;
+};
+
 /// A call reached its time limit, which ended the function and what it had started. If its cleanup took too
 /// long as well, that was abandoned.
 struct LimitReached
@@ -89,9 +95,16 @@ struct Abandoned
     bool operator==(Abandoned const&) const = default;
 };
 
-/// How a program ended. LimitReached is only for calls.
-using Ending =
-    std::variant<Completed, Failure, RuntimeFailure, Failed, Exited, Cancelled, LimitReached, Abandoned>;
+/// How a program ended. LimitReached is only for calls of kept functions, and NobodyReads only for programs.
+using Ending = std::variant<Completed,
+                            Failure,
+                            RuntimeFailure,
+                            Failed,
+                            Exited,
+                            Cancelled,
+                            NobodyReads,
+                            LimitReached,
+                            Abandoned>;
 
 /// A definition that a prompt command exports.
 struct DefinitionName

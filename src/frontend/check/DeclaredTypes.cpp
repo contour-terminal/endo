@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <iterator>
+#include <utility>
+
+#include <frontend/check/DeclaredTypes.hpp>
+#include <frontend/syntax/Table.hpp>
+
+namespace endo::frontend
+{
+
+DeclaredField const* DeclaredRecord::find(std::string_view field) const
+{
+    return syntax::findRow(fields, field, &DeclaredField::name);
+}
+
+DeclaredCase const* DeclaredUnion::find(std::string_view caseName) const
+{
+    return syntax::findRow(cases, caseName, &DeclaredCase::name);
+}
+
+void DeclaredTypes::addName(TypeName const& name, TypeParameters parameters)
+{
+    _parameters.insert_or_assign(name, std::move(parameters));
+}
+
+TypeParameters const* DeclaredTypes::parametersOf(TypeName const& name) const
+{
+    auto const known = _parameters.find(name);
+    return known == _parameters.end() ? nullptr : &known->second;
+}
+
+void DeclaredTypes::add(DeclaredRecord record)
+{
+    auto const name = record.name;
+    auto [contents, isNew] = _contents.try_emplace(name);
+    if (!isNew)
+        return;
+    auto const& added = _records.emplace(name, std::move(record)).first->second;
+    for (auto const& field: added.fields)
+    {
+        contents->second.push_back(field.type);
+        if (auto& owners = _byField[field.name]; owners.empty() || owners.back() != &added)
+            owners.push_back(&added);
+    }
+}
+
+void DeclaredTypes::add(DeclaredUnion type)
+{
+    auto const name = type.name;
+    auto [contents, isNew] = _contents.try_emplace(name);
+    if (!isNew)
+        return;
+    for (auto const& each: type.cases)
+        for (auto const& part: each.parts)
+            contents->second.push_back(part.type);
+    _unions.emplace(name, std::move(type));
+}
+
+void DeclaredTypes::add(DeclaredAlias type)
+{
+    auto const name = type.name;
+    if (_contents.try_emplace(name, std::vector { type.base }).second)
+        _aliases.emplace(name, std::move(type));
+}
+
+DeclaredUnion const* DeclaredTypes::findUnion(TypeName const& name) const
+{
+    auto const known = _unions.find(name);
+    return known == _unions.end() ? nullptr : &known->second;
+}
+
+DeclaredAlias const* DeclaredTypes::findAlias(TypeName const& name) const
+{
+    auto const known = _aliases.find(name);
+    return known == _aliases.end() ? nullptr : &known->second;
+}
+
+DeclaredRecord const* DeclaredTypes::findRecord(TypeName const& name) const
+{
+    auto const known = _records.find(name);
+    return known == _records.end() ? nullptr : &known->second;
+}
+
+std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::string_view const> fields,
+                                                              FieldMatch match,
+                                                              TypeOrigin origin) const
+{
+    // The rarest field leaves the fewest records to look at.
+    auto const* fewest = static_cast<std::vector<DeclaredRecord const*> const*>(nullptr);
+    for (auto const field: fields)
+    {
+        auto const owners = _byField.find(field);
+        if (owners == _byField.end())
+            return {};
+        if (fewest == nullptr || owners->second.size() < fewest->size())
+            fewest = &owners->second;
+    }
+    auto found = std::vector<DeclaredRecord const*> {};
+    if (fewest == nullptr)
+        return found;
+    std::ranges::copy_if(*fewest, std::back_inserter(found), [&](DeclaredRecord const* record) {
+        return record->origin == origin
+               && (match == FieldMatch::Some || record->fields.size() == fields.size())
+               && std::ranges::all_of(fields,
+                                      [&](auto const field) { return record->find(field) != nullptr; });
+    });
+    return found;
+}
+
+void DeclaredTypes::findLimits(Unifier& unifier)
+{
+    for (auto const limit: { TypeLimit::Comparable, TypeLimit::FunctionFree })
+        findLimit(unifier, limit);
+    findOrdered(unifier);
+}
+
+/// A type with a condition is ordered as its base type is. That can be another such type, and none is its own
+/// base. So it starts with those that are made of another type, and goes from there to the ones made of them.
+void DeclaredTypes::findOrdered(Unifier& unifier)
+{
+    auto users = std::map<TypeName, std::vector<TypeName>> {};
+    auto todo = std::vector<TypeName> {};
+    for (auto const& [name, alias]: _aliases)
+    {
+        auto const base = unifier.part(alias.base.type, 1);
+        auto const isOpen = unifier.kind(base) == TermKind::Variable || unifier.kind(base) == TermKind::Rigid;
+        if (unifier.kind(base) == TermKind::Named && findAlias(unifier.nameOf(base)) != nullptr)
+            users[unifier.nameOf(base)].push_back(name);
+        else if (!isOpen && unifier.meetsItself(base, TypeLimit::Ordered))
+            todo.push_back(name);
+    }
+    while (!todo.empty())
+    {
+        auto const name = std::move(todo.back());
+        todo.pop_back();
+        _ordered.insert(name);
+        if (auto const known = users.find(name); known != users.end())
+            todo.insert(todo.end(), known->second.begin(), known->second.end());
+    }
+}
+
+/// A type breaks a limit if a part of it does, also through other types. It starts with those that do so
+/// themselves, and goes from there to the types that use them.
+void DeclaredTypes::findLimit(Unifier& unifier, TypeLimit limit)
+{
+    auto users = std::map<TypeName, std::vector<TypeName>> {};
+    auto todo = std::vector<TypeName> {};
+    for (auto const& [name, contents]: _contents)
+        for (auto const& content: contents)
+            for (auto const part: unifier.partsFirst(unifier.part(content.type, 1)))
+            {
+                if (unifier.kind(part) == TermKind::Named)
+                    users[unifier.nameOf(part)].push_back(name);
+                if (!unifier.meetsItself(part, limit))
+                    todo.push_back(name);
+            }
+    while (!todo.empty())
+    {
+        auto const name = std::move(todo.back());
+        todo.pop_back();
+        auto& notMet = _notMet[name];
+        if (notMet.contains(limit))
+            continue;
+        notMet = notMet | LimitSet { limit };
+        if (auto const known = users.find(name); known != users.end())
+            todo.insert(todo.end(), known->second.begin(), known->second.end());
+    }
+}
+
+bool DeclaredTypes::meets(TypeName const& type, TypeLimit limit) const
+{
+    if (limit == TypeLimit::Ordered)
+        return _ordered.contains(type);
+    auto const known = _notMet.find(type);
+    return known == _notMet.end() || !known->second.contains(limit);
+}
+
+} // namespace endo::frontend

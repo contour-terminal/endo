@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A module that defines a name twice
+# expect-error: 'limit' is already defined in line 7
+# mode: check
+
+let limit = 10
+
+let limit = 20

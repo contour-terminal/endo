@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: checkedMod has the sign of the left operand, and is None only for the divisor 0
+# expect: Some 1
+# expect: Some -1
+# expect: Some 1
+# expect: None
+# expect: Some 0
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+let lowest: i8 = -128
+let minusOne: i8 = -1
+
+println (checkedMod 7 3)
+println (checkedMod (-7) 3)
+println (checkedMod 7 (-3))
+println (checkedMod 7 0)
+println (checkedMod lowest minusOne)
+println (checkedDiv lowest minusOne)

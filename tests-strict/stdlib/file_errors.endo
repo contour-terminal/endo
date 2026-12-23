@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a wrong mode, a missing file and a missing directory are errors
+# expect: true
+# expect: true
+# expect: true
+# expect: true
+# expect: false
+# expect: Ok ()
+# expect: error
+# expect: error
+# expect: error
+# expect: error
+# expect:
+# mode: check
+
+uses console, fs.read, fs.write
+
+let path = "/tmp/endo_does_not_exist/file.txt"
+
+let isError (value: result<'a, str>): bool =
+    match value with
+    | Ok _ -> false
+    | Error _ -> true
+
+println (ls "/tmp/endo_does_not_exist" |> isError)
+println (File.readAll path |> isError)
+println (File.writeAll path "text" |> isError)
+println (File.size "/tmp" |> isError)
+println (File.exists path)
+println (File.delete path)
+
+for mode in ["r"; "rw"; "x"; ""] do
+    match File.open path mode with
+    | Ok _ -> println "opened"
+    | Error _ -> println "error"
