@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,7 +16,6 @@
 #include <vector>
 
 #include <codegen/Exits.hpp>
-#include <codegen/FunctionValues.hpp>
 #include <codegen/Lowering.hpp>
 
 namespace endo::codegen
@@ -262,24 +263,31 @@ void Exits::leaveFunction(Representation const& representation)
 Lowered closeResource(Lowering& lowering, Target const& close, ExprKind resource, SourceRange range)
 {
     auto const& tree = lowering.module().tree();
-    auto const* const used = tree.findUsedFunction(close);
-    auto const function =
-        knownFunction(lowering.module(), close, {}, used != nullptr ? used->type : TypeId {});
-    if (!function)
-        return std::unexpected { function.error() };
+    auto const signature =
+        std::visit(core::Overloaded {
+                       [&](TopLevelRef const& target) {
+                           auto const& function = std::get<Function>(tree.binding(target.binding).definition);
+                           return FunctionType { .parameter = function.params.front().type,
+                                                 .result = tree.expr(function.body).type };
+                       },
+                       [&](auto const& /*target*/) {
+                           return std::get<FunctionType>(tree.types()[tree.findUsedFunction(close)->type]);
+                       },
+                   },
+                   close);
     auto const argument = lowering.invent({ .kind = std::move(resource),
-                                            .type = function->parameters.front(),
+                                            .type = signature.parameter,
                                             .range = range,
                                             .children = {},
                                             .marks = {} });
     auto const call = lowering.invent({ .kind = CallDirectExpr { .target = close, .typeArguments = {} },
-                                        .type = function->result,
+                                        .type = signature.result,
                                         .range = range,
                                         .children = { argument },
                                         .marks = {} });
     return lowering.lower(call).transform([&] {
         // Nobody else gets to see an error.
-        if (std::holds_alternative<ResultType>(tree.types()[function->result]))
+        if (std::holds_alternative<ResultType>(tree.types()[signature.result]))
             callRuntime(lowering, "print_error");
     });
 }
