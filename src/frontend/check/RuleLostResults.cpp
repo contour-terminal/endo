@@ -52,7 +52,7 @@ namespace
             {
                 // To take apart what the program still has loses nothing.
                 if (!binding.parameters.empty()
-                    || (takesApart(*binding.target) && isKept(_file, *binding.body, isPropertyRead)))
+                    || (takesApart(*binding.target) && isKeptInside(_file, *binding.body, isPropertyRead)))
                     continue;
                 look(*binding.target, { .let = statement.id, .visibility = let.visibility, .whole = {} });
             }

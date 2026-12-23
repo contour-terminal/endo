@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <concepts>
+#include <string_view>
 #include <variant>
 
 #include <frontend/check/Inference.hpp>
@@ -39,6 +42,52 @@ namespace endo::frontend
             return field != nullptr || std::holds_alternative<syntax::Name>(source->node)
                    || std::holds_alternative<syntax::Placeholder>(source->node);
     }
+}
+
+/// The built-in functions whose result holds what is in their argument.
+inline constexpr auto PassingFunctions = std::to_array<std::string_view>({ "force", "ref" });
+
+/// @return Whether a built-in function is one of PassingFunctions.
+[[nodiscard]] inline bool handsOut(BuiltinRef const& function)
+{
+    return std::ranges::contains(PassingFunctions, function.name);
+}
+
+/// Like isKept(), but looks also through `force` and `ref`: what `force l` gives is still in `l`.
+/// @return Whether the program still has the value of the expression afterwards.
+[[nodiscard]] bool isKeptInside(TypedFile const& file,
+                                syntax::Expr const& expr,
+                                std::predicate<Target const&> auto const& isProperty)
+{
+    auto const passesOn = [&](syntax::Expr const& function) {
+        auto const target = file.resolved.targets.find(function.id);
+        if (target == file.resolved.targets.end())
+            return false;
+        auto const* const builtin = std::get_if<BuiltinRef>(&target->second);
+        return builtin != nullptr && handsOut(*builtin);
+    };
+    auto const* source = &expr;
+    while (!isKept(file, *source, isProperty))
+    {
+        auto const isWhole =
+            !file.resolved.targets.contains(source->id) && !file.members.contains(source->id);
+        if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+            source = paren->inner.get();
+        else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
+            source = index->base.get();
+        else if (auto const* const field = std::get_if<syntax::Field>(&source->node);
+                 field != nullptr && isWhole)
+            source = field->base.get();
+        else if (auto const* const call = std::get_if<syntax::Call>(&source->node);
+                 call != nullptr && call->arguments.size() == 1 && passesOn(*call->callee))
+            source = call->arguments.front().get();
+        else if (auto const* const pipe = std::get_if<syntax::Binary>(&source->node);
+                 pipe != nullptr && pipe->op == syntax::BinaryOp::Pipe && passesOn(*pipe->right))
+            source = pipe->left.get();
+        else
+            return false;
+    }
+    return true;
 }
 
 } // namespace endo::frontend

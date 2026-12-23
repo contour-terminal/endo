@@ -59,7 +59,7 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     collectTopLevel(_file.resolved.file.statements);
     leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
-    if (!_reported.empty())
+    if (!_reported.empty() || !_mixedPatterns.empty())
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),
                     .notChecked = notCheckedIn(_body.frames.front()),
