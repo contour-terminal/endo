@@ -245,7 +245,7 @@ endif()
 
 if(ENDO_ISOLINE_SHELL)
     target_sources(endo-shell PRIVATE engine/Engine.hpp engine/Engine.cpp)
-    target_link_libraries(endo-shell PRIVATE endo-codegen endo-runtime)
+    target_link_libraries(endo-shell PRIVATE endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -345,12 +345,14 @@ if(ENDO_TESTING)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
 
-    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows: "<test>|<tree>|<exit code>|<output>".
+    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows: "<test>|<file>|<exit code>|<output>".
     # The program of engine-environment sees a variable that Env.set has set.
     if(ENDO_ISOLINE_SHELL)
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally"
-            "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$")
+            "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$"
+            "engine-source|tests-strict/arithmetic/exec_arith_div.endo|0|^5$"
+            "engine-mistake|tests-strict/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8")
     else()
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline")
@@ -358,14 +360,14 @@ if(ENDO_TESTING)
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")
         list(GET _row 0 _name)
-        list(GET _row 1 _tree)
+        list(GET _row 1 _file)
         list(GET _row 2 _exit)
         list(GET _row 3 _text)
         add_test(
             NAME ${_name}
             COMMAND ${CMAKE_COMMAND}
                 -DENDO=$<TARGET_FILE:endo-bin>
-                -DTREE=${CMAKE_SOURCE_DIR}/${_tree}
+                -DFILE=${CMAKE_SOURCE_DIR}/${_file}
                 -DEXPECT_EXIT=${_exit}
                 "-DEXPECT_TEXT=${_text}"
                 -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake

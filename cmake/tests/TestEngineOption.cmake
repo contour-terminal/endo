@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Runs a typed tree with `endo --engine=isoline` and compares what comes of it. CTest alone cannot tell one
+# Runs a source file or typed tree with `endo --engine=isoline` and compares what comes of it. CTest alone cannot tell one
 # exit code from another. A build without ENDO_ISOLINE_SHELL has to refuse the option.
 #
 # Run via:
-#   cmake -DENDO=<endo> -DTREE=<file> -DEXPECT_EXIT=<code> -DEXPECT_TEXT=<regex> -P cmake/tests/TestEngineOption.cmake
+#   cmake -DENDO=<endo> -DFILE=<file> -DEXPECT_EXIT=<code> -DEXPECT_TEXT=<regex> -P cmake/tests/TestEngineOption.cmake
 
-foreach(_parameter IN ITEMS ENDO TREE EXPECT_EXIT EXPECT_TEXT)
+foreach(_parameter IN ITEMS ENDO FILE EXPECT_EXIT EXPECT_TEXT)
     if("${${_parameter}}" STREQUAL "")
         message(FATAL_ERROR "engine-option: ${_parameter} must be set.")
     endif()
 endforeach()
 
 execute_process(
-    COMMAND "${ENDO}" --engine=isoline "${TREE}"
+    COMMAND "${ENDO}" --engine=isoline "${FILE}"
     RESULT_VARIABLE _exit
     OUTPUT_VARIABLE _output
     ERROR_VARIABLE _output

@@ -4,41 +4,32 @@
 #include <shell/TTY.hpp>
 #include <shell/engine/Engine.hpp>
 
-#include <http/HttpClient.hpp>
-
-#include <core/Overloaded.hpp>
-#include <core/Random.hpp>
-#include <core/platform/Clock.hpp>
+#include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
-#include <core/tui/ClipboardWriter.hpp>
-#include <core/tui/GenericSyntaxHighlighter.hpp>
-#include <core/tui/TerminalChannel.hpp>
 
-#include <cstdint>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
-#include <memory>
+#include <format>
+#include <iterator>
 #include <print>
 #include <string>
 #include <string_view>
-#include <variant>
+#include <utility>
+#include <vector>
 
 #include <codegen/Compiler.hpp>
-#include <commands/PipeSupport.hpp>
-#include <commands/Pipeline.hpp>
+#include <frontend/Diagnostic.hpp>
+#include <frontend/check/Modules.hpp>
 #include <platform/InstallPaths.hpp>
-#include <platform/Process.hpp>
-#include <platform/ProcessProvider.hpp>
-#include <platform/SystemInformation.hpp>
+#include <program/Program.hpp>
+#include <program/System.hpp>
 #include <runtime/Host.hpp>
-#include <runtime/Session.hpp>
-#include <runtime/natives/Library.hpp>
 #include <typedtree/Text.hpp>
-#include <typedtree/Tree.hpp>
 
 namespace endo::engine
 {
@@ -46,8 +37,8 @@ namespace endo::engine
 namespace
 {
 
-    /// The exit code of a program that Ctrl-C ended.
-    constexpr auto CancelledExitCode = 130;
+    /// What the names of files with a typed tree end with. Every other file has source.
+    constexpr auto TreeExtension = std::string_view { ".tree" };
 
     /// Lets a program use the standard streams of this process.
     class ProcessHost final: public runtime::Host
@@ -71,172 +62,121 @@ namespace
 
 #if defined(_WIN32)
     using NativeTTY = WindowsTTY;
-    using NativeProcessManager = platform::WindowsProcessManager;
 #else
     using NativeTTY = RealTTY;
-    using NativeProcessManager = platform::PosixProcessManager;
 #endif
 
-    /// Gets files from the network. libcurl is only set up for a program that does this.
-    class Downloader final: public runtime::natives::Downloader
+    /// The surroundings of a program that has the terminal of endo.
+    /// @param tty The terminal.
+    /// @param sixel Knows whether it shows pictures; must outlive the program.
+    [[nodiscard]] program::System::Surroundings surroundingsOf(TTY& tty,
+                                                               SixelCapabilityProvider& sixel,
+                                                               core::platform::ProcessEnvironment& variables,
+                                                               core::platform::WorkingDirectory& directory)
     {
-      public:
-        [[nodiscard]] std::expected<int64_t, std::string> download(
-            std::string const& url,
-            std::filesystem::path const& file,
-            runtime::natives::StopQuestion const& stop) override
+        auto const size = tty.getSize().value_or(TerminalSize {});
+        return {
+            .variables = variables,
+            .directory = directory,
+            .terminal = { .columns = size.cols,
+                          .rows = size.rows,
+                          .widthInPixels = size.xpixel,
+                          .heightInPixels = size.ypixel,
+                          .inputIsTerminal = tty.isTerminal(),
+                          .hyperlinks = true,
+                          .sixel = [&sixel] { return sixel.supportsSixel(); } },
+            .standard = { .input = tty.inputFd(), .output = tty.outputFd(), .errors = tty.errorFd() },
+            .endoProgram = platform::executablePath().value_or("endo"),
+            .colors = core::platform::isTerminal(tty.outputFd()) ? runtime::natives::Colors::Yes
+                                                                 : runtime::natives::Colors::No,
+        };
+    }
+
+    /// Messages for standard error, one for each line.
+    using Messages = std::vector<std::string>;
+
+    [[nodiscard]] Messages linesOf(std::vector<frontend::Diagnostic> const& diagnostics)
+    {
+        auto lines = Messages {};
+        std::ranges::transform(diagnostics, std::back_inserter(lines), program::toLine);
+        return lines;
+    }
+
+    void print(Messages const& messages)
+    {
+        for (auto const& message: messages)
+            std::println(stderr, "{}", message);
+    }
+
+    /// Reads and compiles a file with a typed tree.
+    [[nodiscard]] std::expected<program::Program, Messages> compileTree(std::string_view path)
+    {
+        auto const text = compile::readScriptSource(path);
+        if (!text)
+            return std::unexpected { Messages { std::format("endo: {}", text.error()) } };
+
+        auto const tree = typedtree::fromText(*text);
+        if (!tree)
         {
-            auto const client = http::HttpClient {};
-            return runtime::natives::HttpDownloader { client }.download(url, file, stop);
-        }
-    };
-
-    /// The system endo runs on, for the library and the commands of a session. Both work with the same
-    /// environment variables and the same working directory, so `Env.set` counts for programs, and `cd` for
-    /// files.
-    class System
-    {
-      public:
-        /// What a session needs to run commands. It refers to this object.
-        [[nodiscard]] commands::Services services()
-        {
-            auto const size = _tty.getSize().value_or(TerminalSize {});
-            return {
-                .files = _files,
-                .workingDirectory = *_directory,
-                .environment = *_variables,
-                .processes = _processes,
-                .processList = *_processList,
-                .system = platform::nativeSystemInformation(),
-                .highlighters = _highlighters,
-                .makeClipboard =
-                    [] {
-                        return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
-                                                            core::platform::defaultSteadyClock() };
-                    },
-                .terminal = { .columns = size.cols,
-                              .rows = size.rows,
-                              .widthInPixels = size.xpixel,
-                              .heightInPixels = size.ypixel,
-                              .inputIsTerminal = _tty.isTerminal(),
-                              .hyperlinks = true,
-                              .sixel = [this] { return _sixel.supportsSixel(); } },
-                .endoProgram = platform::executablePath().value_or("endo"),
-                .standard = { .input = _tty.inputFd(), .output = _tty.outputFd(), .errors = _tty.errorFd() },
-                .takeInterrupt = {},
-            };
+            auto lines = Messages {};
+            for (auto const& error: tree.error())
+                lines.push_back(std::format("{}:{}:{}: {}", path, error.line, error.column, error.message));
+            return std::unexpected { std::move(lines) };
         }
 
-        /// The native functions of a session.
-        [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
+        auto module = codegen::compile(*tree, {});
+        if (!module)
+            return std::unexpected { Messages { std::format("endo: {}", module.error().message) } };
+        auto program = program::Program {};
+        program.modules.push_back(*std::move(module));
+        return program;
+    }
 
-      private:
-        TTY& _tty = NativeTTY::instance();
-        core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
-        platform::ProcessManager& _processes = NativeProcessManager::instance();
-        std::unique_ptr<core::platform::ProcessEnvironment> _variables =
-            core::platform::nativeProcessEnvironment();
-        std::unique_ptr<core::platform::WorkingDirectory> _directory =
-            core::platform::nativeWorkingDirectory();
-        std::unique_ptr<platform::ProcessProvider> _processList = platform::createNativeProcessProvider();
-        core::tui::SyntaxHighlighterRegistry _highlighters;
-        TerminalSixelCapability _sixel { _tty, *_variables };
-
-        std::unique_ptr<runtime::natives::EntryReader> _entries = runtime::natives::nativeEntryReader();
-        std::unique_ptr<runtime::natives::ProcessControl> _control = runtime::natives::nativeProcessControl();
-        Downloader _downloader;
-        runtime::natives::NetRequestServer _server;
-        runtime::natives::ThreadPauser _pauser;
-        /// Refers to the members before it.
-        runtime::natives::Library _library { {
-            .variables = *_variables,
-            .files = _files,
-            .directory = *_directory,
-            .entries = *_entries,
-            .manager = _processes,
-            .provider = *_processList,
-            .control = *_control,
-            .downloader = _downloader,
-            .server = _server,
-            .steady = core::platform::defaultSteadyClock(),
-            .wall = core::platform::defaultSystemWallClock(),
-            .pauser = _pauser,
-            .random = core::systemRandom(),
-            .conventions = runtime::natives::nativeSystemConventions(),
-            .colors = core::platform::isTerminal(_tty.outputFd()) ? runtime::natives::Colors::Yes
-                                                                  : runtime::natives::Colors::No,
-            .arguments = {},
-        } };
-    };
-
-    /// Says why a program failed, unless it did that itself.
-    /// @param file The file of the tree.
-    /// @param ending How the program ended.
-    /// @return The exit code.
-    int report(std::string_view file, runtime::Ending const& ending)
+    /// Reads and compiles a file with source. A `#!` line stays: it is a comment, and the places count it.
+    [[nodiscard]] std::expected<program::Program, Messages> compileSource(std::string_view name)
     {
-        return std::visit(core::Overloaded {
-                              [](runtime::Completed const&) { return EXIT_SUCCESS; },
-                              [](runtime::Failure const& failure) {
-                                  std::println(stderr,
-                                               "{}:{}:{}: check failed: {}",
-                                               failure.file,
-                                               failure.range.line,
-                                               failure.range.column,
-                                               toString(failure.kind));
-                                  return EXIT_FAILURE;
-                              },
-                              [&](runtime::RuntimeFailure const& failure) {
-                                  std::println(stderr, "{}: check failed: {}", file, failure.message);
-                                  return EXIT_FAILURE;
-                              },
-                              [](runtime::Exited const& exited) { return exited.code; },
-                              [](runtime::Cancelled const&) { return CancelledExitCode; },
-                              [&](runtime::Abandoned const& abandoned) {
-                                  std::println(stderr, "{}: {}", file, abandoned.reason);
-                                  return EXIT_FAILURE;
-                              },
-                          },
-                          ending);
+        auto const& files = core::platform::NativeFileSystem::instance();
+        auto const path = std::filesystem::path { name };
+        auto source = files.readFile(path);
+        if (!source)
+            return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
+
+        auto modules = frontend::FileModuleSource { files, {} };
+        return program::compile(path, *std::move(source), modules)
+            .transform_error(
+                [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }
 
 } // namespace
 
-int runTreeFile(std::string_view path)
+int runFile(std::string_view path)
 {
-    auto const fail = [](std::string_view message) {
-        std::println(stderr, "endo: {}", message);
-        return EXIT_FAILURE;
-    };
-
-    auto const text = compile::readScriptSource(path);
-    if (!text)
-        return fail(text.error());
-
-    auto const tree = typedtree::fromText(*text);
-    if (!tree)
+    auto program = path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path);
+    if (!program)
     {
-        for (auto const& error: tree.error())
-            std::println(stderr, "{}:{}:{}: {}", path, error.line, error.column, error.message);
+        print(program.error());
+        return EXIT_FAILURE;
+    }
+    print(linesOf(program->warnings));
+
+    auto& tty = NativeTTY::instance();
+    auto const variables = core::platform::nativeProcessEnvironment();
+    auto const directory = core::platform::nativeWorkingDirectory();
+    auto sixel = TerminalSixelCapability { tty, *variables };
+    auto system = program::System { surroundingsOf(tty, sixel, *variables, *directory) };
+    auto host = ProcessHost {};
+    auto const ending = system.createSession(host).and_then(
+        [&](runtime::Session session) { return program::run(session, *std::move(program)); });
+    if (!ending)
+    {
+        print({ std::format("endo: {}", ending.error()) });
         return EXIT_FAILURE;
     }
 
-    auto module = codegen::compile(*tree, {});
-    if (!module)
-        return fail(module.error().message);
-
-    commands::ignoreClosedPipes();
-    auto system = System {};
-    auto host = ProcessHost {};
-    auto options = runtime::SessionOptions {};
-    options.library = &system.library();
-    options.commands.emplace(system.services());
-    auto session = runtime::Session::create(options, host);
-    if (!session)
-        return fail(session.error());
-
-    auto const ending = session->run(*std::move(module));
-    return ending ? report(path, *ending) : fail(ending.error());
+    auto const [code, message] = program::exitOf(*ending, path);
+    if (!message.empty())
+        print({ message });
+    return code;
 }
 
 } // namespace endo::engine
