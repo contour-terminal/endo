@@ -6,7 +6,7 @@ description: Numbers, texts, sizes, times, records, unions, options, results and
 # Types
 
 Every expression has a type that is known before the program runs. Types are mostly found by themselves; they have
-to be written for the [exported functions of a module](files.md#modules), and where nothing else tells the type.
+to be written for the [exported functions of a module](modules-and-imports.md#modules), and where nothing else tells the type.
 
 ## Overview
 
@@ -343,7 +343,7 @@ match positive "7" with
 - An `option` or `result` whose type stays partly open needs an annotation: `let r: result<i64, str> = Ok 5`.
 
 Commands and some functions fail with the built-in record `Error`, which has the fields `code` and `message`. See
-[Commands in files](commands.md#failure).
+[Commands in files](command-execution.md#failure).
 
 ## Type Parameters
 

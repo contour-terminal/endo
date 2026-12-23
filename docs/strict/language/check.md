@@ -29,7 +29,7 @@ checked too.
 | `--tree` | prints the typed tree of one file, see [below](#the-typed-tree) |
 | `-h`, `--help` | prints a short help |
 
-Where modules are searched is described under [Modules](files.md#where-modules-are-searched).
+Where modules are searched is described under [Modules](modules-and-imports.md#where-modules-are-searched).
 
 ## Output
 

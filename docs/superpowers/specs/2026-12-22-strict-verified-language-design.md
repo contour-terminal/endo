@@ -343,7 +343,8 @@ let zipSame (xs: Vec<'a, 'n>) (ys: Vec<'b, 'n>): Vec<('a, 'b), 'n> = …
 - **Conditions:** `T where cond` may appear wherever a type may. `self` names the value; for a
   parameter, its own name works too. Conditions follow the rules for clauses.
 - **Dependence:** a parameter's type may mention earlier parameters, and a return type may mention all
-  of them. A record's own `where` relates its fields; field types cannot mention other fields.
+  of them. A record's own `where` relates its fields, written with `self` as for any other type, as in
+  `where self.low <= self.high`; field types cannot mention other fields.
   Conditions in types cannot read a `let mut` or a `ref`. **(call: the last two sentences)**
 - **Value parameters:** types may take values, as `'n: bigint` does above. **(call: the details)**
   - They are written with a tick, like type variables, so a misspelt name cannot silently become a new

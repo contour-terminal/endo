@@ -98,7 +98,7 @@ proposal.
 | a `result` is not ignored | checked; an ignored one is an error |
 | whole numbers stay in range, no division by zero, `xs[i]` exists | not checked. When the program runs, such a place is tested, and the program stops with a message if the test fails |
 | `uses` | read, not checked |
-| `requires`, `ensures`, `where` and other [contracts](types.md#types-with-a-condition) | read, not checked. A program that has one will not run at first |
+| `requires`, `ensures`, `where` and other [contracts](type-system.md#types-with-a-condition) | read, not checked. A program that has one will not run at first |
 
 It is planned that `endo check` proves the last three kinds, or rejects the program. Nothing is proven today.
 
@@ -109,9 +109,9 @@ no `&` there, and nobody has to write `uses`. The [shell overview](../shell/inde
 
 ## Pages
 
-- [Types](types.md): numbers, texts, records, unions, options and results, conditions
-- [Files and modules](files.md): kinds of files, imports, and which of today's features files keep
-- [Commands in files](commands.md): programs, pipelines, file name patterns, redirects, exit codes
+- [Types](type-system.md): numbers, texts, records, unions, options and results, conditions
+- [Files and modules](modules-and-imports.md): kinds of files, imports, and which of today's features files keep
+- [Commands in files](command-execution.md): programs, pipelines, file name patterns, redirects, exit codes
 - [Checking files](check.md): `endo check`, its options and its output
 
 Pages about functions, pattern matching, errors, properties, sequences and the standard library are still to be

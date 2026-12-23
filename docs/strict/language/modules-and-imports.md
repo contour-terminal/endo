@@ -41,7 +41,7 @@ if length args > 5 then exit 2
 
 - `args` is the list of arguments, without the name of the script. There is no `$1`. Modules have no `args`.
 - `exit n` ends the script with an exit code. It is allowed only at the top level of a script, not in a function.
-- A script that ends normally has the exit code 0. One that a [failed command](commands.md#failure) ends has the
+- A script that ends normally has the exit code 0. One that a [failed command](command-execution.md#failure) ends has the
   code of the command.
 - A name must be defined above its first use. A later `let` with the same name hides the earlier one.
 - A value that nobody uses, such as a line with only `42`, is an error. So is `f` where `f ()` is meant.
@@ -71,7 +71,7 @@ In a function, `uses` stands behind the signature: `let load (path: str): result
 ### Comments
 
 `#`, `//` and `(* … *)` start comments. On the line of a command, `//` needs a space behind it, see [Commands in
-files](commands.md#comments).
+files](command-execution.md#comments).
 
 ## Modules
 
@@ -174,7 +174,7 @@ usually names the replacement.
 | `break`, `continue` | stay |
 | sizes and times such as `10MB`, `90s` | stay |
 | calling a function by its name alone | only at the prompt; write `f ()` |
-| a command without `&` | only at the prompt; see [Commands in files](commands.md) |
+| a command without `&` | only at the prompt; see [Commands in files](command-execution.md) |
 | a value such as `42` as a statement | only at the prompt; an unused value is an error |
 | `return` | removed; the last expression of a function is its result |
 | `shape.radius` on a union | only if every case has the field; otherwise `match` |
