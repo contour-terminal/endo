@@ -15,6 +15,7 @@
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/NameTable.hpp>
 #include <frontend/check/Resolver.hpp>
+#include <frontend/check/Scheme.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <frontend/syntax/WordScope.hpp>
 #include <typedtree/Tree.hpp>
@@ -92,6 +93,16 @@ class PromptScope final: public syntax::WordScope
     /// @param file A file that was resolved with table().
     /// @return The sessions that it uses, by their names.
     [[nodiscard]] ModuleExports exportsFor(ResolvedFile const& file) const;
+
+    /// The types that a line can use, also without their names: `{ x = 1 }` finds a record by its fields.
+    struct ShownTypes
+    {
+        std::set<TypeName> names; ///< The types in scope, also those in modules.
+        ModuleExports records;    ///< The sessions that define the records among them.
+    };
+
+    /// @return The types in scope, without those that did not run.
+    [[nodiscard]] ShownTypes shownTypes() const;
 
   private:
     /// One meaning of a name.

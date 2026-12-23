@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -19,19 +20,42 @@
 namespace endo::frontend
 {
 
+namespace
+{
+    /// `None` or `[]` alone at the prompt is only shown, so it does not matter which type its missing part
+    /// has. A function keeps its variables: it is no value that can be shown.
+    /// @param file The part that was typed.
+    void closeBareValue(syntax::File const& file, InferredTypes const& types, Unifier& unifier)
+    {
+        auto const* const line = file.statements.size() == 1
+                                     ? std::get_if<syntax::ExprStmt>(&file.statements.front()->node)
+                                     : nullptr;
+        auto const type = line == nullptr ? std::nullopt : types.typeOf[std::to_underlying(line->expr->id)];
+        if (!type || unifier.kind(unifier.resolve(*type)) == TermKind::Function)
+            return;
+        for (auto const part: unifier.partsFirst(*type))
+            if (unifier.kind(part) == TermKind::Variable)
+                // If that does not fit, the type stays unknown, which is reported.
+                std::ignore = unifier.unify(part, unifier.primitive(typedtree::Primitive::Unit));
+    }
+} // namespace
+
 TypedFile infer(ResolvedFile file,
                 Catalogue const& catalogue,
                 ModuleExports const& imported,
-                Diagnostics& diagnostics)
+                Diagnostics& diagnostics,
+                std::set<TypeName> const* shown)
 {
     auto result = TypedFile { .resolved = std::move(file) };
-    auto declared = DeclaredTypes {};
+    auto declared = DeclaredTypes { shown };
     auto unifier = Unifier { [&](TypeName const& type, TypeLimit limit) {
         return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
                                             : declared.meets(type, limit);
     } };
     auto errors = TypeErrors { unifier, result.resolved.misread };
     auto types = Inferrer { result.resolved, catalogue, imported, declared, unifier, errors }.run();
+    if (shown != nullptr && result.resolved.file.name.empty())
+        closeBareValue(result.resolved.file, types, unifier);
     writeTypes(result, types, declared, unifier, errors);
     result.commands = std::move(types.commands);
     std::move(errors).moveTo(diagnostics);
