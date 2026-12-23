@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <expected>
+#include <utility>
+
+#include <runtime/EmbeddedCode.hpp>
 #include <runtime/EngineConfig.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/SharedRuntime.hpp>
@@ -8,8 +12,32 @@ namespace endo::runtime
 
 namespace api = isoline::api;
 
+namespace
+{
+    /// Loads the runtime module, if possible as the machine code that is part of endo.
+    /// @param engine The engine that is to run it.
+    /// @param kind The kind of the engine.
+    /// @param code Receives where the machine code comes from.
+    /// @return The module; or why it cannot be loaded.
+    std::expected<api::Module, api::LoadError> loadRuntime(api::Engine const& engine,
+                                                           api::ExecutionEngine kind,
+                                                           CodeOrigin& code)
+    {
+        if (kind == api::ExecutionEngine::Compiled)
+        {
+            if (auto embedded = loadEmbedded(engine, precompiledRuntimeModule()))
+            {
+                code = CodeOrigin::Embedded;
+                return *std::move(embedded);
+            }
+        }
+        return engine.load(runtimeModule());
+    }
+
+} // namespace
+
 SharedRuntime::SharedRuntime(api::ExecutionEngine kind):
-    engine { configFor(kind) }, module { engine.load(runtimeModule()) }
+    engine { configFor(kind) }, module { loadRuntime(engine, kind, code) }
 {
 }
 

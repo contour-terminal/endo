@@ -97,6 +97,11 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Name const& /*node*/, Po
     return finish(functionOf(expr), typeOf(expr), expr.range, position);
 }
 
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::BuiltinName const& /*node*/, Position position)
+{
+    return finish(functionOf(expr), typeOf(expr), expr.range, position);
+}
+
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::ValueParameter const& /*node*/, Position /*position*/)
 {
     return unitAt(expr.range); // Only conditions have it, and these are not lowered.

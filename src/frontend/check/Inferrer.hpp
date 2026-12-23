@@ -408,6 +408,7 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::BoolLit const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::UnitLit const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Name const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::BuiltinName const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::ValueParameter const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Placeholder const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node, TermId expected);

@@ -19,7 +19,7 @@
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
-#include <program/Library.hpp>
+#include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
@@ -244,7 +244,7 @@ struct Engine::State
 
 Outcome Engine::State::loadLibrary(std::span<codegen::CompiledModule const> users)
 {
-    auto const library = program::libraryOf(users, program::LibraryCompiler::instance());
+    auto const library = program::libraryOf(users, program::EmbeddedLibrary::instance());
     if (!library)
         return abandoned(library.error());
     for (auto const& module: *library)

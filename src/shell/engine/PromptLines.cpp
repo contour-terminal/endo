@@ -83,6 +83,25 @@ namespace
             return _frontEnd->sourceOf(session);
         }
 
+        [[nodiscard]] frontend::Layer openLayer() override { return _frontEnd->openLayer(); }
+
+        [[nodiscard]] std::vector<frontend::ReleasedDefinition> closeLayer(frontend::Layer layer) override
+        {
+            return _frontEnd->closeLayer(layer);
+        }
+
+        [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
+            std::filesystem::path const& path) const override
+        {
+            return _frontEnd->configFiles(path);
+        }
+
+        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
+            std::span<frontend::NeededFile const> files) const override
+        {
+            return _frontEnd->definedNames(files);
+        }
+
       private:
         frontend::PromptFrontEnd* _frontEnd;
     };
@@ -157,7 +176,11 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
 
     // One from before was not meant for this line. One between two parts is meant for the second.
     if (_depth == 0 && !_isFollowing)
+    {
         _engine->forgetInterrupt();
+        // Such as from the function that makes the prompt. Nobody has typed that.
+        std::ignore = _requests->take();
+    }
     auto result = Result { .status = status };
     while (true)
     {

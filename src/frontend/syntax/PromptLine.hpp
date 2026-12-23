@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/Syntax.hpp>
+#include <frontend/syntax/WordScope.hpp>
+
+/// A line of the prompt as a list of parts: rules D1 and D9 of docs/internals/prompt.md.
+namespace endo::frontend::syntax
+{
+
+/// Whose rules a source follows.
+enum class Dialect : uint8_t
+{
+    File,   ///< A file. A command starts with `&`.
+    Prompt, ///< A typed line. A command starts with its name, and the names in scope decide what one is.
+};
+
+/// When a part runs, given how the parts in front of it ended.
+enum class Joiner : uint8_t
+{
+    Always,      ///< It is the first one, or behind a `;` or a line break.
+    IfSucceeded, ///< Behind `&&`.
+    IfFailed,    ///< Behind `||`.
+};
+
+/// What a part is.
+enum class PartRole : uint8_t
+{
+    Statement, ///< A definition, an assignment or a loop.
+    Value,     ///< A bare expression or command.
+    Truth,     ///< `true` or `false` alone, which are commands.
+};
+
+/// Whether `&&` or `||` follows, so that the success of a part decides.
+enum class Deciding : uint8_t
+{
+    No,
+    Yes,
+};
+
+/// Whether a part can change the names that later parts see.
+enum class NameChange : uint8_t
+{
+    None,
+    Possible, ///< `cd`, `source`, `.` or `dirconfig`.
+};
+
+/// A part of a line.
+struct LinePart
+{
+    Joiner joiner {};         ///< When it runs.
+    PartRole role {};         ///< What it is.
+    Deciding deciding {};     ///< Whether its success decides about the next part.
+    NameChange nameChange {}; ///< Whether it can change the names in scope.
+    SourceRange range;        ///< Where it stands, without what separates it from others.
+    File file;                ///< Its tree, with one statement. The nodes have the places of the whole line.
+};
+
+/// What parseLine() returns.
+struct ParsedLine
+{
+    std::vector<LinePart>
+        parts;                 ///< The parts, in order. After an error, the last one is that with the error.
+    bool isIncomplete = false; ///< Whether more text is needed. The diagnostics then say why.
+};
+
+/// Divides a line into its parts and reads each. Stops at the first error.
+///
+/// All parts are read with the same names, those from before the line. In `let f a = a; f 3`, the second part
+/// is thus read as a command, and there can even be an error in it that is none. To read a line for good, go
+/// part by part: read it, take the first part, add the names that it defines to the scope, and read the
+/// result of sourceFrom() for the place of the second part, with the joiner of that. Only an error in the
+/// first part counts.
+/// @param source The text, which can have several lines.
+/// @param scope The names in scope.
+/// @param diagnostics Receives the error.
+/// @param joiner The joiner of the first part. Behind `&&` and `||`, further ones divide values, too, so that
+/// `make && test () || undo ()` is read from left to right.
+/// @return The parts.
+[[nodiscard]] ParsedLine parseLine(std::string source,
+                                   WordScope const& scope,
+                                   Diagnostics& diagnostics,
+                                   Joiner joiner = Joiner::Always);
+
+/// @param source The text of a line.
+/// @param place Where a part of it stands.
+/// @return The source with everything in front of a place replaced by blanks, line breaks kept. So the places
+///         in the rest stay the same.
+[[nodiscard]] std::string sourceFrom(std::string_view source, SourceRange const& place);
+
+} // namespace endo::frontend::syntax

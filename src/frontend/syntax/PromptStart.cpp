@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <ranges>
+
+#include <frontend/Utf8.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/syntax/PromptOperand.hpp>
+#include <frontend/syntax/PromptStart.hpp>
+#include <frontend/syntax/PromptStartHints.hpp>
+#include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/Table.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
+
+namespace endo::frontend::syntax
+{
+
+namespace
+{
+    // {{{ What the rules look for
+
+    [[nodiscard]] constexpr bool isValueKind(WordKind kind) noexcept
+    {
+        return kind == WordKind::Value || kind == WordKind::List;
+    }
+
+    /// The operators that make a value of a variable or an output in front of them. All others can be
+    /// arguments of a program that a variable names.
+    constexpr auto OperatorsBehindVariable = std::to_array<std::string_view>({ "|>", "==", "!=", "?|" });
+
+    /// The words that start a construct wherever they are the first of a part.
+    constexpr auto ConstructWords = std::to_array<std::string_view>({
+        "assert",
+        "assume",
+        "break",
+        "continue",
+        "for",
+        "fun",
+        "if",
+        "lazy",
+        "let",
+        "match",
+        "private",
+        "try",
+        "unreachable",
+        "while",
+        "yield",
+    });
+    static_assert(std::ranges::is_sorted(ConstructWords));
+
+    [[nodiscard]] bool isNothing(Start const& start)
+    {
+        return start.text.empty() || start.text.starts_with('#');
+    }
+
+    [[nodiscard]] bool isMarkedCommand(Start const& start)
+    {
+        return start.text.starts_with('&') && !start.text.starts_with("&&");
+    }
+
+    [[nodiscard]] bool isConstruct(Start const& start)
+    {
+        return std::ranges::binary_search(ConstructWords, start.word);
+    }
+
+    /// `type X =`, `type X<…>` or `type X 'a`; `type git` is a command of other shells.
+    [[nodiscard]] bool isTypeDefinition(Start const& start)
+    {
+        auto const rest = behindWord(start);
+        auto const behind = rest.substr(simpleName(rest).size());
+        return hasWord(start, "type") && !simpleName(rest).empty()
+               && (behind.starts_with('<') || withoutBlanks(behind).starts_with('=')
+                   || withoutBlanks(behind).starts_with('\''));
+    }
+
+    /// `seq { … }`; `seq 1 5` is a program.
+    [[nodiscard]] bool isSequence(Start const& start)
+    {
+        return start.simple == "seq"
+               && withoutBlanks(start.text.substr(start.simple.size())).starts_with('{');
+    }
+
+    /// `module X =`; `module load gcc` is a program.
+    [[nodiscard]] bool isModuleDefinition(Start const& start)
+    {
+        auto const rest = behindWord(start);
+        auto const name = dottedName(rest);
+        return hasWord(start, "module") && !name.empty()
+               && withoutBlanks(rest.substr(name.size())).starts_with('=');
+    }
+
+    /// `import Tools.Text`; `import screenshot.png` is a program.
+    [[nodiscard]] bool isImport(Start const& start)
+    {
+        auto const name = wordOf(behindWord(start));
+        return hasWord(start, "import") && !name.empty() && dottedName(name) == name
+               && std::ranges::all_of(name | std::views::split('.'),
+                                      [](auto part) { return isCapitalized(std::string_view { part }); });
+    }
+
+    /// `open Text` with a module `Text` in scope; `open Documents` is a program.
+    [[nodiscard]] bool isOpen(Start const& start)
+    {
+        return hasWord(start, "open")
+               && start.scope.meaningOf(wordOf(behindWord(start))).kind == WordKind::Module;
+    }
+
+    [[nodiscard]] bool isExport(Start const& start)
+    {
+        return hasWord(start, "export");
+    }
+
+    [[nodiscard]] bool isExit(Start const& start)
+    {
+        return hasWord(start, "exit");
+    }
+
+    /// `NAME=`, but not `x==3`.
+    [[nodiscard]] bool isVariable(Start const& start)
+    {
+        auto const behind = start.text.substr(start.simple.size());
+        return !start.simple.empty() && behind.starts_with('=') && !behind.starts_with("==");
+    }
+
+    [[nodiscard]] bool isTruthWord(Start const& start)
+    {
+        return hasWord(start, "true") || hasWord(start, "false");
+    }
+
+    [[nodiscard]] bool isTruth(Start const& start)
+    {
+        return isTruthWord(start) && endsPart(behindWord(start));
+    }
+
+    /// `true |> not`; `true > a.log` is a command.
+    [[nodiscard]] bool isTruthValue(Start const& start)
+    {
+        return isTruthWord(start)
+               && std::ranges::contains(OperatorsBehindVariable, operatorBeforeBlank(behindWord(start)));
+    }
+
+    /// @return Whether a calculation goes on as a value, given what follows it.
+    [[nodiscard]] bool isValueBehind(std::string_view rest, WordScope const& scope)
+    {
+        return (!rest.empty() && std::string_view { "([\"'$" }.contains(rest.front()))
+               || goesOnAsValue(rest, scope);
+    }
+
+    /// A number, a bracket or a calculation.
+    [[nodiscard]] bool isPlainValue(Start const& start)
+    {
+        if (std::string_view { "([{" }.contains(start.text.front()))
+            return true;
+        if (start.text.front() == '-')
+            return start.text.size() > 1 && isDigit(start.text[1]);
+        if (!isDigit(start.text.front()))
+            return false;
+        auto const behind = start.text.substr(numberLength(start.text));
+        if (behind.size() < start.text.size() && (wordOf(behind).empty() || behind.starts_with("..")))
+            return true;
+        // `2024/filter.sh` is a path, and `2/x` can be one.
+        auto const operands = start.word.contains('/') ? Operands::Numbers : Operands::AllValues;
+        auto const rest = behindCalculation(start.text, start.scope, operands);
+        return rest.has_value() && isValueBehind(*rest, start.scope);
+    }
+
+    /// @return Whether a string is certainly closed and could name a program: it has a `/` or is one
+    /// variable.
+    [[nodiscard]] bool canBeProgram(std::string_view string)
+    {
+        auto const quote = string.find_first_of("\"'");
+        if (string.size() < quote + 3 || string.back() != string[quote])
+            return false;
+        auto const text = string.substr(quote + 1, string.size() - quote - 2);
+        if (text.contains('/'))
+            return true;
+        if (string.front() != '"' || !text.starts_with('$'))
+            return false;
+        auto const name = text.substr(1);
+        return simpleName(name) == name || (name.starts_with('{') && name.find('}') == name.size() - 1);
+    }
+
+    /// `"/opt/my app/run"` or `"$SHELL"` alone, and `"my prog" > out.txt`: a text or a program.
+    [[nodiscard]] bool isTextOrProgram(Start const& start)
+    {
+        auto const string = leadingString(start.text);
+        if (string.empty())
+            return false;
+        auto const behind = start.text.substr(string.size());
+        auto const next = withoutBlanks(behind);
+        if (endsPart(next))
+            return canBeProgram(string);
+        // `"/opt/my app/run" > a.log` is the habit of every shell, so that is a command.
+        auto const isRedirect = next.starts_with('>') || next.starts_with('<');
+        return startsWithBlank(behind) && !operatorBeforeBlank(next).empty()
+               && readsAsArgument(next, start.scope) && !(isRedirect && canBeProgram(string));
+    }
+
+    /// A string that is no program.
+    [[nodiscard]] bool isStringValue(Start const& start)
+    {
+        auto const string = leadingString(start.text);
+        if (string.empty())
+            return false;
+        auto const behind = start.text.substr(string.size());
+        if (behind.starts_with('.') || behind.starts_with('?'))
+            return true;
+        auto const next = withoutBlanks(behind);
+        if (endsPart(next) || next.starts_with("|>"))
+            return true;
+        auto const isRedirect = (next.starts_with('>') || next.starts_with('<')) && !next.starts_with("<>");
+        return startsWithBlank(behind) && !operatorBeforeBlank(next).empty()
+               && !(isRedirect && canBeProgram(string));
+    }
+
+    /// `$HOME |> …`, `$? == 0` or `$(cmd) |> …`; `$EDITOR a.txt` is a command.
+    [[nodiscard]] bool isVariableValue(Start const& start)
+    {
+        if (!start.text.starts_with('$') || startsWithString(start.text))
+            return false;
+        auto const length = findOutside(
+            start.text, [](auto rest) { return WordEnds.contains(rest.front()) && rest.front() != '('; });
+        return std::ranges::contains(OperatorsBehindVariable,
+                                     operatorBeforeBlank(withoutBlanks(start.text.substr(length))));
+    }
+
+    /// `name <- …`, also with fields and indices.
+    [[nodiscard]] bool isAssignment(Start const& start)
+    {
+        if (start.simple.empty())
+            return false;
+        auto const target = findOutside(start.text, [](std::string_view rest) {
+            return rest.front() != '.' && rest.front() != '[' && !isNameByte(rest.front());
+        });
+        return withoutBlanks(start.text.substr(target)).starts_with("<-");
+    }
+
+    [[nodiscard]] bool isPath(Start const& start)
+    {
+        return start.word.contains('/') || start.word.starts_with('~') || start.word.starts_with('.');
+    }
+
+    /// `a/b` with values of the user, or with one and a number.
+    [[nodiscard]] bool isPathOrDivision(Start const& start)
+    {
+        return isPath(start) && behindCalculation(start.text, start.scope, Operands::UserValues).has_value();
+    }
+
+    /// @return Whether the first word goes on behind the name, so that it is another word, as in `git-lfs`.
+    [[nodiscard]] bool isPartOfWord(Start const& start) noexcept
+    {
+        auto const behind = behindName(start);
+        return !wordOf(behind).empty() && !behind.starts_with('[');
+    }
+
+    /// @return Whether the part starts with a function of the user.
+    [[nodiscard]] bool isUserFunction(Start const& start)
+    {
+        constexpr auto Kinds =
+            std::to_array({ WordKind::Function, WordKind::UnitFunction, WordKind::VariadicFunction });
+        return start.meaning.origin == WordOrigin::User && std::ranges::contains(Kinds, start.meaning.kind)
+               && !isPartOfWord(start);
+    }
+
+    /// @return Whether the part starts with a value of the user, and not with a longer word.
+    [[nodiscard]] bool isUserValue(Start const& start)
+    {
+        if (start.meaning.origin != WordOrigin::User || !isValueKind(start.meaning.kind))
+            return false;
+        auto const behind = behindName(start);
+        return wordOf(behind).empty() || std::string_view { ".[?," }.contains(behind.front())
+               || behindCalculation(start.text, start.scope, Operands::AllValues).has_value();
+    }
+
+    /// `gcc-13 a.c` with a value `gcc`, or `1+2 a`: a calculation, but what follows are arguments.
+    [[nodiscard]] bool isCalculationWithArguments(Start const& start)
+    {
+        if (!isUserValue(start) && !isDigit(start.text.front()))
+            return false;
+        auto const rest = behindCalculation(start.text, start.scope, Operands::AllValues);
+        return rest.has_value() && !isValueBehind(*rest, start.scope);
+    }
+
+    [[nodiscard]] bool isPipe(std::string_view text) noexcept
+    {
+        return text.starts_with('|') && !text.starts_with("|>") && !text.starts_with("||");
+    }
+
+    [[nodiscard]] bool isPipedValue(Start const& start)
+    {
+        return isUserValue(start) && isPipe(withoutBlanks(behindName(start)));
+    }
+
+    [[nodiscard]] bool isPipedFunction(Start const& start)
+    {
+        return isUserFunction(start) && isPipe(withoutBlanks(behindName(start)));
+    }
+
+    /// `x = 3`
+    [[nodiscard]] bool isEquation(Start const& start)
+    {
+        auto const next = withoutBlanks(behindName(start));
+        return isUserValue(start) && next.starts_with('=') && !next.starts_with("==");
+    }
+
+    [[nodiscard]] bool isUnitCall(Start const& start)
+    {
+        auto const next = withoutBlanks(behindName(start));
+        return isUserFunction(start) && start.meaning.kind == WordKind::UnitFunction
+               && (endsPart(next) || startsLineComment(next) || next.starts_with("|>")
+                   || next.starts_with('&'));
+    }
+
+    [[nodiscard]] bool isVariadicCall(Start const& start)
+    {
+        return isUserFunction(start) && start.meaning.kind == WordKind::VariadicFunction;
+    }
+
+    /// @param text What follows a value and blanks.
+    /// @return Whether it starts with a word of a program: a path, or a name that nothing has.
+    [[nodiscard]] bool startsWithArgument(std::string_view text, WordScope const& scope)
+    {
+        if (text.starts_with('.') || text.starts_with('~'))
+            return true;
+        auto const name = simpleName(text);
+        auto const* const word = findWord(name);
+        auto const isKeyword = word != nullptr && word->role != WordRole::Contextual;
+        return !name.empty() && name != "_" && !isKeyword && longestName(text, scope).first.empty();
+    }
+
+    /// A value alone, or with something behind it that only an expression has.
+    [[nodiscard]] bool isValueInUse(Start const& start)
+    {
+        if (!isUserValue(start))
+            return false;
+        if (auto const rest = behindCalculation(start.text, start.scope, Operands::AllValues))
+            return isValueBehind(*rest, start.scope);
+        auto const behind = behindName(start);
+        auto const rest = behindAccess(behind);
+        // A field or an element can be a function with an argument behind it.
+        auto const next = withoutBlanks(rest);
+        auto const isCall = rest.size() < behind.size() && startsWithBlank(rest) && !next.starts_with('-')
+                            && operatorOf(next).empty() && !next.starts_with('&') && !next.starts_with('|')
+                            && !startsWithArgument(next, start.scope);
+        return isCall || goesOnAsValue(rest, start.scope);
+    }
+
+    /// @return Whether the part starts with a module or type in scope and a dot, though nothing in it has the
+    ///         name.
+    [[nodiscard]] bool isMember(Start const& start)
+    {
+        return (start.meaning.kind == WordKind::Module || start.meaning.kind == WordKind::Type)
+               && isCapitalized(start.name) && behindName(start).starts_with('.');
+    }
+
+    /// @return The list command that a part starts with, or null. `ls"a"` is another word.
+    [[nodiscard]] ListCommand const* listCommandOf(Start const& start) noexcept
+    {
+        auto const behind = start.text.substr(start.word.size());
+        auto const isTouched = !behind.empty() && std::string_view { "\"'(" }.contains(behind.front());
+        return isTouched ? nullptr : findRow(ListCommands, start.word, &ListCommand::name);
+    }
+
+    /// `ls |> …`
+    [[nodiscard]] bool isStructuredList(Start const& start)
+    {
+        auto const behind = partOf(start.text).substr(stageOf(start.text).size());
+        return listCommandOf(start) != nullptr && withoutBlanks(behind).starts_with("|>");
+    }
+
+    /// `ls`, `ls src` or `ps` alone. With an option they are the programs of the system; with a redirect, a
+    /// pipe or several operands `ls` gives one name for each line.
+    [[nodiscard]] bool isListAlone(Start const& start)
+    {
+        auto const* const row = listCommandOf(start);
+        auto const part = partOf(start.text);
+        if (row == nullptr || findOutside(part, [](auto rest) {
+                                  return std::string_view { "|<>&" }.contains(rest.front());
+                              }) < part.size())
+            return false;
+        auto const operand = withoutBlanks(part.substr(start.word.size()));
+        if (operand.empty())
+            return true;
+        auto const isSingle =
+            findOutside(operand, [](auto rest) { return Blanks.contains(rest.front()); }) == operand.size();
+        // Quotes do not change what an option is.
+        auto const isOption = operand.substr(startsWithString(operand) ? 1 : 0).starts_with('-');
+        return row->takesFolder && isSingle && !isOption && isOneText(operand);
+    }
+
+    /// `ls -a |> …` or `ps aux |> …`
+    [[nodiscard]] bool isListWithOptions(Start const& start)
+    {
+        if (!isStructuredList(start))
+            return false;
+        auto const arguments = withoutBlanks(stageOf(start.text).substr(start.word.size()));
+        return arguments.starts_with('-') || arguments.contains(" -")
+               || (!arguments.empty() && !findRow(ListCommands, start.word, &ListCommand::name)->takesFolder);
+    }
+
+    /// `env "HOME"`; `env "A=1" make` is the program.
+    [[nodiscard]] bool isEnvOfText(Start const& start)
+    {
+        auto const string = leadingString(behindWord(start));
+        return hasWord(start, "env") && !string.empty() && !string.contains('=');
+    }
+
+    /// `env "/bin/zsh"`: the program would run a shell, the function would look for a variable of that name.
+    [[nodiscard]] bool isEnvOfProgram(Start const& start)
+    {
+        return isEnvOfText(start) && canBeProgram(leadingString(behindWord(start)));
+    }
+
+    [[nodiscard]] bool isExecOfText(Start const& start)
+    {
+        return hasWord(start, "exec") && startsWithString(behindWord(start));
+    }
+
+    /// `exec "ls" ["-l"]`; without a list, `exec "$SHELL"` is that of other shells.
+    [[nodiscard]] bool isExecWithList(Start const& start)
+    {
+        auto const next = behindWord(start);
+        auto const list = withoutBlanks(next.substr(leadingString(next).size()));
+        return isExecOfText(start)
+               && (list.starts_with('[') || list.starts_with('(')
+                   || longestName(list, start.scope).second.kind == WordKind::List);
+    }
+
+    [[nodiscard]] bool isKnownCommand(Start const& start)
+    {
+        return findBuiltinCommand(start.word) != nullptr
+               || std::ranges::contains(ProgramsNamedLikeFunctions, start.word);
+    }
+
+    /// `sort xs` with a list `xs` in scope, or `head [1; 2]`; `cat [ab].txt` has a pattern.
+    [[nodiscard]] bool isCommandWithList(Start const& start)
+    {
+        if (!isKnownCommand(start) || start.meaning.origin != WordOrigin::Library || start.name != start.word)
+            return false;
+        auto const next = behindWord(start);
+        if (next.starts_with('['))
+            return next.substr(0, next.find(']')).find_first_of(" ;\",") != std::string_view::npos
+                   || next.starts_with("[]");
+        auto const argument = wordOf(next);
+        auto const meaning = start.scope.meaningOf(argument);
+        return !argument.empty() && meaning.kind == WordKind::List && meaning.origin == WordOrigin::User;
+    }
+
+    /// A function or value of the library. Types and modules alone have names of programs, such as `seq`.
+    [[nodiscard]] bool isLibraryName(Start const& start)
+    {
+        constexpr auto Others = std::to_array({ WordKind::Unknown, WordKind::Module, WordKind::Type });
+        return start.meaning.origin == WordOrigin::Library
+               && !std::ranges::contains(Others, start.meaning.kind) && !isPartOfWord(start);
+    }
+
+    [[nodiscard]] bool isAnything(Start const& /*start*/)
+    {
+        return true;
+    }
+
+    // }}}
+
+    /// A rule: what a part looks like, and what it is then.
+    struct StartRule
+    {
+        bool (*matches)(Start const& start) = nullptr;     ///< Whether a part looks like this.
+        StartKind kind {};                                 ///< What it is.
+        std::string_view message;                          ///< For Ambiguous; `{}` stands for the first word.
+        std::string (*hint)(Start const& start) = nullptr; ///< For Ambiguous: what to write.
+    };
+
+    /// @return A rule for a part that is no mistake.
+    [[nodiscard]] constexpr StartRule rule(bool (*matches)(Start const& start), StartKind kind) noexcept
+    {
+        return { .matches = matches, .kind = kind, .message = {}, .hint = nullptr };
+    }
+
+    /// The rules of D2; the first one that matches counts.
+    constexpr auto StartRules = std::to_array<StartRule>({
+        rule(isNothing, StartKind::Nothing),
+        rule(isMarkedCommand, StartKind::Command),
+        rule(isConstruct, StartKind::Construct),
+        rule(isTypeDefinition, StartKind::Construct),
+        rule(isSequence, StartKind::Construct),
+        rule(isModuleDefinition, StartKind::Construct),
+        rule(isImport, StartKind::Construct),
+        rule(isOpen, StartKind::Construct),
+        rule(isExport, StartKind::Export),
+        rule(isExit, StartKind::Exit),
+        rule(isVariable, StartKind::Variables),
+        rule(isTruth, StartKind::Truth),
+        rule(isTruthValue, StartKind::Value),
+        rule(isPlainValue, StartKind::Value),
+        { .matches = isTextOrProgram,
+          .kind = StartKind::Ambiguous,
+          .message = "this can be a text or a program",
+          .hint = textHint },
+        rule(isStringValue, StartKind::Value),
+        rule(isVariableValue, StartKind::Value),
+        { .matches = isPathOrDivision,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' can be a value or the path of a program",
+          .hint = divisionHint },
+        rule(isPath, StartKind::Command),
+        { .matches = isCalculationWithArguments,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' is a value, but what follows looks like the arguments of a program",
+          .hint = calculationHint },
+        rule(isAssignment, StartKind::Assignment),
+        { .matches = isPipedValue,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' is a value, and only a command can stand in front of '|'",
+          .hint = pipedValueHint },
+        { .matches = isPipedFunction,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' is a function, and only a command can stand in front of '|'",
+          .hint = pipedFunctionHint },
+        { .matches = isEquation,
+          .kind = StartKind::Ambiguous,
+          .message = "'=' does not compare, and it does not change '{}'",
+          .hint = equationHint },
+        rule(isUnitCall, StartKind::UnitCall),
+        rule(isVariadicCall, StartKind::VariadicCall),
+        rule(isUserFunction, StartKind::Value),
+        rule(isValueInUse, StartKind::Value),
+        { .matches = isUserValue,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' is a value, so this is not a command",
+          .hint = programHint },
+        rule(isMember, StartKind::Value),
+        { .matches = isListWithOptions,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' takes no options in front of '|>'",
+          .hint = listHint },
+        rule(isStructuredList, StartKind::StructuredList),
+        rule(isListAlone, StartKind::StructuredList),
+        { .matches = isEnvOfProgram,
+          .kind = StartKind::Ambiguous,
+          .message = "'env' in front of a text looks for a variable, but this can be a program",
+          .hint = envHint },
+        rule(isEnvOfText, StartKind::Value),
+        rule(isExecWithList, StartKind::Value),
+        { .matches = isExecOfText,
+          .kind = StartKind::Ambiguous,
+          .message = "'exec' does not replace the shell",
+          .hint = execHint },
+        { .matches = isCommandWithList,
+          .kind = StartKind::Ambiguous,
+          .message = "'{}' is a command here, and a command does not take a list",
+          .hint = functionHint },
+        rule(isKnownCommand, StartKind::Command),
+        rule(isLibraryName, StartKind::Value),
+        rule(isAnything, StartKind::Command),
+    });
+} // namespace
+
+PromptStart classifyStart(std::string_view text, WordScope const& scope)
+{
+    auto const start = readStart(withoutBlanks(text), scope);
+    // The last rule matches everything.
+    auto const& found = *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });
+    if (found.hint == nullptr)
+        return { .kind = found.kind, .message = {}, .hint = {} };
+    auto const subject = start.name.empty() ? start.word : start.name;
+    return { .kind = found.kind, .message = filled(found.message, subject), .hint = found.hint(start) };
+}
+
+} // namespace endo::frontend::syntax
