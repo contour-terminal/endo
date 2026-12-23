@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/CheckCommand.hpp>
+
+#include <core/platform/FileSystem.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/testing/Environment.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <ranges>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+using namespace endo::check;
+using core::platform::testing::InMemoryFileSystem;
+using core::testing::FakeEnvironment;
+
+namespace
+{
+
+/// What a run of the command left behind.
+struct Outcome
+{
+    int status = 0;  ///< Its exit status.
+    std::string out; ///< Its standard output.
+    std::string err; ///< Its standard error stream.
+};
+
+/// Runs the command.
+[[nodiscard]] Outcome run(core::platform::FileSystem const& files,
+                          std::vector<char const*> const& args,
+                          CheckSettings const& settings = {})
+{
+    auto out = std::ostringstream {};
+    auto err = std::ostringstream {};
+    auto const status = runCheckCommand(args, files, out, err, settings);
+    return { .status = status, .out = out.str(), .err = err.str() };
+}
+
+/// Two signed divisions, each of which can overflow and divide by zero, a clause and a resource.
+constexpr auto Correct = "let ratio (a: i64) (b: i64): i64\n"
+                         "    requires b > 0\n"
+                         "    =\n"
+                         "    let c = a / b\n"
+                         "    b / c\n"
+                         "let keep (h: FileHandle) =\n"
+                         "    let manual file = h\n"
+                         "    file\n";
+
+constexpr auto WithTypeError = "let x: i64 = \"a\"\nprintln x\n";
+constexpr auto TypeErrorPlace = std::string_view { ":1:14\n  | let x: i64 = \"a\"\n                 ^^^\n" };
+
+/// @return How often a text is in another one.
+[[nodiscard]] std::size_t countOf(std::string_view text, std::string_view part)
+{
+    return static_cast<std::size_t>(std::ranges::distance(text | std::views::split(part))) - 1;
+}
+
+/// @return The value of `file` of each entry.
+[[nodiscard]] std::vector<std::string> namesOf(nlohmann::json const& entries)
+{
+    auto names = std::vector<std::string> {};
+    for (auto const& entry: entries)
+        names.push_back(entry.at("file").get<std::string>());
+    return names;
+}
+
+} // namespace
+
+TEST_CASE("CheckCommand: the summary of a correct file")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", Correct);
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.err.empty());
+    CHECK(outcome.out
+          == "ok: 1 file, no errors\n"
+             "not verified: 4 places still need a proof\n"
+             "not checked yet: 1 clause\n"
+             "manual resources: 1\n");
+    CHECK(outcome.status == 0);
+}
+
+TEST_CASE("CheckCommand: lines about nothing are left out")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "println \"a\"\n");
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.out == "ok: 1 file, no errors\n");
+    CHECK(outcome.status == 0);
+}
+
+TEST_CASE("CheckCommand: a type error")
+{
+    auto files = InMemoryFileSystem {};
+    files.setCurrentPath("/p");
+    files.addFile("/p/sub/a.endo", WithTypeError);
+    auto const outcome = run(files, { "sub/a.endo" });
+    CHECK(outcome.err.starts_with("error: "));
+    CHECK(outcome.err.contains("\n  --> sub/a.endo" + std::string { TypeErrorPlace }));
+    CHECK(outcome.out == "failed: 1 file, 1 error\n");
+    CHECK(outcome.status == 1);
+}
+
+TEST_CASE("CheckCommand: errors come in the order of their places")
+{
+    // The unknown name is found before any type is looked at.
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "let x: i64 = \"a\"\nimport Nowhere\nlet y = nope + 1\nprintln x\n");
+    auto const outcome = run(files, { "/p/a.endo", "--json" });
+    auto const parsed = nlohmann::json::parse(outcome.out);
+    auto const& report = parsed.at("files").at(0);
+    auto places = std::vector<std::pair<int, std::string>> {};
+    for (auto const& diagnostic: report.at("diagnostics"))
+        places.emplace_back(diagnostic.at("line").get<int>(), diagnostic.at("severity").get<std::string>());
+    CHECK(places
+          == std::vector<std::pair<int, std::string>> {
+              { 1, "error" }, { 2, "error" }, { 2, "note" }, { 3, "error" } });
+}
+
+TEST_CASE("CheckCommand: a circular import is reported once")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/A.endo", "import B\nlet a: i64 = 1\n");
+    files.addFile("/p/B.endo", "import A\nlet b: i64 = 1\n");
+    auto const outcome = run(files, { "/p" });
+    CHECK(outcome.status == 1);
+    CHECK(countOf(outcome.err, "  --> /p/A.endo:1:8\n") <= 1);
+    CHECK(countOf(outcome.err, "  --> /p/B.endo:1:8\n") <= 1);
+    CHECK(countOf(outcome.err, "error: ") >= 1);
+}
+
+TEST_CASE("CheckCommand: a warning is no error")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo",
+                  "let f (n: i64): str =\n"
+                  "    match n with\n"
+                  "    | _ -> \"a\"\n"
+                  "    | 1 -> \"b\"\n"
+                  "println (f 1)\n");
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.err.starts_with("warning: this pattern is never reached\n"));
+    CHECK(outcome.out == "ok: 1 file, no errors, 1 warning\n");
+    CHECK(outcome.status == 0);
+}
+
+TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "& git status\n");
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.err.empty());
+    CHECK(outcome.out
+          == "ok: 1 file, no errors\n"
+             "not supported yet: 1 place\n"
+             "not checked yet: 1 clause\n");
+    CHECK(outcome.status == 0);
+
+    // The places that need a proof are known only for a file that has a tree.
+    files.addFile("/p/b.endo", Correct);
+    CHECK(run(files, { "/p" }).out
+          == "ok: 2 files, no errors\n"
+             "not verified: at least 4 places still need a proof\n"
+             "not supported yet: 1 place\n"
+             "not checked yet: 2 clauses\n"
+             "manual resources: 1\n");
+}
+
+TEST_CASE("CheckCommand: files that cannot be read")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", WithTypeError);
+    files.addDirectory("/empty");
+    auto const path = GENERATE("/p/missing.endo", "/empty");
+    auto const outcome = run(files, { "/p/a.endo", path });
+    CHECK(outcome.err.starts_with("error: "));
+    CHECK(outcome.err.ends_with("\n  --> " + std::string { path } + "\n"));
+    CHECK(countOf(outcome.err, "error: ") == 1);
+    CHECK(outcome.out.empty());
+    CHECK(outcome.status == 2);
+}
+
+TEST_CASE("CheckCommand: wrong usage")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", Correct);
+    files.addFile("/p/b.endo", Correct);
+    auto const [args, message] = GENERATE(table<std::vector<char const*>, std::string>({
+        { {}, "no file or folder is given" },
+        { { "--json" }, "no file or folder is given" },
+        { { "/p/a.endo", "--fresh" }, "unknown option '--fresh'" },
+        { { "/p/a.endo", "--forbid=assume" }, "unknown option '--forbid=assume'" },
+        { { "/p/a.endo", "--signatures" }, "unknown option '--signatures'" },
+        { { "/p/a.endo", "--json=x" }, "unknown option '--json=x'" },
+        { { "/p/a.endo", "--module-path" }, "'--module-path' needs a value" },
+        { { "/p/a.endo", "--module-path=" }, "'--module-path' needs a value" },
+        { { "/p/a.endo", "--tree", "--json" }, "'--json' and '--tree' exclude each other" },
+        { { "/p/a.endo", "/p/b.endo", "--tree" }, "'--tree' needs exactly one file" },
+        { { "/p", "--tree" }, "'--tree' needs exactly one file" },
+    }));
+    auto const outcome = run(files, args);
+    CHECK(outcome.err == "endo check: " + message + "\nTry 'endo check --help' for more information.\n");
+    CHECK(outcome.out.empty());
+    CHECK(outcome.status == 2);
+}
+
+TEST_CASE("CheckCommand: help")
+{
+    auto const outcome = run(InMemoryFileSystem {}, { GENERATE("--help", "-h") });
+    CHECK(outcome.out.starts_with("Usage: endo check [OPTIONS] FILE...\n"));
+    for (auto const* const option: { "--module-path=DIR", "--json", "--tree", "-h, --help" })
+        CHECK(outcome.out.contains(option));
+    CHECK(outcome.err.empty());
+    CHECK(outcome.status == 0);
+}
+
+TEST_CASE("CheckCommand: a folder")
+{
+    auto files = InMemoryFileSystem {};
+    files.setCurrentPath("/p");
+    for (auto const* const path: { "/p/b.endo",
+                                   "/p/a/z.endo",
+                                   "/p/a.endo",
+                                   "/p/c.txt",
+                                   "/p/.git/x.endo",
+                                   "/p/a/build/x.endo",
+                                   "/p/node_modules/x.endo",
+                                   "/p/.local-env.endo" })
+        files.addFile(path, "println \"a\"\n");
+
+    auto const outcome = run(files, { ".", "--json" });
+    CHECK(namesOf(nlohmann::json::parse(outcome.out).at("files"))
+          == std::vector<std::string> { "./.local-env.endo", "./a/z.endo", "./a.endo", "./b.endo" });
+
+    // A folder that is given is searched, whatever its name is.
+    CHECK(run(files, { ".git" }).out == "ok: 1 file, no errors\n");
+}
+
+TEST_CASE("CheckCommand: links in a folder")
+{
+    auto const& files = core::platform::NativeFileSystem::instance();
+    auto const root = core::testing::ScopedTempDir { "endo_check_links" };
+    auto const project = root.path() / "project";
+    REQUIRE(files.createDirectories(project).has_value());
+    REQUIRE(files.createDirectories(root.path() / "other").has_value());
+    for (auto const* const path: { "project/a.endo", "other/linked.endo", "other/x.endo" })
+        REQUIRE(files.writeFile(root.path() / path, "println \"a\"\n").has_value());
+
+    auto error = std::error_code {};
+    std::filesystem::create_symlink(root.path() / "other" / "linked.endo", project / "link.endo", error);
+    if (error)
+        SKIP("this system does not let the user make links");
+    std::filesystem::create_symlink(root.path() / "nowhere.endo", project / "broken.endo", error);
+    std::filesystem::create_directory_symlink(root.path() / "other", project / "folder", error);
+    std::filesystem::create_directory_symlink(project, project / "loop", error);
+    REQUIRE(!error);
+
+    auto const folder = project.string();
+    auto const outcome = run(files, { folder.c_str(), "--json" });
+    CHECK(outcome.status == 0);
+    CHECK(namesOf(nlohmann::json::parse(outcome.out).at("files"))
+          == std::vector { (project / "a.endo").generic_string(), (project / "link.endo").generic_string() });
+}
+
+TEST_CASE("CheckCommand: a module that several files import counts once")
+{
+    auto files = InMemoryFileSystem {};
+    files.setCurrentPath("/p");
+    files.addFile("/p/a.endo", "import Util\nprintln (Util.half 4)\n");
+    files.addFile("/p/b.endo", "import Util\nprintln (Util.half 6)\n");
+    files.addFile("/p/Util.endo", "let half (n: i64): i64 = n / 2\n");
+    auto const once = run(files, { "Util.endo" });
+    auto const all = run(files, { "a.endo", "b.endo", "Util.endo" });
+    CHECK(all.out == "ok: 3 files, no errors\n" + once.out.substr(once.out.find('\n') + 1));
+    CHECK(all.out.contains("not verified: "));
+
+    // Its errors are printed once too, with the path that was given.
+    files.addFile("/p/Util.endo", "let half (n: i64): i64 = \"a\"\n");
+    auto const faulty = run(files, { "a.endo", "b.endo", "Util.endo", "Util.endo" });
+    CHECK(faulty.out == "failed: 3 files, 1 error\n");
+    CHECK(countOf(faulty.err, "  --> ") == 1);
+    CHECK(faulty.err.contains("  --> Util.endo:1:26\n"));
+    CHECK(faulty.status == 1);
+}
+
+TEST_CASE("CheckCommand: a module from outside")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "import Util\nprintln (Util.half 4)\n");
+    files.addFile("/lib/Util.endo", "let half (n: i64): i64 = \"a\"\n");
+    auto const args = GENERATE(std::vector { "/p", "--module-path=/lib" },
+                               std::vector { "--module-path", "/lib", "/p/a.endo" });
+    auto const outcome = run(files, args);
+    CHECK(outcome.err.contains("  --> /lib/Util.endo:1:26\n"));
+    CHECK(outcome.out == "failed: 1 file, 1 error\n");
+    CHECK(outcome.status == 1);
+
+    auto json = args;
+    json.push_back("--json");
+    auto const report = nlohmann::json::parse(run(files, json).out);
+    CHECK(namesOf(report.at("files")) == std::vector<std::string> { "/p/a.endo" });
+    CHECK(namesOf(report.at("modules")) == std::vector<std::string> { "/lib/Util.endo" });
+}
+
+TEST_CASE("CheckCommand: the order of the folders with modules")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "import Util\nprintln Util.name\n");
+    auto const faulty = "let name: str = 1\n";
+    auto const settings = CheckSettings { .modulePaths = { "/user" } };
+    for (auto const* const folder: { "/user", "/lib", "/p" })
+    {
+        files.addFile(std::filesystem::path { folder } / "Util.endo", faulty);
+        auto const outcome = run(files, { "/p/a.endo", "--module-path=/lib" }, settings);
+        CHECK(outcome.err.contains("  --> " + std::string { folder } + "/Util.endo:1:17\n"));
+        CHECK(countOf(outcome.err, "  --> ") == 1);
+    }
+}
+
+TEST_CASE("CheckCommand: JSON")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", Correct);
+    files.addFile("/p/b.endo", WithTypeError);
+    files.addFile("/p/c.endo", "& git status\n");
+    auto const outcome = run(files, { "--json", "/p" });
+    CHECK(outcome.err.empty());
+    CHECK(outcome.status == 1);
+
+    auto const report = nlohmann::json::parse(outcome.out);
+    CHECK(report.at("modules").empty());
+    auto const& reports = report.at("files");
+    REQUIRE(reports.size() == 3);
+
+    auto const& correct = reports.at(0);
+    CHECK(correct.at("diagnostics").empty());
+    CHECK(correct.at("duties").size() == 4);
+    CHECK(correct.at("dutiesKnown") == true);
+    CHECK(correct.at("manual").size() == 1);
+    CHECK(correct.at("notSupported").empty());
+    REQUIRE(correct.at("notChecked").size() == 1);
+    CHECK(correct.at("notChecked").at(0).at("what") == "requires");
+    CHECK(correct.at("notChecked").at(0).at("line") == 2);
+
+    auto const& faulty = reports.at(1);
+    CHECK(faulty.at("dutiesKnown") == false);
+    REQUIRE(faulty.at("diagnostics").size() == 1);
+    auto const& diagnostic = faulty.at("diagnostics").at(0);
+    CHECK(diagnostic.at("severity") == "error");
+    CHECK(diagnostic.at("message").is_string());
+    CHECK(diagnostic.at("hint").is_string());
+    CHECK(diagnostic.at("file") == "/p/b.endo");
+    CHECK(diagnostic.at("line") == 1);
+    CHECK(diagnostic.at("column") == 14);
+    CHECK(diagnostic.at("endLine") == 1);
+    CHECK(diagnostic.at("endColumn") == 17);
+
+    auto const& command = reports.at(2);
+    REQUIRE(command.at("notSupported").size() == 1);
+    CHECK(command.at("notSupported").at(0).at("what") == "commands");
+    CHECK(command.at("notChecked").size() == 1);
+}
+
+TEST_CASE("CheckCommand: JSON of a file that is no UTF-8")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a\xFF.endo", "println \"\xFF\"\n");
+    auto const outcome = run(files, { "--json", "/p/a\xFF.endo" });
+    auto const report = nlohmann::json::parse(outcome.out);
+    CHECK(report.at("files").at(0).at("diagnostics").size() == 1);
+    CHECK(outcome.status == 1);
+}
+
+TEST_CASE("CheckCommand: the tree")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", Correct);
+    auto const outcome = run(files, { "/p/a.endo", "--tree" });
+    CHECK(outcome.err.empty());
+    CHECK(outcome.out.starts_with("("));
+    CHECK(outcome.out.ends_with(")\n"));
+    CHECK(outcome.out.contains("\"ratio\""));
+    CHECK(!outcome.out.contains("not verified"));
+    CHECK(outcome.status == 0);
+
+    files.addFile("/p/b.endo", WithTypeError);
+    auto const faulty = run(files, { "/p/b.endo", "--tree" });
+    CHECK(faulty.err.contains("  --> /p/b.endo:1:14\n"));
+    CHECK(faulty.out.empty());
+    CHECK(faulty.status == 1);
+
+    // Without a tree and without an error, it says why.
+    files.addFile("/p/c.endo", "& git status\n");
+    auto const command = run(files, { "/p/c.endo", "--tree" });
+    CHECK(command.err.starts_with("note: there is no tree, not supported yet: commands\n  --> /p/c.endo:1:"));
+    CHECK(command.out.empty());
+    CHECK(command.status == 0);
+}
+
+TEST_CASE("CheckCommand: colors")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", WithTypeError);
+    auto const plain = run(files, { "/p/a.endo" });
+    CHECK(!plain.err.contains('\033'));
+    auto const colored =
+        run(files, { "/p/a.endo" }, { .modulePaths = {}, .errorStyle = ErrorStyle::Colored });
+    CHECK(colored.err.starts_with("\033["));
+    CHECK(!colored.out.contains('\033'));
+
+    // The text is the same.
+    auto text = std::string {};
+    auto isInSequence = false;
+    for (auto const character: colored.err)
+    {
+        isInSequence = isInSequence || character == '\033';
+        if (!isInSequence)
+            text += character;
+        isInSequence = isInSequence && character != 'm';
+    }
+    CHECK(text == plain.err);
+}
+
+TEST_CASE("CheckCommand: settings")
+{
+    auto const [noColor, target, style] = GENERATE(table<std::string, ErrorTarget, ErrorStyle>({
+        { "", ErrorTarget::Terminal, ErrorStyle::Colored },
+        { "1", ErrorTarget::Terminal, ErrorStyle::Plain },
+        { "", ErrorTarget::Other, ErrorStyle::Plain },
+        { "1", ErrorTarget::Other, ErrorStyle::Plain },
+    }));
+    auto const settings =
+        checkSettingsFor(FakeEnvironment { { { "HOME", "/home/u" }, { "NO_COLOR", noColor } } }, target);
+    CHECK(settings.errorStyle == style);
+    CHECK(settings.modulePaths == std::vector<std::filesystem::path> { "/home/u/.config/endo/modules" });
+
+    auto const bare = checkSettingsFor(FakeEnvironment {}, target);
+    CHECK(bare.modulePaths.empty());
+    CHECK((bare.errorStyle == ErrorStyle::Colored) == (target == ErrorTarget::Terminal));
+}

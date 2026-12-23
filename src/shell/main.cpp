@@ -4,11 +4,15 @@
 
 #include <lsp/LspServer.hpp>
 
+#include <core/Environment.hpp>
 #include <core/log/LogStore.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/Types.hpp>
 
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <print>
 #include <span>
 #include <string>
@@ -25,6 +29,7 @@
 #endif
 #include <shell/EndoVersion.hpp>
 
+#include "CheckCommand.hpp"
 #include "CompileCommand.hpp"
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
@@ -287,6 +292,19 @@ int main(int argc, char const* argv[])
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
         return endo::format::runFormatCommand(args.subspan(2));
+
+    // Handle `endo check <files>` before general argument parsing. The option --check is something else.
+    if (args.size() >= 2 && std::string_view(args[1]) == "check"sv)
+    {
+        auto const target = core::platform::isTerminal(core::platform::standardError())
+                                ? endo::check::ErrorTarget::Terminal
+                                : endo::check::ErrorTarget::Other;
+        return endo::check::runCheckCommand(args.subspan(2),
+                                            core::platform::NativeFileSystem::instance(),
+                                            std::cout,
+                                            std::cerr,
+                                            endo::check::checkSettingsFor(core::LiveEnvironment {}, target));
+    }
 
     // Handle `endo agent <subcommand>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "agent"sv)
