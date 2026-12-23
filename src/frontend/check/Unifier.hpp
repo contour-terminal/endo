@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -384,6 +385,13 @@ class TermWriter
 
     /// @return A type as it is written in Endo. A part of it is left out if it is very long.
     [[nodiscard]] std::string operator()(TermId id);
+
+    /// Writes two types into a text, the first one first. As two arguments of one call, compilers would
+    /// write them in different orders, and with them the names of unknown types.
+    /// @param text Has a `{}` for each type.
+    [[nodiscard]] std::string format(std::format_string<std::string const&, std::string const&> text,
+                                     TermId first,
+                                     TermId second);
 
   private:
     [[nodiscard]] std::string write(TermId id, uint32_t depth);

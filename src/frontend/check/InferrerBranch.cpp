@@ -73,10 +73,9 @@ void Inferrer::addBranch(SourceRange range, TermId type, Branches& branches)
     auto const hasResult = isOne([&](TermId id) { return _unifier.kind(id) == TermKind::Result; });
     auto const useResultHint = hasResult && branches.hintForValue.empty();
     auto const hint = useResultHint ? branches.hintForResult : branches.hintForValue;
-    _errors.report(
-        range,
-        std::format("the branches have different types: {} and {}", write(branches.type), write(type)),
-        hasUnit ? std::string { hint } : std::string {});
+    _errors.report(range,
+                   write.format("the branches have different types: {} and {}", branches.type, type),
+                   hasUnit ? std::string { hint } : std::string {});
     _unifier.giveUp(type);
     _unifier.giveUp(branches.type);
     branches.type = _unifier.any();

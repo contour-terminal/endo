@@ -199,10 +199,9 @@ void Inferrer::joinAlternatives(syntax::OrPattern const& node, Mutability mutabi
         }
         auto write = TermWriter { _unifier };
         _errors.report(pattern.range,
-                       std::format("'{}' has different types in the alternatives: {} and {}",
+                       std::format("'{}' has different types in the alternatives: {}",
                                    name,
-                                   write(known->second),
-                                   write(type)),
+                                   write.format("{} and {}", known->second, type)),
                        "write a case of its own for each");
         known->second = _unifier.any();
     });

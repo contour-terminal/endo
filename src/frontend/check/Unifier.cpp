@@ -664,6 +664,15 @@ std::string TermWriter::operator()(TermId id)
     return write(id, 0);
 }
 
+std::string TermWriter::format(std::format_string<std::string const&, std::string const&> text,
+                               TermId first,
+                               TermId second)
+{
+    auto const firstText = (*this)(first);
+    auto const secondText = (*this)(second);
+    return std::format(text, firstText, secondText);
+}
+
 std::string TermWriter::write(TermId id, uint32_t depth)
 {
     if (_budget == 0 || depth == MaxWrittenDepth)
