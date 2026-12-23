@@ -528,6 +528,33 @@ TEST_CASE("Checker: to examine a file changes nothing for the results")
     CHECK(workspace.checker().checkedModules() == 4);
 }
 
+TEST_CASE("Checker: only the latest text of a file is kept")
+{
+    auto workspace = Workspace { {
+        { .path = "/a.endo", .content = "import Top\nimport Other\nprintln (Top.n + Other.n)\n" },
+        { .path = "/Top.endo", .content = "import Mid\nlet n = Mid.n\n" },
+        { .path = "/Mid.endo", .content = "import Lib\nlet n = Lib.n\n" },
+        { .path = "/Lib.endo", .content = "let n = 0\n" },
+        { .path = "/Other.endo", .content = "let n = 1\n" },
+    } };
+    CHECK(summaryOf(workspace.check("/a.endo"))
+          == "/a.endo tree\n/Lib.endo tree\n/Mid.endo tree\n/Top.endo tree\n/Other.endo tree\n");
+    for (auto const round: std::views::iota(1, 6))
+    {
+        CAPTURE(round);
+        workspace.write("/Lib.endo", std::format("let n = {}\n", round));
+        CHECK(workspace.examine("/a.endo").diagnostics.empty());
+        // Those that import it, directly or not, are replaced with it. The fourth module is checked once.
+        CHECK(workspace.checker().keptModules() == 4);
+        CHECK(workspace.checker().checkedModules() == 4 + (3 * static_cast<std::size_t>(round)));
+    }
+    // The same for what was reported: a text that comes back is new again, with its tree.
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree again\n/Lib.endo tree\n");
+    workspace.write("/Lib.endo", "let n = 0\n");
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree again\n/Lib.endo tree\n");
+    CHECK(workspace.checker().keptModules() == 4);
+}
+
 TEST_CASE("Checker: every program of the corpus")
 {
     auto const programs = syntax::testing::corpus(ENDO_STRICT_TESTS_DIR);

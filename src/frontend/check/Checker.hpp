@@ -78,7 +78,8 @@ struct ExaminedFile
 ///
 /// It keeps what other files can know about a module, so that a module is checked once for all files that
 /// import it. If its text, its name in the program or a module that it imports differs, it is checked again:
-/// types are told apart by the names of their modules, and these belong to one program.
+/// types are told apart by the names of their modules, and these belong to one program. Of each file, only
+/// what belongs to its latest text is kept.
 class Checker
 {
   public:
@@ -113,6 +114,9 @@ class Checker
     /// @return How many times a module was checked, without the files that were asked for.
     [[nodiscard]] std::size_t checkedModules() const noexcept { return _checkedModules; }
 
+    /// @return How many modules are kept, each one counted for every way in which programs see it.
+    [[nodiscard]] std::size_t keptModules() const noexcept { return _interfaces.size(); }
+
   private:
     /// A module as one program sees it, and what came out.
     struct KnownModule
@@ -146,8 +150,13 @@ class Checker
         std::set<std::string> faulty; ///< The names of the files with errors among them and what they need.
     };
 
-    /// A text of a file, by its canonical path.
-    using FileText = std::pair<std::filesystem::path, std::string>;
+    /// What check() has reported for the latest text of a file.
+    struct Report
+    {
+        std::string source; ///< The text.
+        /// The places. The messages do not count: the names of types in them can differ.
+        std::set<std::pair<Severity, SourceRange>> places;
+    };
 
     /// @param names The imports of a file, as in ImportGraph.
     /// @param modules The modules of the program so far.
@@ -189,6 +198,16 @@ class Checker
                                             std::vector<ProgramModule> const& modules,
                                             ModuleVisitor const& visit);
 
+    /// Forgets a module with another text than the latest one, and all that was checked with it.
+    /// @param path The canonical path of the module.
+    /// @param source The latest text.
+    void forgetOldTexts(std::filesystem::path const& path, std::string_view source);
+
+    /// Takes interfaces apart, the last one first. An interface owns those that it refers to, and a chain of
+    /// imports can be longer than the calls of destructors that fit on the stack.
+    /// @param interfaces Each one is behind those that it refers to.
+    static void release(std::vector<std::shared_ptr<ModuleInterface const>> interfaces);
+
     /// Remembers that a result is reported, and sets CheckResult::reported.
     /// @param path The canonical path of the file; empty for the prompt, which is always new.
     /// @return The diagnostics at places that were not reported before.
@@ -197,8 +216,7 @@ class Checker
     Catalogue const& _catalogue;
     ModuleSource& _modules;
     std::map<std::filesystem::path, std::vector<KnownModule>> _known; ///< By the canonical path.
-    /// The places that were reported. The messages do not count: the names of types in them can differ.
-    std::map<FileText, std::set<std::pair<Severity, SourceRange>>> _reports;
+    std::map<std::filesystem::path, Report> _reports;                 ///< By the canonical path.
     /// The interfaces of all known modules, each behind those that it refers to. The destructor needs this.
     std::vector<std::shared_ptr<ModuleInterface const>> _interfaces;
     std::size_t _checkedModules = 0;

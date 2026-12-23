@@ -98,11 +98,48 @@ Checker::Checker(Catalogue const& catalogue, ModuleSource& modules):
 
 Checker::~Checker()
 {
-    // An interface owns those that it refers to. A chain of imports can be longer than the calls of
-    // destructors that fit on the stack, so each one goes before those that it needs.
     _known.clear();
-    while (!_interfaces.empty())
-        _interfaces.pop_back();
+    release(std::move(_interfaces));
+}
+
+void Checker::release(std::vector<std::shared_ptr<ModuleInterface const>> interfaces)
+{
+    while (!interfaces.empty())
+        interfaces.pop_back();
+}
+
+void Checker::forgetOldTexts(std::filesystem::path const& path, std::string_view source)
+{
+    auto const versions = _known.find(path);
+    if (versions == _known.end())
+        return;
+    auto const isOld = [&](KnownModule const& module) {
+        return module.source != source;
+    };
+    auto old = std::set<ModuleInterface const*> {};
+    for (auto const& module: versions->second | std::views::filter(isOld))
+        old.insert(module.interface.get());
+    std::erase_if(versions->second, isOld);
+    old.erase(nullptr);
+    if (old.empty())
+        return;
+
+    // Each interface is behind those that it refers to, so one pass finds all that depend on the old ones.
+    auto kept = std::vector<std::shared_ptr<ModuleInterface const>> {};
+    auto released = std::vector<std::shared_ptr<ModuleInterface const>> {};
+    for (auto& interface: _interfaces)
+    {
+        auto const usesOld = std::ranges::any_of(
+            interface->imports, [&](auto const& imported) { return old.contains(imported.get()); });
+        if (usesOld)
+            old.insert(interface.get());
+        (old.contains(interface.get()) ? released : kept).push_back(std::move(interface));
+    }
+    _interfaces = std::move(kept);
+    for (auto& [other, modules]: _known)
+        std::erase_if(modules,
+                      [&](KnownModule const& module) { return old.contains(module.interface.get()); });
+    release(std::move(released));
 }
 
 std::vector<CheckResult> Checker::check(std::string source, std::filesystem::path const& path)
@@ -233,6 +270,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         return ProgramModule { .interface = known.interface, .faulty = std::move(faulty) };
     };
 
+    forgetOldTexts(module.path, module.source);
     auto loading = listOf(module.diagnostics);
     auto& variants = _known[module.path];
     auto known = std::ranges::find_if(variants, [&](KnownModule const& variant) {
@@ -283,7 +321,11 @@ std::vector<Diagnostic> Checker::remember(std::filesystem::path path, CheckResul
 {
     if (path.empty())
         return result.diagnostics;
-    auto const [report, isNew] = _reports.try_emplace({ std::move(path), result.source });
+    auto const [entry, isNewFile] = _reports.try_emplace(std::move(path));
+    auto& report = entry->second;
+    auto const isNew = isNewFile || report.source != result.source;
+    if (isNew)
+        report = Report { .source = result.source, .places = {} };
     result.reported = isNew ? Reported::First : Reported::Again;
     auto news = std::vector<Diagnostic> {};
     auto isNews = false;
@@ -291,7 +333,7 @@ std::vector<Diagnostic> Checker::remember(std::filesystem::path path, CheckResul
     {
         // A note belongs to what stands in front of it.
         if (diagnostic.severity != Severity::Note)
-            isNews = report->second.emplace(diagnostic.severity, diagnostic.range).second;
+            isNews = report.places.emplace(diagnostic.severity, diagnostic.range).second;
         if (isNews)
             news.push_back(diagnostic);
     }
