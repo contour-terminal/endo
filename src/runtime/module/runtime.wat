@@ -74,8 +74,8 @@
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
   (tag $exit (export "exit") (param i32))
-  ;; The program was stopped by Ctrl-C. Generated code never throws it anew. A host function that learns from
-  ;; `enter` that a program it called ended this way passes that on by throwing this tag itself.
+  ;; The program was stopped by Ctrl-C. Generated code never throws it anew. A host function that calls back
+  ;; does so with callBack() in ../HostFunctions.hpp, which lets this exception pass.
   (tag $cancelled (export "cancelled"))
 
   ;; How far `countdown` counts from one question for Ctrl-C to the next. It counts everything named above, not
@@ -357,8 +357,10 @@
 
   ;; ---- For the host
 
-  ;; Runs a program and catches every exception. The first result says how the program ended, the other two
-  ;; depend on it:
+  ;; Runs a program and catches every exception. Only for the outermost call: a host function that calls back
+  ;; into a program uses callBack() in ../HostFunctions.hpp, which catches nothing.
+  ;;
+  ;; The first result says how the program ended, the other two depend on it:
   ;;
   ;;   0 Returned    0               0
   ;;   1 Failure     module number   mark number
@@ -368,12 +370,12 @@
   ;;
   ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
   ;;
-  ;; Requirement: a host function that enters a program passes on every ending but Returned, traps included,
-  ;; to the program that called it. It must not go on as if nothing had happened: this module would still
-  ;; hold state of the program that was stopped.
+  ;; Requirement: a host function that calls back passes on the error it gets from callBack(), whatever else
+  ;; it does. It must not go on as if nothing had happened: this module would still hold state of the program
+  ;; that was stopped.
   (func (export "enter") (param $program (ref $program)) (result i32 i32 i32)
     (local $first i32) (local $second i32)
-    ;; What an earlier program left behind. During a cleanup, the host is calling back, and the program
+    ;; What an earlier program left behind. During a cleanup this is not the outermost call, and the program
     ;; that is cleaning up still needs both.
     (if (i32.eqz (global.get $cleaning))
       (then
