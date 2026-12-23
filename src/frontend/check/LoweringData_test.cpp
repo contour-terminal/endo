@@ -394,6 +394,24 @@ TEST_CASE("Lowering: names of a pattern at the top level keep their numbers")
     });
 }
 
+TEST_CASE("Lowering: a case pattern in a 'let' at the top level")
+{
+    // The pattern has a target of its own, the case.
+    checkSamples({
+        { .source = "type W = | W of i64\nlet mk = W 5\nlet (W n) = mk",
+          .parts = { R"((value 1 "n")",
+                     R"((match (topLevel 0 (typeArgs)) (arm (case "W" (bind 0 "n")))",
+                     "(initTopLevel 1 (local 0))" } },
+        { .source = "type W = | W of i64\nlet mk = W 5\nlet (a, W b) = (1, mk)",
+          .parts = { R"((value 1 "a")", R"((value 2 "b")", R"((case "W" (bind 1 "b")))" } },
+        { .source = "type W = | W of i64 * str\nlet mk = W (5, \"x\")\nlet (W (n, s)) = mk\nprintln s",
+          .parts = { R"((case "W" (bind 0 "n") (bind 1 "s")))", R"((value 2 "s")" } },
+        // Only a name can be exported.
+        { .source = "type W = | W of i64\nlet mk = W 5\nlet export (W n) = mk",
+          .parts = { "'export' needs a name, not a pattern" } },
+    });
+}
+
 TEST_CASE("Lowering: a sample without parts checks nothing")
 {
     CHECK_FALSE(missingParts({ { .source = "let x = 1", .parts = {} } }).empty());

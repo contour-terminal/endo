@@ -161,6 +161,9 @@ class Lowerer
 
     [[nodiscard]] bool isText(TypeId type) const;
     [[nodiscard]] Target const* targetOf(syntax::NodeId node) const;
+    /// @return The name of the top level that a node defines or uses; null if it is anything else, such as a
+    ///         case.
+    [[nodiscard]] TopLevelRef const* topLevelOf(syntax::NodeId node) const;
 
     /// Makes a new local in the current frame.
     [[nodiscard]] LocalId newLocal(TypeId type, bool isMutable = false);

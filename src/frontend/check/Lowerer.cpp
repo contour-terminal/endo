@@ -161,6 +161,12 @@ Target const* Lowerer::targetOf(syntax::NodeId node) const
     return target == _file.resolved.targets.end() ? nullptr : &target->second;
 }
 
+TopLevelRef const* Lowerer::topLevelOf(syntax::NodeId node) const
+{
+    auto const* const target = targetOf(node);
+    return target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+}
+
 LocalId Lowerer::newLocal(TypeId type, bool isMutable)
 {
     if (!_uses.type(type))

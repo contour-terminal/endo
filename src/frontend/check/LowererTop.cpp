@@ -121,8 +121,7 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
 {
     for (auto const& binding: let.bindings)
     {
-        auto const* const target = targetOf(binding.target->id);
-        auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+        auto const* const topLevel = topLevelOf(binding.target->id);
         if (topLevel != nullptr
             && _file.resolved.bindings.at(std::to_underlying(topLevel->binding)).kind
                    == BindingKind::Function)
@@ -137,13 +136,13 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
 void Lowerer::closeAtEnd(syntax::Pattern const& target)
 {
     auto const close = _uses.closingFunctionOf(typeOf(target.id));
-    auto const* const binding = targetOf(target.id);
-    if (!close || binding == nullptr)
+    auto const* const topLevel = topLevelOf(target.id);
+    if (!close || topLevel == nullptr)
         notSupported(target.range, not_lowered::UseOfParts);
     else if (_file.resolved.kind == typedtree::FileKind::Module)
         notSupported(target.range, not_lowered::ModuleUse);
     else
-        _cleanup.push_back({ .binding = std::get<TopLevelRef>(*binding).binding, .close = *close });
+        _cleanup.push_back({ .binding = topLevel->binding, .close = *close });
 }
 
 std::vector<typedtree::Generic> Lowerer::genericsOf(syntax::NodeId name) const
@@ -212,7 +211,8 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
         auto const number = std::get<TopLevelRef>(*targetOf(name.id)).binding;
         return add(typedtree::InitTopLevelExpr { number }, _unit, place, { content });
     };
-    if (targetOf(target.id) != nullptr)
+    // The pattern of a case has a target too.
+    if (topLevelOf(target.id) != nullptr)
     {
         _main.push_back(initialise(target, value, range));
         if (isExported && std::holds_alternative<syntax::NamePattern>(target.node))
