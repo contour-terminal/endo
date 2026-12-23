@@ -153,9 +153,11 @@ struct Engine::State
     /// @return All variables with their values.
     [[nodiscard]] std::map<std::string, std::string> variables() const;
 
-    /// Sets the variables again that the modules of a tree have set, in the order the modules ran.
+    /// Sets the variables again that loaded modules had set and that are missing now. One that has another
+    /// value by now keeps that.
     /// @param tree Imports the modules, directly or not.
-    void restoreVariables(typedtree::Tree const& tree);
+    /// @param modules Those that it needs and that may not be loaded yet.
+    void restoreVariables(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
 
     /// Notes what a directory config has changed.
     /// @param variablesBefore The names of the variables before it ran.
@@ -208,7 +210,7 @@ Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
         auto loaded = LoadedModule { .name = module.name, .imports = module.imports, .variables = {} };
         auto const before = variables();
         if (auto outcome = outcomeOf(session.run(std::move(module))); outcome.kind != Kind::Completed)
-            return outcome;
+            return withDroppedMessage(std::move(outcome));
         // Both are sorted, by name and then by value.
         std::ranges::set_difference(
             variables(), before, std::inserter(loaded.variables, loaded.variables.end()));
@@ -226,17 +228,25 @@ std::map<std::string, std::string> Engine::State::variables() const
     return all;
 }
 
-void Engine::State::restoreVariables(typedtree::Tree const& tree)
+void Engine::State::restoreVariables(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules)
 {
     auto needed = tree.usedModules() | std::ranges::to<std::set<std::string>>();
+    for (auto const& module: modules)
+        needed.insert_range(module.usedModules());
     // Whoever imports a module ran after it.
     for (auto const& module: loadedModules | std::views::reverse)
         if (needed.contains(module.name))
             needed.insert_range(module.imports);
+
+    // If several have set the same one, the last that ran counts.
+    auto missing = std::map<std::string, std::string> {};
     for (auto const& module: loadedModules)
         if (needed.contains(module.name))
             for (auto const& [name, value]: module.variables)
-                std::ignore = environment->setAndExport(name, value);
+                if (!environment->get(name))
+                    missing.insert_or_assign(name, value);
+    for (auto const& [name, value]: missing)
+        std::ignore = environment->setAndExport(name, value);
 }
 
 Outcome Engine::State::run(typedtree::Tree const& tree,
@@ -247,10 +257,11 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
     auto module = codegen::compile(tree, {});
     if (!module)
         return abandoned(module.error().message);
+    // Those that run now can already need them.
+    if (layer != frontend::Layer::Prompt)
+        restoreVariables(tree, modules);
     if (auto loaded = load(modules); loaded.kind != Kind::Completed)
         return loaded;
-    if (layer != frontend::Layer::Prompt)
-        restoreVariables(tree);
     auto const canStayOpen = module->session && !module->session->closedLater.empty();
     auto outcome = outcomeOf(session.run(*std::move(module)));
     outcome.counted = session.definitions().transform(

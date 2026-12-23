@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -391,6 +392,14 @@ TEST_CASE("Engine.modules_that_do_not_complete")
     CHECK(prompt.around.output.take() == "corrected\nimported\n");
     CHECK(prompt.around.errors.take().empty());
 
+    // The cleanup of a module can end it in another way than the `Error` that it is leaving with.
+    CHECK(import("Closing", moduleTree("Closing", R"((tryFinally 0 @1:1-1:9
+      (exitWith function 0 @2:3-2:9 (case "Error" 7 @2:3-2:9
+        (record ("code" "message") 6 @2:3-2:9 (int 5 1 @2:3-2:9) (string "missing" 2 @2:3-2:9))))
+      (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+        (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9)))))"))
+          == "check failed 1 check failed: divisionByZero\nit was leaving with: Closing.endo:2:3: missing");
+
     // The built-in `exit` does end it.
     CHECK(import("Leaving",
                  moduleTree("Leaving",
@@ -421,8 +430,13 @@ TEST_CASE("Engine.errors_that_were_told")
     constexpr auto Own = std::string_view {
         R"((callDirect (builtin "concat") 2 @1:1-1:9 (typeArgs) (string "backup failed: " 2 @1:1-1:9) (local 1 2 @1:1-1:9)))"
     };
+    constexpr auto Longer = std::string_view {
+        R"((callDirect (builtin "concat") 2 @1:1-1:9 (typeArgs) (local 1 2 @1:1-1:9) (string " and more" 2 @1:1-1:9)))"
+    };
     CHECK(fail(Same, "") == "failed 4 ");
     CHECK(fail(Same, "init.endo") == "failed 4 ");
+    CHECK(fail(Longer, "").ends_with(" and more"));
+    CHECK(fail(Longer, "init.endo").ends_with(" and more"));
     CHECK(fail(Own, "").starts_with("failed 4 backup failed: "));
     CHECK(fail(Own, "init.endo").starts_with("failed 4 init.endo:1:1: backup failed: "));
 }
@@ -506,4 +520,45 @@ TEST_CASE("Engine.interrupt_while_leaving")
     REQUIRE(failures.size() == 2);
     CHECK(failures[0].message == "check failed: divisionByZero");
     CHECK(failures[1].message == "the cleanup was abandoned after Ctrl-C");
+}
+
+TEST_CASE("Engine.newer_variables_than_those_of_modules")
+{
+    // Only what is missing is set again, and before a module that needs it runs.
+    auto prompt = Prompt {};
+    auto& variables = prompt.around.system.variables;
+    auto lines = 0;
+    auto const enter = [&](std::string_view module, std::span<Tree const> modules, Layer layer) {
+        return prompt.run(sessionTree({ .name = std::format("config-{}", ++lines),
+                                        .modules = std::format(R"((module "{}"))", module),
+                                        .statements = printText("config") }),
+                          modules,
+                          layer);
+    };
+    REQUIRE(variables.set("FOLDERS", "old"));
+    auto const common =
+        moduleTree("Common", setVariable("FOLDERS", "module:old") + setVariable("HOST", "here"));
+    CHECK(enter("Common", { &common, 1 }, Config) == "completed 0 ");
+    CHECK(prompt.engine.leave(Config).empty());
+    REQUIRE(variables.set("FOLDERS", "new:module:old"));
+    CHECK(enter("Common", {}, Config) == "completed 0 ");
+    CHECK(variables.get("FOLDERS") == "new:module:old");
+    CHECK(variables.get("HOST") == "here");
+
+    // An inner config does not undo what the outer one has changed.
+    REQUIRE(variables.set("HOST", "elsewhere"));
+    CHECK(enter("Common", {}, Layer { 2 }) == "completed 0 ");
+    CHECK(variables.get("HOST") == "elsewhere");
+    CHECK(prompt.engine.leaveAll().empty());
+    CHECK_FALSE(variables.get("HOST"));
+
+    std::ignore = prompt.around.output.take();
+    auto const db = treeOf(R"((tree 3 "Db.endo" module
+  (types (0 unit) (1 str) (2 (option 1)) (3 (fun 1 2)) (4 (var 0)) (5 (fun 4 0)))
+  (uses (module "Common") (builtin "env" (type 3) (arity 1) (generics))
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (main (notChecked) (cleanup) (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2)
+    (callDirect (builtin "env") 2 @1:1-1:9 (typeArgs) (string "HOST" 1 @1:1-1:9))))))");
+    CHECK(enter("Db", { &db, 1 }, Config) == "completed 0 ");
+    CHECK(prompt.around.output.take() == "Some \"here\"\nconfig\n");
 }
