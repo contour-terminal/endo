@@ -107,6 +107,9 @@ enum class WaitFlag // NOLINT(performance-enum-size)
     /// Also report that a process goes on whose stop was reported (WCONTINUED). Only for wait(), and only
     /// together with NoHang: on macOS, a wait that has begun does not learn of it.
     Continued = 1 << 2,
+    /// Leave a process that has ended for another wait(), so that the system does not give its number to
+    /// others before. Not together with the two above. Only WaitResult::running says something then.
+    KeepEnded = 1 << 3,
 };
 
 /// Type-safe flags for wait operations.

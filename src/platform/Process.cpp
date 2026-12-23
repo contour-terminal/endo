@@ -78,6 +78,19 @@ namespace
                && info.si_pid == pid;
     }
 
+    /// Waits for the end of @p pid without taking it, see WaitFlag::KeepEnded.
+    /// @param hang WNOHANG or 0.
+    std::expected<WaitResult, PlatformError> waitKeeping(core::platform::ProcessId pid, int hang)
+    {
+        auto info = siginfo_t {};
+        auto result = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT | hang);
+        while (result == -1 && errno == EINTR)
+            result = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT | hang);
+        if (result == -1)
+            return std::unexpected(PlatformError::WaitFailed);
+        return WaitResult { .running = info.si_pid != pid };
+    }
+
     // On a busy computer, macOS often loses what WCONTINUED should report, so its process list is asked.
     #if defined(__APPLE__)
     constexpr auto ReportContinued = 0;
@@ -298,6 +311,9 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
 std::expected<WaitResult, core::platform::PlatformError> PosixProcessManager::wait(
     core::platform::ProcessId pid, WaitFlags flags)
 {
+    if (flags.test(WaitFlag::KeepEnded))
+        return waitKeeping(pid, flags.test(WaitFlag::NoHang) ? WNOHANG : 0);
+
     int waitFlags = 0;
     if (flags.test(WaitFlag::NoHang))
         waitFlags |= WNOHANG;

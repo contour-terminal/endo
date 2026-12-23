@@ -175,14 +175,14 @@ std::optional<std::expected<void, CommandError>> Processes::execDetached(
 
     auto ending = platform::ProcessEnding { manager, *process, platform::SignalReach::Group };
     auto isStopped = false;
-    auto result = manager.wait(*process, platform::WaitFlag::NoHang);
+    auto result = ending.look();
     while (result && result->running)
     {
         isStopped = isStopped || stop();
         if (isStopped)
             ending.proceed();
         _dependencies.pauser.pause(WaitPause);
-        result = manager.wait(*process, platform::WaitFlag::NoHang);
+        result = ending.look();
     }
     errors = (*streams)->finish();
     if (isStopped)

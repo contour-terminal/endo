@@ -12,10 +12,12 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -310,5 +312,16 @@ TEST_CASE("natives.Processes.execDetached")
                     return std::chrono::steady_clock::now() - start > std::chrono::milliseconds { 100 };
                 }).has_value());
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+
+    // A process that is left writes the second file, and ends by itself before this test does.
+    auto const directory = core::testing::ScopedTempDir { "endo_exec" };
+    auto const ready = (directory / "ready").string();
+    auto const left = (directory / "left").string();
+    CHECK_FALSE(
+        run(std::format("(trap '' TERM; echo x > '{}'; sleep 3; echo x > '{}') & wait", ready, left), [&] {
+            return files.exists(ready);
+        }).has_value());
+    std::this_thread::sleep_for(std::chrono::milliseconds { 3500 });
+    CHECK_FALSE(files.exists(left));
 #endif
 }

@@ -206,7 +206,8 @@ std::expected<WaitResult, core::platform::PlatformError> WindowsProcessManager::
         return std::unexpected(core::platform::PlatformError::WaitFailed);
 
     auto const result = resultOf(process.get());
-    forget(pid, process);
+    if (!flags.test(WaitFlag::KeepEnded))
+        forget(pid, process);
     return result;
 }
 

@@ -493,16 +493,17 @@ namespace
             auto const start = Clock::now();
             while (true)
             {
-                auto const result = _context->processes.wait(_process, platform::WaitFlag::NoHang);
+                auto const mustEnd = _context->mustEnd && _context->mustEnd();
+                if (mustEnd)
+                    _ending.proceed();
+                auto const result = _ending.look();
                 if (!result)
                     return std::unexpected(result.error());
                 if (!result->running)
                     return *result;
                 if (seconds && Clock::now() - start >= std::chrono::duration<double> { *seconds })
                     return std::nullopt;
-                if (_context->mustEnd && _context->mustEnd())
-                    _ending.proceed();
-                else
+                if (!mustEnd)
                     passOnInterrupt();
                 std::this_thread::sleep_for(Pause);
             }
@@ -621,8 +622,8 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
     }
     if (options->showHelp)
         return renderHelp(context, TimeoutHelp);
-    if (context.childGroup == ChildGroup::Shared)
-        options->foreground = true;
+    if (context.childGroup != ChildGroup::Own)
+        options->foreground = context.childGroup == ChildGroup::Shared;
 
     auto const process = startProgram(context, *options);
     if (!process)

@@ -555,6 +555,12 @@ namespace
         return result.exitCode == StoppedExitCode || result.exitCode == WindowsInterrupted;
     }
 
+    /// Whom signals for a program are meant for.
+    platform::SignalReach reachOf(ProgramGroup group)
+    {
+        return group == ProgramGroup::Own ? platform::SignalReach::Group : platform::SignalReach::Process;
+    }
+
     /// Runs a program and waits for its end.
     Ending runProgram(State& state,
                       std::size_t index,
@@ -584,11 +590,17 @@ namespace
             auto const lock = std::scoped_lock { state.mutex };
             state.programs[index] = *process;
         }
-        auto const result = state.processes->wait(*process);
-        {
+        // Until its result is taken, its number belongs to it, so that endStages() signals nobody else.
+        std::ignore = state.processes->wait(*process, platform::WaitFlag::KeepEnded);
+        auto const result = [&] {
             auto const lock = std::scoped_lock { state.mutex };
             state.programs[index].reset();
-        }
+            return platform::takeEnded(*state.processes,
+                                       *process,
+                                       reachOf(state.programGroup),
+                                       state.mustEnd ? platform::GroupRest::Ends
+                                                     : platform::GroupRest::GoesOn);
+        }();
         if (!result)
             return unknownEnding(stage.name);
         auto ending = endingOfProgram(stage.summary(), *result, state.closedPipeRule);
@@ -900,6 +912,8 @@ namespace
                 return _state->mustEnd.load();
             };
             context.shell = _hooks ? &*_hooks : nullptr;
+            if (_services->programGroup == ProgramGroup::Own)
+                context.childGroup = ChildGroup::AlwaysOwn;
             auto const exitCode = commands::runCommand(*stage.command, context, arguments);
 
             // A command that was told to stop can end with any error, since its reading or writing was cut
@@ -1002,8 +1016,7 @@ namespace
     {
         _state->stopCommands = true;
         _state->mustEnd = true;
-        auto const reach = _state->programGroup == ProgramGroup::Own ? platform::SignalReach::Group
-                                                                     : platform::SignalReach::Process;
+        auto const reach = reachOf(_state->programGroup);
         // A program can start while this runs, so it is told again and again.
         auto const deadline = std::chrono::steady_clock::now() + platform::EndPatience;
         while (!_state->haveAllEnded())

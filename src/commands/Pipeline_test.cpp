@@ -729,24 +729,39 @@ TEST_CASE("commands.Pipeline.end")
     if (Windows)
         return;
 
-    // Also programs that do not want to end, and what they have started: a process that is left writes the
-    // file once the other one of its group is gone.
+    // Also programs that do not want to end, and what they have started: a process that is left writes a
+    // file. It ends by itself then, before this test does.
     REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
     fixture.programGroup = ProgramGroup::Own;
-    auto const script = std::format("trap '' TERM INT; echo x > '{}'; (sleep 3; echo x > '{}') & wait",
-                                    fixture.path("ready"),
-                                    fixture.path("left"));
-    for (auto const& stage:
-         { programNamed("sh", { "-c", script }), command("timeout", { "30", "sh", "-c", script }) })
-    {
-        fixture.write("ready", "");
-        fixture.takeInterrupt = [&] {
-            return fixture.read("ready").empty() ? Interrupt::None : Interrupt::End;
-        };
-        checkEnd({ stage });
-    }
-    std::this_thread::sleep_for(std::chrono::seconds { 3 });
-    CHECK(fixture.read("left") == "(no file)");
+    auto const ready = fixture.path("ready");
+    for (auto const& [name, script]: {
+             std::pair { "nobody"sv, "trap '' TERM INT; echo x > '{}'; (sleep 3; echo x > '{}') & wait"sv },
+             std::pair { "child"sv, "(trap '' TERM INT; echo x > '{}'; sleep 3; echo x > '{}') & wait"sv },
+         })
+        for (auto const& before:
+             { Texts {}, Texts { "timeout", "30" }, Texts { "timeout", "--foreground", "30" } })
+        {
+            auto const left = std::format("left-{}-{}", name, before.size());
+            INFO(left);
+            auto const leftPath = fixture.path(left);
+            auto const text = std::vformat(script, std::make_format_args(ready, leftPath));
+            fixture.write("ready", "");
+            fixture.takeInterrupt = [&] {
+                return fixture.read("ready").empty() ? Interrupt::None : Interrupt::End;
+            };
+            auto arguments = before;
+            arguments.insert(arguments.end(), { "sh", "-c", text });
+            auto const rest = Texts { arguments.begin() + 1, arguments.end() };
+            checkEnd({ before.empty() ? programNamed("sh", rest) : command("timeout", rest) });
+        }
+    std::this_thread::sleep_for(std::chrono::milliseconds { 3500 });
+    for (auto const* const name: { "nobody", "child" })
+        for (auto const count: { 0, 2, 3 })
+        {
+            auto const left = std::format("left-{}-{}", name, count);
+            INFO(left);
+            CHECK(fixture.read(left) == "(no file)");
+        }
 }
 
 TEST_CASE("commands.Pipeline.interrupt.job")

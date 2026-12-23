@@ -10,12 +10,16 @@ namespace endo::platform
 
 namespace
 {
+    /// What sendSignal() takes for a whole group.
+    core::platform::ProcessId groupOf(core::platform::ProcessId leader)
+    {
+        return static_cast<core::platform::ProcessId>(-static_cast<std::int64_t>(leader));
+    }
+
     void send(ProcessManager& manager, core::platform::ProcessId process, SignalReach reach, int signal)
     {
-        // This is what sendSignal() takes for a whole group.
-        auto const group = static_cast<core::platform::ProcessId>(-static_cast<std::int64_t>(process));
         // Windows has no such groups.
-        if (reach == SignalReach::Process || !manager.sendSignal(group, signal))
+        if (reach == SignalReach::Process || !manager.sendSignal(groupOf(process), signal))
             std::ignore = manager.sendSignal(process, signal);
     }
 } // namespace
@@ -25,6 +29,25 @@ void signalProcess(ProcessManager& manager, core::platform::ProcessId process, S
     send(manager, process, reach, signal);
     if (signal == SIGTERM)
         send(manager, process, reach, SIGCONT);
+}
+
+std::expected<WaitResult, core::platform::PlatformError> takeEnded(ProcessManager& manager,
+                                                                   core::platform::ProcessId process,
+                                                                   SignalReach reach,
+                                                                   GroupRest rest)
+{
+    // Fails if nobody is left, which is fine.
+    if (reach == SignalReach::Group && rest == GroupRest::Ends)
+        std::ignore = manager.sendSignal(groupOf(process), SIGKILL);
+    return manager.wait(process);
+}
+
+std::expected<WaitResult, core::platform::PlatformError> ProcessEnding::look()
+{
+    auto const seen = _manager->wait(_process, WaitFlags { WaitFlag::NoHang } | WaitFlag::KeepEnded);
+    if (!seen || seen->running)
+        return seen;
+    return takeEnded(*_manager, _process, _reach, _asked ? GroupRest::Ends : GroupRest::GoesOn);
 }
 
 void ProcessEnding::proceed()

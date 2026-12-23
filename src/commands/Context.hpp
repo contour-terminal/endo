@@ -47,8 +47,9 @@ struct ShellHooks
 /// In which process group a command starts programs.
 enum class ChildGroup : std::uint8_t
 {
-    Own,    ///< In a new one, so the command has to pass on Ctrl-C.
+    Own,    ///< In a new one, so the command has to pass on Ctrl-C. Its options can say otherwise.
     Shared, ///< In the one of the command. For a command that is part of a job: keys and signals reach both.
+    AlwaysOwn, ///< As Own, whatever the options say: the command may have to end all that the program starts.
 };
 
 /// What a command works with. One per running command; what it refers to may be shared between threads.
