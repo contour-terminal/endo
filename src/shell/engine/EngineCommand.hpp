@@ -71,4 +71,10 @@ namespace endo::engine
 /// @return As runLines().
 [[nodiscard]] int runLines(TTY& tty);
 
+/// How strict programs run on this machine, found by starting a session as a program would: a line of
+/// `endo --version`, such as `Engine: Isoline 29830117c9a4, compiled`. Where the machine refuses to compile,
+/// the line ends with `interpreted: <why>`; where nothing can run, with `unavailable: <why>`.
+/// @return The line, without a line end.
+[[nodiscard]] std::string describeEngine();
+
 } // namespace endo::engine
