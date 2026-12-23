@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: shell_prompt_indicator string form continues to work unchanged (legacy setter appends a trailing space)
-# expect: $ .
+# description: A text is no longer an indicator; the hint shows the function, with the blank that was added before
+# expect-error: write fun () -> "\$ "
 # mode: check
-# skip: the strict front end does not have the shell's properties yet
+# session-file: init
 
-uses console
+uses state
 
-shell_prompt_indicator <- "$"
-println $"{shell_prompt_indicator}."
+Prompt.indicator <- "$"
