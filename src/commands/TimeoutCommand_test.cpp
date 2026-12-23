@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <csignal>
+
 #include <commands/TimeoutCommand.hpp>
 
 using namespace endo::timeout;
@@ -124,6 +126,14 @@ TEST_CASE("parseSignalSpec.prefixed_SIGKILL", "[timeout]")
     REQUIRE(result.has_value());
     CHECK(result.value() == 9);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("parseSignalSpec.numbers_are_those_of_the_system", "[timeout]")
+{
+    CHECK(parseSignalSpec("USR1") == SIGUSR1);
+    CHECK(parseSignalSpec("SIGBUS") == SIGBUS);
+}
+#endif
 
 TEST_CASE("parseSignalSpec.numeric_9", "[timeout]")
 {

@@ -239,6 +239,26 @@ namespace
         return operands;
     }
 
+    /// @return @p prefix and ten random letters and digits.
+    [[nodiscard]] std::string randomName(std::string_view prefix)
+    {
+        // From the system and not from the time: two commands that run at once must not choose the same name.
+        constexpr auto Characters =
+            std::string_view { "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" };
+        auto random = std::random_device {};
+        auto choose = std::uniform_int_distribution<std::size_t> { 0, Characters.size() - 1 };
+        auto name = std::string { prefix };
+        for ([[maybe_unused]] auto const each: std::views::iota(0, 10))
+            name += Characters[choose(random)];
+        return name;
+    }
+
+    /// @return The last part of a path, also if it ends with a separator.
+    [[nodiscard]] std::filesystem::path lastPart(std::filesystem::path const& path)
+    {
+        return path.has_filename() ? path.filename() : path.parent_path().filename();
+    }
+
     /// What a user answered.
     enum class Answer : std::uint8_t
     {
@@ -391,6 +411,12 @@ namespace
             context.error(std::format("rm: refusing to remove '.' or '..' directory: skipping '{}'", path));
             return false;
         }
+        // `link/` stands for the directory behind the link, which must keep what is in it.
+        if (!canonical.has_filename() && context.files.isSymlink(canonical.parent_path()))
+        {
+            context.error(std::format("rm: cannot remove '{}': Not a directory", path));
+            return false;
+        }
         if (!context.files.exists(path))
         {
             if (!options.force)
@@ -524,6 +550,18 @@ namespace
         { .letters = "v", .longName = "--verbose", .apply = [](CpOptions& o) { o.verbose = true; } },
     };
 
+    /// @return Whether @p path is @p directory or would be somewhere below it.
+    [[nodiscard]] bool isWithin(core::platform::FileSystem const& files,
+                                std::filesystem::path const& path,
+                                std::filesystem::path const& directory)
+    {
+        auto const inner = files.weaklyCanonical(path);
+        auto outer = files.weaklyCanonical(directory);
+        if (!outer.has_filename())
+            outer = outer.parent_path();
+        return std::ranges::mismatch(outer, inner).in1 == outer.end();
+    }
+
     /// Copies everything in a directory.
     /// @param source The directory as the user named it.
     /// @return Whether there was no error, which is reported; or that the command has to end.
@@ -533,6 +571,12 @@ namespace
                                                           CpOptions const& options)
     {
         auto const from = std::filesystem::path(source);
+        if (isWithin(context.files, target, from))
+        {
+            context.error(std::format(
+                "cp: cannot copy a directory, '{}', into itself, '{}'", source, normalizePath(target)));
+            return false;
+        }
         if (auto const created = context.files.createDirectories(target); !created)
         {
             context.error(
@@ -571,11 +615,11 @@ namespace
     }
 
     /// Copies what one operand of `cp` names.
-    /// @param destination The last operand.
+    /// @param target Where it goes to.
     /// @return Whether there was no error, which is reported; or that the command has to end.
     [[nodiscard]] std::expected<bool, ReadError> copyOperand(Context& context,
                                                              std::string const& source,
-                                                             std::filesystem::path const& destination,
+                                                             std::filesystem::path const& target,
                                                              CpOptions const& options)
     {
         auto const from = std::filesystem::path(source);
@@ -591,8 +635,6 @@ namespace
             return false;
         }
 
-        auto const target =
-            context.files.isDirectory(destination) ? destination / from.filename() : destination;
         if (isDirectory)
             return copyTree(context, source, target, options);
         if (options.noClobber && context.files.exists(target))
@@ -628,7 +670,9 @@ int runCp(Context& context, std::span<std::string const> arguments)
 
     auto const destination = std::filesystem::path(paths->back());
     auto const sources = std::span { *paths }.first(paths->size() - 1);
-    if (sources.size() > 1 && !context.files.isDirectory(destination))
+    // Decided once: a directory that vanishes meanwhile must not become a file that gets all the sources.
+    auto const intoDirectory = context.files.isDirectory(destination);
+    if (sources.size() > 1 && !intoDirectory)
     {
         context.error(std::format("cp: target '{}' is not a directory", normalizePath(destination)));
         return 1;
@@ -637,7 +681,9 @@ int runCp(Context& context, std::span<std::string const> arguments)
     auto exitCode = 0;
     for (auto const& source: sources)
     {
-        auto const copied = copyOperand(context, source, destination, options);
+        auto const target =
+            intoDirectory ? destination / std::filesystem::path(source).filename() : destination;
+        auto const copied = copyOperand(context, source, target, options);
         if (!copied)
             return exitCodeOf(copied.error());
         if (!*copied)
@@ -686,8 +732,25 @@ namespace
         std::string reason;                  ///< What failed otherwise.
     };
 
-    /// Copies a file or a directory to another file system. Ends at the first error, since a source that was
-    /// copied only in part must not be removed.
+    /// Copies a symbolic link itself, and not what it leads to. FileSystem cannot do that, so this uses the
+    /// real file system.
+    [[nodiscard]] std::expected<void, std::string> copyLink(std::filesystem::path const& from,
+                                                            std::filesystem::path const& target)
+    {
+        namespace fs = std::filesystem;
+        auto error = std::error_code {};
+        if (auto const status = fs::symlink_status(target, error);
+            fs::exists(status) && !fs::is_directory(status))
+            fs::remove(target, error);
+        fs::copy_symlink(from, target, error);
+        if (error)
+            return std::unexpected(
+                std::format("Cannot copy the link '{}': {}", normalizePath(from), error.message()));
+        return {};
+    }
+
+    /// Copies a file or a directory to another file system. Links stay links. Ends at the first error, since
+    /// a source that was copied only in part must not be removed.
     [[nodiscard]] std::expected<void, MoveFailure> copyForMove(Context& context,
                                                                std::filesystem::path const& from,
                                                                std::filesystem::path const& target)
@@ -696,10 +759,14 @@ namespace
         auto const failed = [](std::string reason) {
             return std::unexpected(MoveFailure { .reason = std::move(reason) });
         };
-        if (!context.files.isDirectory(from))
-            return context.files.copyFile(from, target, OverwritePolicy::Replace)
-                .transform_error(
-                    [](std::string reason) { return MoveFailure { .reason = std::move(reason) }; });
+        auto const isLink = context.files.isSymlink(from);
+        if (isLink || !context.files.isDirectory(from))
+        {
+            auto const copied = isLink ? copyLink(from, target)
+                                       : context.files.copyFile(from, target, OverwritePolicy::Replace);
+            return copied.transform_error(
+                [](std::string const& reason) { return MoveFailure { .reason = reason }; });
+        }
         if (auto const created = context.files.createDirectories(target); !created)
             return failed(created.error());
 
@@ -708,14 +775,40 @@ namespace
         {
             if (context.stop())
                 return std::unexpected(MoveFailure { .error = ReadError::Stopped });
-            auto const copied = copyEntry(
-                context, entry, target / entry.path.lexically_relative(from), OverwritePolicy::Replace);
+            auto const entryTarget = target / entry.path.lexically_relative(from);
+            if (entry.isSymlink)
+            {
+                if (auto const copied = copyLink(entry.path, entryTarget); !copied)
+                    return failed(copied.error());
+                continue;
+            }
+            auto const copied = copyEntry(context, entry, entryTarget, OverwritePolicy::Replace);
             if (!copied)
                 return failed(copied.error().reason);
         }
         if (walkError)
             return failed(walkError.message());
         return {};
+    }
+
+    /// Whether @p from and @p to are two names of one file that differ only in case.
+    ///
+    /// Where case matters, `foo` and `Foo` can both be there, and then the directory lists both.
+    [[nodiscard]] bool isChangeOfCase(core::platform::FileSystem const& files,
+                                      std::filesystem::path const& from,
+                                      std::filesystem::path const& to)
+    {
+        if (!core::platform::isCaseOnlyRename(from, to))
+            return false;
+        auto const parent = (from.has_filename() ? from : from.parent_path()).parent_path();
+        auto const entries = files.listDirectory(parent.empty() ? "." : parent);
+        if (!entries)
+            return false;
+        auto const lists = [&](std::filesystem::path const& path) {
+            return std::ranges::any_of(
+                *entries, [&](auto const& entry) { return entry.path.filename() == lastPart(path); });
+        };
+        return !lists(from) || !lists(to);
     }
 
     /// Moves what one operand of `mv` names.
@@ -794,8 +887,7 @@ int runMv(Context& context, std::span<std::string const> arguments)
     // `mv foo Foo` only changes the case of a name. Where case does not matter, `Foo` exists already, as it
     // is the source itself: it must neither be moved into itself nor count as something to overwrite.
     auto const onlyChangesCase =
-        sources.size() == 1
-        && core::platform::isCaseOnlyRename(std::filesystem::path(sources.front()), destination);
+        sources.size() == 1 && isChangeOfCase(context.files, sources.front(), destination);
 
     auto exitCode = 0;
     for (auto const& source: sources)
@@ -984,6 +1076,65 @@ namespace
         return options;
     }
 
+    /// Whether two paths are the same entry of the same directory. Two links to one file are not.
+    [[nodiscard]] bool isSameEntry(std::filesystem::path const& left, std::filesystem::path const& right)
+    {
+        auto error = std::error_code {};
+        if (core::platform::isCaseOnlyRename(left, right))
+            return std::filesystem::equivalent(left, right, error);
+        return lastPart(left) == lastPart(right)
+               && std::filesystem::equivalent(left.parent_path() / ".", right.parent_path() / ".", error);
+    }
+
+    /// Creates a link where there is nothing yet.
+    [[nodiscard]] std::error_code makeLink(std::filesystem::path const& target,
+                                           std::filesystem::path const& link,
+                                           LnOptions const& options)
+    {
+        auto error = std::error_code {};
+        if (options.symbolic)
+            std::filesystem::create_symlink(target, link, error);
+        else
+            std::filesystem::create_hard_link(target, link, error);
+        return error;
+    }
+
+    /// Puts a link in the place of a file or another link, which is gone only once the new link is there.
+    /// @param status What is there now.
+    /// @return Nothing, or why it failed. The old file is still there then.
+    [[nodiscard]] std::expected<void, std::string> replaceByLink(std::filesystem::path const& target,
+                                                                 std::filesystem::path const& link,
+                                                                 std::filesystem::file_status status,
+                                                                 LnOptions const& options)
+    {
+        namespace fs = std::filesystem;
+
+        if (fs::is_directory(status))
+            return std::unexpected("Is a directory");
+        // What a symbolic link says starts at the link.
+        if (isSameEntry(options.symbolic ? link.parent_path() / target : target, link))
+            return std::unexpected("They are the same file");
+        auto error = std::error_code {};
+        if (!options.symbolic && !fs::is_symlink(status) && fs::equivalent(target, link, error))
+            return {}; // Already done.
+
+        auto const temporary = link.parent_path() / randomName(".ln.");
+        if (error = makeLink(target, temporary, options); error)
+            return std::unexpected(error.message());
+        fs::rename(temporary, link, error);
+        if (error && fs::is_symlink(status))
+        {
+            // Windows does not replace a link to a directory.
+            fs::remove(link, error);
+            fs::rename(temporary, link, error);
+        }
+        if (!error)
+            return {};
+        auto ignored = std::error_code {};
+        fs::remove(temporary, ignored);
+        return std::unexpected(error.message());
+    }
+
     /// Creates one link.
     /// @return The exit code. An error is reported.
     [[nodiscard]] int createLink(Context& context,
@@ -996,22 +1147,18 @@ namespace
         // exists() would follow a link, and so overlook one that leads nowhere.
         auto error = std::error_code {};
         auto const status = fs::symlink_status(link, error);
-        auto const isPresent = !error && status.type() != fs::file_type::not_found;
-        if (isPresent && (options.force || (options.noDereference && fs::is_symlink(status))))
-        {
-            auto ignored = std::error_code {};
-            fs::remove(link, ignored); // never what is in it
-        }
+        auto const isReplaced =
+            fs::exists(status) && (options.force || (options.noDereference && fs::is_symlink(status)));
 
-        error.clear();
-        if (options.symbolic)
-            fs::create_symlink(target, link, error);
-        else
-            fs::create_hard_link(target, link, error);
-        if (error)
+        auto created = std::expected<void, std::string> {};
+        if (isReplaced)
+            created = replaceByLink(target, link, status, options);
+        else if (auto const failure = makeLink(target, link, options); failure)
+            created = std::unexpected(failure.message());
+        if (!created)
         {
             context.error(
-                std::format("ln: failed to create link '{}' -> '{}': {}", link, target, error.message()));
+                std::format("ln: failed to create link '{}' -> '{}': {}", link, target, created.error()));
             return 1;
         }
         if (options.verbose)
@@ -1022,7 +1169,7 @@ namespace
     /// @return The path of a link in @p directory that is called like its target.
     [[nodiscard]] std::string linkIn(std::string const& directory, std::string const& target)
     {
-        return (std::filesystem::path(directory) / std::filesystem::path(target).filename()).string();
+        return (std::filesystem::path(directory) / lastPart(target)).string();
     }
 
     /// Creates a link in @p directory to each of the targets.
@@ -1068,8 +1215,7 @@ int runLn(Context& context, std::span<std::string const> arguments)
     if (options->directory)
         return createLinksIn(context, *options->directory, operands, *options);
     if (operands.size() == 1)
-        return createLink(
-            context, operands.front(), fs::path(operands.front()).filename().string(), *options);
+        return createLink(context, operands.front(), lastPart(operands.front()).string(), *options);
     if (operands.size() > 2)
         return createLinksIn(context, operands.back(), operands.first(operands.size() - 1), *options);
 
@@ -1085,18 +1231,6 @@ int runLn(Context& context, std::span<std::string const> arguments)
 // ---------------------------------------------------------------------------
 // mktemp
 // ---------------------------------------------------------------------------
-
-namespace
-{
-    /// @return Where temporary files go: what a variable names, otherwise what the system says.
-    [[nodiscard]] std::filesystem::path temporaryDirectory(Context const& context)
-    {
-        for (auto const* const name: { "TMPDIR", "TMP", "TEMP", "TEMPDIR" })
-            if (auto const directory = context.environment.get(name); directory && !directory->empty())
-                return *directory;
-        return context.system.temporaryDirectory();
-    }
-} // namespace
 
 int runMktemp(Context& context, std::span<std::string const> arguments)
 {
@@ -1128,28 +1262,22 @@ int runMktemp(Context& context, std::span<std::string const> arguments)
         }
     }
     if (parent.empty())
-        parent = temporaryDirectory(context);
+        parent = context.system.temporaryDirectory(context.environment);
 
-    // From the system and not from the time: two commands that run at once must not choose the same name.
-    constexpr auto Characters =
-        std::string_view { "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" };
-    auto random = std::random_device {};
-    auto choose = std::uniform_int_distribution<std::size_t> { 0, Characters.size() - 1 };
-    auto name = std::string { "tmp." };
-    for ([[maybe_unused]] auto const each: std::views::iota(0, 10))
-        name += Characters[choose(random)];
-
-    auto const path = parent / name;
+    // Only the owner may look at what is in it.
+    auto const path = parent / randomName("tmp.");
     if (createsDirectory)
     {
-        if (auto const created = context.files.createDirectories(path); !created)
+        auto const created = context.files.createDirectory(path).and_then(
+            [&] { return context.files.setPermissions(path, std::filesystem::perms::owner_all); });
+        if (!created)
         {
             context.error(std::format(
                 "mktemp: failed to create directory '{}': {}", normalizePath(path), created.error()));
             return 1;
         }
     }
-    else if (!context.files.openWrite(path))
+    else if (!context.files.createNewFile(path))
     {
         context.error(std::format("mktemp: failed to create file '{}'", normalizePath(path)));
         return 1;

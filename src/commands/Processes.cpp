@@ -3,6 +3,7 @@
 #include <core/platform/Types.hpp>
 
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -24,7 +25,9 @@
 #include <commands/Rendering.hpp>
 #include <commands/TimeoutCommand.hpp>
 #include <platform/EnvironmentBlock.hpp>
+#include <platform/PosixCompat.hpp>
 #include <platform/ProgramSearch.hpp>
+#include <platform/Signals.hpp>
 
 namespace endo::commands
 {
@@ -55,13 +58,7 @@ namespace
                            "\n"
                            "## Signals\n"
                            "\n"
-                           "| # | Name | # | Name | # | Name |\n"
-                           "|---|---|---|---|---|---|\n"
-                           "| 1 | `HUP` | 2 | `INT` | 3 | `QUIT` |\n"
-                           "| 4 | `ILL` | 5 | `TRAP` | 6 | `ABRT` |\n"
-                           "| 7 | `BUS` | 8 | `FPE` | 9 | `KILL` |\n"
-                           "| 10 | `USR1` | 11 | `SEGV` | 12 | `USR2` |\n"
-                           "| 13 | `PIPE` | 14 | `ALRM` | 15 | `TERM` |\n"
+                           "`kill -l` lists the names and the numbers they have on this system.\n"
                            "\n"
                            "## Examples\n"
                            "\n"
@@ -302,13 +299,8 @@ int runKill(Context& context, std::span<std::string const> arguments)
         return renderHelp(context, KillHelp);
     if (options->listSignals)
     {
-        static constexpr std::pair<int, std::string_view> Signals[] = {
-            { 1, "HUP" },   { 2, "INT" },   { 3, "QUIT" },  { 4, "ILL" },   { 5, "TRAP" },
-            { 6, "ABRT" },  { 7, "BUS" },   { 8, "FPE" },   { 9, "KILL" },  { 10, "USR1" },
-            { 11, "SEGV" }, { 12, "USR2" }, { 13, "PIPE" }, { 14, "ALRM" }, { 15, "TERM" },
-        };
         auto output = std::string {};
-        for (auto const& [number, name]: Signals)
+        for (auto const& [number, name]: platform::namedSignals())
             output += std::format("{:2}) {:<8}", number, name);
         std::ignore = context.write(output + "\n");
         return 0;
@@ -461,10 +453,6 @@ namespace
 {
     using Clock = std::chrono::steady_clock;
 
-    // The numbers are the same on all systems; Windows has no names for them.
-    constexpr auto InterruptSignal = 2;
-    constexpr auto KillSignal = 9;
-
     // Exit codes of `timeout` itself.
     constexpr auto TimedOut = 124;
     constexpr auto OwnFailure = 125;
@@ -504,6 +492,7 @@ namespace
                 if (seconds && Clock::now() - start >= std::chrono::duration<double> { *seconds })
                     return std::nullopt;
                 passOnInterrupt();
+                endByForce();
                 std::this_thread::sleep_for(Pause);
             }
         }
@@ -512,7 +501,7 @@ namespace
         /// @return The exit code that says the same.
         [[nodiscard]] int report(platform::WaitResult const& result) const
         {
-            auto const exitCode = exitCodeOf(result);
+            auto const exitCode = _wasForced ? 128 + SIGINT : exitCodeOf(result);
             if (_context->shell != nullptr)
                 _context->shell->childEnded(result, exitCode);
             return exitCode;
@@ -526,7 +515,13 @@ namespace
             if (_options->verbose)
                 _context->error(
                     std::format("timeout: sending {} to command '{}'", name, _options->command.front()));
-            return _context->processes.sendSignal(_process, signal).has_value();
+            if (!_context->processes.sendSignal(_process, signal))
+                return false;
+            // A program that tried to read from the terminal in the background is stopped, and gets no other
+            // signal before it goes on.
+            if (signal != SIGKILL && signal != SIGCONT)
+                std::ignore = _context->processes.sendSignal(_process, SIGCONT);
+            return true;
         }
 
       private:
@@ -538,15 +533,30 @@ namespace
             if (_options->foreground || _wasInterrupted || !_context->stop())
                 return;
             _wasInterrupted = true;
+            _interruptedAt = Clock::now();
             // Windows knows no groups of this kind, but there the process stands for its console group.
-            if (!_context->processes.sendSignal(groupOf(_process), InterruptSignal))
-                std::ignore = _context->processes.sendSignal(_process, InterruptSignal);
+            auto const isGroup = _context->processes.sendSignal(groupOf(_process), SIGINT).has_value();
+            if (!isGroup)
+                std::ignore = _context->processes.sendSignal(_process, SIGINT);
+            std::ignore = _context->processes.sendSignal(isGroup ? groupOf(_process) : _process, SIGCONT);
+        }
+
+        /// Ends the program after a Ctrl-C if it should have ended by itself, see interruptGrace().
+        void endByForce()
+        {
+            auto const grace = _context->processes.interruptGrace();
+            if (!_wasInterrupted || _wasForced || !grace || Clock::now() - _interruptedAt < *grace)
+                return;
+            _wasForced = true;
+            std::ignore = _context->processes.sendSignal(_process, SIGKILL);
         }
 
         Context* _context;
         timeout::TimeoutOptions const* _options;
         ProcessId _process;
+        Clock::time_point _interruptedAt;
         bool _wasInterrupted = false;
+        bool _wasForced = false;
     };
 
     /// Starts the program with the streams and variables of the command.
@@ -621,7 +631,7 @@ int runTimeout(Context& context, std::span<std::string const> arguments)
         ended = program.waitFor(options->killAfterSeconds);
         if (!ended)
             return OwnFailure;
-        if (!*ended && !program.send(KillSignal, "SIGKILL"))
+        if (!*ended && !program.send(SIGKILL, "SIGKILL"))
             return OwnFailure;
     }
     if (!*ended)

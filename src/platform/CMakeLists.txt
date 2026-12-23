@@ -18,6 +18,8 @@ add_library(endo-platform STATIC
     ProjectFileTree.cpp
     ProgramSearch.hpp
     ProgramSearch.cpp
+    Signals.hpp
+    Signals.cpp
     Streams.hpp
     SystemInformation.hpp
     InstallPaths.hpp

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Utf8Path.hpp>
+
 #include <array>
 #include <system_error>
 #include <thread>
@@ -52,8 +54,13 @@ namespace
 
         [[nodiscard]] unsigned processorCount() const override { return std::thread::hardware_concurrency(); }
 
-        [[nodiscard]] std::filesystem::path temporaryDirectory() const override
+        [[nodiscard]] std::filesystem::path temporaryDirectory(
+            core::Environment const& environment) const override
         {
+            // As GetTempPath(), but with these variables and not the global ones.
+            for (auto const* const name: { "TMP", "TEMP", "USERPROFILE" })
+                if (auto const directory = environment.get(name); directory && !directory->empty())
+                    return core::pathFromTrustedUtf8(*directory);
             auto ignored = std::error_code {};
             return std::filesystem::temp_directory_path(ignored);
         }

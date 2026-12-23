@@ -97,7 +97,11 @@ class FixedSystem final: public platform::SystemInformation
 
     [[nodiscard]] unsigned processorCount() const override { return 4; }
 
-    [[nodiscard]] std::filesystem::path temporaryDirectory() const override { return "/tmp-of-system"; }
+    [[nodiscard]] std::filesystem::path temporaryDirectory(
+        core::Environment const& environment) const override
+    {
+        return environment.get("TMPDIR").value_or("/tmp-of-system");
+    }
 
     [[nodiscard]] std::chrono::system_clock::time_point now() const override
     {

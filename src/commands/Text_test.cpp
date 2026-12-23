@@ -270,3 +270,19 @@ TEST_CASE("The null device is empty input", "[commands]")
     output->closeWriter();
     CHECK(readAll(*output).empty());
 }
+
+TEST_CASE("grep tells about a read error", "[commands]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo-commands" };
+    auto& processes = nativeProcesses();
+    // Open only for writing, so it cannot be read.
+    auto const input = processes.openFile(directory.path() / "file", O_WRONLY | O_CREAT);
+    REQUIRE(input.has_value());
+    auto const errors = newPipe();
+    auto services = Services {};
+    CHECK(services.run({ "grep", "x" }, *input, core::platform::standardOutput(), errors->writer()).first
+          == 2);
+    processes.closeHandle(*input);
+    errors->closeWriter();
+    CHECK(readAll(*errors) == "grep: (standard input): read error\n");
+}
