@@ -171,10 +171,23 @@ add_library(endo-frontend-objects OBJECT
     syntax/ParserLiteral.cpp
     syntax/ParserNatives.cpp
     syntax/ParserPattern.cpp
+    syntax/ParserPrompt.cpp
     syntax/ParserStmt.cpp
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/PromptLine.hpp
+    syntax/PromptLine.cpp
+    syntax/PromptOperand.hpp
+    syntax/PromptOperand.cpp
+    syntax/PromptStart.hpp
+    syntax/PromptStart.cpp
+    syntax/PromptStartHints.hpp
+    syntax/PromptStartHints.cpp
+    syntax/PromptText.hpp
+    syntax/PromptText.cpp
+    syntax/PromptWords.hpp
+    syntax/PromptWords.cpp
     syntax/ShellText.hpp
     syntax/ShellText.cpp
     syntax/StringEscape.hpp
@@ -280,12 +293,14 @@ if(ENDO_TESTING)
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
+        check/PromptCalls_test.cpp
         check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
         check/Rules_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
+        prompt/PromptCorpus_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserComment_test.cpp
@@ -297,10 +312,14 @@ if(ENDO_TESTING)
         syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
+        syntax/PromptLine_test.cpp
+        syntax/PromptStart_test.cpp
+        syntax/PromptWords_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
         ENDO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+        ENDO_PROMPT_LINES="${CMAKE_CURRENT_SOURCE_DIR}/testdata/prompt-lines.txt"
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict"
         ENDO_TYPED_TREES_DIR="${CMAKE_SOURCE_DIR}/src/typedtree/testdata")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)

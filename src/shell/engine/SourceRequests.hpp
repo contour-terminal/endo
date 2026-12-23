@@ -6,6 +6,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,6 +42,10 @@ class SourceRequests
     /// @return What the command prints, which is nothing; or why the file cannot be read.
     [[nodiscard]] std::expected<std::string, commands::CommandError> add(std::string_view file);
 
+    /// Decides whether `source` works from now on.
+    /// @param reason Why it does not, for people; nothing if it does, as at the start.
+    void setRefusal(std::optional<std::string> reason) { _refusal = std::move(reason); }
+
     /// @return The files since the last call, in their order.
     [[nodiscard]] std::vector<SourcedFile> take() { return std::exchange(_requested, {}); }
 
@@ -48,6 +53,7 @@ class SourceRequests
     core::platform::FileSystem const* _files;           ///< Never null.
     core::platform::WorkingDirectory const* _directory; ///< Never null.
     std::vector<SourcedFile> _requested;
+    std::optional<std::string> _refusal; ///< See setRefusal().
 };
 
 } // namespace endo::engine

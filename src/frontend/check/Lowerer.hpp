@@ -528,6 +528,7 @@ class Lowerer
     ExprId visit(syntax::Expr const& expr, syntax::BoolLit const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::UnitLit const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Name const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::BuiltinName const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::ValueParameter const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Placeholder const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node, Position position);

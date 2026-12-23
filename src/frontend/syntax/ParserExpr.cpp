@@ -129,6 +129,19 @@ namespace
                || std::holds_alternative<StringLit>(word.node) || std::holds_alternative<BoolLit>(word.node);
     }
 
+    /// An operator between conditions, and how a construct starts that does the same with an assignment.
+    struct ConditionInfo
+    {
+        BinaryOp op;           ///< The operator.
+        std::string_view text; ///< The same as it is written.
+        std::string_view head; ///< The start of the construct.
+    };
+
+    constexpr auto Conditions = std::array {
+        ConditionInfo { .op = BinaryOp::And, .text = "&&", .head = "if …" },
+        ConditionInfo { .op = BinaryOp::Or, .text = "||", .head = "if not (…)" },
+    };
+
     /// The operators in front of an operand.
     struct PrefixInfo
     {
@@ -200,9 +213,9 @@ OperatorInfo const* Parser::findOperator(SyntaxToken const& token) noexcept
 }
 
 /// @return The operator that continues the current expression, or null if there is none.
-OperatorInfo const* Parser::operatorHere() const noexcept
+OperatorInfo const* Parser::operatorHere()
 {
-    return isBoundary(peek()) ? nullptr : findOperator(peek());
+    return isBoundary(peek()) || dividesLine() ? nullptr : findOperator(peek());
 }
 
 /// Reads the condition of a construct, or what stands in its place, and the word behind it. There is no
@@ -247,9 +260,20 @@ ExprPtr Parser::parseOperators(Precedence loosest)
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
     auto const placeholders = _placeholders.count;
-    auto stage = PlaceholderBinder::Parentheses;
+    return parseOperatorsBehind(start, placeholders, parsePrefix(), loosest);
+}
 
-    auto left = parsePrefix();
+/// Reads operators and their right operands behind an operand that has been read.
+/// @param start Where that operand starts.
+/// @param placeholders The number of `_` in front of it.
+/// @param left The operand.
+/// @param loosest The weakest operator to take.
+ExprPtr Parser::parseOperatorsBehind(SourceRange const& start,
+                                     uint32_t placeholders,
+                                     ExprPtr left,
+                                     Precedence loosest)
+{
+    auto stage = PlaceholderBinder::Parentheses;
     auto const* info = operatorHere();
     while (info != nullptr && info->precedence >= loosest)
     {
@@ -301,6 +325,15 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
                                ExprPtr left,
                                PlaceholderBinder stage)
 {
+    auto const* const condition = info.op == BinaryOp::Assign && _dialect == Dialect::Prompt
+                                      ? std::get_if<Binary>(&left->node)
+                                      : nullptr;
+    auto const* const joint =
+        condition == nullptr ? nullptr : findRow(Conditions, condition->op, &ConditionInfo::op);
+    if (auto const* const name = joint == nullptr ? nullptr : std::get_if<Name>(&condition->right->node))
+        fail(peek().range,
+             std::format("'<-' cannot stand behind the '{}' of a condition", joint->text),
+             std::format("write {} then {} <- …", joint->head, name->name));
     if (info.op == BinaryOp::Assign && !isAssignable(*left))
         fail(left->range,
              "the left side of '<-' cannot be changed",
@@ -320,6 +353,7 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     if ((info.op == BinaryOp::Pipe || isInBrackets) && continuesConstruct(peek()) && !startsDefinition(peek())
         && !startsClause(peek()))
         _layout.anchor = peek().serial;
+    continueLine();
     if (!info.op)
         return parseRange(start, std::move(left));
     auto const loosest = info.associativity == Right ? info.precedence : above(info.precedence);
@@ -415,7 +449,9 @@ ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee, Placeho
 ExprPtr Parser::parseFallback(SourceRange const& start, ExprPtr expr)
 {
     take();
-    auto const scope = LayoutScope { *this, bodyLayout(BodyRole::Part) };
+    auto layout = bodyLayout(BodyRole::Part);
+    layout.division = _layout.division; // It has no names of its own.
+    auto const scope = LayoutScope { *this, layout };
     auto fallback = parseExpr();
     return make<Expr>(
         spanFrom(start),

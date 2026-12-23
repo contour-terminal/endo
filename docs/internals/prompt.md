@@ -21,7 +21,7 @@ The headers are in `src/frontend/prompt`. They say what each function does and r
 | `Prompt.hpp` | `PromptFrontEnd`, which knows the names in scope, and `PromptInput`, one line or file that is being run |
 | `PromptTypes.hpp` | what they give out: `PromptPart`, `ReleasedDefinition`, `NeededFile`, `DefinedName` and others |
 | `PromptScope.hpp` | the names in scope |
-| `PromptView.hpp` | a line while it is typed: colors, mistakes, and what a completion has to know |
+| `PromptView.hpp` | a line while it is typed: colors and mistakes |
 
 The shell runs an input in a loop:
 
@@ -41,13 +41,28 @@ while (true)
 }
 ```
 
+A line comes without its last line break; several lines have breaks only between them.
+
 The front end hands out one tree after the other, since a part can depend on what the part before it did.
 `finished()` tells it which definitions count, and it answers with those that nothing can reach any more.
+It has to be called after each part, before the next call that changes something. The const functions
+`sourceOf()`, `scope()`, `look()` and `examine()` can be called in between, so the shell can show where a part
+failed, also if that part defined nothing. An empty list of definitions says that the tree ran and nothing counts; its
+modules stay. No list says that the tree could not run at all; its modules are given out again.
+
+The loop needs this from the engine:
+
+| What | Why |
+|---|---|
+| `Outcome::counted`, a `std::optional<std::vector<typedtree::BindingId>>` | D7; `Session::definitions()` has the numbers |
+| `Outcome::place`, an optional `{ session, file, range }` for a failed check | A check can fail in a function of an earlier line; the file name of all typed lines is `""` |
+| `Engine::setLastExitCode(int)` | A part can fail in the checker |
+| `Engine::release(std::span<ReleasedDefinition const>)` | D6; memory of long sessions |
 
 Besides the signatures, this is agreed:
 
 - The generator hands `Prompt.set` and `Prompt.get` the concrete type. For a union it is the number of the case from 0, in the order of `Natives.endoi`. A test of each side pins this order; a new case comes last.
-- **Trust in a config.** `dirconfig allow` calls `configFiles(path)` and `definedNames(path)`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again.
+- **Trust in a config.** `dirconfig allow` calls `configFiles(path)`, gives the result to `definedNames()`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
 - The shell gives `endo -c` its `args` and its exit code: `42` shows 42; `false` ends with 1, `exit 3` with 3, `false; true` with 0, a mistake with 1.
 
 ## Decisions
@@ -60,7 +75,7 @@ The numbers are used in the code and in messages about it. Reasons stand in pare
 - `&&` and `||` have the same rank and go from left to right, as in shells. A part that is skipped leaves the state for the next `&&` or `||` as it was.
 - A line break divides like `;`: the next part runs also after a failure, as in a shell. A line that begins with `|`, `|>`, `&&` or `||` continues the part above it. A line that begins further right continues only a construct of row 4 or 5 in D2, such as `let f x =` or `if x then`, and so do `else`, `elif` and `with`. An indented line below a command or a value is a part of its own: `echo one` and an indented `echo two` are two commands, as in a shell.
 - `cmd & cmd2` starts the first in the background and goes on (as in every shell). `a && b &` is an error.
-- **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. (both habits work, and the text decides, not the types)
+- **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. `ls` and `ps` of row 12a in D2 count as commands there. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. (both habits work, and the text decides, not the types)
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. (a value whose truth would have to be guessed is a trap)
 - With `endo -c` everything is the same: `endo -c '42'` shows 42, as today. `args` has the arguments behind the text. The exit code is that of the last part that ran, or of `exit`.
 - The words `true` and `false` alone as a part are the commands of every shell: they show nothing and end with 0 and 1.
@@ -77,17 +92,20 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 1 | nothing, or a comment with `#` | nothing |
 | 2 | something from the first table in D5 | an error with the replacement |
 | 3 | `&` | a command, as in files |
-| 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable` | that construct |
+| 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable`, `private` | that construct |
 | 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import X` with only capitalized parts; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
 | 6 | `export`, `exit`, or `NAME=` directly followed by the value | see D4 |
 | 7 | `true` or `false` alone | see D1 |
-| 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and names of values, with operators between them. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
-| 9 | a string | a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all` |
-| 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with two names of numbers in scope: an error that shows `a / b` and `./a/b` |
+| 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and values in scope, with operators between them, if it stands alone or an expression goes on behind it. With anything else behind it, as in `gcc-13 a.c` with a value `gcc`, it is an error that shows `& gcc-13 a.c` and `gcc - 13`. With a `/` in the word, only numbers make a value. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
+| 9 | a string | an error if it stands alone and has a `/` or is only one variable, as `"/opt/my app/run"` or `"$SHELL"`: it shows `& "…"` for the program and `println "…"` for the text. The same if `*`, `..` or `-` alone or `> out.txt` follows. Otherwise a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all`. So is a string with a `/`, or of one variable, in front of a redirect: `"/opt/my app/run" > a.log`. A word with `$` is a value only if `\|>`, `==`, `!=` or `?\|` follows: `$HOME \|> println`; `$EDITOR a.txt` is a command |
+| 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with values of the user, or one and a number, as `x/2` and `2/x`: an error that shows `a / b` and `./a/b` |
 | 11 | a name of the user that is in scope | see below |
 | 12 | `ls` or `ps`, if a `\|>` follows in the part before any `\|` | the list of the function: `ls \|> …` is `(ls ".")? \|> …`, `ls src \|> …` is `(ls "src")? \|> …`, `ps \|> …` is `ps () \|> …`. An option such as `-a` is an error there (as today) |
-| 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"` (today's documents use it everywhere) |
-| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter). If the first argument is `[`, or the name of a list of the user, an error shows `(sort xs)` |
+| 12a | `ls` alone or with one folder, or `ps` alone, without a redirect, `\|` or `&` behind it | the value of the function: `ls` is `ls "."`, `ls src` is `ls "src"`, `ps` is `ps ()`. It is shown as a table, with hidden files, and an `Error` is a failed part. In front of `&&` and `\|\|` it counts as a command: it is shown, and its failure decides |
+| 12b | `ls` with a word that begins with `-`, or `ps` with any argument | the program of the system, also in front of `\|`: `ls -la`, `ps aux`. Where there is none, as on Windows, a message says so, and that `ls` without options is built in |
+| 12c | any other `ls` or `ps`: with `\|`, a redirect, `&`, several operands, a pattern, also behind quotes as in `"my dir"/*.txt`, `...list`, or `$NAME` or `$(…)` as a whole word, which can be none or several | the built-in command, one name for each line |
+| 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program, and with a `/` or only one variable in the string, as `env "/bin/zsh"`, it is an error that shows both. `exec` is the function only if a list follows the string; otherwise it is the error of row 16 that names `cmd; exit` (today's documents use it everywhere) |
+| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter). If there is a function of this name, and the first argument is a list such as `[1; 2]` or the name of a list of the user, an error shows `(sort xs)`. `sort [ab].txt` has a pattern |
 | 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …` |
 | 16 | a name from the second table in D5 | an error with the replacement |
 | 17 | anything else | a command |
@@ -100,10 +118,10 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | a function `unit -> T` | nothing, or `\|>` | a call with `()` |
 | a function with `...rest` | words | a call; the words are read as those of a command, see D3 |
 | another function | anything | a call, as in files |
-| a value | nothing, `.`, `[` without a blank, `?`, `\|>`, or an operator with blanks on both sides or on none | an expression |
+| a value | nothing, `.`, `[` without a blank, `?`, `,`, `\|>`, or an operator with blanks on both sides or on none | an expression. Not if `*`, `..` or `-` is the last word, or a word that is not in scope follows `>` or `<`, as in `code ..` and `x > out.txt`: then as in the next row. The same for a field with a path or an unknown name behind it, as in `x.sh a.txt` |
 | a value | anything else, such as `-f x` or a word | an error that shows `& name …` for the program |
 | a value or function | `\|` | an error; for the text of a value it shows `cmd <<< (name)` |
-| not a function, and the word goes on with `-`, `+`, `*`, `=` or the like (`x-1`) | | an expression. If the name is a function (`git-lfs` with a function `git`), the whole word is a program |
+| not a function, and the word goes on with an operator and a number or another name in scope (`x-1`, `x*y`) | | an expression. With anything else the whole word is a program: `test-runner` with a value `test`. If the name is a function (`git-lfs` with a function `git`), the whole word is a program |
 
 - A name of the user wins over a command and over the library, since aliases depend on it: `let ls ...args = & exa ...args`.
 - `x = 3` is an error that names `let x = 3` and `x <- 3`. `x=3` alone names `let x = 3` and `export x=3`. (in a shell it sets a variable of the shell, which Endo has not)
@@ -171,6 +189,11 @@ Two tables. The first, `DroppedSyntax`, is about how something is written: how i
 | `if …; then`, `for x in a b; do`, `while …; do`, `case`, `function f`, `f() {`, `{ cmd; }`, `(cmd; cmd)` | the construct of Endo |
 | `<(…)`, `>(…)` | a file; "not available yet" |
 | `2>&-`, `>&3` and the like | `2>/dev/null`; other channels do not exist |
+| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin` |
+| `xs=(a b c)` | `let xs = ["a"; "b"; "c"]` |
+| `cmd \|& cmd2` | `cmd 2>&1 \| cmd2` |
+| `> file` without a command | `true > file` |
+| `\ls` | `& ls`; a function of the user with this name does not count behind `&` |
 | `!!`, `!$` | Ctrl-R |
 | `open-json f as …`, `… as Type` | `Json.query` |
 

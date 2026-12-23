@@ -142,9 +142,12 @@ std::expected<std::vector<NeededFile>, std::string> PromptFrontEnd::configFiles(
 }
 
 std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedNames(
-    std::filesystem::path const& path) const
+    std::span<NeededFile const> files) const
 {
-    return std::unexpected { _contents->whyNoConfig(path) };
+    if (files.empty())
+        return std::unexpected { std::string { "there is no config to look at" } };
+    return std::unexpected { std::format("the names of '{}' are not supported yet",
+                                         files.front().path.generic_string()) };
 }
 
 std::vector<ReleasedDefinition> PromptFrontEnd::finished(
@@ -179,6 +182,14 @@ PromptView PromptFrontEnd::look(std::string_view source) const
         contents->diagnostics.push_back(notSupportedYet({}));
     }
     return PromptView { std::move(contents) };
+}
+
+std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
+                                                    SourcePosition /*position*/,
+                                                    std::filesystem::path const& /*folder*/) const
+{
+    [[maybe_unused]] auto const kept = std::move(source); // The result will have it.
+    return std::nullopt;
 }
 
 std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view /*session*/) const

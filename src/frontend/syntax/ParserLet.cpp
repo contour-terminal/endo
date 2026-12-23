@@ -235,8 +235,13 @@ void Parser::checkSingleName(Let const& let, Pattern const& target)
 }
 
 /// `target parameters: type clauses = body`
+/// @param opening The construct.
+/// @param let The modifiers, and the definitions in front of an `and`.
 Binding Parser::parseBinding(Opening const& opening, Let const& let)
 {
+    // `let x=1` is the habit of other shells.
+    if (_dialect == Dialect::Prompt && !_failed)
+        _cursor.splitEqual();
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
     auto const isName = peek().isName() && !isBoundary(peek())
@@ -252,6 +257,7 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     {
         auto layout = _layout;
         layout.terminator = Terminator::Clause;
+        layout.division = Division::Never;
         auto const scope = LayoutScope { *this, layout };
         if (std::holds_alternative<NamePattern>(binding.target->node))
             binding.parameters = parseParameters();
@@ -262,7 +268,17 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     }
     auto const equal = peek().range;
     expect(Token::Equal, "after the name in", opening);
-    binding.body = parseBody("=", opening, BodyRole::Value);
+    {
+        // The scope of a line does not know parameters and the names of a group, so `b` in
+        // `let f a b = a && b` would be a program.
+        auto layout = _layout;
+        auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
+        if (!binding.parameters.empty() || isInGroup)
+            layout.division = Division::Never;
+        auto const scope = LayoutScope { *this, layout };
+        checkCommandAsValue(opening, start);
+        binding.body = parseBody("=", opening, BodyRole::Value);
+    }
     checkCommandInLet(*binding.body);
     auto const isClauseBehind = !canClauseFollow() && startsClause(peek())
                                 && peek().layoutColumn > _layout.column

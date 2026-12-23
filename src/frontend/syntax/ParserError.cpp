@@ -172,6 +172,12 @@ void Parser::fail(SourceRange range, std::string message, std::string hint)
 {
     if (_failed)
         return;
+    // Errors in complete text can also be found at its end, but their place is in front of it.
+    auto const& last = _cursor.previousRange();
+    auto const isBehindText =
+        _cursor.current().kind == Token::EndOfInput
+        && std::pair { range.line, range.column } >= std::pair { last.endLine, last.endColumn };
+    _isIncomplete = _isIncomplete || isBehindText || _unclosedLine || _cursor.unclosedComment();
     // What is missing at the end of the file is probably in the comment.
     if (_cursor.unclosedComment())
         reportUnclosedComment();
@@ -180,6 +186,16 @@ void Parser::fail(SourceRange range, std::string message, std::string hint)
     _end.range = _cursor.current().range;
     _hasFailedInBrackets = _layout.surrounding != Surrounding::Statement;
     _failed = true;
+}
+
+/// Fails because something is missing that has to stand on the same line, so that no further line helps.
+/// @param expected What it is.
+void Parser::failIncurably(std::string_view expected)
+{
+    if (_failed)
+        return;
+    failExpected(expected);
+    _isIncomplete = false;
 }
 
 /// Fails because of the current token.
@@ -322,7 +338,7 @@ void Parser::failOperatorBehindLoop(Opening const& opening)
     auto const& token = peek();
     auto const isForLoop =
         _layout.surrounding != Surrounding::Statement || token.layoutColumn > _layout.column;
-    if (isOperatorOnNewLine(token) && !isBoundary(token) && isForLoop)
+    if (isOperatorOnNewLine(token) && !isBoundary(token) && isForLoop && !dividesLine())
         fail(token.range,
              std::format(
                  "this line belongs to the whole '{}', but a '{}' has no value", opening.text, opening.text),
@@ -509,7 +525,7 @@ void Parser::inspectToken()
     _isQuiet = isQuiet;
 
     auto const& token = peek();
-    if (_isQuiet || _hasReportedTab || !token.hasTabInIndent)
+    if (_dialect == Dialect::Prompt || _isQuiet || _hasReportedTab || !token.hasTabInIndent)
         return;
     _hasReportedTab = true;
     report({ .line = token.range.line,

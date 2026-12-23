@@ -147,8 +147,16 @@ namespace
     }
 } // namespace
 
-/// Reads a command. The current token is the `&`.
+/// Reads a command that is an operand. The current token is the `&`.
 ExprPtr Parser::parseCommand()
+{
+    auto const start = peek().range;
+    auto command = readCommand();
+    return make<Expr>(spanFrom(start), std::move(command));
+}
+
+/// Reads a command. The current token is the `&`.
+CommandExpr Parser::readCommand()
 {
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
@@ -173,18 +181,26 @@ ExprPtr Parser::parseCommand()
         _cursor.setMode(ReadMode::Command);
         take();
     }
+    return readStages(std::move(command), opener);
+}
 
+/// Reads the stages of a command, from the current token on.
+/// @param command What has been read of it: its variables.
+/// @param opener What stands in front of the first stage, for messages.
+CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
+{
     command.stages.emplace_back(parseProgramStage(opener));
     while (at(Token::Pipe) && !isBoundary(peek()))
     {
         take();
+        continueLine();
         if (at(Token::RndOpen) && !isBoundary(peek()))
             command.stages.emplace_back(parseFunctionStage());
         else
             command.stages.emplace_back(parseProgramStage("|"));
     }
     endCommand(command);
-    return make<Expr>(spanFrom(start), std::move(command));
+    return command;
 }
 
 /// Reads the source behind the last token as words of a command again, after a part that is an expression.
@@ -214,7 +230,7 @@ void Parser::endCommand(CommandExpr const& command)
         fail(token.range,
              std::format("{} closes nothing", describe(token)),
              std::format("if it belongs to an argument, put the {} in quotes", describe(token)));
-    else
+    else if (!endsPartOfLine())
         checkCommandToken(command);
     if (_failed)
         return;
@@ -282,8 +298,10 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
     else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program, start))
         return stage;
+    else if (isMissing && opener == "|")
+        failExpected("a command after '|'");
     else if (isMissing)
-        failExpected(std::format("a command after '{}'", opener));
+        failIncurably(std::format("a command after '{}'", opener));
     checkProgramName();
     if (_failed)
         return stage;
@@ -294,6 +312,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
              "the name of a program cannot be a value",
              R"(write "name", $"{value}", or use the function 'exec')");
     checkProgramParts(stage.program);
+    noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
     while (!_failed && !isBoundary(peek()))
     {
@@ -386,6 +405,10 @@ FunctionStage Parser::parseFunctionStage()
 /// Reads `(expr)`.
 ExprPtr Parser::parseCommandValue()
 {
+    if (_cursor.restOfLine(peek().range).starts_with("(*"))
+        fail(peek().range,
+             "'(*' starts neither a value nor a comment in a command",
+             "write a pattern without the parentheses, or put the text in quotes");
     _cursor.setMode(ReadMode::Expression);
     auto value = parseParen();
     returnToCommand();
@@ -483,6 +506,12 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
     if (at(Token::String))
     {
         part.value = parseSingleQuoted();
+    }
+    else if (at(Token::DblQuoteStart) && _dialect == Dialect::Prompt)
+    {
+        part.value = parseShellQuoted();
+        if (std::holds_alternative<Interpolation>(part.value->node))
+            part.kind = WordPartKind::Interpolated;
     }
     else
     {
@@ -601,7 +630,7 @@ Redirect Parser::parseRedirect()
         if (!isTarget)
             static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
-            failExpected(std::format("a file after '{}'", written));
+            failIncurably(std::format("a file after '{}'", written));
         if (!_failed)
             redirect.target = parseCommandArgument(CommandPart::Target);
     }
