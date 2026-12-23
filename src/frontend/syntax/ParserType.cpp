@@ -26,24 +26,24 @@ namespace
         RemovedType { .name = "string", .replacement = "str" },
     };
 
-    /// What can follow a type but needs parentheses around both if the type is an argument.
-    struct ArgumentRest
+    /// What can follow a type, but needs parentheses around both inside of another type.
+    struct TypeRest
     {
-        Token kind;               ///< The token.
-        Word word;                ///< The word, if the token is one.
-        std::string_view message; ///< What is wrong.
-        std::string_view hint;    ///< What to write.
+        Token kind;            ///< The token.
+        Word word;             ///< The word, if the token is one.
+        std::string_view what; ///< What it makes of the type.
+        std::string_view hint; ///< What to write.
     };
 
-    constexpr auto ArgumentRests = std::array {
-        ArgumentRest { .kind = Token::Identifier,
-                       .word = Word::Where,
-                       .message = "a condition inside '<…>' needs parentheses",
-                       .hint = "write: list<(i64 where self > 0)>" },
-        ArgumentRest { .kind = Token::Arrow,
-                       .word = Word::None,
-                       .message = "a function type inside '<…>' needs parentheses",
-                       .hint = "write: list<(i64 -> str)>" },
+    constexpr auto TypeRests = std::array {
+        TypeRest { .kind = Token::Identifier,
+                   .word = Word::Where,
+                   .what = "a condition",
+                   .hint = "write: (i64 where self > 0)" },
+        TypeRest { .kind = Token::Arrow,
+                   .word = Word::None,
+                   .what = "a function type",
+                   .hint = "write: (i64 -> str)" },
     };
 
     /// The tokens that start with the `<` of type arguments.
@@ -187,15 +187,24 @@ std::vector<TypePtr> Parser::parseTypeArguments()
         arguments.push_back(parseTypeArgument());
     } while (at(Token::Comma));
 
-    auto const* const rest = findRowIf(ArgumentRests, [this](ArgumentRest const& row) {
-        return row.kind == peek().kind && row.word == peek().word;
-    });
-    if (rest != nullptr)
-        fail(peek().range, std::string { rest->message }, std::string { rest->hint });
+    failInnerType("inside '<…>'");
     if (!_failed)
         _cursor.splitAngle();
     expect(Token::Greater, "to close", opening);
     return arguments;
+}
+
+/// Fails if the type that has been read goes on with something that needs parentheses where it stands.
+/// @param place Where it stands.
+void Parser::failInnerType(std::string_view place)
+{
+    auto const* const rest = findRowIf(TypeRests, [this](TypeRest const& row) {
+        return row.kind == peek().kind && row.word == peek().word;
+    });
+    if (rest != nullptr && !isBoundary(peek()))
+        fail(peek().range,
+             std::format("{} {} needs parentheses", rest->what, place),
+             std::string { rest->hint });
 }
 
 /// Reads a type, a number, or an expression in parentheses.
@@ -227,7 +236,7 @@ bool Parser::startsValueArgument()
     if (!first.isName() && first.kind != Token::TypeVar)
         return false;
     // Looking further ahead can move the tokens that have been read.
-    auto const isField = first.isName() && !(first.text.front() >= 'A' && first.text.front() <= 'Z');
+    auto const isField = first.isName() && !isCapitalized(first.text);
     auto const& follower = _cursor.ahead(distance + 1);
     if (follower.kind == Token::Dot)
         return isField;

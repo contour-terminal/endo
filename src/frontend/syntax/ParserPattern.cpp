@@ -26,11 +26,6 @@ namespace
                || std::ranges::contains(LiteralStarts, token.kind);
     }
 
-    /// @return Whether a name is that of a case of a union, which starts with a capital letter.
-    [[nodiscard]] bool isCapitalized(std::string_view name) noexcept
-    {
-        return !name.empty() && name.front() >= 'A' && name.front() <= 'Z';
-    }
 } // namespace
 
 /// Reads a pattern. Loosest first, it can consist of `pattern as name`, `a | b`, `a, b` and `head :: tail`.

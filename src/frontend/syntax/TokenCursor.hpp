@@ -97,6 +97,13 @@ struct WordInfo
                && lookOf(character) == CharacterLook::Ordinary);
 }
 
+/// @param name A name.
+/// @return Whether it starts with a capital letter, as those of modules and of the cases of unions do.
+[[nodiscard]] constexpr bool isCapitalized(std::string_view name) noexcept
+{
+    return !name.empty() && name.front() >= 'A' && name.front() <= 'Z';
+}
+
 /// A token, with what the layout rules need to know about it.
 struct SyntaxToken
 {

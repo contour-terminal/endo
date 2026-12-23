@@ -448,8 +448,6 @@ TEST_CASE("A character that changes the direction is found behind other mistakes
 TEST_CASE("What later stages of the parser read is reported as not supported", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
-        { "type X = i64\nf", 1, 1, "declarations with 'type' are not supported yet", "" },
-        { "type Box<'a> =\n    | Box of 'a\nf", 1, 1, "declarations with 'type' are not supported yet", "" },
         { "import Foo\nf", 1, 1, "declarations with 'import' are not supported yet", "" },
         { "let f x\n    requires x > 0\n  =\n    x\nf",
           2,
@@ -492,7 +490,7 @@ TEST_CASE("Mistakes in types", "[frontend][parser]")
           1,
           17,
           "a condition inside '<…>' needs parentheses",
-          "list<(i64 where self > 0)>" },
+          "(i64 where self > 0)" },
         { "let x: list<i64 -> i64> = 1", 1, 17, "a function type inside '<…>' needs parentheses", "" },
         { "let x: list<i64 = 1", 1, 17, "expected '>' to close the '<' at 1:12, but found '='", "" },
         { "let x: list<> = 1", 1, 13, "expected a type, but found '>'", "" },
@@ -515,6 +513,33 @@ TEST_CASE("Mistakes in types", "[frontend][parser]")
         { "let f (g: a -> b uses) = 1", 1, 22, "expected an effect such as 'fs.read'", "" },
         { "let f (g: a -> b uses net, none) = 1", 1, 28, "'none' stands alone", "" },
         { "let f (g: a -> b uses none, net) = 1", 1, 23, "'none' stands alone", "" },
+    })));
+}
+
+TEST_CASE("Mistakes in type declarations", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "type Port = i64", 1, 13, "an alias needs a condition", "type Port = … where" },
+        { "type Color = Red | Green", 1, 14, "each case of a union starts with a '|'", "| Red | Green" },
+        { "type Box = Box of i64", 1, 12, "each case of a union starts with a '|'", "" },
+        { "type T = | a of i64", 1, 12, "the name of a case starts with a capital letter", "" },
+        { "type T = | A of i64 where self > 0",
+          1,
+          21,
+          "a condition in a case needs parentheses",
+          "(i64 where self > 0)" },
+        { "type T = | A of i64 -> i64", 1, 21, "a function type in a case needs parentheses", "" },
+        { "type T = | A of x: i64 * str", 1, 26, "either all parts of a case have names, or none has", "" },
+        { "type T = |", 1, 11, "expected the name of a case, but found the end of the file", "" },
+        { "type T = { x: i64, y: i64 }", 1, 18, "expected '}' to close the '{' at 1:10", "separated by ';'" },
+        { "type T = { x = 1 }", 1, 14, "expected ':' and a type after the name of a field", "" },
+        { "type T = {}", 1, 11, "expected the name of a field", "" },
+        { "type T = { x: string }", 1, 15, "there is no type 'string'", "" },
+        { "type T<a> = | A", 1, 8, "expected a type parameter such as 'a, but found 'a'", "" },
+        { "type T<'a = | A", 1, 11, "expected '>' to close the '<' at 1:7", "" },
+        { "type = i64", 1, 6, "expected the name of the type, but found '='", "" },
+        { "type T", 1, 7, "expected '=' after the name in the 'type' at 1:1", "" },
+        { "type T =\nf", 1, 9, "expected a type, but found the end of the line", "" },
     })));
 }
 

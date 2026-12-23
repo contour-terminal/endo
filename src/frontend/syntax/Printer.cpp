@@ -297,6 +297,47 @@ namespace
             list(yield.kind == YieldKind::Sequence ? "yield!" : "yield", yield.value);
         }
 
+        void write(Identifier const& identifier) { write(identifier.name); }
+
+        void write(TypeParameter const& parameter)
+        {
+            if (!parameter.type)
+                return tick(parameter.name);
+            write("(: ");
+            tick(parameter.name);
+            sequenceBehind(parameter.type);
+            write(")");
+        }
+
+        void write(FieldDecl const& field)
+        {
+            if (field.name.empty())
+                write(field.type);
+            else
+                list(":", field.name, field.type);
+        }
+
+        void write(RecordDecl const& record) { list("record", record.fields); }
+
+        void write(CaseDecl const& unionCase) { list(unionCase.name.name, unionCase.parts); }
+
+        void write(UnionDecl const& cases) { list("union", cases.cases); }
+
+        void write(AliasDecl const& alias) { write(alias.type); }
+
+        void write(TypeDecl const& declaration)
+        {
+            sequence("(type", declaration.name, declaration.parameters);
+            std::visit([this](auto const& definition) { this->sequenceBehind(definition); },
+                       declaration.definition);
+            if (declaration.condition)
+            {
+                sequenceBehind("where");
+                sequenceBehind(declaration.condition);
+            }
+            write(")");
+        }
+
         void write(ErrorStmt const& /*statement*/) { write("(error)"); }
 
       private:

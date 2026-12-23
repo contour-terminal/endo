@@ -109,3 +109,34 @@ TEST_CASE("Types", "[frontend][parser]")
         { "let where = 1\nwhere", "(let where 1)\nwhere" },
     })));
 }
+
+TEST_CASE("Type declarations", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "type Port = i64 where self >= 1 && self <= 65535",
+          "(type Port i64 where (&& (>= self 1) (<= self 65535)))" },
+        { "type Vec<'a, 'n: bigint> = list<'a> where length self == 'n",
+          "(type Vec 'a (: 'n bigint) (list 'a) where (== (call length self) 'n))" },
+        { "type Vec<'a>= list<'a> where p self", "(type Vec 'a (list 'a) where (call p self))" },
+        { "type F =\n    i64 -> str\n    where p self", "(type F (-> i64 str) where (call p self))" },
+        { "type Point = { x: i64; y: i64 }", "(type Point (record (: x i64) (: y i64)))" },
+        { "type P =\n    { x: i64 where self > 0\n      type: 'str -> list<str> }",
+          "(type P (record (: x (where i64 (> self 0))) (: type (-> 'str (list str)))))" },
+        { "type P =\n    {\n        x: i64;\n        y: i64\n    }\n    where self.x < self.y\nf",
+          "(type P (record (: x i64) (: y i64)) where (< (. self x) (. self y)))\nf" },
+        { "type Shape =\n    | Circle of radius: f64\n    | Rect of f64 * f64\n    | Empty\nf",
+          "(type Shape (union (Circle (: radius f64)) (Rect f64 f64) (Empty)))\nf" },
+        { "type Color = | Red | Green", "(type Color (union (Red) (Green)))" },
+        { "type T =\n| A\n| B of (i64 where self > 0)", "(type T (union (A) (B (where i64 (> self 0)))))" },
+        { "type T =\n    | A of i64\n    | B\n    where p self",
+          "(type T (union (A i64) (B)) where (call p self))" },
+        { "type Tree<'a> =\n    | Leaf\n    | Node of Tree<'a> * 'a * Tree<'a>",
+          "(type Tree 'a (union (Leaf) (Node (Tree 'a) 'a (Tree 'a))))" },
+        { "type Knot = | Knot of (Knot -> i64)", "(type Knot (union (Knot (-> Knot i64))))" },
+        // Behind the declaration a tick starts a string again.
+        { "type T = | A of 'a\n'b' |> f", "(type T (union (A 'a)))\n(|> \"b\" f)" },
+        { "type T = i64 where self > 'n\n'b c' |> f", "(type T i64 where (> self 'n))\n(|> \"b c\" f)" },
+        { "type T = { x: 'a }; 'b' |> f", "(type T (record (: x 'a)))\n(|> \"b\" f)" },
+        { "let f x =\n    type T = { x: i64 }\n    x", "(let f (x) (block (type T (record (: x i64))) x))" },
+    })));
+}

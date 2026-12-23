@@ -33,30 +33,6 @@ namespace
     constexpr auto DeclarationModifiers =
         std::array { Word::Export, Word::Global, Word::Passthrough, Word::Private };
 
-    /// What has to follow a word so that it starts a declaration.
-    enum class Follower : uint8_t
-    {
-        Anything,
-        Name,
-        CapitalizedName,
-    };
-
-    /// A word that starts a declaration.
-    struct DeclarationStart
-    {
-        Word word;         ///< The word.
-        Follower follower; ///< What has to follow on the same line; else the word is an ordinary name.
-    };
-
-    constexpr auto DeclarationStarts = std::array {
-        DeclarationStart { .word = Word::Type, .follower = Follower::Anything },
-        DeclarationStart { .word = Word::Import, .follower = Follower::CapitalizedName },
-        DeclarationStart { .word = Word::Open, .follower = Follower::CapitalizedName },
-        DeclarationStart { .word = Word::Module, .follower = Follower::CapitalizedName },
-        DeclarationStart { .word = Word::Export, .follower = Follower::Name },
-        DeclarationStart { .word = Word::Uses, .follower = Follower::Name },
-    };
-
     /// The tokens behind a name that make it the start of a longer pattern.
     constexpr auto PatternOperators = std::array { Token::Comma, Token::ColonColon, Token::Pipe };
 
@@ -123,8 +99,8 @@ Parser::Item Parser::parseItem()
     auto const* const rule = findRow(Rules, peek().word, &StatementRule::word);
     if (rule != nullptr)
         return (this->*rule->parse)();
-    if (startsDeclaration())
-        return parseDeclaration();
+    if (auto const* const declaration = findDeclaration())
+        return parseDeclaration(*declaration);
     return itemOf(parseExpr());
 }
 
@@ -390,26 +366,6 @@ Parameter Parser::parseParameter()
     }
     auto pattern = parsePatternPrimary();
     return { .range = spanFrom(start), .kind = kind, .pattern = std::move(pattern), .type = nullptr };
-}
-
-/// @return Whether a declaration other than `let` starts at the current token.
-bool Parser::startsDeclaration()
-{
-    auto const& token = peek();
-    auto const* const start = findRow(DeclarationStarts, token.word, &DeclarationStart::word);
-    if (start == nullptr)
-        return false;
-    if (start->follower == Follower::Anything)
-        return true;
-    auto const& next = _cursor.next();
-    return next.isName() && !next.isFirstOnLine
-           && (start->follower == Follower::Name || (next.text.front() >= 'A' && next.text.front() <= 'Z'));
-}
-
-Parser::Item Parser::parseDeclaration()
-{
-    failNotSupported(std::format("declarations with {}", describe(peek())));
-    return itemOf(make<Stmt>(spanFrom(peek().range), ErrorStmt {}));
 }
 
 /// @return Whether a clause such as `requires` starts at the current token.

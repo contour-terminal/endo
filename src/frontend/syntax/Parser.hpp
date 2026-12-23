@@ -285,6 +285,9 @@ class Parser
     /// How the word that starts a statement is read.
     struct StatementRule;
 
+    /// How the word that starts a declaration is read, and what has to follow it.
+    struct DeclarationRule;
+
     // }}}
     // {{{ Tokens (Parser.cpp)
 
@@ -432,12 +435,25 @@ class Parser
     [[nodiscard]] TypePtr parseParenType();
     [[nodiscard]] ExprPtr parseCondition();
     [[nodiscard]] EffectList parseEffects();
+    void failInnerType(std::string_view place);
+
+    // }}}
+    // {{{ Declarations (ParserDecl.cpp)
+
+    [[nodiscard]] DeclarationRule const* findDeclaration();
+    [[nodiscard]] Item parseDeclaration(DeclarationRule const& rule);
+    [[nodiscard]] Item parseUnsupportedDeclaration();
+    [[nodiscard]] Identifier parseIdentifier(std::string_view what);
+    [[nodiscard]] Item parseTypeDecl();
+    [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
+    [[nodiscard]] RecordDecl parseRecordDecl();
+    [[nodiscard]] UnionDecl parseUnionDecl();
+    [[nodiscard]] std::vector<FieldDecl> parseCaseParts();
+    [[nodiscard]] AliasDecl parseAliasDecl();
 
     // }}}
     // {{{ What later stages of the parser fill in. For now these report that it is not supported.
 
-    [[nodiscard]] bool startsDeclaration();
-    [[nodiscard]] Item parseDeclaration();
     [[nodiscard]] bool startsClause() const noexcept;
     void parseClauses();
     [[nodiscard]] ExprPtr parseCommand();

@@ -833,6 +833,79 @@ struct Yield
     static constexpr auto Children = std::tuple { &Yield::value };
 };
 
+/// A name that a declaration introduces or refers to.
+struct Identifier
+{
+    SourceRange range; ///< Where it stands.
+    std::string name;  ///< The name; one of a module can have parts, as in `Tools.Text`.
+};
+
+/// `'a` or `'n: bigint` behind the name of a type.
+struct TypeParameter
+{
+    SourceRange range; ///< Where it stands.
+    std::string name;  ///< The name without the tick.
+    TypePtr type;      ///< The type of a value parameter; null for a type variable.
+
+    static constexpr auto Children = std::tuple { &TypeParameter::type };
+};
+
+/// `name: type`: a field of a record, or a part of what a case of a union holds.
+struct FieldDecl
+{
+    SourceRange range; ///< Where it stands.
+    std::string name;  ///< The name. In a union it can be empty, but not only for some parts of a case.
+    TypePtr type;      ///< The type.
+
+    static constexpr auto Children = std::tuple { &FieldDecl::type };
+};
+
+/// `{ x: i64; y: i64 }`
+struct RecordDecl
+{
+    std::vector<FieldDecl> fields; ///< At least one.
+
+    static constexpr auto Children = std::tuple { &RecordDecl::fields };
+};
+
+/// `| Rect of width: f64 * height: f64`
+struct CaseDecl
+{
+    SourceRange range;            ///< Where it stands, from the `|` on.
+    Identifier name;              ///< Its name, which starts with a capital letter.
+    std::vector<FieldDecl> parts; ///< What it holds; may be empty.
+
+    static constexpr auto Children = std::tuple { &CaseDecl::parts };
+};
+
+/// `| Circle of f64 | Empty`
+struct UnionDecl
+{
+    std::vector<CaseDecl> cases; ///< At least one.
+
+    static constexpr auto Children = std::tuple { &UnionDecl::cases };
+};
+
+/// Another type, whose values fulfil the condition of the TypeDecl.
+struct AliasDecl
+{
+    TypePtr type; ///< The other type, without the condition.
+
+    static constexpr auto Children = std::tuple { &AliasDecl::type };
+};
+
+/// `type Name<'a> = … where condition`
+struct TypeDecl
+{
+    Identifier name;                                           ///< The name.
+    std::vector<TypeParameter> parameters;                     ///< What stands between `<` and `>`.
+    std::variant<RecordDecl, UnionDecl, AliasDecl> definition; ///< What it is.
+    ExprPtr condition; ///< What holds for each value, called `self`; null if not written, except in an alias.
+
+    static constexpr auto Children =
+        std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };
+};
+
 /// Stands where a statement could not be read. The error has been reported.
 struct ErrorStmt
 {
@@ -842,7 +915,7 @@ struct ErrorStmt
 struct Stmt
 {
     /// All kinds of statements.
-    using Node = std::variant<ExprStmt, Let, While, For, Break, Continue, Yield, ErrorStmt>;
+    using Node = std::variant<ExprStmt, Let, While, For, Break, Continue, Yield, TypeDecl, ErrorStmt>;
 
     NodeId id;         ///< Its number in the file.
     SourceRange range; ///< Where it stands, from its first to its last token.
@@ -895,6 +968,12 @@ namespace detail
         {
             for (auto const& element: elements)
                 (*this)(element);
+        }
+
+        template <typename... Parts>
+        void operator()(std::variant<Parts...> const& part) const
+        {
+            std::visit(*this, part);
         }
 
         template <typename Part>
