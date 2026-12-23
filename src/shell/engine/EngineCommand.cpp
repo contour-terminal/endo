@@ -49,7 +49,7 @@
 #include <frontend/prompt/Prompt.hpp>
 #include <platform/InstallPaths.hpp>
 #include <platform/Streams.hpp>
-#include <program/Library.hpp>
+#include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
@@ -245,7 +245,7 @@ namespace
             return std::unexpected { Messages { std::format("endo: {}", module.error().message) } };
         auto modules = std::vector<codegen::CompiledModule> {};
         modules.push_back(*std::move(module));
-        return program::link(std::move(modules), program::LibraryCompiler::instance())
+        return program::link(std::move(modules), program::EmbeddedLibrary::instance())
             .transform_error(
                 [](std::string const& error) { return Messages { std::format("endo: {}", error) }; });
     }
@@ -260,7 +260,7 @@ namespace
             return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
 
         auto modules = frontend::FileModuleSource { files, {} };
-        return program::compile(path, *std::move(source), modules, program::LibraryCompiler::instance())
+        return program::compile(path, *std::move(source), modules, program::EmbeddedLibrary::instance())
             .transform_error(
                 [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }

@@ -19,10 +19,14 @@
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/Modules.hpp>
-#include <program/Library.hpp>
+#include <isoline/api/Engine.hpp>
+#include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
+#include <runtime/EmbeddedCode.hpp>
 #include <runtime/Host.hpp>
+#include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/SharedRuntime.hpp>
 #include <typedtree/Tree.hpp>
 
 using namespace endo;
@@ -68,14 +72,14 @@ class CountingLibrary final: public program::LibraryModules
     [[nodiscard]] std::expected<program::LibraryModule, std::string> find(std::string_view name) override
     {
         names.emplace_back(name);
-        return program::LibraryCompiler::instance().find(name);
+        return program::EmbeddedLibrary::instance().find(name);
     }
 
     std::vector<std::string> names; ///< What it was asked for.
 };
 
 [[nodiscard]] std::expected<program::Program, program::Rejection> compiled(
-    std::string source, program::LibraryModules& library = program::LibraryCompiler::instance())
+    std::string source, program::LibraryModules& library = program::EmbeddedLibrary::instance())
 {
     auto const files = moduleFiles();
     auto modules = frontend::FileModuleSource { files, {} };
@@ -221,6 +225,54 @@ TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
         }
     for (auto const& builtin: codegen::builtins())
         CHECK((builtin.home != codegen::BuiltinHome::Library || names.contains(builtin.name)));
+}
+
+TEST_CASE("Program.the_library_in_endo_is_that_of_its_source")
+{
+    auto const embedded = program::embeddedModules();
+    if (runtime::precompilation() == runtime::Precompilation::CrossCompiled)
+        SKIP("a cross-compiled build compiles the library when it needs it");
+    REQUIRE(embedded.size() == frontend::builtInLibrary().files.size());
+    for (auto const& each: embedded)
+    {
+        CAPTURE(each.name);
+        auto const fresh = program::LibraryCompiler::instance().find(each.name);
+        REQUIRE(fresh.has_value());
+        auto const found = program::EmbeddedLibrary::instance().find(each.name);
+        REQUIRE(found.has_value());
+        CHECK(*found != *fresh);
+        auto const& expected = (*fresh)->compiled();
+        auto const& module = (*found)->compiled();
+        CHECK(module.name == expected.name);
+        CHECK(module.file == expected.file);
+        CHECK(module.imports == expected.imports);
+        CHECK(module.bytes == expected.bytes);
+        CHECK(std::ranges::equal(module.marks, expected.marks, [](auto const& left, auto const& right) {
+            return left.kind == right.kind && left.range == right.range;
+        }));
+        CHECK(expected.commands.empty());
+        CHECK(expected.tables.empty());
+        CHECK_FALSE(expected.session.has_value());
+    }
+    CHECK_FALSE(program::EmbeddedLibrary::instance().find("library/None").has_value());
+}
+
+TEST_CASE("Program.the_machine_code_of_the_library_in_endo_is_used")
+{
+    using enum isoline::api::ExecutionEngine;
+    // The runtime module has such code under the same conditions.
+    auto const isThere = runtime::sharedRuntime(Compiled).code == runtime::CodeOrigin::Embedded;
+    if (!isThere)
+        SKIP("this build or this machine has no such code");
+    for (auto const& each: program::embeddedModules())
+    {
+        CAPTURE(each.name);
+        auto const module = program::EmbeddedLibrary::instance().find(each.name);
+        REQUIRE(module.has_value());
+        CHECK((*module)->origin(Compiled) == runtime::CodeOrigin::Embedded);
+        CHECK((*module)->origin(Interpreter) == runtime::CodeOrigin::MadeNow);
+        CHECK((*module)->loaded(Interpreter).has_value());
+    }
 }
 
 TEST_CASE("Program.what_is_not_supported_is_no_mistake")
