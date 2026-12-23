@@ -315,6 +315,18 @@ namespace
         return isUserFunction(start) && start.meaning.kind == WordKind::VariadicFunction;
     }
 
+    /// @param text What follows a value and blanks.
+    /// @return Whether it starts with a word of a program: a path, or a name that nothing has.
+    [[nodiscard]] bool startsWithArgument(std::string_view text, WordScope const& scope)
+    {
+        if (text.starts_with('.') || text.starts_with('~'))
+            return true;
+        auto const name = simpleName(text);
+        auto const* const word = findWord(name);
+        auto const isKeyword = word != nullptr && word->role != WordRole::Contextual;
+        return !name.empty() && name != "_" && !isKeyword && longestName(text, scope).first.empty();
+    }
+
     /// A value alone, or with something behind it that only an expression has.
     [[nodiscard]] bool isValueInUse(Start const& start)
     {
@@ -327,7 +339,8 @@ namespace
         // A field or an element can be a function with an argument behind it.
         auto const next = withoutBlanks(rest);
         auto const isCall = rest.size() < behind.size() && startsWithBlank(rest) && !next.starts_with('-')
-                            && operatorOf(next).empty() && !next.starts_with('&') && !next.starts_with('|');
+                            && operatorOf(next).empty() && !next.starts_with('&') && !next.starts_with('|')
+                            && !startsWithArgument(next, start.scope);
         return isCall || goesOnAsValue(rest, start.scope);
     }
 

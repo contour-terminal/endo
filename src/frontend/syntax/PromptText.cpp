@@ -19,6 +19,9 @@ namespace
         "?|", "&&", "||", "+",  "-",  "*",  "/",  "%",  "@",  "<",  ">",
     });
 
+    /// The characters that start a pattern or a list of words, unless they are in quotes.
+    constexpr auto PatternStarts = std::string_view { "*?[{" };
+
     /// @return The number of bytes at the start of a text that all are of a kind.
     template <typename Predicate>
     [[nodiscard]] std::size_t countStart(std::string_view text, Predicate const& isOfKind)
@@ -152,18 +155,21 @@ std::size_t numberLength(std::string_view text)
 
 bool isOneText(std::string_view operand)
 {
-    if (startsWithString(operand) || operand.starts_with('('))
-        return true;
     if (operand.starts_with("$(") || operand.starts_with("..."))
         return false;
-    if (operand.starts_with('$'))
+    if (operand.starts_with('$') && !startsWithString(operand))
     {
         auto const end = operand.starts_with("${") ? operand.find('}') : simpleName(operand.substr(1)).size();
         operand.remove_prefix(std::min(end, operand.size() - 1) + 1);
         if (operand.empty())
             return false;
     }
-    return operand.find_first_of("*?[{") == std::string_view::npos;
+    auto const pattern = findOutside(operand, [&](std::string_view rest) {
+        auto const position = operand.size() - rest.size();
+        auto const isVariable = rest.front() == '{' && position > 0 && operand[position - 1] == '$';
+        return PatternStarts.contains(rest.front()) && !isVariable;
+    });
+    return pattern == operand.size();
 }
 
 } // namespace endo::frontend::syntax

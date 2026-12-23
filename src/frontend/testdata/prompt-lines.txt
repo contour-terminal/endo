@@ -58,6 +58,18 @@
 > ls "My Files"
 => value
 
+> ls "a*b"
+=> value
+
+> ls "my dir"/*.txt
+=> command
+
+> ls "$HOME"/*.txt
+=> command
+
+> ls 'a'*
+=> command
+
 > ls src test
 => command
 
@@ -1428,6 +1440,10 @@ with: let x = 1
 with: let x = 1
 > x |> println
 => value
+
+with: let x = 6
+> x.sh a.txt
+=> error: & x.sh a.txt
 
 with: let xs = [1; 2]
 > xs[0]
