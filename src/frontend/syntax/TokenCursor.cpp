@@ -55,6 +55,7 @@ namespace
         WordInfo { .text = "use", .word = Word::Use, .role = WordRole::Keyword },
         WordInfo { .text = "uses", .word = Word::Uses, .role = WordRole::Contextual },
         WordInfo { .text = "when", .word = Word::When, .role = WordRole::Continuation },
+        WordInfo { .text = "where", .word = Word::Where, .role = WordRole::Contextual },
         WordInfo { .text = "while", .word = Word::While, .role = WordRole::Keyword },
         WordInfo { .text = "with", .word = Word::With, .role = WordRole::Continuation },
         WordInfo { .text = "yield", .word = Word::Yield, .role = WordRole::Keyword },
@@ -216,6 +217,22 @@ namespace
         ShownToken { .kind = Token::DollarBraceParam, .prefix = "${", .suffix = "}" },
     };
 
+    /// A token that ends or starts the arguments of a type and holds one more character.
+    struct AnglePair
+    {
+        Token kind;   ///< The token.
+        Token first;  ///< What its first character is.
+        Token second; ///< What its second character is.
+    };
+
+    constexpr auto AnglePairs = std::array {
+        AnglePair { .kind = Token::LessRndOpen, .first = Token::Less, .second = Token::RndOpen },
+        AnglePair { .kind = Token::NotEqual, .first = Token::Less, .second = Token::Greater },
+        AnglePair { .kind = Token::GreaterRndOpen, .first = Token::Greater, .second = Token::RndOpen },
+        AnglePair { .kind = Token::GreaterGreater, .first = Token::Greater, .second = Token::Greater },
+        AnglePair { .kind = Token::GreaterEqual, .first = Token::Greater, .second = Token::Equal },
+    };
+
     /// Splits off the first character of a token.
     /// @param token The token; keeps the first character.
     /// @return The rest, with the same kind and text.
@@ -267,15 +284,16 @@ TokenCursor::TokenCursor(std::string source):
 {
 }
 
-SyntaxToken const& TokenCursor::next()
+SyntaxToken const& TokenCursor::ahead(std::size_t distance)
 {
-    if (_pending.empty())
+    while (_pending.size() < distance)
     {
-        // Reading can leave a second token there, which belongs behind this one.
+        // Reading can leave a second token at the end, which belongs behind this one.
+        auto const count = _pending.size();
         auto token = read();
-        _pending.push_front(std::move(token));
+        _pending.insert(std::next(_pending.begin(), static_cast<std::ptrdiff_t>(count)), std::move(token));
     }
-    return _pending.front();
+    return _pending[distance - 1];
 }
 
 void TokenCursor::advance()
@@ -298,6 +316,34 @@ void TokenCursor::splitMinus()
     _current.kind = Token::Minus;
     _current.text.clear();
     _pending.push_front(std::move(number));
+}
+
+void TokenCursor::splitAngle()
+{
+    auto const* const pair = findRow(AnglePairs, _current.kind, &AnglePair::kind);
+    // `!=` is the same token as `<>`.
+    if (pair == nullptr || characterAt(_current.range) == U'!')
+        return;
+    auto rest = splitFirstCharacter(_current);
+    _current.kind = pair->first;
+    rest.kind = pair->second;
+    _pending.push_front(std::move(rest));
+}
+
+void TokenCursor::rereadTick()
+{
+    if (!_current.isFirstOnLine || characterAt(_current.range) != U'\'' || !_pending.empty())
+        return;
+    auto const line = std::size_t { _current.range.line } - 1;
+    // The lexer can only start at a line, and must not start in a comment.
+    if (textOf(line).find_first_not_of(" \t") != _current.range.column - std::size_t { 1 })
+        return;
+    _lexer = lexerAt(line);
+    _comments = {};
+    _isAtStart = true;
+    _lastRead = {};
+    --_serial;
+    _current = read();
 }
 
 void TokenCursor::restartBelow(uint32_t line)

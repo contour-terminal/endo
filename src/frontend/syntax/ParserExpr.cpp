@@ -516,6 +516,7 @@ Parser::PrimaryRule const* Parser::findPrimaryRule(SyntaxToken const& token) noe
         PrimaryRule { .kind = Token::RndOpen, .word = Word::None, .parse = &Parser::parseParen },
         PrimaryRule { .kind = Token::BracketOpen, .word = Word::None, .parse = &Parser::parseList },
         PrimaryRule { .kind = Token::BraceOpen, .word = Word::None, .parse = &Parser::parseBraces },
+        PrimaryRule { .kind = Token::TypeVar, .word = Word::None, .parse = &Parser::parseValueParameter },
         PrimaryRule { .kind = Token::Ampersand, .word = Word::None, .parse = &Parser::parseCommand },
         PrimaryRule { .kind = Token::Identifier, .word = Word::True, .parse = &Parser::parseBool },
         PrimaryRule { .kind = Token::Identifier, .word = Word::False, .parse = &Parser::parseBool },

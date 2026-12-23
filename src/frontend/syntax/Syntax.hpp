@@ -50,10 +50,86 @@ using TypePtr = std::unique_ptr<TypeExpr>;
 
 // {{{ Types
 
-/// A type that is just a name, such as `i64`.
+/// One effect of a `uses` list, such as `fs.read`.
+struct Effect
+{
+    SourceRange range; ///< Where it stands.
+    std::string name;  ///< Its name.
+};
+
+/// `uses fs.read, net`, or `uses none`
+struct EffectList
+{
+    SourceRange range;           ///< Where it stands, from the `uses` on.
+    std::vector<Effect> effects; ///< The effects as written; empty for `none`.
+};
+
+/// A type with a name, such as `i64` or `result<Config, Error>`. As an argument of another type, a name
+/// without arguments can also be that of a value.
 struct NamedType
 {
-    std::string name; ///< The name.
+    std::string name;               ///< The name, with the modules in front of it.
+    std::vector<TypePtr> arguments; ///< What stands between `<` and `>`; empty if nothing was written.
+
+    static constexpr auto Children = std::tuple { &NamedType::arguments };
+};
+
+/// `'a`: a type variable, or a value parameter such as the `'n` of `Vec<'a, 'n>`.
+struct TickType
+{
+    std::string name; ///< The name without the tick.
+};
+
+/// `()`, which is the same as `unit`.
+struct UnitType
+{
+};
+
+/// `(a, b)`; the parentheses are part of it.
+struct TupleType
+{
+    std::vector<TypePtr> elements; ///< At least two.
+
+    static constexpr auto Children = std::tuple { &TupleType::elements };
+};
+
+/// A parameter in a function type: a type, or `(name: type)`.
+struct FunctionTypeParameter
+{
+    SourceRange range; ///< Where it stands, with its parentheses.
+    std::string name;  ///< The name that conditions can use; empty if not written.
+    TypePtr type;      ///< The type.
+
+    static constexpr auto Children = std::tuple { &FunctionTypeParameter::type };
+};
+
+/// `a -> b -> result uses net`. The parts of one chain of arrows are in one node; if the result is a
+/// FunctionType, that one was written in parentheses.
+struct FunctionType
+{
+    std::vector<FunctionTypeParameter> parameters; ///< At least one.
+    TypePtr result;                                ///< What stands behind the last arrow.
+    std::optional<EffectList> uses;                ///< Its effects; none if not written.
+
+    static constexpr auto Children = std::tuple { &FunctionType::parameters, &FunctionType::result };
+};
+
+/// `type where condition`
+struct ConditionedType
+{
+    TypePtr base;      ///< The type.
+    ExprPtr condition; ///< What holds for each value, which is called `self`.
+
+    static constexpr auto Children = std::tuple { &ConditionedType::base, &ConditionedType::condition };
+};
+
+/// A value as an argument of a type: a number, or an expression in parentheses. See also NamedType and
+/// TickType.
+struct ValueArgument
+{
+    ExprPtr value; ///< The value.
+
+    static constexpr auto Children = std::tuple { &ValueArgument::value };
 };
 
 /// Stands where a type could not be read. The error has been reported.
@@ -65,7 +141,14 @@ struct ErrorType
 struct TypeExpr
 {
     /// All kinds of types.
-    using Node = std::variant<NamedType, ErrorType>;
+    using Node = std::variant<NamedType,
+                              TickType,
+                              UnitType,
+                              TupleType,
+                              FunctionType,
+                              ConditionedType,
+                              ValueArgument,
+                              ErrorType>;
 
     NodeId id;         ///< Its number in the file.
     SourceRange range; ///< Where it stands.
@@ -314,6 +397,12 @@ struct UnitLit
 struct Name
 {
     std::string name; ///< The name.
+};
+
+/// `'n` in a condition: the value parameter of a type.
+struct ValueParameter
+{
+    std::string name; ///< The name without the tick.
 };
 
 /// A `_` that stands for the parameter of the PlaceholderLambda around it.
@@ -616,6 +705,7 @@ struct Expr
                               BoolLit,
                               UnitLit,
                               Name,
+                              ValueParameter,
                               Placeholder,
                               PlaceholderLambda,
                               Paren,
@@ -762,20 +852,6 @@ struct Stmt
 
 // }}}
 // {{{ Files
-
-/// One effect of a `uses` line, such as `fs.read`.
-struct Effect
-{
-    SourceRange range; ///< Where it stands.
-    std::string name;  ///< Its name.
-};
-
-/// A `uses` line.
-struct EffectList
-{
-    SourceRange range;           ///< Where it stands.
-    std::vector<Effect> effects; ///< The effects as written.
-};
 
 /// A parsed file.
 struct File

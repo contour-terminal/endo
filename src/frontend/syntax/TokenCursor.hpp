@@ -60,6 +60,7 @@ enum class Word : uint8_t
     Use,
     Uses,
     When,
+    Where,
     While,
     With,
     Yield,
@@ -151,7 +152,11 @@ class TokenCursor
     [[nodiscard]] std::string const& previousText() const noexcept { return _previousText; }
 
     /// @return The token after the current one. It is read in the mode that is set now.
-    [[nodiscard]] SyntaxToken const& next();
+    [[nodiscard]] SyntaxToken const& next() { return ahead(1); }
+
+    /// @param distance How many tokens to look ahead, at least 1.
+    /// @return That token behind the current one. It is read in the mode that is set now.
+    [[nodiscard]] SyntaxToken const& ahead(std::size_t distance);
 
     /// Moves to the next token.
     void advance();
@@ -159,6 +164,14 @@ class TokenCursor
     /// Splits a number that starts with a minus into the minus, which becomes the current token, and
     /// the number.
     void splitMinus();
+
+    /// Splits a token of two characters that contains a bracket of a type, such as `>>` or `<(`. The first
+    /// character becomes the current token. Does nothing for other tokens.
+    void splitAngle();
+
+    /// Reads the current token again in the mode that is set now, if it is the first on its line and
+    /// starts with a `'`. No token behind it must have been read.
+    void rereadTick();
 
     /// Continues at the next line below the given one that has a token in its first column, whatever
     /// state the lexer is in.

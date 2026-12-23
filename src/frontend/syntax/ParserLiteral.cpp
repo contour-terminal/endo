@@ -101,6 +101,8 @@ ExprPtr Parser::parseBool()
 /// `'text'`
 ExprPtr Parser::parseSingleQuoted()
 {
+    if (_ticks == TickMeaning::TypeName)
+        failSingleQuotes();
     auto const range = peek().range;
     auto value = peek().text;
     take();
@@ -189,6 +191,21 @@ ExprPtr Parser::parseHole()
     auto expr = parseElement();
     expect(Token::FStringExprEnd, "to close", opening, "write {{ for a brace that is text");
     return expr;
+}
+
+/// `'n`. Only types and conditions have these; elsewhere a `'` starts a string.
+ExprPtr Parser::parseValueParameter()
+{
+    auto const range = peek().range;
+    auto const quote = SourceRange { .line = range.endLine,
+                                     .column = range.endColumn,
+                                     .endLine = range.endLine,
+                                     .endColumn = range.endColumn };
+    if (_cursor.characterAt(quote) == U'\'')
+        failSingleQuotes();
+    auto name = peek().text;
+    take();
+    return make<Expr>(range, ValueParameter { .name = std::move(name) });
 }
 
 } // namespace endo::frontend::syntax

@@ -451,8 +451,6 @@ TEST_CASE("What later stages of the parser read is reported as not supported", "
         { "type X = i64\nf", 1, 1, "declarations with 'type' are not supported yet", "" },
         { "type Box<'a> =\n    | Box of 'a\nf", 1, 1, "declarations with 'type' are not supported yet", "" },
         { "import Foo\nf", 1, 1, "declarations with 'import' are not supported yet", "" },
-        { "let f x: list<i64> = x", 1, 14, "types with '<' are not supported yet", "" },
-        { "let f (x: 'a) = x\nf", 1, 11, "types with ''a' are not supported yet", "" },
         { "let f x\n    requires x > 0\n  =\n    x\nf",
           2,
           5,
@@ -482,6 +480,41 @@ TEST_CASE("Mistakes in patterns", "[frontend][parser]")
         { "match x with | a :: -> 1", 1, 21, "expected a name or pattern, but found '->'", "" },
         { "match x with | 1 | -> 1", 1, 20, "expected a name or pattern, but found '->'", "" },
         { "match x with | 1 as 2 -> 1", 1, 21, "expected a name after 'as', but found '2'", "" },
+    })));
+}
+
+TEST_CASE("Mistakes in types", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let f (x: string) = x", 1, 11, "there is no type 'string'", "use 'str'" },
+        { "let f (x: list<string>) = x", 1, 16, "there is no type 'string'", "use 'str'" },
+        { "let x: list<i64 where self > 0> = 1",
+          1,
+          17,
+          "a condition inside '<…>' needs parentheses",
+          "list<(i64 where self > 0)>" },
+        { "let x: list<i64 -> i64> = 1", 1, 17, "a function type inside '<…>' needs parentheses", "" },
+        { "let x: list<i64 = 1", 1, 17, "expected '>' to close the '<' at 1:12, but found '='", "" },
+        { "let x: list<> = 1", 1, 13, "expected a type, but found '>'", "" },
+        { "let x: = 1", 1, 8, "expected a type, but found '='", "" },
+        { "let x: { a: i64 } = 1", 1, 8, "expected a type, but found '{'", "type Point" },
+        { "let x: (i64, str = 1", 1, 18, "expected ')' to close the '(' at 1:8", "" },
+        { "let x: (a: i64) = 1", 1, 8, "only the parameters of a function type can have names", "" },
+        { "let x: i64 where = 1", 1, 18, "expected an expression after 'where'", "" },
+        { "let x: str where self != 'abc' = 1",
+          1,
+          26,
+          "a string in a type or clause cannot have single quotes",
+          "write \"abc\"" },
+        { "let x: str where self != 'Abc' = 1",
+          1,
+          26,
+          "a string in a type or clause cannot have single quotes",
+          "write \"Abc\"" },
+        { "let x: i64 != 3", 1, 12, "expected '=' after the name in the 'let' at 1:1, but found '!='", "" },
+        { "let f (g: a -> b uses) = 1", 1, 22, "expected an effect such as 'fs.read'", "" },
+        { "let f (g: a -> b uses net, none) = 1", 1, 28, "'none' stands alone", "" },
+        { "let f (g: a -> b uses none, net) = 1", 1, 23, "'none' stands alone", "" },
     })));
 }
 

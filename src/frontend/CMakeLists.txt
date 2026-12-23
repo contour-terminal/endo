@@ -13,6 +13,7 @@ add_library(endo-frontend STATIC
     syntax/ParserLiteral.cpp
     syntax/ParserPattern.cpp
     syntax/ParserStmt.cpp
+    syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
     syntax/Syntax.hpp

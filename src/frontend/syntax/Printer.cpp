@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -62,7 +63,43 @@ namespace
                 write(*tree);
         }
 
-        void write(NamedType const& type) { write(type.name); }
+        void write(NamedType const& type)
+        {
+            if (type.arguments.empty())
+                write(type.name);
+            else
+                list(type.name, type.arguments);
+        }
+
+        void write(TickType const& type) { tick(type.name); }
+
+        void write(UnitType const& /*type*/) { write("()"); }
+
+        void write(TupleType const& type) { list("tuple", type.elements); }
+
+        void write(FunctionTypeParameter const& parameter)
+        {
+            if (parameter.name.empty())
+                write(parameter.type);
+            else
+                list(":", parameter.name, parameter.type);
+        }
+
+        void write(FunctionType const& type) { list("->", type.parameters, type.result, type.uses); }
+
+        void write(EffectList const& uses)
+        {
+            if (uses.effects.empty())
+                write("(uses none)");
+            else
+                list("uses", uses.effects);
+        }
+
+        void write(Effect const& effect) { write(effect.name); }
+
+        void write(ConditionedType const& type) { list("where", type.base, type.condition); }
+
+        void write(ValueArgument const& argument) { write(argument.value); }
 
         void write(ErrorType const& /*type*/) { write("(error)"); }
 
@@ -122,6 +159,8 @@ namespace
         void write(UnitLit const& /*literal*/) { write("()"); }
 
         void write(Name const& name) { write(name.name); }
+
+        void write(ValueParameter const& parameter) { tick(parameter.name); }
 
         void write(Placeholder const& /*placeholder*/) { write("_"); }
 
@@ -292,6 +331,14 @@ namespace
                 sequenceBehind(element);
         }
 
+        /// Writes nothing for a part that is not there.
+        template <typename Part>
+        void sequenceBehind(std::optional<Part> const& part)
+        {
+            if (part)
+                sequenceBehind(*part);
+        }
+
         /// Writes nothing for a child that is not there.
         template <typename Tree>
         void sequenceBehind(std::unique_ptr<Tree> const& tree)
@@ -330,6 +377,12 @@ namespace
             }
             sequenceBehind(otherwise);
             _text.append(rest.size(), ')');
+        }
+
+        void tick(std::string_view name)
+        {
+            write("'");
+            write(name);
         }
 
         void quote(std::string_view text)

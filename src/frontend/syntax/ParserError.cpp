@@ -316,6 +316,14 @@ void Parser::failNotSupported(std::string_view what)
         fail(peek().range, std::format("{} are not supported yet", what));
 }
 
+/// Fails because the current token is a string, or its start, where a tick starts the name of a type.
+void Parser::failSingleQuotes()
+{
+    fail(peek().range,
+         "a string in a type or clause cannot have single quotes",
+         std::format("write \"{}\"", peek().text));
+}
+
 void Parser::failTooDeep(SourceRange range)
 {
     fail(range,

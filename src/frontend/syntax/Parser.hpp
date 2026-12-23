@@ -150,6 +150,28 @@ class Parser
         Layout _saved;
     };
 
+    /// Sets what a `'` starts, from the next token on that is read, and restores what it was before.
+    class TickScope
+    {
+      public:
+        TickScope(Parser& parser, TickMeaning meaning):
+            _parser { parser }, _saved { std::exchange(parser._ticks, meaning) }
+        {
+            _parser._cursor.lexer().setTickMeaning(meaning);
+        }
+
+        ~TickScope();
+
+        TickScope(TickScope const&) = delete;
+        TickScope(TickScope&&) = delete;
+        TickScope& operator=(TickScope const&) = delete;
+        TickScope& operator=(TickScope&&) = delete;
+
+      private:
+        Parser& _parser;
+        TickMeaning _saved;
+    };
+
     /// Counts a level of recursion, and fails if there are too many.
     class Nesting
     {
@@ -305,6 +327,7 @@ class Parser
     void failNotSupported(std::string_view what);
     void failTooDeep(SourceRange range);
     void failUnclosedString(SourceRange const& start, std::string_view hint = UnclosedStringHint);
+    void failSingleQuotes();
     [[nodiscard]] bool failInvalidToken();
     void expectWord(Word word,
                     std::string_view text,
@@ -384,6 +407,7 @@ class Parser
     [[nodiscard]] PatternPtr parsePatternPrimary();
     [[nodiscard]] PatternPtr parseNamePattern();
     [[nodiscard]] PatternPtr parseLiteralPattern();
+    [[nodiscard]] std::string parseDottedName();
     [[nodiscard]] PatternPtr parseConstructorPattern();
     [[nodiscard]] PatternPtr parseListPattern();
     [[nodiscard]] PatternPtr parseRecordPattern();
@@ -391,10 +415,27 @@ class Parser
     [[nodiscard]] AnnotatedPattern parseParenPattern(Annotation annotation);
 
     // }}}
-    // {{{ What later stages of the parser fill in. For now these report that it is not supported.
+    // {{{ Types (ParserType.cpp)
 
     [[nodiscard]] TypePtr parseTypeAnnotation(ArrowMeaning arrow = ArrowMeaning::FunctionType);
-    [[nodiscard]] TypePtr parseType(ArrowMeaning arrow);
+    [[nodiscard]] TypePtr parseType(ArrowMeaning arrow = ArrowMeaning::FunctionType);
+    [[nodiscard]] TypePtr parseUnconditionedType(ArrowMeaning arrow = ArrowMeaning::FunctionType);
+    [[nodiscard]] TypePtr parseFunctionType(SourceRange const& start,
+                                            FunctionTypeParameter first,
+                                            ArrowMeaning arrow);
+    [[nodiscard]] FunctionTypeParameter parseFunctionTypeParameter();
+    [[nodiscard]] TypePtr parseTypePrimary();
+    [[nodiscard]] TypePtr parseNamedType();
+    [[nodiscard]] std::vector<TypePtr> parseTypeArguments();
+    [[nodiscard]] TypePtr parseTypeArgument();
+    [[nodiscard]] bool startsValueArgument();
+    [[nodiscard]] TypePtr parseParenType();
+    [[nodiscard]] ExprPtr parseCondition();
+    [[nodiscard]] EffectList parseEffects();
+
+    // }}}
+    // {{{ What later stages of the parser fill in. For now these report that it is not supported.
+
     [[nodiscard]] bool startsDeclaration();
     [[nodiscard]] Item parseDeclaration();
     [[nodiscard]] bool startsClause() const noexcept;
@@ -447,6 +488,7 @@ class Parser
     [[nodiscard]] ExprPtr parseDoubleQuoted();
     [[nodiscard]] ExprPtr parseInterpolated();
     [[nodiscard]] ExprPtr parseHole();
+    [[nodiscard]] ExprPtr parseValueParameter();
 
     // }}}
     // {{{ Constructs that hold blocks (ParserControl.cpp)
@@ -480,6 +522,7 @@ class Parser
     std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
     OpenString _openString = OpenString::None;       ///< The string that is being read.
+    TickMeaning _ticks = TickMeaning::String;        ///< What a `'` starts at the current place.
     Layout _layout;
     std::vector<uint32_t> _armColumns;    ///< For each open `match` and `try`, the column of the first arm
                                           ///< that begins a line; 0 if there is none yet.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Patterns and types. For now only simple ones; the others are reported as not supported.
+// Patterns.
 #include <algorithm>
 #include <array>
 #include <format>
@@ -15,10 +15,6 @@ namespace
 {
     /// The brackets that a pattern starts with.
     constexpr auto PatternBrackets = std::array { Token::RndOpen, Token::BracketOpen, Token::BraceOpen };
-
-    /// The tokens that belong to types and that a later stage reads.
-    constexpr auto LaterTypeTokens = std::array { Token::Less,    Token::Arrow,     Token::Star,
-                                                  Token::RndOpen, Token::BraceOpen, Token::TypeVar };
 
     /// The tokens besides words that a literal starts with.
     constexpr auto LiteralStarts = std::array { Token::Number, Token::String, Token::DblQuoteStart };
@@ -155,10 +151,9 @@ PatternPtr Parser::parseLiteralPattern()
     return make<Pattern>(range, LiteralPattern { .literal = std::move(literal) });
 }
 
-/// `Some x` or `Color.Red`
-PatternPtr Parser::parseConstructorPattern()
+/// Reads a name with the modules in front of it, such as `Color.Red`. The current token is a name.
+std::string Parser::parseDottedName()
 {
-    auto const start = peek().range;
     auto name = peek().text;
     take();
     while (at(Token::Dot) && _cursor.next().isName())
@@ -167,6 +162,14 @@ PatternPtr Parser::parseConstructorPattern()
         name += std::format(".{}", peek().text);
         take();
     }
+    return name;
+}
+
+/// `Some x` or `Color.Red`
+PatternPtr Parser::parseConstructorPattern()
+{
+    auto const start = peek().range;
+    auto name = parseDottedName();
 
     auto const& token = peek();
     auto const hasArgument =
@@ -279,37 +282,6 @@ FieldPattern Parser::parseFieldPattern()
         pattern = parsePattern(CommaMeaning::EndsPattern);
     }
     return { .range = spanFrom(start), .name = std::move(name), .pattern = std::move(pattern) };
-}
-
-/// Reads the `:` and the type behind it.
-/// @param arrow What a `->` behind the type means.
-TypePtr Parser::parseTypeAnnotation(ArrowMeaning arrow)
-{
-    // The token behind the `:` is read when the `:` is taken, and there a tick starts a type name.
-    _cursor.lexer().setTickMeaning(TickMeaning::TypeName);
-    take();
-    return parseType(arrow);
-}
-
-/// Reads a type. The lexer has to read ticks as type names; from here on they start strings again.
-TypePtr Parser::parseType(ArrowMeaning arrow)
-{
-    _cursor.lexer().setTickMeaning(TickMeaning::String);
-    auto const start = peek().range;
-    if (peek().isName() && !isBoundary(peek()))
-    {
-        auto name = peek().text;
-        take();
-        auto const isEnd = peek().isFirstOnLine || (arrow == ArrowMeaning::EndsType && at(Token::Arrow));
-        if (!isEnd && std::ranges::contains(LaterTypeTokens, peek().kind))
-            failNotSupported(std::format("types with {}", describe(peek())));
-        return make<TypeExpr>(spanFrom(start), NamedType { .name = std::move(name) });
-    }
-    if (std::ranges::contains(LaterTypeTokens, peek().kind))
-        failNotSupported(std::format("types with {}", describe(peek())));
-    else
-        failExpected("a type");
-    return make<TypeExpr>(spanFrom(_cursor.current().range), ErrorType {});
 }
 
 } // namespace endo::frontend::syntax

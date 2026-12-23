@@ -169,6 +169,15 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
              .firstArms = static_cast<uint32_t>(_armColumns.size()) };
 }
 
+Parser::TickScope::~TickScope()
+{
+    _parser._ticks = _saved;
+    _parser._cursor.lexer().setTickMeaning(_saved);
+    // The token behind a type or clause has been read already. It can be a string that starts a line.
+    if (_saved == TickMeaning::String && !_parser._failed)
+        _parser._cursor.rereadTick();
+}
+
 Parser::Nesting::Nesting(Parser& parser): _parser { parser }
 {
     if (++_parser._nesting > MaxDepth)
