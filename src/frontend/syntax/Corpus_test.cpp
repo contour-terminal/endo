@@ -65,7 +65,9 @@ struct Program
     auto values = std::vector<std::string> {};
     for (auto const part: program.source | std::views::split('\n'))
     {
-        auto const line = std::string_view { part };
+        auto line = std::string_view { part };
+        if (line.ends_with('\r')) // a checkout on Windows
+            line.remove_suffix(1);
         if (line.starts_with(directive))
             values.emplace_back(
                 line.substr(std::min(line.find_first_not_of(' ', directive.size()), line.size())));
@@ -150,4 +152,10 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
     CHECK_THAT(namesWhere(corpus(), isModule),
                Catch::Matchers::RangeEquals(
                    std::array { "completers/SshHosts.endo"sv, "errors/UntypedExport.endo"sv }));
+}
+
+TEST_CASE("Corpus: the lines of a program may end as on Windows", "[frontend][corpus]")
+{
+    auto const program = Program { .name = "t.endo", .source = "# mode: check\r\n# mode:\r\nprintln 1\r\n" };
+    CHECK_THAT(valuesOf(program, "# mode:"), Catch::Matchers::RangeEquals(std::array { "check"sv, ""sv }));
 }
