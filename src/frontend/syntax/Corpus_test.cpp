@@ -135,9 +135,8 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
         return std::isupper(static_cast<unsigned char>(fileName.front())) != 0 && !fileName.contains('_');
     };
     CHECK_THAT(namesWhere(corpus(), isModule),
-               Catch::Matchers::RangeEquals(std::array { "completers/SshHosts.endo"sv,
-                                                         "errors/RepeatedDefinition.endo"sv,
-                                                         "errors/UntypedExport.endo"sv }));
+               Catch::Matchers::RangeEquals(
+                   std::array { "errors/RepeatedDefinition.endo"sv, "errors/UntypedExport.endo"sv }));
 }
 
 TEST_CASE("Corpus: the lines of a program may end as on Windows", "[frontend][corpus]")

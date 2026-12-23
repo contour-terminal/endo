@@ -9,7 +9,7 @@
 # expect: --project
 # expect: --web
 # expect:
-# source-file: tests-strict/completers/gh.endo
+# source-file: data/strict/completers/gh.endo
 # mode: check
 
 uses console

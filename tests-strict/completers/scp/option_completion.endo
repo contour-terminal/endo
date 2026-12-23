@@ -13,7 +13,7 @@
 # expect: -6
 # expect: -3
 # expect:
-# source-file: tests-strict/completers/scp.endo
+# source-file: data/strict/completers/scp.endo
 # mock-env: HOME=.
 # mode: check
 # aux-file: .ssh/config

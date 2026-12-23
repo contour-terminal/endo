@@ -2,8 +2,8 @@
 
 uses console
 
-// bigint has no limits, so these functions work for every argument. Arithmetic on i64 needs a bound,
-// as in temperature.endo, or a checked operation, as in calculator.endo.
+// bigint has no limits, so these functions work for every argument. With i64, a result that does not fit
+// stops the program; calculator.endo shows the checked operations, which return an option instead.
 
 // Named functions
 let double (x: bigint) = x * 2
