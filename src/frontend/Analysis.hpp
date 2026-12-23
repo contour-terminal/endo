@@ -131,6 +131,10 @@ class Analysis
     /// @return What the modules offer that this file imports, by their names in this file.
     [[nodiscard]] ModuleExports const& imported() const noexcept;
 
+    /// @param name The name of a module in the whole program, as in an ImportRef.
+    /// @return What it offers, also if this file does not import it itself; null if there is none.
+    [[nodiscard]] ModuleInterface const* moduleNamed(std::string_view name) const;
+
     /// Finds the nodes around a place. A node is around it if it has the character behind the place. If there
     /// is none, the node that ends there counts, so there is one for a cursor behind the last character.
     /// @param position The place. One that the source does not have is allowed.

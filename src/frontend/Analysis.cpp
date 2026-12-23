@@ -184,6 +184,14 @@ namespace
         return scheme;
     }
 
+    /// @return What a module of the program offers; null if there is none of that name.
+    [[nodiscard]] ModuleInterface const* interfaceNamed(AnalysedFile const& file, std::string_view name)
+    {
+        auto const found = std::ranges::find(
+            file.interfaces, name, [](auto const& module) -> std::string const& { return module->name; });
+        return found == file.interfaces.end() ? nullptr : found->get();
+    }
+
     /// Finds the types of symbols.
     class SymbolTypes
     {
@@ -226,7 +234,7 @@ namespace
 
         [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& /*symbol*/, ImportRef const& ref) const
         {
-            auto const* const module = interfaceNamed(ref.module);
+            auto const* const module = interfaceNamed(_file, ref.module);
             if (module == nullptr)
                 return std::nullopt;
             auto const value = module->values.find(ref.name);
@@ -270,15 +278,6 @@ namespace
             return found == fields->end() ? std::nullopt : found->type;
         }
 
-        [[nodiscard]] ModuleInterface const* interfaceNamed(std::string_view name) const
-        {
-            auto const found =
-                std::ranges::find(_file.interfaces, name, [](auto const& module) -> std::string const& {
-                    return module->name;
-                });
-            return found == _file.interfaces.end() ? nullptr : found->get();
-        }
-
         /// @return What a type is made of; null if it is not known, or built in.
         [[nodiscard]] TypeParts const* partsOf(TypeRef const& type) const
         {
@@ -287,7 +286,7 @@ namespace
                 auto const own = _file.typed.declared.find(type.name);
                 return own == _file.typed.declared.end() ? nullptr : &own->second;
             }
-            auto const* const module = interfaceNamed(type.module);
+            auto const* const module = interfaceNamed(_file, type.module);
             if (module == nullptr)
                 return nullptr;
             auto const found = module->types.find(type.name);
@@ -343,6 +342,11 @@ ImportGraph const& Analysis::modules() const noexcept
 ModuleExports const& Analysis::imported() const noexcept
 {
     return _data->file.imported;
+}
+
+ModuleInterface const* Analysis::moduleNamed(std::string_view name) const
+{
+    return interfaceNamed(_data->file, name);
 }
 
 std::vector<NodeRef> Analysis::nodesAt(SourcePosition position) const
