@@ -39,7 +39,7 @@ class Workspace
     explicit Workspace(std::vector<FileEntry> const& entries)
     {
         for (auto const& entry: entries)
-            write(entry.path, entry.content);
+            write(entry.path.generic_string(), entry.content);
     }
 
     void write(std::string const& path, std::string const& content)
