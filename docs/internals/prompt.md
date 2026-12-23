@@ -21,7 +21,7 @@ The headers are in `src/frontend/prompt`. They say what each function does and r
 | `Prompt.hpp` | `PromptFrontEnd`, which knows the names in scope, and `PromptInput`, one line or file that is being run |
 | `PromptTypes.hpp` | what they give out: `PromptPart`, `ReleasedDefinition`, `NeededFile`, `DefinedName` and others |
 | `PromptScope.hpp` | the names in scope |
-| `PromptView.hpp` | a line while it is typed: colors, mistakes, and what a completion has to know |
+| `PromptView.hpp` | a line while it is typed: colors and mistakes |
 
 The shell runs an input in a loop:
 
@@ -46,8 +46,8 @@ A line comes without its last line break; several lines have breaks only between
 The front end hands out one tree after the other, since a part can depend on what the part before it did.
 `finished()` tells it which definitions count, and it answers with those that nothing can reach any more.
 It has to be called after each part, before the next call that changes something. The const functions
-`sourceOf()`, `scope()` and `look()` can be called in between, so the shell can show where a part failed, also
-if that part defined nothing. An empty list of definitions says that the tree ran and nothing counts; its
+`sourceOf()`, `scope()`, `look()` and `examine()` can be called in between, so the shell can show where a part
+failed, also if that part defined nothing. An empty list of definitions says that the tree ran and nothing counts; its
 modules stay. No list says that the tree could not run at all; its modules are given out again.
 
 The loop needs this from the engine:

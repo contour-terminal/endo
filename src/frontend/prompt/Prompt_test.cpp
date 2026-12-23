@@ -61,12 +61,24 @@ TEST_CASE("Prompt: an input that cannot be read yet", "[frontend][prompt][interf
     CHECK(view.status() == InputStatus::Faulty);
     CHECK(view.diagnostics().size() == 1);
     CHECK(view.highlights().empty());
-    CHECK(view.completionAt(1, 2).place == CompletionPlace::None);
 
     auto const file = test.frontEnd.readFile("x", "/a.endo", SessionFile::Init, Layer::Prompt);
     CHECK(file.status() == InputStatus::Faulty);
     REQUIRE(file.diagnostics().size() == 1);
     CHECK(file.diagnostics().front().file == "/a.endo");
+}
+
+TEST_CASE("Prompt: the part around a place", "[frontend][prompt][interface]")
+{
+    auto const test = TestFrontEnd {};
+    for (auto const* const source: { "", "  ", "# a" })
+    {
+        CAPTURE(source);
+        CHECK_FALSE(test.frontEnd.examine(source, {}, "/").has_value());
+    }
+    // Not supported yet, so there is no part.
+    CHECK_FALSE(test.frontEnd.examine("x", { .line = 1, .column = 2 }, "/").has_value());
+    CHECK(test.frontEnd.scope().names().empty());
 }
 
 TEST_CASE("Prompt: a directory config that does not exist", "[frontend][prompt][interface]")

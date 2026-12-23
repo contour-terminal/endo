@@ -109,6 +109,13 @@ struct LeftOutStatement
     LeftOutReason reason {};
 };
 
+/// A place between two characters of an input, such as that of the cursor. Counted like a SourceRange.
+struct SourcePosition
+{
+    uint32_t line = 1;   ///< The line, from 1.
+    uint32_t column = 1; ///< The column of the character behind the place, from 1, in Unicode characters.
+};
+
 /// The text of an earlier input.
 struct PromptSource
 {

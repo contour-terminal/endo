@@ -271,7 +271,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 | `src/frontend/prompt/PromptCheck.{hpp,cpp}` | One part or session file through checker and lowering |
 | `src/frontend/prompt/PromptTypes.hpp`, `Prompt.{hpp,cpp}` | `PromptFrontEnd` and `PromptInput`, the interface to the shell |
 | `src/frontend/syntax/WordScope.hpp` | What the parser asks about a name |
-| `src/frontend/prompt/PromptView.{hpp,cpp}` | Highlighting, diagnostics and context for completion |
+| `src/frontend/prompt/PromptView.{hpp,cpp}` | Highlighting and diagnostics |
 | `src/frontend/prompt/SessionModules.{hpp,cpp}` | Modules for the life of the shell |
 | `src/frontend/check/LowererPrompt.cpp` | D8 and D4 in the tree |
 | `src/frontend/check/LowererProperty.cpp` | Shell properties in the tree |
@@ -320,6 +320,9 @@ struct PromptPart
     std::vector<typedtree::Tree> modules;
     std::vector<Diagnostic> notices;      ///< To show before it runs, such as where a module was found.
 };
+
+/// A place between two characters of an input, such as that of the cursor. Counted like a SourceRange.
+struct SourcePosition { uint32_t line = 1; uint32_t column = 1; };
 
 /// A definition that nothing can reach any more. The engine drops its value.
 struct ReleasedDefinition
@@ -441,8 +444,8 @@ class PromptFrontEnd
         std::filesystem::path const& path) const;
 
     /// Has to be called after each part that next() gave out, before the next call of a function that changes
-    /// something. The const functions sourceOf(), scope() and look() can be called in between; sourceOf() then
-    /// knows the tree that just ran, also if it defined nothing.
+    /// something. The const functions sourceOf(), scope(), look() and examine() can be called in between;
+    /// sourceOf() then knows the tree that just ran, also if it defined nothing.
     /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but nothing
     ///                counts, as with a config that failed half way; its modules stay and are not given out
     ///                again. Nothing: the tree could not be run at all; then its modules are given out again.
@@ -462,6 +465,18 @@ class PromptFrontEnd
     /// Looks at a line while it is typed. Changes nothing.
     [[nodiscard]] PromptView look(std::string_view source) const;
 
+    /// Reads and checks the part of a line around a place, for completion and hover. Changes nothing. The names of
+    /// earlier commands count as in readLine().
+    /// @param source The text of the line, as for readLine().
+    /// @param position The place, for example that of the cursor.
+    /// @param folder The working directory. Imports are looked for there.
+    /// @return The part with its types and the places of the whole line, also if it or a part in front of it has
+    ///         an error. Nothing if no part is there, as in an empty line or a comment. `modules` and
+    ///         `imported` hold only the sessions whose names the part uses and the modules that it imports.
+    [[nodiscard]] std::optional<ExaminedFile> examine(std::string source,
+                                                      SourcePosition position,
+                                                      std::filesystem::path const& folder) const;
+
     /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten, which
     ///         happens in finished() or later.
     [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const;
@@ -475,24 +490,12 @@ enum class HighlightKind : uint8_t { Keyword, Number, String, Operator, Variable
                                      Type, Case, Comment, Error };
 struct Highlight { SourceRange range; HighlightKind kind {}; };
 
-enum class CompletionPlace : uint8_t { Program, Argument, Path, Value, Member, Type, Module, Variable, None };
-struct CompletionSpot
-{
-    CompletionPlace place {};
-    SourceRange replaced;               ///< What the completion replaces.
-    std::string prefix;                 ///< The text in it, without quotes and backslashes.
-    std::string command;                ///< For Argument: the program.
-    std::vector<std::string> arguments; ///< For Argument: those in front, as far as they are plain text.
-    std::string base;                   ///< For Member: the text in front of the dot.
-};
-
 class PromptView
 {
   public:
     [[nodiscard]] InputStatus status() const noexcept;
     [[nodiscard]] std::span<Diagnostic const> diagnostics() const noexcept; ///< None if Incomplete.
     [[nodiscard]] std::span<Highlight const> highlights() const noexcept;   ///< In order, without overlaps.
-    [[nodiscard]] CompletionSpot completionAt(uint32_t line, uint32_t column) const;
 };
 ```
 
@@ -554,7 +557,7 @@ while (true)
 
 **Files:** Create `src/frontend/prompt/PromptTypes.hpp`, `src/frontend/prompt/{Prompt,PromptScope,PromptView}.{hpp,cpp}`, `src/frontend/prompt/PromptViewContents.hpp`, `src/frontend/syntax/WordScope.hpp` (its content stands in Task 2), `src/frontend/prompt/Prompt_test.cpp`, `docs/internals/prompt.md`. Modify `mkdocs.yml`, `src/frontend/CMakeLists.txt`.
 
-**Interfaces:** Produces the headers above, exactly as written there, with bodies that know nothing yet: `readLine("")` is `Empty`, any other input is `Faulty` with the diagnostic `not supported yet`.
+**Interfaces:** Produces the headers above, exactly as written there, with bodies that know nothing yet: `readLine("")` is `Empty`, any other input is `Faulty` with the diagnostic `not supported yet`, and `examine()` gives nothing.
 
 - [ ] **Step 1: Write the failing test** `[prompt][interface]`: `readLine("", "/")`, `"  "` and `"# a"` give `Empty`; `next(PartEnd::Succeeded, "/")` on them gives an empty optional; `neededFiles()` and `leftOut()` are empty; `configFiles` and `definedNames` of a file that does not exist give an error; `finished` and `closeLayer` release nothing; `openLayer()` twice gives two values, neither `Layer::Prompt`; `sourceOf("session:1")` is empty.
 - [ ] **Step 2: Run `[interface]`.** Expected: does not compile.
@@ -1181,21 +1184,23 @@ These are what `bind KEY ACTION`, `source-env SCRIPT ARGS` and `set-user-var NAM
 
 ### Task 16: Looking at a line while it is typed
 
-**Files:** Modify `PromptView.{hpp,cpp}`, `Prompt.{hpp,cpp}` (`look`, `sourceOf`). Create `PromptView_test.cpp`.
+**Files:** Modify `PromptView.{hpp,cpp}`, `Prompt.{hpp,cpp}` (`look`, `examine`, `sourceOf`). Create `PromptView_test.cpp`.
 
-**Interfaces:** Consumes `parseLine` and `checkPart`. Produces the header of Task 1, working. `analyze()` of the switch plan (Task B1) uses `PromptScope` from here.
+**Interfaces:** Consumes `parseLine` and `checkPart`. Produces the header of Task 1, working. `examine()` gives the same `ExaminedFile` as `Checker::examine()` does for a file; what a completion offers at the place is decided in `src/ide` (R122). `analyze()` of the switch plan (Task B1) uses `PromptScope` from here.
 
 - [ ] **Step 1: Write the failing tests** `[prompt][view]`:
   - `ls -la $HOME | (lines)`: the highlights are `Command`, `Option`, `Variable`, `Operator`, …, without gaps in words and without overlaps. After `let ls ...a = & exa ...a`, `ls` is a `Function`.
   - `let x: i64 = "a"` has one diagnostic; `let x =` has none and is `Incomplete`; `gti status` has none.
   - `look` twice gives the same, and afterwards `scope().names()` and the next session name are as before.
-  - `completionAt`: `gi|` is `Program` with the prefix `gi`; `git chec|` is `Argument` with the command `git`; `cat My\ Fi|` has the prefix `My Fi`; `echo $HO|` is `Variable`; `Prompt.la|` is `Member` with the base `Prompt`; `let y: |` is `Type`; `echo a && l|` is `Program`; `import T|` is `Module`; `open T|` is `Module`; in a comment it is `None`. `|` is the cursor.
+  - `examine`, with `|` for the place: `gi|`, `git chec|` and `Prompt.la|` give that part with its types; `echo a && l|` gives only the part `l`, with the places of the whole line; `let y: |` and `import T|` give the part although it has an error, and so does `let a = (1 + "a") ; x|` for `x`. In a comment and in an empty line there is nothing.
+  - `examine` with a name of letters put at the place, as completion does: `echo $HO|`, `cat My\ Fi|` and a word in quotes stay one word. The longer first word is another name, so by D2 `xs|` is a command, `count| <- 3` an assignment to an unknown name, `open T|` the program `open`, and `x > y|` the error that shows both readings.
+  - `examine` changes nothing: `scope().names()` and the next session name are as before. With `let f a = a` and `let g a = a` from earlier lines, `modules` and `imported` of `f 1|` hold only the session of `f`; with an import in the part, also that module.
   - `sourceOf` gives the line of a session that defined a function, and nothing for one that defined nothing.
   - A mistake in a line that has nothing to do with an earlier one never has a place in the earlier one.
 - [ ] **Step 2: Run `[view]`.** Expected: FAIL.
 - [ ] **Step 3: Implement.** The highlights come from the tokens and syntax nodes of the parsed parts, not from a second reading of the text. Behind an error the rest is highlighted by its tokens.
 - [ ] **Step 4: Run `[view]`, then the whole target.** Expected: PASS.
-- [ ] **Step 5: Commit** `feat(frontend): highlighting and completion context for the prompt`.
+- [ ] **Step 5: Commit** `feat(frontend): look at a line of the prompt while it is typed`.
 
 **Beside it:** Task 17b.
 
@@ -1203,7 +1208,7 @@ These are what `bind KEY ACTION`, `source-env SCRIPT ARGS` and `set-user-var NAM
 
 **Files:** Create `src/frontend/prompt/PromptSpeed_test.cpp`. Modify what the measurements ask for, first `NameTable.cpp` (`namesOf(Catalogue)` once instead of for each line). Create `docs/strict/prompt.md`. Modify `docs/internals/prompt.md`, `ROADMAP.md`.
 
-**Interfaces:** Limits in Release on a quiet machine: `readLine`, `next` and `finished` of `x + 1` with 1,000 definitions in scope take 3 ms together; `look` 5 ms; after 10,000 lines that define nothing, memory is less than 5 MB above the start. **(call: the engine's limit is 20 ms from Enter to the result)**
+**Interfaces:** Limits in Release on a quiet machine: `readLine`, `next` and `finished` of `x + 1` with 1,000 definitions in scope take 3 ms together; `look` and `examine` 5 ms each; after 10,000 lines that define nothing, memory is less than 5 MB above the start. **(call: the engine's limit is 20 ms from Enter to the result)**
 
 - [ ] **Step 1: Run the whole corpus** through `readLine`, `[prompt][corpus]`. Expected: PASS for every line. If D1 to D9 say otherwise than the corpus, report the line instead of changing the expectation silently.
 - [ ] **Step 2: Measure** the limits with a hidden test `[.prompt-speed]` in the preset `clang-release`, and record the numbers in `docs/internals/prompt.md`. `readLine` of a pasted line of 1 MB takes less than a second. Sources and interfaces of sessions that define nothing are dropped in `finished`; so are those of which everything is released and that define no type.
@@ -1246,7 +1251,7 @@ At the start, Tasks 1, 2 with 17a, and 15a run at the same time. Then 3a and 4; 
 ## Not in this plan
 
 - Effects and `uses` in session files: plan 1.2. Contracts: plan 1.3.
-- The names and descriptions that completion offers: B2 and B4 of the switch plan. This plan gives the context and the names in scope.
+- The names and descriptions that completion offers: B2 and B4 of the switch plan. This plan gives the part around the cursor with its types and the names in scope; `src/ide` decides what fits there.
 - Recognised output such as `docker ps |> …`: a plan of its own, if at all.
 - `<(…)`, aliases in pipelines, `umask` and `ulimit` for the shell itself.
 

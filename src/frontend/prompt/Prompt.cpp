@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 #include <frontend/catalogue/Catalogue.hpp>
@@ -179,6 +180,14 @@ PromptView PromptFrontEnd::look(std::string_view source) const
         contents->diagnostics.push_back(notSupportedYet({}));
     }
     return PromptView { std::move(contents) };
+}
+
+std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
+                                                    SourcePosition /*position*/,
+                                                    std::filesystem::path const& /*folder*/) const
+{
+    std::ignore = std::move(source); // The result will keep it.
+    return std::nullopt;
 }
 
 std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view /*session*/) const

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/check/Checker.hpp>
 #include <frontend/prompt/PromptScope.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <frontend/prompt/PromptView.hpp>
@@ -111,8 +112,8 @@ class PromptFrontEnd
         std::filesystem::path const& path) const;
 
     /// Has to be called after each part that next() gave out, before the next call of a function that changes
-    /// something. The const functions sourceOf(), scope() and look() can be called in between; sourceOf()
-    /// then knows the tree that just ran, also if it defined nothing.
+    /// something. The const functions sourceOf(), scope(), look() and examine() can be called in between;
+    /// sourceOf() then knows the tree that just ran, also if it defined nothing.
     /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but
     /// nothing
     ///                counts, as with a config that failed half way; its modules stay and are not given out
@@ -135,6 +136,19 @@ class PromptFrontEnd
 
     /// Looks at a line while it is typed. Changes nothing.
     [[nodiscard]] PromptView look(std::string_view source) const;
+
+    /// Reads and checks the part of a line around a place, for completion and hover. Changes nothing. The
+    /// names of earlier commands count as in readLine().
+    /// @param source The text of the line, as for readLine().
+    /// @param position The place, for example that of the cursor.
+    /// @param folder The working directory. Imports are looked for there.
+    /// @return The part with its types and the places of the whole line, also if it or a part in front of it
+    /// has
+    ///         an error. Nothing if no part is there, as in an empty line or a comment. `modules` and
+    ///         `imported` hold only the sessions whose names the part uses and the modules that it imports.
+    [[nodiscard]] std::optional<ExaminedFile> examine(std::string source,
+                                                      SourcePosition position,
+                                                      std::filesystem::path const& folder) const;
 
     /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten,
     /// which
