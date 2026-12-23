@@ -5,6 +5,7 @@
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/EngineCommand.hpp>
 #include <shell/engine/PromptLines.hpp>
+#include <shell/engine/SourceRequests.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <http/HttpClient.hpp>
@@ -389,18 +390,26 @@ namespace
         ProcessHost* _host;
     };
 
-    /// The commands of the prompt that need a shell: there is none.
+    /// The commands of the prompt that need a shell. There is none, so only `source` works.
     class NoShell final: public commands::PromptCommands
     {
       public:
+        /// @param requests Notes the files; must outlive this object.
+        explicit NoShell(SourceRequests& requests) noexcept: _requests { &requests } {}
+
         [[nodiscard]] std::expected<std::string, commands::CommandError> run(
-            commands::PromptRequest /*request*/, std::span<std::string const> /*arguments*/) override
+            commands::PromptRequest request, std::span<std::string const> arguments) override
         {
+            if (request == commands::PromptRequest::Source)
+                return _requests->add(arguments.front());
             return std::unexpected { commands::CommandError {
                 .code = EXIT_FAILURE, .message = "this command needs the interactive shell" } };
         }
 
         void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override {}
+
+      private:
+        SourceRequests* _requests;
     };
 } // namespace
 
@@ -416,7 +425,8 @@ int runLines()
     // Without a terminal of their own: `&` works, Ctrl-Z does not.
     auto jobs = commands::Jobs { services.processes, nullptr };
     services.jobs = &jobs;
-    auto shell = NoShell {};
+    auto requests = SourceRequests { services.files, services.workingDirectory };
+    auto shell = NoShell { requests };
     services.promptCommands = &shell;
     auto engine = Engine::create({ .host = host, .library = system.library(), .services = services });
     if (!engine)
@@ -427,7 +437,7 @@ int runLines()
     auto frontEnd = frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, {} };
     auto const trees = treesOf(frontEnd);
     auto messages = PlainMessages { host };
-    auto lines = PromptLines { *engine, *trees, services.workingDirectory, messages };
+    auto lines = PromptLines { *engine, *trees, services.workingDirectory, messages, requests };
 
     // Read without a buffer: what follows a line belongs to the commands in it.
     return lines.runInput(

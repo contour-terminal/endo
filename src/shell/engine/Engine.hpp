@@ -171,8 +171,9 @@ class Engine
         std::string_view name, std::chrono::milliseconds limit);
 
     /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
-    /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is, and so
-    /// do variables that a config has changed or removed.
+    /// has added, and puts back the functions of properties and those for completion that it has replaced.
+    /// `$?` stays as it is, and so do variables that a config has changed or removed, and properties that are
+    /// no functions.
     ///
     /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
     /// not closed any more.

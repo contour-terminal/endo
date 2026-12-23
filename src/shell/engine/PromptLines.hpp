@@ -2,6 +2,7 @@
 #pragma once
 
 #include <shell/engine/Engine.hpp>
+#include <shell/engine/SourceRequests.hpp>
 
 #include <core/platform/WorkingDirectory.hpp>
 
@@ -155,11 +156,17 @@ class PromptLines
     /// @param trees Makes them.
     /// @param directory The working directory, which commands change between the parts.
     /// @param messages Shows what went wrong.
+    /// @param requests What `source` asks for, which this object runs.
     PromptLines(Engine& engine,
                 PromptTrees& trees,
                 core::platform::WorkingDirectory const& directory,
-                PromptMessages& messages) noexcept:
-        _engine { &engine }, _trees { &trees }, _directory { &directory }, _messages { &messages }
+                PromptMessages& messages,
+                SourceRequests& requests) noexcept:
+        _engine { &engine },
+        _trees { &trees },
+        _directory { &directory },
+        _messages { &messages },
+        _requests { &requests }
     {
     }
 
@@ -202,7 +209,16 @@ class PromptLines
         IsMissing,
     };
 
+    /// How deep files can source each other. Each level needs a part of the stack.
+    static constexpr auto DeepestSource = 50;
+
     Result run(InputTrees& input, std::string_view source, Ending ending);
+
+    /// Runs the files that the last part has asked for, one after the other also after a failure, as if they
+    /// stood in its place.
+    /// @param result That of the part; gets that of the last file.
+    void runRequested(Result& result);
+
     void show(std::span<frontend::Diagnostic const> diagnostics, std::string_view source);
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
@@ -212,6 +228,8 @@ class PromptLines
     PromptTrees* _trees;                                ///< Never null.
     core::platform::WorkingDirectory const* _directory; ///< Never null.
     PromptMessages* _messages;                          ///< Never null.
+    SourceRequests* _requests;                          ///< Never null.
+    int _depth = 0; ///< How many files are running that `source` asked for.
 };
 
 } // namespace endo::engine

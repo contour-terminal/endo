@@ -2,6 +2,7 @@
 #include <shell/engine/PromptLines.hpp>
 
 #include <cstdlib>
+#include <format>
 #include <tuple>
 #include <utility>
 
@@ -143,7 +144,8 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
     }
 
     // One from before was not meant for this line. One between two parts is meant for the second.
-    _engine->forgetInterrupt();
+    if (_depth == 0)
+        _engine->forgetInterrupt();
     auto result = Result { .status = status };
     while (true)
     {
@@ -169,6 +171,34 @@ PromptLines::Result PromptLines::run(InputTrees& input, std::string_view source,
         if (outcome.kind == Outcome::Kind::Exited)
             result.shellExit = outcome.exitCode;
         _engine->release(_trees->finished(session, outcome.counted, result.end));
+        runRequested(result);
+    }
+}
+
+void PromptLines::runRequested(Result& result)
+{
+    // Taken before any runs, as they can ask for more.
+    auto const files = _requests->take();
+    if (result.end != PartEnd::Succeeded)
+        return;
+    for (auto const& [path, text]: files)
+    {
+        if (_depth == DeepestSource)
+        {
+            _messages->show(std::format("source: more than {} files run each other", DeepestSource));
+            _engine->setLastExitCode(EXIT_FAILURE);
+            result.exitCode = EXIT_FAILURE;
+            result.end = PartEnd::Failed;
+            return;
+        }
+        ++_depth;
+        auto const ended = runFile(text, path, frontend::SessionFile::Sourced, frontend::Layer::Prompt);
+        --_depth;
+        result.exitCode = ended.exitCode;
+        result.end = ended.end;
+        result.shellExit = ended.shellExit;
+        if (result.end == PartEnd::Stopped)
+            return;
     }
 }
 

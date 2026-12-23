@@ -253,6 +253,27 @@ TEST_CASE("Engine.complete")
     auto const slow = complete("slow", std::chrono::milliseconds { 50 });
     REQUIRE_FALSE(slow.has_value());
     CHECK(slow.error().kind == Kind::Abandoned);
+
+    // Those of a config are gone once it is left, and the one that it has replaced is back.
+    auto const registerIn = [&](std::string const& name, std::string statements) {
+        return prompt.run(
+            sessionTree(
+                { .name = name,
+                  .records =
+                      R"((record "builtin" "Completion" 0 (field "text" 2) (field "description" 2) (field "detail" 2)))",
+                  .uses = R"((builtin "Completion.entry" (type 17) (arity 1) (generics))
+                  (builtin "Completion.register" (type 16) (arity 2) (generics)))",
+                  .statements = std::move(statements) }),
+            {},
+            Config);
+    };
+    CHECK(registerIn("config", registering("tool", EndlessLoop, 0) + registering("other", "", 2))
+          == "completed 0 ");
+    CHECK(complete("other", Long)->size() == 1);
+    CHECK_FALSE(complete("tool", std::chrono::milliseconds { 50 }).has_value());
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(complete("other", Long)->empty());
+    CHECK(complete("tool", Long)->size() == 1);
 }
 
 TEST_CASE("Engine.functions_of_properties")
@@ -314,15 +335,7 @@ TEST_CASE("Engine.jobs")
     auto prompt = Prompt {};
     auto lines = 0;
     auto const command = [&](std::string_view name) {
-        auto const ending = prompt.run(sessionTree(
-            { .name = std::format("command-{}", ++lines),
-              .commands = std::format(R"((command "{}"))", name),
-              .statements =
-                  std::format(R"((match 0 @1:1-1:9 (command print 7 @1:1-1:9 (builtinCommand "{}" @1:1-1:9))
-        (arm (case "Ok" 7 @1:1-1:9 (bind 0 "" 0 @1:1-1:9)) (local 0 0 @1:1-1:9))
-        (arm (case "Error" 7 @1:1-1:9 (bind 1 "" 6 @1:1-1:9))
-          (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9 (local 1 6 @1:1-1:9))))))",
-                              name) }));
+        auto const ending = prompt.run(runningBuiltin(std::format("command-{}", ++lines), name));
         return ending + prompt.around.output.take();
     };
     // Long enough to be seen running; the test waits for its end.

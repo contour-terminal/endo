@@ -2,6 +2,7 @@
 #pragma once
 
 #include <shell/engine/Engine.hpp>
+#include <shell/engine/SourceRequests.hpp>
 
 #include <core/platform/Clock.hpp>
 #include <core/platform/NativeFileSystem.hpp>
@@ -22,7 +23,9 @@
 #include <string_view>
 #include <utility>
 
+#include <commands/CommandError.hpp>
 #include <commands/Jobs.hpp>
+#include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
 #include <commands/TestServices.hpp>
 #include <platform/PosixCompat.hpp>
@@ -97,6 +100,26 @@ class TestHost final: public runtime::Host
     WrittenFile* _errors;
 };
 
+/// The part of a shell that commands of the prompt need: only `source` works.
+class TestShell final: public commands::PromptCommands
+{
+  public:
+    explicit TestShell(SourceRequests& requests) noexcept: _requests { &requests } {}
+
+    [[nodiscard]] std::expected<std::string, commands::CommandError> run(
+        commands::PromptRequest request, std::span<std::string const> arguments) override
+    {
+        if (request == commands::PromptRequest::Source)
+            return _requests->add(arguments.front());
+        return std::unexpected { commands::CommandError { .code = 1, .message = "no shell" } };
+    }
+
+    void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override {}
+
+  private:
+    SourceRequests* _requests;
+};
+
 /// The system of a test: variables of its own, real files and real programs, of which it finds only
 /// `endo-test-program`.
 struct TestSurroundings
@@ -113,7 +136,7 @@ struct TestSurroundings
         return { .host = host,
                  .library = system.library,
                  .services = {
-                     .files = _files,
+                     .files = files,
                      .workingDirectory = system.directory,
                      .environment = system.variables,
                      .processes = commands::testing::nativeProcesses(),
@@ -135,6 +158,7 @@ struct TestSurroundings
                                    .errors = errors.handle() },
                      .takeInterrupt = {},
                      .jobs = &jobs,
+                     .promptCommands = &shell,
                  } };
     }
 
@@ -143,11 +167,13 @@ struct TestSurroundings
     WrittenFile output { directory / "output" };
     WrittenFile errors { directory / "errors" };
     TestHost host { output, errors };
+    core::platform::NativeFileSystem files;
+    SourceRequests requests { files, system.directory };
+    TestShell shell { requests };
     commands::Jobs jobs { commands::testing::nativeProcesses(), nullptr };
 
   private:
     WrittenFile _input { directory / "input" };
-    core::platform::NativeFileSystem _files;
     platform::testing::MockProcessProvider _processList;
     commands::testing::FixedSystem _names;
     core::tui::SyntaxHighlighterRegistry _highlighters;
@@ -263,25 +289,55 @@ inline typedtree::Tree printingLastExitCode(std::string const& name)
                              (builtin "Prompt.lastExitCode" 1 @1:1-1:9 (typeArgs))))" });
 }
 
-/// A statement that runs `endo-test-program` and leaves with its `Error`, as a command line does.
-/// @param arguments Its arguments, divided by blanks.
+/// A statement that runs one command and leaves with its `Error`, as a command line does.
+/// @param stage The stage of the command.
 /// @param local The first of two free numbers of locals.
 /// @param placement `background`, or empty.
-inline std::string runProgram(std::string_view arguments, int local = 0, std::string_view placement = "")
+inline std::string runStage(std::string_view stage, int local = 0, std::string_view placement = "")
 {
-    auto texts = std::string { R"((string "endo-test-program" 2 @1:1-1:9))" };
-    for (auto const word: arguments | std::views::split(' '))
-        texts += std::format(R"((string "{}" 2 @1:1-1:9))", std::string_view { word });
-    return std::format(R"((match 0 @1:1-1:9 (command print {} 7 @1:1-1:9 (program @1:1-1:9 {}))
+    return std::format(R"((match 0 @1:1-1:9 (command print {} 7 @1:1-1:9 {})
         (arm (case "Ok" 7 @1:1-1:9 (bind {} "" 0 @1:1-1:9)) (local {} 0 @1:1-1:9))
         (arm (case "Error" 7 @1:1-1:9 (bind {} "" 6 @1:1-1:9))
           (exitWith function 0 @1:1-1:9 (case "Error" 7 @1:1-1:9 (local {} 6 @1:1-1:9))))))",
                        placement,
-                       texts,
+                       stage,
                        local,
                        local,
                        local + 1,
                        local + 1);
+}
+
+/// The arguments of a stage.
+/// @param words Them, divided by blanks.
+inline std::string argumentsOf(std::string_view words)
+{
+    auto texts = std::string {};
+    if (!words.empty())
+        for (auto const word: words | std::views::split(' '))
+            texts += std::format(R"((string "{}" 2 @1:1-1:9))", std::string_view { word });
+    return texts;
+}
+
+/// A statement that runs `endo-test-program`; see runStage().
+/// @param arguments Its arguments, divided by blanks.
+inline std::string runProgram(std::string_view arguments, int local = 0, std::string_view placement = "")
+{
+    return runStage(std::format(R"((program @1:1-1:9 (string "endo-test-program" 2 @1:1-1:9) {}))",
+                                argumentsOf(arguments)),
+                    local,
+                    placement);
+}
+
+/// A tree that runs a built-in command.
+/// @param arguments Its arguments, divided by blanks.
+inline typedtree::Tree runningBuiltin(std::string const& name,
+                                      std::string_view command,
+                                      std::string_view arguments = {})
+{
+    return sessionTree({ .name = name,
+                         .commands = std::format(R"((command "{}"))", command),
+                         .statements = runStage(std::format(
+                             R"((builtinCommand "{}" @1:1-1:9 {}))", command, argumentsOf(arguments))) });
 }
 
 /// A statement that never ends.

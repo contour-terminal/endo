@@ -130,7 +130,7 @@ namespace
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
         RuntimeCalls calls;            ///< See HostServices.
-        KeptFunctions completers;      ///< See HostServices.
+        ShellFunctions completers;     ///< See HostServices.
         ShellFunctions shellFunctions; ///< See HostServices.
         std::vector<uint32_t> defined; ///< See HostServices.
         int lastExitCode = 0;          ///< See HostServices.
@@ -1019,11 +1019,21 @@ void Session::setShellFunctions(ShellFunctions functions) noexcept
     _state->hostSide->shellFunctions = std::move(functions);
 }
 
+ShellFunctions const& Session::completers() const noexcept
+{
+    return _state->hostSide->completers;
+}
+
+void Session::setCompleters(ShellFunctions functions) noexcept
+{
+    _state->hostSide->completers = std::move(functions);
+}
+
 api::OwnedRoot const* Session::completer(std::string_view command) const
 {
     auto const& completers = _state->hostSide->completers;
     auto const found = completers.find(command);
-    return found != completers.end() ? &found->second : nullptr;
+    return found != completers.end() ? found->second.get() : nullptr;
 }
 
 std::expected<Session::KeptEnding, std::string> Session::callKept(

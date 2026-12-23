@@ -5,6 +5,8 @@ add_library(endo-engine STATIC
     Engine.hpp
     PromptLines.cpp
     PromptLines.hpp
+    SourceRequests.cpp
+    SourceRequests.hpp
 )
 target_include_directories(endo-engine PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-engine

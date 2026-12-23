@@ -103,24 +103,75 @@ namespace
             outcome.message = std::move(called->errors);
         return std::unexpected { std::move(outcome) };
     }
+
+    /// The functions of properties or commands that a directory config has set.
+    class FunctionChanges
+    {
+      public:
+        /// Notes what differs. If the layer had set a function already, the one from before that counts.
+        void note(runtime::ShellFunctions const& before, runtime::ShellFunctions const& after)
+        {
+            for (auto const& [name, function]: after)
+            {
+                auto const found = before.find(name);
+                auto const previous = found != before.end() ? found->second : nullptr;
+                if (function == previous)
+                    continue;
+                auto const [change, isNew] =
+                    _changes.try_emplace(name, Change { .own = function, .previous = previous });
+                if (!isNew)
+                    change->second.own = function;
+            }
+        }
+
+        /// @param functions Those of now.
+        /// @return Them without those of the layer, and with those that it had replaced. One that was set
+        /// since
+        ///         then stays.
+        [[nodiscard]] runtime::ShellFunctions undoneIn(runtime::ShellFunctions functions) const
+        {
+            for (auto const& [name, change]: _changes)
+            {
+                auto const current = functions.find(name);
+                if (current == functions.end() || current->second != change.own)
+                    continue;
+                if (change.previous)
+                    current->second = change.previous;
+                else
+                    functions.erase(current);
+            }
+            return functions;
+        }
+
+      private:
+        struct Change
+        {
+            runtime::ShellFunctions::mapped_type own;      ///< The one that the layer has set last.
+            runtime::ShellFunctions::mapped_type previous; ///< The one from before; null if there was none.
+        };
+
+        std::map<std::string, Change, std::less<>> _changes; ///< By the name of the property or command.
+    };
+
+    /// What a directory config can change, as it was before.
+    struct Before
+    {
+        std::set<std::string> variables; ///< The names of the variables.
+        runtime::ShellFunctions functions;
+        runtime::ShellFunctions completers;
+    };
 } // namespace
 
 struct Engine::State
 {
-    /// A function that a directory config has set as a property of the shell.
-    struct SetFunction
-    {
-        std::shared_ptr<isoline::api::OwnedRoot const> own;      ///< The one that the layer has set last.
-        std::shared_ptr<isoline::api::OwnedRoot const> previous; ///< The one from before; null if none.
-    };
-
     /// All that a layer has left behind.
     struct LayerContents
     {
         /// The names of those that can have left something open, in the order they ran.
         std::vector<std::string> sessions;
         std::vector<std::string> variables; ///< Those that they have added to the environment.
-        std::map<std::string, SetFunction, std::less<>> functions; ///< By the name of the property.
+        FunctionChanges functions;          ///< Those of properties.
+        FunctionChanges completers;         ///< Those that complete the arguments of commands.
     };
 
     /// A module that ran to its end. It does not run again, although leaving a directory config undoes what
@@ -160,11 +211,10 @@ struct Engine::State
     void restoreVariables(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
 
     /// Notes what a directory config has changed.
-    /// @param variablesBefore The names of the variables before it ran.
-    /// @param functionsBefore The functions of properties before it ran.
-    void noteChanges(LayerContents& contents,
-                     std::set<std::string> const& variablesBefore,
-                     runtime::ShellFunctions const& functionsBefore) const;
+    void noteChanges(LayerContents& contents, Before const& before) const;
+
+    /// @return What there is now.
+    [[nodiscard]] Before current() const;
 
     /// See Engine::leave().
     /// @param presses Whether an earlier Ctrl-C counts. Afterwards it does.
@@ -271,25 +321,20 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
     return withDroppedMessage(std::move(outcome));
 }
 
-void Engine::State::noteChanges(LayerContents& contents,
-                                std::set<std::string> const& variablesBefore,
-                                runtime::ShellFunctions const& functionsBefore) const
+Before Engine::State::current() const
+{
+    return { .variables = environment->keys() | std::ranges::to<std::set>(),
+             .functions = session.shellFunctions(),
+             .completers = session.completers() };
+}
+
+void Engine::State::noteChanges(LayerContents& contents, Before const& before) const
 {
     std::ranges::copy_if(environment->keys(),
                          std::back_inserter(contents.variables),
-                         [&](std::string const& name) { return !variablesBefore.contains(name); });
-    for (auto const& [name, function]: session.shellFunctions())
-    {
-        auto const before = functionsBefore.find(name);
-        auto const previous = before != functionsBefore.end() ? before->second : nullptr;
-        if (function == previous)
-            continue;
-        // If the layer had set it already, what was there before that counts.
-        auto const [entry, isNew] =
-            contents.functions.try_emplace(name, SetFunction { .own = function, .previous = previous });
-        if (!isNew)
-            entry->second.own = function;
-    }
+                         [&](std::string const& name) { return !before.variables.contains(name); });
+    contents.functions.note(before.functions, session.shellFunctions());
+    contents.completers.note(before.completers, session.completers());
 }
 
 std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses& presses)
@@ -312,19 +357,8 @@ std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses&
     for (auto const& name: contents.variables)
         std::ignore = environment->unset(name);
 
-    auto functions = session.shellFunctions();
-    for (auto const& [name, change]: contents.functions)
-    {
-        auto const current = functions.find(name);
-        // One that was set since then stays.
-        if (current == functions.end() || current->second != change.own)
-            continue;
-        if (change.previous)
-            current->second = change.previous;
-        else
-            functions.erase(current);
-    }
-    session.setShellFunctions(std::move(functions));
+    session.setShellFunctions(contents.functions.undoneIn(session.shellFunctions()));
+    session.setCompleters(contents.completers.undoneIn(session.completers()));
     return failures;
 }
 
@@ -358,12 +392,10 @@ Outcome Engine::run(typedtree::Tree const& tree,
                     frontend::Layer layer)
 {
     auto const isConfig = layer != frontend::Layer::Prompt;
-    auto const before =
-        isConfig ? _state->environment->keys() | std::ranges::to<std::set>() : std::set<std::string> {};
-    auto const functionsBefore = isConfig ? _state->session.shellFunctions() : runtime::ShellFunctions {};
+    auto const before = isConfig ? _state->current() : Before {};
     auto outcome = _state->run(tree, modules, layer);
     if (isConfig)
-        _state->noteChanges(_state->layers[layer], before, functionsBefore);
+        _state->noteChanges(_state->layers[layer], before);
     if (isConfig && outcome.kind != Kind::Completed)
     {
         outcome.closing = _state->leave(layer);

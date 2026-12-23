@@ -269,6 +269,14 @@ class Session
     /// @param functions Some that shellFunctions() of this session returned.
     void setShellFunctions(ShellFunctions functions) noexcept;
 
+    /// @return The functions that programs have set to complete the arguments of commands, by command. As
+    ///         shellFunctions().
+    [[nodiscard]] ShellFunctions const& completers() const noexcept;
+
+    /// Replaces all of them. As setShellFunctions().
+    /// @param functions Some that completers() of this session returned.
+    void setCompleters(ShellFunctions functions) noexcept;
+
     /// Finds the function that a program has set to complete the arguments of a command.
     /// @param command The command.
     /// @return The function, for call(); null if there is none. Valid until the next program or call.
