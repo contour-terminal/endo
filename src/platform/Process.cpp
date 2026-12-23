@@ -95,6 +95,23 @@ namespace
         }
     }
 
+    /// Makes @p source the descriptor @p target of this process, if it is one.
+    void redirect(core::platform::NativeHandle source, core::platform::NativeHandle target)
+    {
+        if (source != core::platform::InvalidHandle && source != target)
+            dup2(source, target);
+    }
+
+    /// Moves @p source away if it is a standard descriptor other than @p target, since that may be replaced
+    /// before it is used, as in `2>&1 > file`.
+    core::platform::NativeHandle outOfTheWay(core::platform::NativeHandle source,
+                                             core::platform::NativeHandle target)
+    {
+        if (source == core::platform::InvalidHandle || source == target || source > STDERR_FILENO)
+            return source;
+        return fcntl(source, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    }
+
     /// What it means that the system refused a program. The interpreter of a script can be missing as well,
     /// with the same reason as if the script was.
     PlatformError startErrorOf(int reason, std::filesystem::path const& program)
@@ -193,12 +210,12 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         if (config.processGroup.has_value())
             setpgid(0, config.processGroup.value());
 
-        if (config.stdinFd != core::platform::InvalidHandle && config.stdinFd != STDIN_FILENO)
-            dup2(config.stdinFd, STDIN_FILENO);
-        if (config.stdoutFd != core::platform::InvalidHandle && config.stdoutFd != STDOUT_FILENO)
-            dup2(config.stdoutFd, STDOUT_FILENO);
-        if (config.stderrFd != core::platform::InvalidHandle && config.stderrFd != STDERR_FILENO)
-            dup2(config.stderrFd, STDERR_FILENO);
+        auto const input = outOfTheWay(config.stdinFd, STDIN_FILENO);
+        auto const output = outOfTheWay(config.stdoutFd, STDOUT_FILENO);
+        auto const errors = outOfTheWay(config.stderrFd, STDERR_FILENO);
+        redirect(input, STDIN_FILENO);
+        redirect(output, STDOUT_FILENO);
+        redirect(errors, STDERR_FILENO);
 
         if (config.closeExtraFds)
         {

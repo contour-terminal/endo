@@ -152,6 +152,31 @@ TEST_CASE("PosixProcessManager.spawn_restores_SIGPIPE", "[platform]")
     CHECK(result.signal == SIGPIPE);
 }
 
+TEST_CASE("PosixProcessManager.spawn_redirects_errors_to_the_old_output", "[platform]")
+{
+    auto const directory = core::testing::ScopedTempDir { "endo_redirect" };
+    auto& manager = PosixProcessManager::instance();
+    auto const oldOutput = manager.openFile(directory / "old", O_WRONLY | O_CREAT);
+    auto const newOutput = manager.openFile(directory / "new", O_WRONLY | O_CREAT);
+    REQUIRE(oldOutput.has_value());
+    REQUIRE(newOutput.has_value());
+
+    // As the shell does for `2>&1 > new`, while its own output goes to `old`.
+    auto const saved = dup(STDOUT_FILENO);
+    dup2(*oldOutput, STDOUT_FILENO);
+    auto config = SpawnConfig {};
+    config.stdoutFd = *newOutput;
+    config.stderrFd = STDOUT_FILENO;
+    auto const result = runShell("echo output; echo errors >&2", config);
+    dup2(saved, STDOUT_FILENO);
+    for (auto const fd: { saved, *oldOutput, *newOutput })
+        manager.closeHandle(fd);
+
+    CHECK(result.exitCode == 0);
+    CHECK(contentOf(directory / "new") == "output\n");
+    CHECK(contentOf(directory / "old") == "errors\n");
+}
+
 #else
 
 namespace
