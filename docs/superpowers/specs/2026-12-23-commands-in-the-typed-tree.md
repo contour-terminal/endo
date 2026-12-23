@@ -208,6 +208,8 @@ of memory", as with `concat`.
   to where the output went before.
 - They are listed after all arguments, also if the source has them in between. **(call)**
 - A redirect wins over the pipe. After `a > f | b`, `b` reads empty input.
+- Opening a named pipe waits for its other side, which cannot be a stage of the same `command`, since all files are opened
+  before anything starts. Ctrl-C ends the waiting.
 - The target is one `str`. A target with patterns or braces is an error of the checker. **(call)**
 
 ### Example 2: variables, redirects and a built-in command
