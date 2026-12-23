@@ -715,7 +715,11 @@ namespace
                                 text.empty() ? "" : ", ",
                                 kind,
                                 count == 1 ? "" : std::format(" ({} files)", count));
-        return { .all = text, .atLeast = text.empty() ? "unknown" : text };
+        if (text.empty())
+            return { .all = {}, .atLeast = "unknown" };
+        // The checker does not look inside of what is not supported.
+        text += "; there may be more inside them";
+        return { .all = text, .atLeast = text };
     }
 
     /// @return Whether everything that needs the types is known, or missing for another reason than an error.

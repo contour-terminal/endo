@@ -191,7 +191,7 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     CHECK(outcome.out
           == "ok: 1 file, no errors\n"
              "not verified: number unknown, 1 file has no tree yet\n"
-             "not supported yet: commands\n"
+             "not supported yet: commands; there may be more inside them\n"
              "not checked yet: 1 clause\n");
     CHECK(outcome.status == 0);
 
@@ -200,7 +200,7 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     CHECK(run(files, { "/p" }).out
           == "ok: 2 files, no errors\n"
              "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
-             "not supported yet: commands\n"
+             "not supported yet: commands; there may be more inside them\n"
              "not checked yet: 2 clauses\n"
              "manual resources: 1\n");
 }
@@ -209,12 +209,16 @@ TEST_CASE("CheckCommand: what is not supported yet is named, not counted")
 {
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo", "& git status\n& git log\nlet xs = lazy 1\n");
-    CHECK(run(files, { "/p" }).out.contains("\nnot supported yet: 'lazy', commands\n"));
+    CHECK(run(files, { "/p" })
+              .out.contains("\nnot supported yet: 'lazy', commands; there may be more inside them\n"));
     files.addFile("/p/b.endo", "& git status\n");
-    CHECK(run(files, { "/p" }).out.contains("\nnot supported yet: 'lazy', commands (2 files)\n"));
+    CHECK(run(files, { "/p" })
+              .out.contains(
+                  "\nnot supported yet: 'lazy', commands (2 files); there may be more inside them\n"));
     files.addFile("/p/c.endo", WithTypeError);
     CHECK(run(files, { "/p" })
-              .out.contains("\nnot supported yet: 'lazy', commands (2 files), errors in 1 file\n"));
+              .out.contains("\nnot supported yet: 'lazy', commands (2 files); there may be more inside them, "
+                            "errors in 1 file\n"));
 }
 
 TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
@@ -250,7 +254,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
     CHECK(run(files, { "/p" }).out
           == "failed: 2 files, 1 error\n"
              "not verified: number unknown, errors in 1 file, 1 file has no tree yet\n"
-             "not supported yet: commands, errors in 1 file\n"
+             "not supported yet: commands; there may be more inside them, errors in 1 file\n"
              "not checked yet: at least 1 clause, errors in 1 file\n"
              "manual resources: number unknown, errors in 1 file\n");
 }
@@ -583,8 +587,8 @@ TEST_CASE("CheckCommand: the tree")
     // Who asked for a tree and gets none is told so by the status too.
     files.addFile("/p/c.endo", "& git status\n");
     auto const command = run(files, { "/p/c.endo", "--tree" });
-    CHECK(
-        command.err.starts_with("error: there is no tree, not supported yet: commands\n  --> /p/c.endo:1:"));
+    CHECK(command.err.starts_with("error: there is no tree, not supported yet: commands; there may be more "
+                                  "inside them\n  --> /p/c.endo:1:"));
     CHECK(command.out.empty());
     CHECK(command.status == 1);
 }
