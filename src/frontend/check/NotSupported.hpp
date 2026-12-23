@@ -21,13 +21,9 @@ struct NotSupportedNode
 /// Every kind of node that is not handled yet. To support one, remove it here and write its `visit`.
 inline constexpr auto NotSupportedNodes = std::tuple {
     // Expressions
-    NotSupportedNode<syntax::Comprehension> { "comprehensions" },
-    NotSupportedNode<syntax::Lazy> { "'lazy'" },
-    NotSupportedNode<syntax::Seq> { "'seq'" },
     NotSupportedNode<syntax::CommandExpr> { "commands" },
     // Statements
     NotSupportedNode<syntax::PropertyDecl> { "properties" },
-    NotSupportedNode<syntax::Yield> { "'yield'" },
 };
 
 /// What else is not handled yet: one use of something that is handled otherwise.

@@ -51,7 +51,8 @@ struct InferredTypes
 /// definitions and types as written, InferrerPattern.cpp patterns, InferrerStatement.cpp statements,
 /// InferrerExpr.cpp expressions, InferrerBranch.cpp what has several branches, InferrerOperator.cpp
 /// operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp records and fields,
-/// InferrerUnion.cpp unions and types with a condition, and InferrerExit.cpp what can fail.
+/// InferrerUnion.cpp unions and types with a condition, InferrerExit.cpp what can fail, and
+/// InferrerSequence.cpp what runs later or gives several values.
 class Inferrer
 {
   public:
@@ -327,6 +328,7 @@ class Inferrer
     void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void visit(syntax::Stmt const& statement, syntax::While const& loop);
     void visit(syntax::Stmt const& statement, syntax::For const& loop);
+    void visit(syntax::Stmt const& statement, syntax::Yield const& node);
     void visit(syntax::Stmt const& statement, syntax::Assert const& node);
     void visit(syntax::Stmt const& statement, syntax::Assume const& node);
 
@@ -369,6 +371,7 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::Tuple const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::List const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Range const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Comprehension const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Record const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Update const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Interpolation const& node, TermId expected);
@@ -382,6 +385,8 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::Match const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::TryWith const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::TryFinally const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Lazy const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::Seq const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::LetIn const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Block const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Unreachable const& node, TermId expected);
@@ -408,9 +413,12 @@ class Inferrer
     /// Visits one more expression that has the same type as others before it.
     /// @param type The type of those before it; a variable if it is the first one.
     [[nodiscard]] Joined inferNext(syntax::Expr const& expr, TermId type);
-    /// @return The type of the elements of a list, if that is known from what is expected; else a new
-    /// variable.
-    [[nodiscard]] TermId elementOf(TermId expected);
+    /// @param kind A type with one part, such as a list.
+    /// @return The type of its part, if that is known from what is expected; else a new variable.
+    [[nodiscard]] TermId elementOf(TermId expected, TermKind kind);
+    /// Visits the list or sequence that a loop or comprehension goes over.
+    /// @return The type of its elements.
+    [[nodiscard]] TermId checkSource(syntax::Expr const& source);
 
     /// The type that several branches have in common.
     struct Branches
@@ -545,7 +553,10 @@ class Inferrer
 
     /// Those of the definitions around the current place, the innermost last.
     std::vector<TickNames> _tickNames { 1 };
-    std::vector<Exit> _exits; ///< Where a `?` leads to, the innermost place last.
+    std::vector<Exit> _exits;         ///< Where a `?` leads to, the innermost place last.
+    std::vector<Branches> _sequences; ///< The type of the elements of each `seq`, as they were found.
+    /// The `yield`s that stand where they can, with the index of their `seq`.
+    std::unordered_map<syntax::Yield const*, std::size_t> _yields;
     uint32_t _conditions = 0; ///< How many conditions of types and clauses are around the current place.
     std::vector<std::pair<std::string, TermId>> _conditionNames; ///< What ConditionRef refers to.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.

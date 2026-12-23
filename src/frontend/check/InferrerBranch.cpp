@@ -27,10 +27,10 @@ Inferrer::Joined Inferrer::inferNext(syntax::Expr const& expr, TermId type)
     return { .type = _aliases.join(type, actual), .actual = actual };
 }
 
-TermId Inferrer::elementOf(TermId expected)
+TermId Inferrer::elementOf(TermId expected, TermKind kind)
 {
     auto const type = _aliases.plain(expected);
-    if (_unifier.kind(type) == TermKind::List && _unifier.kind(_unifier.part(type, 0)) != TermKind::Variable)
+    if (_unifier.kind(type) == kind && _unifier.kind(_unifier.part(type, 0)) != TermKind::Variable)
         return _unifier.part(type, 0);
     return fresh();
 }

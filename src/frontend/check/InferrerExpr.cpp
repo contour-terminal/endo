@@ -346,7 +346,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::List const& node, TermId 
         check(*node.elements.front(), expected);
         return;
     }
-    auto type = elementOf(expected);
+    auto type = elementOf(expected, TermKind::List);
     for (auto const& each: node.elements)
     {
         auto const [both, actual] = inferNext(*each, type);

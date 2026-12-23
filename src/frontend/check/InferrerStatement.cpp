@@ -117,12 +117,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::While const& loo
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::For const& loop)
 {
     deeper([&] {
-        auto const source = inferPlain(*loop.source);
-        auto const element = fresh();
-        auto const isSequence = _unifier.kind(source) == TermKind::Seq;
-        auto const expected = _unifier.make(isSequence ? TermKind::Seq : TermKind::List, { element });
-        give(*loop.source, expected, source);
-        bind(*loop.pattern, element);
+        bind(*loop.pattern, checkSource(*loop.source));
         checkLoopBody(loop.clauses, *loop.body);
     });
 }

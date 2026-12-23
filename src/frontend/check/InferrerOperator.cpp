@@ -268,7 +268,7 @@ void Inferrer::compose(syntax::Expr const& expr, syntax::Binary const& node, Ter
 
 void Inferrer::cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const element = elementOf(expected);
+    auto const element = elementOf(expected, TermKind::List);
     check(*node.left, element);
     checkRest(expr, node, _unifier.make(TermKind::List, { element }), expected);
 }
@@ -283,7 +283,7 @@ void Inferrer::checkRest(syntax::Expr const& expr, syntax::Binary const& node, T
 
 void Inferrer::append(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const type = _unifier.make(TermKind::List, { elementOf(expected) });
+    auto const type = _unifier.make(TermKind::List, { elementOf(expected, TermKind::List) });
     check(*node.left, type);
     checkRest(expr, node, type, expected);
 }
