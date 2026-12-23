@@ -82,6 +82,9 @@ class TypeErrors
 /// @return The expression that gives the value: what is in the parentheses, or the last line of a block.
 [[nodiscard]] syntax::Expr const& valueOf(syntax::Expr const& expr);
 
+/// @return How an expression is written if it is a name, a number without a sign or `()`; `…` for all others.
+[[nodiscard]] std::string shortCode(syntax::Expr const& expr);
+
 /// @return How a whole number is written as one with a fraction, such as `1.0`; empty if the expression is
 /// none.
 [[nodiscard]] std::string asFraction(syntax::Expr const& expr);

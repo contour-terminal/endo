@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Unused let-in binding inside function produces an error
-# expect-error: is defined but never used
-# skip: the checker does not report a binding that is never used
+# description: A name in a function that nothing uses is a warning
+# expect: 1
+# expect-warning: 'y' is never used
 # mode: check
 
 uses console

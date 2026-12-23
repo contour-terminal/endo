@@ -134,7 +134,7 @@ TEST_CASE("Engine.outcomes")
 
     // What was defined before the failure stays.
     CHECK(prompt.run(treeFile("prompt-commands-that-fail/check"))
-          == "check failed 1 check failed: divisionByZero");
+          == "check failed 1 check failed: division by zero");
     CHECK(prompt.counted() == "0 1 ");
     REQUIRE(prompt.last.place.has_value());
     CHECK(prompt.last.place->session == "session:check");
@@ -243,7 +243,7 @@ TEST_CASE("Engine.failures_while_a_failed_config_is_left")
     config.statements += runProgram("exit 2");
     CHECK(prompt.run(sessionTree(config), {}, Config) == "failed 2 ");
     REQUIRE(prompt.last.closing.size() == 1);
-    CHECK(prompt.last.closing.front().message == "check failed: divisionByZero");
+    CHECK(prompt.last.closing.front().message == "check failed: division by zero");
     REQUIRE(prompt.last.closing.front().place.has_value());
     CHECK(prompt.last.closing.front().place->session == "session:config");
     CHECK(prompt.engine.lastExitCode() == 2);
@@ -512,7 +512,7 @@ TEST_CASE("Engine.modules_that_do_not_complete")
         (record ("code" "message") 6 @2:3-2:9 (int 5 1 @2:3-2:9) (string "missing" 2 @2:3-2:9))))
       (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
         (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9)))))"))
-          == "check failed 1 check failed: divisionByZero\nit was leaving with: Closing.endo:2:3: missing");
+          == "check failed 1 check failed: division by zero\nit was leaving with: Closing.endo:2:3: missing");
 
     // The built-in `exit` does end it.
     CHECK(import("Leaving",
@@ -616,7 +616,7 @@ TEST_CASE("Engine.interrupt_while_leaving")
     // One warning, and each failure once.
     CHECK(prompt.around.errors.take() == endo::runtime::Interrupts::Warning);
     REQUIRE(failures.size() == 2);
-    CHECK(failures[0].message == "check failed: divisionByZero");
+    CHECK(failures[0].message == "check failed: division by zero");
     CHECK(failures[1].message == "the cleanup was abandoned after Ctrl-C");
 }
 

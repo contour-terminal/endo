@@ -59,6 +59,17 @@ namespace
     }
 } // namespace
 
+std::string shortCode(syntax::Expr const& expr)
+{
+    if (auto const* const name = std::get_if<syntax::Name>(&expr.node))
+        return name->name;
+    if (std::holds_alternative<syntax::UnitLit>(expr.node))
+        return "()";
+    auto const* const number = std::get_if<syntax::NumberLit>(&expr.node);
+    auto const isPlain = number != nullptr && !number->unit && !number->text.starts_with('-');
+    return isPlain ? number->text : "…";
+}
+
 syntax::Expr const& valueOf(syntax::Expr const& expr)
 {
     auto const* value = &expr;

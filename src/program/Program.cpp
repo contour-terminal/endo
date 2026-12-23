@@ -223,7 +223,7 @@ Exit exitOf(runtime::Ending const& ending, std::string_view file)
                     failure.file.empty()
                         ? std::string {}
                         : std::format("{}:{}:{}: ", failure.file, failure.range.line, failure.range.column);
-                return failed(std::format("{}check failed: {}", place, toString(failure.kind)));
+                return failed(std::format("{}check failed: {}", place, inWords(failure.kind)));
             },
             [&](runtime::RuntimeFailure const& failure) {
                 return failed(std::format("{}: check failed: {}", file, failure.message));

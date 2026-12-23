@@ -66,7 +66,10 @@ TEST_CASE("Operators bind as specified", "[frontend][parser]")
         { "2 ** 3 ** 2", "(** 2 (** 3 2))" },
         { "a * b ** c", "(* a (** b c))" },
         { "a % b / c", "(/ (% a b) c)" },
-        { "-x ** 2", "(** (- x) 2)" },
+        { "(-x) ** 2", "(** (- x) 2)" },
+        { "-(x ** 2)", "(- (** x 2))" },
+        { "a - 2 ** 2", "(- a (** 2 2))" },
+        { "a-2 ** 2", "(- a (** 2 2))" },
         { "2 ** -x", "(** 2 (- x))" },
         { "!a && b", "(&& (! a) b)" },
         { "!!a", "(! (! a))" },
@@ -95,6 +98,14 @@ TEST_CASE("Operators bind as specified", "[frontend][parser]")
         { "[1..5]", "(list (range 1 5))" },
         { "[10..-1..n-1]", "(list (range 10 -1 (- n 1)))" },
     })));
+}
+
+TEST_CASE("Words that are names where the grammar does not look for them", "[frontend][parser]")
+{
+    auto const* const source =
+        GENERATE("let not = 1", "let module = 1", "let import = 1", "let open = 1", "let get = 1");
+    CAPTURE(source);
+    CHECK(parsed(source).diagnostics.empty());
 }
 
 TEST_CASE("A minus is a sign or a subtraction", "[frontend][parser]")

@@ -99,6 +99,55 @@ namespace
             length += cluster.size();
         return length;
     }
+
+    /// @return How many bytes the first characters of a text have.
+    [[nodiscard]] size_t bytesOf(std::string_view text, size_t characters)
+    {
+        auto rest = text;
+        for ([[maybe_unused]] auto const index: std::views::iota(size_t { 0 }, characters))
+        {
+            if (rest.empty())
+                break;
+            rest.remove_prefix(firstCharacterOf(rest).length);
+        }
+        return text.size() - rest.size();
+    }
+
+    /// The part of a source line that is shown, with the columns of the range in it.
+    struct Window
+    {
+        std::string line; ///< The text, with `…` where it was cut.
+        size_t first;     ///< The column of the first character of the range.
+        size_t last;      ///< One past the column of the last character of the range.
+    };
+
+    /// Cuts a very long line around the place where a range starts.
+    /// @param line The source line.
+    /// @param length The number of its characters.
+    /// @param first The column of the first character of the range.
+    /// @param last One past the column of the last character of the range.
+    [[nodiscard]] Window windowOf(std::string line, size_t length, size_t first, size_t last)
+    {
+        constexpr auto MostCharacters = size_t { 200 };
+        constexpr auto MostInFront = size_t { 80 };
+        if (length <= MostCharacters)
+            return { .line = std::move(line), .first = first, .last = last };
+
+        // At the end of the line, more of what is in front is shown.
+        auto const begin =
+            std::min(first > MostInFront ? first - MostInFront : 1, length + 1 - MostCharacters);
+        auto const isCutInFront = begin > 1;
+        auto const isCutBehind = begin + MostCharacters <= length;
+        auto const* const front = isCutInFront ? "…" : "";
+        auto const* const behind = isCutBehind ? "…" : "";
+        auto const rest = std::string_view { line }.substr(bytesOf(line, begin - 1));
+        auto const text = rest.substr(0, bytesOf(rest, MostCharacters));
+        // The `…` in front is a character too.
+        auto const offset = isCutInFront ? begin - 2 : 0;
+        return { .line = std::format("{}{}{}", front, text, behind),
+                 .first = first - offset,
+                 .last = last - offset };
+    }
 } // namespace
 
 Diagnostics::Diagnostics(std::string file): _file { std::move(file) }
@@ -185,13 +234,18 @@ std::optional<Excerpt> excerptOf(SourceRange const& range, std::string_view sour
     auto line = printable(lineOf(source, range.line));
 
     // One past the last character of the line is a place of its own: something is missing there.
-    auto const behindLine = lengthOf(line) + 1;
-    auto const first = std::clamp<size_t>(range.column, 1, behindLine);
-    auto const last = range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
-    auto marks = caretLine(line, first, last);
-    return Excerpt { .line = std::move(line),
-                     .start = first - 1,
-                     .length = std::max(last, first + 1) - first,
+    auto const length = lengthOf(line);
+    auto const behindLine = length + 1;
+    auto const lastInLine =
+        range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
+    auto window =
+        windowOf(std::move(line), length, std::clamp<size_t>(range.column, 1, behindLine), lastInLine);
+    // The range can go on behind the part that is shown.
+    auto const last = std::min(window.last, lengthOf(window.line) + 1);
+    auto marks = caretLine(window.line, window.first, last);
+    return Excerpt { .line = std::move(window.line),
+                     .start = window.first - 1,
+                     .length = std::max(last, window.first + 1) - window.first,
                      .marks = std::move(marks) };
 }
 

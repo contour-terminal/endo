@@ -73,7 +73,7 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     collectTopLevel(_file.resolved.file.statements);
     leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
-    if (!_reported.empty() || !_mixedPatterns.empty())
+    if (!_reported.empty() || !_wrongArms.empty())
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),
                     .notChecked = notCheckedIn(_body.frames.front()),
@@ -206,7 +206,7 @@ ExprId Lowerer::localAt(LocalId local, SourceRange range)
 void Lowerer::notSupported(SourceRange range, std::string_view what)
 {
     if (_reported.insert(what).second)
-        _diagnostics.error(range, std::format("{}{}", NotLoweredPrefix, what));
+        _diagnostics.notSupported(range, std::format("{}{}", NotLoweredPrefix, what));
 }
 
 ExprId Lowerer::lost(SourceRange range, std::string_view what)
