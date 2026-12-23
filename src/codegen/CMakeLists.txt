@@ -17,6 +17,7 @@ if(ENDO_TESTING)
         LoweringData.cpp
         LoweringFunctions.cpp
         LoweringNumbers.cpp
+        LoweringPatterns.cpp
         LoweringStrings.cpp
         ModuleBuilder.cpp
         ModuleBuilder.hpp

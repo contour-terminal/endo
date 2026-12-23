@@ -1,0 +1,21 @@
+; Such a tree breaks a rule that the validator cannot check: the program stops.
+; expect-abandoned: unreachable
+; expect: before
+(tree 1 "test.endo" script
+  (types
+    (0 unit)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 2 0))
+    (4 i64))
+  (uses
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+      (string "before" 1 @2:1-2:9))
+    (callDirect (builtin "println") 0 @3:1-3:9 (typeArgs 4)
+      (match 4 @4:1-4:9
+        (int 2 4 @5:1-5:9)
+        (arm
+          (literal 1 4 @6:1-6:9)
+          (int 1 4 @7:1-7:9))))))

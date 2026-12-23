@@ -27,17 +27,6 @@ namespace
 {
     // ---- Lists
 
-    /// How the elements of a list look in it.
-    constexpr auto Element =
-        Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
-
-    /// Replaces the cell on the stack with one of its fields.
-    void readCell(Lowering& lowering, CellField field)
-    {
-        lowering.code().emit(
-            StructGet, lowering.module().runtimeType("cell"), uint32_t { std::to_underlying(field) });
-    }
-
     /// Lends a local for a list.
     Temporary temporaryList(Lowering& lowering)
     {
@@ -226,7 +215,7 @@ namespace
                     code.emit(RefIsNull);
                 });
                 code.emit(LocalGet, found);
-                readCell(lowering, CellField::Head);
+                readCell(lowering.module(), code, CellField::Head);
                 changeRepresentation(lowering.module(), code, Element, wanted);
             });
         });
@@ -256,14 +245,14 @@ namespace
                             .write(code,
                                    [&] {
                                        code.emit(LocalGet, rest);
-                                       readCell(lowering, CellField::Head);
+                                       readCell(module, code, CellField::Head);
                                        changeRepresentation(module, code, Element, *representation);
                                        return Lowered {};
                                    })
                             .and_then([&] {
                                 // Before the body, so that the loop does not keep what it is done with.
                                 code.emit(LocalGet, rest);
-                                readCell(lowering, CellField::Tail);
+                                readCell(module, code, CellField::Tail);
                                 code.emit(LocalSet, rest);
                                 return lowering.lowerLoopBody({ .end = end, .next = next }, expr.children[1]);
                             })

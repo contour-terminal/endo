@@ -245,6 +245,11 @@ class Lowering
     /// @return Nothing, or why it cannot be compiled.
     [[nodiscard]] Lowered lower(typedtree::ExprId id);
 
+    /// Writes the code of an expression that need not be one of the tree.
+    /// @param node The expression.
+    /// @return Nothing, or why it cannot be compiled.
+    [[nodiscard]] Lowered lower(typedtree::Expr const& node);
+
     /// Writes the code of several expressions, in their order.
     /// @param ids The expressions.
     /// @return Nothing, or why one cannot be compiled.
@@ -375,6 +380,8 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> stringRules() noexcept;
 /// @return The rules for built-ins that compute with strings.
 [[nodiscard]] std::span<BuiltinRule const> stringBuiltins() noexcept;
+/// @return The rules for `match`.
+[[nodiscard]] std::span<LoweringRule const> patternRules() noexcept;
 /// @return The rules for lists, tuples, records and unions.
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
 /// @return The rules for built-ins that build lists.

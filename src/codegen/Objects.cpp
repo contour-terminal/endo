@@ -293,6 +293,11 @@ FunctionRef Objects::unpack(ObjectLayout const& layout)
 
 // ---- Reading
 
+void readCell(ModuleContext& module, FunctionBuilder& code, CellField field)
+{
+    code.emit(StructGet, module.runtimeType("cell"), uint32_t { std::to_underlying(field) });
+}
+
 void readCaseNumber(ModuleContext& module, FunctionBuilder& code)
 {
     // The descriptor is the only field that `$object` has.

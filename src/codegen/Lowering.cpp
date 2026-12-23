@@ -18,7 +18,7 @@ namespace
 {
     /// The rules of all groups of nodes.
     constexpr auto RuleGroups =
-        std::array { numberRules, stringRules, dataRules, controlRules, functionRules };
+        std::array { numberRules, stringRules, dataRules, patternRules, controlRules, functionRules };
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins, dataBuiltins };
@@ -249,8 +249,12 @@ Lowering::Lowering(ModuleContext& module, FunctionBuilder& code, Representation 
 
 Lowered Lowering::lower(typedtree::ExprId id)
 {
+    return lower(expr(id));
+}
+
+Lowered Lowering::lower(typedtree::Expr const& node)
+{
     static auto const rules = makeRuleTable();
-    auto const& node = expr(id);
     auto const scope = _code.within(node.range);
     auto const lowerNode = rules.at(node.kind.index());
     if (lowerNode == nullptr)

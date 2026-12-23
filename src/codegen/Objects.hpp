@@ -126,6 +126,16 @@ class Objects
     std::map<std::vector<std::string_view>, FunctionRef> _unpack;
 };
 
+/// How the elements of a list look in its cells.
+inline constexpr auto Element =
+    Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
+
+/// Replaces the cell on the stack with one of its fields.
+/// @param module The module under construction.
+/// @param code The function under construction.
+/// @param field The field.
+void readCell(ModuleContext& module, FunctionBuilder& code, CellField field);
+
 /// Replaces the object on the stack with the number of its case.
 /// @param module The module under construction.
 /// @param code The function under construction.
