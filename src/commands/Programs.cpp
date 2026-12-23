@@ -76,8 +76,13 @@ std::optional<std::filesystem::path> findProgram(std::string_view name,
         for (auto const& fileName: names)
         {
             auto const file = toSystemPath(fileName);
-            if (file && files.isExecutableFile(directory / *file))
-                return directory / *file;
+            if (!file)
+                continue;
+            auto path = directory / *file;
+            if (files.isExecutableFile(path)
+                || (rules.scripts == ScriptRule::RunByEndo && isEndoScript(fileName)
+                    && files.isRegularFile(path)))
+                return path;
         }
         return std::nullopt;
     };

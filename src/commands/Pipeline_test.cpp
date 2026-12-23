@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -292,21 +293,15 @@ TEST_CASE("commands.Pipeline.variables")
           == "ok: [found]");
 }
 
-TEST_CASE("commands.Pipeline.codePointZero")
-{
-    // Only the program that cannot start fails; the others run.
-    auto fixture = Fixture {};
-    CHECK(fixture.run({ program({ "a\0b"s }), command("tee", { fixture.path("ran") }) })
-          == "126: cannot start 'P': an argument contains the code point 0");
-    CHECK(fixture.read("ran").empty());
-}
-
 TEST_CASE("commands.Pipeline.endoScript")
 {
+    // Endo runs it, so it needs no permission to be executed.
     auto fixture = Fixture {};
     fixture.write("a.endo", "");
-    CHECK(fixture.run({ programNamed(fixture.path("a.endo"), { "x" }) })
-          == std::format("ok: [{}][x]", fixture.path("a.endo")));
+    auto const expected = std::format("ok: [{}][x]", fixture.path("a.endo"));
+    CHECK(fixture.run({ programNamed(fixture.path("a.endo"), { "x" }) }) == expected);
+    REQUIRE(fixture.environment.set("PATH", fromSystemPath(fixture.directory.path())));
+    CHECK(fixture.run({ programNamed("a.endo", { "x" }) }) == expected);
 }
 
 TEST_CASE("commands.Pipeline.nothingStarts")
@@ -332,6 +327,17 @@ TEST_CASE("commands.Pipeline.nothingStarts")
     if (!Windows)
         CHECK(fixture.run({ ran, programNamed(fixture.path("notes.txt")) })
               == std::format("126: cannot start '{}': it is not a program", fixture.path("notes.txt")));
+
+    // The code point 0 comes before the search for programs, wherever it is.
+    auto const zero = "\0"s;
+    CHECK(fixture.run({ ran, command("echo", { "a" + zero }), programNamed("missing") })
+          == "126: cannot start 'echo': an argument contains the code point 0");
+    CHECK(fixture.run({ ran, programNamed("a" + zero) })
+          == "126: cannot start a program whose name contains the code point 0");
+    CHECK(fixture.run({ ran, command("echo", {}, output(kept + zero)) })
+          == "126: cannot open a file whose name contains the code point 0");
+    CHECK(fixture.run(Pipeline { .variables = { { "A", zero } }, .stages = { ran } })
+          == "126: cannot set 'A': its value contains the code point 0");
     CHECK(fixture.read("kept") == "old");
     CHECK(fixture.read("ran") == "(no file)");
 }
@@ -383,6 +389,7 @@ TEST_CASE("commands.Pipeline.failure")
     CHECK(fixture.run({ command("cat", { fixture.path("missing") }) }) == "1: 'cat' failed with exit code 1");
     if (!Windows)
         CHECK(fixture.run({ program({ "signal", "15" }) }) == "143: 'P' was ended by signal 15");
+    CHECK(toErrorCode(std::bit_cast<int>(0xC000'013AU)) == 3'221'225'786);
 }
 
 TEST_CASE("commands.Pipeline.nobodyReads")

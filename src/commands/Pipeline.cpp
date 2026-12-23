@@ -169,6 +169,36 @@ namespace
         return result;
     }
 
+    bool hasZero(std::string_view text)
+    {
+        return text.contains('\0');
+    }
+
+    /// Looks for the code point 0 in everything that the system gets: it ends a text there, so that another
+    /// file could be opened and emptied.
+    /// @return The error of the first one, or nothing.
+    std::optional<CommandError> findZero(Pipeline const& pipeline, std::span<PreparedStage const> stages)
+    {
+        auto const refuse = [](std::string message) {
+            return CommandError { .code = NotStarted, .message = std::move(message) };
+        };
+        for (auto const& [name, value]: pipeline.variables)
+            if (hasZero(value))
+                return refuse(std::format("cannot set '{}': its value contains the code point 0", name));
+        for (auto const index: std::views::iota(std::size_t { 0 }, stages.size()))
+        {
+            auto const& stage = pipeline.stages[index];
+            if (hasZero(stage.name))
+                return refuse("cannot start a program whose name contains the code point 0");
+            if (std::ranges::any_of(stages[index].arguments, hasZero))
+                return refuse(
+                    std::format("cannot start '{}': an argument contains the code point 0", stage.name));
+            if (std::ranges::any_of(stage.redirects, hasZero, &Redirect::target))
+                return refuse("cannot open a file whose name contains the code point 0");
+        }
+        return std::nullopt;
+    }
+
     /// Finds what runs a stage, and completes its arguments.
     std::expected<void, CommandError> findRunner(Stage const& stage,
                                                  PreparedStage& prepared,
@@ -187,19 +217,17 @@ namespace
             return {};
         }
 
-        auto file = findProgram(stage.name, environment, services.files, services.programRules);
+        auto rules = services.programRules;
+        rules.scripts = ScriptRule::RunByEndo;
+        auto file = findProgram(stage.name, environment, services.files, rules);
         if (!file)
         {
             auto const path = toSystemPath(stage.name);
-            if (!path || !isProgramPath(stage.name, services.programRules.pathStyle)
-                || !services.files.exists(*path))
+            if (!path || !isProgramPath(stage.name, rules.pathStyle) || !services.files.exists(*path))
                 return notFound();
-            // Endo runs its scripts, so the system need not be able to.
-            if (!isEndoScript(stage.name) || !services.files.isRegularFile(*path))
-                return std::unexpected(CommandError {
-                    .code = NotStarted,
-                    .message = std::format("cannot start '{}': it is not a program", stage.name) });
-            file = *path;
+            return std::unexpected(CommandError {
+                .code = NotStarted,
+                .message = std::format("cannot start '{}': it is not a program", stage.name) });
         }
         prepared.program = *std::move(file);
         if (auto const text = core::pathToUtf8(prepared.program); isEndoScript(text))
@@ -230,7 +258,7 @@ namespace
         };
         auto const path = toSystemPath(redirect.target);
         if (!path)
-            return refuse("no path can contain the code point 0");
+            return refuse("the system cannot express this name");
         auto const file = processes.openFile(*path, flags);
         if (!file)
             return refuse(core::platform::toString(file.error()));
@@ -315,6 +343,9 @@ namespace
                 return std::unexpected(std::move(arguments.error()));
             plan.stages.push_back(PreparedStage { .name = stage.name, .arguments = *std::move(arguments) });
         }
+
+        if (auto zero = findZero(pipeline, plan.stages))
+            return std::unexpected(*std::move(zero));
 
         auto const environment = platform::OverlayEnvironment { services.environment, pipeline.variables };
         auto refusal = std::optional<CommandError> {};
@@ -434,10 +465,12 @@ namespace
         if (written == platform::WriteResult::Closed)
             return {};
         if (written == platform::WriteResult::Failed)
-            return failed(exitCode != 0 ? exitCode : 1, std::format("'{}' could not write its output", name));
+            return failed(exitCode != 0 ? toErrorCode(exitCode) : 1,
+                          std::format("'{}' could not write its output", name));
         if (exitCode == 0)
             return {};
-        return failed(exitCode, std::format("'{}' failed with exit code {}", name, exitCode));
+        auto const code = toErrorCode(exitCode);
+        return failed(code, std::format("'{}' failed with exit code {}", name, code));
     }
 
     Run::Run(Pipeline const& pipeline, Services& services, Plan plan):
@@ -578,14 +611,6 @@ namespace
 
     Ending Run::runProgram(std::size_t index, PreparedStage& stage)
     {
-        auto const hasZero = [](std::string const& text) {
-            return text.contains('\0');
-        };
-        if (std::ranges::any_of(stage.arguments, hasZero))
-            return notStarted(stage.name, "an argument contains the code point 0");
-        if (std::ranges::any_of(_pipeline->variables | std::views::values, hasZero))
-            return notStarted(stage.name, "a variable contains the code point 0");
-
         auto config = platform::SpawnConfig {};
         config.program = std::move(stage.program);
         config.arguments = std::move(stage.arguments);
@@ -632,8 +657,8 @@ namespace
         if (result.signaled)
             return failed(SignalBase + result.signal,
                           std::format("'{}' was ended by signal {}", stage.name, result.signal));
-        return failed(result.exitCode,
-                      std::format("'{}' failed with exit code {}", stage.name, result.exitCode));
+        auto const code = toErrorCode(result.exitCode);
+        return failed(code, std::format("'{}' failed with exit code {}", stage.name, code));
     }
 
     bool Run::hasNextStoppedReading(std::size_t index)
