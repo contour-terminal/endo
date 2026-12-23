@@ -129,6 +129,22 @@ typing `command`, endo invokes `function_name` with the current arguments and pr
 name comes from this call, not from the file name. The script that registers declares `state` and
 the effects of the function in its `uses` line.
 
+The older `register_completer` is gone; `Completion.register` takes its place. The function may
+also be written where it is registered:
+
+```endo
+uses state
+
+Completion.register "greet" (fun args prefix ->
+    match args with
+    | [] -> [
+        Completion.entry "hello";
+        Completion.described "--shout" "In upper case";
+        Completion.detailed "--help" "Show help" "Prints the **options** of greet."
+      ]
+    | _ -> [])
+```
+
 #### `Completion.entry`
 
 ```
