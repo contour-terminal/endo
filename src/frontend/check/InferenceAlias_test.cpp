@@ -142,7 +142,7 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let f (v: list<3>) = 1", .expected = "a type is needed here, and this is a value" },
     { .source = "let f (v: Vec<i64, 'n>) (w: Vec<i64, ('n == 1)>) = 1",
       .expected = "expected bigint, got bool" },
-    { .source = "let r = Box 1", .expected = "'Box' is a type, not a function" },
+    { .source = "let r = Box 1", .expected = "'Box' is a type, not a value" },
 });
 
 /// @return A sample behind the declarations.
