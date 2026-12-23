@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -42,34 +43,11 @@ constexpr auto FormattedLine = std::string_view { "let x = 1\n" };
     return endo::format::runFormatCommand(pointers, files);
 }
 
-/// A folder that is removed again.
-struct TemporaryFolder
+/// @return The number of entries in a folder.
+[[nodiscard]] auto entriesOf(fs::path const& folder)
 {
-    fs::path path = fs::temp_directory_path() / "endo-format-command-test";
-
-    TemporaryFolder()
-    {
-        fs::remove_all(path);
-        fs::create_directories(path);
-    }
-
-    ~TemporaryFolder()
-    {
-        auto ignored = std::error_code {};
-        fs::remove_all(path, ignored);
-    }
-
-    TemporaryFolder(TemporaryFolder const&) = delete;
-    TemporaryFolder(TemporaryFolder&&) = delete;
-    TemporaryFolder& operator=(TemporaryFolder const&) = delete;
-    TemporaryFolder& operator=(TemporaryFolder&&) = delete;
-
-    /// @return The number of entries in the folder.
-    [[nodiscard]] auto entries() const
-    {
-        return std::distance(fs::directory_iterator { path }, fs::directory_iterator {});
-    }
-};
+    return std::distance(fs::directory_iterator { folder }, fs::directory_iterator {});
+}
 
 auto const& native()
 {
@@ -80,18 +58,18 @@ auto const& native()
 
 TEST_CASE("FormatCommand: a file is replaced, its permissions and links stay", "[format][command]")
 {
-    auto const folder = TemporaryFolder {};
-    auto const file = folder.path / "a.endo";
+    auto const folder = core::testing::ScopedTempDir { "endo-format-command-test" };
+    auto const file = folder.path() / "a.endo";
     REQUIRE(native().writeFile(file, "let   x = 1\n"));
     auto const permissions = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read;
     fs::permissions(file, permissions);
-    auto const link = folder.path / "link.endo";
+    auto const link = folder.path() / "link.endo";
     auto withoutLinks = std::error_code {}; // Windows allows links only to some.
     fs::create_symlink(file, link, withoutLinks);
 
     CHECK(format(native(), { withoutLinks ? file.string() : link.string() }) == 0);
     CHECK(native().readFile(file).value_or("") == FormattedLine);
-    CHECK(folder.entries() == (withoutLinks ? 1 : 2));
+    CHECK(entriesOf(folder.path()) == (withoutLinks ? 1 : 2));
     if (!withoutLinks)
         CHECK(fs::is_symlink(link));
 #if !defined(_WIN32)
@@ -102,8 +80,8 @@ TEST_CASE("FormatCommand: a file is replaced, its permissions and links stay", "
 #if !defined(_WIN32)
 TEST_CASE("FormatCommand: a write that fails leaves the old file", "[format][command]")
 {
-    auto const folder = TemporaryFolder {};
-    auto const file = folder.path / "a.endo";
+    auto const folder = core::testing::ScopedTempDir { "endo-format-command-test" };
+    auto const file = folder.path() / "a.endo";
     auto source = std::string {};
     for ([[maybe_unused]] auto const line: std::views::iota(0, 4000))
         source += "let   x = 1\n";
@@ -123,7 +101,7 @@ TEST_CASE("FormatCommand: a write that fails leaves the old file", "[format][com
 
     CHECK(exitCode != 0);
     CHECK(native().readFile(file).value_or("") == source);
-    CHECK(folder.entries() == 1);
+    CHECK(entriesOf(folder.path()) == 1);
 }
 #endif
 
