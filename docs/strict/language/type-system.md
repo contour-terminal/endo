@@ -85,7 +85,7 @@ println (byte + 100)
 ```
 
 ```text
-bytes.endo:5:10: check failed: overflow
+bytes.endo:5:10: check failed: the result does not fit its type
 ```
 
 The same holds for a division of whole numbers by zero, for a negative exponent, for shifting by too many bits, and

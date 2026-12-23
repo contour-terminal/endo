@@ -464,7 +464,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
             return std::string { "a check failed during cleanup\n" };
         return std::format("{}check failed during cleanup: {}\n",
                            placeIn(records->at(static_cast<uint32_t>(number)).file, failed->range),
-                           toString(failed->kind));
+                           inWords(failed->kind));
     };
     state->hostSide->findCommand = [records = &state->records](int32_t number, int32_t command) {
         return findIn(*records, &ModuleRecord::commands, number, command);
