@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <array>
-#include <ranges>
+#include <span>
 #include <utility>
 
 namespace endo::typedtree::validation
@@ -14,7 +14,18 @@ namespace
     /// In the order of Role, which ruleOf() relies on.
     constexpr auto RoleRules = std::to_array<RoleRule>({
         { .role = Role::Operand, .tail = TailRule::Never, .evaluation = Evaluation::Certain },
-        { .role = Role::Last, .tail = TailRule::Inherit, .evaluation = Evaluation::Certain },
+        {
+            .role = Role::Item,
+            .tail = TailRule::Never,
+            .evaluation = Evaluation::Certain,
+            .yield = YieldRule::Keep,
+        },
+        {
+            .role = Role::Last,
+            .tail = TailRule::Inherit,
+            .evaluation = Evaluation::Certain,
+            .yield = YieldRule::Keep,
+        },
         {
             .role = Role::ClosedItem,
             .tail = TailRule::Never,
@@ -23,6 +34,13 @@ namespace
         },
         {
             .role = Role::Branch,
+            .tail = TailRule::Inherit,
+            .evaluation = Evaluation::OneOf,
+            .scope = ScopeRule::Close,
+            .yield = YieldRule::Keep,
+        },
+        {
+            .role = Role::Handler,
             .tail = TailRule::Inherit,
             .evaluation = Evaluation::OneOf,
             .scope = ScopeRule::Close,
@@ -36,6 +54,7 @@ namespace
             .evaluation = Evaluation::Possible,
             .loop = LoopRule::Enter,
             .scope = ScopeRule::Close,
+            .yield = YieldRule::Keep,
         },
         {
             .role = Role::FunctionBody,
@@ -59,6 +78,7 @@ namespace
             .evaluation = Evaluation::Deferred,
             .loop = LoopRule::None,
             .scope = ScopeRule::Close,
+            .yield = YieldRule::Allow,
             .barrier = "a seq",
         },
         {
@@ -89,7 +109,7 @@ namespace
     {
         std::vector<ExprId> const& children;
 
-        std::vector<Slot> operator()(auto const& /*node*/) const { return operands(children.size()); }
+        std::vector<Slot> operator()(auto const& /*node*/) const { return all(children, Role::Operand); }
 
         std::vector<Slot> operator()(AndExpr const& /*node*/) const { return endingWith(Role::ShortCircuit); }
 
@@ -123,11 +143,8 @@ namespace
         std::vector<Slot> operator()(BlockExpr const& node) const
         {
             if (node.cleanup.empty())
-                return endingWith(Role::Last);
-            auto slots = operands(children.size());
-            for (auto& slot: slots)
-                slot.role = Role::ClosedItem;
-            return slots;
+                return endingWith(Role::Last, Role::Item);
+            return all(children, Role::ClosedItem);
         }
 
         std::vector<Slot> operator()(IfExpr const& /*node*/) const
@@ -141,12 +158,12 @@ namespace
 
         std::vector<Slot> operator()(MatchExpr const& node) const
         {
-            return withArms(Role::Operand, node.arms);
+            return withArms(Role::Operand, Role::Branch, node.arms);
         }
 
         std::vector<Slot> operator()(TryWithExpr const& node) const
         {
-            return withArms(Role::TryBody, node.arms);
+            return withArms(Role::TryBody, Role::Handler, node.arms);
         }
 
         std::vector<Slot> operator()(TryFinallyExpr const& /*node*/) const
@@ -158,30 +175,29 @@ namespace
         }
 
       private:
-        [[nodiscard]] std::vector<Slot> operands(std::size_t count) const
+        [[nodiscard]] static std::vector<Slot> all(std::span<ExprId const> exprs, Role role)
         {
             auto slots = std::vector<Slot> {};
-            for (auto const child: children | std::views::take(count))
-                slots.push_back({ .expr = child, .role = Role::Operand });
+            for (auto const child: exprs)
+                slots.push_back({ .expr = child, .role = role });
             return slots;
         }
 
-        [[nodiscard]] std::vector<Slot> endingWith(Role role) const
+        [[nodiscard]] std::vector<Slot> endingWith(Role last, Role others = Role::Operand) const
         {
-            auto slots = operands(children.size() - 1);
-            slots.push_back({ .expr = children.back(), .role = role });
+            auto slots = all(children, others);
+            slots.back().role = last;
             return slots;
         }
 
-        [[nodiscard]] std::vector<Slot> withArms(Role first, std::vector<Arm> const& arms) const
+        [[nodiscard]] std::vector<Slot> withArms(Role first, Role body, std::vector<Arm> const& arms) const
         {
             auto slots = std::vector<Slot> { { .expr = children[0], .role = first } };
             for (auto const& arm: arms)
             {
                 if (arm.guard)
                     slots.push_back({ .expr = *arm.guard, .role = Role::Guard, .firstOf = &arm });
-                slots.push_back(
-                    { .expr = arm.body, .role = Role::Branch, .firstOf = arm.guard ? nullptr : &arm });
+                slots.push_back({ .expr = arm.body, .role = body, .firstOf = arm.guard ? nullptr : &arm });
             }
             return slots;
         }

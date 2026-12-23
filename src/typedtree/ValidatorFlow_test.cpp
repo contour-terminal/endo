@@ -2,7 +2,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <functional>
 #include <initializer_list>
+#include <string>
 
 #include <typedtree/TestTree.hpp>
 
@@ -808,6 +810,225 @@ TEST_CASE("Validator.yield")
             .message = "",
         },
     });
+}
+
+namespace
+{
+
+ExprId yieldOne(TestTree& t)
+{
+    return t.add(YieldExpr {}, t.unit, { t.integer() });
+}
+
+ExprId yieldAllOfNothing(TestTree& t)
+{
+    return t.add(YieldAllExpr {}, t.unit, { t.add(ListExpr {}, t.list(t.i64)) });
+}
+
+/// A place in the body of a `seq`.
+struct YieldPlace
+{
+    std::string name;                               ///< The name of the place.
+    std::function<ExprId(TestTree&, ExprId)> build; ///< Puts an expression of type `unit` there.
+};
+
+/// @return The errors of a function that has a `yield` or `yieldAll` at a place in a `seq`.
+Messages messagesWith(YieldPlace const& place, ExprId (*yield)(TestTree&))
+{
+    auto t = TestTree {};
+    t.inFunction(seqOf(t, place.build(t, yield(t))));
+    return t.messages();
+}
+
+} // namespace
+
+TEST_CASE("Validator.places_that_can_yield")
+{
+    auto const place = GENERATE(values<YieldPlace>({
+        { .name = "the body", .build = [](TestTree&, ExprId yield) { return yield; } },
+        {
+            .name = "first in a block",
+            .build = [](TestTree& t, ExprId yield) { return t.block({ yield, t.nothing() }); },
+        },
+        {
+            .name = "last in a block",
+            .build = [](TestTree& t, ExprId yield) { return t.block({ t.nothing(), yield }); },
+        },
+        {
+            .name = "then",
+            .build = [](TestTree& t,
+                        ExprId yield) { return t.add(IfExpr {}, t.unit, { t.flag(), yield, t.nothing() }); },
+        },
+        {
+            .name = "else",
+            .build = [](TestTree& t,
+                        ExprId yield) { return t.add(IfExpr {}, t.unit, { t.flag(), t.nothing(), yield }); },
+        },
+        {
+            .name = "an arm of match",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.matchOf(t.integer(), { { .pattern = t.any(t.i64), .body = yield } }, t.unit);
+                },
+        },
+        { .name = "while", .build = loop },
+        {
+            .name = "forList",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.add(ForListExpr { .local = LocalId { 5 }, .name = "x" },
+                                 t.unit,
+                                 { t.add(ListExpr {}, t.list(t.i64)), yield });
+                },
+        },
+        {
+            .name = "forRange",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.add(ForRangeExpr { .local = LocalId { 5 }, .name = "x" },
+                                 t.unit,
+                                 { t.integer(), t.integer(), t.integer(), yield });
+                },
+        },
+        {
+            .name = "forSeq",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.add(ForSeqExpr { .local = LocalId { 5 }, .name = "x" },
+                                 t.unit,
+                                 { seqOf(t, t.nothing()), yield });
+                },
+        },
+        {
+            .name = "all of them",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    auto const choice = t.add(IfExpr {}, t.unit, { t.flag(), yield, t.nothing() });
+                    auto const arm = Arm { .pattern = t.any(t.i64), .guard = {}, .body = loop(t, choice) };
+                    return t.block({ t.matchOf(t.integer(), { arm }, t.unit), t.nothing() });
+                },
+        },
+    }));
+    INFO(place.name);
+    CHECK(messagesWith(place, yieldOne) == Messages {});
+    CHECK(messagesWith(place, yieldAllOfNothing) == Messages {});
+}
+
+TEST_CASE("Validator.places_that_cannot_yield")
+{
+    auto const place = GENERATE(values<YieldPlace>({
+        {
+            .name = "an operand",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    auto const same = t.add(CompareExpr { CompareOp::Eq }, t.boolean, { yield, t.nothing() });
+                    return t.add(IfExpr {}, t.unit, { same, t.nothing(), t.nothing() });
+                },
+        },
+        {
+            .name = "an argument",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.call(t.builtin("ignore", t.fun({ t.unit }, t.unit), 1), t.unit, { yield });
+                },
+        },
+        {
+            .name = "the condition of if",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    auto const condition = t.block({ yield, t.flag() });
+                    return t.add(IfExpr {}, t.unit, { condition, t.nothing(), t.nothing() });
+                },
+        },
+        {
+            .name = "the condition of while",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.add(WhileExpr {}, t.unit, { t.block({ yield, t.flag() }), t.nothing() });
+                },
+        },
+        {
+            .name = "the list of a loop",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.add(ForListExpr { .local = LocalId { 5 }, .name = "x" },
+                                 t.unit,
+                                 { t.add(ListExpr {}, t.list(t.unit), { yield }), t.nothing() });
+                },
+        },
+        {
+            .name = "the value matched",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    return t.matchOf(yield, { { .pattern = t.any(t.unit), .body = t.nothing() } }, t.unit);
+                },
+        },
+        {
+            .name = "a guard",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    auto const guarded = Arm { .pattern = t.any(t.i64),
+                                               .guard = t.block({ yield, t.flag() }),
+                                               .body = t.nothing() };
+                    auto const last = Arm { .pattern = t.any(t.i64), .guard = {}, .body = t.nothing() };
+                    return t.matchOf(t.integer(), { guarded, last }, t.unit);
+                },
+        },
+        {
+            .name = "the value of let",
+            .build = [](TestTree& t, ExprId yield) { return t.block({ t.let(5, yield), t.nothing() }); },
+        },
+        {
+            .name = "the body of tryWith",
+            .build = [](TestTree& t, ExprId yield) { return attempt(t, yield, t.nothing()); },
+        },
+        {
+            .name = "a handler of tryWith",
+            .build = [](TestTree& t, ExprId yield) { return attempt(t, t.nothing(), yield); },
+        },
+        {
+            .name = "the body of tryFinally",
+            .build = [](TestTree& t, ExprId yield) { return finallyOf(t, yield, t.nothing()); },
+        },
+        {
+            .name = "the finally part",
+            .build = [](TestTree& t, ExprId yield) { return finallyOf(t, t.nothing(), yield); },
+        },
+        {
+            .name = "first in a block with cleanup",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    t.file();
+                    return t.block({ t.let(5, t.open()), yield, t.nothing() },
+                                   { { .local = LocalId { 5 }, .close = BuiltinRef { "close" } } });
+                },
+        },
+        {
+            .name = "last in a block with cleanup",
+            .build =
+                [](TestTree& t, ExprId yield) {
+                    t.file();
+                    return t.block({ t.let(5, t.open()), yield },
+                                   { { .local = LocalId { 5 }, .close = BuiltinRef { "close" } } });
+                },
+        },
+        {
+            .name = "in a loop under tryWith",
+            .build = [](TestTree& t, ExprId yield) { return attempt(t, loop(t, yield), t.nothing()); },
+        },
+    }));
+    INFO(place.name);
+    CHECK(messagesWith(place, yieldOne) == Messages { "yield stands in a part of a seq where it may not" });
+    CHECK(messagesWith(place, yieldAllOfNothing)
+          == Messages { "yieldAll stands in a part of a seq where it may not" });
+}
+
+TEST_CASE("Validator.yield_in_an_inner_seq")
+{
+    // The operand of a yieldAll cannot yield for the outer seq, but a seq there has a body of its own.
+    auto t = TestTree {};
+    t.inFunction(seqOf(t, t.add(YieldAllExpr {}, t.unit, { seqOf(t, yieldOne(t)) })));
+    CHECK(t.messages() == Messages {});
 }
 
 // }}}

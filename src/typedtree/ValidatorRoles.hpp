@@ -18,9 +18,11 @@ namespace endo::typedtree::validation
 enum class Role : uint8_t
 {
     Operand,       ///< Evaluated once, with something left to do after it.
+    Item,          ///< In a block that has nothing to close, but not last.
     Last,          ///< The value of the block.
     ClosedItem,    ///< In a block that has something to close.
     Branch,        ///< One of several children of which one is evaluated and is the value.
+    Handler,       ///< The body of an arm of a `tryWith`.
     Guard,         ///< The guard of an arm.
     ShortCircuit,  ///< The right side of `and` or `or`.
     ExitValue,     ///< What leaves the function.
@@ -83,6 +85,14 @@ enum class ScopeRule : uint8_t
     Close,
 };
 
+/// Whether `yield` and `yieldAll` may stand in a child.
+enum class YieldRule : uint8_t
+{
+    Forbid,
+    Keep,  ///< If they may stand where the parent stands.
+    Allow, ///< The child is the body of a `seq`.
+};
+
 /// What a role means.
 struct RoleRule
 {
@@ -92,6 +102,7 @@ struct RoleRule
     LoopRule loop = LoopRule::Keep;
     UnwindRule unwind = UnwindRule::Keep;
     ScopeRule scope = ScopeRule::Keep;
+    YieldRule yield = YieldRule::Forbid;
     std::string_view barrier; ///< What an early exit must not leave; empty if it can.
 };
 
