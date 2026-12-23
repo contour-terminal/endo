@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: IR generation for nested recursive function
+# expect: step 1
+# expect: step 2
+# expect: step 3
+# expect: done
 # mode: check
 
 uses console

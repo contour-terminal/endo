@@ -2,6 +2,7 @@
 #
 # description: ls with tilde path routes through structured builtin
 # expect-nonempty
+# expect: [{ name = "docs"; size = 4 KB; mode = rwxr-xr-x; mtime = 2023-11-14 22:13:20; isDir = true; isSymlink = false; target = ""; path = "/tmp/docs" }; { name = "hello.txt"; size = 42 B; mode = rw-r--r--; mtime = 2023-11-14 22:30:00; isDir = false; isSymlink = false; target = ""; path = "/tmp/hello.txt" }; { name = "script.sh"; size = 256 B; mode = rwxr-xr-x; mtime = 2023-11-14 22:46:40; isDir = false; isSymlink = false; target = ""; path = "/tmp/script.sh" }]
 # mode: check
 
 uses console, fs.read, env
