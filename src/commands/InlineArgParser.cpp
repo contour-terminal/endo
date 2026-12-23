@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/builtins/InlineArgParser.hpp>
-
 #include <algorithm>
-#include <format>
+#include <charconv>
 #include <string>
 
-namespace endo
+#include <commands/InlineArgParser.hpp>
+
+namespace endo::commands
 {
 
 bool ParsedInlineArgs::hasFlag(std::string_view flag) const
@@ -56,15 +56,14 @@ namespace
 
 } // namespace
 
-ParsedInlineArgs parseInlineArgs(CoreVM::CoreStringArray const& args,
-                                 std::span<InlineOptionDef const> options)
+ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<InlineOptionDef const> options)
 {
     ParsedInlineArgs result;
     bool endOfOptions = false;
 
     for (size_t i = 1; i < args.size(); ++i)
     {
-        auto const arg = std::string_view(args.at(i));
+        auto const arg = std::string_view(args[i]);
 
         // After --, everything is positional
         if (endOfOptions)
@@ -104,7 +103,7 @@ ParsedInlineArgs parseInlineArgs(CoreVM::CoreStringArray const& args,
                     }
                     else if (i + 1 < args.size())
                     {
-                        result.flags.emplace_back(canonicalFlag(*opt), std::string(args.at(++i)));
+                        result.flags.emplace_back(canonicalFlag(*opt), std::string(args[++i]));
                     }
                     // else: missing value, treat as positional
                 }
@@ -158,7 +157,7 @@ ParsedInlineArgs parseInlineArgs(CoreVM::CoreStringArray const& args,
                         if (idx + 1 < arg.size())
                             result.flags.emplace_back(canonicalFlag(*opt), std::string(arg.substr(idx + 1)));
                         else if (i + 1 < args.size())
-                            result.flags.emplace_back(canonicalFlag(*opt), std::string(args.at(++i)));
+                            result.flags.emplace_back(canonicalFlag(*opt), std::string(args[++i]));
                     }
                     else
                     {
@@ -180,37 +179,46 @@ ParsedInlineArgs parseInlineArgs(CoreVM::CoreStringArray const& args,
     return result;
 }
 
+std::optional<int> parseNumber(std::string_view text) noexcept
+{
+    auto value = 0;
+    auto const [stoppedAt, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc {} || stoppedAt != text.data() + text.size())
+        return std::nullopt;
+    return value;
+}
+
 // ---------------------------------------------------------------------------
 // Help text generation
 // ---------------------------------------------------------------------------
 
-std::string generateInlineHelp(InlineCommandDescriptor const& desc)
+std::string generateInlineHelp(CommandDescription const& description)
 {
     std::string md;
     md.reserve(512);
 
     // Title
     md += "# ";
-    md += desc.name;
+    md += description.name;
     md += "\n\n";
 
     // Description
-    md += desc.briefDescription;
+    md += description.briefDescription;
     md += "\n\n";
 
     // Usage
     md += "## Usage\n\n`";
-    md += desc.usageLine;
+    md += description.usageLine;
     md += "`\n";
 
     // Options table (if any options beyond implicit -h/--help)
-    if (!desc.options.empty())
+    if (!description.options.empty())
     {
         md += "\n## Options\n\n";
         md += "| Option | Description |\n";
         md += "|--------|-------------|\n";
 
-        for (auto const& opt: desc.options)
+        for (auto const& opt: description.options)
         {
             md += "| ";
             if (!opt.shortFlag.empty() && !opt.longFlag.empty())
@@ -253,95 +261,4 @@ std::string generateInlineHelp(InlineCommandDescriptor const& desc)
     return md;
 }
 
-// ---------------------------------------------------------------------------
-// Completion spec generation
-// ---------------------------------------------------------------------------
-
-CommandSpec specFromInlineDescriptor(InlineCommandDescriptor const& desc)
-{
-    CommandSpec spec;
-    spec.command = std::string(desc.name);
-    spec.description = std::string(desc.briefDescription);
-
-    // Convert options
-    for (auto const& opt: desc.options)
-    {
-        OptionDef optDef;
-        optDef.longName = std::string(opt.longFlag);
-        optDef.shortName = std::string(opt.shortFlag);
-        optDef.description = std::string(opt.description);
-        optDef.valueKind = opt.takesValue ? OptionValueKind::String : OptionValueKind::None;
-        spec.globalOptions.push_back(std::move(optDef));
-    }
-
-    // Always add --help
-    spec.globalOptions.push_back(
-        OptionDef { .longName = "--help", .shortName = "-h", .description = "Show help" });
-
-    // Positional args
-    if (!desc.positionalQuery.queryTag.empty())
-    {
-        auto overrides = std::vector<std::pair<std::string, std::string>> {};
-        if (!desc.positionalQuery.overrideFlag.empty())
-            overrides.emplace_back(std::string(desc.positionalQuery.overrideFlag),
-                                   std::string(desc.positionalQuery.overrideQueryTag));
-        spec.positionalArgs.push_back(ArgDef { .kind = ArgKind::DynamicQuery,
-                                               .description = std::string(desc.positionalQuery.description),
-                                               .queryTag = std::string(desc.positionalQuery.queryTag),
-                                               .repeatable = desc.positionalQuery.repeatable,
-                                               .optionQueryOverrides = std::move(overrides) });
-    }
-    else if (desc.acceptsFileArgs)
-    {
-        spec.positionalArgs.push_back(ArgDef {
-            .kind = ArgKind::Path, .description = "File(s)", .repeatable = desc.fileArgsRepeatable });
-    }
-
-    return spec;
-}
-
-std::vector<CommandSpec> generateBuiltinCompletionSpecs(std::span<InlineCommandDescriptor const> descriptors)
-{
-    std::vector<CommandSpec> specs;
-    specs.reserve(descriptors.size());
-
-    for (auto const& desc: descriptors)
-        specs.push_back(specFromInlineDescriptor(desc));
-
-    return specs;
-}
-
-// ---------------------------------------------------------------------------
-// LSP/completion builtin info generation
-// ---------------------------------------------------------------------------
-
-std::vector<BuiltinInfo> inlineBuiltinInfos(std::span<InlineCommandDescriptor const> descriptors)
-{
-    std::vector<BuiltinInfo> infos;
-    infos.reserve(descriptors.size());
-
-    for (auto const& desc: descriptors)
-    {
-        auto detail = std::format("**{}** -- builtin\n\n{}", desc.name, desc.briefDescription);
-        infos.push_back(BuiltinInfo {
-            .name = std::string(desc.name),
-            .description = "builtin",
-            .isProperty = false,
-            .detail = std::move(detail),
-        });
-    }
-
-    return infos;
-}
-
-std::unordered_set<std::string> inProcessInlineBuiltinNames(
-    std::span<InlineCommandDescriptor const> descriptors)
-{
-    auto names = std::unordered_set<std::string> {};
-    for (auto const& desc: descriptors)
-        if (!desc.spawnsChild)
-            names.emplace(desc.name);
-    return names;
-}
-
-} // namespace endo
+} // namespace endo::commands

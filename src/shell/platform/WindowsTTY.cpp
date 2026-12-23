@@ -57,6 +57,11 @@ core::platform::NativeHandle WindowsTTY::outputFd() const noexcept
     return _hStdout;
 }
 
+core::platform::NativeHandle WindowsTTY::errorFd() const noexcept
+{
+    return GetStdHandle(STD_ERROR_HANDLE);
+}
+
 bool WindowsTTY::isTerminal() const noexcept
 {
     DWORD mode;

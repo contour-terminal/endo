@@ -414,6 +414,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
         }
 #endif
         _currentProcessGroupPids.clear();
+        _pipelineInputLeft = false;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
     }

@@ -156,8 +156,6 @@ add_library(endo-shell STATIC
     # Builtins
     builtins/InlineCommandDescriptor.hpp
     builtins/InlineCommandDescriptors.cpp
-    builtins/InlineArgParser.hpp
-    builtins/InlineArgParser.cpp
     builtins/WhichDescriptor.hpp
     builtins/WhichDescriptor.cpp
     builtins/InlineCommands.cpp
@@ -249,7 +247,7 @@ else()
     endif()
 endif()
 
-target_link_libraries(endo-shell PUBLIC endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
+target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
     target_link_libraries(endo-shell PUBLIC CoreVM-wasm)
@@ -310,8 +308,6 @@ if(ENDO_TESTING)
         ShellIntegration_test.cpp
         output/TableFormatter_test.cpp
         DirectoryConfig_test.cpp
-        builtins/InlineArgParser_test.cpp
-        builtins/CatRenderMode_test.cpp
         commands/FindExpression_test.cpp
         commands/GrepCommand_test.cpp
         commands/TimeoutCommand_test.cpp

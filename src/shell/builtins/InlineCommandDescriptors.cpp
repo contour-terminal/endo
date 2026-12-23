@@ -3,7 +3,9 @@
 #include <shell/builtins/InlineCommandDescriptor.hpp>
 
 #include <algorithm>
-#include <array>
+#include <format>
+#include <iterator>
+#include <vector>
 
 namespace endo
 {
@@ -13,25 +15,6 @@ namespace endo
 // ---------------------------------------------------------------------------
 
 // clang-format off
-
-static constexpr InlineOptionDef EchoOptions[] = {
-    { .shortFlag = "-n", .longFlag = {},    .description = "Do not output the trailing newline" },
-    { .shortFlag = "-e", .longFlag = {},    .description = "Enable interpretation of backslash escapes" },
-};
-
-static constexpr InlineOptionDef CatOptions[] = {
-    { .shortFlag = "-n", .longFlag = "--number",          .description = "Number all output lines" },
-    { .shortFlag = "-b", .longFlag = "--number-nonblank", .description = "Number non-blank output lines (overrides -n)" },
-    { .shortFlag = "-s", .longFlag = "--squeeze-blank",   .description = "Suppress repeated empty output lines" },
-    { .shortFlag = "-E", .longFlag = "--show-ends",       .description = "Display $ at end of each line" },
-    { .shortFlag = "-T", .longFlag = "--show-tabs",       .description = "Display TAB characters as ^I" },
-    { .shortFlag = "-A", .longFlag = "--show-all",        .description = "Equivalent to -ET" },
-    { .shortFlag = "-r", .longFlag = "--range",           .description = "Show only lines in the given START..END range", .takesValue = true },
-    { .shortFlag = "-c", .longFlag = "--columns",         .description = "Target image width in terminal columns", .takesValue = true },
-    { .shortFlag = "-R", .longFlag = "--rows",            .description = "Target image height in terminal rows", .takesValue = true },
-    { .shortFlag = {},   .longFlag = "--indent",          .description = "Left margin for rendered markdown, in columns (default 1)", .takesValue = true },
-    { .shortFlag = {},   .longFlag = "--raw",             .description = "Disable all rendering (markdown, images, highlighting)" },
-};
 
 static constexpr InlineOptionDef ClipOptions[] = {
     { .shortFlag = "-t", .longFlag = "--type", .description = "MIME type of the data (default: text/plain)", .takesValue = true },
@@ -113,49 +96,6 @@ static constexpr InlineOptionDef MktempOptions[] = {
     { .shortFlag = "-p", .longFlag = {}, .description = "Use DIR as the base directory", .takesValue = true },
 };
 
-static constexpr InlineOptionDef HeadOptions[] = {
-    { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true },
-};
-
-static constexpr InlineOptionDef TailOptions[] = {
-    { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true },
-    { .shortFlag = "-f", .longFlag = {}, .description = "Follow: output appended data as file grows" },
-};
-
-static constexpr InlineOptionDef WcOptions[] = {
-    { .shortFlag = "-l", .longFlag = {}, .description = "Print line count" },
-    { .shortFlag = "-w", .longFlag = {}, .description = "Print word count" },
-    { .shortFlag = "-c", .longFlag = {}, .description = "Print character count" },
-};
-
-static constexpr InlineOptionDef SortOptions[] = {
-    { .shortFlag = "-r", .longFlag = {}, .description = "Reverse sort order" },
-    { .shortFlag = "-n", .longFlag = {}, .description = "Compare according to numerical value" },
-    { .shortFlag = "-u", .longFlag = {}, .description = "Output only unique lines" },
-    { .shortFlag = "-k", .longFlag = {}, .description = "Sort by key field number", .takesValue = true },
-};
-
-static constexpr InlineOptionDef UniqOptions[] = {
-    { .shortFlag = "-c", .longFlag = {}, .description = "Prefix lines with occurrence count" },
-    { .shortFlag = "-d", .longFlag = {}, .description = "Only print duplicate lines" },
-    { .shortFlag = "-i", .longFlag = {}, .description = "Ignore case when comparing" },
-};
-
-static constexpr InlineOptionDef CutOptions[] = {
-    { .shortFlag = "-d", .longFlag = {}, .description = "Field delimiter (default: tab)", .takesValue = true },
-    { .shortFlag = "-f", .longFlag = {}, .description = "Select fields (e.g., 1, 1-3, 1,3)", .takesValue = true },
-    { .shortFlag = "-c", .longFlag = {}, .description = "Select characters (e.g., 1-5, 3)", .takesValue = true },
-};
-
-static constexpr InlineOptionDef TrOptions[] = {
-    { .shortFlag = "-d", .longFlag = {}, .description = "Delete characters in SET1" },
-    { .shortFlag = "-s", .longFlag = {}, .description = "Squeeze repeated output characters" },
-};
-
-static constexpr InlineOptionDef TeeOptions[] = {
-    { .shortFlag = "-a", .longFlag = "--append", .description = "Append to files instead of overwriting" },
-};
-
 static constexpr InlineOptionDef PkillOptions[] = {
     { .shortFlag = "-s", .longFlag = {}, .description = "Signal to send (name or number)", .takesValue = true },
     { .shortFlag = "-f", .longFlag = {}, .description = "Match against the full command line" },
@@ -194,16 +134,18 @@ static constexpr InlineOptionDef PidofOptions[] = {
 namespace
 {
     /// Adapts a Shell member implementing a builtin that reads no stdin to
-    /// InlineCommandDescriptor::NoStdinFn.
+    /// InlineCommandDescriptor::ShellFunction.
     template <int (Shell::*Method)(CoreVM::CoreStringArray const&, core::platform::NativeHandle)>
     int invokeNoStdin(Shell& shell,
                       CoreVM::CoreStringArray const& args,
-                      core::platform::NativeHandle outputFd)
+                      core::platform::NativeHandle outputFd,
+                      core::platform::NativeHandle /*stdinFd*/)
     {
         return (shell.*Method)(args, outputFd);
     }
 
-    /// Adapts a Shell member implementing a builtin that reads stdin to InlineCommandDescriptor::WithStdinFn.
+    /// Adapts a Shell member implementing a builtin that reads stdin to
+    /// InlineCommandDescriptor::ShellFunction.
     template <int (Shell::*Method)(
         CoreVM::CoreStringArray const&, core::platform::NativeHandle, core::platform::NativeHandle)>
     int invokeWithStdin(Shell& shell,
@@ -223,179 +165,108 @@ namespace
 std::span<InlineCommandDescriptor const> Shell::inlineCommandDescriptors()
 {
     // clang-format off
-    /// Alphabetically sorted table of all inline builtins.
-    /// Adding a new builtin: insert a single entry here (keep sort order!)
-    /// + implement the executeInlineXxx function.
-    static const InlineCommandDescriptor table[] = {
-        { .name = ".",         .briefDescription = "Execute a script in the current shell context.",
+    /// The builtins that need the shell itself or have not moved to src/commands yet.
+    /// Adding a new one: insert a single entry here + implement the executeInlineXxx function.
+    static constexpr InlineCommandDescriptor ShellCommands[] = {
+        { { .name = ".",         .briefDescription = "Execute a script in the current shell context.",
           .usageLine = ". FILE [ARGS...]",
-          .options = {}, .acceptsFileArgs = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineSource> },
-        { .name = "basename",  .briefDescription = "Strip directory and suffix from pathname.",
-          .usageLine = "basename PATH [SUFFIX]",
-          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = false,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineBasename> },
-        { .name = "cal",       .briefDescription = "Display a colorful calendar for a month or year.",
+          .options = {}, .acceptsFileArgs = true }, &invokeNoStdin<&Shell::executeInlineSource> },
+        { { .name = "cal",       .briefDescription = "Display a colorful calendar for a month or year.",
           .usageLine = "cal [OPTIONS] [[MONTH] YEAR]",
-          .options = CalOptions,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineCal> },
-        { .name = "cat",       .briefDescription = "Concatenate and display files.",
-          .usageLine = "cat [OPTIONS] [FILE...]",
-          .options = CatOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineCat> },
-        { .name = "clip",      .briefDescription = "Copy standard input or text to the clipboard via the terminal.",
+          .options = CalOptions }, &invokeNoStdin<&Shell::executeInlineCal> },
+        { { .name = "clip",      .briefDescription = "Copy standard input or text to the clipboard via the terminal.",
           .usageLine = "clip [OPTIONS] [TEXT...]",
-          .options = ClipOptions,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineClip> },
-        { .name = "cp",        .briefDescription = "Copy files and directories.",
+          .options = ClipOptions }, &invokeWithStdin<&Shell::executeInlineClip> },
+        { { .name = "cp",        .briefDescription = "Copy files and directories.",
           .usageLine = "cp [OPTIONS] SOURCE... DEST",
-          .options = CpOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineCp> },
-        { .name = "cut",       .briefDescription = "Extract fields or characters from lines.",
-          .usageLine = "cut [OPTIONS] [FILE...]",
-          .options = CutOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineCut> },
-        { .name = "date",      .briefDescription = "Print or format the current date and time.",
+          .options = CpOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineCp> },
+        { { .name = "date",      .briefDescription = "Print or format the current date and time.",
           .usageLine = "date [OPTIONS]",
-          .options = DateOptions,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineDate> },
-        { .name = "dirconfig", .briefDescription = "Manage per-directory configuration.",
-          .usageLine = "dirconfig SUBCOMMAND [PATH]",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineDirConfig> },
-        { .name = "dirname",   .briefDescription = "Strip last component from pathname.",
-          .usageLine = "dirname PATH",
-          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = false,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineDirname> },
-        { .name = "echo",      .briefDescription = "Write arguments to standard output.",
-          .usageLine = "echo [OPTIONS] [STRING...]",
-          .options = EchoOptions,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineEcho> },
-        { .name = "find",      .briefDescription = "Search for files in directory hierarchies.",
+          .options = DateOptions }, &invokeNoStdin<&Shell::executeInlineDate> },
+        { { .name = "dirconfig", .briefDescription = "Manage per-directory configuration.",
+          .usageLine = "dirconfig SUBCOMMAND [PATH]" }, &invokeNoStdin<&Shell::executeInlineDirConfig> },
+        { { .name = "find",      .briefDescription = "Search for files in directory hierarchies.",
           .usageLine = "find [PATH...] [EXPRESSION]",
-          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineFind> },
-        { .name = "grep",      .briefDescription = "Search for patterns in files.",
+          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineFind> },
+        { { .name = "grep",      .briefDescription = "Search for patterns in files.",
           .usageLine = "grep [OPTIONS] PATTERN [FILE...]",
-          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineGrep> },
-        { .name = "head",      .briefDescription = "Output the first lines of files.",
-          .usageLine = "head [OPTIONS] [FILE...]",
-          .options = HeadOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineHead> },
-        { .name = "history",   .briefDescription = "Display or manage command history.",
-          .usageLine = "history [N | search PATTERN | clear]",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineHistory> },
-        { .name = "hostname",  .briefDescription = "Print the system hostname.",
-          .usageLine = "hostname",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineHostname> },
-        { .name = "kill",      .briefDescription = "Send signals to processes or jobs.",
-          .usageLine = "kill [-SIGNAL] PID|%JOB ...",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineKill> },
-        { .name = "ln",        .briefDescription = "Create hard or symbolic links.",
+          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeWithStdin<&Shell::executeInlineGrep> },
+        { { .name = "history",   .briefDescription = "Display or manage command history.",
+          .usageLine = "history [N | search PATTERN | clear]" }, &invokeNoStdin<&Shell::executeInlineHistory> },
+        { { .name = "hostname",  .briefDescription = "Print the system hostname.",
+          .usageLine = "hostname" }, &invokeNoStdin<&Shell::executeInlineHostname> },
+        { { .name = "kill",      .briefDescription = "Send signals to processes or jobs.",
+          .usageLine = "kill [-SIGNAL] PID|%JOB ..." }, &invokeNoStdin<&Shell::executeInlineKill> },
+        { { .name = "ln",        .briefDescription = "Create hard or symbolic links.",
           .usageLine = "ln [OPTIONS] TARGET [LINK_NAME] | ln [OPTIONS] TARGET... DIRECTORY",
-          .options = LnOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineLn> },
-        { .name = "mkdir",     .briefDescription = "Create directories.",
+          .options = LnOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineLn> },
+        { { .name = "mkdir",     .briefDescription = "Create directories.",
           .usageLine = "mkdir [OPTIONS] DIRECTORY...",
-          .options = MkdirOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineMkdir> },
-        { .name = "mktemp",    .briefDescription = "Create a temporary file or directory.",
+          .options = MkdirOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineMkdir> },
+        { { .name = "mktemp",    .briefDescription = "Create a temporary file or directory.",
           .usageLine = "mktemp [OPTIONS]",
-          .options = MktempOptions,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineMktemp> },
-        { .name = "mv",        .briefDescription = "Move or rename files and directories.",
+          .options = MktempOptions }, &invokeNoStdin<&Shell::executeInlineMktemp> },
+        { { .name = "mv",        .briefDescription = "Move or rename files and directories.",
           .usageLine = "mv [OPTIONS] SOURCE... DEST",
-          .options = MvOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineMv> },
-        { .name = "nproc",    .briefDescription = "Print the number of available processing units.",
+          .options = MvOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineMv> },
+        { { .name = "nproc",    .briefDescription = "Print the number of available processing units.",
           .usageLine = "nproc [OPTIONS]",
-          .options = NprocOptions,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineNproc> },
-        { .name = "pgrep",     .briefDescription = "Print PIDs of processes matched by name or command-line pattern.",
+          .options = NprocOptions }, &invokeNoStdin<&Shell::executeInlineNproc> },
+        { { .name = "pgrep",     .briefDescription = "Print PIDs of processes matched by name or command-line pattern.",
           .usageLine = "pgrep [OPTIONS] PATTERN",
           .options = PgrepOptions,
           .positionalQuery = { .queryTag = "process-names", .description = "Process name pattern",
-                               .overrideFlag = "-f", .overrideQueryTag = "process-command-lines" },
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlinePgrep> },
-        { .name = "pidof",     .briefDescription = "Print PIDs of running processes matching program names.",
+                               .overrideFlag = "-f", .overrideQueryTag = "process-command-lines" } }, &invokeNoStdin<&Shell::executeInlinePgrep> },
+        { { .name = "pidof",     .briefDescription = "Print PIDs of running processes matching program names.",
           .usageLine = "pidof [OPTIONS] PROGRAM...",
           .options = PidofOptions,
-          .positionalQuery = { .queryTag = "process-names", .description = "Program name", .repeatable = true },
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlinePidof> },
-        { .name = "pkill",     .briefDescription = "Send signals to processes matched by name or command-line pattern.",
+          .positionalQuery = { .queryTag = "process-names", .description = "Program name", .repeatable = true } }, &invokeNoStdin<&Shell::executeInlinePidof> },
+        { { .name = "pkill",     .briefDescription = "Send signals to processes matched by name or command-line pattern.",
           .usageLine = "pkill [OPTIONS] [-SIGNAL] PATTERN",
           .options = PkillOptions,
           .positionalQuery = { .queryTag = "process-names", .description = "Process name pattern",
-                               .overrideFlag = "-f", .overrideQueryTag = "process-command-lines" },
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlinePkill> },
-        { .name = "pwd",      .briefDescription = "Print the current working directory.",
+                               .overrideFlag = "-f", .overrideQueryTag = "process-command-lines" } }, &invokeNoStdin<&Shell::executeInlinePkill> },
+        { { .name = "pwd",      .briefDescription = "Print the current working directory.",
           .usageLine = "pwd",
-          .options = {},
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlinePwd> },
-        { .name = "realpath",  .briefDescription = "Resolve path to absolute canonical form.",
+          .options = {} }, &invokeNoStdin<&Shell::executeInlinePwd> },
+        { { .name = "realpath",  .briefDescription = "Resolve path to absolute canonical form.",
           .usageLine = "realpath PATH...",
-          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineRealpath> },
-        { .name = "rm",        .briefDescription = "Remove files and directories.",
+          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineRealpath> },
+        { { .name = "rm",        .briefDescription = "Remove files and directories.",
           .usageLine = "rm [OPTIONS] FILE...",
-          .options = RmOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineRm> },
-        { .name = "set-user-var", .briefDescription = "Publish a user variable to the terminal (OSC 1337 SetUserVar).",
-          .usageLine = "set-user-var NAME VALUE",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineSetUserVar> },
-        { .name = "sleep",     .briefDescription = "Pause execution for a specified duration.",
-          .usageLine = "sleep DURATION",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineSleep> },
-        { .name = "sort",      .briefDescription = "Sort lines of text.",
-          .usageLine = "sort [OPTIONS] [FILE...]",
-          .options = SortOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineSort> },
-        { .name = "source",    .briefDescription = "Execute a script in the current shell context.",
+          .options = RmOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineRm> },
+        { { .name = "set-user-var", .briefDescription = "Publish a user variable to the terminal (OSC 1337 SetUserVar).",
+          .usageLine = "set-user-var NAME VALUE" }, &invokeNoStdin<&Shell::executeInlineSetUserVar> },
+        { { .name = "sleep",     .briefDescription = "Pause execution for a specified duration.",
+          .usageLine = "sleep DURATION" }, &invokeNoStdin<&Shell::executeInlineSleep> },
+        { { .name = "source",    .briefDescription = "Execute a script in the current shell context.",
           .usageLine = "source FILE [ARGS...]",
-          .options = {}, .acceptsFileArgs = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineSource> },
-        { .name = "source-env", .briefDescription = "Import environment from an external script.",
+          .options = {}, .acceptsFileArgs = true }, &invokeNoStdin<&Shell::executeInlineSource> },
+        { { .name = "source-env", .briefDescription = "Import environment from an external script.",
           .usageLine = "source-env SCRIPT [ARGS...]",
-          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = false,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineSourceEnv> },
-        { .name = "tail",      .briefDescription = "Output the last lines of files.",
-          .usageLine = "tail [OPTIONS] [FILE...]",
-          .options = TailOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineTail> },
-        { .name = "tee",       .briefDescription = "Read stdin, write to stdout and files.",
-          .usageLine = "tee [OPTIONS] [FILE...]",
-          .options = TeeOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineTee> },
-        { .name = "timeout",   .briefDescription = "Run a command with a time limit.",
+          .options = {}, .acceptsFileArgs = true, .fileArgsRepeatable = false }, &invokeNoStdin<&Shell::executeInlineSourceEnv> },
+        { { .name = "timeout",   .briefDescription = "Run a command with a time limit.",
           .usageLine = "timeout [OPTIONS] DURATION COMMAND [ARG...]",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineTimeout>,
-          .spawnsChild = true },
-        { .name = "touch",     .briefDescription = "Create files or update timestamps.",
+          .spawnsChild = true }, &invokeNoStdin<&Shell::executeInlineTimeout> },
+        { { .name = "touch",     .briefDescription = "Create files or update timestamps.",
           .usageLine = "touch [OPTIONS] FILE...",
-          .options = TouchOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineTouch> },
-        { .name = "tr",        .briefDescription = "Translate or delete characters.",
-          .usageLine = "tr [OPTIONS] SET1 [SET2]",
-          .options = TrOptions,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineTr> },
-        { .name = "uname",     .briefDescription = "Print system information.",
+          .options = TouchOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true }, &invokeNoStdin<&Shell::executeInlineTouch> },
+        { { .name = "uname",     .briefDescription = "Print system information.",
           .usageLine = "uname [OPTIONS]",
-          .options = UnameOptions,
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineUname> },
-        { .name = "uniq",      .briefDescription = "Filter adjacent duplicate lines.",
-          .usageLine = "uniq [OPTIONS] [FILE]",
-          .options = UniqOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineUniq> },
-        { .name = "wc",        .briefDescription = "Count lines, words, and characters.",
-          .usageLine = "wc [OPTIONS] [FILE...]",
-          .options = WcOptions, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .withStdinFn = &invokeWithStdin<&Shell::executeInlineWc> },
-        { .name = "whoami",    .briefDescription = "Print the current username.",
-          .usageLine = "whoami",
-          .noStdinFn = &invokeNoStdin<&Shell::executeInlineWhoami> },
+          .options = UnameOptions }, &invokeNoStdin<&Shell::executeInlineUname> },
+        { { .name = "whoami",    .briefDescription = "Print the current username.",
+          .usageLine = "whoami" }, &invokeNoStdin<&Shell::executeInlineWhoami> },
     };
     // clang-format on
 
+    static auto const table = [] {
+        auto all = std::vector(std::begin(ShellCommands), std::end(ShellCommands));
+        for (auto const& description: commands::commandTable())
+            all.push_back({ description, nullptr });
+        // findInlineBuiltin() searches by name.
+        std::ranges::sort(all, {}, &InlineCommandDescriptor::name);
+        return all;
+    }();
     return table;
 }
 
@@ -404,9 +275,9 @@ int InlineCommandDescriptor::execute(Shell& shell,
                                      core::platform::NativeHandle outputFd,
                                      core::platform::NativeHandle stdinFd) const
 {
-    if (withStdinFn)
-        return withStdinFn(shell, args, outputFd, stdinFd);
-    return noStdinFn(shell, args, outputFd);
+    if (shellFunction != nullptr)
+        return shellFunction(shell, args, outputFd, stdinFd);
+    return shell.runCommand(run, args, outputFd, stdinFd);
 }
 
 InlineCommandDescriptor const* Shell::findInlineBuiltin(std::string_view name)
@@ -416,6 +287,97 @@ InlineCommandDescriptor const* Shell::findInlineBuiltin(std::string_view name)
     if (it == table.end() || it->name != name)
         return nullptr;
     return &*it;
+}
+
+// ---------------------------------------------------------------------------
+// Completion spec generation
+// ---------------------------------------------------------------------------
+
+CommandSpec specFromInlineDescriptor(InlineCommandDescriptor const& desc)
+{
+    CommandSpec spec;
+    spec.command = std::string(desc.name);
+    spec.description = std::string(desc.briefDescription);
+
+    // Convert options
+    for (auto const& opt: desc.options)
+    {
+        OptionDef optDef;
+        optDef.longName = std::string(opt.longFlag);
+        optDef.shortName = std::string(opt.shortFlag);
+        optDef.description = std::string(opt.description);
+        optDef.valueKind = opt.takesValue ? OptionValueKind::String : OptionValueKind::None;
+        spec.globalOptions.push_back(std::move(optDef));
+    }
+
+    // Always add --help
+    spec.globalOptions.push_back(
+        OptionDef { .longName = "--help", .shortName = "-h", .description = "Show help" });
+
+    // Positional args
+    if (!desc.positionalQuery.queryTag.empty())
+    {
+        auto overrides = std::vector<std::pair<std::string, std::string>> {};
+        if (!desc.positionalQuery.overrideFlag.empty())
+            overrides.emplace_back(std::string(desc.positionalQuery.overrideFlag),
+                                   std::string(desc.positionalQuery.overrideQueryTag));
+        spec.positionalArgs.push_back(ArgDef { .kind = ArgKind::DynamicQuery,
+                                               .description = std::string(desc.positionalQuery.description),
+                                               .queryTag = std::string(desc.positionalQuery.queryTag),
+                                               .repeatable = desc.positionalQuery.repeatable,
+                                               .optionQueryOverrides = std::move(overrides) });
+    }
+    else if (desc.acceptsFileArgs)
+    {
+        spec.positionalArgs.push_back(ArgDef {
+            .kind = ArgKind::Path, .description = "File(s)", .repeatable = desc.fileArgsRepeatable });
+    }
+
+    return spec;
+}
+
+std::vector<CommandSpec> generateBuiltinCompletionSpecs(std::span<InlineCommandDescriptor const> descriptors)
+{
+    std::vector<CommandSpec> specs;
+    specs.reserve(descriptors.size());
+
+    for (auto const& desc: descriptors)
+        specs.push_back(specFromInlineDescriptor(desc));
+
+    return specs;
+}
+
+// ---------------------------------------------------------------------------
+// LSP/completion builtin info generation
+// ---------------------------------------------------------------------------
+
+std::vector<BuiltinInfo> inlineBuiltinInfos(std::span<InlineCommandDescriptor const> descriptors)
+{
+    std::vector<BuiltinInfo> infos;
+    infos.reserve(descriptors.size());
+
+    for (auto const& desc: descriptors)
+    {
+        auto detail = std::format("**{}** -- builtin\n\n{}", desc.name, desc.briefDescription);
+        infos.push_back(BuiltinInfo {
+            .name = std::string(desc.name),
+            .description = "builtin",
+            .isProperty = false,
+            .detail = std::move(detail),
+        });
+    }
+
+    return infos;
+}
+
+std::unordered_set<std::string> inProcessInlineBuiltinNames(
+    std::span<InlineCommandDescriptor const> descriptors)
+{
+    auto names = std::unordered_set<std::string> {};
+    for (auto const& desc: descriptors)
+        if (!desc.spawnsChild)
+            names.emplace(desc.name);
+    return names;
 }
 
 } // namespace endo

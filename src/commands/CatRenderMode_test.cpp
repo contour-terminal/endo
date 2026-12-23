@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/builtins/CatRenderMode.hpp>
-
 #include <catch2/catch_test_macros.hpp>
 
-using namespace endo;
+#include <commands/CatRenderMode.hpp>
+
+using namespace endo::commands;
 using core::tui::LanguageId;
 
 namespace

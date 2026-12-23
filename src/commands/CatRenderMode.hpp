@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace endo
+namespace endo::commands
 {
 
 /// @brief Default left margin, in columns, for markdown rendered by `cat`.
@@ -80,4 +80,4 @@ struct CatRenderContext
     return outputIsTty && !rawMode && language != core::tui::LanguageId::None;
 }
 
-} // namespace endo
+} // namespace endo::commands

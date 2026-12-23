@@ -721,7 +721,19 @@ Shell::Shell(TTY& tty,
     _sixelCapability { std::make_unique<TerminalSixelCapability>(tty, env) },
     _clipboardWriter { std::make_unique<core::tui::ClipboardWriter>(core::tui::openControllingTerminal,
                                                                     core::platform::defaultSteadyClock()) },
-    _processManager { processManager }
+    _processManager { processManager },
+    _stopCommand { [] {
+        core::platform::SignalHandler::processSignalFd();
+        return core::platform::SignalHandler::hasPendingSigint();
+    } },
+    _commandHooks {
+        .jobGroup = [this](int id) -> std::optional<core::platform::ProcessId> {
+            auto const* const job = jobTable.getJob(id);
+            return job != nullptr ? std::optional { job->pgid } : std::nullopt;
+        },
+        .childEnded = [this](WaitResult const& result,
+                             int exitCode) { recordForegroundWait(result, exitCode); },
+    }
 {
     // Shell::_interactive is the single source of truth; setInteractive() keeps the emitter in step.
     _shellIntegration.setInteractive(_interactive);

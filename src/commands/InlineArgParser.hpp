@@ -4,10 +4,6 @@
 /// @file InlineArgParser.hpp
 /// @brief Shared POSIX-style argument parser for inline builtin commands.
 
-#include <shell/builtins/InlineCommandDescriptor.hpp>
-
-#include <CoreVM/CoreVM.hpp>
-
 #include <optional>
 #include <span>
 #include <string>
@@ -15,7 +11,9 @@
 #include <utility>
 #include <vector>
 
-namespace endo
+#include <commands/Table.hpp>
+
+namespace endo::commands
 {
 
 /// @brief Result of parsing args for an inline builtin.
@@ -56,7 +54,12 @@ struct ParsedInlineArgs
 /// @param args The full argument array including command name at index 0.
 /// @param options The option definitions from the command descriptor.
 /// @return The parsed result; caller checks helpRequested first.
-[[nodiscard]] ParsedInlineArgs parseInlineArgs(CoreVM::CoreStringArray const& args,
+[[nodiscard]] ParsedInlineArgs parseInlineArgs(std::span<std::string const> args,
                                                std::span<InlineOptionDef const> options);
 
-} // namespace endo
+/// @brief Reads a number that takes up all of @p text.
+/// @param text Its digits, with a `-` in front if it is negative.
+/// @return The number, or std::nullopt if the text is anything else.
+[[nodiscard]] std::optional<int> parseNumber(std::string_view text) noexcept;
+
+} // namespace endo::commands

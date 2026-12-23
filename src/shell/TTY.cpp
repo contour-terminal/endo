@@ -89,6 +89,11 @@ core::platform::NativeHandle RealTTY::outputFd() const noexcept
     return STDOUT_FILENO;
 }
 
+core::platform::NativeHandle RealTTY::errorFd() const noexcept
+{
+    return STDERR_FILENO;
+}
+
 bool RealTTY::isTerminal() const noexcept
 {
     return _hasTTY;
@@ -217,6 +222,11 @@ core::platform::NativeHandle TestPTY::inputFd() const noexcept
 }
 
 core::platform::NativeHandle TestPTY::outputFd() const noexcept
+{
+    return _ptySlave;
+}
+
+core::platform::NativeHandle TestPTY::errorFd() const noexcept
 {
     return _ptySlave;
 }

@@ -1058,6 +1058,16 @@ TEST_CASE("shell.builtin.head_pipe_regression")
     CHECK(shell.exitCode == 0);
 }
 
+TEST_CASE("shell.builtin.head_ends_an_endless_program")
+{
+    if (!std::filesystem::exists("/usr/bin/yes") && !std::filesystem::exists("/bin/yes"))
+        SKIP("no yes(1) on this platform");
+    // That `yes` cannot write any more is no failure of the pipeline.
+    TestShell shell;
+    CHECK(escape(shell("yes | head -n 3").output()) == escape("y\ny\ny\n"));
+    CHECK(shell.exitCode == 0);
+}
+
 TEST_CASE("shell.builtin.grep_sigint_returns_130")
 {
     // Simulate SIGINT before grep reads stdin.

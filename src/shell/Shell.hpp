@@ -19,6 +19,7 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -63,8 +64,10 @@ struct AgentRunOptions;
 #endif
 #include <core/platform/SignalHandler.hpp>
 
+#include <commands/Table.hpp>
 #include <platform/Pipe.hpp>
 #include <platform/Process.hpp>
+#include <platform/ProcessProvider.hpp>
 
 namespace core::tui
 {
@@ -373,15 +376,21 @@ class Shell final: public core::platform::SignalCallback
     /// @return Pointer to the descriptor, or nullptr if not found.
     [[nodiscard]] static InlineCommandDescriptor const* findInlineBuiltin(std::string_view name);
 
+    /// @brief Runs a command of src/commands in this shell. A Ctrl-C that ended it is dealt with then.
+    /// @param command The command.
+    /// @param args Its name and its arguments.
+    /// @param outputFd File descriptor for stdout output.
+    /// @param inputFd File descriptor for stdin input.
+    /// @return Its exit code.
+    [[nodiscard]] int runCommand(commands::Command command,
+                                 CoreVM::CoreStringArray const& args,
+                                 core::platform::NativeHandle outputFd,
+                                 core::platform::NativeHandle inputFd);
+
   private:
     // --- Inline command implementations (builtins/InlineCommands.cpp) ---
     /// Executes the echo builtin, writing to outputFd. Returns exit code.
-    [[nodiscard]] int executeInlineEcho(CoreVM::CoreStringArray const& args,
-                                        core::platform::NativeHandle outputFd);
     /// Executes the cat builtin, writing to outputFd. Returns exit code.
-    [[nodiscard]] int executeInlineCat(CoreVM::CoreStringArray const& args,
-                                       core::platform::NativeHandle outputFd,
-                                       core::platform::NativeHandle stdinFd);
     /// Executes the sleep builtin, writing help to outputFd. Returns exit code.
     [[nodiscard]] int executeInlineSleep(CoreVM::CoreStringArray const& args,
                                          core::platform::NativeHandle outputFd);
@@ -443,11 +452,7 @@ class Shell final: public core::platform::SignalCallback
     [[nodiscard]] int executeInlinePwd(CoreVM::CoreStringArray const& args,
                                        core::platform::NativeHandle outputFd);
     /// Executes the basename builtin. Returns exit code.
-    [[nodiscard]] int executeInlineBasename(CoreVM::CoreStringArray const& args,
-                                            core::platform::NativeHandle outputFd);
     /// Executes the dirname builtin. Returns exit code.
-    [[nodiscard]] int executeInlineDirname(CoreVM::CoreStringArray const& args,
-                                           core::platform::NativeHandle outputFd);
     /// Executes the realpath builtin. Returns exit code.
     [[nodiscard]] int executeInlineRealpath(CoreVM::CoreStringArray const& args,
                                             core::platform::NativeHandle outputFd);
@@ -461,33 +466,12 @@ class Shell final: public core::platform::SignalCallback
     [[nodiscard]] int executeInlineMktemp(CoreVM::CoreStringArray const& args,
                                           core::platform::NativeHandle outputFd);
     /// Executes the head builtin. Returns exit code.
-    [[nodiscard]] int executeInlineHead(CoreVM::CoreStringArray const& args,
-                                        core::platform::NativeHandle outputFd,
-                                        core::platform::NativeHandle stdinFd);
     /// Executes the tail builtin. Returns exit code.
-    [[nodiscard]] int executeInlineTail(CoreVM::CoreStringArray const& args,
-                                        core::platform::NativeHandle outputFd,
-                                        core::platform::NativeHandle stdinFd);
     /// Executes the wc builtin. Returns exit code.
-    [[nodiscard]] int executeInlineWc(CoreVM::CoreStringArray const& args,
-                                      core::platform::NativeHandle outputFd,
-                                      core::platform::NativeHandle stdinFd);
     /// Executes the sort builtin. Returns exit code.
-    [[nodiscard]] int executeInlineSort(CoreVM::CoreStringArray const& args,
-                                        core::platform::NativeHandle outputFd,
-                                        core::platform::NativeHandle stdinFd);
     /// Executes the uniq builtin. Returns exit code.
-    [[nodiscard]] int executeInlineUniq(CoreVM::CoreStringArray const& args,
-                                        core::platform::NativeHandle outputFd,
-                                        core::platform::NativeHandle stdinFd);
     /// Executes the cut builtin. Returns exit code.
-    [[nodiscard]] int executeInlineCut(CoreVM::CoreStringArray const& args,
-                                       core::platform::NativeHandle outputFd,
-                                       core::platform::NativeHandle stdinFd);
     /// Executes the tr builtin. Returns exit code.
-    [[nodiscard]] int executeInlineTr(CoreVM::CoreStringArray const& args,
-                                      core::platform::NativeHandle outputFd,
-                                      core::platform::NativeHandle stdinFd);
     /// Executes the clip builtin: copies its arguments, or standard input, to the clipboard
     /// through the terminal (OSC 5522 or OSC 52). Returns exit code.
     [[nodiscard]] int executeInlineClip(CoreVM::CoreStringArray const& args,
@@ -499,9 +483,6 @@ class Shell final: public core::platform::SignalCallback
     [[nodiscard]] int executeInlineSetUserVar(CoreVM::CoreStringArray const& args,
                                               core::platform::NativeHandle outputFd);
     /// Executes the tee builtin. Returns exit code.
-    [[nodiscard]] int executeInlineTee(CoreVM::CoreStringArray const& args,
-                                       core::platform::NativeHandle outputFd,
-                                       core::platform::NativeHandle stdinFd);
     /// Executes the history builtin. Returns exit code.
     [[nodiscard]] int executeInlineHistory(CoreVM::CoreStringArray const& args,
                                            core::platform::NativeHandle outputFd);
@@ -689,6 +670,13 @@ class Shell final: public core::platform::SignalCallback
 
     // --- Shared helpers ---
 
+    /// @brief Collects what a command of src/commands works with.
+    /// @param outputFd File descriptor for stdout output.
+    /// @param inputFd File descriptor for stdin input.
+    /// @return The context. It refers to this shell.
+    [[nodiscard]] commands::Context commandContext(core::platform::NativeHandle outputFd,
+                                                   core::platform::NativeHandle inputFd);
+
     /// @brief Renders markdown help text to a file descriptor.
     ///
     /// When outputFd is a TTY, uses core::tui::MarkdownRenderer for styled output;
@@ -698,22 +686,6 @@ class Shell final: public core::platform::SignalCallback
     /// @return Always 0.
     [[nodiscard]] int renderMarkdownHelp(core::platform::NativeHandle outputFd,
                                          std::string_view markdownContent);
-
-    /// @brief Renders a markdown document to a terminal file descriptor.
-    ///
-    /// Unlike renderMarkdownHelp(), this targets an arbitrary descriptor and
-    /// enables document features: double-width/height titles and inline Sixel
-    /// images resolved relative to the document.
-    ///
-    /// @param outputFd Terminal file descriptor to write to.
-    /// @param markdownContent The document text.
-    /// @param baseDir Directory the document lives in; relative image paths resolve here.
-    /// @param indent Left margin in columns applied to every rendered line.
-    /// @return Always 0.
-    [[nodiscard]] int renderMarkdownDocument(core::platform::NativeHandle outputFd,
-                                             std::string_view markdownContent,
-                                             std::filesystem::path const& baseDir,
-                                             int indent);
 
     // --- Output builtins (builtins/Output.cpp) ---
     void builtinPrint(CoreVM::Params& context);
@@ -825,6 +797,9 @@ class Shell final: public core::platform::SignalCallback
     std::unique_ptr<DirectoryConfigManager> _dirConfigManager; ///< Per-directory config manager
 
     ProcessManager& _processManager;
+    std::unique_ptr<ProcessProvider> _processProvider = createNativeProcessProvider(); ///< For `pgrep` etc.
+    std::function<bool()> _stopCommand; ///< Whether Ctrl-C was pressed: what a command asks.
+    commands::ShellHooks _commandHooks; ///< How commands reach jobs.
 
     std::unique_ptr<CoreVM::Program> _currentProgram;
     CoreVM::Runner::Globals _globals;
@@ -859,6 +834,9 @@ class Shell final: public core::platform::SignalCallback
 
     std::vector<core::platform::ProcessId> _currentProcessGroupPids;
     std::vector<std::string> _pipelineCommands; ///< Commands in current pipeline for job table display
+    /// Whether a builtin of the current pipeline ended before it had read all that the programs before it
+    /// write, as `head` does. Those may fail then, because nobody reads any more.
+    bool _pipelineInputLeft = false;
     std::optional<core::platform::ProcessId> _leftPid;
     std::optional<core::platform::ProcessId> _rightPid;
 

@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/builtins/InlineArgParser.hpp>
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <span>
 #include <string>
 #include <vector>
 
-using namespace endo;
+#include <commands/InlineArgParser.hpp>
 
-// Helper: build a CoreVM::CoreStringArray from an initializer list
+using namespace endo::commands;
+
+// Helper: build a std::vector<std::string> from an initializer list
 namespace
 {
 
-CoreVM::CoreStringArray makeArgs(std::initializer_list<std::string_view> items)
+std::vector<std::string> makeArgs(std::initializer_list<std::string_view> items)
 {
-    CoreVM::CoreStringArray arr;
+    std::vector<std::string> arr;
     for (auto const& item: items)
         arr.emplace_back(item);
     return arr;
@@ -335,7 +335,7 @@ TEST_CASE("InlineArgParser.getFlagValue_returns_last_occurrence", "[argparser]")
 
 TEST_CASE("InlineArgParser.generateHelp_includes_title", "[argparser]")
 {
-    InlineCommandDescriptor desc {
+    CommandDescription desc {
         .name = "head",
         .briefDescription = "Output the first lines of files.",
         .usageLine = "head [OPTIONS] [FILE...]",
@@ -347,7 +347,7 @@ TEST_CASE("InlineArgParser.generateHelp_includes_title", "[argparser]")
 
 TEST_CASE("InlineArgParser.generateHelp_includes_description", "[argparser]")
 {
-    InlineCommandDescriptor desc {
+    CommandDescription desc {
         .name = "head",
         .briefDescription = "Output the first lines of files.",
         .usageLine = "head [OPTIONS] [FILE...]",
@@ -359,7 +359,7 @@ TEST_CASE("InlineArgParser.generateHelp_includes_description", "[argparser]")
 
 TEST_CASE("InlineArgParser.generateHelp_includes_usage", "[argparser]")
 {
-    InlineCommandDescriptor desc {
+    CommandDescription desc {
         .name = "head",
         .briefDescription = "Output the first lines of files.",
         .usageLine = "head [OPTIONS] [FILE...]",
@@ -371,7 +371,7 @@ TEST_CASE("InlineArgParser.generateHelp_includes_usage", "[argparser]")
 
 TEST_CASE("InlineArgParser.generateHelp_includes_options_table", "[argparser]")
 {
-    InlineCommandDescriptor desc {
+    CommandDescription desc {
         .name = "head",
         .briefDescription = "Output the first lines of files.",
         .usageLine = "head [OPTIONS] [FILE...]",
@@ -386,7 +386,7 @@ TEST_CASE("InlineArgParser.generateHelp_includes_options_table", "[argparser]")
 
 TEST_CASE("InlineArgParser.generateHelp_always_includes_help_option", "[argparser]")
 {
-    InlineCommandDescriptor desc {
+    CommandDescription desc {
         .name = "whoami",
         .briefDescription = "Print the current username.",
         .usageLine = "whoami",
@@ -403,7 +403,7 @@ TEST_CASE("InlineArgParser.generateHelp_with_options_includes_help_row", "[argpa
     constexpr InlineOptionDef Opts[] = {
         { .shortFlag = "-r", .longFlag = {}, .description = "Reverse" },
     };
-    InlineCommandDescriptor desc {
+    CommandDescription desc {
         .name = "sort",
         .briefDescription = "Sort lines.",
         .usageLine = "sort [OPTIONS] [FILE...]",

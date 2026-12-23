@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <core/platform/Types.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <string_view>
+
+namespace endo::platform
+{
+
+/// What waiting for input ended with.
+enum class InputState : std::uint8_t
+{
+    Waiting, ///< Nothing arrived within the time given.
+    Ready,   ///< A read returns at once: with data, or because the input has ended.
+    Failed,  ///< The handle cannot be read.
+};
+
+/// Waits until a file, pipe or terminal has something to read.
+///
+/// On Windows a terminal is ready as soon as a key is pressed, while a read waits for the whole line.
+/// @param input The handle to wait for.
+/// @param timeout How long to wait at most. The wait may end earlier without any input.
+/// @return What the wait ended with.
+[[nodiscard]] InputState waitForInput(core::platform::NativeHandle input, std::chrono::milliseconds timeout);
+
+/// What writing to a handle ended with.
+enum class WriteResult : std::uint8_t
+{
+    Complete, ///< Everything is written.
+    Closed,   ///< The output is a pipe that nobody reads any more.
+    Failed,   ///< Any other error, such as a full disk.
+};
+
+/// Writes all of @p text, waiting as often as the other side needs.
+///
+/// On POSIX, a pipe that nobody reads any more also raises `SIGPIPE`, whose default action ends the process.
+/// This function leaves that to the process: only one that ignores the signal gets @ref WriteResult::Closed.
+/// @param output The handle to write to.
+/// @param text The bytes to write.
+/// @return Whether they were written.
+[[nodiscard]] WriteResult writeAll(core::platform::NativeHandle output, std::string_view text);
+
+} // namespace endo::platform
