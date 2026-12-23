@@ -374,6 +374,13 @@ void Parser::failReservedAs()
         fail(peek().range, "'as' is a reserved word", "choose another name");
 }
 
+/// Fails because the current token stands where a name is defined, but is a word of the language.
+void Parser::failWordAsName()
+{
+    failExpected("a name",
+                 std::format("{} is a word of the language; choose another name", describe(peek())));
+}
+
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
 /// @param hint What to write instead, if more is known about it than its kind.

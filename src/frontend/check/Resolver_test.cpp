@@ -292,6 +292,13 @@ TEST_CASE("Resolver: commands without their '&'", "[frontend][resolver]")
         { "let f () = git log -n",
           "1:12 commands in files start with '&' -> write & in front of it; to subtract, put spaces on both "
           "sides of the '-'\n" },
+        { "let f () = cd \"/tmp\"", "1:12 commands in files start with '&' -> write & in front of it\n" },
+        // What stands behind it means something in a file.
+        { "let f () = failwith \"a\"",
+          "1:12 unknown name 'failwith' -> to run a program, write & in front of it\n" },
+        { "let f () = signum -5",
+          "1:12 unknown name 'signum' -> to run a program, write & in front of it\n" },
+        { "let f x = signum x", "1:11 unknown name 'signum' -> to run a program, write & in front of it\n" },
         // Rather a mistake in a name.
         { "let total = 1\npritnln total", "2:1 unknown name 'pritnln' -> did you mean 'println'?\n" },
         { "let f n = n -zzzz", "1:14 unknown name 'zzzz'\n" },

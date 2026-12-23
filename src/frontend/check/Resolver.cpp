@@ -806,10 +806,25 @@ namespace
                     return;
                 if (call.maybeCommand && _reporter.isLikelyProgram(name->name))
                 {
+                    // `git status` has a word that means nothing in a file; `failwith "a"` does not.
+                    auto const isUnknownWord = [this](syntax::ExprPtr const& argument) {
+                        return isUnknownOption(*argument);
+                    };
+                    if (findBuiltinCommand(name->name) != nullptr
+                        || std::ranges::any_of(call.arguments, isUnknownWord))
+                    {
+                        _errors.add(call.callee->range,
+                                    name->name,
+                                    std::string { StartsLikeCommand },
+                                    "write & in front of it");
+                        return;
+                    }
                     _errors.add(call.callee->range,
                                 name->name,
-                                std::string { StartsLikeCommand },
-                                "write & in front of it");
+                                std::format("unknown name '{}'", name->name),
+                                "to run a program, write & in front of it");
+                    for (auto const& argument: call.arguments)
+                        walk(argument);
                     return;
                 }
             }

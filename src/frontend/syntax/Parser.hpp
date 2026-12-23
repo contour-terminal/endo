@@ -415,6 +415,7 @@ class Parser
     void failSingleQuotes();
     [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
+    void failWordAsName();
     void expectWord(Word word,
                     std::string_view text,
                     std::string_view relation,
@@ -532,6 +533,7 @@ class Parser
 
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
+    [[nodiscard]] bool isDefinedHere();
     void parseLetModifiers(Let& let);
     void failExportedFunction(SourceRange range);
     [[nodiscard]] Binding parseBinding(Opening const& opening, Let const& let);

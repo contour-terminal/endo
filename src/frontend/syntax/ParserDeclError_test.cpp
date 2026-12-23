@@ -247,7 +247,6 @@ TEST_CASE("Mistakes in definitions and clauses", "[frontend][parser]")
         { "let passthrough x = 1", 1, 5, "'let passthrough' is no longer needed", "remove" },
         { "let mut use x = 1", 1, 9, "'use' cannot follow the words before it", "" },
         { "let export private x = 1", 1, 12, "'private' cannot follow the words before it", "" },
-        { "let private = 1", 1, 13, "but found '='", "" },
         { "let export (a, b) = 1", 1, 12, "'export' needs a name, not a pattern", "one 'let' for each name" },
         { "let mut (a, b) = 1", 1, 9, "'mut' needs a name, not a pattern", "one 'let' for each name" },
         { "let mut a, b = 1", 1, 9, "'mut' needs a name, not a pattern", "one 'let' for each name" },

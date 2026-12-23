@@ -177,7 +177,7 @@ TEST_CASE("Library: mistakes in the files")
         // A private function is unknown everywhere else.
         { "let private f (x: i64): i64 = x",
           "let g (x: i64): i64 = f x",
-          "Seq.endo:1:23 commands in files start with '&' -> write & in front of it\n" },
+          "Seq.endo:1:23 unknown name 'f' -> to run a program, write & in front of it\n" },
     }));
     CAPTURE(mistake.prelude);
     CHECK_THAT(errorsIn(mistake.prelude, mistake.seq), Equals(std::string { mistake.expected }));
