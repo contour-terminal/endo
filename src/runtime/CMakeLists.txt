@@ -76,6 +76,8 @@ if(ENDO_TESTING)
     endif()
 
     add_library(endo-runtime STATIC
+        Bigint.cpp
+        Bigint.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp
@@ -91,20 +93,59 @@ if(ENDO_TESTING)
         Session.hpp
         SharedRuntime.cpp
         SharedRuntime.hpp
+        natives/Calendar.cpp
+        natives/Calendar.hpp
+        natives/Clock.cpp
+        natives/Clock.hpp
+        natives/Environment.cpp
+        natives/Environment.hpp
+        natives/Fetch.cpp
+        natives/Fetch.hpp
+        natives/Files.cpp
+        natives/Files.hpp
+        natives/Json.cpp
+        natives/Json.hpp
+        natives/Markdown.cpp
+        natives/Markdown.hpp
+        natives/Paths.cpp
+        natives/Paths.hpp
+        natives/Processes.cpp
+        natives/Processes.hpp
+        natives/System.hpp
+        natives/SystemText.hpp
+        natives/Text.cpp
+        natives/Text.hpp
     )
+    if(WIN32)
+        target_sources(endo-runtime PRIVATE natives/windows/System.cpp)
+    else()
+        target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
+    endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-typedtree isoline::core)
+    target_link_libraries(endo-runtime PUBLIC endo-commands endo-http endo-platform endo-typedtree isoline::core
+        PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
     enable_sanitizers(endo-runtime)
     enable_clang_tidy(endo-runtime)
 
     add_executable(test-endo-runtime
         test_main.cpp
+        Bigint_test.cpp
         Interrupts_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp
         TestEngine.hpp
+        natives/Calendar_test.cpp
+        natives/Clock_test.cpp
+        natives/Environment_test.cpp
+        natives/Fetch_test.cpp
+        natives/Files_test.cpp
+        natives/Json_test.cpp
+        natives/Markdown_test.cpp
+        natives/Paths_test.cpp
+        natives/Processes_test.cpp
+        natives/Text_test.cpp
     )
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)
     add_test(NAME test-endo-runtime COMMAND test-endo-runtime)

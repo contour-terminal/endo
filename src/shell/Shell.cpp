@@ -721,7 +721,31 @@ Shell::Shell(TTY& tty,
     _sixelCapability { std::make_unique<TerminalSixelCapability>(tty, env) },
     _clipboardWriter { std::make_unique<core::tui::ClipboardWriter>(core::tui::openControllingTerminal,
                                                                     core::platform::defaultSteadyClock()) },
-    _processManager { processManager }
+    _processManager { processManager },
+    _stopCommand { [] {
+        core::platform::SignalHandler::processSignalFd();
+        return core::platform::SignalHandler::hasPendingSigint();
+    } },
+    _stopCommandWithProgram { [] {
+#if defined(__linux__)
+        // Here asking takes all pending signals, among them the one for the end of a program. The shell would
+        // then wait for that program itself, and the command would never learn how it ended.
+        return false;
+#else
+        auto const isPressed = core::platform::SignalHandler::hasPendingSigint();
+        if (isPressed)
+            core::platform::SignalHandler::clearPendingSigint();
+        return isPressed;
+#endif
+    } },
+    _commandHooks {
+        .jobGroup = [this](int id) -> std::optional<core::platform::ProcessId> {
+            auto const* const job = jobTable.getJob(id);
+            return job != nullptr ? std::optional { job->pgid } : std::nullopt;
+        },
+        .childEnded = [this](WaitResult const& result,
+                             int exitCode) { recordForegroundWait(result, exitCode); },
+    }
 {
     // Shell::_interactive is the single source of truth; setInteractive() keeps the emitter in step.
     _shellIntegration.setInteractive(_interactive);
@@ -1928,7 +1952,7 @@ void Shell::onSigchld()
         for (core::platform::ProcessId const pid: constJob->pids)
         {
             auto const waitResult = _processManager.wait(pid, WaitFlag::NoHang);
-            if (waitResult.has_value() && (waitResult->exitCode != 0 || !waitResult->stopped))
+            if (waitResult.has_value() && !waitResult->running)
                 jobTable.updateJobState(pid, *waitResult);
         }
     }

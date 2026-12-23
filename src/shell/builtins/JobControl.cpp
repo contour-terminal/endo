@@ -468,6 +468,8 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
+        if (!_cmdBuilderStack.empty())
+            _cmdBuilderStack.pop_back();
         context.setResult(static_cast<CoreVM::CoreNumber>(EXIT_FAILURE));
         return;
     }
@@ -558,6 +560,8 @@ void Shell::builtinCmdExecPipedBackground(CoreVM::Params& context)
     {
         error("Failed to spawn {}: {}", program, toString(spawnResult.error()));
         _exitCode = EXIT_FAILURE;
+        if (!_cmdBuilderStack.empty())
+            _cmdBuilderStack.pop_back();
         context.setResult(CoreVM::CoreNumber(EXIT_FAILURE));
         return;
     }

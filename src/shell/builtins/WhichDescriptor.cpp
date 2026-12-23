@@ -16,11 +16,12 @@ static constexpr InlineOptionDef WhichOptions[] = {
 };
 
 static constexpr InlineCommandDescriptor WhichCommand = {
-    .name = "which",
-    .briefDescription = "Locate executables in the PATH.",
-    .usageLine = "which [OPTIONS] PROGRAM...",
-    .options = WhichOptions,
-    .positionalQuery = { .queryTag = "path-commands", .description = "Program name", .repeatable = true },
+    { .name = "which",
+      .briefDescription = "Locate executables in the PATH.",
+      .usageLine = "which [OPTIONS] PROGRAM...",
+      .options = WhichOptions,
+      .positionalQuery = { .queryTag = "path-commands", .description = "Program name", .repeatable = true } },
+    nullptr,
 };
 
 InlineCommandDescriptor const& whichDescriptor()
