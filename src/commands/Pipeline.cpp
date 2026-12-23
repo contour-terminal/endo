@@ -1024,7 +1024,8 @@ namespace
             for (auto* const threads: { &_commandThreads, &_streamThreads })
                 for (auto& thread: *threads)
                     wakeThread(thread);
-            // Commands that run a program end only with that.
+            // Commands that run a program end only with that. So Interrupt::Abandon waits for a program under
+            // `timeout` that ignores Ctrl-C until that ends. This is accepted, since it is rare.
             ++_state->presses;
             _state->hasChanged.wait_for(lock, InterruptInterval);
         }

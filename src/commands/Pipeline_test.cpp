@@ -554,6 +554,13 @@ TEST_CASE("commands.Pipeline.interrupt.commandThatOpensNamedPipe")
     fixture.takeInterrupt = pressAt(5);
     CHECK(fixture.run({ command("cat", { path }) }) == "stopped");
     close(open(path.c_str(), O_RDWR));
+
+    // Nobody reads this one.
+    auto const unread = fixture.path("unread");
+    REQUIRE(mkfifo(unread.c_str(), 0600) == 0);
+    fixture.takeInterrupt = pressAt(5);
+    CHECK(fixture.run({ command("echo", { "x" }), command("tee", { unread }) }) == "stopped");
+    close(open(unread.c_str(), O_RDWR));
 }
 
 TEST_CASE("commands.Pipeline.interrupt.programUnderTimeout")
