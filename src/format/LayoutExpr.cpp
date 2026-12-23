@@ -54,6 +54,27 @@ namespace
                || std::holds_alternative<Lazy>(expr.node);
     }
 
+    /// @return Whether an expression ends with a command without brackets around it, which takes every word
+    ///         behind it on its line, `else` and `with` too.
+    [[nodiscard]] bool endsInCommand(Expr const& expr) noexcept
+    {
+        if (auto const* const conditional = std::get_if<If>(&expr.node))
+            return endsInCommand(conditional->otherwise != nullptr ? *conditional->otherwise
+                                                                   : *conditional->branches.back().body);
+        if (auto const* const local = std::get_if<LetIn>(&expr.node))
+            return endsInCommand(*local->body);
+        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
+            return endsInCommand(*lambda->body);
+        if (auto const* const binary = std::get_if<Binary>(&expr.node))
+            return endsInCommand(*binary->right);
+        if (auto const* const block = std::get_if<Block>(&expr.node); block && !block->statements.empty())
+        {
+            auto const* const last = std::get_if<ExprStmt>(&block->statements.back()->node);
+            return last != nullptr && endsInCommand(*last->expr);
+        }
+        return std::holds_alternative<CommandExpr>(expr.node);
+    }
+
     /// @return Whether an expression cannot stand behind a `=`, `->` or the like on the same line.
     [[nodiscard]] bool needsOwnLine(Expr const& expr) noexcept
     {
@@ -63,19 +84,6 @@ namespace
             return block->statements.size() > 1;
         return std::holds_alternative<Match>(expr.node) || std::holds_alternative<TryWith>(expr.node)
                || std::holds_alternative<TryFinally>(expr.node) || std::holds_alternative<LetIn>(expr.node);
-    }
-
-    /// @return Whether a word behind an expression on the same line would be an argument of a command.
-    [[nodiscard]] bool endsInCommand(Expr const& expr) noexcept
-    {
-        if (auto const* const block = std::get_if<Block>(&expr.node); block && !block->statements.empty())
-        {
-            auto const* const last = std::get_if<ExprStmt>(&block->statements.back()->node);
-            return last != nullptr && endsInCommand(*last->expr);
-        }
-        if (auto const* const binary = std::get_if<Binary>(&expr.node))
-            return endsInCommand(*binary->right);
-        return std::holds_alternative<CommandExpr>(expr.node);
     }
 
     /// @return Whether an expression that does not fit starts on the line of what it belongs to.
@@ -550,14 +558,20 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
     if (_out.isTrying())
     {
         auto word = std::string_view { "if" };
+        auto isBehindCommand = false;
         for (auto const& each: node.branches)
         {
+            if (isBehindCommand)
+                _out.fail();
             branch(each, word);
             body(*each.body);
+            isBehindCommand = endsInCommand(*each.body);
             word = " elif";
         }
         if (node.otherwise)
         {
+            if (isBehindCommand)
+                _out.fail();
             _out.write(" else");
             body(*node.otherwise);
         }

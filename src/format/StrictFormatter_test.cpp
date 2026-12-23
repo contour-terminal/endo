@@ -137,8 +137,6 @@ TEST_CASE("StrictFormatter: commands", "[format]")
         { "value", "let x = (&  ls -la)\n", "let x = (& ls -la)\n" },
         { "environment", "&{A = \"1\";B = \"2\"} env\n", "& { A = \"1\"; B = \"2\" } env\n" },
         { "redirects", "& a  > out 2>&1  b\n", "& a > out 2>&1 b\n" },
-        // On one line, 'with' would be an argument.
-        { "in a try", "try\n  &  ls\nwith\n| _ -> ()\n", "try\n    & ls\nwith\n| _ -> ()\n" },
     });
 }
 
@@ -498,6 +496,15 @@ TEST_CASE("StrictFormatter: a comment in the middle of code is no mistake of any
             "let g () =\n    let y = f (* a *) 1\n    y\n    # done\n\nlet   z = 2\n",
             "let g () =\n    let y = f (* a *) 1\n    y\n    # done\n\nlet z = 2\n",
         },
+    });
+}
+
+TEST_CASE("StrictFormatter: no keyword goes behind a command on its line", "[format]")
+{
+    check({
+        { "try",
+          "try\n    & no-such-program\nwith\n| Error e -> println e.message\n",
+          "try\n    & no-such-program\nwith\n| Error e -> println e.message\n" },
     });
 }
 
