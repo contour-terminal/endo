@@ -445,8 +445,9 @@ let loadConfig (path: str): result<Config, Error>
   `(f: unit -> unit uses net)`, or `uses none`. So the signature always shows which case applies.
 - Everywhere except parameters, a function type without `uses` means pure. **(call)**
 - **Variadic functions:** calling a known function `let f a ...rest` with its fixed arguments only passes an
-  empty list; with fewer it is a partial application. As a function value it takes the list as its last
-  argument. **(call)**
+  empty list; with fewer it is a partial application. If `...rest` is the only parameter, `f ()` passes the empty
+  list, also if the elements are `unit`; `f (())` passes one `()`. If nothing tells the type of the elements of
+  such an empty list, it is `unit`. As a function value it takes the list as its last argument. **(call)**
 - **Partial application. (call)** `a -> b -> c` and `a -> (b -> c)` are the same type, and a function value
   remembers how many arguments its definition takes. So:
   - Giving a known function fewer arguments than its definition has runs nothing. The resulting

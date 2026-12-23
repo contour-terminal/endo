@@ -11,6 +11,7 @@ add_library(endo-frontend STATIC
     catalogue/LibraryFile.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
+    check/CallArguments.hpp
     check/Checker.hpp
     check/Checker.cpp
     check/ClauseFinder.hpp

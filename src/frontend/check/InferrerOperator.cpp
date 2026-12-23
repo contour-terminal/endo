@@ -109,10 +109,13 @@ bool Inferrer::requireNumber(syntax::Expr const& operand, TermId type, std::stri
     if (result.error().kind == UnifyError::Kind::NoNumber)
     {
         _errors.mismatch(operand, number, type, result.error());
-        return false;
     }
-    auto write = TermWriter { _unifier };
-    _errors.report(valueOf(operand).range, std::format("'{}' needs numbers, got {}", sign, write(type)));
+    else
+    {
+        auto write = TermWriter { _unifier };
+        _errors.report(valueOf(operand).range, std::format("'{}' needs numbers, got {}", sign, write(type)));
+    }
+    _unifier.giveUp(type);
     return false;
 }
 
@@ -153,6 +156,8 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         if (node.op != syntax::BinaryOp::Add)
         {
             wrongTextOperator(expr, node, info->sign);
+            _unifier.giveUp(left);
+            _unifier.giveUp(right);
             giveUp(expr, expected);
             return;
         }
@@ -197,11 +202,16 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
         limit(expr,
               *both,
               node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
-    else if (auto const isSame = _unifier.unify(left, right);
-             isSame || isSame.error().kind == UnifyError::Kind::Mismatch)
-        _errors.differentSides(expr, left, right);
     else
-        _errors.mismatch(*node.right, left, right, isSame.error());
+    {
+        auto const isSame = _unifier.unify(left, right);
+        if (isSame || isSame.error().kind == UnifyError::Kind::Mismatch)
+            _errors.differentSides(expr, left, right);
+        else
+            _errors.mismatch(*node.right, left, right, isSame.error());
+        _unifier.giveUp(left);
+        _unifier.giveUp(right);
+    }
     give(expr, expected, primitive(Primitive::Bool));
 }
 
@@ -247,7 +257,7 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
     else
         _errors.report(
             node.left->range, "this cannot be changed", "define it with 'let mut', or make it a 'ref'");
-    std::ignore = infer(*node.right);
+    _unifier.giveUp(infer(*node.right));
     give(expr, expected, unit);
 }
 

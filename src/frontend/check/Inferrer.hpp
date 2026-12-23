@@ -683,6 +683,7 @@ class Inferrer
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
     std::unordered_map<syntax::NodeId, syntax::Expr const*> _pipedInto;
+    std::vector<TermId> _emptyRests; ///< The types of the elements of each empty `...rest`.
     std::vector<std::pair<syntax::Expr const*, TermId>> _numbers; ///< The literals, to see whether they fit.
 };
 
