@@ -23,8 +23,8 @@
 > **Early Development** — Endo is under active development. The language, builtins, and APIs
 > may change. Feedback and contributions are very welcome!
 
-> **Missing for a while:** `endo format`, tables from the output of commands such as
-> `docker ps`, the debugger (`endo --dap`) and compiling to WebAssembly (`endo -o`).
+> **Missing for a while:** tables from the output of commands such as `docker ps`, the debugger
+> (`endo --dap`) and compiling to WebAssembly (`endo -o`).
 
 ## What Is Endo?
 
@@ -138,6 +138,7 @@ uses console
 let squares = [for x in [1..10] -> x * x]
 let evens = [for x in [1..20] when x % 2 == 0 -> x]
 println evens
+# => [2; 4; 6; 8; 10; 12; 14; 16; 18; 20]
 
 // Recursive processing with pattern matching
 let rec sum (acc: bigint) (lst: list<bigint>): bigint =

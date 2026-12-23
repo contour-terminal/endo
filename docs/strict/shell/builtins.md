@@ -23,6 +23,11 @@ uses env, fs.write, console
 `jobs`, `fg`, `bg`, `wait`, `bind`, `history`, `dirconfig`, `source`, `source-env`,
 `unset` and `set` cannot be used in files.
 
+For some of them a file has another form: `& source "file.endo"` (only in top-level code),
+`(Shell.bind "ctrl+y" "yank")?` for [`bind`](#bind) and `(Shell.loadEnvironment "script" [])?` for
+[`source-env`](#source-env). `jobs`, `fg`, `bg`, `wait`, `history`, `unset` and `dirconfig` are for
+the prompt only.
+
 In a file, the built-ins such as `cd` and `rm` are commands: `& cd dir`, `& rm f`. There are no
 functions of these names.
 
@@ -1007,6 +1012,11 @@ command. The current job is marked with `+`, the previous job with `-`.
 | Done | Job completed normally |
 | Terminated | Job was killed by a signal |
 
+A command that you stop with Ctrl+Z has the exit code 148 on every system that can stop it.
+
+Closing the terminal window ends background jobs too. A program that you start with `nohup` lives
+on.
+
 **Example:**
 
 ```endo-prompt
@@ -1357,7 +1367,11 @@ source ~/.config/endo/utils.endo
 . ./setup-project.endo
 ```
 
-`source` cannot be used in files, `init.endo` included. Files share code with `import`.
+At the prompt you type `source file.endo`. In `init.endo` and in a file that you `source`, write
+`& source "file.endo"`; without the `&` it is an error that shows this form. Both `source` and `.`
+work in top-level code only, also inside an `if`, `match`, `for` or `try`, and not in a function.
+A directory configuration cannot use `source`, and neither can a script or module: share code with
+`import`. A file with a mistake does not run at all.
 
 !!! note
     A `.endo` file run by its path, such as `./script.endo`, runs in a process of its own and does
@@ -1414,6 +1428,11 @@ sourced when you enter a directory. Because these files can execute arbitrary co
 require explicit trust approval. The `dirconfig` command manages this trust database.
 
 If no path is given, defaults to `.local-env.endo` in the current directory.
+
+`dirconfig` is for the prompt only. `dirconfig allow` shows the names that the file defines, with
+those that hide a command at the end, and asks `y/N`; without a terminal it needs `--yes`. The
+approval ends if the file changes, or a module that it imports. More is on the page
+[Moving to the New Language](../migration.md#directory-configurations).
 
 **Subcommands:**
 

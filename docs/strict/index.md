@@ -25,8 +25,9 @@ A cross-platform shell with F#-inspired functional programming.
     Feedback and contributions are very welcome!
 
 !!! note "Missing for a while"
-    After the move to the strict language, `endo format`, tables from the output of commands such
-    as `docker ps`, the debugger and compiling to WebAssembly are not available yet.
+    After the move to the strict language, tables from the output of commands such as `docker ps`,
+    the debugger and compiling to WebAssembly are not available yet. What else changes is on the
+    page [Moving to the New Language](migration.md).
 
 ## What Is Endo?
 
@@ -151,6 +152,7 @@ uses console
 let squares = [for x in [1..10] -> x * x]
 let evens = [for x in [1..20] when x % 2 == 0 -> x]
 println evens
+# => [2; 4; 6; 8; 10; 12; 14; 16; 18; 20]
 
 // Recursive processing with pattern matching
 let rec sum (acc: bigint) (lst: list<bigint>): bigint =

@@ -73,9 +73,11 @@ sudo cmake --install build/clang-release
 
 ## Missing for a While
 
-After the move to the strict language, `endo format`, tables from the output of commands such as
-`docker ps`, the debugger (`endo --dap`) and compiling to WebAssembly (`endo -o`) are not available
-yet.
+After the move to the strict language, tables from the output of commands such as `docker ps`, the
+debugger (`endo --dap`) and compiling to WebAssembly (`endo -o`) are not available yet. What else
+changes is on the page [Moving to the New Language](migration.md).
+
+`endo format` writes a file in the standard form, see [Formatting](format.md).
 
 ## Launch Endo
 

@@ -9,10 +9,11 @@ Endo is a fully interactive shell designed for daily use. It combines familiar s
 conventions with F#-inspired functional programming.
 
 !!! note "Missing for a while"
-    After the move to the strict language, these are not available yet: `endo format`, tables
-    from the output of commands such as `docker ps`, the debugger (`endo --dap`), and compiling
-    to WebAssembly (`endo -o`). Each of them says so and ends with exit code 1, except that the
-    output of a command is simply plain text.
+    After the move to the strict language, these are not available yet: tables from the output
+    of commands such as `docker ps`, the debugger (`endo --dap`), and compiling to WebAssembly
+    (`endo -o`). Each of them says so and ends with exit code 1, except that the output of a
+    command is simply plain text. What else changes is on the page
+    [Moving to the New Language](../migration.md).
 
 ## Key Concepts
 
@@ -103,7 +104,9 @@ See [Completions](completions.md) for full documentation including writing custo
 
 The input field supports:
 
-- **Multiline editing** -- Alt+Enter or Shift+Enter for newlines
+- **Multiline editing** -- Enter on an unfinished line, for example after `|` or inside a
+  bracket, begins a new line. On an empty last line it submits. Alt+Enter or Shift+Enter always
+  insert a newline
 - **Selection** -- Shift+arrows, Ctrl+A, double-click word, triple-click line
 - **Clipboard** -- Ctrl+C copy, Ctrl+V paste, Ctrl+X cut (via OSC 52)
 - **Undo/Redo** -- Ctrl+Z / Ctrl+Y
@@ -133,7 +136,7 @@ See [Configuration](configuration.md) for full prompt customization options.
 
 | Key | Action |
 |-----|--------|
-| Enter | Submit command |
+| Enter | Submit the line; on an unfinished line, begin a new one |
 | Alt+Enter / Shift+Enter | Insert newline |
 | Tab | Trigger completion |
 | Ctrl+Space | Trigger completion (always shows popup) |
