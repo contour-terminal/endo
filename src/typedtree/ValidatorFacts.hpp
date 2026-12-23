@@ -50,6 +50,9 @@ struct FieldsOf
     std::optional<std::span<TypeId const>> arguments; ///< The types for the variables in them.
 };
 
+/// The module of all built-in types.
+constexpr auto BuiltinModule = std::string_view { "builtin" };
+
 /// Whether values of a built-in record can be compared with `<`, which is not so for other records.
 enum class RecordOrder : uint8_t
 {

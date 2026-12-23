@@ -759,3 +759,81 @@ TEST_CASE("Validator.built_in_records_have_known_fields")
               }).empty());
     }
 }
+
+TEST_CASE("Validator.the_only_opaque_built_in_type_is_FileHandle")
+{
+    auto t = TestTree {};
+    t.tree.useType({ .module = "builtin", .name = "FileHandle", .definition = OpaqueDecl {} });
+    t.tree.useType({ .module = "m", .name = "Error", .definition = OpaqueDecl {} });
+    CHECK(t.messages().empty());
+    t.tree.useType({ .module = "builtin", .name = "Error", .definition = OpaqueDecl {} });
+    CHECK(t.messages() == Messages { "the built-in type 'Error' cannot be opaque" });
+}
+
+TEST_CASE("Validator.force_and_args_have_known_signatures")
+{
+    auto t = TestTree {};
+    auto const content = t.variable(0);
+    auto const force = t.fun({ t.lazy(content) }, content);
+    auto const args = t.list(t.str);
+    auto const wrongForce = Messages {
+        "'force' must have type (fun (lazy (var 0)) (var 0)), arity 1, generics (()) and no marks"
+    };
+    auto const wrongArgs = Messages { "'args' must have type (list str), arity 0, no generics and no marks" };
+
+    SECTION("as the document says")
+    {
+        t.builtin("force", force, 1, { {} });
+        t.builtin("args", args, 0);
+        CHECK(t.messages().empty());
+    }
+    SECTION("force of numbers only")
+    {
+        t.builtin("force", t.fun({ t.lazy(t.i64) }, t.i64), 1, { {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with another result")
+    {
+        t.builtin("force", t.fun({ t.lazy(content) }, t.i64), 1, { {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force as a value")
+    {
+        t.builtin("force", force, 0, { {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with a restriction")
+    {
+        t.builtin("force", force, 1, { { Constraint::Comparable } });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with a second generic")
+    {
+        t.builtin("force", force, 1, { {}, {} });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("force with marks")
+    {
+        t.builtin("force", force, 1, { {} }, { MarkKind::Overflow });
+        CHECK(t.messages() == wrongForce);
+    }
+    SECTION("args with other elements")
+    {
+        t.builtin("args", t.list(t.i64), 0);
+        CHECK(t.messages() == wrongArgs);
+    }
+    SECTION("args with a generic")
+    {
+        t.builtin("args", args, 0, { {} });
+        CHECK(t.messages() == wrongArgs);
+    }
+    SECTION("an import may have the same name")
+    {
+        t.tree.useModule("m");
+        t.tree.useFunction({ .target = ImportRef { .module = "m", .name = "args" },
+                             .type = t.i64,
+                             .generics = {},
+                             .marks = {} });
+        CHECK(t.messages().empty());
+    }
+}

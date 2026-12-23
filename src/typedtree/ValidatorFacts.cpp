@@ -18,8 +18,6 @@ namespace endo::typedtree::validation
 
 namespace
 {
-    constexpr auto BuiltinModule = std::string_view { "builtin" };
-
     constexpr auto DateTimeFields = std::to_array<BuiltinField>({
         { .name = "year", .type = Primitive::I64 },
         { .name = "month", .type = Primitive::I64 },

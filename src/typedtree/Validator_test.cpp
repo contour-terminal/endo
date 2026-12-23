@@ -1851,6 +1851,11 @@ TEST_CASE("Validator.named_types_that_cannot_be_compared")
         auto const mode = t.builtinRecord("FileMode", { { .name = "bits", .type = t.i64 } });
         CHECK(compare(CompareOp::Lt, mode) == Messages { "FileMode is not ordered" });
     }
+    SECTION("the built-in Markdown has no order")
+    {
+        auto const markdown = t.builtinRecord("Markdown", { { .name = "content", .type = t.str } });
+        CHECK(compare(CompareOp::Lt, markdown) == Messages { "Markdown is not ordered" });
+    }
     SECTION("a union with a function in a case")
     {
         t.tree.addTypeDecl({
@@ -2006,9 +2011,9 @@ TEST_CASE("Validator.calls")
 TEST_CASE("Validator.restrictions")
 {
     auto t = TestTree {};
-    t.tree.useType({ .module = "builtin", .name = "Socket", .definition = OpaqueDecl {} });
+    t.tree.useType({ .module = "builtin", .name = "FileHandle", .definition = OpaqueDecl {} });
     auto const size = t.size();
-    auto const socket = t.named("builtin", "Socket");
+    auto const handle = t.named("builtin", "FileHandle");
     // A recursive type that has a function two declarations away.
     auto const outer = t.named("", "Outer");
     auto const inner = t.named("", "Inner");
@@ -2081,12 +2086,12 @@ TEST_CASE("Validator.restrictions")
         }
         SECTION("opaque")
         {
-            CHECK(check(socket, Constraint::Comparable) == Messages { "Socket is not comparable" });
+            CHECK(check(handle, Constraint::Comparable) == Messages { "FileHandle is not comparable" });
         }
         SECTION("in the arguments of a named type")
         {
-            CHECK(check(box(socket), Constraint::Comparable)
-                  == Messages { "(Box Socket) is not comparable" });
+            CHECK(check(box(handle), Constraint::Comparable)
+                  == Messages { "(Box FileHandle) is not comparable" });
         }
         SECTION("in the fields of a named type")
         {
@@ -2097,7 +2102,7 @@ TEST_CASE("Validator.restrictions")
     {
         SECTION("ref of a number")
         {
-            CHECK(check(t.ref(socket), Constraint::FunctionFree).empty());
+            CHECK(check(t.ref(handle), Constraint::FunctionFree).empty());
         }
         SECTION("in the fields of a named type")
         {

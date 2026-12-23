@@ -297,22 +297,24 @@ TEST_CASE("Text.the_writer_sorts_uses")
     // and the types of these entries are numbered in that order.
     auto const expected = std::string_view { R"((tree 2 "test.endo" script
   (types
-    (0 (var 0))
-    (1 i64)
-    (2 (fun 1 1))
-    (3 bool)
-    (4 str))
+    (0 i64)
+    (1 str)
+    (2 (var 0))
+    (3 (fun 0 0))
+    (4 bool))
   (uses
     (module "N")
     (module "M")
     (opaque "Z" "T" 0)
     (opaque "b" "A" 0)
-    (opaque "builtin" "Error" 0)
-    (builtin "y" (type 0) (arity 0) (generics (comparable functionFree)))
-    (builtin "z" (type 2) (arity 1) (generics) (marks overflow negativeExponent))
-    (import "M" "z" (type 3) (arity 0) (generics))
-    (import "M" "é" (type 4) (arity 0) (generics))
-    (import "N" "a" (type 1) (arity 0) (generics)))
+    (record "builtin" "Error" 0
+      (field "code" 0)
+      (field "message" 1))
+    (builtin "y" (type 2) (arity 0) (generics (comparable functionFree)))
+    (builtin "z" (type 3) (arity 1) (generics) (marks overflow negativeExponent))
+    (import "M" "z" (type 4) (arity 0) (generics))
+    (import "M" "é" (type 1) (arity 0) (generics))
+    (import "N" "a" (type 0) (arity 0) (generics)))
   (main (notChecked) (cleanup)))
 )" };
     CHECK_THAT(t.messages(), Catch::Matchers::IsEmpty());
@@ -320,8 +322,8 @@ TEST_CASE("Text.the_writer_sorts_uses")
     CHECK(toText(read(expected)) == expected);
 
     // The reader takes the entries of a group in any order.
-    auto const first = std::string_view { "    (import \"M\" \"z\" (type 3) (arity 0) (generics))\n" };
-    auto const second = std::string_view { "    (import \"M\" \"é\" (type 4) (arity 0) (generics))\n" };
+    auto const first = std::string_view { "    (import \"M\" \"z\" (type 4) (arity 0) (generics))\n" };
+    auto const second = std::string_view { "    (import \"M\" \"é\" (type 1) (arity 0) (generics))\n" };
     auto const swapped = replaced(expected,
                                   std::string { first } + std::string { second },
                                   std::string { second } + std::string { first });

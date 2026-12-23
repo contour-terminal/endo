@@ -63,7 +63,8 @@ generic lists it or one that implies it: `ordered` implies both others, and `com
 
 **Named types** are identified by module and name. Built-in ones such as `Error` have the module
 `builtin`. A type declared by a module has as its module the file name without directories and
-`.endo`. A type declared by a script or session file has the module `""`.
+`.endo`. The name of a module begins with an upper-case letter, because only such files can be imported. So no
+module is called `builtin`. A type declared by a script or session file has the module `""`.
 
 A type declaration is one of these. `parameters` is the number of type parameters.
 
@@ -184,7 +185,8 @@ tree.
 The functions of the built-in catalogue are of two sorts: native ones, which the consumer implements, and ones
 written in Endo, in the library files `Prelude.endo` and `Seq.endo`. A program does not see the difference. It
 refers to both as `(builtin "name")`, and its `uses` lists a library function with its full signature, exactly
-like a native one. The library files are not imports: they have no `module` entry.
+like a native one. The entry of a library function never has marks: the places in its body that need a proof have
+their marks in the library tree. The library files are not imports: they have no `module` entry.
 
 Each library file becomes one tree of kind `module` with the file's name. These trees come with the compiler.
 The name of a function in the catalogue follows from its library tree:

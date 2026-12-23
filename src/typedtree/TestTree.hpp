@@ -243,8 +243,8 @@ struct TestTree
     /// Lists the built-in type `Error` and returns it.
     TypeId error()
     {
-        tree.useType({ .module = "builtin", .name = "Error", .definition = OpaqueDecl {} });
-        return named("builtin", "Error");
+        return builtinRecord("Error",
+                             { { .name = "code", .type = i64 }, { .name = "message", .type = str } });
     }
 
     /// Lists a built-in record type.
