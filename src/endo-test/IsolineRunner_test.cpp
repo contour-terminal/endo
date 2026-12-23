@@ -225,7 +225,7 @@ TEST_CASE("IsolineRunner.relative_paths_start_in_the_folder_of_the_test")
            "println (File.exists \"in/a.txt\")\nprintln (File.exists \"a.txt\")");
     passes("# expect: [\"a.txt\"]\n", R"(println ((ls "in")? |> map (_.name)))");
 #if !defined(_WIN32)
-    passes("# expect: one\n", "(exec \"/bin/cat\" [\"in/a.txt\"])?");
+    passes("# expect: one\n", R"((exec "/bin/cat" ["in/a.txt"])?)");
 #endif
 
     // Patterns, redirects and commands. These are skipped until the front end lowers commands.
