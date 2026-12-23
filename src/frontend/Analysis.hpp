@@ -75,11 +75,12 @@ struct Symbol
     std::string name;             ///< Its last part, as in `trim`.
     SymbolKind kind {};           ///< What it is.
     std::optional<Target> target; ///< What the names refer to; none for a field or module.
+    std::optional<TypeRef> owner; ///< For a field the record that has it, for a case the union.
     /// Where it is defined: in this file or in an imported one. Nothing for what is built in.
     std::optional<DefinitionPlace> definition;
     /// Where its plain name means it, unless another definition hides it: for a local, value, function or
     /// property of this file. It reaches up to the next thing that does not see it, so a place behind
-    /// unfinished source counts.
+    /// unfinished source counts, both as inside of the last definition and as behind it.
     std::optional<SourceRange> visibleIn;
     std::vector<SourceRange> uses; ///< Every use in this file, in the order of their places.
 };
@@ -150,7 +151,8 @@ class Analysis
 
     /// @param node An expression or pattern.
     /// @return Its type at that place: for a use of something generic with the types that the variables stand
-    ///         for. Nothing if it is not known.
+    ///         for. Its own variables are called as in the type of the definition at the top level around it,
+    ///         and their limits are not there. Nothing if it is not known.
     [[nodiscard]] std::optional<Scheme> typeOf(syntax::NodeId node) const;
 
     /// @param symbol A symbol of this analysis.

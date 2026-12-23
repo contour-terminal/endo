@@ -3,6 +3,9 @@
 
 add_library(endo-frontend STATIC
     Analysis.hpp
+    Analysis.cpp
+    AnalysisNames.hpp
+    AnalysisNames.cpp
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp
@@ -162,6 +165,7 @@ enable_clang_tidy(endo-frontend)
 if(ENDO_TESTING)
     add_executable(test-endo-frontend
         test_main.cpp
+        Analysis_test.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
@@ -204,6 +208,7 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
+        ENDO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict"
         ENDO_TYPED_TREES_DIR="${CMAKE_SOURCE_DIR}/src/typedtree/testdata")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
