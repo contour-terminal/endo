@@ -257,8 +257,9 @@ namespace
         {
             auto const end = _rest.find(']');
             auto const inside = _rest.substr(1, end - 1);
-            auto const isKnown = end != std::string_view::npos && !inside.empty()
-                                 && isPlain(inside.substr(inside.starts_with('!') ? 1 : 0));
+            // In `[]…` and `[!]…`, the `]` can belong to the set.
+            auto const characters = inside.substr(inside.starts_with('!') ? 1 : 0);
+            auto const isKnown = end != std::string_view::npos && !characters.empty() && isPlain(characters);
             return isKnown && add(ShellPieceKind::Pattern, takeFrom(_rest, end + 1));
         }
 

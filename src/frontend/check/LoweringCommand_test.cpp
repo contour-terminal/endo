@@ -88,6 +88,9 @@ TEST_CASE("Lowering: patterns for the names of files")
           .parts = { R"((pattern (string "*.cpp")) (pattern (string "src/**/[!ab]?")))" } },
         // For the tree, only '!' excludes characters.
         { .source = "let f () = & git [^ab]*", .parts = { R"((pattern (string "[!ab]*")))" } },
+        // A ']' at the start belongs to the set.
+        { .source = "let f () = & git []x] [!]x]* [^]x]*",
+          .parts = { R"((pattern (string "[]x]")) (pattern (string "[!]x]*")) (pattern (string "[!]x]*")))" } },
         { .source = R"(let f () = & git "a*[b]?\\"/*.c '*')",
           .parts = { R"((pattern (string "a\\*\\[b\\]\\?\\\\/*.c")) (string "*"))" } },
         { .source = R"(let f (d: str) = & git $"{d}"/*.c)",

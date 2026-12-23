@@ -230,8 +230,7 @@ class TokenCursor
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
 
     /// @return Where a comment starts that begins with `//` behind the last word of a command, on the same
-    /// line,
-    ///         and looks like a path. Nothing if there is none before the current token.
+    ///         line, and could be an argument. Nothing if there is none before the current token.
     [[nodiscard]] std::optional<SourceRange> const& pathInComment() const noexcept { return _pathInComment; }
 
     /// @param range Where a token stands.
