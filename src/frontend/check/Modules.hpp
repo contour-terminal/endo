@@ -95,9 +95,10 @@ class ModuleSource
     ModuleSource& operator=(ModuleSource&&) = delete;
     virtual ~ModuleSource() = default;
 
-    /// Looks next to the importing file first; if that is a link, then next to the real file; then in the
-    /// search paths. The name of the file must match exactly, also on a file system that ignores case. Only
-    /// a letter with an accent can be stored in another way, as one character or as two.
+    /// Looks next to the importing file first, then in the search paths. If that file is a link, the folder
+    /// of the real file comes before that of the link. The name of the file must match exactly, also on a
+    /// file system that ignores case. Only a letter with an accent can be stored in another way, as one
+    /// character or as two.
     /// @param moduleName The name as in the program. `Tools.Text` is the file `Tools/Text.endo`.
     /// @param importer The file with the import, as it was given or found: its links count. Without a file
     ///                 name, as at the prompt, it is a folder, and an empty path is the current one.
