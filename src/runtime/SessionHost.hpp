@@ -25,8 +25,8 @@ class SessionHost final: public Host
     /// @param host The host; must outlive this object.
     explicit SessionHost(Host& host);
 
-    void write(Stream stream, std::string_view text) noexcept override;
-    void flush() noexcept override;
+    [[nodiscard]] platform::WriteResult write(Stream stream, std::string_view text) noexcept override;
+    [[nodiscard]] platform::WriteResult flush() noexcept override;
 
     [[nodiscard]] CtrlC takeInterrupt() noexcept override { return _host->takeInterrupt(); }
 

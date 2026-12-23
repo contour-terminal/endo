@@ -103,6 +103,8 @@ struct JobInfo
 /// runBuiltinProcess(). A thread waits for each process, so nobody else may do that: a handler of `SIGCHLD`
 /// must not wait for any child it finds.
 ///
+/// What the caller has buffered for the standard output has to be written before anything here waits.
+///
 /// Not safe to use from several threads at once, except groupOf() while start() or another function waits.
 class Jobs
 {

@@ -100,15 +100,17 @@ using enum MarkKind;
 class TestHost final: public runtime::Host
 {
   public:
-    void write(runtime::Stream stream, std::string_view text) noexcept override
+    endo::platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
         (stream == runtime::Stream::Output ? output : errors) += text;
+        return endo::platform::WriteResult::Complete;
     }
 
-    void flush() noexcept override
+    endo::platform::WriteResult flush() noexcept override
     {
         if (onFlush)
             onFlush();
+        return endo::platform::WriteResult::Complete;
     }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
@@ -401,6 +403,7 @@ std::string describe(runtime::Ending const& ending)
                           [](runtime::RuntimeFailure const& failure) { return failure.message; },
                           [](runtime::Exited const& exited) { return std::format("exit {}", exited.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
+                          [](runtime::NobodyReads const&) { return std::string { "nobody reads" }; },
                           [](runtime::LimitReached const&) { return std::string { "limit reached" }; },
                           [](runtime::Abandoned const& abandoned) { return abandoned.reason; },
                       },

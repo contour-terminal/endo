@@ -4,14 +4,14 @@
 it is configured with `-DENDO_ISOLINE_SHELL=ON`; the default is `OFF`. Such a build has one hidden command more:
 
 ```bash
-endo --engine=isoline FILE.tree
+endo --engine=isoline FILE.tree ARGUMENTS
 ```
 
 It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
-it sets with `Env.set` reaches the programs it starts. Two things are missing so far: Ctrl-C ends `endo` at once, without
-cleanup, and a program goes on when nobody reads its output any more, as in `endo --engine=isoline FILE.tree | head`.
+it sets with `Env.set` reaches the programs it starts. One thing is missing so far: Ctrl-C ends `endo` at once, without
+cleanup.
 
 ## What it costs
 
@@ -24,8 +24,8 @@ the runs of all rows took turns. x86-64, Linux and Windows have not been measure
 
 | `endo` | As built | After `strip -x` |
 |---|---|---|
-| without Isoline | 10,833,400 bytes | 9,239,984 bytes |
-| with Isoline | 20,927,960 bytes | 14,796,000 bytes |
+| without Isoline | 10,832,360 bytes | 9,240,080 bytes |
+| with Isoline | 20,932,184 bytes | 14,795,984 bytes |
 
 ### From the start of the process to its end
 
@@ -33,14 +33,16 @@ The smallest of 600 runs:
 
 | Command | Time |
 |---|---|
-| `/usr/bin/true`, for comparison | 2.7 ms |
-| `endo -c ""`, without Isoline | 17.5 ms |
-| `endo --engine=isoline` with an empty tree | 47.4 ms |
-| `endo --engine=isoline` with `& echo hello \| cat` | 48.5 ms |
+| `/usr/bin/true`, for comparison | 2.6 ms |
+| `endo -c ""`, without Isoline | 16.9 ms |
+| `endo -c ""`, with Isoline | 16.9 ms |
+| `endo --engine=isoline` with an empty tree | 47.5 ms |
+| `endo --engine=isoline` with `& echo hello \| cat` | 48.8 ms |
 
-- So a start takes 30 ms longer than today. The limit is 20 ms.
+- So a start takes about 31 ms longer than today. The limit is 20 ms.
 - Standard input was not a terminal. Then `endo -c ""` starts the shell, says that interactive mode needs a terminal,
   and ends with exit code 1.
+- `endo --builtin true` cannot be measured yet: endo does not know the option.
 - `endo --engine=isoline` does not create today's shell object, which `endo -c ""` does.
 
 ### The steps
@@ -75,7 +77,8 @@ endo-startup-benchmark interpreter src/codegen/benchmark/empty.tree
 
 By default an executable exports the inline functions of C++ as weak symbols, and the dynamic loader looks each of them
 up in every loaded library. With Isoline that made every start of `endo` slower, also `endo --version`: 30.9 ms instead
-of 14.2 ms, the smallest of 20 runs. So whatever links `endo-runtime` on macOS is linked with `-no_exported_symbols`.
+of 14.2 ms with the linker option `-no_exported_symbols`. Without Isoline it took 14.9 ms in the same measurement, the
+smallest of 20 runs. So whatever links `endo-runtime` on macOS is linked with `-no_exported_symbols`.
 Without Isoline `endo` still exports them. The option would save it 1.2 ms (12.2 ms to 11.0 ms, the smallest of 60 runs).
 
 ## Signing on macOS
