@@ -154,13 +154,15 @@ std::string hintForText(ShellProperty const& property, Catalogue const& catalogu
 std::string hintForFormerName(ShellProperty const& property,
                               Catalogue const& catalogue,
                               syntax::Expr const* value,
-                              typedtree::FileKind kind)
+                              PropertyAccess access)
 {
     auto const isAssigned = value != nullptr && property.form != PropertyForm::ReadOnly;
+    auto const isPossible =
+        access == PropertyAccess::Full || (access == PropertyAccess::ReadOnly && !isAssigned);
     auto const instead = isAssigned ? valueFor(property, catalogue, *value) : std::nullopt;
     auto const text =
         instead ? std::format("{} <- {}", property.name, *instead) : std::string { property.name };
-    return syntax::filled(kind == typedtree::FileKind::Session ? "write {}" : "write in init.endo: {}", text);
+    return syntax::filled(isPossible ? "write {}" : "write in init.endo: {}", text);
 }
 
 } // namespace endo::frontend

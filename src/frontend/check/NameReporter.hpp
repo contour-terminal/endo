@@ -57,15 +57,19 @@ class NameReporter
     /// @param lookup Finds the names outside of functions.
     /// @param locals The names in functions.
     /// @param catalogue The built-in names.
-    /// @param kind What kind of file it is.
+    /// @param access What the file can do with the properties of the shell.
     /// @param errors Receives the errors.
     /// All must outlive this object.
     NameReporter(NameLookup const& lookup,
                  LocalNames const& locals,
                  Catalogue const& catalogue,
-                 typedtree::FileKind kind,
+                 PropertyAccess access,
                  NameErrors& errors):
-        _lookup { lookup }, _locals { locals }, _catalogue { catalogue }, _kind { kind }, _errors { errors }
+        _lookup { lookup },
+        _locals { locals },
+        _catalogue { catalogue },
+        _access { access },
+        _errors { errors }
     {
     }
 
@@ -144,7 +148,7 @@ class NameReporter
     NameLookup const& _lookup;
     LocalNames const& _locals;
     Catalogue const& _catalogue;
-    typedtree::FileKind _kind;
+    PropertyAccess _access;
     NameErrors& _errors;
     std::map<std::pair<std::string, NameKind>, std::string> _closest; ///< The answers of closestTo().
     std::size_t _searches = 0;                                        ///< The number of takeSearch().

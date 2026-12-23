@@ -310,7 +310,7 @@ bool NameReporter::reportFormerProperty(SourceRange range, std::string_view name
     if (property == nullptr)
         return false;
     _errors.add(range, name, std::format("'{}' has another name now", name), [&] {
-        return hintForFormerName(*property, _catalogue, value, _kind);
+        return hintForFormerName(*property, _catalogue, value, _access);
     });
     return true;
 }
@@ -322,13 +322,16 @@ bool NameReporter::reportShellProperty(SourceRange range, NameEntry const& entry
         return false;
     // The name of its module, as in NameErrors::add().
     auto const name = std::string_view { entry.path }.substr(0, entry.path.find('.'));
-    if (_kind != typedtree::FileKind::Session)
+    if (_access == PropertyAccess::None)
         _errors.add(range,
                     name,
                     std::format("'{}' belongs to the shell and can only be used in init.endo", entry.path),
                     "move it there");
     else if (isAssigned == IsAssigned::Yes && !entry.setter)
         _errors.add(range, name, std::format("'{}' can only be read", entry.path));
+    else if (isAssigned == IsAssigned::Yes && _access == PropertyAccess::ReadOnly)
+        _errors.add(
+            range, name, std::format("a completer cannot set '{}'", entry.path), "set it in init.endo");
     else if (isAssigned == IsAssigned::No && !entry.target)
         _errors.add(range,
                     name,

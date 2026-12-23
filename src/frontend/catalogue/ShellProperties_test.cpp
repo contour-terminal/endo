@@ -33,9 +33,11 @@ namespace
 
 /// @return What is reported for a source that is a file of a kind, also about its patterns, and which code in
 ///         the hints does not parse.
-[[nodiscard]] std::string reportedIn(std::string_view source, FileKind kind = FileKind::Session)
+[[nodiscard]] std::string reportedIn(std::string_view source,
+                                     FileKind kind = FileKind::Session,
+                                     PropertyAccess access = PropertyAccess::Full)
 {
-    auto const result = inferredWith(source, {}, kind);
+    auto const result = inferredWith(source, {}, kind, access);
     auto text = messages(result.diagnostics);
     for (auto const& diagnostic: result.diagnostics)
         for (auto const& code: syntax::testing::codeIn(diagnostic.hint))
@@ -271,6 +273,26 @@ TEST_CASE("Shell properties: other files do not have them", "[frontend][prompt][
     CHECK(reportedIn("let f () = shell_prompt_layout <- \"boxed\"", kind)
           == "1:12 'shell_prompt_layout' has another name now -> write in init.endo: Prompt.layout <- "
              "Prompt.Layout.Boxed\n");
+}
+
+TEST_CASE("Shell properties: a completer can read them, but not set them", "[frontend][prompt][properties]")
+{
+    auto const inCompleter = [](std::string_view source) {
+        return reportedIn(source, FileKind::Session, PropertyAccess::ReadOnly);
+    };
+    CHECK(inCompleter("let x = Prompt.layout == Prompt.Layout.TwoLine && Shell.lsIcons").empty());
+    CHECK(inCompleter("Prompt.layout <- Prompt.Layout.TwoLine")
+          == "1:1 a completer cannot set 'Prompt.layout' -> set it in init.endo\n");
+    CHECK(inCompleter("let f () = Prompt.indicator <- fun () -> \"> \"")
+          == "1:12 a completer cannot set 'Prompt.indicator' -> set it in init.endo\n");
+    CHECK(inCompleter("open Prompt\nspacing <- 0")
+          == "2:1 a completer cannot set 'Prompt.spacing' -> set it in init.endo\n");
+    // What nobody can do has the same message everywhere.
+    CHECK(inCompleter("Shell.isInteractive <- true") == "1:1 'Shell.isInteractive' can only be read\n");
+    CHECK(inCompleter("let x = shell_ls_icons")
+          == "1:9 'shell_ls_icons' has another name now -> write Shell.lsIcons\n");
+    CHECK(inCompleter("shell_ls_icons <- false")
+          == "1:1 'shell_ls_icons' has another name now -> write in init.endo: Shell.lsIcons <- false\n");
 }
 
 TEST_CASE("Shell properties: calls in the tree", "[frontend][prompt][properties]")

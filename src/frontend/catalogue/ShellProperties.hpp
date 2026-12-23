@@ -18,7 +18,15 @@ enum class PropertyForm : uint8_t
     ReadOnly, ///< It can only be read: `Prompt.get`.
 };
 
-/// A property of the shell, such as `Prompt.layout`. Only `init.endo` and the prompt have them.
+/// What a file can do with the properties of the shell.
+enum class PropertyAccess : uint8_t
+{
+    None,     ///< Nothing: a script or module.
+    ReadOnly, ///< Only read them: a completer, since it runs while a line is typed.
+    Full,     ///< Read and set them: `init.endo`, a directory config, a sourced file and the prompt.
+};
+
+/// A property of the shell, such as `Prompt.layout`. See PropertyAccess for the files that have them.
 struct ShellProperty
 {
     std::string_view name;        ///< Its name, which is also the text that the runtime gets.

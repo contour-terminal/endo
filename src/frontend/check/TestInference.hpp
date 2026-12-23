@@ -29,11 +29,13 @@ struct Inferred
 /// @param source The source.
 /// @param imported The modules that it imports.
 /// @param kind What kind of file it is.
+/// @param access What it can do with the properties of the shell.
 [[nodiscard]] inline Inferred inferredWith(std::string_view source,
                                            ModuleExports const& imported,
-                                           typedtree::FileKind kind = typedtree::FileKind::Script)
+                                           typedtree::FileKind kind = typedtree::FileKind::Script,
+                                           PropertyAccess access = PropertyAccess::Full)
 {
-    auto names = resolvedWith(source, imported, kind);
+    auto names = resolvedWith(source, imported, kind, access);
     auto diagnostics = Diagnostics { "t.endo" };
     auto file = infer(std::move(names.file), Catalogue::builtIn(), imported, diagnostics);
     auto const types = diagnostics.all();

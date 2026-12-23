@@ -93,12 +93,14 @@ namespace
       public:
         /// @param result Receives the targets and bindings; its file must be there.
         /// @param catalogue The built-in functions and types.
-        /// @param builtins Their names.
+        /// @param access What the file can do with the properties of the shell.
+        /// @param builtins The built-in names.
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
         Resolver(ResolvedFile& result,
                  Catalogue const& catalogue,
+                 PropertyAccess access,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
@@ -107,7 +109,7 @@ namespace
             _lookup { builtins, names },
             _errors { errors },
             _diagnostics { diagnostics },
-            _reporter { _lookup, _locals, catalogue, result.kind, errors }
+            _reporter { _lookup, _locals, catalogue, access, errors }
         {
         }
 
@@ -1097,7 +1099,8 @@ ResolvedFile resolve(syntax::File file,
                      typedtree::FileKind kind,
                      Catalogue const& catalogue,
                      ModuleExports const& imported,
-                     Diagnostics& diagnostics)
+                     Diagnostics& diagnostics,
+                     PropertyAccess access)
 {
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile {
@@ -1110,7 +1113,8 @@ ResolvedFile resolve(syntax::File file,
     auto names = NameTable {};
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
-    Resolver { result, catalogue, builtins, names, errors, others }.run();
+    auto const ownAccess = kind == typedtree::FileKind::Session ? access : PropertyAccess::None;
+    Resolver { result, catalogue, ownAccess, builtins, names, errors, others }.run();
     errors.report(others, diagnostics);
     return result;
 }

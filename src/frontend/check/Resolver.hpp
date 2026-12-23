@@ -62,12 +62,15 @@ struct ResolvedFile
 /// @param catalogue The built-in names.
 /// @param imported The modules that the file imports. One that is missing there has been reported.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param access What a session file can do with the properties of the shell. The kind does not tell, since a
+///               completer is a session file too. All other files have none of them.
 /// @return The file with the targets of its names.
 [[nodiscard]] ResolvedFile resolve(syntax::File file,
                                    typedtree::FileKind kind,
                                    Catalogue const& catalogue,
                                    ModuleExports const& imported,
-                                   Diagnostics& diagnostics);
+                                   Diagnostics& diagnostics,
+                                   PropertyAccess access = PropertyAccess::Full);
 
 /// @param file A module.
 /// @param name Its name in the whole program, see ImportedModule::name.
