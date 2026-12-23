@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -244,19 +245,12 @@ void Inferrer::declareRecord(syntax::TypeDecl const& type,
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& type)
 {
-    // The types are known from declareTypes(). This looks at their conditions, which can use the functions in
-    // front of the declaration, and reports the errors.
+    // The types are known from declareTypes(). This reports the errors in them, and looks at the conditions
+    // of the parts, which can use the functions in front of the declaration. The condition of the declaration
+    // itself is not looked at yet.
     deeper([&] {
-        auto const variables = enterTypeParameters(type);
-        _result.reported.insert_range(variables);
-        auto self = _unifier.named({ .module = {}, .name = _modulePath + type.name.name }, variables);
-        forEachPart(type, [&](syntax::TypeExpr const& part) {
-            auto const partType = typeFrom(part);
-            if (std::holds_alternative<syntax::AliasDecl>(type.definition))
-                self = partType;
-        });
-        if (type.condition)
-            checkCondition(*type.condition, "self", self);
+        _result.reported.insert_range(enterTypeParameters(type));
+        forEachPart(type, [&](syntax::TypeExpr const& part) { std::ignore = typeFrom(part); });
         reportUndeclared(type);
         _tickNames.pop_back();
     });

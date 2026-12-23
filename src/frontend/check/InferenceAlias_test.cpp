@@ -136,8 +136,8 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "type Loop = list<Loop> where true", .expected = "the type 'Loop' is made of itself" },
     { .source = "type One = list<Two> where true\ntype Two = option<One> where true",
       .expected = "the type 'One' is made of itself" },
-    { .source = "type Bad = i64 where self", .expected = "expected bool, got i64" },
-    { .source = "type Bad = i64 where self > 'n", .expected = "'n is not known here" },
+    { .source = "let f (x: i64 where self) = x", .expected = "expected bool, got i64" },
+    { .source = "let f (x: i64 where self > 'n) = x", .expected = "'n is not known here" },
     { .source = "type Bad = list<'a> where true", .expected = "write type Bad<'a>" },
     { .source = "let f (v: Vec<i64>) = 1", .expected = "needs 2 type arguments, but 1 is given" },
     { .source = "let f (v: Vec<i64, i64>) = 1", .expected = "a value is needed here, and this is a type" },
@@ -169,6 +169,14 @@ TEST_CASE("Inference of types with a condition: errors")
     auto const messages = typeErrorsIn(withTypes(sample.source));
     CHECK_THAT(messages, ContainsSubstring(std::string { sample.expected }));
     CHECK(std::ranges::count(messages, '\n') == 1);
+}
+
+TEST_CASE("Inference of types with a condition: the condition of a declaration is not looked at")
+{
+    // A later plan does so. Until then, such a type is its base type with a constructor.
+    CHECK(lastType("type Even = i64 where self\nlet e = Even 2") == "Even");
+    CHECK(lastType("type Span = { low: i64; high: i64 } where self.lo\nlet f (s: Span) = s.low")
+          == "Span -> i64");
 }
 
 TEST_CASE("Inference of types with a condition: expressions have the base type")
