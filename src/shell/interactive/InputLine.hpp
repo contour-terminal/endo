@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/tui/Terminal.hpp>
+
 #include <chrono>
+#include <functional>
 #include <map>
 #include <string>
 #include <variant>
@@ -62,16 +65,17 @@ class InputListener
     InputListener& operator=(InputListener&&) = delete;
     virtual ~InputListener() = default;
 
-    /// Called once the prompt stands on the terminal, before the user can type.
-    virtual void promptIsDrawn() = 0;
+    /// Called if the terminal has become dark or light.
+    /// @param scheme What it is now.
+    virtual void colorSchemeChanged(core::tui::ColorScheme scheme) = 0;
 
-    /// Asked now and then while the user types, at the latest once something has woken the terminal.
+    /// Asked now and then while the user types.
     /// @return Lines to show above the prompt, without their ends.
     [[nodiscard]] virtual std::vector<std::string> takeNews() = 0;
 };
 
-/// Lets the user type a line. Between two calls of read() the terminal is in its normal mode and belongs to
-/// whoever runs then.
+/// Lets the user type a line. The terminal has two modes: that of the prompt, in which keys are only read,
+/// and the normal one, in which programs run. At first it is in its normal mode.
 class InputLine
 {
   public:
@@ -82,11 +86,29 @@ class InputLine
     InputLine& operator=(InputLine&&) = delete;
     virtual ~InputLine() = default;
 
-    /// Takes the terminal, draws the prompt, waits for a line and gives the terminal back.
-    /// @param look What the prompt shows.
+    /// Puts the terminal into the mode of the prompt. If the last output has no line end, this shows a mark
+    /// and starts a new line.
+    virtual void takeTerminal() = 0;
+
+    /// Puts the terminal into its normal mode, for programs.
+    virtual void giveTerminal() = 0;
+
+    /// Runs something in the mode of the prompt, but with Ctrl-C as a signal. Nothing that was typed is lost.
+    /// @param run What to run.
+    virtual void withInterrupt(std::function<void()> const& run) = 0;
+
+    /// Shows lines in the mode of the prompt, while no prompt is drawn.
+    /// @param lines The lines, without their ends.
+    virtual void print(std::vector<std::string> const& lines) = 0;
+
+    /// Draws a new prompt.
+    /// @param look What it shows.
+    virtual void draw(PromptLook const& look) = 0;
+
+    /// Waits for a line in the prompt that draw() has drawn.
     /// @param listener Is told and asked meanwhile.
     /// @return The line, or why there is none.
-    [[nodiscard]] virtual Input read(PromptLook const& look, InputListener& listener) = 0;
+    [[nodiscard]] virtual Input read(InputListener& listener) = 0;
 
     /// Lets the user get a line back, with the arrow keys.
     /// @param line The line.

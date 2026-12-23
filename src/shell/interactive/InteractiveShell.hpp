@@ -31,7 +31,7 @@ class InteractiveShell
         InputLine& input;              ///< Gets the lines.
         ShellSession& session;         ///< Runs them.
         ShellIntegration& integration; ///< Tells the terminal where prompts and output are.
-        TTY& tty;                      ///< Gets the title, and the news between two lines.
+        TTY& tty;                      ///< Gets the title.
         core::IClock const& clock;     ///< Measures how long a line takes.
     };
 
@@ -53,7 +53,6 @@ class InteractiveShell
     /// @return The exit code of the shell.
     int finish(int code, TerminalState terminal);
 
-    void showNews();
     void setTitle(std::string title) const;
 
     Parts _parts;

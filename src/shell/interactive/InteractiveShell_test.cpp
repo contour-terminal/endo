@@ -8,12 +8,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -65,8 +68,12 @@ class NotingTTY final: public TTY
         return std::nullopt;
     }
 
+    bool isGone = false; ///< Whether each write fails, as RealTTY reports it.
+
     void writeToStdout(std::string_view text) const override
     {
+        if (isGone)
+            throw std::runtime_error { "write: Input/output error" };
         constexpr auto Title = std::string_view { "\033]2;" };
         constexpr auto Finished = std::string_view { "\033]133;D" };
         if (text.starts_with(Title))
@@ -96,14 +103,36 @@ class PreparedInput final: public InputLine
   public:
     explicit PreparedInput(Events& events): _events { &events } {}
 
-    std::vector<Input> inputs;     ///< Then the user leaves.
-    std::vector<PromptLook> looks; ///< What the prompts have shown.
+    std::optional<core::tui::ColorScheme> newScheme; ///< What the terminal has become.
+    std::vector<Input> inputs;                       ///< Then the user leaves.
+    std::vector<PromptLook> looks;                   ///< What the prompts have shown.
 
-    [[nodiscard]] Input read(PromptLook const& look, InputListener& listener) override
+    void takeTerminal() override { _events->emplace_back("take"); }
+
+    void giveTerminal() override { _events->emplace_back("give"); }
+
+    void withInterrupt(std::function<void()> const& run) override
+    {
+        _events->emplace_back("Ctrl-C on");
+        run();
+        _events->emplace_back("Ctrl-C off");
+    }
+
+    void print(std::vector<std::string> const& lines) override
+    {
+        _events->insert(_events->end(), lines.begin(), lines.end());
+    }
+
+    void draw(PromptLook const& look) override
     {
         looks.push_back(look);
         _events->emplace_back("prompt");
-        listener.promptIsDrawn();
+    }
+
+    [[nodiscard]] Input read(InputListener& listener) override
+    {
+        if (newScheme)
+            listener.colorSchemeChanged(*newScheme);
         for (auto const& news: listener.takeNews())
             _events->push_back("above the prompt: " + news);
         auto const index = looks.size() - 1;
@@ -137,6 +166,7 @@ class PreparedSession final: public ShellSession
 
     [[nodiscard]] PromptLook look() override
     {
+        _events->emplace_back("look");
         if (isLostWhileLooking)
             _terminal = TerminalState::Gone;
         return { .directory = "/home",
@@ -160,6 +190,10 @@ class PreparedSession final: public ShellSession
         _lastExitCode = result.outcome.status;
         return result;
     }
+
+    void setColorScheme(core::tui::ColorScheme scheme) override { newScheme = scheme; }
+
+    std::optional<core::tui::ColorScheme> newScheme; ///< What it was told.
 
     [[nodiscard]] TerminalState terminal() const override { return _terminal; }
 
@@ -201,42 +235,29 @@ struct Fixture
 TEST_CASE("InteractiveShell.order")
 {
     auto fixture = Fixture {};
-    fixture.input.inputs = { EnteredLine { "ls" }, AbandonedLine {}, EnteredLine { " secret" } };
+    fixture.input.inputs = { EnteredLine { "ls" }, AbandonedLine {} };
     fixture.session.results = {
         { "ls", { .outcome = { .status = 2, .signal = std::nullopt }, .memory = LineMemory::Kept } },
-        { " secret", { .outcome = { .status = 0, .signal = std::nullopt } } },
     };
     // Before the first prompt, and while it stands.
-    fixture.session.news = { { "[1]+ Done\tsleep 1" }, { "[2]+ Done\tsleep 2" } };
+    fixture.session.news = { { "job 1 has ended" }, { "job 2 has ended" } };
 
     CHECK(fixture.shell.run() == 0);
-    CHECK(fixture.events
-          == Events { "start",
-                      "[1]+ Done\tsleep 1\n",
-                      "title /home",
-                      "prompt",
-                      "above the prompt: [2]+ Done\tsleep 2",
-                      "title ls",
-                      "started",
-                      "run ls",
-                      "finished;2",
-                      "remember ls",
-                      "title /home",
-                      "prompt",
-                      "title /home",
-                      "prompt",
-                      "title  secret",
-                      "started",
-                      "run  secret",
-                      "finished;0",
-                      "title /home",
-                      "prompt",
-                      "end" });
+    CHECK(fixture.events == Events { "start",       "take",        "job 1 has ended",
+                                     "Ctrl-C on",   "look",        "Ctrl-C off",
+                                     "title /home", "prompt",      "above the prompt: job 2 has ended",
+                                     "give",        "title ls",    "started",
+                                     "run ls",      "finished;2",  "remember ls",
+                                     "take",        "Ctrl-C on",   "look",
+                                     "Ctrl-C off",  "title /home", "prompt",
+                                     "Ctrl-C on",   "look",        "Ctrl-C off",
+                                     "title /home", "prompt",      "give",
+                                     "end" });
     CHECK(fixture.session.ended == TerminalState::Present);
 
     // The prompt shows how the line before it ended, also after one that was given up.
     auto const& looks = fixture.input.looks;
-    REQUIRE(looks.size() == 4);
+    REQUIRE(looks.size() == 3);
     CHECK(looks[0].lastExitCode == 0);
     CHECK(looks[0].lastDuration == 0ms);
     CHECK(looks[0].texts.at("Prompt.indicator") == "> ");
@@ -244,19 +265,23 @@ TEST_CASE("InteractiveShell.order")
     CHECK(looks[1].lastDuration == 1500ms);
     CHECK(looks[2].lastExitCode == 2);
     CHECK(looks[2].lastDuration == 1500ms);
-    CHECK(looks[3].lastExitCode == 0);
 }
 
 TEST_CASE("InteractiveShell.exit")
 {
     auto fixture = Fixture {};
-    fixture.input.inputs = { EnteredLine { "exit 3" }, EnteredLine { "never" } };
-    fixture.session.results = { { "exit 3",
+    // A line that begins with a blank is forgotten.
+    fixture.input.inputs = { EnteredLine { " exit 3" }, EnteredLine { "never" } };
+    fixture.input.newScheme = core::tui::ColorScheme::Light;
+    fixture.session.results = { { " exit 3",
                                   { .outcome = { .status = 3, .signal = std::nullopt }, .shellExit = 3 } } };
     CHECK(fixture.shell.run() == 3);
-    CHECK(fixture.events.back() == "end");
+    REQUIRE(fixture.events.size() > 3);
+    CHECK(Events { fixture.events.end() - 3, fixture.events.end() }
+          == Events { "run  exit 3", "finished;3", "end" });
     CHECK(fixture.input.looks.size() == 1);
     CHECK(fixture.session.ended == TerminalState::Present);
+    CHECK(fixture.session.newScheme == core::tui::ColorScheme::Light);
 }
 
 TEST_CASE("InteractiveShell.exit_at_the_start")
@@ -274,7 +299,14 @@ TEST_CASE("InteractiveShell.terminal_goes_away")
     {
         fixture.input.inputs = { TerminalIsGone {}, EnteredLine { "never" } };
         CHECK(fixture.shell.run() == 0);
-        CHECK(fixture.events == Events { "start", "title /home", "prompt", "end" });
+        CHECK(Events { fixture.events.end() - 2, fixture.events.end() } == Events { "prompt", "end" });
+    }
+    SECTION("before anybody has noticed")
+    {
+        fixture.tty.isGone = true;
+        fixture.input.inputs = { EnteredLine { "a" }, TerminalIsGone {} };
+        CHECK(fixture.shell.run() == 0);
+        CHECK(std::ranges::contains(fixture.events, "run a"));
     }
     SECTION("while a line runs")
     {
@@ -285,14 +317,13 @@ TEST_CASE("InteractiveShell.terminal_goes_away")
         };
         CHECK(fixture.shell.run() == 0);
         // Nothing is written to it any more.
-        CHECK(fixture.events
-              == Events { "start", "title /home", "prompt", "title exit 3", "started", "run exit 3", "end" });
+        CHECK(Events { fixture.events.end() - 2, fixture.events.end() } == Events { "run exit 3", "end" });
     }
     SECTION("in a function of the prompt")
     {
         fixture.session.isLostWhileLooking = true;
         CHECK(fixture.shell.run() == 0);
-        CHECK(fixture.events == Events { "start", "end" });
+        CHECK(fixture.events == Events { "start", "take", "Ctrl-C on", "look", "Ctrl-C off", "end" });
     }
     CHECK(fixture.session.ended == TerminalState::Gone);
 }
@@ -302,5 +333,5 @@ TEST_CASE("InteractiveShell.title_steers_nothing")
     auto fixture = Fixture {};
     fixture.input.inputs = { EnteredLine { "echo \u201Ca\u201D\n\tb\033]0;evil\007" } };
     CHECK(fixture.shell.run() == 0);
-    CHECK(fixture.events[3] == "title echo \u201Ca\u201D  b\uFFFD]0;evil\uFFFD");
+    CHECK(std::ranges::contains(fixture.events, "title echo \u201Ca\u201D  b\uFFFD]0;evil\uFFFD"));
 }

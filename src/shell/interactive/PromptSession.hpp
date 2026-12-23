@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <shell/interactive/ShellSession.hpp>
+
+#include <core/platform/ProcessEnvironment.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+
+#include <expected>
+#include <memory>
+#include <string>
+
+/// @file PromptSession.hpp
+/// Runs what is entered at the prompt on Isoline.
+
+namespace endo
+{
+class TTY;
+}
+
+namespace endo::interactive
+{
+
+/// A session on Isoline with its commands and jobs, for a user who types. Needs an engine::InterruptCatcher.
+class PromptSession final: public ShellSession
+{
+  public:
+    /// What it works with; all of it must outlive the session.
+    struct Parts
+    {
+        TTY& tty;                                           ///< Where programs read and write.
+        core::platform::ProcessEnvironment& variables;      ///< The environment variables.
+        core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
+    };
+
+    /// @param parts What it works with.
+    /// @return The session; or why programs cannot be run here.
+    [[nodiscard]] static std::expected<std::unique_ptr<PromptSession>, std::string> create(
+        Parts const& parts);
+
+    PromptSession(PromptSession const&) = delete;
+    PromptSession(PromptSession&&) = delete;
+    PromptSession& operator=(PromptSession const&) = delete;
+    PromptSession& operator=(PromptSession&&) = delete;
+    ~PromptSession() override;
+
+    [[nodiscard]] std::optional<int> start() override;
+    [[nodiscard]] PromptLook look() override;
+    [[nodiscard]] std::vector<std::string> takeNews() override;
+    [[nodiscard]] LineResult run(std::string const& line) override;
+    void setColorScheme(core::tui::ColorScheme scheme) override;
+    [[nodiscard]] TerminalState terminal() const override;
+    void end(TerminalState terminal) override;
+
+  private:
+    struct State;
+
+    explicit PromptSession(std::unique_ptr<State> state) noexcept;
+
+    std::unique_ptr<State> _state; ///< Never null.
+};
+
+} // namespace endo::interactive

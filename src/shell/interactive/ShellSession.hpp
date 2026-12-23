@@ -49,12 +49,11 @@ class ShellSession
     ShellSession& operator=(ShellSession&&) = delete;
     virtual ~ShellSession() = default;
 
-    /// Runs the files that belong to the start.
+    /// Runs the files that belong to the start, with the terminal in its normal mode.
     /// @return The exit code if one of them ends the shell.
     [[nodiscard]] virtual std::optional<int> start() = 0;
 
-    /// Runs the functions of the prompt. To be called while the terminal is in its normal mode, so that
-    /// Ctrl-C ends them.
+    /// Runs the functions of the prompt. To be called where Ctrl-C is a signal, so that it ends them.
     /// @return What the next prompt shows, without lastDuration.
     [[nodiscard]] virtual PromptLook look() = 0;
 
@@ -67,10 +66,13 @@ class ShellSession
     /// @return What became of it.
     [[nodiscard]] virtual LineResult run(std::string const& line) = 0;
 
+    /// @param scheme Whether the terminal is dark or light now.
+    virtual void setColorScheme(core::tui::ColorScheme scheme) = 0;
+
     /// @return Whether the terminal went away while something ran here. Then nothing else should run.
     [[nodiscard]] virtual TerminalState terminal() const = 0;
 
-    /// Closes all that is open. The last call.
+    /// Closes all that is open, with the terminal in its normal mode. The last call.
     /// @param terminal Whether there is still a terminal. If not, the jobs are told.
     virtual void end(TerminalState terminal) = 0;
 };

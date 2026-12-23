@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <exception>
+#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -15,24 +17,35 @@ namespace endo::interactive
 
 namespace
 {
-    /// Tells the terminal about a prompt, and the prompt about jobs.
+    /// Passes on what an input line tells and asks.
     class Listener final: public InputListener
     {
       public:
-        Listener(ShellIntegration& integration, ShellSession& session, std::string const& directory):
-            _integration { &integration }, _session { &session }, _directory { &directory }
-        {
-        }
+        explicit Listener(ShellSession& session) noexcept: _session { &session } {}
 
-        void promptIsDrawn() override { _integration->afterPromptDrawn(*_directory); }
+        void colorSchemeChanged(core::tui::ColorScheme scheme) override { _session->setColorScheme(scheme); }
 
         [[nodiscard]] std::vector<std::string> takeNews() override { return _session->takeNews(); }
 
       private:
-        ShellIntegration* _integration; ///< Never null.
-        ShellSession* _session;         ///< Never null.
-        std::string const* _directory;  ///< Never null.
+        ShellSession* _session; ///< Never null.
     };
+
+    /// Tells the terminal something. If it is gone, that does not matter here: InputLine::read() reports it.
+    /// @param tell Writes to the terminal.
+    template <typename Tell>
+    void trying(Tell const& tell) noexcept
+    {
+        try
+        {
+            tell();
+        }
+        catch (std::exception const&)
+        {
+            // There is nobody to show it to.
+            std::ignore = nullptr;
+        }
+    }
 } // namespace
 
 int InteractiveShell::run()
@@ -41,23 +54,30 @@ int InteractiveShell::run()
     if (auto const code = session.start())
         return finish(*code, session.terminal());
 
+    auto listener = Listener { session };
+    input.takeTerminal();
     while (session.terminal() == TerminalState::Present)
     {
-        showNews();
-        auto look = session.look();
+        input.print(session.takeNews());
+        auto look = PromptLook {};
+        input.withInterrupt([&] { look = session.look(); });
         look.lastDuration = _lastDuration;
         if (session.terminal() == TerminalState::Gone)
             break;
 
         setTitle(look.directory);
-        integration.beforePrompt(look.directory);
-        auto listener = Listener { integration, session, look.directory };
-        auto const entered = input.read(look, listener);
+        trying([&] { integration.beforePrompt(look.directory); });
+        input.draw(look);
+        trying([&] { integration.afterPromptDrawn(look.directory); });
+        auto const entered = input.read(listener);
 
         if (std::holds_alternative<TerminalIsGone>(entered))
             break;
         if (std::holds_alternative<EndOfInput>(entered))
+        {
+            input.giveTerminal();
             return finish(EXIT_SUCCESS, TerminalState::Present);
+        }
         if (auto const* const line = std::get_if<EnteredLine>(&entered))
             if (auto const code = runLine(line->text, look))
                 return finish(*code, session.terminal());
@@ -67,15 +87,18 @@ int InteractiveShell::run()
 
 std::optional<int> InteractiveShell::runLine(std::string const& line, PromptLook const& look)
 {
+    _parts.input.giveTerminal();
     setTitle(line);
-    _parts.integration.commandStarted(line, look.directory);
+    trying([&] { _parts.integration.commandStarted(line, look.directory); });
     auto const start = _parts.clock.now();
     auto const result = _parts.session.run(line);
     _lastDuration = std::chrono::duration_cast<std::chrono::milliseconds>(_parts.clock.now() - start);
     if (_parts.session.terminal() == TerminalState::Present)
-        _parts.integration.commandFinished(result.outcome);
+        trying([&] { _parts.integration.commandFinished(result.outcome); });
     if (result.memory == LineMemory::Kept)
         _parts.input.remember(line);
+    if (_parts.session.terminal() == TerminalState::Present && !result.shellExit)
+        _parts.input.takeTerminal();
     return result.shellExit;
 }
 
@@ -84,14 +107,8 @@ int InteractiveShell::finish(int code, TerminalState terminal)
     _parts.session.end(terminal);
     if (terminal == TerminalState::Gone)
         return EXIT_SUCCESS;
-    _parts.integration.sessionEnded(code);
+    trying([&] { _parts.integration.sessionEnded(code); });
     return code;
-}
-
-void InteractiveShell::showNews()
-{
-    for (auto const& news: _parts.session.takeNews())
-        _parts.tty.writeToStdout(news + '\n');
 }
 
 void InteractiveShell::setTitle(std::string title) const
@@ -99,7 +116,7 @@ void InteractiveShell::setTitle(std::string title) const
     if (!_parts.tty.isTerminal())
         return;
     std::ranges::replace_if(title, [](char each) { return each == '\n' || each == '\t'; }, ' ');
-    _parts.tty.writeToStdout("\033]2;" + frontend::printable(title) + "\033\\");
+    trying([&] { _parts.tty.writeToStdout("\033]2;" + frontend::printable(title) + "\033\\"); });
 }
 
 } // namespace endo::interactive

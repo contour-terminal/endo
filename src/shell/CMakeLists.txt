@@ -256,9 +256,21 @@ if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
     target_sources(endo-shell PRIVATE
         engine/EngineCommand.hpp engine/EngineCommand.cpp
+        engine/CommandsWithoutShell.hpp
+        engine/ProcessHost.hpp engine/ProcessHost.cpp
         engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
+        engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
         interactive/InputLine.hpp interactive/ShellSession.hpp
-        interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp)
+        interactive/InteractiveCommand.hpp interactive/InteractiveCommand.cpp
+        interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
+        interactive/InterruptKey.hpp
+        interactive/PromptSession.hpp interactive/PromptSession.cpp
+        interactive/TerminalInputLine.hpp interactive/TerminalInputLine.cpp)
+    if(WIN32)
+        target_sources(endo-shell PRIVATE platform/WindowsInterruptKey.cpp)
+    else()
+        target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
+    endif()
     target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
@@ -478,6 +490,14 @@ if(ENDO_TESTING)
                     --endo-path $<TARGET_FILE:endo-bin>
             )
             set_tests_properties(check-hangup-exit PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+            if(ENDO_ISOLINE_SHELL)
+                add_test(
+                    NAME check-interactive-shell
+                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-shell.py
+                        --endo-path $<TARGET_FILE:endo-bin>
+                )
+                set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
         endif()
 
         set_tests_properties(check-doc-snippets PROPERTIES
