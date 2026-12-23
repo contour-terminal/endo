@@ -17,10 +17,13 @@ namespace
 
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
+        { .name = "append", .home = InPlace, .import = {}, .marks = {} },
         { .name = "byte_length", .home = InPlace, .import = {}, .marks = {} },
         { .name = "codepoint_length", .home = RuntimeModule, .import = "codepoint_length", .marks = {} },
         { .name = "concat", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "length", .home = RuntimeModule, .import = "length", .marks = {} },
         { .name = "println", .home = RuntimeModule, .import = "println", .marks = {} },
+        { .name = "range", .home = InPlace, .import = {}, .marks = {} },
         { .name = "shiftLeft", .home = InPlace, .import = {}, .marks = ShiftMarks },
         { .name = "shiftRight", .home = InPlace, .import = {}, .marks = ShiftMarks },
         { .name = "toText", .home = RuntimeModule, .import = "to_text", .marks = {} },

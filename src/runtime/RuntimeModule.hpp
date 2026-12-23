@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <span>
 
-/// The enumerations here name the i32 numbers that the module and its host exchange.
+/// The enumerations here name the i32 numbers that the module, its host and generated code exchange.
 namespace endo::runtime
 {
 
@@ -47,6 +47,14 @@ enum class InterruptAnswer : uint8_t
     Abandon = 2,          ///< Trap, so that not even cleanup goes on.
     StopAfterCleanup = 3, ///< Go on, and throw `cancelled` after the cleanup unless the program is being
                           ///< stopped already. Only during Cleanup.
+};
+
+/// What kind of value an object is: the field `kind` of its descriptor.
+enum class ObjectKind : uint8_t
+{
+    Tuple = 0,  ///< A tuple.
+    Record = 1, ///< A declared record.
+    Case = 2,   ///< A case of a declared union, of an option or of a result.
 };
 
 } // namespace endo::runtime

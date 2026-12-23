@@ -14,6 +14,7 @@ if(ENDO_TESTING)
         Lowering.cpp
         Lowering.hpp
         LoweringControl.cpp
+        LoweringData.cpp
         LoweringFunctions.cpp
         LoweringNumbers.cpp
         LoweringStrings.cpp
@@ -21,6 +22,8 @@ if(ENDO_TESTING)
         ModuleBuilder.hpp
         Numbers.cpp
         Numbers.hpp
+        Objects.cpp
+        Objects.hpp
         Representation.cpp
         Representation.hpp
         RuntimeTypes.cpp

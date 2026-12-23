@@ -250,6 +250,9 @@ namespace
             !checked)
             return checked;
 
+        if (auto defined = module.objects().defineDeclared(); !defined)
+            return defined;
+
         // All are declared first, as those of a group call each other.
         auto pending = std::vector<PendingFunction> {};
         for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))

@@ -36,6 +36,7 @@
 #include <codegen/Compiler.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
+#include <codegen/Objects.hpp>
 #include <codegen/RuntimeTypes.hpp>
 #include <isoline/Features.hpp>
 #include <isoline/binary/Decoder.hpp>
@@ -61,6 +62,7 @@ namespace runtime = endo::runtime;
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::IsEmpty;
+using Catch::Matchers::StartsWith;
 using runtime::Completed;
 using runtime::Failure;
 
@@ -1191,7 +1193,7 @@ class Comparisons
     {
         _rows.push_back({ .name = std::format("{} {} and {}", primitiveInfo(type).name, left, right),
                           .build =
-                              [=, this](Program& p) {
+                              [this, type, left, right](Program& p) {
                                   auto const arguments =
                                       std::vector { p.literal(type, left), p.literal(type, right) };
                                   return p.callOf(TopLevelRef { functionFor(p, type) }, p.unit, arguments);
@@ -1763,6 +1765,107 @@ TEST_CASE("Trees.concat_of_more_than_an_array_can_hold")
                               { .output = "", .ending = runtime::Abandoned { .reason = "out of memory" } });
 }
 
+// ---- Lists and objects
+
+TEST_CASE("Trees.range_of_every_type")
+{
+    auto program = Program {};
+    auto& p = program;
+    auto const elements = p.list(p.variable(0));
+    auto const range = p.use("range", p.fun({ p.variable(0), p.variable(0) }, elements), 2);
+    auto expected = Expected {};
+    for (auto const& [name, least, most]: wholeTypes())
+    {
+        // One function for each type prints all its ranges.
+        auto const type = p.primitive(name);
+        auto const list = p.callOf(range, p.list(type), { p.local(0, type), p.local(1, type) }, { type });
+        auto const loop = p.node(ForListExpr { .local = LocalId { 2 }, .name = "n" },
+                                 p.unit,
+                                 { list, p.println(p.local(2, type)) });
+        auto const print = p.function("print", { Program::param(0, type), Program::param(1, type) }, loop);
+        auto const add =
+            [&](std::string const& first, std::string const& last, std::vector<std::string> const& numbers) {
+                auto const title = std::format("{} {}..{}", primitiveInfo(name).name, first, last);
+                p.print(p.literal(Str, title));
+                p.statements.push_back(p.callOf(
+                    TopLevelRef { print }, p.unit, { p.literal(name, first), p.literal(name, last) }));
+                expected.output += title + "\n";
+                for (auto const& number: numbers)
+                    expected.output += number + "\n";
+            };
+        auto const isSigned = primitiveInfo(name).numberClass == NumberClass::Signed;
+        auto const second = isSigned ? std::to_string(std::stoll(least) + 1) : std::string { "1" };
+        auto const beforeLast = std::to_string(std::stoull(most) - 1);
+        add(least, second, { least, second });
+        add(least, least, { least });
+        add(beforeLast, most, { beforeLast, most });
+        add(most, most, { most });
+        add(most, least, {});
+        add("7", "6", {});
+        if (isSigned)
+            add("-1", "1", { "-1", "0", "1" });
+    }
+    auto const module = compiled(program);
+    for (auto const& setup: Engines)
+    {
+        INFO(setup.name);
+        machineFor(setup).run(module, expected);
+    }
+}
+
+TEST_CASE("Trees.a_million_elements")
+{
+    // Builds a list of a million numbers with `range` and one with `::`. Nothing may recurse over them, not
+    // even the collector, which with this little memory has to run several times while they grow.
+    constexpr auto Mebibyte = uint64_t { 1 } << 20;
+    auto program = Program {};
+    auto& p = program;
+    auto const numbers = p.list(p.i64);
+    auto const elements = p.list(p.variable(0));
+    auto const range = p.use("range", p.fun({ p.variable(0), p.variable(0) }, elements), 2);
+    auto const length = p.use("length", p.fun({ elements }, p.i64), 1);
+    auto const million = [&] {
+        return p.literal(I64, "1000000");
+    };
+    auto const one = [&] {
+        return p.literal(I64, "1");
+    };
+    auto const list = [&] {
+        return p.local(1, numbers);
+    };
+    auto const printLength = [&] {
+        return p.println(p.callOf(length, p.i64, { list() }, { p.i64 }));
+    };
+    auto const setList = [&](ExprId value) {
+        return p.node(AssignExpr { LocalRef { LocalId { 1 } } }, p.unit, { value });
+    };
+    auto const prepend = setList(p.node(CaseExpr { "::" }, numbers, { p.local(2, p.i64), list() }));
+    p.statements.push_back(
+        p.block({ p.node(LetExpr { .local = LocalId { 1 }, .name = "list", .isMutable = true },
+                         p.unit,
+                         { p.callOf(range, numbers, { one(), million() }, { p.i64 }) }),
+                  printLength(),
+                  setList(p.node(ListExpr {}, numbers)),
+                  p.node(ForRangeExpr { .local = LocalId { 2 }, .name = "n" },
+                         p.unit,
+                         { one(), one(), million(), prepend }),
+                  printLength() }));
+    auto const module = compiled(program);
+
+    // Only compiled, as the interpreter needs minutes.
+    auto host = TestHost {};
+    auto limits = runtime::defaultLimits();
+    limits.maxGcHeapBytes = 192 * Mebibyte;
+    auto session =
+        runtime::Session::create({ .engine = runtime::EngineKind::Compiled, .limits = limits }, host);
+    REQUIRE(session.has_value());
+    auto const ending = session->run(module);
+    REQUIRE(ending.has_value());
+    CHECK(describe(*ending) == "completed");
+    CHECK(host.output == "1000000\n1000000\n");
+    CHECK(host.errors.empty());
+}
+
 // ---- Marks
 
 TEST_CASE("Trees.only_proven_marks_lose_their_check")
@@ -1875,6 +1978,13 @@ TEST_CASE("Trees.defects_become_errors")
         CHECK(refusal(program).message
               == "this is a defect of the compiler: an operation on numbers has another type");
     }
+    SECTION("an exception of the standard library")
+    {
+        auto const range = program.use(
+            "range", program.fun({ program.variable(0), program.variable(0) }, program.variable(0)), 2);
+        program.print(program.generic(range, program.i64, { program.integer(), program.integer() }));
+        CHECK_THAT(refusal(program).message, StartsWith("this is a defect of the compiler: "));
+    }
     SECTION("a built-in for integers with a number type that is none")
     {
         auto const type = GENERATE(Bool, F32, F64);
@@ -1899,6 +2009,184 @@ TEST_CASE("Trees.module_name")
 }
 
 // ---- Parts that trees cannot reach yet
+
+namespace
+{
+
+/// Writes a module by hand whose program prints the parts of objects.
+class ObjectPrinter
+{
+  public:
+    /// @param program The tree with the types and expressions; must outlive this object.
+    /// @param types The types of the runtime module; must outlive this object.
+    ObjectPrinter(Program& program, RuntimeTypes const& types):
+        _program { program },
+        _module { program.tree, _proofs, types, _builder },
+        _code { _builder.addFunction(_module.runtimeType("program"), "main") },
+        _lowering { _module, _code, Representation {} }
+    {
+        _builder.exportAs("main", _code.ref());
+    }
+
+    /// Prints a line of each: the kind, the names of type and case, the number of the case, the names of the
+    /// fields, and their values as `unpack` gives them.
+    /// @param object The expression.
+    void print(ExprId object)
+    {
+        auto const type = _program.tree.expr(object).type;
+        auto const text = representationOf(_module, _program.str).value();
+        auto const small = representationOf(_module, _program.primitive(I32)).value();
+        auto const fieldCount = countFields(object);
+        auto const representation = representationOf(_module, type).value();
+        auto const value = _code.temporary(representation.value);
+        auto const lowered = _lowering.lower(object);
+        INFO((lowered ? std::string {} : lowered.error().message));
+        REQUIRE(lowered.has_value());
+        _code.emit(wasm::Opcode::LocalSet, value);
+
+        auto const read = [&](DescriptorField field) {
+            _code.emit(wasm::Opcode::LocalGet, value);
+            _code.emit(wasm::Opcode::StructGet, _module.runtimeType("object"), 0);
+            _code.emit(wasm::Opcode::StructGet,
+                       _module.runtimeType("descriptor"),
+                       uint32_t { std::to_underlying(field) });
+        };
+        read(DescriptorField::Kind);
+        println(small);
+        read(DescriptorField::TypeName);
+        println(text);
+        read(DescriptorField::CaseName);
+        println(text);
+        read(DescriptorField::CaseNumber);
+        println(small);
+        for (auto const index: std::views::iota(uint32_t { 0 }, fieldCount))
+        {
+            read(DescriptorField::FieldNames);
+            _code.constI32(static_cast<int32_t>(index));
+            _code.emit(wasm::Opcode::ArrayGet, _module.runtimeType("strings"));
+            println(text);
+        }
+        for (auto const index: std::views::iota(uint32_t { 0 }, fieldCount))
+        {
+            _code.emit(wasm::Opcode::LocalGet, value);
+            read(DescriptorField::Unpack);
+            _code.emit(wasm::Opcode::CallRef, _module.runtimeType("unpack"));
+            _code.constI32(static_cast<int32_t>(index));
+            _code.emit(wasm::Opcode::ArrayGet, _module.runtimeType("values"));
+            println({ .layout = Layout::Generic, .value = GenericValue });
+        }
+        // No more names or values than fields.
+        read(DescriptorField::FieldNames);
+        _code.emit(wasm::Opcode::ArrayLen);
+        println(small);
+        _code.emit(wasm::Opcode::LocalGet, value);
+        read(DescriptorField::Unpack);
+        _code.emit(wasm::Opcode::CallRef, _module.runtimeType("unpack"));
+        _code.emit(wasm::Opcode::ArrayLen);
+        println(small);
+    }
+
+    /// @return The module.
+    CompiledModule finish()
+    {
+        return { .name = {},
+                 .file = "objects.endo",
+                 .bytes = wasm::encodeModule(_builder.finish()),
+                 .positions = {},
+                 .localNames = {},
+                 .marks = {} };
+    }
+
+  private:
+    /// How many fields the object has that @p object builds.
+    [[nodiscard]] uint32_t countFields(ExprId object) const
+    {
+        return static_cast<uint32_t>(_program.tree.expr(object).children.size());
+    }
+
+    void println(Representation const& from)
+    {
+        changeRepresentation(_module, _code, from, { .layout = Layout::Generic, .value = GenericValue });
+        _code.emit(wasm::Opcode::Call, _module.runtimeFunction("println"));
+    }
+
+    Program& _program;
+    ProofTable _proofs;
+    ModuleBuilder _builder;
+    ModuleContext _module;
+    FunctionBuilder& _code;
+    Lowering _lowering;
+};
+
+} // namespace
+
+TEST_CASE("Objects.descriptors_and_fields")
+{
+    auto const types = RuntimeTypes::read(runtime::runtimeModule());
+    REQUIRE(types.has_value());
+    auto program = Program {};
+    auto& p = program;
+    // Two structs that look the same to WebAssembly, with other boxes.
+    for (auto const& [name, first, second]:
+         { std::tuple { "Signed", I8, I32 }, std::tuple { "Unsigned", U8, U32 } })
+        p.tree.addTypeDecl(
+            { .module = "",
+              .name = name,
+              .closedBy = std::nullopt,
+              .definition = RecordDecl { { { .name = "first", .type = p.primitive(first) },
+                                           { .name = "second", .type = p.primitive(second) } } } });
+    p.tree.addTypeDecl(
+        { .module = "",
+          .name = "Mixed",
+          .parameters = 1,
+          .closedBy = std::nullopt,
+          .definition = UnionDecl { { { .name = "Empty", .fields = {} },
+                                      { .name = "Full",
+                                        .fields = { { .name = "größe", .type = p.f32 },
+                                                    { .name = "", .type = p.variable(0) },
+                                                    { .name = "flag", .type = p.boolean } } } } } });
+    auto const mixed = p.named("", "Mixed", { p.u8 });
+
+    auto printer = ObjectPrinter { program, *types };
+    auto expected = Expected {};
+    auto const add = [&](ExprId object, std::string_view lines) {
+        printer.print(object);
+        expected.output += lines;
+    };
+    auto const option = p.option(p.i64);
+    auto const result = p.result(p.i64, p.str);
+    add(p.node(TupleExpr {}, p.tuple({ p.i64, p.str }), { p.literal(I64, "1"), p.literal(Str, "a") }),
+        "0\n\n\n0\n\n\n1\na\n2\n2\n");
+    add(p.node(TupleExpr {},
+               p.tuple({ p.u8, p.unit, p.f32 }),
+               { p.literal(U8, "255"), p.literal(Unit, "()"), p.literal(F32, "0.1") }),
+        "0\n\n\n0\n\n\n\n255\n()\n0.1\n3\n3\n");
+    add(p.node(CaseExpr { "Some" }, option, { p.literal(I64, "7") }), "2\noption\nSome\n0\n\n7\n1\n1\n");
+    add(p.node(CaseExpr { "None" }, option), "2\noption\nNone\n1\n0\n0\n");
+    add(p.node(CaseExpr { "Ok" }, result, { p.literal(I64, "8") }), "2\nresult\nOk\n0\n\n8\n1\n1\n");
+    add(p.node(CaseExpr { "Error" }, result, { p.literal(Str, "e") }), "2\nresult\nError\n1\n\ne\n1\n1\n");
+    add(p.node(RecordExpr { { "second", "first" } },
+               p.named("", "Signed"),
+               { p.literal(I32, "-2"), p.literal(I8, "-1") }),
+        "1\nSigned\n\n0\nfirst\nsecond\n-1\n-2\n2\n2\n");
+    add(p.node(RecordExpr { { "first", "second" } },
+               p.named("", "Unsigned"),
+               { p.literal(U8, "255"), p.literal(U32, "4294967295") }),
+        "1\nUnsigned\n\n0\nfirst\nsecond\n255\n4294967295\n2\n2\n");
+    add(p.node(CaseExpr { "Empty" }, mixed), "2\nMixed\nEmpty\n0\n0\n0\n");
+    add(p.node(CaseExpr { "Full" },
+               mixed,
+               { p.literal(F32, "0.5"), p.literal(U8, "200"), p.literal(Bool, "true") }),
+        "2\nMixed\nFull\n1\ngröße\n\nflag\n0.5\n200\ntrue\n3\n3\n");
+
+    auto const module = printer.finish();
+    // Both engines, one of them collecting garbage.
+    for (auto const& setup: std::span { Setups }.last<2>())
+    {
+        INFO(setup.name);
+        machineFor(setup).run(module, expected);
+    }
+}
 
 TEST_CASE("LocalStorage.every_place")
 {

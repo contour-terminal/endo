@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <codegen/Lowering.hpp>
+#include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
 
 namespace endo::codegen
@@ -84,9 +85,26 @@ namespace
                 code.emit(wasm::Opcode::StructGet, box, 0);
                 break;
             }
-            case Object: code.emit(wasm::Opcode::RefCast, to.value); break;
+            case Object:
+                code.emit(to.value.nullable == wasm::Nullable::Yes ? wasm::Opcode::RefCastNull
+                                                                   : wasm::Opcode::RefCast,
+                          to.value);
+                break;
             case Generic: break;
         }
+    }
+
+    /// Whether the values of a type are objects: see formsOf().
+    bool isObject(ModuleContext& module, typedtree::Type const& type)
+    {
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+        {
+            auto const* const declaration = module.tree().findTypeDecl(named->module, named->name);
+            return !std::holds_alternative<typedtree::OpaqueDecl>(declaration->definition);
+        }
+        return std::holds_alternative<typedtree::TupleType>(type)
+               || std::holds_alternative<typedtree::OptionType>(type)
+               || std::holds_alternative<typedtree::ResultType>(type);
     }
 } // namespace
 
@@ -121,7 +139,24 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
         return ofPrimitive(module, primitive->primitive);
     if (std::holds_alternative<typedtree::TypeVariable>(type))
         return Representation { .layout = Generic, .value = GenericValue, .runtimeType = {} };
-    return notSupported(describeValues(type));
+    if (std::holds_alternative<typedtree::ListType>(type))
+        return Representation { .layout = Object,
+                                .value = refOrNullTo(module.runtimeType("cell")),
+                                .runtimeType = "cell" };
+    if (!isObject(module, type))
+        return notSupported(describeValues(type));
+    auto const forms = formsOf(module, id);
+    // The cases of a union can have different structs.
+    if (forms.front().kind == runtime::ObjectKind::Case)
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("object")),
+                                .runtimeType = "object" };
+    return Representation { .layout = Object, .value = refTo(forms.front().layout.type), .runtimeType = {} };
+}
+
+BlockShape shapeOf(Representation const& representation) noexcept
+{
+    return representation.layout == Nothing ? BlockShape {} : BlockShape { representation.value };
 }
 
 void changeRepresentation(ModuleContext& module,

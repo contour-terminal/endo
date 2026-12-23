@@ -17,10 +17,11 @@ namespace endo::codegen
 namespace
 {
     /// The rules of all groups of nodes.
-    constexpr auto RuleGroups = std::array { numberRules, stringRules, controlRules, functionRules };
+    constexpr auto RuleGroups =
+        std::array { numberRules, stringRules, dataRules, controlRules, functionRules };
 
     /// The rules of all groups of built-ins.
-    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins };
+    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins, dataBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
@@ -101,7 +102,7 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
                              typedtree::ProofTable const& proofs,
                              RuntimeTypes const& runtime,
                              ModuleBuilder& builder) noexcept:
-    _tree { tree }, _proofs { proofs }, _runtime { runtime }, _builder { builder }
+    _tree { tree }, _proofs { proofs }, _runtime { runtime }, _builder { builder }, _objects { *this }
 {
 }
 

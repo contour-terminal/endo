@@ -86,7 +86,7 @@ namespace
         return representationOf(lowering.module(), expr.type).and_then([&](Representation const& result) {
             return lowering.lower(expr.children[0]).and_then([&] {
                 return lowering.code().ifElse(
-                    result.layout == Layout::Nothing ? BlockShape {} : BlockShape { result.value },
+                    shapeOf(result),
                     [&] { return lowering.lower(expr.children[1]); },
                     [&] { return lowering.lower(expr.children[2]); });
             });

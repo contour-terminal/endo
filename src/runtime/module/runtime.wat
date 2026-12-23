@@ -27,6 +27,16 @@
 ;; Generated code relies on that, but where a mark is wrongly said to be proven, a value can be outside its
 ;; type: 100 + 100 as i8 is then 200. Proofs are trusted, so nothing corrects it.
 ;;
+;; A list is a chain of cells, and the empty one is null, which never means that something is missing. Whoever
+;; makes a cell may set its tail until others can see it; after that it does not change.
+;;
+;; A tuple, an option, a result, a record and a case of a union is an `$object`: a struct with a descriptor and
+;; then the fields in the order of declaration. A field whose declared type is a number type of a fixed size is
+;; as it is outside of boxes; every other one is an `eqref`, also where a type variable stands for a number. So
+;; the layout does not depend on type arguments. Structs of one layout are one type: what an object is, only
+;; its descriptor says, and of that only the content. There can be several of one type, so do not compare their
+;; identity.
+;;
 ;; Rule: whatever generated code catches, it throws on. Only `enter` ends an exception, and a cleanup's own one
 ;; is dropped only where another is under way, as above. This module relies on it: after an exception it
 ;; expects the program to end.
@@ -57,6 +67,27 @@
     (type $box_bool (struct (field i32)))
     ;; The value ()
     (type $unit (struct)))
+
+  ;; A list that is not empty.
+  (type $cell (struct
+    (field $head eqref)
+    (field $tail (mut (ref null $cell)))))
+
+  (type $strings (array (ref $string)))
+  (type $values (array eqref))
+  (rec
+    ;; What an object is.
+    (type $descriptor (struct
+      (field $kind i32) ;; ObjectKind
+      (field $type_name (ref $string)) ;; without its module; empty for a tuple
+      (field $case_name (ref $string)) ;; empty if there are no cases
+      (field $case_number i32) ;; in the order of declaration, from 0; `Some` and `Ok` are 0
+      (field $field_names (ref $strings)) ;; an empty one for a field without a name
+      (field $unpack (ref $unpack))))
+    ;; What all objects start with.
+    (type $object (sub (struct (field $descriptor (ref $descriptor)))))
+    ;; Gives the fields of an object with this descriptor, numbers in their boxes.
+    (type $unpack (func (param (ref $object)) (result (ref $values)))))
 
   ;; Asks the host whether Ctrl-C was pressed. Parameter: InterruptPhase; result: InterruptAnswer.
   (import "host" "poll" (func $poll (param $phase i32) (result i32)))
@@ -106,7 +137,7 @@
     (unreachable))
 
   ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back.
-  (func (export "check")
+  (func $check (export "check")
     ;; Cleanup or Running
     (call $ask (select (i32.const 2) (i32.const 0) (global.get $cleaning))))
 
@@ -368,6 +399,71 @@
     (local.set $text (call $resized (local.get $text) (local.get $length) (i32.const 1)))
     (array.set $string (local.get $text) (local.get $length) (i32.const 10))
     (call $write (i32.const 0) (local.get $text)))
+
+  ;; ---- Lists
+
+  ;; The built-in length: how many elements $list has.
+  (func (export "length") (param $list (ref null $cell)) (result i64)
+    (local $length i64) (local $rest i32)
+    (local.set $rest (global.get $countdown))
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (local.set $rest (i32.sub (local.get $rest) (i32.const 1)))
+        (if (i32.eqz (local.get $rest))
+          (then
+            (call $check)
+            (local.set $rest (global.get $countdown))))
+        (local.set $length (i64.add (local.get $length) (i64.const 1)))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (global.set $countdown (local.get $rest))
+    (local.get $length))
+
+  ;; The cell of the element $index of $list, counted from 0; null if there is none.
+  (func (export "cell_at") (param $list (ref null $cell)) (param $index i64) (result (ref null $cell))
+    (local $rest i32)
+    (if (i64.lt_s (local.get $index) (i64.const 0)) (then (return (ref.null $cell))))
+    (local.set $rest (global.get $countdown))
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (br_if $end (i64.eqz (local.get $index)))
+        (local.set $rest (i32.sub (local.get $rest) (i32.const 1)))
+        (if (i32.eqz (local.get $rest))
+          (then
+            (call $check)
+            (local.set $rest (global.get $countdown))))
+        (local.set $index (i64.sub (local.get $index) (i64.const 1)))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (global.set $countdown (local.get $rest))
+    (local.get $list))
+
+  ;; The built-in append: a list with the elements of $left and then those of $right, which it shares.
+  (func (export "append") (param $left (ref null $cell)) (param $right (ref null $cell))
+    (result (ref null $cell))
+    (local $before (ref $cell)) (local $last (ref $cell)) (local $new (ref $cell)) (local $rest i32)
+    ;; A cell in front of the result, so that the first one is no special case.
+    (local.set $before (struct.new $cell (ref.null eq) (ref.null $cell)))
+    (local.set $last (local.get $before))
+    (local.set $rest (global.get $countdown))
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $left)))
+        (local.set $rest (i32.sub (local.get $rest) (i32.const 1)))
+        (if (i32.eqz (local.get $rest))
+          (then
+            (call $check)
+            (local.set $rest (global.get $countdown))))
+        (local.set $new (struct.new $cell (struct.get $cell $head (local.get $left)) (ref.null $cell)))
+        (struct.set $cell $tail (local.get $last) (local.get $new))
+        (local.set $last (local.get $new))
+        (local.set $left (struct.get $cell $tail (local.get $left)))
+        (br $next)))
+    (global.set $countdown (local.get $rest))
+    (struct.set $cell $tail (local.get $last) (local.get $right))
+    (struct.get $cell $tail (local.get $before)))
 
   ;; ---- For the host
 

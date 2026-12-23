@@ -1,0 +1,56 @@
+; Fields are evaluated as they are written.
+; expect: y
+; expect: x
+; expect: 1
+; expect: 2
+; expect: x
+; expect: y
+; expect: 3
+; expect: 4
+(tree 1 "test.endo" script
+  (types
+    (0 i64)
+    (1 unit)
+    (2 (named "" "Point"))
+    (3 str)
+    (4 (var 0))
+    (5 (fun 4 1)))
+  (uses
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (record "" "Point" 0
+    (field "x" 0)
+    (field "y" 0))
+  (main (notChecked) (cleanup)
+    (block 1 @1:1-1:9 (cleanup)
+      (let 0 "p" 1 @2:1-2:9
+        (record ("y" "x") 2 @3:1-3:9
+          (block 0 @4:1-4:9 (cleanup)
+            (callDirect (builtin "println") 1 @5:1-5:9 (typeArgs 3)
+              (string "y" 3 @6:1-6:9))
+            (int 2 0 @7:1-7:9))
+          (block 0 @8:1-8:9 (cleanup)
+            (callDirect (builtin "println") 1 @9:1-9:9 (typeArgs 3)
+              (string "x" 3 @10:1-10:9))
+            (int 1 0 @11:1-11:9))))
+      (callDirect (builtin "println") 1 @12:1-12:9 (typeArgs 0)
+        (field "x" 0 @13:1-13:9
+          (local 0 2 @14:1-14:9)))
+      (callDirect (builtin "println") 1 @15:1-15:9 (typeArgs 0)
+        (field "y" 0 @16:1-16:9
+          (local 0 2 @17:1-17:9)))
+      (let 1 "q" 1 @18:1-18:9
+        (record ("x" "y") 2 @19:1-19:9
+          (block 0 @20:1-20:9 (cleanup)
+            (callDirect (builtin "println") 1 @21:1-21:9 (typeArgs 3)
+              (string "x" 3 @22:1-22:9))
+            (int 3 0 @23:1-23:9))
+          (block 0 @24:1-24:9 (cleanup)
+            (callDirect (builtin "println") 1 @25:1-25:9 (typeArgs 3)
+              (string "y" 3 @26:1-26:9))
+            (int 4 0 @27:1-27:9))))
+      (callDirect (builtin "println") 1 @28:1-28:9 (typeArgs 0)
+        (field "x" 0 @29:1-29:9
+          (local 1 2 @30:1-30:9)))
+      (callDirect (builtin "println") 1 @31:1-31:9 (typeArgs 0)
+        (field "y" 0 @32:1-32:9
+          (local 1 2 @33:1-33:9))))))

@@ -19,6 +19,7 @@
 #include <codegen/Countdown.hpp>
 #include <codegen/FunctionBuilder.hpp>
 #include <codegen/ModuleBuilder.hpp>
+#include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
 #include <codegen/RuntimeTypes.hpp>
 #include <typedtree/Tree.hpp>
@@ -138,6 +139,9 @@ class ModuleContext
     /// @return The global, a `(ref null $string)`.
     [[nodiscard]] GlobalRef literalGlobal(std::string const& text);
 
+    /// @return The descriptors of the module.
+    [[nodiscard]] Objects& objects() noexcept { return _objects; }
+
   private:
     /// The references looked up so far, by name.
     template <typename Reference>
@@ -155,6 +159,7 @@ class ModuleContext
     std::map<typedtree::BindingId, LocalStorage> _values;
     Known<DataRef> _literalData;
     Known<GlobalRef> _literalGlobals;
+    Objects _objects;
 };
 
 /// Where a local or a top-level value of the source lives. All lowering reads and writes through this, so
@@ -370,6 +375,10 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> stringRules() noexcept;
 /// @return The rules for built-ins that compute with strings.
 [[nodiscard]] std::span<BuiltinRule const> stringBuiltins() noexcept;
+/// @return The rules for lists, tuples, records and unions.
+[[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
+/// @return The rules for built-ins that build lists.
+[[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
 /// Compares the two strings on the stack.
 /// @param lowering The function under construction.
 /// @param op How to compare them.
