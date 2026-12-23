@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string_view>
 
@@ -39,6 +40,7 @@ enum class WriteResult : std::uint8_t
     Complete, ///< Everything is written.
     Closed,   ///< The output is a pipe that nobody reads any more.
     Failed,   ///< Any other error, such as a full disk.
+    Stopped,  ///< It was asked to end while it waited for the other side. A part may be written.
 };
 
 /// Writes all of @p text, waiting as often as the other side needs.
@@ -47,7 +49,11 @@ enum class WriteResult : std::uint8_t
 /// This function leaves that to the process: only one that ignores the signal gets @ref WriteResult::Closed.
 /// @param output The handle to write to.
 /// @param text The bytes to write.
+/// @param stop Whether to end soon. Asked only while the other side takes nothing, ten times a second. Empty
+///             means never. Windows cannot wait for a pipe to take something, so there it is not asked.
 /// @return Whether they were written.
-[[nodiscard]] WriteResult writeAll(core::platform::NativeHandle output, std::string_view text);
+[[nodiscard]] WriteResult writeAll(core::platform::NativeHandle output,
+                                   std::string_view text,
+                                   std::function<bool()> const& stop = {});
 
 } // namespace endo::platform

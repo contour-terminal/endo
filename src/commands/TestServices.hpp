@@ -156,7 +156,7 @@ class Services
                                  .terminal = { .inputIsTerminal = inputIsTerminal },
                                  .stop = stop,
                                  .shell = shell };
-        auto const exitCode = command->run(context, arguments);
+        auto const exitCode = runCommand(*command, context, arguments);
         return { exitCode, context.written };
     }
 

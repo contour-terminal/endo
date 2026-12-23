@@ -71,15 +71,15 @@ int Shell::runCommand(commands::CommandDescription const& command,
     auto const mayAsk = true;
 #endif
     auto context = commandContext(outputFd, inputFd, mayAsk ? _stopCommand : _neverStopCommand);
-    auto const exitCode = command.run(context, args);
+    auto const exitCode = commands::runCommand(command, context, args);
     // A command only asks whether Ctrl-C was pressed. Now that it has ended, the press is dealt with. A press
     // during a program was for that program, whatever it made of it.
     if (command.spawnsChild)
         core::platform::SignalHandler::processSignalFd();
     if (command.spawnsChild || exitCode == commands::StoppedExitCode)
         core::platform::SignalHandler::clearPendingSigint();
-    if (context.reader && !context.reader->hasEnded() && !_currentProcessGroupPids.empty())
-        _pipelineInputLeft = true;
+    if (context.reader && !context.reader->hasEnded())
+        _programsWithoutReader = _currentProcessGroupPids.size();
     return exitCode;
 }
 
@@ -108,17 +108,17 @@ void Shell::finalizePipelineBuiltin(bool lastInChain,
     if (lastInChain)
     {
         // Wait for downstream processes to complete
-        for (core::platform::ProcessId const processPid: _currentProcessGroupPids)
+        for (auto const index: std::views::iota(0uz, _currentProcessGroupPids.size()))
         {
-            auto const waitResult = _processManager.wait(processPid);
-            if (waitResult.has_value() && !_pipelineInputLeft)
+            auto const waitResult = _processManager.wait(_currentProcessGroupPids[index]);
+            if (waitResult.has_value() && index >= _programsWithoutReader)
             {
                 _exitCode = waitResult->exitCode;
                 recordForegroundWait(*waitResult, waitResult->exitCode);
             }
         }
         _currentProcessGroupPids.clear();
-        _pipelineInputLeft = false;
+        _programsWithoutReader = 0;
         _pipelineCommands.clear();
 
         // Reclaim terminal control

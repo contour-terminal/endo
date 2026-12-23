@@ -271,7 +271,7 @@ namespace
     /// @return The answer. No if there is no terminal and so nobody who could answer.
     [[nodiscard]] Answer ask(Context& context, std::string_view question)
     {
-        std::ignore = platform::writeAll(context.errors, question);
+        std::ignore = platform::writeAll(context.errors, question, context.stop);
         if (!context.terminal.inputIsTerminal)
             return Answer::No;
         auto const line = context.lines().line();

@@ -10,7 +10,7 @@ namespace endo::commands
 bool Context::write(std::string_view text)
 {
     if (written == platform::WriteResult::Complete)
-        written = platform::writeAll(output, text);
+        written = platform::writeAll(output, text, stop);
     return written == platform::WriteResult::Complete;
 }
 
@@ -20,7 +20,7 @@ void Context::error(std::string_view message) const
     auto line = std::string { message };
     line += '\n';
     // There is nowhere left to report that errors cannot be written.
-    std::ignore = platform::writeAll(errors, line);
+    std::ignore = platform::writeAll(errors, line, stop);
 }
 
 LineReader& Context::lines()

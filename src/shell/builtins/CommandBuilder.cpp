@@ -334,7 +334,7 @@ void Shell::builtinCmdExecPiped(CoreVM::Params& context)
         }
 #endif
         _currentProcessGroupPids.clear();
-        _pipelineInputLeft = false;
+        _programsWithoutReader = 0;
         _leftPid = std::nullopt;
         _rightPid = std::nullopt;
         if (!spawnResult.has_value())
