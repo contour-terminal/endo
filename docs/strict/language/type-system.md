@@ -307,6 +307,8 @@ println tom.name
 # => Tom
 ```
 
+- The `|` in front of the first case can be left out: `type Color = Red | Green`. A union with a single case that holds
+  nothing needs it.
 - A field can be read with a dot only if every case has it. Otherwise `endo check` asks for a `match`.
 - A `match` needs an arm for every case. `| _ -> …` takes the rest.
 

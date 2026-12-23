@@ -708,7 +708,9 @@ void Parser::checkCommandAsValue(Opening const& opening, SourceRange const& name
     auto const isPiped = stage.size() < command.size() && !stage.ends_with('?');
     // A name alone can be a mistake in the name of a value, and that is what the checker says.
     auto const isUnknown = longestName(text, *_scope).first.empty() && operatorBeforeBlank(argument).empty();
-    if (!isList && (argument.empty() || (!isOption && !isPiped && !isUnknown)))
+    // With a capital letter, it is rather a case or a type than a program.
+    auto const isCase = isCapitalized(wordOf(command)) && simpleName(command) == wordOf(command);
+    if (!isList && (argument.empty() || (!isOption && !isPiped && (!isUnknown || isCase))))
         return;
     auto const definition = _cursor.restOfLine(opening.range);
     auto const head = name.line == peek().range.line

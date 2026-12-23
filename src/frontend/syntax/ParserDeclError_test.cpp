@@ -217,8 +217,7 @@ TEST_CASE("Mistakes in type declarations", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
         { "type Port = i64", 1, 13, "an alias needs a condition", "type Port = … where" },
-        { "type Color = Red | Green", 1, 14, "each case of a union starts with a '|'", "| Red | Green" },
-        { "type Box = Box of i64", 1, 12, "each case of a union starts with a '|'", "" },
+        { "type Id = i64 | str", 1, 11, "each case of a union starts with a '|'", "| Red | Green" },
         { "type T = | a of i64", 1, 12, "the name of a case starts with a capital letter", "" },
         { "type T = | A of i64 where self > 0",
           1,

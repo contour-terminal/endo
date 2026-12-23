@@ -617,6 +617,7 @@ class Parser
     [[nodiscard]] Item parseTypeDecl();
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();
+    [[nodiscard]] bool startsUnion();
     [[nodiscard]] UnionDecl parseUnionDecl();
     [[nodiscard]] std::vector<FieldDecl> parseCaseParts();
     [[nodiscard]] AliasDecl parseAliasDecl();
