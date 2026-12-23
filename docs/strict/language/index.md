@@ -114,9 +114,13 @@ no `&` there, and nobody has to write `uses`. The [shell overview](../shell/inde
 - [Types](type-system.md): numbers, texts, records, unions, options and results, conditions
 - [Pattern matching](pattern-matching.md): `match` and all patterns
 - [Error handling](error-handling.md): `?`, `?|`, `try`, own errors, and when a program stops
+- [Control flow](control-flow.md): `if`, `for`, `while`
+- [Operators and pipelines](operators-and-pipelines.md): all operators, which one comes first, and `|>`
+- [Lists and collections](lists-and-collections.md): lists, ranges, comprehensions, tuples
+- [Lazy evaluation](lazy-evaluation.md): `lazy` and `seq`
 - [Commands in files](command-execution.md): programs, pipelines, file name patterns, redirects, exit codes
 - [Files and modules](modules-and-imports.md): kinds of files, imports, and which of today's features files keep
 - [Checking files](check.md): `endo check`, its options and its output
 
-Pages about control flow, operators, lists, sequences and lazy values, files that must be closed, the standard
-library and the grammar are still to be written. Until then, the [examples](../examples/index.md) show most of it.
+Pages about files that must be closed, the standard library, the grammar, and what changed from the language of
+today are still to be written. Until then, the [examples](../examples/index.md) show some of it.
