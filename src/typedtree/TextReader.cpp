@@ -48,6 +48,14 @@ namespace
         { .name = NameOf<OpaqueDecl>, .place = 1 },
         { .name = NameOf<BuiltinRef>, .place = 2 },
         { .name = NameOf<ImportRef>, .place = 3 },
+        { .name = NameOf<CommandExpr>, .place = 4 },
+    });
+
+    constexpr auto CommandSections = std::to_array<Section>({
+        { .name = NameOf<CommandVariable>, .place = 0 },
+        { .name = NameOf<CommandInput>, .place = 1, .occurrence = Occurrence::Once },
+        { .name = NameOf<ExternalProgram>, .place = 2 },
+        { .name = NameOf<BuiltinCommand>, .place = 2 },
     });
 
     constexpr auto FileSections = std::to_array<Section>({
@@ -68,6 +76,21 @@ namespace
         Lambda, ///< The lambda of a `rec`.
         Guard,
         ArmBody,
+        VariableValue,  ///< In a `set`.
+        InputText,      ///< In an `input`.
+        ProgramName,    ///< In a `program`.
+        Argument,       ///< In a stage, alone.
+        PatternText,    ///< In a `pattern`.
+        RedirectTarget, ///< In a `redirect`.
+    };
+
+    /// Where the reader is in a `command`.
+    enum class CommandPlace : uint8_t
+    {
+        Parts,     ///< Between its variables, input and stages.
+        Name,      ///< In a `program`, before its name.
+        Arguments, ///< In a stage, among its arguments.
+        Redirects, ///< In a stage, behind its first redirect.
     };
 
     /// An expression whose form was not closed yet.
@@ -77,6 +100,8 @@ namespace
         Position position;
         Place next = Place::Child;
         Arm arm {}; ///< The arm being read.
+        CommandPlace commandPlace = CommandPlace::Parts;
+        Section commandPart = CommandSections.front(); ///< The part of the `command` being read.
     };
 
     /// A mark with the number that the text gives it.
@@ -136,7 +161,10 @@ namespace
         /// Checks that a form stands where forms with its name may stand.
         /// @param sections The names that are possible.
         /// @param previous The name before; replaced by the name of this form.
-        Status checkSection(std::span<Section const> sections, Section& previous) const
+        /// @param expected How the message calls such a form.
+        Status checkSection(std::span<Section const> sections,
+                            Section& previous,
+                            std::string_view expected = "a declaration") const
         {
             if (!isAt(TokenKind::Open))
                 return failExpecting("'('");
@@ -146,7 +174,7 @@ namespace
                 return fail(position, name.text);
             auto const section = std::ranges::find(sections, std::string_view { name.text }, &Section::name);
             if (name.kind != TokenKind::Word || section == sections.end())
-                return fail(position, std::format("expected a declaration, found {}", describe(name)));
+                return fail(position, std::format("expected {}, found {}", expected, describe(name)));
             if (section->place < previous.place)
                 return fail(position,
                             std::format("'{}' cannot stand after '{}'", section->name, previous.name));
@@ -598,9 +626,136 @@ namespace
                            });
         }
 
+        /// Reads what stands between the operands of a `command`, up to the next one or to its end.
+        Status enterCommandPlace(OpenExpr& parent, CommandExpr& command)
+        {
+            while (parent.next == Place::Child)
+            {
+                auto const isAtEnd = isAt(TokenKind::Close);
+                if (parent.commandPlace == CommandPlace::Parts)
+                {
+                    if (isAtEnd)
+                        return {};
+                    if (auto status = inForm(NameOf<CommandExpr>, openCommandPart(parent, command)); !status)
+                        return status;
+                }
+                else if (parent.commandPlace == CommandPlace::Name)
+                {
+                    if (isAtEnd)
+                        return inForm(parent.commandPart.name, failExpecting("the name of the program"));
+                    parent.next = Place::ProgramName;
+                    parent.commandPlace = CommandPlace::Arguments;
+                }
+                else if (isAtEnd)
+                {
+                    advance();
+                    parent.commandPlace = CommandPlace::Parts;
+                }
+                else if (auto status =
+                             inForm(parent.commandPart.name, openStagePart(parent, command.stages.back()));
+                         !status)
+                {
+                    return status;
+                }
+            }
+            return {};
+        }
+
+        /// Reads the start of a `set`, an `input` or a stage.
+        Status openCommandPart(OpenExpr& parent, CommandExpr& command)
+        {
+            if (auto status = checkSection(CommandSections, parent.commandPart, "a part of a command");
+                !status)
+                return status;
+            if (parent.commandPart.name == NameOf<CommandVariable>)
+            {
+                parent.next = Place::VariableValue;
+                return open(NameOf<CommandVariable>).and_then([&] {
+                    return readParts(command.variables.emplace_back());
+                });
+            }
+            if (parent.commandPart.name == NameOf<CommandInput>)
+            {
+                parent.next = Place::InputText;
+                return open(NameOf<CommandInput>).and_then([&] {
+                    return readParts(command.input.emplace());
+                });
+            }
+            auto& stage = command.stages.emplace_back();
+            return inOrder(
+                [&] { return open(); },
+                [&] { return readVariant(stage.runs, "'program' or 'builtinCommand'"); },
+                [&] { return std::visit([&](auto& runs) { return readParts(runs); }, stage.runs); },
+                [&] { return readParts(stage); },
+                [&] {
+                    parent.commandPlace = std::holds_alternative<ExternalProgram>(stage.runs)
+                                              ? CommandPlace::Name
+                                              : CommandPlace::Arguments;
+                    return Status {};
+                });
+        }
+
+        /// Reads the start of an argument or redirect. One without an expression is read to its end.
+        Status openStagePart(OpenExpr& parent, CommandStage& stage)
+        {
+            if (isAtForm(NameOf<Redirect>))
+            {
+                parent.commandPlace = CommandPlace::Redirects;
+                return inOrder([&] { return open(NameOf<Redirect>); },
+                               [&] { return readParts(stage.redirects.emplace_back()); },
+                               [&] {
+                                   if (isAt(TokenKind::Close))
+                                       return close();
+                                   parent.next = Place::RedirectTarget;
+                                   return Status {};
+                               });
+            }
+            if (parent.commandPlace == CommandPlace::Redirects)
+                return isAt(TokenKind::Open) ? fail(here(), "an argument cannot stand after a redirect")
+                                             : failExpecting("')'");
+            if (!isAtForm(NameOf<CommandPattern>))
+            {
+                parent.next = Place::Argument;
+                return {};
+            }
+            parent.next = Place::PatternText;
+            return open(NameOf<CommandPattern>).and_then([&] {
+                return readParts(stage.arguments.emplace_back().pattern.emplace());
+            });
+        }
+
+        /// Gives an expression to the part of a `command` that it stands in.
+        Status leaveOperand(CommandExpr& command, Place place, ExprId operand)
+        {
+            switch (place)
+            {
+                case Place::VariableValue: command.variables.back().value = operand; return close();
+                case Place::InputText: command.input->text = operand; return close();
+                case Place::ProgramName:
+                    command.stages.back().runs = ExternalProgram { .name = operand };
+                    return {};
+                case Place::Argument:
+                    command.stages.back().arguments.push_back({ .value = operand, .pattern = {} });
+                    return {};
+                case Place::PatternText:
+                    command.stages.back().arguments.back().value = operand;
+                    return close();
+                case Place::RedirectTarget:
+                    command.stages.back().redirects.back().target = operand;
+                    return close();
+                case Place::Child:
+                case Place::Lambda:
+                case Place::Guard:
+                case Place::ArmBody: break;
+            }
+            return {};
+        }
+
         /// Gives an expression to the one around it.
         Status leaveChild(OpenExpr& parent, ExprId child)
         {
+            if (auto* command = std::get_if<CommandExpr>(&parent.expr.kind))
+                return leaveOperand(*command, std::exchange(parent.next, Place::Child), child);
             switch (std::exchange(parent.next, Place::Child))
             {
                 case Place::Child: parent.expr.children.push_back(child); return {};
@@ -613,6 +768,12 @@ namespace
                     parent.arm.body = child;
                     armsOf(parent.expr.kind)->push_back(parent.arm);
                     return close();
+                case Place::VariableValue:
+                case Place::InputText:
+                case Place::ProgramName:
+                case Place::Argument:
+                case Place::PatternText:
+                case Place::RedirectTarget: break;
             }
             return {};
         }
@@ -626,6 +787,9 @@ namespace
             while (true)
             {
                 auto& current = open.back();
+                if (auto* command = std::get_if<CommandExpr>(&current.expr.kind))
+                    if (auto status = enterCommandPlace(current, *command); !status)
+                        return status;
                 if (current.next != Place::Child || !isAt(TokenKind::Close))
                 {
                     auto status = current.next == Place::Child ? enterPlace(current) : Status {};
@@ -762,20 +926,27 @@ namespace
                 if (auto status = checkSection(UsesSections, previous); !status)
                     return status;
                 if (previous.name == UsesSections.front().name)
-                    return readModule();
+                    return readUsedName(previous.name).transform([&](std::string name) {
+                        _tree.useModule(std::move(name));
+                    });
+                if (previous.name == NameOf<CommandExpr>)
+                    return readUsedName(previous.name).transform([&](std::string name) {
+                        _tree.useCommand(std::move(name));
+                    });
                 if (variantOf<decltype(TypeDecl::definition)>(previous.name))
                     return readTypeDecl().transform([&] { _tree.useType(std::move(_typeDecl)); });
                 return readUsedFunction();
             });
         }
 
-        Status readModule()
+        /// Reads an entry of `uses` that has only a name.
+        std::expected<std::string, TextError> readUsedName(std::string_view form)
         {
-            auto module = std::string {};
-            return inOrder([&] { return open("module"); },
-                           [&] { return inForm("module", read(module)); },
+            auto name = std::string {};
+            return inOrder([&] { return open(form); },
+                           [&] { return inForm(form, read(name)); },
                            [&] { return close(); })
-                .transform([&] { _tree.useModule(std::move(module)); });
+                .transform([&] { return std::move(name); });
         }
 
         Status readUsedFunction()

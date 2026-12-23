@@ -1,0 +1,53 @@
+; Both ends are in it. If the last number is below the first, it is empty.
+; expect: 1
+; expect: 2
+; expect: 3
+; expect: 0
+; expect: 11
+; expect: first
+; expect: last
+; expect: 2
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i64)
+    (2 (list 1))
+    (3 (var 0))
+    (4 (list 3))
+    (5 (fun 3 4))
+    (6 (fun 3 5))
+    (7 (fun 3 0))
+    (8 (fun 4 1))
+    (9 str))
+  (uses
+    (builtin "length" (type 8) (arity 1) (generics ()))
+    (builtin "println" (type 7) (arity 1) (generics ()))
+    (builtin "range" (type 6) (arity 2) (generics ())))
+  (main (notChecked) (cleanup)
+    (forList 0 "x" 0 @1:1-1:9
+      (callDirect (builtin "range") 2 @2:1-2:9 (typeArgs 1)
+        (int 1 1 @3:1-3:9)
+        (int 3 1 @4:1-4:9))
+      (callDirect (builtin "println") 0 @5:1-5:9 (typeArgs 1)
+        (local 0 1 @6:1-6:9)))
+    (callDirect (builtin "println") 0 @7:1-7:9 (typeArgs 1)
+      (callDirect (builtin "length") 1 @8:1-8:9 (typeArgs 1)
+        (callDirect (builtin "range") 2 @9:1-9:9 (typeArgs 1)
+          (int 3 1 @10:1-10:9)
+          (int 1 1 @11:1-11:9))))
+    (callDirect (builtin "println") 0 @12:1-12:9 (typeArgs 1)
+      (callDirect (builtin "length") 1 @13:1-13:9 (typeArgs 1)
+        (callDirect (builtin "range") 2 @14:1-14:9 (typeArgs 1)
+          (int -5 1 @15:1-15:9)
+          (int 5 1 @16:1-16:9))))
+    (callDirect (builtin "println") 0 @17:1-17:9 (typeArgs 1)
+      (callDirect (builtin "length") 1 @18:1-18:9 (typeArgs 1)
+        (callDirect (builtin "range") 2 @19:1-19:9 (typeArgs 1)
+          (block 1 @20:1-20:9 (cleanup)
+            (callDirect (builtin "println") 0 @21:1-21:9 (typeArgs 9)
+              (string "first" 9 @22:1-22:9))
+            (int 1 1 @23:1-23:9))
+          (block 1 @24:1-24:9 (cleanup)
+            (callDirect (builtin "println") 0 @25:1-25:9 (typeArgs 9)
+              (string "last" 9 @26:1-26:9))
+            (int 2 1 @27:1-27:9)))))))

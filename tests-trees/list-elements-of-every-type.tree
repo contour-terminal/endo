@@ -1,0 +1,124 @@
+; Elements stand in boxes and come out as they were.
+; expect: -128
+; expect: -32768
+; expect: -2147483648
+; expect: -9223372036854775808
+; expect: 255
+; expect: 65535
+; expect: 4294967295
+; expect: 18446744073709551615
+; expect: 0.1
+; expect: nan
+; expect: false
+; expect: ()
+; expect: 2
+(tree 3 "test.endo" script
+  (types
+    (0 unit)
+    (1 i8)
+    (2 (var 0))
+    (3 (fun 2 0))
+    (4 (list 1))
+    (5 i64)
+    (6 i16)
+    (7 (list 6))
+    (8 i32)
+    (9 (list 8))
+    (10 (list 5))
+    (11 u8)
+    (12 (list 11))
+    (13 u16)
+    (14 (list 13))
+    (15 u32)
+    (16 (list 15))
+    (17 u64)
+    (18 (list 17))
+    (19 f32)
+    (20 (list 19))
+    (21 f64)
+    (22 (list 21))
+    (23 bool)
+    (24 (list 23))
+    (25 (list 0))
+    (26 (list 2))
+    (27 (fun 26 5)))
+  (uses
+    (builtin "length" (type 27) (arity 1) (generics ()))
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
+      (index 1 @2:1-2:9 (marks (0 index))
+        (list 4 @3:1-3:9
+          (int 1 1 @4:1-4:9)
+          (int -128 1 @5:1-5:9))
+        (int 1 5 @6:1-6:9)))
+    (callDirect (builtin "println") 0 @7:1-7:9 (typeArgs 6)
+      (index 6 @8:1-8:9 (marks (1 index))
+        (list 7 @9:1-9:9
+          (int 1 6 @10:1-10:9)
+          (int -32768 6 @11:1-11:9))
+        (int 1 5 @12:1-12:9)))
+    (callDirect (builtin "println") 0 @13:1-13:9 (typeArgs 8)
+      (index 8 @14:1-14:9 (marks (2 index))
+        (list 9 @15:1-15:9
+          (int 1 8 @16:1-16:9)
+          (int -2147483648 8 @17:1-17:9))
+        (int 1 5 @18:1-18:9)))
+    (callDirect (builtin "println") 0 @19:1-19:9 (typeArgs 5)
+      (index 5 @20:1-20:9 (marks (3 index))
+        (list 10 @21:1-21:9
+          (int 1 5 @22:1-22:9)
+          (int -9223372036854775808 5 @23:1-23:9))
+        (int 1 5 @24:1-24:9)))
+    (callDirect (builtin "println") 0 @25:1-25:9 (typeArgs 11)
+      (index 11 @26:1-26:9 (marks (4 index))
+        (list 12 @27:1-27:9
+          (int 1 11 @28:1-28:9)
+          (int 255 11 @29:1-29:9))
+        (int 1 5 @30:1-30:9)))
+    (callDirect (builtin "println") 0 @31:1-31:9 (typeArgs 13)
+      (index 13 @32:1-32:9 (marks (5 index))
+        (list 14 @33:1-33:9
+          (int 1 13 @34:1-34:9)
+          (int 65535 13 @35:1-35:9))
+        (int 1 5 @36:1-36:9)))
+    (callDirect (builtin "println") 0 @37:1-37:9 (typeArgs 15)
+      (index 15 @38:1-38:9 (marks (6 index))
+        (list 16 @39:1-39:9
+          (int 1 15 @40:1-40:9)
+          (int 4294967295 15 @41:1-41:9))
+        (int 1 5 @42:1-42:9)))
+    (callDirect (builtin "println") 0 @43:1-43:9 (typeArgs 17)
+      (index 17 @44:1-44:9 (marks (7 index))
+        (list 18 @45:1-45:9
+          (int 1 17 @46:1-46:9)
+          (int 18446744073709551615 17 @47:1-47:9))
+        (int 1 5 @48:1-48:9)))
+    (callDirect (builtin "println") 0 @49:1-49:9 (typeArgs 19)
+      (index 19 @50:1-50:9 (marks (8 index))
+        (list 20 @51:1-51:9
+          (float 1.0 19 @52:1-52:9)
+          (float 0.1 19 @53:1-53:9))
+        (int 1 5 @54:1-54:9)))
+    (callDirect (builtin "println") 0 @55:1-55:9 (typeArgs 21)
+      (index 21 @56:1-56:9 (marks (9 index))
+        (list 22 @57:1-57:9
+          (float nan 21 @58:1-58:9))
+        (int 0 5 @59:1-59:9)))
+    (callDirect (builtin "println") 0 @60:1-60:9 (typeArgs 23)
+      (index 23 @61:1-61:9 (marks (10 index))
+        (list 24 @62:1-62:9
+          (bool true 23 @63:1-63:9)
+          (bool false 23 @64:1-64:9))
+        (int 1 5 @65:1-65:9)))
+    (callDirect (builtin "println") 0 @66:1-66:9 (typeArgs 0)
+      (index 0 @67:1-67:9 (marks (11 index))
+        (list 25 @68:1-68:9
+          (unit 0 @69:1-69:9)
+          (unit 0 @70:1-70:9))
+        (int 1 5 @71:1-71:9)))
+    (callDirect (builtin "println") 0 @72:1-72:9 (typeArgs 5)
+      (callDirect (builtin "length") 5 @73:1-73:9 (typeArgs 0)
+        (list 25 @74:1-74:9
+          (unit 0 @75:1-75:9)
+          (unit 0 @76:1-76:9))))))

@@ -18,12 +18,27 @@
 #include <isoline/api/Types.hpp>
 #include <runtime/EngineConfig.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/SharedRuntime.hpp>
 
 /// What the tests that run WebAssembly share.
 namespace endo::runtime::testing
 {
 
 using endo::runtime::configFor;
+
+/// Unpacks a loaded module; skips the test if the engine cannot run on this machine.
+/// @param module What the engine returned.
+/// @return The module.
+[[nodiscard]] inline isoline::api::Module requireOrSkip(
+    std::expected<isoline::api::Module, isoline::api::LoadError> const& module)
+{
+    namespace api = isoline::api;
+    if (!module && std::holds_alternative<api::EngineUnavailable>(module.error()))
+        SKIP(api::describe(module.error()));
+    INFO((module ? std::string {} : api::describe(module.error())));
+    REQUIRE(module.has_value());
+    return *module;
+}
 
 /// Loads a module; skips the test where @p engine cannot run on this machine.
 /// @param engine The engine.
@@ -32,13 +47,15 @@ using endo::runtime::configFor;
 [[nodiscard]] inline isoline::api::Module loadOrSkip(isoline::api::Engine& engine,
                                                      std::span<std::byte const> bytes)
 {
-    namespace api = isoline::api;
-    auto module = engine.load(bytes);
-    if (!module && std::holds_alternative<api::EngineUnavailable>(module.error()))
-        SKIP(api::describe(module.error()));
-    INFO((module ? std::string {} : api::describe(module.error())));
-    REQUIRE(module.has_value());
-    return *module;
+    return requireOrSkip(engine.load(bytes));
+}
+
+/// The runtime module; skips the test where @p kind cannot run on this machine.
+/// @param kind The kind of engine.
+/// @return The loaded module, which engines made with configFor() can use.
+[[nodiscard]] inline isoline::api::Module runtimeOrSkip(isoline::api::ExecutionEngine kind)
+{
+    return requireOrSkip(sharedRuntime(kind).module);
 }
 
 /// Defines the host functions that the runtime module imports but a test does not expect to be called: a call

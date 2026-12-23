@@ -36,11 +36,16 @@ struct Representation
 {
     Layout layout = Layout::Nothing; ///< How they stand on the stack.
     wasm::ValueType value {};        ///< Their WebAssembly type; without meaning for Nothing.
-    /// The type in runtime.wat of the box (Unboxed) or of the object (Object); else empty.
+    /// The type in runtime.wat of the box (Unboxed) or of the object (Object); else empty. A tuple or record
+    /// has a struct that runtime.wat does not know.
     std::string_view runtimeType;
 
     bool operator==(Representation const&) const = default;
 };
+
+/// How values of any type look in a generic position.
+inline constexpr auto GenericRepresentation =
+    Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
 
 /// Names the values of a type for messages.
 /// @param type The type.
@@ -53,6 +58,11 @@ struct Representation
 /// @return Their representation; or an error without a place if the type is not supported yet.
 [[nodiscard]] std::expected<Representation, CompileError> representationOf(ModuleContext& module,
                                                                            typedtree::TypeId id);
+
+/// The shape of a block that leaves a value.
+/// @param representation How the value looks.
+/// @return The shape.
+[[nodiscard]] BlockShape shapeOf(Representation const& representation) noexcept;
 
 /// Turns the value on the stack from one representation of its type into another. One of them has to be
 /// Generic, or both the same.

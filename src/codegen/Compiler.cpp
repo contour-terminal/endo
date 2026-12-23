@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
 #include <format>
+#include <functional>
 #include <new>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,6 +19,8 @@
 #include <vector>
 
 #include <codegen/Compiler.hpp>
+#include <codegen/FunctionValues.hpp>
+#include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Representation.hpp>
@@ -26,34 +32,8 @@
 namespace endo::codegen
 {
 
-using typedtree::ClauseKind;
-
 namespace
 {
-    /// The words for clauses in the source, by ClauseKind.
-    constexpr auto ClauseNames = std::to_array<std::string_view>(
-        { "requires", "ensures", "where", "decreases", "invariant", "assert", "assume" });
-    static_assert(ClauseNames.size() == std::to_underlying(ClauseKind::Assume) + 1);
-
-    /// Refuses a function or file if checks of @p clauses are missing from the tree.
-    /// @param what The function or file, for the message.
-    /// @param clauses The clauses.
-    /// @param range The place of the function, if there is one.
-    Lowered requireChecked(std::string_view what,
-                           std::span<ClauseKind const> clauses,
-                           std::optional<typedtree::SourceRange> range)
-    {
-        if (clauses.empty())
-            return {};
-        auto names = std::string {};
-        for (auto const clause: clauses)
-            names +=
-                std::format("{}{}", names.empty() ? "" : ", ", ClauseNames.at(std::to_underlying(clause)));
-        return std::unexpected { CompileError {
-            .message = std::format("{} has clauses that are not checked yet: {}", what, names),
-            .range = range } };
-    }
-
     /// The name of the module that the file @p fileName declares: without directories and `.endo`.
     std::string moduleNameOf(std::string_view fileName)
     {
@@ -67,27 +47,22 @@ namespace
     /// A top-level function whose body is still to be written.
     struct PendingFunction
     {
+        typedtree::BindingId id;           ///< Its number in the tree.
         typedtree::Function const* source; ///< The function in the tree.
         CallTarget target;                 ///< The function in the module.
         FunctionBuilder* code;             ///< Its body.
     };
 
-    /// The WebAssembly type of a function.
-    wasm::FuncType signatureOf(std::span<Representation const> parameters, Representation const& result)
-    {
-        auto signature = wasm::FuncType {};
-        for (auto const& parameter: parameters)
-            if (parameter.layout != Layout::Nothing)
-                signature.params.push_back(parameter.value);
-        if (result.layout != Layout::Nothing)
-            signature.results.push_back(result.value);
-        return signature;
-    }
-
     /// Adds a top-level function to the module, without a body.
-    std::expected<PendingFunction, CompileError> declareFunction(ModuleContext& module,
-                                                                 typedtree::BindingId id,
-                                                                 typedtree::Function const& function)
+    /// @param module The module under construction.
+    /// @param id The number of the function in the tree.
+    /// @param function The function in the tree.
+    /// @param generic The functions that return their result in generic form.
+    std::expected<PendingFunction, CompileError> declareFunction(
+        ModuleContext& module,
+        typedtree::BindingId id,
+        typedtree::Function const& function,
+        std::set<typedtree::BindingId> const& generic)
     {
         auto const& tree = module.tree();
         auto const& body = tree.expr(function.body);
@@ -109,7 +84,8 @@ namespace
                 return std::unexpected { at(std::move(representation).error()) };
             parameters.push_back(*representation);
         }
-        return representationOf(module, body.type).transform_error(at).transform([&](auto const& result) {
+        return representationOf(module, body.type).transform_error(at).transform([&](auto const& ofBody) {
+            auto const result = generic.contains(id) ? GenericRepresentation : ofBody;
             auto& builder = module.builder();
             auto& code = builder.addFunction(builder.internType(signatureOf(parameters, result)), name);
             auto target = CallTarget {
@@ -118,8 +94,50 @@ namespace
                 .result = result,
             };
             module.declare(id, target);
-            return PendingFunction { .source = &function, .target = std::move(target), .code = &code };
+            return PendingFunction {
+                .id = id, .source = &function, .target = std::move(target), .code = &code
+            };
         });
+    }
+
+    /// Whether the code of @p kind refers to the top-level binding @p id, not counting its children.
+    bool refersTo(typedtree::ExprKind const& kind, typedtree::BindingId id)
+    {
+        auto const isIt = [&](typedtree::Target const& target) {
+            return target == typedtree::Target { typedtree::TopLevelRef { id } };
+        };
+        return std::visit(core::Overloaded {
+                              [&](typedtree::CallDirectExpr const& call) { return isIt(call.target); },
+                              [&](typedtree::PartialExpr const& partial) { return isIt(partial.target); },
+                              [&](typedtree::TopLevelExpr const& value) { return isIt(value.target); },
+                              [&](typedtree::BlockExpr const& block) {
+                                  return std::ranges::any_of(
+                                      block.cleanup, isIt, &typedtree::LocalCleanup::close);
+                              },
+                              [](auto const&) { return false; },
+                          },
+                          kind);
+    }
+
+    /// Whether a function mentions itself.
+    bool mentionsItself(typedtree::Tree const& tree, PendingFunction const& function)
+    {
+        auto pending = std::vector { function.source->body };
+        while (!pending.empty())
+        {
+            auto const& expr = tree.expr(pending.back());
+            pending.pop_back();
+            if (refersTo(expr.kind, function.id))
+                return true;
+            pending.append_range(expr.children);
+            for (auto const& arm: typedtree::armsOf(expr))
+            {
+                pending.push_back(arm.body);
+                if (arm.guard)
+                    pending.push_back(*arm.guard);
+            }
+        }
+        return false;
     }
 
     /// Writes the body of a top-level function.
@@ -141,7 +159,10 @@ namespace
             lowering.bind(param.local, LocalStorage { place, representation });
         }
         code.at(module.tree().expr(pending.source->body).range);
-        return lowering.lower(pending.source->body).transform([&] {
+        // A program can run forever only through a loop or a function that can be entered again from itself.
+        if (pending.source->group || mentionsItself(module.tree(), pending))
+            lowering.countdown().count();
+        return lowering.lowerAs(pending.source->body, pending.target.result).transform([&] {
             if (code.ranges().empty())
                 code.leaveEmpty();
         });
@@ -151,17 +172,89 @@ namespace
     Lowered defineMain(ModuleContext& module)
     {
         auto const& main = module.tree().main();
-        if (!main.cleanup.empty())
-            return notSupported("cleanup of top-level values");
         auto& builder = module.builder();
         auto& code = builder.addFunction(module.runtimeType("program"), "main");
         builder.exportAs("main", code.ref());
         if (!main.statements.empty())
             code.at(module.tree().expr(main.statements.back()).range);
-        return Lowering { module, code, Representation {} }.lowerAll(main.statements).transform([&] {
+        auto lowering = Lowering { module, code, Representation {}, BodyKind::Main };
+        // A value can get its value deep in a statement, so each scope starts at the first one and asks at
+        // its end whether there is something to close. The last value is closed first.
+        auto body = std::function<Lowered()> { [&] { return lowering.lowerAll(main.statements); } };
+        for (auto const& resource: main.cleanup | std::views::reverse)
+            body = [&, inner = std::move(body)] {
+                return lowering.exits().withCleanup(
+                    Representation {},
+                    inner,
+                    { .run =
+                          [&] {
+                              return closeResource(lowering,
+                                                   resource.close,
+                                                   typedtree::TopLevelExpr { .target = { resource.binding },
+                                                                             .typeArguments = {} },
+                                                   module.tree().expr(main.statements.back()).range);
+                          },
+                      .pushIsNeeded = [&] { module.value(resource.binding).readIsSet(code); } });
+            };
+        return body().transform([&] {
             if (code.ranges().empty())
                 code.leaveEmpty();
         });
+    }
+
+    /// The place where a top-level value gets its value.
+    std::optional<typedtree::SourceRange> initialisationOf(typedtree::Tree const& tree,
+                                                           typedtree::BindingId id)
+    {
+        auto expressions = std::views::iota(uint32_t { 0 })
+                           | std::views::transform([](uint32_t index) { return typedtree::ExprId { index }; })
+                           | std::views::take_while([&](typedtree::ExprId it) { return tree.contains(it); });
+        for (auto const it: expressions)
+        {
+            auto const* const init = std::get_if<typedtree::InitTopLevelExpr>(&tree.expr(it).kind);
+            if (init != nullptr && init->binding == id)
+                return tree.expr(it).range;
+        }
+        return std::nullopt;
+    }
+
+    /// Adds a top-level value to the module, without its value.
+    Lowered declareValue(ModuleContext& module, typedtree::BindingId id)
+    {
+        auto const& tree = module.tree();
+        auto const& binding = tree.binding(id);
+        return representationOf(module, binding.type)
+            .transform([&](Representation const& representation) { module.declareValue(id, representation); })
+            .transform_error([&](CompileError error) {
+                error.message += std::format(", such as the top-level value '{}'", binding.name);
+                error.range = initialisationOf(tree, id);
+                return error;
+            });
+    }
+
+    /// The place of a top-level binding: the body of a function, or where a value gets its value.
+    std::optional<typedtree::SourceRange> placeOf(typedtree::Tree const& tree, typedtree::BindingId id)
+    {
+        auto const* const function = std::get_if<typedtree::Function>(&tree.binding(id).definition);
+        return function != nullptr ? tree.expr(function->body).range : initialisationOf(tree, id);
+    }
+
+    /// Exports what other modules can import.
+    Lowered exportBindings(ModuleContext& module)
+    {
+        auto names = std::set<std::string_view> {};
+        for (auto const& [index, binding]: std::views::enumerate(module.tree().bindings()))
+        {
+            auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
+            // The tree's document does not say which of them another module would get.
+            if (!binding.isPrivate && !names.insert(binding.name).second)
+                return notSupported(
+                    std::format("a module that exports two bindings named '{}'", binding.name),
+                    placeOf(module.tree(), id));
+            if (auto exported = exportBinding(module, id); !exported)
+                return exported;
+        }
+        return {};
     }
 
     /// Writes all functions of the module.
@@ -172,20 +265,33 @@ namespace
             !checked)
             return checked;
 
+        if (auto defined = module.objects().defineDeclared(); !defined)
+            return defined;
+
         // All are declared first, as those of a group call each other.
+        auto const generic = functionsWithGenericResult(tree);
         auto pending = std::vector<PendingFunction> {};
         for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+        {
+            auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
             if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
             {
-                auto declared =
-                    declareFunction(module, typedtree::BindingId { static_cast<uint32_t>(index) }, *function);
+                auto declared = declareFunction(module, id, *function, generic);
                 if (!declared)
                     return std::unexpected { std::move(declared).error() };
                 pending.push_back(*std::move(declared));
             }
+            else if (auto declared = declareValue(module, id); !declared)
+            {
+                return declared;
+            }
+        }
         for (auto const& function: pending)
             if (auto defined = defineFunction(module, function); !defined)
                 return defined;
+        if (tree.kind() == typedtree::FileKind::Module)
+            if (auto exported = exportBindings(module); !exported)
+                return exported;
         return defineMain(module);
     }
 
@@ -195,6 +301,7 @@ namespace
         auto compiled = CompiledModule {
             .name = std::move(name),
             .file = tree.fileName(),
+            .imports = tree.usedModules() | std::ranges::to<std::vector>(),
             .bytes = wasm::encodeModule(builder.finish()),
             .positions = {},
             .localNames = {},
@@ -204,8 +311,13 @@ namespace
         {
             auto const index = builder.indexOf(function.ref());
             for (auto const& [instruction, range]: std::views::enumerate(function.ranges()))
+            {
+                // Functions that nothing in the source stands for have no range.
+                if (range == typedtree::SourceRange {})
+                    continue;
                 compiled.positions.push_back(
                     { .function = index, .instruction = static_cast<uint32_t>(instruction), .range = range });
+            }
             for (auto& local: function.localNames())
                 compiled.localNames.push_back(
                     { .function = index, .local = local.index, .name = std::move(local.name) });

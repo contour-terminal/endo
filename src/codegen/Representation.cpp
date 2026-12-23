@@ -10,6 +10,7 @@
 #include <variant>
 
 #include <codegen/Lowering.hpp>
+#include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
 
 namespace endo::codegen
@@ -86,9 +87,32 @@ namespace
                 code.emit(wasm::Opcode::StructGet, box, 0);
                 break;
             }
-            case Object: code.emit(wasm::Opcode::RefCast, to.value); break;
+            case Object:
+                code.emit(to.value.nullable == wasm::Nullable::Yes ? wasm::Opcode::RefCastNull
+                                                                   : wasm::Opcode::RefCast,
+                          to.value);
+                break;
             case Generic: break;
         }
+    }
+
+    /// Whether the values of a type are objects whose struct depends on their case.
+    bool hasCases(ModuleContext& module, typedtree::Type const& type)
+    {
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+            return std::holds_alternative<typedtree::UnionDecl>(
+                module.tree().findTypeDecl(named->module, named->name)->definition);
+        return std::holds_alternative<typedtree::OptionType>(type)
+               || std::holds_alternative<typedtree::ResultType>(type);
+    }
+
+    /// Whether the values of a type are objects that all have the same struct.
+    bool hasOneStruct(ModuleContext& module, typedtree::Type const& type)
+    {
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+            return std::holds_alternative<typedtree::RecordDecl>(
+                module.tree().findTypeDecl(named->module, named->name)->definition);
+        return std::holds_alternative<typedtree::TupleType>(type);
     }
 } // namespace
 
@@ -122,8 +146,42 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
     if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
         return ofPrimitive(module, primitive->primitive);
     if (std::holds_alternative<typedtree::TypeVariable>(type))
-        return Representation { .layout = Generic, .value = GenericValue, .runtimeType = {} };
+        return GenericRepresentation;
+    if (std::holds_alternative<typedtree::FunctionType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("function")),
+                                .runtimeType = "function" };
+    if (std::holds_alternative<typedtree::RefType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("ref")),
+                                .runtimeType = "ref" };
+    if (std::holds_alternative<typedtree::LazyType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("lazy")),
+                                .runtimeType = "lazy" };
+    if (std::holds_alternative<typedtree::SeqType>(type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("seq")),
+                                .runtimeType = "seq" };
+    if (std::holds_alternative<typedtree::ListType>(type))
+        return Representation { .layout = Object,
+                                .value = refOrNullTo(module.runtimeType("cell")),
+                                .runtimeType = "cell" };
+    // Not by its forms: a union can have none, and this is asked for every expression.
+    if (hasCases(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(module.runtimeType("object")),
+                                .runtimeType = "object" };
+    if (hasOneStruct(module, type))
+        return Representation { .layout = Object,
+                                .value = refTo(formsOf(module, id).front().layout.type),
+                                .runtimeType = {} };
     return notSupported(describeValues(type));
+}
+
+BlockShape shapeOf(Representation const& representation) noexcept
+{
+    return representation.layout == Nothing ? BlockShape {} : BlockShape { representation.value };
 }
 
 void changeRepresentation(ModuleContext& module,

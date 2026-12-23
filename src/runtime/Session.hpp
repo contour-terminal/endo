@@ -33,6 +33,13 @@ struct Failure
     bool operator==(Failure const&) const = default;
 };
 
+/// A check failed that has no mark in the tree, so its place is not known.
+struct RuntimeFailure
+{
+    std::string message; ///< What is wrong.
+    bool operator==(RuntimeFailure const&) const = default;
+};
+
 /// The program ended itself.
 struct Exited
 {
@@ -55,7 +62,7 @@ struct Abandoned
 };
 
 /// How a program ended.
-using Ending = std::variant<Completed, Failure, Exited, Cancelled, Abandoned>;
+using Ending = std::variant<Completed, Failure, RuntimeFailure, Exited, Cancelled, Abandoned>;
 
 /// How a session runs programs.
 enum class EngineKind : uint8_t

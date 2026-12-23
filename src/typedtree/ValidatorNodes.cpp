@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <format>
 #include <ranges>
 #include <unordered_set>
@@ -12,6 +13,31 @@ namespace endo::typedtree::validation
 
 namespace
 {
+    /// The type of a `command`.
+    struct CommandType
+    {
+        CommandMode mode {};
+        Primitive ok {};           ///< The type in its `Ok`.
+        std::string_view expected; ///< The whole type, for the message.
+    };
+
+    constexpr auto CommandTypes = std::to_array<CommandType>({
+        { .mode = CommandMode::Print, .ok = Primitive::Unit, .expected = "(result unit Error)" },
+        { .mode = CommandMode::Capture, .ok = Primitive::Str, .expected = "(result str Error)" },
+    });
+
+    /// @return Whether a variable of a `command` can have this name: `[A-Za-z_][A-Za-z0-9_]*`.
+    bool isVariableName(std::string_view name)
+    {
+        auto const isDigit = [](char c) {
+            return c >= '0' && c <= '9';
+        };
+        auto const isAllowed = [&](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || isDigit(c);
+        };
+        return !name.empty() && !isDigit(name.front()) && std::ranges::all_of(name, isAllowed);
+    }
+
     /// Checks one expression. There is one overload for each kind that has rules of its own.
     class NodeChecker
     {
@@ -387,7 +413,83 @@ namespace
             expectChild(1, Primitive::Unit);
         }
 
+        void operator()(CommandExpr const& node)
+        {
+            checkCommandType(node.mode);
+            checkVariables(node.variables);
+            if (node.input)
+                expectText(node.input->text, "the child of input");
+            for (auto const& stage: node.stages)
+                checkStage(stage);
+        }
+
       private:
+        /// Checks that an operand of a `command` is a `str`.
+        void expectText(ExprId operand, std::string_view name)
+        {
+            _facts.expectType(_facts.tree().expr(operand).type, Primitive::Str, name, _id);
+        }
+
+        void checkCommandType(CommandMode mode)
+        {
+            auto const types = std::span { CommandTypes };
+            auto const expected = std::ranges::find(types, mode, &CommandType::mode);
+            auto const* const result = _facts.as<ResultType>(_expr.type);
+            if (expected != types.end()
+                && (!result || _facts.primitive(result->ok) != expected->ok
+                    || !_facts.isBuiltinError(result->error)))
+                reportOwn(expected->expected);
+        }
+
+        void checkVariables(std::span<CommandVariable const> variables)
+        {
+            auto seen = std::unordered_set<std::string_view> {};
+            for (auto const& variable: variables)
+            {
+                if (!isVariableName(variable.name))
+                    report(std::format("'{}' cannot be the name of a variable", variable.name));
+                if (!seen.insert(variable.name).second)
+                    report(std::format("command sets '{}' twice", variable.name));
+                expectText(variable.value, "the child of set");
+            }
+        }
+
+        void checkStage(CommandStage const& stage)
+        {
+            if (auto const* program = std::get_if<ExternalProgram>(&stage.runs))
+                expectText(program->name, "the name of a program");
+            else if (auto const& name = std::get<BuiltinCommand>(stage.runs).name;
+                     !std::ranges::contains(_facts.tree().usedCommands(), name))
+                report(std::format("command '{}' is not listed in uses", name));
+            for (auto const& argument: stage.arguments)
+                checkArgument(argument);
+            for (auto const& redirect: stage.redirects)
+                checkRedirect(redirect);
+        }
+
+        void checkArgument(CommandArgument const& argument)
+        {
+            if (argument.pattern)
+            {
+                expectText(argument.value, "the child of pattern");
+                return;
+            }
+            auto const type = _facts.tree().expr(argument.value).type;
+            auto const* const list = _facts.as<ListType>(type);
+            if (_facts.primitive(list ? list->element : type) != Primitive::Str)
+                _facts.reportKind(type, "str or (list str)", "an argument of command", _id);
+        }
+
+        void checkRedirect(Redirect const& redirect)
+        {
+            auto const needsTarget = redirect.kind != RedirectKind::ErrorsToOutput;
+            if (redirect.target.has_value() != needsTarget)
+                report(needsTarget ? "redirect has no child, expected 1"
+                                   : "redirect errorsToOutput has a child, expected none");
+            if (redirect.target)
+                expectText(*redirect.target, "the child of redirect");
+        }
+
         void report(std::string message) { _facts.report(_id, std::move(message)); }
 
         [[nodiscard]] Expr const& child(std::size_t index) const

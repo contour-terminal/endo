@@ -1,0 +1,31 @@
+; Declares a type and the function that closes it, which fails for one name.
+(tree 3 "Doors.endo" module
+  (types
+    (0 (named "Doors" "Door"))
+    (1 unit)
+    (2 (fun 0 1))
+    (3 str)
+    (4 (var 0))
+    (5 (fun 4 1))
+    (6 bool)
+    (7 i64))
+  (uses
+    (builtin "println" (type 5) (arity 1) (generics ())))
+  (record "Doors" "Door" 0 (closedBy (topLevel 0))
+    (field "name" 3))
+  (function 0 "close" (type 2) (arity 1) (generics) (params (0 "door" 0)) (captures) (notChecked)
+    (block 1 @1:1-1:9 (cleanup)
+      (callDirect (builtin "println") 1 @2:1-2:9 (typeArgs 3)
+        (field "name" 3 @3:1-3:9
+          (local 0 0 @4:1-4:9)))
+      (if 1 @5:1-5:9
+        (compare eq 6 @6:1-6:9
+          (field "name" 3 @7:1-7:9
+            (local 0 0 @8:1-8:9))
+          (string "stuck" 3 @9:1-9:9))
+        (callDirect (builtin "println") 1 @10:1-10:9 tail (typeArgs 7)
+          (arith mod 7 @11:1-11:9 (marks (0 divisionByZero))
+            (int 1 7 @12:1-12:9)
+            (int 0 7 @13:1-13:9)))
+        (unit 1 @14:1-14:9))))
+  (main (notChecked) (cleanup)))

@@ -111,6 +111,11 @@ namespace
 
         std::vector<Slot> operator()(auto const& /*node*/) const { return all(children, Role::Operand); }
 
+        std::vector<Slot> operator()(CommandExpr const& node) const
+        {
+            return all(operandsOf(node), Role::Operand);
+        }
+
         std::vector<Slot> operator()(AndExpr const& /*node*/) const { return endingWith(Role::ShortCircuit); }
 
         std::vector<Slot> operator()(OrExpr const& /*node*/) const { return endingWith(Role::ShortCircuit); }

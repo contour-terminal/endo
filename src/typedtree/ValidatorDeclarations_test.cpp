@@ -766,8 +766,8 @@ TEST_CASE("Validator.the_only_opaque_built_in_type_is_FileHandle")
     t.tree.useType({ .module = "builtin", .name = "FileHandle", .definition = OpaqueDecl {} });
     t.tree.useType({ .module = "m", .name = "Error", .definition = OpaqueDecl {} });
     CHECK(t.messages().empty());
-    t.tree.useType({ .module = "builtin", .name = "Error", .definition = OpaqueDecl {} });
-    CHECK(t.messages() == Messages { "the built-in type 'Error' cannot be opaque" });
+    t.tree.useType({ .module = "builtin", .name = "Instant", .definition = OpaqueDecl {} });
+    CHECK(t.messages() == Messages { "the built-in type 'Instant' cannot be opaque" });
 }
 
 TEST_CASE("Validator.force_and_args_have_known_signatures")

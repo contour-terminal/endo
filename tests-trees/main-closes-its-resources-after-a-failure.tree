@@ -1,0 +1,34 @@
+; A failed check among the top-level statements.
+; expect: close a
+; expect-failure: test.endo divisionByZero @10:1-10:9
+(tree 3 "test.endo" script
+  (types
+    (0 (named "" "Res"))
+    (1 unit)
+    (2 (fun 0 1))
+    (3 str)
+    (4 i64)
+    (5 (fun 3 3))
+    (6 (fun 3 5))
+    (7 (var 0))
+    (8 (fun 7 1)))
+  (uses
+    (builtin "concat" (type 6) (arity 2) (generics))
+    (builtin "println" (type 8) (arity 1) (generics ())))
+  (record "" "Res" 0 (closedBy (topLevel 0))
+    (field "name" 3))
+  (function 0 "close" (type 2) (arity 1) (generics) (params (0 "r" 0)) (captures) (notChecked)
+    (callDirect (builtin "println") 1 @1:1-1:9 tail (typeArgs 3)
+      (callDirect (builtin "concat") 3 @2:1-2:9 (typeArgs)
+        (string "close " 3 @3:1-3:9)
+        (field "name" 3 @4:1-4:9
+          (local 0 0 @5:1-5:9)))))
+  (value 1 "a" (type 0) (generics))
+  (main (notChecked) (cleanup (1 (topLevel 0)))
+    (initTopLevel 1 1 @6:1-6:9
+      (record ("name") 0 @7:1-7:9
+        (string "a" 3 @8:1-8:9)))
+    (callDirect (builtin "println") 1 @9:1-9:9 (typeArgs 4)
+      (arith mod 4 @10:1-10:9 (marks (0 divisionByZero))
+        (int 1 4 @11:1-11:9)
+        (int 0 4 @12:1-12:9)))))

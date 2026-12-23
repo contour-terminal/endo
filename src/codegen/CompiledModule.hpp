@@ -34,8 +34,9 @@ struct CompiledModule
 {
     std::string name;                      ///< The module's name; empty for a script and a prompt command.
     std::string file;                      ///< The file name, for messages.
+    std::vector<std::string> imports;      ///< The modules it imports, in the order of its import lines.
     std::vector<std::byte> bytes;          ///< The module.
-    std::vector<SourcePosition> positions; ///< Ordered by function and instruction.
+    std::vector<SourcePosition> positions; ///< By function and instruction; some have none.
     std::vector<LocalName> localNames;     ///< Invented locals are left out.
     std::vector<typedtree::Mark> marks;    ///< By number, for failure messages.
 };

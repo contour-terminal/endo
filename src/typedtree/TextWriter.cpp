@@ -37,7 +37,17 @@ namespace
     {
     };
 
-    using Pending = std::variant<ExprId, PatternId, Arm const*, GuardOf, LambdaOf, EndOfForm>;
+    using Pending = std::variant<ExprId,
+                                 PatternId,
+                                 Arm const*,
+                                 GuardOf,
+                                 LambdaOf,
+                                 CommandVariable const*,
+                                 CommandInput const*,
+                                 CommandStage const*,
+                                 CommandArgument const*,
+                                 Redirect const*,
+                                 EndOfForm>;
 
     /// Writes a tree. Types, locals and marks get their numbers as they are written, which gives the order
     /// that the document asks for: the functions and `main` are written first, then `uses`, then the type
@@ -387,6 +397,8 @@ namespace
                 for (auto const index: std::views::iota(std::size_t { 0 }, letRec->names.size()))
                     inside.emplace_back(
                         LambdaOf { .name = &letRec->names[index], .lambda = expr.children[index] });
+            else if (auto const* command = std::get_if<CommandExpr>(&expr.kind))
+                addParts(*command, inside);
             else
                 std::ranges::copy(expr.children, std::back_inserter(inside));
             std::ranges::transform(
@@ -420,6 +432,66 @@ namespace
         {
             openLine("guard");
             inside.emplace_back(guard.condition);
+        }
+
+        static void addParts(CommandExpr const& command, std::vector<Pending>& inside)
+        {
+            for (auto const& variable: command.variables)
+                inside.emplace_back(&variable);
+            if (command.input)
+                inside.emplace_back(&*command.input);
+            for (auto const& stage: command.stages)
+                inside.emplace_back(&stage);
+        }
+
+        void start(CommandVariable const* variable, std::vector<Pending>& inside)
+        {
+            openLine(NameOf<CommandVariable>);
+            writeParts(*variable);
+            inside.emplace_back(variable->value);
+        }
+
+        void start(CommandInput const* input, std::vector<Pending>& inside)
+        {
+            openLine(NameOf<CommandInput>);
+            writeParts(*input);
+            inside.emplace_back(input->text);
+        }
+
+        void start(CommandStage const* stage, std::vector<Pending>& inside)
+        {
+            std::visit(
+                [&]<typename Runs>(Runs const& runs) {
+                    openLine(NameOf<Runs>);
+                    writeParts(runs);
+                },
+                stage->runs);
+            writeParts(*stage);
+            if (auto const* program = std::get_if<ExternalProgram>(&stage->runs))
+                inside.emplace_back(program->name);
+            for (auto const& argument: stage->arguments)
+                if (argument.pattern)
+                    inside.emplace_back(&argument);
+                else
+                    inside.emplace_back(argument.value);
+            for (auto const& redirect: stage->redirects)
+                inside.emplace_back(&redirect);
+        }
+
+        /// Writes an argument that is a pattern; any other one is just its expression.
+        void start(CommandArgument const* argument, std::vector<Pending>& inside)
+        {
+            openLine(NameOf<CommandPattern>);
+            writeParts(*argument->pattern);
+            inside.emplace_back(argument->value);
+        }
+
+        void start(Redirect const* redirect, std::vector<Pending>& inside)
+        {
+            openLine(NameOf<Redirect>);
+            writeParts(*redirect);
+            if (redirect->target)
+                inside.emplace_back(*redirect->target);
         }
 
         /// Writes an expression and everything in it, without recursion.
@@ -505,18 +577,14 @@ namespace
             });
         }
 
-        /// Modules stand as the `import` lines do; types, built-ins and imports are each sorted by module
-        /// and name, compared by bytes. So the types that only these entries mention are numbered in that
-        /// order.
+        /// Modules stand as the `import` lines do; types, built-ins, imports and commands are each sorted by
+        /// module and name, compared by bytes. So the types that only these entries mention are numbered in
+        /// that order.
         void writeUses()
         {
             openLine("uses");
             for (auto const& module: _tree.usedModules())
-            {
-                openLine("module");
-                write(module);
-                closeLine();
-            }
+                writeUsedName("module", module);
             auto const nameOfType = [](TypeDecl const* decl) {
                 return std::tie(decl->module, decl->name);
             };
@@ -524,6 +592,19 @@ namespace
                 writeTypeDecl(*type);
             writeUsedFunctions<BuiltinRef>();
             writeUsedFunctions<ImportRef>();
+            auto const nameOf = [](std::string const* command) -> std::string const& {
+                return *command;
+            };
+            for (auto const* command: sorted(_tree.usedCommands(), nameOf))
+                writeUsedName(NameOf<CommandExpr>, *command);
+            closeLine();
+        }
+
+        /// Writes an entry of `uses` that has only a name.
+        void writeUsedName(std::string_view form, std::string const& name)
+        {
+            openLine(form);
+            write(name);
             closeLine();
         }
 
