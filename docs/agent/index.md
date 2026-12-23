@@ -7,8 +7,8 @@ description: Built-in AI agent — setup, providers, and quick start.
 
 !!! warning "Experimental -- opt-in at build time"
 
-    The agent features are experimental and are **not compiled in by default**. The
-    official packages ship with them enabled, but a build from source needs
+    The agent features are experimental and are **not compiled in by default**, and
+    the official packages do not have them. They need a build from source with
     `-DENDO_ENABLE_AGENT=ON` at configure time (see
     [Build Options](../getting-started.md#build-options)). Without it, `endo agent`
     reports that agent features are unavailable, `#` does not enter agent mode, and the
