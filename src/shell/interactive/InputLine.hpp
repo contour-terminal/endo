@@ -27,9 +27,9 @@ struct PromptLook
     int lastExitCode = 0;                         ///< `$?`.
     std::chrono::milliseconds lastDuration { 0 }; ///< How long the last line took.
     /// What the functions of the prompt gave, by the names of their properties, such as `Prompt.indicator`.
-    std::map<std::string, std::string, std::less<>> texts = {};
+    std::map<std::string, std::string, std::less<>> texts;
     std::optional<PromptConfig> config = std::nullopt; ///< How the prompt looks, if that has changed.
-    core::tui::KeyBindings bindings = {};              ///< What the keys do.
+    core::tui::KeyBindings bindings;                   ///< What the keys do.
     bool hyperlinks = true;                            ///< Whether paths can be clicked.
 };
 
