@@ -35,6 +35,14 @@ namespace
         }
         return result;
     }
+
+    /// @return The name of the tree of a session file that is checked as a file, such as `init.endo` by
+    ///         `endo check`; empty for other files.
+    [[nodiscard]] std::string sessionNameOf(ResolvedFile const& resolved)
+    {
+        return resolved.kind == typedtree::FileKind::Session ? "session:" + resolved.file.name
+                                                             : std::string {};
+    }
 } // namespace
 
 Lowerer::Lowerer(TypedFile const& file,
@@ -44,7 +52,7 @@ Lowerer::Lowerer(TypedFile const& file,
     _file { file },
     _diagnostics { diagnostics },
     _imported { imported },
-    _tree { file.resolved.file.name, file.resolved.kind },
+    _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file.resolved) },
     _declarations { file, imported, _tree },
     _uses { catalogue, _declarations, _tree }
 {
