@@ -157,6 +157,22 @@ std::expected<void, UnifyError> TypeAliases::fit(TermId expected, TermId actual)
     return isSame;
 }
 
+bool TypeAliases::tryFit(TermId expected, TermId actual)
+{
+    if (_unifier.unify(expected, actual))
+        return true;
+    if (!isIn(expected) && !isIn(actual))
+        return false;
+    // A copy with other unknown parts shows whether it is possible.
+    auto const both = _unifier.make(TermKind::Tuple, { expected, actual });
+    auto variables = _unifier.partsFirst(both);
+    std::erase_if(variables, [&](TermId part) { return _unifier.kind(part) != TermKind::Variable; });
+    auto const copy =
+        _unifier.instantiate({ .type = both, .variables = std::move(variables) }, Unifier::GenericLevel - 1)
+            .type;
+    return fitParts(_unifier.part(copy, 0), _unifier.part(copy, 1)) && fitParts(expected, actual);
+}
+
 bool TypeAliases::fitParts(TermId expected, TermId actual) const
 {
     constexpr auto Containers = std::to_array<TermKind>({ TermKind::List,

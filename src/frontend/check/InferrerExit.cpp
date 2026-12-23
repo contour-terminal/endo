@@ -79,8 +79,11 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
     if (_unifier.kind(type) == TermKind::Variable && _unifier.kind(target) == TermKind::Result)
         expect(type, _unifier.make(TermKind::Result, { fresh(), _unifier.part(target, 1) }));
     auto const wrapped = wrappedType(*node.operand, type, "?");
+    if (exit.kind == ExitKind::Function)
+        _exits.back().use = ExitUse::Used;
     if (!wrapped || !leaveWith(expr, *wrapped, exit))
     {
+        _exits.back().use = ExitUse::Reported;
         giveUp(expr, expected);
         return;
     }
@@ -91,6 +94,28 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
         return;
     }
     give(expr, expected, value);
+}
+
+bool Inferrer::reportEnd(syntax::Expr const& expr, TermId expected, TermId actual)
+{
+    auto& exit = _exits.back();
+    if (exit.kind != ExitKind::Function || exit.use == ExitUse::Unused
+        || _unifier.resolve(expected) != _unifier.resolve(exit.type))
+        return false;
+    if (exit.use == ExitUse::Reported)
+        return true;
+    auto const type = _aliases.plain(expected);
+    auto const isOption = _unifier.kind(type) == TermKind::Option;
+    if (!isOption && _unifier.kind(type) != TermKind::Result)
+        return false;
+    auto write = TermWriter { _unifier };
+    _errors.report(valueOf(expr).range,
+                   std::format("expected {}, got {}", write(expected), write(actual)),
+                   std::format("end with {} {}",
+                               isOption ? "Some" : "Ok",
+                               _unifier.is(actual, Primitive::Unit) ? "()" : "(…)"));
+    exit.use = ExitUse::Reported;
+    return true;
 }
 
 bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit)
@@ -253,6 +278,13 @@ void Inferrer::checkClosable(syntax::Let const& let, syntax::Pattern const& patt
     auto const kind = _unifier.kind(type);
     if (kind == TermKind::Any || isClosable(type))
         return;
+    if (kind == TermKind::Variable && !_unifier.isNumber(type))
+    {
+        _errors.report(
+            pattern.range, "the type of this is not known", "add a type annotation, as in (h: FileHandle)");
+        _unifier.giveUp(type);
+        return;
+    }
     auto const isWrapped = kind == TermKind::Option || kind == TermKind::Result;
     auto write = TermWriter { _unifier };
     _errors.report(pattern.range,

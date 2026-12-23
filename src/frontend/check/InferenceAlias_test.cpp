@@ -83,6 +83,27 @@ constexpr auto TypeSamples = std::to_array<Sample>({
     { .source = "let xs = map (fun x -> x + 1) [Port 1]", .expected = "list<i64>" },
     { .source = "let double (x: i64) = x * 2\nlet xs = [Port 1] |> map double", .expected = "list<i64>" },
     { .source = "let n = Port 80 |> (fun x -> x + 1)", .expected = "i64" },
+    { .source = "let m (l: Low) (p: Port) = larger l p", .expected = "Low -> Port -> Port" },
+    { .source = "let f (l: Low) (p: Port) = [l; p]", .expected = "Low -> Port -> list<Port>" },
+    { .source = "let f (g: Port -> Port) (h: Port -> i64) (p: Port) = [(g, 1); (h, p)]",
+      .expected = "(Port -> Port) -> (Port -> i64) -> Port -> list<(Port -> i64, i64)>" },
+    // Functions behind a dot
+    { .source = "let tot (xs: list<i64>) = 1\nlet g (xs: list<Port>) = xs.tot",
+      .expected = "list<Port> -> i64" },
+    { .source = "let g (xs: list<Port>) = xs.sum", .expected = "list<Port> -> i64" },
+    { .source = "let g (xs: list<(Port, Low)>) = (let f (ys: list<(i64, Port)>) = 1 in f xs)",
+      .expected = "list<(Port, Low)> -> i64" },
+    { .source = "let two (xs: list<(i64, Port)>) = 1\nlet g (xs: list<(Port, Low)>) = xs.two",
+      .expected = "list<(Port, Low)> -> i64" },
+    { .source = "let own (p: Port) = \"port\"\nlet g (p: Port) = p.own", .expected = "Port -> str" },
+    { .source = "let plus (n: i64) (m: i64) = n + m\nlet g (l: Low) = l.plus 1", .expected = "Low -> i64" },
+    // A function that does not take the value leaves nothing behind, and the next one is found.
+    { .source = "let toText (x: (list<ref<i64>>, list<i64>)) = 1\n"
+                "let g (p: Port) xs = (let n = ([ref p], xs).toText in (p :: xs, n))",
+      .expected = "Port -> list<Port> -> (list<Port>, str)" },
+    // A field comes before a function.
+    { .source = "type Small = Box<i64> where true\nlet item x = \"function\"\nlet g (s: Small) = s.item",
+      .expected = "Small -> i64" },
     // Several types meet.
     { .source = "let xs = [Port 1; 80]", .expected = "list<i64>" },
     { .source = "let xs = [80; Port 1]", .expected = "list<i64>" },
@@ -132,6 +153,18 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "let f (c: Cell<Port>) = [c.content; ref 80]",
       .expected = "expected ref<Port>, got ref<i64>" },
     { .source = "let f g = (g (Port 1), g 80)", .expected = "expected Port, got i64" },
+    { .source = "let tot (xs: list<ref<i64>>) = 1\nlet g (xs: list<ref<Port>>) = xs.tot",
+      .expected = "has no field 'tot'" },
+    { .source = "type U =\n    | A of i64\n    | B of Port\nlet f u: Port =\n    match u with\n    | A x | B "
+                "x -> x",
+      .expected = "expected Port, got i64" },
+    { .source = "type U =\n    | A of i64\n    | B of Port\nlet f u: Port =\n    match u with\n    | B x | A "
+                "x -> x",
+      .expected = "expected Port, got i64" },
+    { .source = "let f (r: ref<(i64 -> i64)>) = 1",
+      .expected = "a 'ref' cannot hold a function, and this has the type i64 -> i64" },
+    { .source = "type Run = { run: ref<list<Step>> }", .expected = "a 'ref' cannot hold a function" },
+    { .source = "let g (p: Port) = p.missing", .expected = "'Port' has no field 'missing'" },
     // Declarations
     { .source = "type Loop = list<Loop> where true", .expected = "the type 'Loop' is made of itself" },
     { .source = "type One = list<Two> where true\ntype Two = option<One> where true",
@@ -189,6 +222,18 @@ TEST_CASE("Inference of types with a condition: expressions have the base type")
     auto const type = result.file.typeOf.at(let.bindings.front().body->id);
     CHECK(toString(Scheme { .types = result.file.types, .type = type, .variables = {} })
           == "option<ref<list<i64>>>");
+}
+
+TEST_CASE("Inference of types with a condition: type arguments have the base type")
+{
+    auto const result = inferred(withTypes("let id x = x\nlet y = id (Port 1)"));
+    REQUIRE(result.diagnostics.empty());
+    auto const& let = std::get<syntax::Let>(result.file.resolved.file.statements.back()->node);
+    auto const& call = std::get<syntax::Call>(let.bindings.front().body->node);
+    auto const& arguments = result.file.typeArguments.at(call.callee->id);
+    REQUIRE(arguments.size() == 1);
+    CHECK(toString(Scheme { .types = result.file.types, .type = arguments.front(), .variables = {} })
+          == "i64");
 }
 
 TEST_CASE("Inference of types with a condition: the time grows with the size of the file")

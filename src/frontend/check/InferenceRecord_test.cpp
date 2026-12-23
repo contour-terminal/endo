@@ -111,6 +111,9 @@ struct ErrorSample
 constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     // Literals
     { .source = "let p = { x = 1; y = \"a\" }", .message = "expected i64, got str" },
+    { .source = "let f (p: P) = { p with x = 1; x = 2 }", .message = "the field 'x' is here twice" },
+    { .source = "let rec f (n: i64): i64 = if n == 0 then 0 else (n - 1).f",
+      .message = "'i64' has no field 'f'" },
     { .source = "let p: P = { x = 1 }", .message = "the field 'y' is missing" },
     { .source = "let p = { left = 1 }", .message = "the field 'right' is missing" },
     { .source = "let p: P = { x = 1; y = 2; w = 3 }", .message = "'P' has no field 'w'" },

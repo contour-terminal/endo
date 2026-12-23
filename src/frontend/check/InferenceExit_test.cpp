@@ -86,6 +86,29 @@ constexpr auto TypeSamples = std::to_array<Sample>({
 });
 
 constexpr auto ErrorSamples = std::to_array<Sample>({
+    // A '_' makes a function too.
+    { .source =
+          "let f (o: option<i64>): option<i64> =\n    let g: option<i64> -> i64 = (_? + 1)\n    Some (g o)",
+      .expected = "'?' passes None on, but the function gives i64" },
+    // The end of a function with a '?'
+    { .source = "let f (r: result<i64, str>) =\n    let n = r?\n    println n",
+      .expected = "5:5 expected result<'a, str>, got unit -> end with Ok ()" },
+    { .source = "let f (x: option<i64>) =\n    println (x?)", .expected = "got unit -> end with Some ()" },
+    { .source = "let f (r: result<i64, str>) = [r?]", .expected = "got list<i64> -> end with Ok (…)" },
+    { .source = "let f (r: result<i64, str>) =\n    let n = r?\n    n + 1",
+      .expected = "got i64 -> end with Ok (…)" },
+    { .source = "let f (r: result<i64, str>): i64 =\n    if true then 1 else \"a\"",
+      .expected = "expected i64, got str" },
+    // One mistake, one error
+    { .source = "let f (o: option<i64>) (r: result<i64, str>) = Ok (o? + r?)",
+      .expected = "'?' passes an error of the type str on, but the function gives option<" },
+    { .source = "let f (r: result<i64, str>) =\n    let a = r?\n    if a > 1 then None else Some a",
+      .expected = "expected result<'a, str>, got option<" },
+    // Values that must be closed
+    { .source = "let f h =\n    let use a = h\n    File.readLine a",
+      .expected = "the type of this is not known -> add a type annotation, as in (h: FileHandle)" },
+    { .source = "type FileHandle = { n: i64 }\nlet f (h: FileHandle) =\n    let use a = h\n    1",
+      .expected = "'let use' is for a value that must be closed, and this is FileHandle" },
     { .source = "let f (a: option<i64>) = [try a? with | None -> \"x\"]",
       .expected = "the branches have different types: i64 and str" },
     { .source = "let f (x: option<'a>): 'a = x?", .expected = "but the function gives 'a" },

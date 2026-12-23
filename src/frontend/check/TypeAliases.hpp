@@ -44,6 +44,10 @@ class TypeAliases
     /// @return Nothing, or why the types themselves cannot be equal.
     [[nodiscard]] std::expected<void, UnifyError> fit(TermId expected, TermId actual);
 
+    /// The same as fit(), but if it is not possible, nothing changes.
+    /// @return Whether it was possible.
+    [[nodiscard]] bool tryFit(TermId expected, TermId actual);
+
     /// Finds the type of what is one of two types.
     /// @return It, or nothing if there is none.
     [[nodiscard]] std::optional<TermId> join(TermId left, TermId right);

@@ -155,6 +155,8 @@ struct ErrorSample
 };
 
 constexpr auto ErrorSamples = std::to_array<ErrorSample>({
+    { .source = R"(let f (a: i64) c = if c then a elif c then "a" else "b")",
+      .message = "the branches have different types: i64 and str" },
     // Numbers
     { .source = "let x: u8 = 300", .message = "1:13 300 does not fit in u8" },
     { .source = "let x: u8 = -1", .message = "-1 does not fit in u8" },
