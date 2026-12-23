@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <set>
+#include <string>
+#include <utility>
+
+#include <frontend/KeptModules.hpp>
+
+namespace endo::frontend
+{
+
+std::expected<LoadedModule, ImportError> KeptModules::load(std::string_view moduleName,
+                                                           std::filesystem::path const& importer)
+{
+    auto import = Import { moduleName, importer };
+    if (auto const known = _kept.find(import); known != _kept.end())
+        return known->second;
+    return _kept.emplace(std::move(import), _source.load(moduleName, importer)).first->second;
+}
+
+std::filesystem::path KeptModules::canonical(std::filesystem::path const& path) const
+{
+    return _source.canonical(path);
+}
+
+void KeptModules::filesChanged()
+{
+    _kept.clear();
+    _source.filesChanged();
+}
+
+void KeptModules::filesChanged(std::span<std::filesystem::path const> paths)
+{
+    if (paths.empty())
+        return;
+    auto changed = std::set<std::filesystem::path> {};
+    // A link can lead to another file now, and what it led to before is not known here.
+    auto isLink = false;
+    for (auto const& path: paths)
+    {
+        auto file = _source.canonical(path);
+        isLink = isLink || file != path.lexically_normal();
+        changed.insert(std::move(file));
+    }
+    auto known = std::set<std::filesystem::path> {};
+    std::erase_if(_kept, [&](auto const& entry) {
+        auto const& module = entry.second;
+        if (!module || !changed.contains(module->path))
+            return false;
+        known.insert(module->path);
+        return true;
+    });
+    if (isLink || known.size() < changed.size())
+        _kept.clear();
+    _source.filesChanged();
+}
+
+} // namespace endo::frontend

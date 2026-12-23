@@ -8,6 +8,8 @@ add_library(endo-frontend STATIC
     AnalysisNames.cpp
     Diagnostic.hpp
     Diagnostic.cpp
+    KeptModules.hpp
+    KeptModules.cpp
     Utf8.hpp
     catalogue/BuiltinCommands.hpp
     catalogue/Catalogue.hpp
@@ -167,6 +169,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Analysis_test.cpp
         Diagnostic_test.cpp
+        KeptModules_test.cpp
         LexerOptions_test.cpp
         catalogue/Catalogue_test.cpp
         check/ClosestName_test.cpp

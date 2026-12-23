@@ -2,8 +2,10 @@
 #pragma once
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -12,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/KeptModules.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
@@ -101,7 +104,9 @@ struct NameAt
     std::optional<syntax::NodeId> node; ///< The expression, pattern or type that is this name, if one is.
 };
 
-/// The result of analyze(). It can be moved, and pointers into it stay valid then.
+struct AnalysedFile;
+
+/// The result of Analyzer::analyze(). It can be moved, and pointers into it stay valid then.
 class Analysis
 {
   public:
@@ -111,7 +116,7 @@ class Analysis
     Analysis& operator=(Analysis&&) noexcept;
     ~Analysis();
 
-    /// @return The path that was given to analyze().
+    /// @return The path that was given to Analyzer::analyze().
     [[nodiscard]] std::filesystem::path const& path() const noexcept;
 
     /// @return The errors and warnings in this file, in the order in which the steps report them; a note
@@ -163,10 +168,7 @@ class Analysis
     [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& symbol) const;
 
   private:
-    friend Analysis analyze(std::filesystem::path path,
-                            std::string source,
-                            Catalogue const& catalogue,
-                            ModuleSource& modules);
+    friend class Analyzer;
     struct Data;
 
     explicit Analysis(std::unique_ptr<Data const> data) noexcept;
@@ -174,21 +176,67 @@ class Analysis
     std::unique_ptr<Data const> _data;
 };
 
-/// Reads and checks a source for a tool, up to and including the rules. It is not lowered, so what only the
+/// Reads and checks sources for a tool, up to and including the rules. They are not lowered, so what only the
 /// lowering reports, which is that something is not supported yet, is not there.
 ///
-/// Earlier lines of a prompt will come as one more parameter at the end that can be left out. What they
-/// define needs nothing new in the result: it is a Symbol whose definition is in another file, the earlier
-/// entry, just as that of an imported name.
-/// @param path The path of the file, which also tells what kind of file it is, see fileKindOf(). It need not
-///             exist. Imports are looked for from there.
-/// @param source Its text, which can be newer than the file.
-/// @param catalogue The built-in functions and types; must outlive the result.
-/// @param modules Finds the modules that it imports. It is only used during the call.
-/// @return What is known about the source.
-[[nodiscard]] Analysis analyze(std::filesystem::path path,
-                               std::string source,
-                               Catalogue const& catalogue,
-                               ModuleSource& modules);
+/// It lives as long as the tool and keeps the modules that the sources import. A module is read again only
+/// after filesChanged(), and checked again only if its text, its name in the program or something that it
+/// imports is different then. One thread at a time can use it.
+class Analyzer
+{
+  public:
+    /// @param catalogue The built-in functions and types; must outlive this object and all results.
+    /// @param modules Finds the modules; must outlive this object.
+    Analyzer(Catalogue const& catalogue, ModuleSource& modules);
+    ~Analyzer() = default;
+    Analyzer(Analyzer const&) = delete;
+    Analyzer(Analyzer&&) = delete;
+    Analyzer& operator=(Analyzer const&) = delete;
+    Analyzer& operator=(Analyzer&&) = delete;
+
+    /// Analyses a source.
+    ///
+    /// Earlier lines of a prompt will come as one more parameter at the end that can be left out. What they
+    /// define needs nothing new in the result: it is a Symbol whose definition is in another file, the
+    /// earlier entry, just as that of an imported name.
+    /// @param path The path of the file, which also tells what kind of file it is, see fileKindOf(). It need
+    ///             not exist. Imports are looked for from there.
+    /// @param source Its text, which can be newer than the file.
+    /// @return What is known about the source. It does not need this object any more.
+    [[nodiscard]] Analysis analyze(std::filesystem::path path, std::string source);
+
+    /// Says that any files and folders can have changed.
+    void filesChanged() { _modules.filesChanged(); }
+
+    /// Says that some files have changed, see KeptModules::filesChanged().
+    /// @param paths The files and folders that are new, different or gone.
+    void filesChanged(std::span<std::filesystem::path const> paths) { _modules.filesChanged(paths); }
+
+    /// @return How many times a module was checked, without the sources that were analysed.
+    [[nodiscard]] std::size_t checkedModules() const noexcept { return _checkedModules; }
+
+  private:
+    /// A module that has been checked.
+    struct CheckedModule
+    {
+        std::string name;                                 ///< Its name in the program.
+        std::string source;                               ///< Its text.
+        std::vector<Diagnostic> loading;                  ///< What was reported before it was checked.
+        ModuleExports imported;                           ///< What it imports.
+        Diagnostics diagnostics;                          ///< All that was reported.
+        std::shared_ptr<ModuleInterface const> interface; ///< What other files can know about it.
+    };
+
+    [[nodiscard]] std::shared_ptr<ModuleInterface const> check(ImportedModule& module,
+                                                               ModuleExports imported);
+    [[nodiscard]] AnalysedFile check(std::filesystem::path path,
+                                     std::string source,
+                                     Diagnostics& diagnostics);
+
+    Catalogue const& _catalogue;
+    KeptModules _modules;
+    std::map<std::filesystem::path, CheckedModule> _checked; ///< The last form of each module, by its path.
+    std::size_t _checkedModules = 0;
+};
 
 } // namespace endo::frontend

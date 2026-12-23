@@ -9,6 +9,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -31,6 +33,32 @@ using core::platform::testing::InMemoryFileSystem;
 namespace
 {
 
+/// Counts how often a module is asked for in another source.
+class CountingSource final: public ModuleSource
+{
+  public:
+    explicit CountingSource(ModuleSource& source): _source { source } {}
+
+    [[nodiscard]] std::expected<LoadedModule, ImportError> load(
+        std::string_view moduleName, std::filesystem::path const& importer) override
+    {
+        ++loads;
+        return _source.load(moduleName, importer);
+    }
+
+    [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override
+    {
+        return _source.canonical(path);
+    }
+
+    void filesChanged() override { _source.filesChanged(); }
+
+    std::size_t loads = 0; ///< How often.
+
+  private:
+    ModuleSource& _source;
+};
+
 /// Analyses a source as the file `/p/t.endo`.
 /// @param files The modules, in the folder `/p`.
 [[nodiscard]] Analysis analysed(std::string_view source, std::vector<FileEntry> const& files = {})
@@ -39,7 +67,7 @@ namespace
     for (auto const& file: files)
         std::ignore = fs.writeFile(file.path, file.content);
     auto modules = FileModuleSource { fs, {} };
-    return analyze("/p/t.endo", std::string { source }, Catalogue::builtIn(), modules);
+    return Analyzer { Catalogue::builtIn(), modules }.analyze("/p/t.endo", std::string { source });
 }
 
 /// A source with one `^` at the place that a test is about, which is not a part of it.
@@ -421,11 +449,120 @@ TEST_CASE("Analysis: the programs with a missing part give a result", "[.][front
         }
 }
 
+TEST_CASE("Analysis: a source without statements, and one whose imports are missing", "[frontend][analysis]")
+{
+    CHECK(analysed("").diagnostics().empty());
+    CHECK(analysed("").nodesAt({}).empty());
+    CHECK(analysed("").nameAt({}) == nullptr);
+    auto const comments = analysed("# one\n(* two *)");
+    CHECK(comments.diagnostics().empty());
+    CHECK(comments.tree().comments.size() == 2);
+    CHECK(comments.names().empty());
+
+    auto const missing = analysed("import Nowhere\nlet a = Nowhere.f 1\nlet b = 2");
+    REQUIRE_FALSE(missing.diagnostics().empty());
+    CHECK(missing.diagnostics().front().message.contains("no module 'Nowhere'"));
+    CHECK(missing.modules().modules.empty());
+    CHECK(symbolAt("import Nowhere\nlet a = Nowhere.f 1\nlet ^b = 2") == "value b: i64 @ 3:5-6");
+    CHECK(symbolAt("import No^where") == "nothing");
+}
+
+TEST_CASE("Analyzer: a module is read and checked once until files change", "[frontend][analysis]")
+{
+    auto fs = InMemoryFileSystem {};
+    auto const write = [&](std::string_view path, std::string_view content) {
+        REQUIRE(fs.writeFile(path, content));
+    };
+    write("/p/Base.endo", "let one = 1\n");
+    write("/p/Tools.endo", "import Base\nlet two = Base.one + 1\nlet bad = 1 + \"a\"\n");
+    auto files = FileModuleSource { fs, { "/lib" } };
+    auto modules = CountingSource { files };
+    auto analyzer = Analyzer { Catalogue::builtIn(), modules };
+    auto const typeOfA = [&] {
+        auto const analysis = analyzer.analyze("/p/t.endo", "import Tools\nlet a = Tools.two\n");
+        // The errors of a module are there each time.
+        CHECK(analysis.modules().modules.back().diagnostics.all().size() == 1);
+        auto const type = analysis.typeOf(*analysis.nameAt({ .line = 2, .column = 5 })->symbol);
+        return type ? toString(*type) : "unknown";
+    };
+    CHECK(typeOfA() == "i64");
+    CHECK(modules.loads == 2);
+    CHECK(analyzer.checkedModules() == 2);
+
+    // Nothing is read, also if it has changed and nobody has said so.
+    write("/p/Base.endo", "let one = 1.5\n");
+    write("/p/Tools.endo", "import Base\nlet two = Base.one + 1.0\nlet bad = 1 + \"a\"\n");
+    CHECK(typeOfA() == "i64");
+    CHECK(modules.loads == 2);
+    CHECK(analyzer.checkedModules() == 2);
+
+    analyzer.filesChanged();
+    CHECK(typeOfA() == "f64");
+    CHECK(modules.loads == 4);
+    CHECK(analyzer.checkedModules() == 4);
+
+    // What is read again but the same is not checked again.
+    analyzer.filesChanged();
+    CHECK(typeOfA() == "f64");
+    CHECK(modules.loads == 6);
+    CHECK(analyzer.checkedModules() == 4);
+}
+
+TEST_CASE("Analyzer: only some files change", "[frontend][analysis]")
+{
+    auto fs = InMemoryFileSystem {};
+    auto const write = [&](std::string_view path, std::string_view content) {
+        REQUIRE(fs.writeFile(path, content));
+    };
+    write("/p/Base.endo", "let one = 1\n");
+    write("/lib/Tools.endo", "let two = 2\n");
+    auto files = FileModuleSource { fs, { "/lib" } };
+    auto modules = CountingSource { files };
+    auto analyzer = Analyzer { Catalogue::builtIn(), modules };
+    auto const analyse = [&](std::string_view source) {
+        auto const analysis = analyzer.analyze("/p/t.endo", std::string { source });
+        return testing::messages({ std::from_range, analysis.diagnostics() });
+    };
+    constexpr auto Source = std::string_view { "import Base\nimport Tools\nlet a = Base.one + Tools.two\n" };
+    auto const changed = [&](std::filesystem::path const& path) {
+        analyzer.filesChanged(std::array { path });
+    };
+    CHECK(analyse(Source).empty());
+    CHECK(modules.loads == 2);
+
+    // A module that is known: only this one is read again.
+    write("/p/Base.endo", "let one = \"a\"\n");
+    changed("/p/../p/Base.endo");
+    CHECK_FALSE(analyse(Source).empty());
+    CHECK(modules.loads == 3);
+    CHECK(analyzer.checkedModules() == 3);
+    write("/p/Base.endo", "let one = 1\n");
+    changed("/p/Base.endo");
+    CHECK(analyse(Source).empty());
+
+    // A new file can hide one that was found before.
+    write("/p/Tools.endo", "let other = 2\n");
+    changed("/p/Tools.endo");
+    CHECK_FALSE(analyse(Source).empty());
+
+    // A module that was missing is found once it is there.
+    CHECK_FALSE(analyse("import New").empty());
+    write("/p/New.endo", "let x = 1\n");
+    CHECK_FALSE(analyse("import New").empty());
+    changed("/p/New.endo");
+    CHECK(analyse("import New\nprintln New.x").empty());
+
+    // One that is gone is missing.
+    REQUIRE(fs.remove("/p/New.endo"));
+    changed("/p/New.endo");
+    CHECK_FALSE(analyse("import New\nprintln New.x").empty());
+}
+
 TEST_CASE("Analysis: a prompt has no path", "[frontend][analysis]")
 {
     auto fs = InMemoryFileSystem {};
     auto modules = FileModuleSource { fs, {} };
-    auto const analysis = analyze({}, "let x = 1", Catalogue::builtIn(), modules);
+    auto const analysis = Analyzer { Catalogue::builtIn(), modules }.analyze({}, "let x = 1");
     CHECK(analysis.diagnostics().empty());
     CHECK(analysis.symbols().size() == 1);
 }

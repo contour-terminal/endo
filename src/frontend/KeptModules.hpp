@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <expected>
+#include <filesystem>
+#include <map>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <frontend/check/Modules.hpp>
+
+namespace endo::frontend
+{
+
+/// Finds modules in another source and keeps them, so that no file is read again until it is said to have
+/// changed. It also keeps that a module was not found.
+class KeptModules final: public ModuleSource
+{
+  public:
+    /// @param source The other source; must outlive this object.
+    explicit KeptModules(ModuleSource& source): _source { source } {}
+
+    [[nodiscard]] std::expected<LoadedModule, ImportError> load(
+        std::string_view moduleName, std::filesystem::path const& importer) override;
+    [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
+    void filesChanged() override;
+
+    /// Says that only some files have changed.
+    /// @param paths The files and folders that are new, different or gone. If one of them is not a module
+    /// that
+    ///              is kept, or reached through a link, it can hide or replace any of these, so all are
+    ///              forgotten then.
+    void filesChanged(std::span<std::filesystem::path const> paths);
+
+  private:
+    /// The name in the import and the importing file.
+    using Import = std::pair<std::string, std::filesystem::path>;
+
+    ModuleSource& _source;
+    std::map<Import, std::expected<LoadedModule, ImportError>> _kept;
+};
+
+} // namespace endo::frontend
