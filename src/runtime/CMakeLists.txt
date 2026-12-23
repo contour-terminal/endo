@@ -87,6 +87,8 @@ if(ENDO_TESTING)
         RuntimeModule.hpp
         Session.cpp
         Session.hpp
+        SharedRuntime.cpp
+        SharedRuntime.hpp
     )
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(endo-runtime PUBLIC endo-typedtree isoline::core)

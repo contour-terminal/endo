@@ -218,7 +218,7 @@ class RuntimeGuest
     /// @param engine The kind of engine.
     explicit RuntimeGuest(api::ExecutionEngine engine): _engine { endo::runtime::testing::configFor(engine) }
     {
-        auto const runtime = endo::runtime::testing::loadOrSkip(_engine, endo::runtime::runtimeModule());
+        auto const runtime = endo::runtime::testing::runtimeOrSkip(engine);
         auto const text = isoline::text::compileText(GuestModule, isoline::text::TextLimits {});
         REQUIRE(text.has_value());
         auto const guest = endo::runtime::testing::loadOrSkip(_engine, *text);
@@ -343,8 +343,7 @@ constexpr auto Failed = Ending { .kind = EndingKind::Failure, .first = 5, .secon
 
 TEST_CASE("RuntimeModule.loads")
 {
-    auto engine = api::Engine { endo::runtime::testing::configFor(eachEngine()) };
-    auto const module = endo::runtime::testing::loadOrSkip(engine, endo::runtime::runtimeModule());
+    auto const module = endo::runtime::testing::runtimeOrSkip(eachEngine());
 
     /// The type of the export @p name, if it is of the kind @p Type; else null.
     auto const typeOf = [&]<typename Type>(std::string_view name, std::type_identity<Type>) {

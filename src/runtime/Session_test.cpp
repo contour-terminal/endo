@@ -204,10 +204,9 @@ SessionOptions eachWay()
 /// A session; skips the test where its engine cannot run on this machine.
 Session createOrSkip(SessionOptions const& options, Host& host)
 {
-    auto engine = api::Engine { testing::configFor(options.engine == EngineKind::Compiled
-                                                       ? api::ExecutionEngine::Compiled
-                                                       : api::ExecutionEngine::Interpreter) };
-    std::ignore = testing::loadOrSkip(engine, runtimeModule());
+    std::ignore =
+        testing::runtimeOrSkip(options.engine == EngineKind::Compiled ? api::ExecutionEngine::Compiled
+                                                                      : api::ExecutionEngine::Interpreter);
 
     auto session = Session::create(options, host);
     INFO((session ? std::string {} : session.error()));

@@ -21,6 +21,7 @@
 #include <runtime/Interrupts.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/SharedRuntime.hpp>
 
 namespace endo::runtime
 {
@@ -201,11 +202,12 @@ struct Session::State
 std::expected<std::unique_ptr<Session::State>, std::string> Session::State::create(
     EngineKind kind, SessionOptions const& options, Host& host)
 {
-    auto engine = api::Engine { configFor(executionEngine(kind)) };
-    auto const module = engine.load(runtimeModule());
-    if (!module)
+    auto const& shared = sharedRuntime(executionEngine(kind));
+    if (!shared.module)
         return std::unexpected { std::format("cannot load the runtime module: {}",
-                                             api::describe(module.error())) };
+                                             api::describe(shared.module.error())) };
+    auto engine = shared.engine;
+    auto const& module = shared.module;
     auto thread = engine.prepareThread();
     if (!thread)
         return std::unexpected { std::string { "cannot prepare the thread for running programs" } };
