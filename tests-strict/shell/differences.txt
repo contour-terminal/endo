@@ -1,0 +1,1 @@
+prompt_indicator_string: a text is no longer an indicator, and an indicator cannot be read

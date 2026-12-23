@@ -161,7 +161,7 @@ struct TestSurroundings
                              };
                          },
                      .endoProgram = ENDO_TEST_PROGRAM,
-                     .standard = { .input = _input.handle(),
+                     .standard = { .input = _input.handle,
                                    .output = output.handle(),
                                    .errors = errors.handle() },
                      .takeInterrupt = {},
@@ -181,7 +181,25 @@ struct TestSurroundings
     commands::Jobs jobs { commands::testing::nativeProcesses(), nullptr };
 
   private:
-    WrittenFile _input { directory / "input" };
+    /// Opened by hand, so that a command can read what a test has written into it.
+    struct Input
+    {
+        explicit Input(std::filesystem::path const& path):
+            handle { commands::testing::nativeProcesses().openFile(path, O_RDONLY | O_CREAT).value() }
+        {
+        }
+
+        ~Input() { commands::testing::nativeProcesses().closeHandle(handle); }
+
+        Input(Input const&) = delete;
+        Input(Input&&) = delete;
+        Input& operator=(Input const&) = delete;
+        Input& operator=(Input&&) = delete;
+
+        core::platform::NativeHandle handle;
+    };
+
+    Input _input { directory / "input" };
     platform::testing::MockProcessProvider _processList;
     commands::testing::FixedSystem _names;
     core::tui::SyntaxHighlighterRegistry _highlighters;
@@ -256,8 +274,12 @@ inline typedtree::Tree moduleTree(std::string_view name,
 {
     return treeOf(std::format(R"((tree 3 "{}.endo" module
   (types (0 unit) (1 i64) (2 str) (3 bool) (4 (var 0)) (5 (fun 4 0)) (6 (named "builtin" "Error"))
-    (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (fun 1 4)))
+    (7 (result 0 6)) (8 (fun 2 0)) (9 (fun 2 8)) (10 (fun 1 4))
+    (11 (named "builtin" "Completion")) (12 (list 11)) (13 (fun 2 12)) (14 (list 2)) (15 (fun 14 13)) (16 (fun 15 0))
+    (17 (fun 2 16)))
   (uses {} (record "builtin" "Error" 0 (field "code" 1) (field "message" 2))
+    (record "builtin" "Completion" 0 (field "text" 2) (field "description" 2) (field "detail" 2))
+    (builtin "Completion.register" (type 17) (arity 2) (generics))
     (builtin "Env.set" (type 9) (arity 2) (generics))
     (builtin "exit" (type 10) (arity 1) (generics ()))
     (builtin "println" (type 5) (arity 1) (generics ())))

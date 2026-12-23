@@ -579,7 +579,7 @@ TEST_CASE("Checker: every program of the corpus")
     for (auto const& program: programs)
     {
         CAPTURE(program.name);
-        auto const results = checker.check(program.source, "/" + program.name);
+        auto const results = checker.check(program.source, "/" / syntax::testing::pathOf(program));
         auto const& result = results.front();
 
         auto const hasMistake =

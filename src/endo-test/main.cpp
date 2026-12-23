@@ -78,6 +78,7 @@ Test File Format:
     # mock-which: PROG=/path     Set mock which path; in the isoline mode the only programs that are found
     # mock-system: structured    Fixed files for ls and processes for ps (isoline mode)
     # only-on: posix|windows     Skip the test on other systems (isoline mode)
+    # session-file: <kind>       The test counts as init, directory-config or completer (isoline mode)
     # expect-warning: <substring> Expected warning (isoline mode); -v shows those that are not expected
     # expect-env: KEY=VALUE      Verify environment variable after execution
     # mock-clipboard: <terminal> Terminal `clip` talks to (shell mode): osc52, osc5522, deny, silent, none

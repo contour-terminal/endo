@@ -110,6 +110,13 @@ namespace
     class FunctionChanges
     {
       public:
+        /// A function in the place of another one.
+        struct Change
+        {
+            runtime::ShellFunctions::mapped_type own;      ///< The one that the layer has set last.
+            runtime::ShellFunctions::mapped_type previous; ///< The one from before; null if there was none.
+        };
+
         /// Notes what differs. If the layer had set a function already, the one from before that counts.
         void note(runtime::ShellFunctions const& before, runtime::ShellFunctions const& after)
         {
@@ -126,11 +133,14 @@ namespace
             }
         }
 
+        /// Takes the functions of the layer back, and puts those in their place that it had replaced. One
+        /// that was set since then stays.
         /// @param functions Those of now.
-        /// @return Them without those of the layer, and with those that it had replaced. One that was set
-        /// since
-        ///         then stays.
-        [[nodiscard]] runtime::ShellFunctions undoneIn(runtime::ShellFunctions functions) const
+        /// @param taken Called for each function that is taken back, with its name and its Change.
+        /// @return Those that are left.
+        [[nodiscard]] runtime::ShellFunctions undoneIn(
+            runtime::ShellFunctions functions,
+            std::function<void(std::string const&, Change const&)> const& taken = {}) const
         {
             for (auto const& [name, change]: _changes)
             {
@@ -141,17 +151,13 @@ namespace
                     current->second = change.previous;
                 else
                     functions.erase(current);
+                if (taken)
+                    taken(name, change);
             }
             return functions;
         }
 
       private:
-        struct Change
-        {
-            runtime::ShellFunctions::mapped_type own;      ///< The one that the layer has set last.
-            runtime::ShellFunctions::mapped_type previous; ///< The one from before; null if there was none.
-        };
-
         std::map<std::string, Change, std::less<>> _changes; ///< By the name of the property or command.
     };
 
@@ -185,6 +191,9 @@ struct Engine::State
         std::map<std::string, std::string> variables; ///< Those that it has set, with their values.
         /// Those of them that leaving a layer has unset. They are set again when the module is needed again.
         std::map<std::string, std::string> undone;
+        runtime::ShellFunctions completers; ///< Those that it has set, by command.
+        /// Those of them that leaving a layer has taken back, with what is in their place now.
+        std::map<std::string, FunctionChanges::Change> undoneCompleters;
     };
 
     runtime::Host* host;                             ///< Never null.
@@ -214,15 +223,21 @@ struct Engine::State
     /// @return All variables with their values.
     [[nodiscard]] std::map<std::string, std::string> variables() const;
 
-    /// Sets the variables again that leaving a layer has unset, if modules had set them that are needed now,
-    /// and if they are still missing. Afterwards they are like any other: what the user changes stays.
+    /// Undoes for modules that are needed now what leaving a layer has done: sets their variables again and
+    /// the functions that complete arguments. Whatever somebody else has changed since then stays. Afterwards
+    /// it is forgotten, so what the user changes later stays as well.
     /// @param tree Imports the modules, directly or not.
     /// @param modules Those that it needs and that may not be loaded yet.
-    void restoreVariables(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
+    void restoreModules(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
 
     /// Unsets variables, and remembers for the modules those that they had set.
     /// @param names The variables.
     void undoVariables(std::span<std::string const> names);
+
+    /// Takes back the functions that complete arguments, and remembers for the modules those that they had
+    /// set.
+    /// @param changes Those of a layer.
+    void undoCompleters(FunctionChanges const& changes);
 
     /// Notes what a directory config has changed.
     void noteChanges(LayerContents& contents, Before const& before) const;
@@ -283,18 +298,26 @@ Outcome Engine::State::load(typedtree::Tree const& tree, std::span<typedtree::Tr
     if (!order)
         return abandoned(order.error());
     // Those that run now can already need them.
-    restoreVariables(tree, modules);
+    restoreModules(tree, modules);
     for (auto const position: *order)
     {
         auto& module = compiled[position];
-        auto loaded =
-            LoadedModule { .name = module.name, .imports = module.imports, .variables = {}, .undone = {} };
+        auto loaded = LoadedModule { .name = module.name,
+                                     .imports = module.imports,
+                                     .variables = {},
+                                     .undone = {},
+                                     .completers = {},
+                                     .undoneCompleters = {} };
         auto const before = variables();
+        auto const completersBefore = session.completers();
         if (auto outcome = outcomeOf(session.run(std::move(module))); outcome.kind != Kind::Completed)
             return withDroppedMessage(std::move(outcome));
         // Both are sorted, by name and then by value.
         std::ranges::set_difference(
             variables(), before, std::inserter(loaded.variables, loaded.variables.end()));
+        std::ranges::set_difference(session.completers(),
+                                    completersBefore,
+                                    std::inserter(loaded.completers, loaded.completers.end()));
         loadedModules.push_back(std::move(loaded));
     }
     return {};
@@ -309,7 +332,7 @@ std::map<std::string, std::string> Engine::State::variables() const
     return all;
 }
 
-void Engine::State::restoreVariables(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules)
+void Engine::State::restoreModules(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules)
 {
     auto needed = tree.usedModules() | std::ranges::to<std::set<std::string>>();
     for (auto const& module: modules)
@@ -332,6 +355,34 @@ void Engine::State::restoreVariables(typedtree::Tree const& tree, std::span<type
         for (auto& module: loadedModules)
             module.undone.erase(name);
     }
+
+    auto completers = session.completers();
+    auto undoneCompleters = std::map<std::string, FunctionChanges::Change> {};
+    for (auto const& module: loadedModules)
+        if (needed.contains(module.name))
+            for (auto const& [command, change]: module.undoneCompleters)
+                undoneCompleters.insert_or_assign(command, change);
+    for (auto const& [command, change]: undoneCompleters)
+    {
+        auto const found = completers.find(command);
+        if ((found != completers.end() ? found->second : nullptr) == change.previous)
+            completers.insert_or_assign(command, change.own);
+        for (auto& module: loadedModules)
+            module.undoneCompleters.erase(command);
+    }
+    if (!undoneCompleters.empty())
+        session.setCompleters(std::move(completers));
+}
+
+void Engine::State::undoCompleters(FunctionChanges const& changes)
+{
+    session.setCompleters(changes.undoneIn(
+        session.completers(), [&](std::string const& command, FunctionChanges::Change const& change) {
+            for (auto& module: loadedModules)
+                if (auto const set = module.completers.find(command); set != module.completers.end())
+                    module.undoneCompleters.insert_or_assign(
+                        command, FunctionChanges::Change { .own = set->second, .previous = change.previous });
+        }));
 }
 
 void Engine::State::undoVariables(std::span<std::string const> names)
@@ -403,7 +454,7 @@ std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses&
     }
     undoVariables(contents.variables);
     session.setShellFunctions(contents.functions.undoneIn(session.shellFunctions()));
-    session.setCompleters(contents.completers.undoneIn(session.completers()));
+    undoCompleters(contents.completers);
     return failures;
 }
 
@@ -462,6 +513,11 @@ void Engine::setLastExitCode(int code) noexcept
 {
     _state->lastExitCode = code;
     _state->session.setLastExitCode(code);
+}
+
+void Engine::setTerminal(commands::TerminalProperties terminal) noexcept
+{
+    _state->session.setTerminal(std::move(terminal));
 }
 
 int Engine::lastExitCode() const noexcept

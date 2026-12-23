@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: shell_prompt_indicator accepts an anonymous lambda literal (no runtime error)
+# description: Prompt.indicator takes a function without a name
 # expect: ok
 # mode: check
-# skip: the strict front end does not have the shell's properties yet
+# session-file: init
 
-uses console
+uses console, state
 
-shell_prompt_indicator <- fun () -> "=> "
+Prompt.indicator <- fun () -> "=> "
 println "ok"
