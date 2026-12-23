@@ -7,10 +7,10 @@
 #include <utility>
 #include <variant>
 
+#include <commands/SystemText.hpp>
 #include <libunicode/utf8.h>
-#include <runtime/natives/SystemText.hpp>
 
-namespace endo::runtime::natives
+namespace endo::commands
 {
 
 namespace
@@ -31,33 +31,32 @@ namespace
         }
         return 0;
     }
-
-    /// The number of bytes at the start of @p text up to the first wrong one.
-    std::size_t validSize(std::string_view text)
-    {
-        auto size = std::size_t { 0 };
-        while (size < text.size())
-        {
-            // Most text is ASCII, which needs no decoder.
-            auto const next = static_cast<uint8_t>(text[size]) < 0x80 ? std::size_t { 1 }
-                                                                      : characterSize(text.substr(size));
-            if (next == 0)
-                break;
-            size += next;
-        }
-        return size;
-    }
 } // namespace
+
+std::size_t validUtf8Size(std::string_view text)
+{
+    auto size = std::size_t { 0 };
+    while (size < text.size())
+    {
+        // Most text is ASCII, which needs no decoder.
+        auto const next =
+            static_cast<uint8_t>(text[size]) < 0x80 ? std::size_t { 1 } : characterSize(text.substr(size));
+        if (next == 0)
+            break;
+        size += next;
+    }
+    return size;
+}
 
 bool isValidUtf8(std::string_view text)
 {
-    return validSize(text) == text.size();
+    return validUtf8Size(text) == text.size();
 }
 
 std::string toValidUtf8(std::string text)
 {
     auto rest = std::string_view { text };
-    auto valid = validSize(rest);
+    auto valid = validUtf8Size(rest);
     if (valid == rest.size())
         return text;
     auto result = std::string {};
@@ -66,7 +65,7 @@ std::string toValidUtf8(std::string text)
         result += rest.substr(0, valid);
         result += "\uFFFD";
         rest.remove_prefix(valid + 1);
-        valid = validSize(rest);
+        valid = validUtf8Size(rest);
     }
     result += rest;
     return result;
@@ -101,4 +100,4 @@ std::expected<std::filesystem::path, std::string> currentDirectory(
     }
 }
 
-} // namespace endo::runtime::natives
+} // namespace endo::commands

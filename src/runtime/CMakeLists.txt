@@ -108,7 +108,6 @@ if(ENDO_TESTING)
         natives/Processes.cpp
         natives/Processes.hpp
         natives/System.hpp
-        natives/SystemText.cpp
         natives/SystemText.hpp
         natives/Text.cpp
         natives/Text.hpp
@@ -119,7 +118,7 @@ if(ENDO_TESTING)
         target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
     endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-http endo-platform endo-typedtree isoline::core
+    target_link_libraries(endo-runtime PUBLIC endo-commands endo-http endo-platform endo-typedtree isoline::core
         PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
     endo_embed_wat(endo-runtime module/runtime.wat)
     enable_sanitizers(endo-runtime)

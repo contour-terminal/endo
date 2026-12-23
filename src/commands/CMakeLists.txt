@@ -13,14 +13,19 @@ add_library(endo-commands STATIC
     Patterns.hpp
     Reader.cpp
     Reader.hpp
+    Programs.cpp
+    Programs.hpp
     Rendering.cpp
     Rendering.hpp
+    SystemText.cpp
+    SystemText.hpp
     Table.cpp
     Table.hpp
     Text.cpp
 )
 target_include_directories(endo-commands PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(endo-commands PUBLIC endo-platform core::base core::platform core::tui)
+target_link_libraries(endo-commands PUBLIC endo-platform core::base core::platform core::tui
+    PRIVATE unicode::unicode)
 enable_sanitizers(endo-commands)
 enable_clang_tidy(endo-commands)
 
