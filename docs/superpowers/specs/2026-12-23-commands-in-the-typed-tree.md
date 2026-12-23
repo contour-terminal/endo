@@ -18,12 +18,13 @@ them. Everything else becomes nodes that exist already, or calls of built-ins.
 | `*.cpp` | the form `pattern`, one argument for each match |
 | `{a,b}` | an argument for each alternative |
 | `~` | a call of `Command.home` |
-| `& { A = "1" } cmd` | the form `set` in the `command` |
+| `& { A = "1" } cmd` | the form `set` in the `command`; a number or truth value goes through `toText` first |
 | `> file`, `2>&1` and so on | the form `redirect` in the stage |
 | a command as a statement | `match` on the result, with `exitWith` for `Error`, the same as `?` |
 | `args` | the built-in value `args`, as in version 1 |
 | `let export X = e` | a binding and a call of `Env.set`, as in version 1 |
 | `&&`, `\|\|`, `cmd &`, `$?` | not in files |
+| `// note` on the line of a command | a comment, which needs a space behind `//`; `//x`, `//*` and `//` alone are errors, since they could be meant as arguments |
 
 **No generated code runs while a `command` runs.** All operands are evaluated before it, and functions are called after
 it. So a port can implement it as one call into its host. **(call: function stages are not nodes, for this reason)**
@@ -460,6 +461,7 @@ let export VERSION = (& git describe)?
 | `& cd dir` | a `builtinCommand`. It changes the working directory of the running Endo process, for everything after it, also after the function returns. It must be the only stage of its pipeline, otherwise it is an error of the checker. **(call: it would run beside stages that use the directory)** |
 | `let export X = e` | a call of `Env.set`. Programs started later inherit the variable. |
 | `& exit`, `& export`, `& set`, `& unset`, `& source`, `& bind`, `& history`, `& dirconfig` | errors of the checker, with what to write instead where there is something **(call)** |
+| `& set-user-var NAME VALUE` | a `builtinCommand`. It only writes to the terminal, and does nothing if the output is none. |
 | `& read` | a `builtinCommand` that passes on one line of its input and takes no more than this line, so the next `& read` gets the next one. Names of variables behind it are an error. **(call)** |
 | `& jobs`, `& fg`, `& bg`, `& wait` | errors of the checker: only the prompt has jobs |
 

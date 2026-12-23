@@ -190,7 +190,8 @@ so its function needs `uses fs.read, env` (`env` for `HOME`).
 - **Failure** of a printing statement propagates as with `?`: a function must return a `result`,
   and a script stops with the command's exit code. `try … with` handles it instead. **(call)**
 - `> >> 2> &>` need `fs.write`, `<` needs `fs.read`. `2>&1` and the environment block
-  `& { NAME = value } cmd` stay. Here-documents, process substitution, `&&`, `||`, `$?` and
+  `& { NAME = value } cmd` stay. A value there is a text, a truth value or a number, which becomes the text that
+  `toText` gives, as for an argument `(expr)` and `let export`. Here-documents, process substitution, `&&`, `||`, `$?` and
   background jobs are prompt-only. **(call)**
 
 **Built-ins.** `cd`, `rm`, `cp`, `ls`, `ps` and the rest are also available as typed functions in

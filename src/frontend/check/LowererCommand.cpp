@@ -147,7 +147,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node,
     auto before = std::vector<ExprId> {};
     for (auto const& variable: node.env)
     {
-        auto value = lower(*variable.value);
+        auto value = textOf(*variable.value);
         if (isDivided)
             computeBefore(value, before);
         pipeline.variables.push_back({ .name = variable.name, .range = variable.range, .value = value });
