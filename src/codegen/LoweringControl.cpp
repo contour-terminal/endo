@@ -70,15 +70,7 @@ namespace
         return writeChild(lowering, expr, storage);
     }
 
-    // ---- Blocks and branches
-
-    Lowered lowerBlock(Lowering& lowering, Expr const& expr, BlockExpr const& block)
-    {
-        if (!block.cleanup.empty())
-            return notSupported("cleanup of a block");
-        // All but the last are of type unit, which leaves nothing on the stack.
-        return lowering.lowerAll(expr.children);
-    }
+    // ---- Branches
 
     Lowered lowerIf(Lowering& lowering, Expr const& expr, IfExpr const& /*kind*/)
     {
@@ -96,13 +88,13 @@ namespace
 
     Lowered lowerBreak(Lowering& lowering, Expr const& /*expr*/, BreakExpr const& /*kind*/)
     {
-        lowering.code().branch(lowering.innermostLoop().end);
+        lowering.exits().jumpTo(lowering.innermostLoop().end);
         return {};
     }
 
     Lowered lowerContinue(Lowering& lowering, Expr const& /*expr*/, ContinueExpr const& /*kind*/)
     {
-        lowering.code().branch(lowering.innermostLoop().next);
+        lowering.exits().jumpTo(lowering.innermostLoop().next);
         return {};
     }
 
@@ -122,7 +114,6 @@ namespace
         rule<LetExpr, lowerLet>(),
         rule<InitTopLevelExpr, lowerInitTopLevel>(),
         rule<AssignExpr, lowerAssign>(),
-        rule<BlockExpr, lowerBlock>(),
         rule<IfExpr, lowerIf>(),
         rule<BreakExpr, lowerBreak>(),
         rule<ContinueExpr, lowerContinue>(),

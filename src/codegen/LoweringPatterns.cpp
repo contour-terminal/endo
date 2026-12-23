@@ -573,6 +573,18 @@ Lowered lowerMatchWith(Lowering& lowering, Expr const& expr, LowerBody const& wr
         });
 }
 
+Lowered lowerHandlers(Lowering& lowering,
+                      std::span<Arm const> arms,
+                      std::function<void()> const& pushValue,
+                      Representation const& result,
+                      Label done)
+{
+    // A valid tree has an arm for every value that can arrive.
+    return lowerArms(
+               { .lowering = lowering, .arms = arms, .pushValue = pushValue, .result = result, .done = done })
+        .transform([&] { lowering.code().emit(Unreachable); });
+}
+
 std::span<LoweringRule const> patternRules() noexcept
 {
     return Rules;

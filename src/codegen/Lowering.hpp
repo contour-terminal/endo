@@ -18,6 +18,7 @@
 
 #include <codegen/CompiledModule.hpp>
 #include <codegen/Countdown.hpp>
+#include <codegen/Exits.hpp>
 #include <codegen/FunctionBuilder.hpp>
 #include <codegen/FunctionValues.hpp>
 #include <codegen/ModuleBuilder.hpp>
@@ -239,6 +240,10 @@ class LocalStorage
     /// @param code The function under construction.
     void read(FunctionBuilder& code) const;
 
+    /// Pushes whether a global was written yet, as an `i32`.
+    /// @param code The function under construction.
+    void readIsSet(FunctionBuilder& code) const;
+
     /// Sets the value.
     /// @param code The function under construction.
     /// @param pushValue Pushes the new value. It is called exactly once.
@@ -257,6 +262,20 @@ struct LoopLabels
     Label next; ///< Where the next iteration starts.
 };
 
+/// The same, with the cleanup on the way.
+struct LoopTargets
+{
+    JumpTarget end;  ///< Behind the loop.
+    JumpTarget next; ///< Where the next iteration starts.
+};
+
+/// What the body of a function is in the source.
+enum class BodyKind : uint8_t
+{
+    Function, ///< The body of a function or a lambda, or code that the compiler invented.
+    Main,     ///< The top-level statements.
+};
+
 /// Compiles the body of one function. A lowered expression leaves its value on the operand stack, in the
 /// representation of its type.
 class Lowering
@@ -266,7 +285,11 @@ class Lowering
     /// @param module The module under construction.
     /// @param code The function under construction.
     /// @param result What the function returns.
-    Lowering(ModuleContext& module, FunctionBuilder& code, Representation const& result) noexcept;
+    /// @param kind What the body is.
+    Lowering(ModuleContext& module,
+             FunctionBuilder& code,
+             Representation const& result,
+             BodyKind kind = BodyKind::Function) noexcept;
 
     /// @return The module under construction.
     [[nodiscard]] ModuleContext& module() noexcept { return _module; }
@@ -276,6 +299,9 @@ class Lowering
 
     /// @return What the function returns.
     [[nodiscard]] Representation const& result() const noexcept { return _result; }
+
+    /// @return What the body is.
+    [[nodiscard]] BodyKind kind() const noexcept { return _kind; }
 
     /// @param id An expression of the tree, or one made by invent().
     /// @return The expression. Valid as long as this object.
@@ -330,6 +356,10 @@ class Lowering
     /// @return It.
     [[nodiscard]] Countdown& countdown() noexcept { return _countdown; }
 
+    /// The ways out of scopes and of the function.
+    /// @return Them.
+    [[nodiscard]] Exits& exits() noexcept { return _exits; }
+
     /// Writes a call of a function whose arguments are on the stack.
     /// @param function The function.
     /// @param position Whether its result is to be returned at once.
@@ -348,7 +378,7 @@ class Lowering
     [[nodiscard]] Lowered lowerLoopBody(LoopLabels const& labels, std::function<Lowered()> const& writeBody);
 
     /// @return Where `break` and `continue` go at this place.
-    [[nodiscard]] LoopLabels const& innermostLoop() const;
+    [[nodiscard]] LoopTargets const& innermostLoop() const;
 
     /// Finds the mark of a node that has to be checked.
     /// @param expr The node, which has to have such a mark.
@@ -379,9 +409,11 @@ class Lowering
     ModuleContext& _module;
     FunctionBuilder& _code;
     Representation _result;
+    BodyKind _kind;
     Countdown _countdown;
+    Exits _exits;
     std::map<typedtree::LocalId, LocalStorage> _locals;
-    std::vector<LoopLabels> _loops;        ///< The loops around the next instruction, outermost first.
+    std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 };
 
@@ -437,6 +469,30 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> stringRules() noexcept;
 /// @return The rules for built-ins that compute with strings.
 [[nodiscard]] std::span<BuiltinRule const> stringBuiltins() noexcept;
+/// Writes the arms of a `tryWith`, which are those of a `match`.
+/// @param lowering The function under construction.
+/// @param arms The arms.
+/// @param pushValue Pushes the value caught.
+/// @param result How the values of the arms look.
+/// @param done Where an arm goes with its value. Control does not get behind the arms.
+/// @return Nothing, or why they cannot be compiled.
+[[nodiscard]] Lowered lowerHandlers(Lowering& lowering,
+                                    std::span<typedtree::Arm const> arms,
+                                    std::function<void()> const& pushValue,
+                                    Representation const& result,
+                                    Label done);
+/// Closes a resource, and prints the error if there is one.
+/// @param lowering The function under construction.
+/// @param close The closing function of its type.
+/// @param resource An expression whose value is the resource.
+/// @param range The place for the code and for messages.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered closeResource(Lowering& lowering,
+                                    typedtree::Target const& close,
+                                    typedtree::ExprKind resource,
+                                    typedtree::SourceRange range);
+/// @return The rules for blocks, for cleanup and for early exits.
+[[nodiscard]] std::span<LoweringRule const> cleanupRules() noexcept;
 /// @return The rules for `match`.
 [[nodiscard]] std::span<LoweringRule const> patternRules() noexcept;
 /// Writes the body of an arm.

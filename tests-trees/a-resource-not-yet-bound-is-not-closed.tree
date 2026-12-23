@@ -1,0 +1,53 @@
+; The first call leaves before b exists.
+; expect: close a
+; expect: None
+; expect: close b
+; expect: close a
+; expect: Some 1
+(tree 2 "test.endo" script
+  (types
+    (0 (named "" "Res"))
+    (1 unit)
+    (2 (fun 0 1))
+    (3 str)
+    (4 bool)
+    (5 i64)
+    (6 (option 5))
+    (7 (fun 4 6))
+    (8 (fun 3 3))
+    (9 (fun 3 8))
+    (10 (var 0))
+    (11 (fun 10 1)))
+  (uses
+    (builtin "concat" (type 9) (arity 2) (generics))
+    (builtin "println" (type 11) (arity 1) (generics ())))
+  (record "" "Res" 0 (closedBy (topLevel 0))
+    (field "name" 3))
+  (function 0 "close" (type 2) (arity 1) (generics) (params (0 "r" 0)) (captures) (notChecked)
+    (callDirect (builtin "println") 1 @1:1-1:9 tail (typeArgs 3)
+      (callDirect (builtin "concat") 3 @2:1-2:9 (typeArgs)
+        (string "close " 3 @3:1-3:9)
+        (field "name" 3 @4:1-4:9
+          (local 0 0 @5:1-5:9)))))
+  (function 1 "early" (type 7) (arity 1) (generics) (params (0 "stop" 4)) (captures) (notChecked)
+    (block 6 @6:1-6:9 (cleanup (1 (topLevel 0)) (2 (topLevel 0)))
+      (let 1 "a" 1 @7:1-7:9
+        (record ("name") 0 @8:1-8:9
+          (string "a" 3 @9:1-9:9)))
+      (if 1 @10:1-10:9
+        (local 0 4 @11:1-11:9)
+        (exitWith function 1 @12:1-12:9
+          (case "None" 6 @13:1-13:9))
+        (unit 1 @14:1-14:9))
+      (let 2 "b" 1 @15:1-15:9
+        (record ("name") 0 @16:1-16:9
+          (string "b" 3 @17:1-17:9)))
+      (case "Some" 6 @18:1-18:9
+        (int 1 5 @19:1-19:9))))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @20:1-20:9 (typeArgs 6)
+      (callDirect (topLevel 1) 6 @21:1-21:9 (typeArgs)
+        (bool true 4 @22:1-22:9)))
+    (callDirect (builtin "println") 1 @23:1-23:9 (typeArgs 6)
+      (callDirect (topLevel 1) 6 @24:1-24:9 (typeArgs)
+        (bool false 4 @25:1-25:9)))))
