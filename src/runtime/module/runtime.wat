@@ -28,7 +28,7 @@
 ;; type: 100 + 100 as i8 is then 200. Proofs are trusted, so nothing corrects it.
 ;;
 ;; A list is a chain of cells, and the empty one is null, which never means that something is missing. Whoever
-;; makes a cell may set its tail until others can see it; after that it does not change.
+;; makes a cell may set its tail until others can see it; nothing else may ever write it.
 ;;
 ;; A tuple, an option, a result, a record and a case of a union is an `$object`: a struct with a descriptor and
 ;; then the fields in the order of declaration. A field whose declared type is a number type of a fixed size is

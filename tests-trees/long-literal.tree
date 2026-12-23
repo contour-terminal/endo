@@ -1,4 +1,4 @@
-; More elements than are on the operand stack at once, which are 16.
+; More elements than a segment needs, but not all are literals.
 ; expect: evaluated
 ; expect: 33
 ; expect: 33

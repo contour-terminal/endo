@@ -1813,6 +1813,40 @@ TEST_CASE("Trees.range_of_every_type")
     }
 }
 
+TEST_CASE("Trees.long_literal")
+{
+    // Isoline does not compile a function that builds as many elements one by one.
+    constexpr auto Count = 5000;
+    auto program = Program {};
+    auto& p = program;
+    auto const numbers = p.list(p.i64);
+    auto elements = std::vector<ExprId> {};
+    for (auto const number: std::views::iota(0, Count))
+        elements.push_back(p.literal(I64, std::to_string(number * -3)));
+    auto const setSum = p.node(AssignExpr { LocalRef { LocalId { 1 } } },
+                               p.unit,
+                               { p.arith(Add, p.local(1, p.i64), p.local(2, p.i64)) });
+    auto const last =
+        p.node(IndexExpr {}, p.i64, { p.local(0, numbers), p.literal(I64, std::to_string(Count - 1)) });
+    p.statements.push_back(p.block(
+        { p.node(LetExpr { .local = LocalId { 0 }, .name = "list" },
+                 p.unit,
+                 { p.node(ListExpr {}, numbers, elements) }),
+          p.node(LetExpr { .local = LocalId { 1 }, .name = "sum", .isMutable = true },
+                 p.unit,
+                 { p.literal(I64, "0") }),
+          p.node(
+              ForListExpr { .local = LocalId { 2 }, .name = "n" }, p.unit, { p.local(0, numbers), setSum }),
+          p.println(p.local(1, p.i64)),
+          p.println(last) }));
+    auto const module = compiled(program);
+    for (auto const& setup: Engines)
+    {
+        INFO(setup.name);
+        machineFor(setup).run(module, { .output = "-37492500\n-14997\n" });
+    }
+}
+
 TEST_CASE("Trees.a_million_elements")
 {
     // Builds a list of a million numbers with `range` and one with `::`. Nothing may recurse over them, not

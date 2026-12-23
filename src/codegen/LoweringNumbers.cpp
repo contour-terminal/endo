@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -500,6 +501,19 @@ namespace
         rule<NotExpr, lowerNot>(),         rule<ConvertExpr, lowerConvert>(),
     };
 } // namespace
+
+std::optional<uint64_t> literalBits(Number const& number, ExprKind const& kind)
+{
+    if (auto const* const integer = std::get_if<IntExpr>(&kind))
+        return static_cast<uint64_t>(number.isSigned() ? parsed<int64_t>(integer->value)
+                                                       : parsed<uint64_t>(integer->value));
+    if (auto const* const boolean = std::get_if<BoolExpr>(&kind))
+        return boolean->value ? 1 : 0;
+    if (auto const* const real = std::get_if<FloatExpr>(&kind))
+        return number.machine == Machine::F32 ? std::bit_cast<uint32_t>(static_cast<float>(real->value))
+                                              : std::bit_cast<uint64_t>(real->value);
+    return std::nullopt;
+}
 
 std::span<LoweringRule const> numberRules() noexcept
 {

@@ -44,28 +44,145 @@ namespace
         return lowering.code().temporary(refOrNullTo(lowering.module().runtimeType("cell")));
     }
 
-    /// How many elements of a literal are on the operand stack at once, as Isoline's time to compile grows
-    /// faster than their number.
-    constexpr auto MostElementsAtOnce = std::size_t { 16 };
+    /// From how many elements on a list of nothing but literals of numbers is built from a data segment.
+    /// Built one by one, some thousand are more than Isoline compiles in one function.
+    constexpr auto LeastNumbersInData = std::size_t { 16 };
 
-    /// Pushes a list of @p elements, which are at least one.
+    /// The numbers of a list literal, one after the other as `array.new_data` reads them; nothing if there
+    /// are other elements or only a few.
+    std::optional<std::vector<std::byte>> numbersOf(Lowering& lowering, Expr const& expr)
+    {
+        if (expr.children.size() < LeastNumbersInData)
+            return std::nullopt;
+        auto const number = numberOf(lowering, lowering.expr(expr.children.front()).type);
+        if (!number)
+            return std::nullopt;
+        auto const size = number->isWide() ? sizeof(uint64_t) : sizeof(uint32_t);
+        auto bytes = std::vector<std::byte> {};
+        for (auto const child: expr.children)
+        {
+            auto const bits = literalBits(*number, lowering.expr(child).kind);
+            if (!bits)
+                return std::nullopt;
+            // The least significant byte first.
+            for (auto const position: std::views::iota(std::size_t { 0 }, size))
+                bytes.push_back(static_cast<std::byte>(*bits >> (8 * position)));
+        }
+        return bytes;
+    }
+
+    /// Pushes a list of the numbers @p bytes, made by numbersOf().
+    Lowered buildFromData(Lowering& lowering, Expr const& expr, std::span<std::byte const> bytes)
+    {
+        auto& module = lowering.module();
+        auto& code = lowering.code();
+        auto const type = lowering.expr(expr.children.front()).type;
+        return representationOf(module, type).and_then([&](Representation const& representation) {
+            auto const array = module.builder().internType(wasm::SubType {
+                .composite = wasm::ArrayType { .element = { .storage = { .value = representation.value },
+                                                            .mutability = wasm::Mutability::Const } } });
+            auto const cell = module.runtimeType("cell");
+            auto const numbers = code.temporary(refTo(array));
+            auto const index = code.temporary(wasm::I32);
+            auto const list = temporaryList(lowering);
+            code.constI32(0);
+            code.constI32(static_cast<int32_t>(expr.children.size()));
+            code.emit(LocalTee, index);
+            code.emit(ArrayNewData, array, module.builder().addData(bytes));
+            code.emit(LocalSet, numbers);
+            code.emit(RefNull, refOrNullTo(cell));
+            code.emit(LocalSet, list);
+            // From the last number to the first, as a list grows at its front.
+            return lowering.countdown()
+                .duringLoop([&] {
+                    code.loop({}, [&](Label next) {
+                        lowering.countdown().count();
+                        code.emit(LocalGet, numbers);
+                        code.emit(LocalGet, index);
+                        code.constI32(1);
+                        code.emit(I32Sub);
+                        code.emit(LocalTee, index);
+                        code.emit(ArrayGet, array);
+                        changeRepresentation(module, code, representation, Element);
+                        code.emit(LocalGet, list);
+                        code.emit(StructNew, cell);
+                        code.emit(LocalSet, list);
+                        code.emit(LocalGet, index);
+                        code.branchIf(next);
+                    });
+                    return Lowered {};
+                })
+                .transform([&] { code.emit(LocalGet, list); });
+        });
+    }
+
+    /// Pushes a new cell with the value of @p element and no tail.
+    Lowered pushCell(Lowering& lowering, ExprId element)
+    {
+        return lowering.lowerAs(element, Element).transform([&] {
+            auto const cell = lowering.module().runtimeType("cell");
+            lowering.code().emit(RefNull, refOrNullTo(cell));
+            lowering.code().emit(StructNew, cell);
+        });
+    }
+
+    /// Appends @p elements to a list that nobody else has seen yet.
     /// @param lowering The function under construction.
     /// @param elements The elements.
-    /// @param last Set to the last cell, if there is one to set.
-    Lowered pushCells(Lowering& lowering, std::span<ExprId const> elements, std::optional<Local> last)
+    /// @param last Holds the last cell of the list, before and after.
+    Lowered appendElements(Lowering& lowering, std::span<ExprId const> elements, Local last)
     {
-        for (auto const element: elements)
-            if (auto lowered = lowering.lowerAs(element, Element); !lowered)
-                return lowered;
-        // The last element is on top: each `struct.new` puts one before the list.
         auto& code = lowering.code();
         auto const cell = lowering.module().runtimeType("cell");
-        code.emit(RefNull, refOrNullTo(cell));
-        code.emit(StructNew, cell);
-        if (last)
-            code.emit(LocalTee, *last);
-        for ([[maybe_unused]] auto const element: elements.subspan(1))
-            code.emit(StructNew, cell);
+        auto const next = code.temporary(refTo(cell));
+        for (auto const element: elements)
+        {
+            if (auto lowered = pushCell(lowering, element); !lowered)
+                return lowered;
+            code.emit(LocalSet, next);
+            code.emit(LocalGet, last);
+            code.emit(LocalGet, next);
+            code.emit(StructSet, cell, uint32_t { std::to_underlying(CellField::Tail) });
+            code.emit(LocalGet, next);
+            code.emit(LocalSet, last);
+        }
+        return {};
+    }
+
+    /// Up to how many literals of strings one function appends to a list. Isoline refuses a function with
+    /// some thousand of them.
+    constexpr auto MostStringsInFunction = std::size_t { 64 };
+
+    bool areStrings(Lowering& lowering, std::span<ExprId const> elements)
+    {
+        return std::ranges::all_of(elements, [&](ExprId element) {
+            return std::holds_alternative<StringExpr>(lowering.expr(element).kind);
+        });
+    }
+
+    /// As appendElements(), for literals of strings, in functions of their own.
+    Lowered appendInFunctions(Lowering& lowering, std::span<ExprId const> elements, Local last)
+    {
+        auto& module = lowering.module();
+        auto const cell = refTo(module.runtimeType("cell"));
+        auto const type =
+            module.builder().internType(wasm::FuncType { .params = { cell }, .results = { cell } });
+        while (!elements.empty())
+        {
+            auto const part = elements.first(std::min(elements.size(), MostStringsInFunction));
+            elements = elements.subspan(part.size());
+            auto& code = module.builder().addFunction(type, "literal");
+            code.at(lowering.expr(part.back()).range);
+            auto inner =
+                Lowering { module, code, { .layout = Layout::Object, .value = cell, .runtimeType = "cell" } };
+            if (auto lowered = appendElements(inner, part, code.parameter(0)); !lowered)
+                return lowered;
+            code.emit(LocalGet, code.parameter(0));
+
+            lowering.code().emit(LocalGet, last);
+            lowering.call(code.ref());
+            lowering.code().emit(LocalSet, last);
+        }
         return {};
     }
 
@@ -73,41 +190,27 @@ namespace
     {
         auto& code = lowering.code();
         auto const cell = lowering.module().runtimeType("cell");
-        auto elements = std::span<ExprId const> { expr.children };
-        if (elements.empty())
+        if (expr.children.empty())
         {
             code.emit(RefNull, refOrNullTo(cell));
             return {};
         }
-        if (elements.size() <= MostElementsAtOnce)
-            return pushCells(lowering, elements, std::nullopt);
+        if (auto const numbers = numbersOf(lowering, expr))
+            return buildFromData(lowering, expr, *numbers);
 
-        // In parts, of which each is appended to those before it.
-        auto const whole = code.temporary(refTo(cell));
-        auto const part = code.temporary(refTo(cell));
-        auto const lastOfPart = code.temporary(refTo(cell));
+        // From the front, so that only two cells are kept, however many elements there are.
+        auto const elements = std::span<ExprId const> { expr.children };
+        auto const first = code.temporary(refTo(cell));
         auto const last = code.temporary(refTo(cell));
-        auto const isFirst = [&] {
-            return elements.size() == expr.children.size();
-        };
-        while (!elements.empty())
-        {
-            auto const count = std::min(elements.size(), MostElementsAtOnce);
-            if (auto lowered = pushCells(lowering, elements.first(count), lastOfPart.local()); !lowered)
-                return lowered;
-            code.emit(LocalSet, isFirst() ? whole : part);
-            if (!isFirst())
-            {
-                code.emit(LocalGet, last);
-                code.emit(LocalGet, part);
-                code.emit(StructSet, cell, uint32_t { std::to_underlying(CellField::Tail) });
-            }
-            code.emit(LocalGet, lastOfPart);
+        return pushCell(lowering, elements.front()).and_then([&]() -> Lowered {
+            code.emit(LocalTee, first);
             code.emit(LocalSet, last);
-            elements = elements.subspan(count);
-        }
-        code.emit(LocalGet, whole);
-        return {};
+            auto const others = elements.subspan(1);
+            auto lowered = others.size() > MostStringsInFunction && areStrings(lowering, others)
+                               ? appendInFunctions(lowering, others, last)
+                               : appendElements(lowering, others, last);
+            return lowered.transform([&] { code.emit(LocalGet, first); });
+        });
     }
 
     Lowered lowerIndex(Lowering& lowering, Expr const& expr, IndexExpr const& /*kind*/)
