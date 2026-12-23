@@ -234,6 +234,24 @@ TEST_CASE("commands.Jobs.commandsOfThePrompt")
     // It reads from the terminal in the background, so it is stopped again.
     terminal.type("prompt wait 1\n");
     terminal.expect("=> " + stopped("cat | P copy"));
+
+    // Ctrl-C ends the waiting in one case and the job in the other.
+    terminal.run("P wait 20000 &", "ok: ");
+    terminal.type("prompt wait 2\n");
+    terminal.expect("::");
+    terminal.type(CtrlC);
+    terminal.expect("=> interrupted");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("P wait 20000 &\r\n");
+    terminal.type(CtrlC);
+    terminal.expect("=> interrupted");
+    // A job that has ended gives its end once more, and is gone then.
+    terminal.run("P exit 3 &", "ok: ");
+    terminal.run("sleep 1", "ok: ");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("=> 3: ");
+    terminal.type("prompt fg 2\n");
+    terminal.expect("=> 1: ");
 }
 
 TEST_CASE("commands.Jobs.oneStageStops")

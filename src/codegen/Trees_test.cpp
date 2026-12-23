@@ -52,6 +52,7 @@
 #include <commands/Jobs.hpp>
 #include <commands/PipeSupport.hpp>
 #include <commands/Pipeline.hpp>
+#include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
 #include <commands/TestServices.hpp>
 #include <isoline/Features.hpp>
@@ -140,6 +141,22 @@ class TestHost final: public runtime::Host
     std::function<void()> onFlush; ///< Writes `output` and `errors` to where commands write.
 };
 
+/// Notes what the commands of the prompt ask for.
+class NotingShell final: public commands::PromptCommands
+{
+  public:
+    [[nodiscard]] std::expected<std::string, commands::CommandError> run(
+        commands::PromptRequest request, std::span<std::string const> /*arguments*/) override
+    {
+        ++requests;
+        return std::format("request {}\n", std::to_underlying(request));
+    }
+
+    void setUserVariable(std::string_view /*name*/, std::string_view /*value*/) override { ++requests; }
+
+    int requests = 0;
+};
+
 /// Where the commands of trees run: in a directory of their own, which is also the home directory of the
 /// user. The only external program they find is `endo-test-program`. Their streams are files.
 class Surroundings
@@ -186,7 +203,20 @@ class Surroundings
             .captureLimit = 100'000,
             .takeInterrupt = {},
             .jobs = &_jobs,
+            .promptCommands = &shell,
         };
+    }
+
+    NotingShell shell; ///< What answers the commands of the prompt.
+
+    /// @return The text of the variable HOME, which a tree can unset.
+    [[nodiscard]] std::optional<std::string> home() const { return _environment.get("HOME"); }
+
+    /// Waits for all jobs and forgets them.
+    void finishJobs()
+    {
+        std::ignore = _jobs.waitForAll({ .take = [] { return commands::Interrupt::None; }, .note = {} });
+        std::ignore = _jobs.takeNews();
     }
 
     /// Checks that a command runs in the background, and waits for it.
@@ -1545,6 +1575,33 @@ TEST_CASE("Trees.the_shell_calls_the_functions_it_was_given")
     CHECK(call("Prompt.colorPath") == "red");
     session->setShellFunctions(before);
     CHECK(call("Prompt.indicator") == "> ");
+}
+
+TEST_CASE("Trees.a_function_of_the_shell_looks_at_the_prompt_but_does_not_change_it")
+{
+    auto machine = Machine { Setups[1] };
+    for (auto const* const name: { "command-in-the-background", "commands-in-functions-given-to-the-shell" })
+    {
+        auto const file = readTreeFile(fs::path { TreesFolder } / std::format("{}.tree", name));
+        auto const ending = machine.session->run(compile(file.tree, {}).value());
+        REQUIRE(ending.has_value());
+        REQUIRE(describe(*ending) == "completed");
+    }
+    auto const call = [&](std::string_view name) {
+        auto const function = machine.session->shellFunctions().find(name)->second;
+        auto const called = machine.session->call<std::string>(*function, std::chrono::seconds { 10 });
+        REQUIRE(called.has_value());
+        return called->value.value_or("nothing");
+    };
+    auto const home = machine.surroundings.home();
+    CHECK_THAT(call("jobs"), StartsWith("[1]+ ") && ContainsSubstring("endo-test-program wait 300"));
+    CHECK(call("source") == "source: only the prompt has this command");
+    CHECK(call("unset") == "unset: only the prompt has this command");
+    CHECK(call("set-user-var") == "set-user-var: only the prompt has this command");
+    CHECK(call("wait") == "wait: there is no job control here");
+    CHECK(machine.surroundings.shell.requests == 0);
+    CHECK(machine.surroundings.home() == home);
+    machine.surroundings.finishJobs();
 }
 
 TEST_CASE("Trees.values_of_prompt_commands_do_not_pile_up")

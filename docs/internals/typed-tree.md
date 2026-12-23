@@ -732,6 +732,10 @@ No other built-in has a name that starts with `Prompt.`. None of these has marks
 `Prompt.setFunction` and `Prompt.get` is a `string` node with the name of the property, such as `Prompt.indicator`. One
 table of the catalogue lists the properties, with the type of each and which built-in sets it.
 
+A command of the prompt has an effect only once the other stages and the files of its redirects are ready. In a
+function that the shell calls, such as one given to `Prompt.setFunction`, `jobs` shows the jobs of the prompt; the
+others that would change the shell are the `Error` of a stage that could not start.
+
 **Background.** `(command print background t` is a `command` with `&` at its end. `background` stands after the mode,
 only with `print`, and only in the `main` of a session, not in a lambda, `lazy` or `seq` there. It is a single
 `command`: a pipeline with a function stage cannot run in the background, and the checker refuses it. Steps 1 to 6 of

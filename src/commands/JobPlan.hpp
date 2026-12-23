@@ -54,6 +54,9 @@ class TemporaryFile
 
     ~TemporaryFile() { remove(); }
 
+    /// @return Where the file is; empty if there is none.
+    [[nodiscard]] std::filesystem::path const& path() const noexcept { return _path; }
+
     /// Removes the file, if the system lets it. On Windows that has to wait until nobody reads it.
     void remove()
     {

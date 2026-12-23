@@ -75,9 +75,10 @@ namespace
     PipelineResult runJobs(Row const& /*row*/, Arguments /*arguments*/, Services& services)
     {
         constexpr auto States = std::array { "Running", "Stopped", "Done" }; // In the order of JobState.
+        auto const* const jobs = services.jobs != nullptr ? services.jobs : services.listedJobs;
         auto text = std::string {};
-        if (services.jobs != nullptr)
-            for (auto const& job: services.jobs->list())
+        if (jobs != nullptr)
+            for (auto const& job: jobs->list())
                 text += std::format("{}{}{}\t{}\n",
                                     titleOf(job),
                                     States.at(std::to_underlying(job.state)),
@@ -142,18 +143,33 @@ namespace
             return numbers.error();
         if (numbers->empty())
             return services.jobs->waitForAll(interruptsOf(services));
-        auto result = PipelineResult {};
+        auto last = PipelineResult {};
+        auto missing = std::optional<PipelineResult> {};
         for (auto const number: *numbers)
         {
-            result = services.jobs->wait(number, interruptsOf(services));
+            auto const exists = std::ranges::contains(services.jobs->list(), number, &JobInfo::number);
+            auto result = services.jobs->wait(number, interruptsOf(services));
             if (std::holds_alternative<Stopped>(result) || std::holds_alternative<Abandoned>(result))
-                break;
+                return result;
+            // One that does not exist keeps nobody from waiting for the others, but is not passed over.
+            if (exists)
+                last = std::move(result);
+            else if (!missing)
+                missing = std::move(result);
         }
-        return result;
+        return missing ? *std::move(missing) : last;
+    }
+
+    /// The error of a command that would change the shell where it must not.
+    CommandError noPrompt(Row const& row)
+    {
+        return failure(row, NotAvailable, "only the prompt has this command");
     }
 
     PipelineResult runUnset(Row const& row, Arguments arguments, Services& services)
     {
+        if (services.promptCommands == nullptr)
+            return noPrompt(row);
         for (auto const& name: arguments)
             if (auto const taken = services.environment.unset(name); !taken)
                 return failure(row, 1, std::format("cannot unset '{}'", name));
@@ -165,12 +181,12 @@ namespace
         // `=` ends the name in the sequence for the terminal, and control bytes would end that.
         constexpr auto NameCharacters =
             std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-" };
+        if (services.promptCommands == nullptr)
+            return noPrompt(row);
         auto const& name = arguments[0];
         if (name.empty() || name.find_first_not_of(NameCharacters) != std::string::npos)
             return wrongUsage(row, "a NAME has only letters, digits, '_', '.' and '-', and at least one");
-        // Without a shell there is no terminal that could be told.
-        if (services.promptCommands != nullptr)
-            services.promptCommands->setUserVariable(name, arguments[1]);
+        services.promptCommands->setUserVariable(name, arguments[1]);
         return std::string {};
     }
 
@@ -178,7 +194,7 @@ namespace
     PipelineResult askShell(Row const& row, Arguments arguments, Services& services)
     {
         if (services.promptCommands == nullptr)
-            return failure(row, NotAvailable, "only the prompt has this command");
+            return noPrompt(row);
         auto text = services.promptCommands->run(Request, arguments);
         return text ? PipelineResult { *std::move(text) } : std::move(text).error();
     }

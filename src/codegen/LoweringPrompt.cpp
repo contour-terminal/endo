@@ -38,10 +38,6 @@ namespace
     constexpr auto AnyStruct = wasm::ValueType { .kind = wasm::ValueKind::Ref,
                                                  .nullable = wasm::Nullable::No,
                                                  .heap = { .kind = wasm::AbstractHeapType::Struct } };
-    /// A list, whose empty one is null.
-    constexpr auto AnyList = wasm::ValueType { .kind = wasm::ValueKind::Ref,
-                                               .nullable = wasm::Nullable::Yes,
-                                               .heap = { .kind = wasm::AbstractHeapType::Struct } };
 
     /// How the values of a property cross.
     struct Crossing
@@ -259,32 +255,13 @@ namespace
     {
         auto& code = lowering.code();
         auto& module = lowering.module();
-        auto const list = code.temporary(refOrNullTo(module.runtimeType("cell")));
         auto const columns = static_cast<int32_t>(table.columns.size());
-        auto const hasFiles = table.hasFiles;
-        auto const number = module.addTable(std::move(table));
-        code.emit(LocalSet, list);
-        callHost(lowering, "prompt_shows_tables", { .params = {}, .results = { wasm::I32 } });
-        code.ifElse(
-            {},
-            [&] {
-                code.emit(GlobalGet, module.moduleNumber());
-                code.constI32(static_cast<int32_t>(number));
-                code.emit(LocalGet, list);
-                code.constI32(columns);
-                lowering.call(module.runtimeFunction("table_cells"));
-                if (hasFiles)
-                    code.emit(LocalGet, list);
-                else
-                    code.emit(RefNull, refOrNullTo(module.runtimeType("cell")));
-                callHost(lowering,
-                         "prompt_show_table",
-                         { .params = { wasm::I32, wasm::I32, AnyArray, AnyList }, .results = {} });
-            },
-            [&] {
-                code.emit(LocalGet, list);
-                lowering.call(module.runtimeFunction("show"));
-            });
+        auto const hasFiles = table.hasFiles ? 1 : 0;
+        code.emit(GlobalGet, module.moduleNumber());
+        code.constI32(static_cast<int32_t>(module.addTable(std::move(table))));
+        code.constI32(columns);
+        code.constI32(hasFiles);
+        lowering.call(module.runtimeFunction("show_table"));
     }
 
     Lowered lowerShow(Lowering& lowering, Expr const& expr)
