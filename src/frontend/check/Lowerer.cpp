@@ -7,8 +7,8 @@
 #include <string_view>
 
 #include <frontend/check/Lowerer.hpp>
-#include <frontend/check/Lowering.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <typedtree/Text.hpp>
 #include <typedtree/Validator.hpp>
 
 /// The tree, types and locals.
@@ -19,6 +19,10 @@ using typedtree::Primitive;
 
 namespace
 {
+    /// The name of the tree of a whole session file. Only its check needs one: at a prompt, whoever runs the
+    /// file names its trees.
+    constexpr auto CheckedSession = std::string_view { "session:file" };
+
     /// @return The types of a file as they are in its tree: those that a module or session declares have its
     ///         name.
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
@@ -38,14 +42,6 @@ namespace
         }
         return result;
     }
-
-    /// @return The name of the tree of a session file that is checked as a file, such as `init.endo` by
-    ///         `endo check`; empty for other files.
-    [[nodiscard]] std::string sessionNameOf(ResolvedFile const& resolved)
-    {
-        return resolved.kind == typedtree::FileKind::Session ? "session:" + resolved.file.name
-                                                             : std::string {};
-    }
 } // namespace
 
 Lowerer::Lowerer(TypedFile const& file,
@@ -55,7 +51,10 @@ Lowerer::Lowerer(TypedFile const& file,
     _file { file },
     _diagnostics { diagnostics },
     _imported { imported },
-    _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file.resolved) },
+    _tree { file.resolved.file.name,
+            file.resolved.kind,
+            file.resolved.kind == typedtree::FileKind::Session ? std::string { CheckedSession }
+                                                               : std::string {} },
     _declarations { file, imported, _tree },
     _uses { catalogue, _declarations, _tree }
 {
@@ -75,7 +74,9 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     _tree.setMain({ .statements = std::move(_main),
                     .notChecked = notCheckedIn(_body.frames.front()),
                     .cleanup = std::move(_cleanup) });
-    return finishTree(std::move(_tree), _diagnostics);
+    // A mark is made before the node that has it, and that behind its children.
+    typedtree::numberMarks(_tree);
+    return std::move(_tree);
 }
 
 ExprId Lowerer::add(typedtree::ExprKind kind, TypeId type, SourceRange range, std::vector<ExprId> children)
@@ -201,7 +202,7 @@ ExprId Lowerer::localAt(LocalId local, SourceRange range)
 void Lowerer::notSupported(SourceRange range, std::string_view what)
 {
     if (_reported.insert(what).second)
-        _diagnostics.notSupported(range, std::format("{}{}", NotLoweredPrefix, what));
+        _diagnostics.error(range, std::format("{}{}", NotLoweredPrefix, what));
 }
 
 ExprId Lowerer::lost(SourceRange range, std::string_view what)
