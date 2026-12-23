@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Basic IR generation succeeds
-# skip: 'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
 # mode: check
 
 uses env

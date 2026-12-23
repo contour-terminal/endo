@@ -111,11 +111,11 @@ TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
     CHECK(missing.outcome == TestOutcome::Skip);
     CHECK(missing.skipReasons.size() == 2);
 
-    // Once the front end lowers commands, something else takes their place.
-    auto const source = std::string { "let f () =\n    (& ls)\nignore (f ())" };
+    // Once clauses are compiled, something else takes their place.
+    auto const source = std::string { "let f (x: i64): i64\n    requires x > 0\n    = x\nignore (f 1)" };
     auto const skipped = resultOf("# mode: check\n" + source);
     CHECK(skipped.outcome == TestOutcome::Skip);
-    CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: commands" });
+    CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: the clauses requires" });
     CHECK(resultOf("# mode: check\n# expect-error: any\n" + source).outcome == TestOutcome::Fail);
 }
 
@@ -228,16 +228,12 @@ TEST_CASE("IsolineRunner.relative_paths_start_in_the_folder_of_the_test")
     passes("# expect: one\n", R"((exec "/bin/cat" ["in/a.txt"])?)");
 #endif
 
-    // Patterns, redirects and commands. These are skipped until the front end lowers commands.
-    auto const doesNotFail = [&](std::string const& expected, std::string const& program) {
-        auto const result = run(expected, program);
-        CAPTURE(program, result.failureMessage);
-        CHECK(result.outcome != TestOutcome::Fail);
-    };
-    doesNotFail("# expect: one\n", "& cat in/*.txt > copy\n& cat < copy");
-    doesNotFail("# expect: in\n# expect: in/a.txt\n# expect: in/b.txt\n",
-                "& touch in/b.txt\n& find in | sort");
-    doesNotFail("# expect: one\n# expect: true\n", "& cd in\n& cat a.txt\nprintln (File.exists \"a.txt\")");
+    // Patterns, redirects and commands.
+    passes("# expect: one\n", "& cat in/*.txt > copy\n& cat < copy");
+    passes("# expect: in\n# expect: in/a.txt\n# expect: in/b.txt\n", "& touch in/b.txt\n& find in | sort");
+    // An auxiliary file has no line break at its end.
+    passes("# expect: one\n# expect: true\n",
+           "& cd in\n& cat a.txt\nprintln \"\"\nprintln (File.exists \"a.txt\")");
     CHECK(std::filesystem::current_path() == before);
 }
 

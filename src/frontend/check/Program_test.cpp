@@ -96,6 +96,11 @@ constexpr auto UsesOfType = std::array<std::string_view, 16> {
                                testing::CheckedUntil::Rules);
 }
 
+/// Programs whose error only the lowering finds, which this test does not run; endo-test does.
+constexpr auto FoundByLowering = std::to_array<std::string_view>({
+    "builtins/brace_open_range_error.endo",
+});
+
 } // namespace
 
 TEST_CASE("Program: every program of the corpus", "[frontend][corpus]")
@@ -112,6 +117,8 @@ TEST_CASE("Program: every program of the corpus", "[frontend][corpus]")
         CAPTURE(program.name);
         if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
             continue; // Corpus_test.cpp has these.
+        if (std::ranges::contains(FoundByLowering, program.name))
+            continue;
         auto const text = testing::messagesOf(program, source, testing::CheckedUntil::Rules);
         auto expected = syntax::testing::valuesOf(program, "# expect-error:");
         expected.append_range(syntax::testing::valuesOf(program, "# expect-follow-on-error:"));
