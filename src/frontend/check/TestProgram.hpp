@@ -6,11 +6,13 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 
@@ -22,7 +24,7 @@ namespace endo::frontend::testing
 enum class CheckedUntil : uint8_t
 {
     Names, ///< What each name refers to.
-    Types, ///< Also the types.
+    Rules, ///< Also the types, the patterns and the rules of the language.
 };
 
 /// Checks a program of the corpus with its modules.
@@ -48,8 +50,10 @@ enum class CheckedUntil : uint8_t
         auto resolved = resolve(std::move(parsed), kind, Catalogue::builtIn(), imported, messages);
         if (until == CheckedUntil::Names)
             return interfaceOf(resolved, name);
-        return interfaceOf(
-            infer(std::move(resolved), Catalogue::builtIn(), imported, messages), name, imported);
+        auto const typed = infer(std::move(resolved), Catalogue::builtIn(), imported, messages);
+        checkExhaustiveness(typed, messages);
+        checkRules(typed, Catalogue::builtIn(), messages);
+        return interfaceOf(typed, name, imported);
     };
     auto const write = [&](Diagnostics const& messages, std::string const& content) {
         for (auto const& diagnostic: messages.all())

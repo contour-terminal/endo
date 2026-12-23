@@ -13,7 +13,9 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/Library.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 
 using namespace endo::frontend;
@@ -65,6 +67,11 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
     // Each function has the type that its head states.
     auto count = std::ptrdiff_t { 0 };
     for (auto const& [name, file]: library->files)
+    {
+        auto diagnostics = Diagnostics { name };
+        checkExhaustiveness(file, diagnostics);
+        checkRules(file, library->catalogue, diagnostics);
+        CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Equals(""));
         for (auto const& [function, type]: file.exports)
         {
             CAPTURE(name, function);
@@ -73,6 +80,7 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
             CHECK_THAT(toString(known->type), Equals(toString(type)));
             ++count;
         }
+    }
     auto const isEndo = [](CatalogueFunction const& function) {
         return !function.isNative;
     };

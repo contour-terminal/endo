@@ -114,8 +114,8 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Seq const& node, TermId e
 
 void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
 {
-    auto const sequence = _yields.find(&node);
-    if (sequence == _yields.end())
+    auto const known = _yields.find(&node);
+    if (known == _yields.end())
     {
         _errors.report(
             statement.range,
@@ -124,9 +124,11 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
         deeper([&] { std::ignore = infer(*node.value); });
         return;
     }
+    // A 'seq' in the value adds entries, which ends the iterator.
+    auto const sequence = known->second;
     if (node.kind == syntax::YieldKind::Element)
     {
-        auto const [type, isExpected] = _sequences[sequence->second];
+        auto const [type, isExpected] = _sequences[sequence];
         if (isExpected)
         {
             check(*node.value, type);
@@ -134,7 +136,7 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
         }
         auto const [both, actual] = inferNext(*node.value, type);
         if (both)
-            _sequences[sequence->second].type = *both;
+            _sequences[sequence].type = *both;
         else
             give(*node.value, type, actual);
         return;
@@ -155,7 +157,7 @@ void Inferrer::visit(syntax::Stmt const& statement, syntax::Yield const& node)
         _unifier.giveUp(source);
         return;
     }
-    auto& [type, isExpected] = _sequences[sequence->second];
+    auto& [type, isExpected] = _sequences[sequence];
     auto const both = isExpected ? std::nullopt : _aliases.join(type, _unifier.part(source, 0));
     if (both)
         type = *both;

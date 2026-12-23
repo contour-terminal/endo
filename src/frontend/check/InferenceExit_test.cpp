@@ -102,6 +102,10 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
       .expected = "expected i64, got str" },
     { .source = "let f () =\n    & git status\n    println \"a\"",
       .expected = "got unit -> write Ok () behind it" },
+    // It is wrapped already, only not in the right type.
+    { .source =
+          "type E = { a: i64 }\nlet f (r: result<i64, str>) (e: result<i64, E>) =\n    let n = r?\n    e",
+      .expected = "expected result<'a, str>, got result<i64, E>\n" },
     // One mistake, one error
     { .source = "let f (o: option<i64>) (r: result<i64, str>) = Ok (o? + r?)",
       .expected = "'?' passes an error of the type str on, but the function gives option<" },

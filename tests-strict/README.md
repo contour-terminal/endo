@@ -8,7 +8,7 @@ How values are printed is in [the typed tree](../docs/internals/typed-tree.md), 
 For now, only the tests `syntax/Corpus_test.cpp`, `check/Resolver_test.cpp` and `check/Program_test.cpp` in
 `src/frontend/` read these files: each must parse, its names must refer to something, and its types must fit, also
 those of the modules that it imports, unless it states an error. A new program with a mistake in a name also goes into
-the list in `Resolver_test.cpp`; one whose mistake is not found yet goes into that in `Program_test.cpp`. Nothing runs them yet.
+the list in `Resolver_test.cpp`. Nothing runs them yet.
 `endo-test` learns `# mode: check` later. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
 
 ## Adding a file

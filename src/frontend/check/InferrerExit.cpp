@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include <frontend/check/Inferrer.hpp>
@@ -107,12 +108,16 @@ bool Inferrer::reportEnd(syntax::Expr const& expr, TermId expected, TermId actua
     if (!isOption && _unifier.kind(type) != TermKind::Result)
         return false;
     auto const wrapper = isOption ? std::string_view { "Some" } : std::string_view { "Ok" };
+    auto const actualKind = _unifier.kind(_aliases.plain(actual));
+    auto hint = std::string {};
+    if (_unifier.is(actual, Primitive::Unit))
+        hint = std::format("write {} () behind it, on a line of its own", wrapper);
+    else if (actualKind != TermKind::Option && actualKind != TermKind::Result)
+        hint = std::format("end with {} (…)", wrapper);
     auto write = TermWriter { _unifier };
     _errors.report(valueOf(expr).range,
                    std::format("expected {}, got {}", write(expected), write(actual)),
-                   _unifier.is(actual, Primitive::Unit)
-                       ? std::format("write {} () behind it, on a line of its own", wrapper)
-                       : std::format("end with {} (…)", wrapper));
+                   std::move(hint));
     exit.use = ExitUse::Reported;
     return true;
 }

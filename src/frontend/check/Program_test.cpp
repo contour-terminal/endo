@@ -5,9 +5,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,20 +19,13 @@ using Catch::Matchers::Equals;
 namespace
 {
 
-/// The programs whose mistakes neither the names nor the types show. Rules of their own will find them.
-constexpr auto ProgramsWithOtherMistakes = std::to_array<std::string_view>({
-    "errors/UntypedExport.endo",
-    "errors/captured_let_mut.endo",
-    "errors/exit_in_function.endo",
-    "errors/non_exhaustive_match.endo",
-    "errors/unused_result.endo",
-    "errors/unused_value.endo",
-});
-
 /// @return How often a part occurs in a text.
 [[nodiscard]] std::size_t occurrences(std::string_view text, std::string_view part)
 {
-    return static_cast<std::size_t>(std::ranges::distance(text | std::views::split(part))) - 1;
+    auto count = std::size_t { 0 };
+    for (auto at = text.find(part); at != std::string_view::npos; at = text.find(part, at + part.size()))
+        ++count;
+    return count;
 }
 
 } // namespace
@@ -47,34 +38,30 @@ TEST_CASE("Program: every program of the corpus", "[frontend][corpus]")
         REQUIRE(files.writeFile("/" + program.name, program.source).has_value());
     auto source = FileModuleSource { files, {} };
     auto correct = std::size_t { 0 };
-    auto otherMistakes = std::size_t { 0 };
+    auto wrong = std::size_t { 0 };
     for (auto const& program: programs)
     {
         CAPTURE(program.name);
         if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
             continue; // Corpus_test.cpp has these.
-        auto const text = testing::messagesOf(program, source, testing::CheckedUntil::Types);
+        auto const text = testing::messagesOf(program, source, testing::CheckedUntil::Rules);
         auto const expected = syntax::testing::valuesOf(program, "# expect-error:");
         if (expected.empty())
         {
             CHECK_THAT(text, Equals(""));
             ++correct;
         }
-        else if (std::ranges::contains(ProgramsWithOtherMistakes, program.name))
-        {
-            CHECK_THAT(text, Equals(""));
-            ++otherMistakes;
-        }
         else
         {
             for (auto const& error: expected)
                 CHECK_THAT(text, ContainsSubstring(error));
             CAPTURE(text);
+            ++wrong;
             CHECK(occurrences(text, "error: ") == expected.size());
         }
     }
     CHECK(correct > 280);
-    CHECK(otherMistakes == ProgramsWithOtherMistakes.size());
+    CHECK(wrong > 30);
 }
 
 TEST_CASE("Program: a file that is reached under two names", "[frontend]")
@@ -89,7 +76,7 @@ TEST_CASE("Program: a file that is reached under two names", "[frontend]")
     auto source = FileModuleSource { files, {} };
     auto const check = [&](std::string text) {
         return testing::messagesOf(
-            { .name = "main.endo", .source = std::move(text) }, source, testing::CheckedUntil::Types);
+            { .name = "main.endo", .source = std::move(text) }, source, testing::CheckedUntil::Rules);
     };
     // `Text` in Make.endo and `Tools.Text` here are the same file, but `Text` here is another one.
     CHECK_THAT(
