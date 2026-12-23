@@ -241,6 +241,11 @@ class PromptLines
     /// @param failures What Engine::leave() has returned.
     void show(std::span<ClosingFailure const> failures);
 
+    /// Shows what is wrong or suspicious in a line or file.
+    /// @param diagnostics What to show.
+    /// @param source What they are about.
+    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
+
   private:
     /// Whether Incomplete is for the caller or a mistake.
     enum class Ending : uint8_t
@@ -262,7 +267,6 @@ class PromptLines
     /// Calls the follower, unless it is this that runs the part.
     void follow(Result& result);
 
-    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
     [[nodiscard]] std::filesystem::path folder() const;

@@ -386,9 +386,18 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
         say(std::format("endo: {} has changed while it was read, so it does not run", shown(config.path)));
         return std::nullopt;
     }
+    auto const source = frontend::PromptSource { .file = config.path.generic_string(), .text = *text };
+    // The user has allowed the whole of it, not what is left without the faulty statements.
+    if (input->status() == frontend::InputStatus::Ready && !input->leftOut().empty())
+    {
+        forget();
+        lines.show(input->diagnostics(), source);
+        say(std::format("endo: {} has mistakes, so nothing of it runs", shown(config.path)));
+        return std::nullopt;
+    }
     auto const result = [&] {
         auto const refused = SourceRefused { _parts.requests };
-        return lines.runRead(*input, *text);
+        return lines.runRead(*input, source);
     }();
     if (result.end == PartEnd::Succeeded)
     {

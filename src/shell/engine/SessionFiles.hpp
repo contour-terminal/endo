@@ -58,7 +58,8 @@ struct SessionPlaces
 /// Directory configs are those in the working directory and above. They run from the outermost to the
 /// innermost and are left in the reverse order. One runs only if the user has allowed exactly its text and
 /// the texts of its modules, apart from those in the shell's own folders: the texts that are compared are
-/// those that run. Of a config about which there is no decision, nothing is read.
+/// those that run. Of a config about which there is no decision, nothing is read, and nothing runs of one
+/// that has a mistake.
 ///
 /// Everything that is shown here is free of control characters.
 class SessionFiles final: public PartFollower

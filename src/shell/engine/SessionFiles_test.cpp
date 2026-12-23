@@ -155,12 +155,16 @@ class TextTrees final: public PromptTrees
         {
             for (auto const& part: _parts)
                 for (auto const& line: divided(part, "\n"))
+                {
+                    if (line == "wrong")
+                        _leftOut.push_back({ .range = {}, .reason = frontend::LeftOutReason::Faulty });
                     if (line == "wrong" || line == "faulty")
                         _diagnostics.push_back(
                             { .message = line + " statement",
                               .file = {},
                               .range = { .line = 1, .column = 1, .endLine = 1, .endColumn = 2 },
                               .hint = {} });
+                }
         }
 
         std::vector<frontend::NeededFile> needed;
@@ -172,7 +176,10 @@ class TextTrees final: public PromptTrees
             return _diagnostics;
         }
 
-        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
+        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override
+        {
+            return _leftOut;
+        }
 
         [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override { return needed; }
 
@@ -197,6 +204,7 @@ class TextTrees final: public PromptTrees
         Layer _layer;
         InputStatus _status;
         std::vector<frontend::Diagnostic> _diagnostics;
+        std::vector<frontend::LeftOutStatement> _leftOut;
         std::size_t _position = 0;
     };
 
@@ -449,13 +457,15 @@ TEST_CASE("SessionFiles.failing_configs")
     CHECK(session.start(lines) == std::nullopt);
     fixture.allowed("home/a", "print a\nset A 1\nexit 3\nprint never");
     fixture.allowed("home/a/b", "print b\nwrong");
-    CHECK(fixture.run("cd a/b && print next") == "a\nb\nnext\n");
+    CHECK(fixture.run("cd a/b && print next") == "a\nnext\n");
     CHECK(engine.lastExitCode() == 0);
     CHECK(around.system.variables.get("A") == std::nullopt);
     CHECK(messages.take()
           == Texts { std::format("endo: warning: {} exited with code 3",
                                  (home / "a" / DirectoryConfigName).string()),
-                     "wrong statement" });
+                     "wrong statement",
+                     std::format("endo: {} has mistakes, so nothing of it runs",
+                                 (home / "a" / "b" / DirectoryConfigName).string()) });
 
     // Nobody has allowed what `source` would run.
     fixture.write("home/s/evil.endo", "print evil");
